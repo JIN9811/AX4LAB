@@ -612,6 +612,8 @@ def build_orchestrator_parallel_check(
         bo = metadata.get("bo_result") if isinstance(metadata.get("bo_result"), dict) else {}
         recommendation = bo.get("recommendation") if isinstance(bo.get("recommendation"), dict) else {}
         required = ["geometry_type", "specimen_size_mm", "cell_size_mm", "wall_thickness_mm"]
+        if isinstance(spec.get("geometry_request"), dict):
+            required = ["geometry_type", "specimen_size_mm", "geometry_request"]
         missing = [field for field in required if not spec.get(field) and not recommendation.get(field)]
         details = {"missing_fields": missing, "has_bo_recommendation": bool(recommendation)}
         status = "ok" if not missing else "warning"

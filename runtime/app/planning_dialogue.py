@@ -6,6 +6,7 @@ import re
 from uuid import uuid4
 from utils.gyroid_contract import BOUNDS, POLICY, parameter_space, validate_candidate
 from app.test_bo_settings import validate_initial_design_size, with_initial_design
+from workspaces.design.agent_inputs import catalog_input_fields, is_catalog_input, resolve_agent_inputs
 
 from agents.core.knowledge.context import build_reference_context, mark_reference_delivered, record_reference_use
 
@@ -13,10 +14,14 @@ PREFIX = "conversation.input."
 
 
 def missing_inputs(values):
-    missing = [key for key in ("goal", "material", "specimen_size_mm") if not values.get(key)]
-    if not (values.get("geometry_type") or values.get("experiment_domain")):
+    request = values.get("geometry_request") if isinstance(values.get("geometry_request"), dict) else {}
+    profile = values.get("design_profile_id")
+    missing = [key for key in ("goal", "material") if not values.get(key)]
+    if not (values.get("specimen_size_mm") or request.get("specimen_size_mm") or profile):
+        missing.append("specimen_size_mm")
+    if not (values.get("geometry_type") or values.get("experiment_domain") or request.get("geometry_id") or profile):
         missing.append("geometry_type or experiment_domain (either one, not both)")
-    if "gyroid" in str(values.get("geometry_type") or values.get("experiment_domain") or "").lower():
+    if not is_catalog_input(values) and "gyroid" in str(values.get("geometry_type") or values.get("experiment_domain") or "").lower():
         missing.extend(key for key in BOUNDS if values.get(key) is None)
     return missing
 
@@ -86,6 +91,7 @@ class ResearchDialogue:
         fields.update({key: {"type": "list", "description": "Continuous [lower, upper] bounds"} for key in BOUNDS})
         fields.pop("relative_density", None)
         fields.pop("relative_density_bounds", None)
+        fields.update(catalog_input_fields(memory_root=c._paths.memory_root))
         return fields
 
     def _updates(self, updates, message, intent):
@@ -114,8 +120,17 @@ class ResearchDialogue:
                 if not isinstance(value, list) or len(value) != 3 or not all(type(x) in (int, float) and math.isfinite(x) and x > 0 for x in value):
                     raise ValueError("Invalid dimensions")
             result[key] = value
-        parameter_space(result)
-        validate_candidate(result)
+        merged = {**self.values(), **result}
+        if "design_profile_id" in result and "design_profile_revision" not in result:
+            merged.pop("design_profile_revision", None)
+        if is_catalog_input(merged):
+            resolved = resolve_agent_inputs(merged, memory_root=self.controller._paths.memory_root)
+            if "design_profile_id" in result:
+                # Derived selection identity, not an inferred experiment variable.
+                result["design_profile_revision"] = resolved["design_profile_revision"]
+        else:
+            parameter_space(result)
+            validate_candidate(result)
         return result
 
     async def turn(self, message, *, intent, goal=None, constraints=None, scope=None, editing=False):
@@ -157,7 +172,7 @@ class ResearchDialogue:
                 "Example: PLA in response to a material question -> action collect or review with an update {field:material,value:PLA,source_quote:PLA}. "
                 "Ask one or two relevant questions at a time, dynamically based on the registered input contract and agreed_inputs. Do not assume saved defaults are the user's research choices. "
                 "Only in an explicitly selected test scenario, selected_test_bo_defaults are the selected preset; user statements override them. Include the LHS count and both ranges in the run review when provided. "
-                "For initial Design admission collect goal, material, specimen_size_mm, and geometry_type or experiment_domain. For gyroid also collect both continuous ranges in gyroid_research_policy. When required inputs are present, REVIEW; explain the mandatory 0.4 mm wall rejection rule. Do not ask again for accepted inputs. "
+                "For initial Design admission collect goal, material, specimen_size_mm, and geometry_type or experiment_domain. Use geometry_parameters with the installed geometry/representation variant for family-specific inputs. An explicitly selected design_profile_id supplies geometry and size; do not infer a profile. The legacy Gyroid BO path also needs both continuous ranges in gyroid_research_policy; a fixed geometry_request or geometry_parameters request does not. Catalog defaults are starting values, not optimized designs; disclose omitted defaults in review. Multi-family BO is not supported. When required inputs are present, REVIEW. Manufacturing review is separate from geometry generation. Do not ask again for accepted inputs. "
                 "Extract updates only from actual statements in this message with exact source_quote; never fill unstated values. Questions never change values or authorize execution. "
                 "Accept terse answers using the preceding question. Handle system questions mid-discussion and preserve the pending question/inputs. "
                 "When required values are agreed, summarize them briefly and ask whether to execute (action review). Execute ONLY with a pending run_review and current execution consent, even if all values were supplied in a first start request. Planning consent never means execution. Editing_only forbids execution. "
@@ -209,8 +224,11 @@ class ResearchDialogue:
                 from utils.research_objective import uses_sea
                 if uses_sea({}, getattr(driver, "goal", "")) and not uses_sea({}, updates["goal"]):
                     raise ValueError("Automatic test reply changed the SEA research objective")
-            parameter_space(merged)
-            validate_candidate(merged)
+            if is_catalog_input(merged):
+                resolve_agent_inputs(merged, memory_root=c._paths.memory_root)
+            else:
+                parameter_space(merged)
+                validate_candidate(merged)
             if action in {"execute", "review"} and missing_inputs(merged):
                 raise ValueError("Required research inputs are missing")
             self.language = decision["language"]

@@ -75,8 +75,8 @@ def validate_constraints(constraints):
             raise ValueError("Invalid or relaxed manufacturing constraint: " + key)
 
 
-def prepare(agent, state, ctx):
-    contract = explicit_contract(state)
+def prepare(agent, state, ctx, contract=None):
+    contract = explicit_contract(state) if contract is None else contract
     if not isinstance(contract.get("geometry_request"), dict):
         raise ValueError("Explicit geometry_candidates require geometry_request")
     extra = contract.get("geometry_candidates", [])
@@ -204,6 +204,26 @@ def verified_geometry(state, ctx, spec, catalog):
         return deepcopy(result)
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
+
+
+def verified_preview(result):
+    """Return only the final STL's recorded render, never a substitute diagram."""
+    try:
+        receipt, render = result["geometry_receipt"], result["render_receipt"]
+        folder = Path(result["stl_path"]).parent
+        image = contained(folder, Path(result["preview_image_path"]))
+        if (image != folder / "preview.png" or render.get("schema") != "ax4lab.geometry_render.v1"
+                or render.get("quality") != "final" or render.get("source_quality") != "final"
+                or render.get("request_sha256") != receipt["request_sha256"]
+                or render.get("source_stl_sha256") != receipt["artifacts"]["stl"]["sha256"]
+                or render.get("identity") != receipt["identity"]
+                or render.get("image_basename") != image.name
+                or render.get("image_sha256") != hashlib.sha256(image.read_bytes()).hexdigest()
+                or json.loads((folder / "render.json").read_text()) != render):
+            raise ValueError("Final preview render lineage mismatch")
+        return image
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise ValueError("Missing or invalid final preview render") from exc
 
 
 def finalize_steps(agent, state, ctx, prepared, candidate, decision):

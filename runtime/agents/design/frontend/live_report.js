@@ -49,6 +49,33 @@ It performs no polling, subscriptions, DOM mutation, or hardware actions.
       return values.find((value) => value !== null && value !== undefined && value !== "");
     }
 
+    function geometryRequestFrom(...sources) {
+      for (const source of sources) {
+        if (!source || typeof source !== "object" || Array.isArray(source)) continue;
+        if (source.geometry_request && typeof source.geometry_request === "object" && !Array.isArray(source.geometry_request)) {
+          return source.geometry_request;
+        }
+        const roleSpecific = source.role_specific || source.ownerReport?.role_specific;
+        if (roleSpecific?.geometry_request && typeof roleSpecific.geometry_request === "object" && !Array.isArray(roleSpecific.geometry_request)) {
+          return roleSpecific.geometry_request;
+        }
+      }
+      return null;
+    }
+
+    function geometryValue(value) {
+      if (Array.isArray(value)) return value.map((item) => renderRuntimeValue(item)).join(" × ");
+      if (value && typeof value === "object") return JSON.stringify(value);
+      return value === null || value === undefined || value === "" ? "Not recorded" : renderRuntimeValue(value);
+    }
+
+    function geometryParametersText(request) {
+      const parameters = request?.parameters;
+      if (!parameters || typeof parameters !== "object" || Array.isArray(parameters)) return "Not recorded";
+      const entries = Object.entries(parameters);
+      return entries.length ? entries.map(([key, value]) => `${key}=${geometryValue(value)}`).join(" · ") : "Not recorded";
+    }
+
     function renderEmpty(message) {
       return `<div class="ar-design-empty">${escapeHtml(message || "Waiting for backend data.")}</div>`;
     }
@@ -116,7 +143,18 @@ It performs no polling, subscriptions, DOM mutation, or hardware actions.
       return `<div style="overflow-x:auto"><table class="ar-design-evidence-table"><thead><tr>${headers.map(h=>`<th>${escapeHtml(h)}</th>`).join("")}</tr></thead><tbody>${rows.map((row,i)=>`<tr${i===selectedIndex?' class="dsn-selected-candidate" aria-label="Selected candidate"':''}>${row.map(v=>`<td>${escapeHtml(String(v ?? "Not recorded"))}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
     }
 
-    function renderDesignSpace(screenReport, selected = {}, plannedPoints = []) {
+    function renderDesignSpace(screenReport, selected = {}, plannedPoints = [], report = {}) {
+      const geometryRequest = geometryRequestFrom(selected, screenReport, report);
+      if (geometryRequest) {
+        const rows = [
+          ["Geometry", geometryValue(geometryRequest.geometry_id)],
+          ["Representation", geometryValue(geometryRequest.representation)],
+          ["Size XYZ (mm)", geometryValue(geometryRequest.specimen_size_mm)],
+          ...Object.entries(geometryRequest.parameters || {}).map(([key, value]) => [key, geometryValue(value)]),
+          ["Orientation XYZ (deg)", geometryValue(geometryRequest.orientation_deg)],
+        ];
+        return evidenceTable(["Variable", "Selected"], rows);
+      }
       const parameters = screenReport.parameter_sweep?.parameters || [];
       const sources = [
         ...plannedPoints.map(p=>({candidate_id:p.candidate_id, status:p.status || 'planned',
@@ -190,6 +228,10 @@ It performs no polling, subscriptions, DOM mutation, or hardware actions.
       if (fallback) merge(fallback, true);
       if (selectedId) merge({...selected,candidate_id:selectedId});
       const rows = [...byId.values()];
+      const roleGeometryRequest = geometryRequestFrom(selected, screenReport, designReport, report);
+      const rowGeometryRequest = row => geometryRequestFrom(row) ||
+        (roleGeometryRequest && (row.candidate_id === selectedId || rows.length === 1) ? roleGeometryRequest : null);
+      const catalogGeometry = rows.some(row => rowGeometryRequest(row));
       const state = report.state || {};
       const observations = (state.experiment_evaluations || []).filter(item => item &&
         (!item.run_id || item.run_id === state.run_id) &&
@@ -237,16 +279,34 @@ It performs no polling, subscriptions, DOM mutation, or hardware actions.
         const counts = checks.reduce((acc, item) => {const key=item.status || 'unassessed'; acc[key]=(acc[key]||0)+1; return acc;}, {});
         return `${e.validity?.status || 'Not evaluated'} · ${Object.entries(counts).map(([key,count])=>`${count} ${key}`).join(', ')}${e.constraint_margins?.length ? '' : ' · selection-time checks'}`;
       };
-      return '<div class="dsn-comparison-scroll" tabindex="0" role="region" aria-label="Candidate comparison">' + evidenceTable(["Candidate", "Cell size (mm)", "Wall (mm)", "Progress", "Constraints", "Mass", "Performance evidence"], rows.map(row=>{
+      const headers = catalogGeometry
+        ? ["Candidate", "Geometry", "Representation", "Size XYZ (mm)", "Parameters", "Progress", "Constraints", "Mass", "Performance evidence"]
+        : ["Candidate", "Cell size (mm)", "Wall (mm)", "Progress", "Constraints", "Mass", "Performance evidence"];
+      return '<div class="dsn-comparison-scroll" tabindex="0" role="region" aria-label="Candidate comparison">' + evidenceTable(headers, rows.map(row=>{
         const e = row.design_evaluation || {};
-        return [
-          `${row.candidate_id === '__unidentified_evaluation' ? 'Not recorded' : row.candidate_id}${selectedId && row.candidate_id===selectedId?' · Selected':''}`,
-          row.cell_size_mm ?? row.parameters?.cell_size_mm ?? 'Not recorded',
-          row.wall_thickness_mm ?? row.parameters?.wall_thickness_mm ?? 'Not recorded',
+        const identity = `${row.candidate_id === '__unidentified_evaluation' ? 'Not recorded' : row.candidate_id}${selectedId && row.candidate_id===selectedId?' · Selected':''}`;
+        const evidence = [
           row.status || (row.__actual_specimen ? 'generated' : 'recorded'),
           constraints(row),
           mass(row),
           performance(row)
+        ];
+        if (catalogGeometry) {
+          const request = rowGeometryRequest(row) || {};
+          return [
+            identity,
+            geometryValue(request.geometry_id),
+            geometryValue(request.representation),
+            geometryValue(request.specimen_size_mm),
+            geometryParametersText(request),
+            ...evidence,
+          ];
+        }
+        return [
+          identity,
+          row.cell_size_mm ?? row.parameters?.cell_size_mm ?? 'Not recorded',
+          row.wall_thickness_mm ?? row.parameters?.wall_thickness_mm ?? 'Not recorded',
+          ...evidence,
         ];
       }), selectedId ? rows.findIndex(row=>row.candidate_id===selectedId) : -1) + '</div>';
     }
@@ -437,6 +497,10 @@ It performs no polling, subscriptions, DOM mutation, or hardware actions.
       for (const key of ['cell_size_mm','wall_thickness_mm']) {
         if (spec[key] != null) selected[key] = spec[key];
       }
+      const geometryRequest = spec.geometry_request || selected.geometry_request || designReport.geometry_request ||
+        screenReport.geometry_request || report?.role_specific?.geometry_request ||
+        report?.ownerReport?.role_specific?.geometry_request;
+      if (geometryRequest) selected.geometry_request = geometryRequest;
       if (spec.design_evaluation) selected.design_evaluation = spec.design_evaluation;
       const candidateRows = services.designCandidateRows(screenReport, designReport, report);
       const specimenRows = services.designActualSpecimenRows(screenReport, designReport, report).map(row => {
@@ -449,7 +513,7 @@ It performs no polling, subscriptions, DOM mutation, or hardware actions.
       return `
     ${services.renderDashboardCard("Experiment Contract", renderer.renderBriefCard(brief, objective, hypothesis, spec, prior, material, manufacturability, selected), { span: 3, tone: "design", eyebrow: "mission input", className: "ar-design-reference-card ar-design-brief-card" })}
     ${services.renderDashboardCard("Generated Specimens", services.renderDesignCandidateCards(screenReport, designReport, report, { renderEvidence: renderer.renderEvidence }), { span: 9, tone: "design", eyebrow: "built specimen log", className: "ar-design-reference-card ar-design-candidates-card", meta: `${services.renderRuntimeValue(generatedCount)} built / ${services.renderRuntimeValue(validCount)} usable / ${services.renderRuntimeValue(previewCount)} previews` })}
-    ${services.renderDashboardCard("Design Space", renderer.renderDesignSpace(screenReport, selected, plannedPoints), { span: 4, tone: "metrics", eyebrow: "recorded variables", className: "ar-design-reference-card ar-design-sweep-card" })}
+    ${services.renderDashboardCard("Design Space", renderer.renderDesignSpace(screenReport, selected, plannedPoints, report), { span: 4, tone: "metrics", eyebrow: "recorded variables", className: "ar-design-reference-card ar-design-sweep-card" })}
     ${services.renderDashboardCard("Candidate Comparison", renderer.renderExpectedPerformance(screenReport, designReport, selected, [...plannedPoints.map((point,index)=>({...point,candidate_id:point.candidate_id || point.id || `LHS ${index+1}`,status:point.status || 'planned'})), ...candidateRows, ...specimenRows], report), { span: 4, tone: "metrics", eyebrow: "recorded candidate evidence", className: "ar-design-reference-card ar-design-performance-card" })}
     ${services.renderDashboardCard("Constraint Check", renderer.renderManufacturabilityCard(screenReport, designReport, selected, spec, material, specimenRows.length ? specimenRows : candidateRows), { span: 4, tone: (spec.design_evaluation || screenReport.design_evaluation || designReport.design_evaluation)?.validity?.status === "pass" ? "success" : "warning", eyebrow: "design checks", className: "ar-design-reference-card ar-design-manufacturing-card" })}
     ${services.renderDashboardCard("Active Handoff", renderer.renderHandoffCard(handoff, selected, material, spec, artifactLedger), { span: 12, tone: handoff.required_fields_present === false || rejected.length ? "warning" : "success", eyebrow: "dsn -> spc", className: "ar-design-reference-card ar-design-handoff-card" })}

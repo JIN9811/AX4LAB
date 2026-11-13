@@ -3236,6 +3236,7 @@ class MainController:
             "specimen_id",
             "geometry_type",
             "structure_type",
+            "geometry_request",
             "specimen_size_mm",
             "cell_size_mm",
             "wall_thickness_mm",
@@ -6857,6 +6858,12 @@ class MainController:
         lowered = text.lower()
         normalized = lowered.replace("-", "_").replace(" ", "_")
         result: dict[str, str] = {}
+        from workspaces.design.catalog import DesignCatalog
+        matches = [record["id"] for record in DesignCatalog().geometries.values()
+                   if re.search(r"(?<![a-z0-9])" + re.escape(record["id"]) + r"(?![a-z0-9])", normalized)]
+        if matches:
+            geometry = max(matches, key=len)
+            return {"geometry_type": geometry, "preferred_geometry_type": geometry, "experiment_domain": geometry}
         geometry_keywords = {
             "gyroid": (
                 "gyroid",
@@ -7092,6 +7099,11 @@ class MainController:
     def _with_validated_printer_defaults(self, constraints: dict[str, Any]) -> dict[str, Any]:
         """Apply validated printer defaults while preserving operator overrides."""
         merged = dict(self._validated_printer_defaults(paths=self._paths))
+        from workspaces.design.agent_inputs import is_catalog_input
+        if is_catalog_input(constraints):
+            for key in ("top_cap_enabled", "bottom_cap_enabled", "top_bottom_cap", "skin_thickness_mm",
+                        "require_flat_compression_faces", "test_specimen_size_mm", "test_unit_cell_size_mm"):
+                merged.pop(key, None)
         merged.update({key: value for key, value in constraints.items() if value not in (None, "", [])})
         return merged
 
@@ -7137,12 +7149,19 @@ class MainController:
         if not detected_goal and not self._is_generic_planning_goal(self._state.active_goal):
             detected_goal = self._state.active_goal
 
+        from workspaces.design.agent_inputs import resolve_agent_inputs
+        geometry_contract = resolve_agent_inputs(merged_constraints, memory_root=self._paths.memory_root)
+        if geometry_contract is not None:
+            request = geometry_contract["geometry_request"]
+            merged_constraints.update(geometry_type=request["geometry_id"],
+                specimen_size_mm=deepcopy(request["specimen_size_mm"]))
+
         size = self._coerce_size_vector(
             merged_constraints.get("specimen_size_mm") or merged_constraints.get("max_specimen_size_mm")
         )
         if size:
             merged_constraints["specimen_size_mm"] = size
-            merged_constraints["max_specimen_size_mm"] = size
+            merged_constraints.setdefault("max_specimen_size_mm", size)
 
         has_goal = bool(detected_goal)
         has_material = bool(str(merged_constraints.get("material", "")).strip())
@@ -7174,7 +7193,7 @@ class MainController:
                     "example": "예: TPMS gyroid, gyroid metamaterial, BCC lattice",
                 }
             )
-        if "gyroid" in str(merged_constraints.get("geometry_type") or merged_constraints.get("preferred_geometry_type") or merged_constraints.get("experiment_domain") or "").lower():
+        if geometry_contract is None and "gyroid" in str(merged_constraints.get("geometry_type") or merged_constraints.get("preferred_geometry_type") or merged_constraints.get("experiment_domain") or "").lower():
             from utils.gyroid_contract import BOUNDS, parameter_space
             for key in BOUNDS:
                 if merged_constraints.get(key) is None:
@@ -7510,6 +7529,11 @@ class MainController:
     def _normalize_planning_geometry_type(value: Any) -> str:
         """Normalize legacy Live GUI geometry names into supported specimen-design names."""
         text = str(value or "").strip().lower().replace("-", "_").replace(" ", "_")
+        from workspaces.design.agent_inputs import canonical_geometry
+        from workspaces.design.catalog import DesignCatalog
+        catalog_name = canonical_geometry(text)
+        if any(record["id"] == catalog_name for record in DesignCatalog().geometries.values()):
+            return catalog_name
         aliases = {
             "lattice": "gyroid",
             "tpms": "gyroid",
@@ -7644,6 +7668,12 @@ class MainController:
     def _design_constraints_for_cycle(self, base_constraints: dict[str, Any]) -> dict[str, Any]:
         """Merge BO recommendation into DesignAgent constraints for the next cycle."""
         constraints = dict(base_constraints)
+        contract = self._state.run_metadata.get("orchestrator_design_contract") or {}
+        if "geometry_request" in contract:
+            request = deepcopy(contract["geometry_request"])
+            constraints.update(geometry_request=request, geometry_type=request["geometry_id"],
+                               specimen_size_mm=deepcopy(request["specimen_size_mm"]))
+            return constraints
         bo_update = self._state.run_metadata.get("bo_recommended_constraints")
         if isinstance(bo_update, dict):
             for key, value in bo_update.items():
@@ -7678,6 +7708,22 @@ class MainController:
     ) -> dict[str, Any]:
         """Publish the only authoritative active-variable request consumed by DesignAgent."""
         constraints = dict(base_constraints)
+        from workspaces.design.agent_inputs import resolve_agent_inputs
+        geometry = resolve_agent_inputs(constraints, memory_root=self._paths.memory_root)
+        if geometry is not None:
+            request = geometry["geometry_request"]
+            self._state.run_metadata["orchestrator_design_contract"] = {
+                **geometry, "schema": "orchestrator_design_contract.v1",
+                "contract_id": f"design-{self._state.run_id}-c{int(cycle_index):03d}",
+                "producer_agent": "orchestrator_agent", "consumer_agent": "design_agent",
+                "cycle_index": int(cycle_index), "total_cycles": int(total_cycles),
+                "phase": "catalog_request", "source": "design_workspace_input_contract", "status": "ready",
+                "optimization": {"status": "not_requested", "scope": "fixed_catalog_geometry"}}
+            constraints.pop("design_profile_id", None)
+            constraints.pop("design_profile_revision", None)
+            constraints.update(geometry_request=deepcopy(request), geometry_type=request["geometry_id"],
+                               specimen_size_mm=deepcopy(request["specimen_size_mm"]))
+            return constraints
         is_test = self._is_planning_test_spec(constraints)
         if is_test:
             constraints.setdefault("cell_size_bounds_mm", [5.0, 10.0])
@@ -7852,6 +7898,9 @@ class MainController:
     @classmethod
     def _closed_loop_static_design_constraints(cls, constraints: dict[str, Any]) -> dict[str, Any]:
         """Keep operator/static settings while freeing shape variables for BO/design updates."""
+        from workspaces.design.agent_inputs import is_catalog_input
+        if is_catalog_input(constraints):
+            return deepcopy(constraints)
 
         def clean_mapping(source: dict[str, Any]) -> dict[str, Any]:
             cleaned: dict[str, Any] = {}
@@ -7879,6 +7928,8 @@ class MainController:
         """Return a previous-shape reference so each test cycle can display two shapes."""
         if isinstance(previous_spec, dict) and previous_spec.get("specimen_id"):
             return dict(previous_spec)
+        if "geometry_request" in next_spec:
+            return deepcopy(next_spec)
         reference = dict(next_spec)
         candidate_id = str(next_spec.get("candidate_id", "candidate"))
         reference["candidate_id"] = f"baseline-before-{candidate_id}"
@@ -7917,6 +7968,12 @@ class MainController:
         total_cycles: int,
     ) -> str:
         bo_update = self._state.run_metadata.get("bo_recommended_constraints")
+        if isinstance(experiment_spec.get("geometry_request"), dict):
+            request = experiment_spec["geometry_request"]
+            return (f"Design Agent · cycle {cycle_index}/{total_cycles}\n"
+                    f"{request['geometry_id']} · {request['representation']} · "
+                    f"{request['specimen_size_mm']} mm\n"
+                    + json.dumps(request["parameters"], ensure_ascii=False))
         bo_note = json.dumps(bo_update, ensure_ascii=False) if isinstance(bo_update, dict) and bo_update else "n/a"
         if cycle_index <= 1:
             return (
@@ -8091,6 +8148,9 @@ class MainController:
                 "expected_mass_g",
                 "expected_print_time_min",
             ]
+            if "geometry_request" in experiment_spec:
+                from agents.design.geometry_adapter import REQUIRED_FIELDS
+                required = list(REQUIRED_FIELDS)
             missing = [field for field in required if experiment_spec.get(field) in (None, "", [])]
             handoff_to_specimen.update({
                 "required_fields_present": not missing,
@@ -9497,6 +9557,8 @@ class MainController:
         cycle_index: int,
     ) -> dict[str, Any]:
         """Keep generated test-loop STL artifacts free of CAE-only surface platens."""
+        if "geometry_request" in experiment_spec:
+            return experiment_spec
         if not self._is_planning_test_spec(experiment_spec):
             return experiment_spec
         updated = dict(experiment_spec)
@@ -10674,6 +10736,9 @@ class MainController:
         constraints: dict[str, Any],
     ) -> dict[str, Any]:
         """Adapt current DesignAgent output into a specimen-design planning spec."""
+        if "geometry_request" in base_spec:
+            from app.design_geometry_bridge import planning_spec
+            return planning_spec(self, base_spec, constraints)
         def pick(key: str, default: Any) -> Any:
             return constraints.get(key, base_spec.get(key, default))
 
@@ -10904,6 +10969,14 @@ class MainController:
         preview_path = artifact_dir / "specimen_preview.svg"
         spec_path = artifact_dir / "experiment_spec.json"
         specimen_paths = specimen_result or {}
+        if "geometry_request" in experiment_spec:
+            from agents.design.geometry_adapter import verified_geometry, verified_preview
+            from workspaces.design.catalog import DesignCatalog
+            specimen_paths = verified_geometry(self._state, self._deps.agent_context, experiment_spec, DesignCatalog())
+            if specimen_paths is None:
+                raise ValueError("Planning requires a verified final geometry receipt")
+            verified_preview(specimen_paths)
+            preview_path = artifact_dir / "specimen_preview.png"
         source_stl = None
         source_preview = None
         source_stl_candidate = specimen_paths.get("stl_path")
@@ -10933,7 +11006,7 @@ class MainController:
             "preview_image_path": str(preview_path),
             "experiment_spec_path": str(spec_path),
             "stl_url": f"{base}/specimen.stl",
-            "preview_url": f"{base}/specimen_preview.svg",
+            "preview_url": f"{base}/{preview_path.name}",
             "experiment_spec_url": f"{base}/experiment_spec.json",
         }
 
@@ -11287,7 +11360,7 @@ class MainController:
         safe_run = self._safe_artifact_segment(run_id)
         safe_specimen = self._safe_artifact_segment(specimen_id)
         safe_filename = self._safe_artifact_segment(filename)
-        allowed = {"specimen.stl", "specimen_preview.svg", "experiment_spec.json", "fem_contour.svg", "cae_report.json"}
+        allowed = {"specimen.stl", "specimen_preview.svg", "specimen_preview.png", "experiment_spec.json", "fem_contour.svg", "cae_report.json"}
         if safe_filename not in allowed:
             raise ValueError(f"Unsupported planning artifact: {filename}")
         run_root = self._deps.run_root.resolve()

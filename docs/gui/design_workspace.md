@@ -129,8 +129,44 @@ Requests cannot select output paths, Python modules, equations or shell commands
 Changed/removed sources after acceptance invalidate execution; reload workers
 after installing new source code. Receipts remain tied to their original source.
 
-The existing registered Design graph opts in through
-`state.run_metadata['orchestrator_design_contract']['geometry_request']`.
+### Use the same designs through DesignAgent
+
+The normal research dialogue and DesignAgent inputs now discover the installed
+catalog, including all fourteen geometry IDs. Specify the geometry, **actual XYZ
+specimen dimensions**, material and that family's parameters. For example:
+
+```json
+{
+  "geometry_type": "voronoi",
+  "specimen_size_mm": [20, 25, 30],
+  "geometry_parameters": {},
+  "seed": 42,
+  "material": "PLA"
+}
+```
+
+An empty parameter object uses the selected provider's documented defaults;
+put overrides in `geometry_parameters`, using names returned by its contract.
+Do not supply Gyroid wall/cell variables for Spinodoid or Voronoi. You can also
+select `design_profile_id` and `design_profile_revision`, or supply a complete
+`geometry_request`. Dialogue pins the selected profile revision; changing that
+profile before execution requires a fresh selection. A profile/request cannot
+be combined with conflicting geometry inputs.
+
+`specimen_size_mm` is the requested size, not the maximum permitted size.
+`max_specimen_size_mm` and fixture limits remain independent constraints. Oversized,
+undersampled or disconnected geometry is rejected, never silently resized or
+replaced. Catalog candidates show their own parameters, representation and XYZ
+dimensions in Design Space and Candidate Comparison. The planning image and STL
+are the verified final artifacts, not a second approximate geometry.
+
+These are fixed catalog requests, **not automatic multi-family BO**. Existing
+flat Gyroid wall-thickness/cell-size studies retain their established BO path.
+Using `geometry_parameters` or `representation` explicitly selects the catalog
+path for Gyroid too. Geometry generation still does not authorize manufacturing.
+
+The controller translates these inputs to the existing registered Design graph's
+`state.run_metadata['orchestrator_design_contract']['geometry_request']` contract.
 Optional `geometry_candidates` admits at most eight distinct normalized requests.
 Shared request preflight rejects known cross-field, sampling and resource failures.
 Invalid alternatives remain in the rejection evidence, not the selection pool;

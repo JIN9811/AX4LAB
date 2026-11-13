@@ -127,6 +127,24 @@ assert.doesNotMatch(renderer.renderDesignSpace({parameter_sweep:{heatmap_cells:[
   {x_wall_thickness_mm:null,y_cell_size_mm:5},
   {x_wall_thickness_mm:0.8,y_cell_size_mm:''}
 ]}}), /<svg|NaN/);
+const spinodoidRequest = {
+  geometry_id:'spinodoid', representation:'solid',
+  specimen_size_mm:[20,25,30], orientation_deg:[10,20,30],
+  parameters:{solid_fraction:0.35,cone_angles_deg:[15,30,45]},
+};
+const catalogSpace = renderer.renderDesignSpace({}, {candidate_id:'spin-1',geometry_request:spinodoidRequest});
+assert.match(catalogSpace, /<th>Variable<\/th><th>Selected<\/th>/);
+assert.match(catalogSpace, /<td>Geometry<\/td><td>spinodoid<\/td>/);
+assert.match(catalogSpace, /<td>Representation<\/td><td>solid<\/td>/);
+assert.match(catalogSpace, /<td>Size XYZ \(mm\)<\/td><td>20 × 25 × 30<\/td>/);
+assert.match(catalogSpace, /<td>solid_fraction<\/td><td>0\.35<\/td>/);
+assert.match(catalogSpace, /<td>cone_angles_deg<\/td><td>15 × 30 × 45<\/td>/);
+assert.match(catalogSpace, /<td>Orientation XYZ \(deg\)<\/td><td>10 × 20 × 30<\/td>/);
+assert.doesNotMatch(catalogSpace, /Candidate coordinates not recorded|Cell size \(mm\)|Wall thickness \(mm\)/);
+const roleCatalogSpace = renderer.renderDesignSpace({}, {candidate_id:'spin-1'}, [], {
+  ownerReport:{role_specific:{geometry_request:spinodoidRequest}},
+});
+assert.match(roleCatalogSpace, /<td>Geometry<\/td><td>spinodoid<\/td>/);
 const selectedComparison = renderer.renderExpectedPerformance({candidate_evaluations:[{candidate_id:'a'},{candidate_id:'b'}]}, {}, {candidate_id:'b'});
 assert.match(selectedComparison, /dsn-comparison-scroll/);
 assert.match(selectedComparison, /class="dsn-selected-candidate"[^>]*><td>b · Selected/);
@@ -146,6 +164,23 @@ assert.match(allCandidates,/Cell size \(mm\)/);
 assert.match(allCandidates,/unassessed/);
 assert.match(allCandidates,/Not evaluated/);
 assert.doesNotMatch(allCandidates,/<td>pass<\/td>/);
+const catalogComparison = renderer.renderExpectedPerformance({}, {}, {candidate_id:'spin-1'}, [
+  {candidate_id:'spin-1',status:'selected',geometry_request:spinodoidRequest},
+  {candidate_id:'vor-1',status:'valid',geometry_request:{
+    geometry_id:'voronoi',representation:'strut',specimen_size_mm:[18,19,20],orientation_deg:[0,0,0],
+    parameters:{seed_count:12,strut_diameter_mm:1.4},
+  }},
+]);
+assert.match(catalogComparison, /<th>Geometry<\/th><th>Representation<\/th><th>Size XYZ \(mm\)<\/th><th>Parameters<\/th>/);
+assert.match(catalogComparison, /<td>spinodoid<\/td><td>solid<\/td><td>20 × 25 × 30<\/td>/);
+assert.match(catalogComparison, /solid_fraction=0\.35 · cone_angles_deg=15 × 30 × 45/);
+assert.match(catalogComparison, /<td>voronoi<\/td><td>strut<\/td><td>18 × 19 × 20<\/td>/);
+assert.match(catalogComparison, /seed_count=12 · strut_diameter_mm=1\.4/);
+assert.doesNotMatch(catalogComparison, /<th>Cell size \(mm\)<\/th>|<th>Wall \(mm\)<\/th>/);
+const roleCatalogComparison = renderer.renderExpectedPerformance({}, {}, {candidate_id:'spin-1'}, [], {
+  role_specific:{geometry_request:spinodoidRequest},
+});
+assert.match(roleCatalogComparison, /<td>spinodoid<\/td><td>solid<\/td><td>20 × 25 × 30<\/td>/);
 const retainedSelection = {candidate_id:'current',validity:{status:'pass'},constraint_margins:[
   {constraint:'minimum_wall',actual:null,limit:0.4,relation:'>=',unit:'mm',status:'unmeasured'},
   {constraint:'envelope_x',actual:30,limit:30,relation:'<=',margin:0,unit:'mm',status:'pass'}

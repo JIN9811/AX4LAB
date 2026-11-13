@@ -132,6 +132,11 @@ class DesignAgent(BaseAgent):
         from agents.design import geometry_adapter
         if geometry_adapter.explicit_contract(state) is not None:
             return geometry_adapter.prepare(self, state, ctx)
+        from workspaces.design.agent_inputs import resolve_agent_inputs
+        contract = resolve_agent_inputs(state.current_experiment_spec or {},
+            memory_root=getattr(getattr(ctx, "paths", None), "memory_root", None))
+        if contract is not None:
+            return geometry_adapter.prepare(self, state, ctx, contract=contract)
         constraints = self._resolve_constraints(state)
         objective = self._objective_contract(state, constraints)
         prior_summary = self._prior_results_summary(ctx)
@@ -398,6 +403,16 @@ class DesignAgent(BaseAgent):
             constraints["cell_size_mm"] = 10.0
         constraints["max_specimen_size_mm"] = self._vector3(constraints.get("max_specimen_size_mm"), [30.0, 30.0, 30.0])
         constraints["utm_fixture_limit_mm"] = self._vector3(constraints.get("utm_fixture_limit_mm"), [40.0, 40.0, 60.0])
+        requested_size = next((item["specimen_size_mm"] for item in (source, nested)
+                               if "specimen_size_mm" in item), None)
+        if any("specimen_size_mm" in item for item in (source, nested)):
+            if (not isinstance(requested_size, list) or len(requested_size) != 3 or
+                    any(type(v) not in (int, float) or not math.isfinite(v) or v <= 0 for v in requested_size)):
+                raise ValueError("Invalid requested specimen dimensions")
+            envelope = self._bounded_size(constraints["max_specimen_size_mm"], constraints["utm_fixture_limit_mm"])
+            if any(actual > maximum for actual, maximum in zip(requested_size, envelope)):
+                raise ValueError("Requested specimen size exceeds manufacturing envelope")
+            constraints["specimen_size_mm"] = list(requested_size)
         preferred_geometry = ""
         for item in (source, nested):
             for key in ("preferred_geometry_type", "geometry_type"):
@@ -515,7 +530,7 @@ class DesignAgent(BaseAgent):
         prior_count: int,
     ) -> list[dict[str, Any]]:
         """Generate deterministic DOE/acquisition candidates and score each one."""
-        max_size = self._bounded_size(constraints["max_specimen_size_mm"], constraints["utm_fixture_limit_mm"])
+        max_size = constraints.get("specimen_size_mm") or self._bounded_size(constraints["max_specimen_size_mm"], constraints["utm_fixture_limit_mm"])
         pool: list[dict[str, Any]] = []
         geometry_cycle = self._geometry_cycle(constraints)
         if constraints.get("preferred_geometry_type") == "gyroid":
@@ -731,7 +746,7 @@ class DesignAgent(BaseAgent):
         candidate = {
             "candidate_id": f"cand-{state.loop_count + 1}-safe",
             "geometry_type": fallback_geometry,
-            "specimen_size_mm": self._bounded_size(constraints["max_specimen_size_mm"], constraints["utm_fixture_limit_mm"]),
+            "specimen_size_mm": list(constraints.get("specimen_size_mm") or self._bounded_size(constraints["max_specimen_size_mm"], constraints["utm_fixture_limit_mm"])),
             "cell_size_mm": float(constraints.get("cell_size_mm", 5.0)),
             "wall_thickness_mm": 1.2,
             "relative_density": 0.32,
