@@ -9,6 +9,7 @@ import re
 from workspaces.fields import normalize_fields
 from .catalog import DesignCatalog, parameter_schema
 from .dimensions import normalize_size, OMITTED
+from .meshing import MAX_GRID_POINTS, validate_grid_shape
 from utils.source_identity import attest_module_source, verify_loaded_source
 
 attest_module_source(__file__)
@@ -17,7 +18,6 @@ attest_module_source(__file__)
 REQUEST_SCHEMA = "ax4lab.geometry_request.v1"
 ENGINE_VERSION = "1.0.0"
 MAX_RESOLUTION = 160
-MAX_GRID_POINTS = 4_251_528  # (160 + two closure samples)^3
 _KEYS = {"schema", "module_id", "geometry_id", "provider_version", "representation", "parameters",
          "specimen_size_mm", "orientation_deg", "quality", "resolution", "seed"}
 _IDENTITY_KEYS = {"run_id", "candidate_id", "specimen_id", "experiment_id", "job_id"}
@@ -105,7 +105,17 @@ def normalize_request(request: dict, catalog: DesignCatalog) -> dict:
             if not callable(preflight):
                 raise ValueError("Provider preflight must be callable")
             preflight(deepcopy(normalized))
+        _sampling_shape(record, normalized)
     return normalized
+
+
+def _sampling_shape(record, request):
+    hook = _load_provider_namespace(record).get("sampling_shape")
+    if hook is None:
+        return None
+    if not callable(hook):
+        raise ValueError("Provider sampling_shape must be callable")
+    return validate_grid_shape(hook(deepcopy(request)))
 
 
 def _identity(value):
@@ -160,7 +170,7 @@ def generate_geometry(request: dict, output_dir: Path, *, identity: dict, catalo
         from .tool_adapter import write_legacy_gyroid
         metadata = write_legacy_gyroid(normalized, stl)
     else:
-        grid = create_grid(normalized)
+        grid = create_grid(normalized, shape=_sampling_shape(record, normalized))
         field = _load_provider(record)(grid, deepcopy(normalized))
         metadata = mesh_field(grid, field, stl)
     provider_validation = metadata.get("validation", {"ok": True, "reject_reasons": [], "status": "not_applicable"})

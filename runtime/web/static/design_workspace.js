@@ -31,6 +31,11 @@
   const normalizeColor = (value) => typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value)
     ? value.toLowerCase() : "#3d94b8";
   const colorRGB = (value) => normalizeColor(value).slice(1).match(/../g).map(v => parseInt(v, 16) / 255);
+  function samplingLabel(job) {
+    const shape = job.receipt?.provider_metadata?.grid_shape;
+    return shape?.length === 3 && shape.some(n => n !== job.request.resolution)
+      ? ` · Grid ${shape.join('×')}` : '';
+  }
   function errorMessage(body) {
     const d = body?.detail ?? body;
     return typeof d === "string"
@@ -599,7 +604,7 @@
         }
       });
     const attribution = (job) =>
-      `${job.request.geometry_id} · ${job.request.representation} · ${job.request.quality} ${job.request.resolution} · ${job.id.slice(0, 8)}`;
+      `${job.request.geometry_id} · ${job.request.representation} · ${job.request.quality} ${job.request.resolution}${samplingLabel(job)} · ${job.id.slice(0, 8)}`;
     function renderJobs() {
       const root = $("design-jobs");
       const focused = document.activeElement?.dataset.jobAction;
@@ -842,6 +847,7 @@
     window.addEventListener("pagehide", () => clearTimeout(timer));
   }
   return {
+    samplingLabel,
     printCheckLabel,
     designTypes, geometriesForType, derivedSize,
     parameterGroups,

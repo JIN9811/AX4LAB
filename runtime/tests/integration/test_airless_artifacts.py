@@ -22,21 +22,33 @@ class LocalGeometry:
         return future, None
 
 
-def test_section_download_receipt_integrity_and_restart(tmp_path):
+@pytest.mark.parametrize('geometry,parameters,expected_shape', [
+    ('airless_straight', {}, [128, 128, 128]),
+    ('airless_honeycomb', {'outer_diameter_mm':120, 'inner_diameter_mm':80,
+        'width_mm':20, 'spoke_thickness_mm':1.8}, [201, 201, 35]),
+])
+def test_section_download_receipt_integrity_and_restart(tmp_path, geometry, parameters, expected_shape):
     memory, artifacts = tmp_path/'memory', tmp_path/'artifacts'
     service = DesignService(memory, artifacts, executor=LocalGeometry())
     app = FastAPI(); app.include_router(create_router(service))
     try:
         with TestClient(app, base_url='http://localhost', client=('127.0.0.1', 123)) as client:
-            body = {'request': {'module_id': 'airless_tire_designer', 'geometry_id': 'airless_straight',
-                'provider_version':'1.0.0'}, 'idempotency_key':'actual-section'}
-            job = client.post('/api/design/jobs', json=body).json()
+            body = {'request': {'module_id': 'airless_tire_designer', 'geometry_id': geometry,
+                'provider_version':'1.0.0', 'parameters':parameters}, 'idempotency_key':'actual-section'}
+            submitted = client.post('/api/design/jobs', json=body)
+            assert submitted.status_code == 202, submitted.text
+            job = submitted.json()
             deadline = time.monotonic()+30
             while time.monotonic() < deadline:
                 job = service.job(job['id'])
                 if job['state'] in ('succeeded','failed'): break
                 time.sleep(.05)
             assert job['state'] == 'succeeded', job
+            assert job['receipt']['provider_metadata']['grid_shape'] == expected_shape
+            assert job['receipt']['request']['parameters'] | parameters == job['receipt']['request']['parameters']
+            stl = client.get(job['artifact_urls']['stl'])
+            assert stl.status_code == 200 and len(stl.content) > 84
+            assert stl.content == service.artifact(job['id'], 'stl').read_bytes()
             url = job['artifact_urls']['section_svg']
             result = client.get(url)
             assert result.status_code == 200

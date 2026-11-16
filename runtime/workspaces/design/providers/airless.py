@@ -3,6 +3,7 @@ from utils.source_identity import attest_module_source
 attest_module_source(__file__)
 
 import numpy as np
+import math
 from .strut import union_distance
 
 
@@ -14,11 +15,35 @@ def preflight(request: dict) -> None:
     thickness = p.get("spoke_thickness_mm", p.get("strut_diameter_mm"))
     if b - a <= thickness:
         raise ValueError("Diameters/rings leave insufficient radial spoke gap")
-    spacing = max(request["specimen_size_mm"]) / (request["resolution"] - 1)
+
+
+def _feature_spacing(request):
+    p = request["parameters"]
+    thickness = p.get("spoke_thickness_mm", p.get("strut_diameter_mm"))
     samples = 4 if request["geometry_id"] == "airless_crossed" else 3
     features = [thickness] + [p[k + "_ring_thickness_mm"] for k in ("inner", "outer") if p[k + "_ring"]]
-    if min(features) < samples * spacing:
-        raise ValueError(f"Resolution requires {samples} samples across the minimum feature; increase resolution or thickness")
+    return min(features) / samples
+
+
+def sampling_shape(request):
+    """Refine unresolved features without allocating a large cubic grid.
+
+    Preserve the existing grid for already-resolved requests. On refinement,
+    keep spatial spacing at least as fine as the requested longest-axis spacing;
+    the receipt records the actual per-axis grid and spacing, not a new design.
+    """
+    size, resolution = request["specimen_size_mm"], request["resolution"]
+    spacing = _feature_spacing(request)
+    if max(size) / (resolution - 1) <= spacing:
+        shape = [resolution] * 3
+    else:
+        shape = [math.ceil(extent / spacing) + 1 for extent in size]
+    if request["geometry_id"] == "airless_twisted":
+        # A thin, twisted tire still needs enough axial slices to resolve the
+        # tangential travel. Thickness-only spacing can alias a whole spoke pitch.
+        travel = math.radians(abs(request["parameters"]["twist_deg"])) * size[0] / 2
+        shape[2] = max(shape[2], math.ceil(travel / spacing) + 1)
+    return tuple(shape)
 
 
 def _radii(p):
@@ -98,6 +123,8 @@ def _planar_distance(x, y, segments, radius):
 
 def generate_field(grid: dict, request: dict) -> dict:
     preflight(request)
+    if max(grid["spacing_mm"]) > _feature_spacing(request) * (1 + 1e-12):
+        raise ValueError("Sampling grid does not resolve the minimum annular feature")
     p = request["parameters"]
     family = request["geometry_id"].removeprefix("airless_")
     inner, outer, a, b, radius = _radii(p)

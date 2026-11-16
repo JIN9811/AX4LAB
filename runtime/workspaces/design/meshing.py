@@ -1,14 +1,28 @@
 """Finite-domain fields: rotate sampling coordinates, close the crop, inspect STL."""
 from utils.source_identity import attest_module_source
+import math
 
 attest_module_source(__file__)
 
 
-def create_grid(request):
+MAX_GRID_POINTS = 4_251_528  # Includes the two closure samples on each axis.
+
+
+def validate_grid_shape(shape):
+    if (not isinstance(shape, (list, tuple)) or len(shape) != 3 or
+            any(type(n) is not int or n < 2 for n in shape)):
+        raise ValueError("Sampling grid requires three integer axis counts >= 2")
+    if math.prod(n + 2 for n in shape) > MAX_GRID_POINTS:
+        raise ValueError(f"Required grid {shape} exceeds numerical resource budget; "
+                         "increase minimum thickness or reduce dimensions")
+    return tuple(shape)
+
+
+def create_grid(request, shape=None):
     import numpy as np
     size = np.asarray(request["specimen_size_mm"], dtype=float)
-    n = request["resolution"]
-    axes = [np.linspace(-extent / 2, extent / 2, n) for extent in size]
+    shape = validate_grid_shape(shape if shape is not None else [request["resolution"]] * 3)
+    axes = [np.linspace(-extent / 2, extent / 2, n) for extent, n in zip(size, shape)]
     world = np.meshgrid(*axes, indexing="ij")
     x, y, z = np.deg2rad(request["orientation_deg"])
     rx = np.array([[1, 0, 0], [0, np.cos(x), -np.sin(x)], [0, np.sin(x), np.cos(x)]])
@@ -18,8 +32,8 @@ def create_grid(request):
     # Inverse rotation samples an actively rotated object in the fixed world box.
     local = np.einsum("ji,j...->i...", rotation, np.asarray(world))
     return {"x": local[0], "y": local[1], "z": local[2], "world_x": world[0], "world_y": world[1],
-            "world_z": world[2], "spacing_mm": (size / (n - 1)).tolist(),
-            "bounds_mm": [-size / 2, size / 2], "shape": (n, n, n), "units": "mm"}
+            "world_z": world[2], "spacing_mm": (size / (np.asarray(shape) - 1)).tolist(),
+            "bounds_mm": [-size / 2, size / 2], "shape": shape, "units": "mm"}
 
 
 def mesh_field(grid, result, stl_path):
@@ -51,6 +65,7 @@ def mesh_field(grid, result, stl_path):
     mesh.export(stl_path)
     metadata = {key: value for key, value in result.items() if key not in {"field", "bounds_mm"}}
     metadata.update(field_bounds_mm=bounds.tolist(), spacing_mm=spacing.tolist(),
+                    grid_shape=list(grid["shape"]),
                     sampled_solid_fraction=float(np.count_nonzero(field < 0) / field.size),
                     sampling="uniform_finite_domain", boundary_closure="one_voxel_padding_clamped_to_domain",
                     orientation="active_xyz_degrees_RzRyRx_before_clipping")

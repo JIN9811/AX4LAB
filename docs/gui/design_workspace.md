@@ -126,6 +126,13 @@ To generate a larger tire, use module `airless_tire_designer`, geometry
 `specimen_size_mm`; do not attach Gyroid wall/cell parameters. Existing fixture
 limits still apply, so a 60 mm tire cannot enter a 30 mm experiment contract.
 
+For tire spokes, resolution is a base setting: larger diameters or thinner walls
+automatically refine the sampling grid without changing the dimensions or
+thickness. The result shows the actual grid. For example, a 120 mm outer diameter,
+80 mm bore, 20 mm width and 1.8 mm honeycomb spokes use a 201×201×35 grid at base
+resolution 128. Requests beyond the existing memory budget are rejected before
+generation; use thicker features or smaller dimensions in that case.
+
 `GET /api/design/printer-profiles` lists choices. Submit `profile_id` and a unique
 `idempotency_key` to `POST /api/design/jobs/{id}/print-checks`; GET lists retained
 checks with their `current` status. Paths and device commands are not accepted.

@@ -178,7 +178,10 @@ formula and dimensional meaning for each family before implementing it.
   bounds, finite values and feasible endpoint geometry before admission.
 - Preserve the common resolution/memory/queue bounds. Detect undersampled thin
   features and explain which dimension/resolution needs adjustment; do not
-  silently change thickness, dimensions, counts or resolution.
+  silently change thickness, dimensions or spoke counts. The STL-generation
+  hotfix treats resolution as the base sampling setting: refine unresolved thin
+  features within the same total grid budget and disclose the actual grid in the
+  receipt and GUI. Already-resolved requests keep their original grid.
 - Final STL must retain current watertight, positive-volume, envelope, source
   identity and single-component checks. Do not loosen unit-cell validation.
 - Ring switches remain independent. If a ring-free configuration consists of

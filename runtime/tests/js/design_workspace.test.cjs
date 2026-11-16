@@ -40,6 +40,13 @@ const root = () => {
   return doc.createElement("div");
 };
 const all = (el) => [el, ...el.children.flatMap(all)];
+test('adaptive sampling displays the actual grid rather than the base resolution', () => {
+  assert.equal(Design.samplingLabel({request:{resolution:128},
+    receipt:{provider_metadata:{grid_shape:[201,201,35]}}}), ' · Grid 201×201×35');
+  assert.equal(Design.samplingLabel({request:{resolution:128},
+    receipt:{provider_metadata:{grid_shape:[128,128,128]}}}), '');
+  assert.equal(Design.samplingLabel({request:{resolution:128}}), '');
+});
 test('print check labels distinguish unknown, failed, passed and stale evidence', () => {
   assert.equal(Design.printCheckLabel(null), 'Not checked');
   assert.match(Design.printCheckLabel({current:true,result:{printing_requirements:{printable:null,support_required:true,reasons:['support_removal_unassessed']}}}), /Unassessed.*Required.*support_removal/);

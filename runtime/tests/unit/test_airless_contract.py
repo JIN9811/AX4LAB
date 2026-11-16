@@ -68,3 +68,30 @@ def test_legacy_request_and_module_unchanged():
     old = normalize_request({'module_id': 'metamaterial_unit_cell_designer', 'geometry_id': 'gyroid', 'provider_version': '1.0.0'}, catalog)
     assert old['specimen_size_mm'] == [30., 30., 30.]
     assert old['parameters']['wall_thickness_mm'] == .8
+
+@pytest.mark.parametrize('family', FAMILIES)
+def test_large_tire_is_admitted_without_changing_design_inputs(family):
+    catalog = DesignCatalog()
+    value = normalize_request(request(family, parameters={
+        'outer_diameter_mm': 120, 'inner_diameter_mm': 80}), catalog)
+    assert value['parameters']['outer_diameter_mm'] == 120
+    assert value['parameters']['inner_diameter_mm'] == 80
+    assert value['specimen_size_mm'] == [120, 120, 20]
+    assert normalize_request(value, catalog) == value
+
+def test_unaffordable_thin_large_tire_rejected_before_admission():
+    with pytest.raises(ValueError, match='grid.*budget'):
+        normalize_request(request(parameters={'outer_diameter_mm':200,
+            'inner_diameter_mm':100, 'spoke_thickness_mm':.5}), DesignCatalog())
+
+def test_twisted_axial_sampling_cannot_alias_into_straight_extrusion():
+    from workspaces.design.engine import _sampling_shape
+    catalog = DesignCatalog()
+    req = request('twisted', parameters={'outer_diameter_mm':120,
+        'inner_diameter_mm':80, 'width_mm':1, 'twist_deg':30})
+    normalized = normalize_request(req, catalog)
+    record = catalog.resolve(MODULE, 'airless_twisted', '1.0.0')
+    assert _sampling_shape(record, normalized) == (201, 201, 54)
+    req['parameters']['twist_deg'] = 90
+    with pytest.raises(ValueError, match='grid.*budget'):
+        normalize_request(req, catalog)

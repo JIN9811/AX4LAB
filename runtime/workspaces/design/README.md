@@ -34,7 +34,8 @@ Module `actions` must be a nonempty unique subset of `[preview, generate]`, and
 `output_kinds` must be `[stl]`. Missing/malformed/unknown actions and outputs are
 excluded during discovery. Generate maps to `quality: final`; the old Preview
 action remains an internal compatibility capability only. New public jobs use
-final quality, default resolution 128, minimum 96 and maximum 160.
+final quality, base resolution 128, minimum 96 and maximum 160. Annular providers
+may refine individual axis counts within the same total grid-memory budget.
 Custom executable actions are not supported. Generate-only modules support both
 the workspace and agent handoff when `agent_handoff: true`. Agent PNGs render the
 same final geometry; they do not require a second Preview action or STL.
@@ -122,6 +123,17 @@ seam. Twisted webs rotate the planar section continuously by `twist*z/width`;
 their thickness is in-section, not a constant 3D normal thickness. Crossed struts
 are capsules on an explicit radial/axial graph. Providers bound sampling and work
 and reject disconnected or unresolved geometry. Rings overlap spoke endpoints.
+
+The optional code-owned `sampling_shape(request)` hook returns three axis counts.
+The host checks integer counts and the 4,251,528-point budget (including closure
+padding) before admission and allocation. Airless providers keep already-resolved
+grids unchanged and refine undersampled inputs to three samples across the
+smallest enabled feature (four for crossed struts). Refined grids use physical
+spacing per axis, avoiding unnecessary cubic allocation for a thin tire.
+Twisted webs also bound axial sampling by their outer-radius tangential travel,
+so a thin, strongly twisted section cannot alias into straight spokes.
+Receipts store `provider_metadata.grid_shape` and `spacing_mm`; the GUI shows the
+actual grid when it differs from the base setting. Unit-cell sampling is unchanged.
 
 `section_svg` is generated from the accepted STL's closed Z=0 contours. Receipts
 pin both artifacts; serving either checks every expected hash and containment.
