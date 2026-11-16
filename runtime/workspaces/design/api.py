@@ -168,7 +168,12 @@ def create_router(service, templates=None):
 
     @router.get('/api/design/jobs/{job_id}/artifacts/{artifact_id}')
     def artifact(job_id: str, artifact_id: str):
-        return call(lambda s:FileResponse(s.artifact(job_id, artifact_id), filename='geometry.stl',
-            media_type='model/stl', headers={'X-Content-Type-Options':'nosniff'}))
+        from .jobs import ARTIFACTS
+        def download(s):
+            path = s.artifact(job_id, artifact_id)
+            name, mime = ARTIFACTS[artifact_id]
+            return FileResponse(path, filename=name, media_type=mime, headers={
+                'X-Content-Type-Options':'nosniff', 'Content-Security-Policy':"default-src 'none'; sandbox"})
+        return call(download)
 
     return router

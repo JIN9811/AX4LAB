@@ -7,6 +7,7 @@ from .engine import request_sha256
 from .profiles import DesignError
 
 TERMINAL = {'succeeded', 'failed', 'cancelled', 'interrupted'}
+ARTIFACTS = {'stl': ('geometry.stl', 'model/stl'), 'section_svg': ('section.svg', 'image/svg+xml')}
 
 
 def contained(root, path):
@@ -36,16 +37,19 @@ def _verify_receipt(job, root, receipt):
     if json.loads(receipt_path.read_text()) != receipt:
         raise DesignError('artifact_invalid', 'Stored receipt mismatch')
     artifacts = receipt.get('artifacts')
-    if not isinstance(artifacts, dict) or set(artifacts) != {'stl'}:
-        raise DesignError('artifact_invalid', 'Missing STL artifact')
-    item = artifacts['stl']
-    if item.get('basename') != 'geometry.stl':
-        raise DesignError('artifact_invalid', 'Unexpected artifact basename')
-    file = contained(root, root/'result/geometry.stl')
-    digest = hashlib.sha256()
-    with file.open('rb') as stream:
-        for block in iter(lambda: stream.read(1024*1024), b''):
-            digest.update(block)
-    if file.stat().st_size != item.get('size_bytes') or digest.hexdigest() != item.get('sha256'):
-        raise DesignError('artifact_invalid', 'Artifact file hash mismatch')
-    return file
+    expected = job.get('expected_artifacts', ['stl'])
+    if (not isinstance(artifacts, dict) or set(artifacts) != set(expected) or
+            not set(expected) <= set(ARTIFACTS) or 'stl' not in expected):
+        raise DesignError('artifact_invalid', 'Missing or unexpected artifact')
+    for key, item in artifacts.items():
+        basename, mime = ARTIFACTS[key]
+        if item.get('basename') != basename or item.get('media_type', mime) != mime:
+            raise DesignError('artifact_invalid', 'Unexpected artifact basename/type')
+        file = contained(root, root/'result'/basename)
+        digest = hashlib.sha256()
+        with file.open('rb') as stream:
+            for block in iter(lambda: stream.read(1024*1024), b''):
+                digest.update(block)
+        if file.stat().st_size != item.get('size_bytes') or digest.hexdigest() != item.get('sha256'):
+            raise DesignError('artifact_invalid', 'Artifact file hash mismatch')
+    return contained(root, root/'result/geometry.stl')

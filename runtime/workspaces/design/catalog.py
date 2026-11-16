@@ -114,7 +114,7 @@ def source_files(record, module):
     paths = [RUNTIME_ROOT / name for name in (
         "workspaces/catalog.py", "workspaces/fields.py", "workspaces/design/catalog.py",
         "workspaces/design/engine.py", "workspaces/design/contracts.py", "workspaces/design/dimensions.py", "workspaces/design/meshing.py", "workspaces/design/tool_adapter.py",
-        "mcp_tools/tpms_geometry.py", "mcp_tools/mesh_quality.py", "utils/source_identity.py")]
+        "workspaces/design/sections.py", "mcp_tools/tpms_geometry.py", "mcp_tools/mesh_quality.py", "utils/source_identity.py")]
     paths.extend(sorted((RUNTIME_ROOT / "workspaces/design/providers").glob("*.py")))
     for path in paths:
         if not path.is_file():

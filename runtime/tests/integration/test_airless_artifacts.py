@@ -1,0 +1,59 @@
+import time
+from concurrent.futures import Future
+from pathlib import Path
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from workspaces.design.engine import generate_geometry
+from workspaces.design.catalog import DesignCatalog
+from workspaces.design.service import DesignService, DesignError
+from workspaces.design.api import create_router
+
+
+class LocalGeometry:
+    def submit(self, operation, payload, **kwargs):
+        assert operation == 'geometry.design_generate'
+        future = Future()
+        try:
+            future.set_result(generate_geometry(payload['request'], Path(payload['output_dir']),
+                identity=payload['identity'], catalog=DesignCatalog()))
+        except Exception as exc:
+            future.set_exception(exc)
+        return future, None
+
+
+def test_section_download_receipt_integrity_and_restart(tmp_path):
+    memory, artifacts = tmp_path/'memory', tmp_path/'artifacts'
+    service = DesignService(memory, artifacts, executor=LocalGeometry())
+    app = FastAPI(); app.include_router(create_router(service))
+    try:
+        with TestClient(app, base_url='http://localhost', client=('127.0.0.1', 123)) as client:
+            body = {'request': {'module_id': 'airless_tire_designer', 'geometry_id': 'airless_straight',
+                'provider_version':'1.0.0'}, 'idempotency_key':'actual-section'}
+            job = client.post('/api/design/jobs', json=body).json()
+            deadline = time.monotonic()+30
+            while time.monotonic() < deadline:
+                job = service.job(job['id'])
+                if job['state'] in ('succeeded','failed'): break
+                time.sleep(.05)
+            assert job['state'] == 'succeeded', job
+            url = job['artifact_urls']['section_svg']
+            result = client.get(url)
+            assert result.status_code == 200
+            assert result.headers['content-type'].startswith('image/svg+xml')
+            assert 'section.svg' in result.headers['content-disposition']
+            assert 'sandbox' in result.headers['content-security-policy']
+            assert client.get(url.replace('section_svg','unknown')).status_code == 404
+            section = service.artifact(job['id'], 'section_svg')
+            assert section.read_bytes() == result.content
+            assert client.post('/api/design/jobs', json=body).json()['id'] == job['id']
+    finally:
+        service.shutdown()
+    service = DesignService(memory, artifacts, executor=LocalGeometry())
+    try:
+        assert service.artifact(job['id'], 'section_svg').read_bytes() == result.content
+        section.write_text('<svg/>')
+        with pytest.raises(DesignError, match='hash'):
+            service.artifact(job['id'], 'stl')
+    finally:
+        service.shutdown()

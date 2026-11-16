@@ -188,6 +188,8 @@ class DesignService:
             if pending >= self.max_pending:
                 raise DesignError('queue_full', 'Design job queue is full')
             job = {key:value for key, value in validated.items() if key != 'ok'}
+            record = self.catalog.resolve(job['request']['module_id'], job['request']['geometry_id'], job['request']['provider_version'])
+            job['expected_artifacts'] = ['stl', *record['descriptor'].get('auxiliary_outputs', [])]
             job.update(id=uuid.uuid4().hex, state='queued', idempotency_key=idempotency_key,
                        created_sequence=1 + max((j.get('created_sequence', 0) for j in self.store.data['jobs'].values()), default=0),
                        submitted_request=deepcopy(request), catalog_root=str(self.catalog.root))
@@ -227,9 +229,11 @@ class DesignService:
     def artifact(self, job_id, artifact_id):
         with self.lock:
             job = self._lookup('jobs', job_id)
-            if job['state'] != 'succeeded' or artifact_id != 'stl':
+            from .jobs import ARTIFACTS
+            if job['state'] != 'succeeded' or artifact_id not in job.get('expected_artifacts', ['stl']) or artifact_id not in ARTIFACTS:
                 raise DesignError('not_found', 'Artifact not available')
-            return verify_receipt(job, self.artifact_root/job_id, job['receipt'])
+            stl = verify_receipt(job, self.artifact_root/job_id, job['receipt'])
+            return stl.parent / ARTIFACTS[artifact_id][0]
 
     def _run(self):
         while True:

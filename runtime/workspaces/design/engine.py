@@ -192,6 +192,9 @@ def generate_geometry(request: dict, output_dir: Path, *, identity: dict, catalo
         "volume_method": "closed_serialized_triangle_mesh", "checks": checked,
         "provider_metadata": metadata,
     }
+    if "section_svg" in record["descriptor"].get("auxiliary_outputs", []):
+        from .sections import write_planar_section
+        receipt["artifacts"]["section_svg"] = write_planar_section(stl, output_dir / "section.svg")
     with (output_dir / "receipt.json").open("x", encoding="utf-8") as stream:
         stream.write(canonical_json(receipt) + "\n")
     return receipt
