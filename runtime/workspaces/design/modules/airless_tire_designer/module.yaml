@@ -1,0 +1,13 @@
+{
+  "schema": "ax4lab.design_module.v1",
+  "id": "airless_tire_designer",
+  "version": "1.0.0",
+  "label": "Airless Tire Designer",
+  "display_order": 20,
+  "actions": [
+    "generate"
+  ],
+  "output_kinds": [
+    "stl"
+  ]
+}

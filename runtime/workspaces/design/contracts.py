@@ -22,6 +22,7 @@ def geometry_input_contract(catalog, record, representation=None):
         "module_id": record["module_id"], "module_version": record["module_version"],
         "geometry_id": record["id"], "provider_version": record["version"],
         "representation": mode, "representations": deepcopy(descriptor["representations"]),
+        **{key: deepcopy(descriptor[key]) for key in ("dimension_mode", "design_dimension", "auxiliary_outputs") if key in descriptor},
         "parameters": [{**deepcopy(field), "default": deepcopy(template["parameters"][field["key"]]),
                         "role": descriptor.get("parameter_roles", {}).get(field["key"], "design")}
                        for field in fields],

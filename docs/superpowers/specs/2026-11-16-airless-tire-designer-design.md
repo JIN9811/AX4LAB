@@ -1,6 +1,8 @@
 # Airless Tire Spoke Designer
 
-Status: proposed design; implementation has not started.
+Status: geometry design approved on 2026-11-16; the user additionally requires
+printability/support checks for both this module and the existing Design loop.
+Implementation has not started.
 
 ## Intent and agreed scope
 
@@ -25,8 +27,7 @@ Do not reuse the unit-cell module as a required runtime dependency.
 
 ## Meaning of 2D and 3D
 
-The following interpretation is a proposal for approval, not an assumption that
-the user has already specified these exact families.
+The user approved the following interpretation and initial family scope.
 
 - **2D / Planar:** a spoke network defined in the radial XY plane. Its shape is
   constant along the axial Z direction. Show its actual closed cross-section in
@@ -113,8 +114,58 @@ The Design Agent uses the same module-aware request contract and generator for
 connected final STL geometry. This feature does not automatically convert the
 existing compression experiment to a tire test, choose a tire-specific objective,
 or launch specimen manufacture. Existing manufacturing review stays in place.
-SVG-only or invalid/disconnected results must not masquerade as accepted
-manufacturing artifacts.
+Invalid/disconnected results must not masquerade as accepted manufacturing artifacts.
+
+### Added requirement: printability and support-aware printing API
+
+The user requires printable designs and explicit communication of required
+supports to the printing API, including the existing Design -> Specimen ->
+printer loop. Merely generating a manifold STL is insufficient. This is a
+shared manufacturing contract, not a tire-only exception.
+
+- Check the actual STL against the selected printer, nozzle, layer height,
+  material/process profile, bed envelope, minimum features, bed contact and
+  supported/unsupported geometry. Prefer the axial direction as build Z for
+  planar spokes. Preserve the chosen geometry and do not silently reorient it.
+- Provide a separate, immutable print-check result tied to STL SHA-256,
+  orientation and resolved machine/process/material configuration hashes.
+  Geometry receipts retain `manufacturing_ready: false`; they do not change
+  meaning or acquire profile-dependent mutable evidence.
+- Carry a versioned `printing_requirements` object through Design/Specimen and the existing
+  `printer.prepare` payload. It includes `printable: true|false|null`,
+  `support_required: true|false|null`, `support_reason`, build orientation,
+  configured support settings and evidence references. Null means unassessed,
+  never false. `printable: true` means the documented profile-based mesh and
+  real-slicer checks passed, not that a physical test has been performed.
+- Required supports must be applied to the effective per-job slicer profile,
+  not merely mentioned in a report. Record the resolved setting and resulting
+  slicing evidence. Do not overwrite the user's saved printer defaults.
+- Unknown profile/evidence, inaccessible support removal, unsupported provider
+  settings, or failed slicing cannot be reported as printable. Show the actual
+  unmet requirement. All six default patterns must have verified, supported
+  preparation paths under the explicitly recorded validation profile before
+  they are described as print-checked.
+- Expose a bounded print-check operation on an existing successful Design job;
+  it uses existing local slicing runners and server-owned profile resolution.
+  It may create G-code, but cannot upload, start printing, eject or contact a
+  device. Changing geometry/profile/orientation invalidates the old print check.
+- Apply the same actual-mesh, process and support checks to the current Gyroid
+  loop and all installed Design geometries. Replace a blanket non-Gyroid
+  `family_manufacturing_evidence_unavailable` rejection with actual evidence;
+  missing evidence is still unassessed and a demonstrated failure is still a
+  failure. Preserve specimen/fixture checks, design variables and BO objectives.
+- Separate deterministic mesh/process preflight from final slice verification.
+  Design carries the preliminary result; Specimen uses the same preparation
+  route to obtain slicing evidence. Upload/print-start requires the applicable
+  final check. A valid preflight with pending slicing is not an automatic stop
+  and is not labelled final printability success.
+- Do not retroactively invalidate historical artifacts or interrupt/re-slice a
+  job already printing. Apply the shared contract at the next normal preparation
+  boundary. Virtual test-mode evidence remains explicitly simulated and cannot
+  authorize a physical print or claim a real-slicer verification.
+- Direct legacy printer API callers without this optional object keep their
+  established behavior; every newly prepared Design-loop request supplies it.
+  No arbitrary one-cycle stop, new objective or tire experiment is introduced.
 
 ## Geometry, validation and boundaries
 
@@ -143,7 +194,9 @@ formula and dimensional meaning for each family before implementing it.
 
 No FEA, automatic topology optimization, freehand CAD, tread, rim/bolt pattern,
 material models, multi-material export, physical printing or hardware operation
-is included. No server restart or experiment changes occur during development.
+is included. Profile-based printability and slice-only verification are included;
+real-world printing/strength guarantees are not. No server restart or experiment
+changes occur during development.
 
 ## Evidence and validation scope
 
@@ -162,6 +215,13 @@ Use isolated mutable stores and no device/network calls in tests. Cover:
    after profile changes and reloads. An invalid STL cannot be handed off.
 7. Short browser checks for selecting both design types, editing, generating,
    saving/reloading, viewing and downloading; no long full-system hardware test.
+8. Printability/support yes, no and unknown cases; required supports reach both
+  supported slicer adapters, conflicting/unsupported settings are visible,
+  legacy direct API requests without the new contract keep their behavior, and
+  stale STL/profile evidence is never reused. Include old Gyroid-loop and other
+  family requests, simulation/physical evidence separation, and a currently
+  printing resume state. Run bounded real slice-only checks and assert
+  upload/start/ejection transports are never invoked.
 
 Update user-facing Design Workspace documentation and the installed-provider
 contract. Include new assets in the explicit distribution manifests. Do not

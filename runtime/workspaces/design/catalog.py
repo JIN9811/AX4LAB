@@ -26,6 +26,8 @@ def _module_schema(value):
                 any(not isinstance(item, str) or item not in supported for item in items) or
                 len(items) != len(set(items))):
             raise ValueError(f"Invalid supported {key}")
+    if "display_order" in value and (type(value["display_order"]) is not int or not 0 <= value["display_order"] <= 1000):
+        raise ValueError("display_order must be an integer in [0, 1000]")
     return value
 
 
@@ -35,6 +37,13 @@ def _geometry_schema(value):
     if type(value.get("agent_handoff", False)) is not bool:
         raise ValueError("agent_handoff must be boolean")
     value = {**value, "agent_handoff": value.get("agent_handoff", False)}
+    for key, allowed in (("design_dimension", {"2d", "3d"}), ("dimension_mode", {"annular"})):
+        if key in value and (not isinstance(value[key], str) or value[key] not in allowed):
+            raise ValueError(f"Invalid {key}")
+    if "auxiliary_outputs" in value and value["auxiliary_outputs"] not in ([], ["section_svg"]):
+        raise ValueError("Invalid auxiliary_outputs")
+    if value.get("auxiliary_outputs") and value.get("design_dimension") != "2d":
+        raise ValueError("section_svg requires a planar design")
     modes = value.get("representations")
     if (not isinstance(modes, list) or not modes or
             any(not isinstance(mode, str) or not mode for mode in modes) or len(set(modes)) != len(modes)):
@@ -104,7 +113,7 @@ def source_files(record, module):
             raise ValueError("Provider source escapes installed module")
     paths = [RUNTIME_ROOT / name for name in (
         "workspaces/catalog.py", "workspaces/fields.py", "workspaces/design/catalog.py",
-        "workspaces/design/engine.py", "workspaces/design/contracts.py", "workspaces/design/meshing.py", "workspaces/design/tool_adapter.py",
+        "workspaces/design/engine.py", "workspaces/design/contracts.py", "workspaces/design/dimensions.py", "workspaces/design/meshing.py", "workspaces/design/tool_adapter.py",
         "mcp_tools/tpms_geometry.py", "mcp_tools/mesh_quality.py", "utils/source_identity.py")]
     paths.extend(sorted((RUNTIME_ROOT / "workspaces/design/providers").glob("*.py")))
     for path in paths:
@@ -133,6 +142,7 @@ class DesignCatalog:
     def __init__(self, root: Path | None = None):
         self.root = Path(root if root is not None else DEFAULT_ROOT).resolve()
         self.modules, self.errors = discover_modules(self.root, _module_schema)
+        self.modules.sort(key=lambda m: (m["descriptor"].get("display_order", 100), m["id"]))
         self.geometries = {}
         for module in self.modules:
             geometry_root = module["root"] / "geometries"

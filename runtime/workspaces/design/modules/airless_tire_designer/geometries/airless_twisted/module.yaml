@@ -1,0 +1,145 @@
+{
+  "schema": "ax4lab.geometry_provider.v1",
+  "agent_handoff": true,
+  "id": "airless_twisted",
+  "version": "1.0.0",
+  "label": "Twisted spoke web",
+  "representations": [
+    "spatial"
+  ],
+  "default_representation": "spatial",
+  "design_dimension": "3d",
+  "dimension_mode": "annular",
+  "stochastic": false,
+  "fields": [
+    {
+      "key": "outer_diameter_mm",
+      "label": "Outer diameter",
+      "type": "number",
+      "min": 10,
+      "max": 500,
+      "unit": "mm"
+    },
+    {
+      "key": "inner_diameter_mm",
+      "label": "Bore diameter",
+      "type": "number",
+      "min": 1,
+      "max": 490,
+      "unit": "mm"
+    },
+    {
+      "key": "width_mm",
+      "label": "Axial width",
+      "type": "number",
+      "min": 1,
+      "max": 300,
+      "unit": "mm"
+    },
+    {
+      "key": "phase_deg",
+      "label": "Phase",
+      "type": "number",
+      "min": -360,
+      "max": 360,
+      "unit": "deg"
+    },
+    {
+      "key": "inner_ring",
+      "label": "Inner ring",
+      "type": "boolean"
+    },
+    {
+      "key": "outer_ring",
+      "label": "Outer ring",
+      "type": "boolean"
+    },
+    {
+      "key": "inner_ring_thickness_mm",
+      "label": "Inner ring thickness",
+      "type": "number",
+      "min": 0.2,
+      "max": 80,
+      "unit": "mm"
+    },
+    {
+      "key": "outer_ring_thickness_mm",
+      "label": "Outer ring thickness",
+      "type": "number",
+      "min": 0.2,
+      "max": 80,
+      "unit": "mm"
+    },
+    {
+      "key": "spoke_count",
+      "label": "Spokes",
+      "type": "integer",
+      "min": 4,
+      "max": 64
+    },
+    {
+      "key": "spoke_thickness_mm",
+      "label": "Spoke thickness",
+      "type": "number",
+      "min": 0.2,
+      "max": 40,
+      "unit": "mm"
+    },
+    {
+      "key": "twist_deg",
+      "label": "Axial twist",
+      "type": "number",
+      "min": -90,
+      "max": 90,
+      "unit": "deg"
+    },
+    {
+      "key": "bow_mm",
+      "label": "Tangential bow",
+      "type": "number",
+      "min": -10,
+      "max": 10,
+      "unit": "mm"
+    }
+  ],
+  "defaults": {
+    "outer_diameter_mm": 60,
+    "inner_diameter_mm": 30,
+    "width_mm": 20,
+    "phase_deg": 0,
+    "inner_ring": true,
+    "outer_ring": true,
+    "inner_ring_thickness_mm": 2.4,
+    "outer_ring_thickness_mm": 2.4,
+    "spoke_count": 16,
+    "spoke_thickness_mm": 1.8,
+    "twist_deg": 20,
+    "bow_mm": 2
+  },
+  "design_family": "airless_spokes",
+  "parameter_roles": {
+    "outer_diameter_mm": "design",
+    "inner_diameter_mm": "design",
+    "width_mm": "design",
+    "phase_deg": "design",
+    "inner_ring": "design",
+    "outer_ring": "design",
+    "inner_ring_thickness_mm": "design",
+    "outer_ring_thickness_mm": "design",
+    "spoke_count": "design",
+    "spoke_thickness_mm": "design",
+    "twist_deg": "design",
+    "bow_mm": "design"
+  },
+  "representation_orientation_axes": {
+    "spatial": [
+      "z"
+    ]
+  },
+  "default_basis": "Small editable demonstration geometry, not a validated tire or literature optimum.",
+  "design_notes": [
+    "Diameters include enabled connection rings. All dimensions in mm; angles in degrees.",
+    "Geometry varies across axial width.",
+    "Printability is assessed separately against the selected printer/process profile."
+  ]
+}

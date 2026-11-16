@@ -1,0 +1,148 @@
+{
+  "schema": "ax4lab.geometry_provider.v1",
+  "agent_handoff": true,
+  "id": "airless_curved",
+  "version": "1.0.0",
+  "label": "Curved spokes",
+  "representations": [
+    "planar_extruded"
+  ],
+  "default_representation": "planar_extruded",
+  "design_dimension": "2d",
+  "dimension_mode": "annular",
+  "auxiliary_outputs": [
+    "section_svg"
+  ],
+  "stochastic": false,
+  "fields": [
+    {
+      "key": "outer_diameter_mm",
+      "label": "Outer diameter",
+      "type": "number",
+      "min": 10,
+      "max": 500,
+      "unit": "mm"
+    },
+    {
+      "key": "inner_diameter_mm",
+      "label": "Bore diameter",
+      "type": "number",
+      "min": 1,
+      "max": 490,
+      "unit": "mm"
+    },
+    {
+      "key": "width_mm",
+      "label": "Axial width",
+      "type": "number",
+      "min": 1,
+      "max": 300,
+      "unit": "mm"
+    },
+    {
+      "key": "phase_deg",
+      "label": "Phase",
+      "type": "number",
+      "min": -360,
+      "max": 360,
+      "unit": "deg"
+    },
+    {
+      "key": "inner_ring",
+      "label": "Inner ring",
+      "type": "boolean"
+    },
+    {
+      "key": "outer_ring",
+      "label": "Outer ring",
+      "type": "boolean"
+    },
+    {
+      "key": "inner_ring_thickness_mm",
+      "label": "Inner ring thickness",
+      "type": "number",
+      "min": 0.2,
+      "max": 80,
+      "unit": "mm"
+    },
+    {
+      "key": "outer_ring_thickness_mm",
+      "label": "Outer ring thickness",
+      "type": "number",
+      "min": 0.2,
+      "max": 80,
+      "unit": "mm"
+    },
+    {
+      "key": "spoke_count",
+      "label": "Spokes",
+      "type": "integer",
+      "min": 4,
+      "max": 64
+    },
+    {
+      "key": "spoke_thickness_mm",
+      "label": "Spoke thickness",
+      "type": "number",
+      "min": 0.2,
+      "max": 40,
+      "unit": "mm"
+    },
+    {
+      "key": "bow_mm",
+      "label": "Tangential bow",
+      "type": "number",
+      "min": -10,
+      "max": 10,
+      "unit": "mm"
+    },
+    {
+      "key": "endpoint_offset_deg",
+      "label": "Endpoint offset",
+      "type": "number",
+      "min": -60,
+      "max": 60,
+      "unit": "deg"
+    }
+  ],
+  "defaults": {
+    "outer_diameter_mm": 60,
+    "inner_diameter_mm": 30,
+    "width_mm": 20,
+    "phase_deg": 0,
+    "inner_ring": true,
+    "outer_ring": true,
+    "inner_ring_thickness_mm": 2.4,
+    "outer_ring_thickness_mm": 2.4,
+    "spoke_count": 16,
+    "spoke_thickness_mm": 1.8,
+    "bow_mm": 3,
+    "endpoint_offset_deg": 0
+  },
+  "design_family": "airless_spokes",
+  "parameter_roles": {
+    "outer_diameter_mm": "design",
+    "inner_diameter_mm": "design",
+    "width_mm": "design",
+    "phase_deg": "design",
+    "inner_ring": "design",
+    "outer_ring": "design",
+    "inner_ring_thickness_mm": "design",
+    "outer_ring_thickness_mm": "design",
+    "spoke_count": "design",
+    "spoke_thickness_mm": "design",
+    "bow_mm": "design",
+    "endpoint_offset_deg": "design"
+  },
+  "representation_orientation_axes": {
+    "planar_extruded": [
+      "z"
+    ]
+  },
+  "default_basis": "Small editable demonstration geometry, not a validated tire or literature optimum.",
+  "design_notes": [
+    "Diameters include enabled connection rings. All dimensions in mm; angles in degrees.",
+    "Planar XY section extruded along axial Z.",
+    "Printability is assessed separately against the selected printer/process profile."
+  ]
+}

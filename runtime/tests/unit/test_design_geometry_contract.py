@@ -134,7 +134,8 @@ def test_agent_capability_is_conservative_and_validated(tmp_path, capability):
 
 
 def test_all_shipped_geometries_intentionally_support_agent_handoff(catalog):
-    assert len(catalog.geometries) == 14
+    assert len(catalog.geometries) == 20
+    assert sum(r["module_id"] == MODULE for r in catalog.geometries.values()) == 14
     for record in catalog.geometries.values():
         # Read the declared contract, not a runtime permissive default.
         assert yaml.safe_load(record["descriptor_path"].read_text())["agent_handoff"] is True

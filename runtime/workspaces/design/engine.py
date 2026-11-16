@@ -8,6 +8,7 @@ import re
 
 from workspaces.fields import normalize_fields
 from .catalog import DesignCatalog, parameter_schema
+from .dimensions import normalize_size, OMITTED
 from utils.source_identity import attest_module_source, verify_loaded_source
 
 attest_module_source(__file__)
@@ -61,8 +62,10 @@ def normalize_request(request: dict, catalog: DesignCatalog) -> dict:
             parameters[field["key"]] = float(parameters[field["key"]])
         elif field["type"] == "vector":
             parameters[field["key"]] = [float(x) for x in parameters[field["key"]]]
-    size = _vector(request.get("specimen_size_mm", [30, 30, 30]), "specimen_size_mm", positive=True)
+    size = normalize_size(descriptor, parameters, request.get("specimen_size_mm", OMITTED))
     orientation = _vector(request.get("orientation_deg", [0, 0, 0]), "orientation_deg")
+    if descriptor.get("dimension_mode") == "annular" and orientation[:2] != [0, 0]:
+        raise ValueError("Annular geometry supports z orientation only")
     quality = request.get("quality", "final")
     if not isinstance(quality, str) or quality not in {"preview", "final"}:
         raise ValueError("quality must be preview or final")
