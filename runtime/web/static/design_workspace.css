@@ -35,3 +35,5 @@
 .design-job-error{width:100%;color:var(--muted);overflow-wrap:anywhere}
 @media(max-width:1000px){.design-columns{grid-template-columns:1fr}#design-viewer{height:360px}}
 @media(max-width:500px){.design-module{flex-wrap:wrap}.design-page .serial-toolbar{gap:10px}.workspace-fields{gap:12px}.design-module .workspace-launch img{width:48px;height:48px}.design-job>span:first-child{width:100%;flex-basis:100%}#design-viewer{height:300px}}
+.design-page #design-modules { grid-template-columns: 1fr; }
+.design-page #section-image { display: block; width: 100%; max-height: 360px; object-fit: contain; padding: 12px; background: #10202d; }

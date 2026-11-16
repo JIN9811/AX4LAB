@@ -8,6 +8,10 @@
 })(globalThis, function () {
   "use strict";
   const clone = (value) => JSON.parse(JSON.stringify(value));
+  const designTypes = (geometries) => ['2d', '3d'].filter(type => geometries.some(g => g.design_dimension === type));
+  const geometriesForType = (geometries, type) => type ? geometries.filter(g => g.design_dimension === type) : geometries;
+  const derivedSize = (geometry, values) => geometry.dimension_mode === 'annular'
+    ? [values.outer_diameter_mm, values.outer_diameter_mm, values.width_mm] : null;
   const parameters = (geometry, representation) =>
     geometry.representation_parameters?.[representation] || {
       fields: geometry.fields || [],
@@ -91,7 +95,7 @@
           );
         if (previous) {
           this.geometry = previous;
-        } else this.selectGeometry(this.geometries[0]?.id);
+        } else this.selectGeometry(geometriesForType(this.geometries, designTypes(this.geometries)[0])[0]?.id);
         return true;
       },
       rememberRepresentation() {
@@ -134,6 +138,8 @@
             this.draft,
             stateFor(this.draft, g, g.default_representation),
           );
+        if (this.draft && derivedSize(g, this.draft.parameters))
+          this.draft.specimen_size_mm = derivedSize(g, this.draft.parameters);
       },
       beginJobs() {
         return ++poll;
@@ -215,6 +221,8 @@
         model.draft.orientation_deg = values.orientation_deg;
         model.draft.seed = values.seed;
       }
+      if (derivedSize(model.geometry, model.draft.parameters))
+        model.draft.specimen_size_mm = derivedSize(model.geometry, model.draft.parameters);
       return clone(model.draft);
     }
     function dirty() {
@@ -235,9 +243,14 @@
         d = model.draft;
       $("design-editor").hidden = !g;
       if (!g) return;
+      const types = designTypes(model.geometries);
+      $('design-type-row').hidden = !types.length;
+      options($('design-type'), types.map(t => [t, t === '2d' ? '2D / Planar' : '3D / Spatial']), g.design_dimension);
+      $('geometry-label').textContent = types.length ? 'Pattern' : 'Geometry';
+      $('representation-row').hidden = Boolean(types.length);
       options(
         $("geometry-select"),
-        model.geometries.map((g) => [g.id, g.label]),
+        geometriesForType(model.geometries, g.design_dimension).map((g) => [g.id, g.label]),
         g.id,
       );
       options(
@@ -253,6 +266,7 @@
         (values) => {
           if (generation !== fieldGeneration) return;
           d.parameters = values;
+          if (derivedSize(g, values)) d.specimen_size_mm = derivedSize(g, values);
           dirty();
         },
       );
@@ -301,6 +315,7 @@
         },
       );
       const axes = orientationAxes(g, d.representation);
+      common.rows.specimen_size_mm.hidden = g.dimension_mode === 'annular';
       common.controls.orientation_deg.forEach((el, i) => {
         el.disabled = !axes.includes(["x", "y", "z"][i]);
       });
@@ -446,6 +461,11 @@
       updateAvailability();
     }
     $("refresh-modules").onclick = action(refresh);
+    $('design-type').onchange = () => {
+      readIfPresent();
+      model.selectGeometry(geometriesForType(model.geometries, $('design-type').value)[0]?.id);
+      renderFields(); dirty();
+    };
     $("geometry-select").onchange = () => {
       readIfPresent();
       model.selectGeometry($("geometry-select").value);
@@ -737,6 +757,10 @@
       $("design-viewer").dataset.jobId = job.id;
       $("result-download").href = job.artifact_urls.stl;
       $("result-download").hidden = false;
+      const section = job.artifact_urls.section_svg;
+      $('section-result').hidden = !section;
+      $('section-image').src = section || '';
+      $('section-download').href = section || '';
       $("viewer-empty").hidden = true;
       const receipt = job.receipt,
         checks = receipt.checks;
@@ -794,6 +818,7 @@
     window.addEventListener("pagehide", () => clearTimeout(timer));
   }
   return {
+    designTypes, geometriesForType, derivedSize,
     parameterGroups,
     normalizeColor,
     colorRGB,

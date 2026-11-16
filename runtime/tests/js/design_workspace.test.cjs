@@ -58,6 +58,27 @@ const geometry = {
   },
 };
 
+test('annular type filtering and derived dimensions survive switching families and modules', async () => {
+  const planar = {...geometry, id:'airless_straight', design_dimension:'2d', dimension_mode:'annular',
+    defaults:{outer_diameter_mm:60, width_mm:20}, representations:['planar_extruded'], default_representation:'planar_extruded'};
+  const spatial = {...planar, id:'airless_twisted', design_dimension:'3d', representations:['spatial'], default_representation:'spatial'};
+  assert.deepEqual(Design.designTypes([planar, spatial]), ['2d','3d']);
+  assert.deepEqual(Design.designTypes([geometry]), []);
+  assert.deepEqual(Design.geometriesForType([planar, spatial], '2d').map(g=>g.id), ['airless_straight']);
+  const model = Design.createModel();
+  await model.selectModule('tire', async()=>({geometries:[planar, spatial]}));
+  assert.deepEqual(model.draft.specimen_size_mm, [60,60,20]);
+  model.draft.parameters.outer_diameter_mm = 70;
+  model.draft.parameters.width_mm = 15;
+  model.selectGeometry('airless_twisted');
+  model.selectGeometry('airless_straight');
+  assert.deepEqual(Design.derivedSize(model.geometry, model.draft.parameters), [70,70,15]);
+  await model.selectModule('unit', async()=>({geometries:[geometry]}));
+  await model.selectModule('tire', async()=>({geometries:[planar, spatial]}));
+  assert.deepEqual(model.draft.specimen_size_mm, [70,70,15]);
+  assert.equal(model.draft.geometry_id, 'airless_straight');
+});
+
 test("metadata renders every field kind and preserves hidden values in submission", () => {
   const el = root();
   const fields = [
