@@ -28,6 +28,7 @@ import json
 import os
 import re
 import subprocess
+import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -888,6 +889,11 @@ class PrusaSlicerRunner:
         source = Path(stl_path)
         output_path = self._output_path(source, specimen_id)
         printing_requirements = (experiment_spec or {}).get("printing_requirements")
+        if printing_requirements is not None:
+            # Each checked attempt owns a fresh destination; an old artifact
+            # must never be certified against a new STL/profile after no output.
+            attempt_dir = Path(tempfile.mkdtemp(prefix="slice-", dir=output_path.parent))
+            output_path = attempt_dir / output_path.name
         resolved_print_settings = None
         if printing_requirements is not None:
             from copy import deepcopy
@@ -961,10 +967,23 @@ class PrusaSlicerRunner:
         ] + self._slicer_option_args(experiment_spec)
         if printing_requirements is not None:
             # The checked profile must actually be consumed by the executable.
-            forbidden = {'--rotate', '--rotate-x', '--rotate-y', '--scale', '--scale-to-fit', '--load'}
+            forbidden = {'--rotate', '--rotate-x', '--rotate-y', '--scale', '--scale-to-fit'}
             if any(str(arg).split('=')[0] in forbidden for arg in argv):
                 return {'ok':False, 'failure_code':'PRINT_CHECK_CONFLICTING_ARGUMENTS'}
-            argv.extend(['--load', self._profile_path(printer_profile, slicer_profile_hint)])
+            checked_profile = self._profile_path(printer_profile, slicer_profile_hint)
+            # Existing documented templates may already load this exact profile.
+            # Normalize them to one server-owned argument, rejecting other loads.
+            normalized = []
+            arguments = iter(argv)
+            for argument in arguments:
+                if argument == '--load' or argument.startswith('--load='):
+                    loaded = (next(arguments, '') if argument == '--load'
+                              else argument.split('=', 1)[1])
+                    if not loaded or Path(loaded).resolve() != Path(checked_profile).resolve():
+                        return {'ok':False, 'failure_code':'PRINT_CHECK_CONFLICTING_ARGUMENTS'}
+                else:
+                    normalized.append(argument)
+            argv = normalized + ['--load', checked_profile]
         start = time.perf_counter()
         try:
             result = subprocess.run(
@@ -2045,6 +2064,8 @@ class PrinterAgenticWorkflow:
                 "elapsed_sec": slice_result.get("elapsed_sec"),
                 "failure_code": slice_result.get("failure_code"),
                 "simulated": bool(slice_result.get("simulated", False)),
+                **({'printing_requirements': slice_result['printing_requirements']}
+                   if slice_result.get('printing_requirements') is not None else {}),
             },
             "gcode_validation": gcode_validation,
             "prusalink": {

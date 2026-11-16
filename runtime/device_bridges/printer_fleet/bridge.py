@@ -286,6 +286,9 @@ class BambuStudioSlicerRunner:
         safe_id = self._safe_name(specimen_id or source.stem)
         output_dir = (output_root / safe_id).resolve()
         output_dir.mkdir(parents=True, exist_ok=True)
+        if (experiment_spec or {}).get("printing_requirements") is not None:
+            # Isolate retries without accepting stale outputs from prior slices.
+            output_dir = Path(tempfile.mkdtemp(prefix="slice-", dir=output_dir))
         export_path = output_dir / f"{safe_id}.gcode.3mf"
         slicer_profile = {
             "ok": True,
