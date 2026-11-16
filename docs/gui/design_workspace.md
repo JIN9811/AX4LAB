@@ -2,6 +2,8 @@
 
 Open **Design** from the workspace launcher, or `/design`, on the server PC.
 Select **Metamaterial Unit Cell Designer**, a geometry and its representation.
+**Airless Tire Designer** is an independent module below it, with its own enable
+state and **2D / Planar** and **3D / Spatial** pattern selectors.
 The installed descriptors supply the controls, units, defaults and available modes.
 The page separates **Design variables** from editable **Fixed / numerical settings**.
 Open **Parameter guide & sources** for definitions, default-value rationale and
@@ -76,10 +78,57 @@ finite-specimen volume fraction is a result, not a substitute for measured mass.
 `final_geometry_valid=true` means numerical geometry validation, never mechanical
 validation or print approval. `manufacturing_ready` remains false. New-family
 Specimen preparation reuses the verified receipt, still runs mesh and actual-STL
-wall checks, and stops at the existing manufacturing **review required** boundary.
-No slicing/printing is authorized by generation. Unmeasured strength/SEA, mass,
-cost and duration stay unassessed/null. Explicit legacy Gyroid keeps its existing
-manufacturing policy; legacy requests without the new contract retain their path.
+wall/process checks, then advances to local slicing when preflight passes. There
+is no blanket non-Gyroid rejection. Every new Design-loop preparation, including
+legacy Gyroid, carries `printing_requirements` to the existing printer adapters.
+Gyroid parameter/fixture rules and active-print resume are unchanged. Generation
+alone never authorizes a physical print. Unmeasured strength/SEA, mass, cost and
+duration stay unassessed/null until the appropriate evidence exists.
+
+## Airless tire spokes
+
+Planar patterns have a constant XY section through their width. Spatial patterns
+change along Z: this changes geometry, not just the camera view.
+
+| Type | Patterns | Family-specific controls |
+| --- | --- | --- |
+| 2D / Planar | Straight, curved, sinusoidal, honeycomb | Endpoint offset, bow, waves, or radial/circumferential repeats |
+| 3D / Spatial | Twisted webs, crossed struts | Twist/bow or axial bays, connection offset and strut diameter |
+
+Common controls include outer/bore diameter, width, phase and independent inner
+and outer rings. Defaults are 60 mm outer diameter, 30 mm bore, 20 mm width.
+Size is derived as `[outer diameter, outer diameter, width]`; conflicting crop
+boxes are rejected. Planar results include an actual mid-width STL section SVG.
+Color changes the viewer only. These geometries do not predict tire mechanics.
+
+**Check printability** uses the selected server-owned profile and local slicer.
+It cannot upload, print or eject. Checks are immutable receipts, separate from
+geometry; changing geometry or resolved profiles marks earlier checks stale.
+`support_required` is true, false or null (unassessed). Required supports reach
+per-job Bambu JSON or Prusa CLI options without changing saved defaults.
+The conservative surface check does not exempt unverified bridges. Unknown
+support removal is not a pass. Physical preparation requires a passed real slice.
+An operator-verified `support_removal_verified: true` in the experiment specification
+records a removal assessment; it cannot replace missing support toolpaths.
+
+Isolated Bambu Studio 02.07.01.57, X2D 0.4 mm, PLA, 0.2 mm layer validation:
+
+- All six defaults generated valid STLs and G-code; the four planar defaults passed.
+- Crossed struts produced support; removal remains unassessed.
+- Twisted webs conservatively request support, but automatic slicing emitted none:
+  that default is **not print-checked**.
+- No physical output, support-removal or tire load test was performed. Prusa option
+  mapping is tested; the six-family real CLI check used Bambu only.
+
+To generate a larger tire, use module `airless_tire_designer`, geometry
+`airless_straight`, provider version `1.0.0`, and for example
+`parameters: {"outer_diameter_mm": 70, "width_mm": 15}`. Omit the derived
+`specimen_size_mm`; do not attach Gyroid wall/cell parameters. Existing fixture
+limits still apply, so a 60 mm tire cannot enter a 30 mm experiment contract.
+
+`GET /api/design/printer-profiles` lists choices. Submit `profile_id` and a unique
+`idempotency_key` to `POST /api/design/jobs/{id}/print-checks`; GET lists retained
+checks with their `current` status. Paths and device commands are not accepted.
 
 See the [mathematical/source catalog](../../system/references/metamaterial_geometry_catalog.md)
 for formulas, conventions, physical-width tolerances, tested defaults, known
@@ -132,7 +181,7 @@ after installing new source code. Receipts remain tied to their original source.
 ### Use the same designs through DesignAgent
 
 The normal research dialogue and DesignAgent inputs now discover the installed
-catalog, including all fourteen geometry IDs. Specify the geometry, **actual XYZ
+catalog, including fourteen unit-cell and six tire IDs. Specify the geometry, **actual XYZ
 specimen dimensions**, material and that family's parameters. For example:
 
 ```json

@@ -26,7 +26,7 @@ The geometry descriptor uses `ax4lab.geometry_provider.v1`, ID `study_cubic`,
 version `1.0.0`, `representations: [strut]`, `default_representation: strut`,
 and typed `fields`/`defaults` (copy the reviewed Simple Cubic descriptor shape).
 Set `agent_handoff: false` for manual-only providers (also the conservative default
-if omitted). Only a literal boolean is accepted. The fourteen shipped providers
+if omitted). Only a literal boolean is accepted. The twenty shipped providers
 explicitly set it true; Design and Specimen reject manual-only providers, and
 the GUI discloses the boundary. This flag is not manufacturing approval.
 
@@ -88,7 +88,7 @@ bounded decision context for the explicit candidate pool, not as search authorit
 
 ## Scientific and license scope
 
-All fourteen supplied geometries are independent mathematical implementations.
+All supplied geometries are independent mathematical implementations.
 The preserved Gyroid sheet writer is `mcp_tools/tpms_geometry.py`. New TPMS use
 audited Fourier nodal approximations and locally calibrated physical sheets;
 struts use unions of segment capsules; honeycombs use extruded segment bands;
@@ -106,3 +106,31 @@ PyAuxetic is AGPL research context. None of their implementation code is bundled
 The package's own LICENSE applies to this independent implementation (currently
 no open-source redistribution grant); existing vendored viewer resources retain
 their bundled notices.
+
+## Independent annular modules
+
+`airless_tire_designer` uses `display_order: 20`; the unit-cell module uses 10.
+Descriptors declare `design_dimension: 2d|3d`, `dimension_mode: annular`, and
+planar providers declare `auxiliary_outputs: [section_svg]`. Missing metadata
+retains existing box/representation behavior. Annular dimensions derive from
+outer diameter and width. Explicit inconsistent boxes and XY rotations fail.
+
+Planar fields are unions of distance-to-centerline bands and analytic annuli.
+Curves use quadratic tangential bow `4*b*t*(1-t)`; sinusoidal centerlines use
+`A*sin(2*pi*k*t)`. Hexagonal graphs are rolled around the annulus with a periodic
+seam. Twisted webs rotate the planar section continuously by `twist*z/width`;
+their thickness is in-section, not a constant 3D normal thickness. Crossed struts
+are capsules on an explicit radial/axial graph. Providers bound sampling and work
+and reject disconnected or unresolved geometry. Rings overlap spoke endpoints.
+
+`section_svg` is generated from the accepted STL's closed Z=0 contours. Receipts
+pin both artifacts; serving either checks every expected hash and containment.
+No SVG scripts, external links or user HTML are embedded.
+
+Printability uses the shared `utils.printing_requirements` contract, not geometry
+receipt mutation. New preparations preserve the exported STL axes; local slicers
+resolve actual profiles and apply supports only to job-local settings. Missing
+evidence stays null. `LocalPrintChecker` constructs local runners only, never a
+printer manager or workflow. Existing direct printer calls that omit the optional
+contract remain compatible. New opted-in preparations cannot reuse unverified
+pre-sliced URLs/files. Active-print resume is outside this preparation boundary.

@@ -60,7 +60,8 @@ assert not any(n in sys.modules for n in ('numpy', 'trimesh', 'serial'))
 from workspaces.design.catalog import DesignCatalog
 catalog = DesignCatalog()
 assert not catalog.errors, catalog.errors
-assert len(catalog.geometries) == 14
+assert len(catalog.geometries) == 20
+assert len([g for (m,g) in catalog.geometries if m == 'airless_tire_designer']) == 6
 assert Path(sys.modules['workspaces.design.catalog'].__file__).is_relative_to(root)
 for record in catalog.geometries.values():
     assert 'utils/source_identity.py' in record['source_files']
