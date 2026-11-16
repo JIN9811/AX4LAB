@@ -40,6 +40,12 @@ const root = () => {
   return doc.createElement("div");
 };
 const all = (el) => [el, ...el.children.flatMap(all)];
+test('print check labels distinguish unknown, failed, passed and stale evidence', () => {
+  assert.equal(Design.printCheckLabel(null), 'Not checked');
+  assert.match(Design.printCheckLabel({current:true,result:{printing_requirements:{printable:null,support_required:true,reasons:['support_removal_unassessed']}}}), /Unassessed.*Required.*support_removal/);
+  assert.match(Design.printCheckLabel({current:false,result:{printing_requirements:{printable:true,support_required:false}}}), /Stale/);
+  assert.match(Design.printCheckLabel({current:true,result:{printing_requirements:{printable:true,support_required:false}}}), /Passed.*Not required/);
+});
 const geometry = {
   id: "third_shape",
   version: "1.0.0",

@@ -40,7 +40,7 @@ def _bounded_normal_chords(mesh, indices, limit):
     return np.asarray(results)
 
 
-def inspect_wall_thickness(stl_path, minimum_mm=0.4, *, max_samples=4096):
+def inspect_wall_thickness(stl_path, minimum_mm=0.4, *, max_samples=4096, exclude_crop=True):
     minimum_mm = float(minimum_mm)
     if not math.isfinite(minimum_mm) or minimum_mm <= 0:
         raise ValueError("minimum wall thickness must be positive and finite")
@@ -59,10 +59,10 @@ def inspect_wall_thickness(stl_path, minimum_mm=0.4, *, max_samples=4096):
         centers = mesh.triangles_center
         # An inward ray near the crop rim may hit the crop end, rather than
         # the opposite sheet surface. Measure the interior wall, not rim length.
-        report["excluded_crop_band_mm"] = minimum_mm
+        report["excluded_crop_band_mm"] = minimum_mm if exclude_crop else 0
         on_crop = np.any((centers-mesh.bounds[0] <= minimum_mm)
                          | (mesh.bounds[1]-centers <= minimum_mm), axis=1)
-        indices = np.flatnonzero(~on_crop)
+        indices = np.flatnonzero(~on_crop) if exclude_crop else np.arange(len(centers))
         if len(indices) == 0:
             return {**report, "reason": "no_interior_sheet_faces"}
         if len(indices) > max_samples:

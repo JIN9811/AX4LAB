@@ -704,6 +704,12 @@ class PrusaSlicerRunner:
         constraints = spec.get("constraints") if isinstance(spec.get("constraints"), dict) else {}
         merged_options = {**constraints, **spec, **print_options}
         args: list[str] = []
+        if spec.get("printing_requirements") is not None:
+            from utils.printing_requirements import support_enabled, check_support_override
+            enabled = support_enabled(spec["printing_requirements"])
+            check_support_override(spec, enabled)
+            args.extend(["--support-material", "--support-material-auto", "--no-support-material-buildplate-only"]
+                        if enabled else ["--no-support-material"])
         layer_height = self._float_option(merged_options, "layer_height_mm", 0.2, min_value=0.02, max_value=1.0)
         first_layer_height = self._float_option(
             merged_options,
@@ -881,6 +887,24 @@ class PrusaSlicerRunner:
             return {"ok": False, "failure_code": "SLICER_INPUT_MISSING", "slicer_settings": settings}
         source = Path(stl_path)
         output_path = self._output_path(source, specimen_id)
+        printing_requirements = (experiment_spec or {}).get("printing_requirements")
+        resolved_print_settings = None
+        if printing_requirements is not None:
+            from copy import deepcopy
+            from utils.printing_requirements import bind_requirements
+            from device_bridges.printer_fleet.print_checks import prepare_prusa_support
+            try:
+                bind_requirements({'stl_path':str(source), 'experiment_spec':experiment_spec})
+                experiment_spec = deepcopy(experiment_spec)
+                experiment_spec.pop('printing_requirements')
+                if not simulate:
+                    printing_requirements, resolved_print_settings = prepare_prusa_support(source,
+                        self._profile_path(printer_profile, slicer_profile_hint),
+                        {**experiment_spec, 'printing_requirements':printing_requirements},
+                        self._slicer_option_args(experiment_spec))
+                    experiment_spec['printing_requirements'] = printing_requirements
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                return {'ok':False, 'failure_code':'PRINT_PROCESS_INVALID', 'error':str(exc)}
         settings = self._settings_snapshot(
             source=source,
             output_path=output_path,
@@ -900,6 +924,9 @@ class PrusaSlicerRunner:
                 f"; VIRTUAL PRUSASLICER OUTPUT\n; specimen_id={specimen_id}\n; source={source}\nM84\n",
                 encoding="utf-8",
             )
+            if printing_requirements is not None:
+                from utils.printing_requirements import finalize_print_check
+                printing_requirements = finalize_print_check(printing_requirements, source, output_path, settings, simulated=True)
             return {
                 "ok": True,
                 "sliced_path": str(output_path),
@@ -908,6 +935,7 @@ class PrusaSlicerRunner:
                 "elapsed_sec": 0.0,
                 "failure_code": None,
                 "simulated": True,
+                **({'printing_requirements':printing_requirements} if printing_requirements is not None else {}),
                 "slicer_settings": settings,
             }
         if not self.config.enabled:
@@ -931,6 +959,12 @@ class PrusaSlicerRunner:
             )
             for item in self.config.command_template
         ] + self._slicer_option_args(experiment_spec)
+        if printing_requirements is not None:
+            # The checked profile must actually be consumed by the executable.
+            forbidden = {'--rotate', '--rotate-x', '--rotate-y', '--scale', '--scale-to-fit', '--load'}
+            if any(str(arg).split('=')[0] in forbidden for arg in argv):
+                return {'ok':False, 'failure_code':'PRINT_CHECK_CONFLICTING_ARGUMENTS'}
+            argv.extend(['--load', self._profile_path(printer_profile, slicer_profile_hint)])
         start = time.perf_counter()
         try:
             result = subprocess.run(
@@ -952,8 +986,16 @@ class PrusaSlicerRunner:
                 "slicer_settings": settings,
             }
         elapsed = time.perf_counter() - start
+        if printing_requirements is not None and result.returncode == 0 and output_path.exists():
+            from utils.printing_requirements import finalize_print_check
+            printing_requirements = finalize_print_check(printing_requirements, source, output_path,
+                {'resolved_profile':resolved_print_settings, 'command':argv})
+            if printing_requirements['printable'] is not True:
+                return {'ok':False, 'failure_code':'PRINT_CHECK_NOT_PASSED',
+                        'printing_requirements':printing_requirements, 'sliced_path':str(output_path)}
         return {
             "ok": result.returncode == 0 and output_path.exists(),
+            **({'printing_requirements':printing_requirements} if printing_requirements is not None else {}),
             "sliced_path": str(output_path) if output_path.exists() else None,
             "stdout": result.stdout,
             "stderr": result.stderr,

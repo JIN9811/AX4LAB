@@ -419,6 +419,8 @@ class SpecimenMakingAgent(BaseAgent):
         tool_result = printer_response
         settings = self._dict_value(tool_result.get("slicer_settings"), tool_result.get("settings"))
         slicer_result = self._dict_value(tool_result.get("slicer_result"))
+        printing_requirements = (slicer_result.get('printing_requirements') or
+            tool_result.get('printing_requirements') or spec.get('printing_requirements'))
         from utils.slicer_mass import slicer_mass_evidence
         from utils.printer_wait_timing import slicer_duration_evidence
         mass_evidence = slicer_mass_evidence(tool_result)
@@ -462,6 +464,7 @@ class SpecimenMakingAgent(BaseAgent):
         gcode_path = self._first_value(tool_result.get("sliced_path"), settings.get("output_gcode_path"), default="")
         design_hash = str(spec.get("candidate_fingerprint") or self._stable_digest({"candidate_id": candidate, "spec": spec}))
         digital_thread = {
+            "printing_requirements": printing_requirements,
             "candidate_id": candidate,
             "specimen_id": specimen_id,
             "design_hash": design_hash,
@@ -1194,13 +1197,10 @@ class SpecimenMakingAgent(BaseAgent):
             state.current_experiment_spec = deepcopy(spec)
             if manufacturing.get("ok") is not True or manufacturing.get("manufacturability_status") != "pass":
                 return blocked_specimen_result(state, spec, geometry_result, mesh_result, manufacturing)
-            # Only the existing Gyroid-sheet manufacturing capability can pass.
-            # Project its REAL fields for the unchanged fabrication pipeline.
             request = spec["geometry_request"]
-            if request["geometry_id"] != "gyroid" or request["representation"] != "sheet":
-                raise RuntimeError("No fabrication capability for explicit geometry family")
-            spec.update(request["parameters"], orientation_deg=request["orientation_deg"][2],
-                        relative_density=spec["geometry_receipt"]["volume_fraction"])
+            if request["geometry_id"] == "gyroid" and request["representation"] == "sheet":
+                spec.update(request["parameters"], orientation_deg=request["orientation_deg"][2],
+                            relative_density=spec["geometry_receipt"]["volume_fraction"])
             explicit_prepared = (geometry_payload, geometry_result, mesh_result, manufacturing)
         else:
             explicit_prepared = None
@@ -1248,7 +1248,7 @@ class SpecimenMakingAgent(BaseAgent):
             "wall_thickness_mm": wall,
             "relative_density": float(spec.get("relative_density", 0.32)),
             "anisotropy_ratio": float(spec.get("anisotropy_ratio", 1.0)),
-            "orientation_deg": float(spec.get("orientation_deg", 0.0)),
+            "orientation_deg": float(spec.get("orientation_deg", 0.0)) if explicit_prepared is None else 0.0,
             "defect_seed": int(spec.get("defect_seed", state.loop_count + 1)),
             "defect_ratio": float(spec.get("defect_ratio", 0.0)),
             "skin_thickness_mm": float(spec.get("skin_thickness_mm", 0.0)),
@@ -1263,6 +1263,7 @@ class SpecimenMakingAgent(BaseAgent):
             if optional_key in spec and spec[optional_key] not in (None, "", []):
                 geometry_payload[optional_key] = spec[optional_key]
         if explicit_prepared is not None:
+            geometry_payload = explicit_prepared[0]
             geometry_result = explicit_prepared[1]
         else:
             geometry_result = yield ("geometry.generate_metamaterial_stl", geometry_payload)
@@ -1288,6 +1289,8 @@ class SpecimenMakingAgent(BaseAgent):
             {
                 "stl_path": geometry_result.get("stl_path"),
                 "printer_profile": str(spec.get("printer_profile")),
+                "require_printability": True,
+                "experiment_spec": spec,
                 "material": str(spec.get("material")),
                 "constraints": {
                     **constraints,
@@ -1330,6 +1333,9 @@ class SpecimenMakingAgent(BaseAgent):
                           "candidate_id":candidate,"fabrication_report":report,
                           "manufacturability":manufacturability_result}})
 
+        from utils.printing_requirements import initial_requirements
+        spec["printing_requirements"] = manufacturability_result.get("printing_requirements") or initial_requirements(geometry_result["stl_path"])
+        state.current_experiment_spec = spec
         handoff_result = yield (
             "artifact.create_specimen_handoff",
             {
@@ -1356,6 +1362,7 @@ class SpecimenMakingAgent(BaseAgent):
             "candidate_id": candidate,
             "stl_path": geometry_result.get("stl_path"),
             "handoff_package_path": handoff_result.get("handoff_package_path"),
+            "printing_requirements": spec["printing_requirements"],
             "printer_profile": str(spec.get("printer_profile")),
             "material": str(spec.get("material")),
             "slicer_profile_hint": str(spec.get("slicer_profile_hint")),
@@ -1636,7 +1643,7 @@ class SpecimenMakingAgent(BaseAgent):
                 "analysis_uses_top_bottom_platens": True,
                 "top_cap_enabled": top_cap_enabled,
                 "bottom_cap_enabled": bottom_cap_enabled,
-                "skin_thickness_mm": geometry_payload["skin_thickness_mm"],
+                "skin_thickness_mm": geometry_payload.get("skin_thickness_mm", 0.0),
             },
             "expected_mass_g": fabrication_report.get("process_plan", {}).get("estimated_mass_g"),
             "mass_evidence": fabrication_report.get("process_plan", {}).get("mass_evidence", {}),

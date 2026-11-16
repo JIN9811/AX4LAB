@@ -49,6 +49,11 @@ def register_printer_tools(
 
     def printer_prepare(payload: dict[str, Any]) -> dict[str, Any]:
         normalized = dict(payload or {})
+        from utils.printing_requirements import bind_requirements
+        try:
+            normalized = bind_requirements(normalized)
+        except (OSError, ValueError, TypeError) as exc:
+            return {"ok":False, "status":"blocked", "failure_code":"PRINT_REQUIREMENTS_INVALID", "message":str(exc)}
         if selected_provider(normalized) == "prusa_mk4s":
             try:
                 placement = placement_from_payload(normalized)

@@ -13,7 +13,9 @@ def install_design_workspace(app, paths, templates):
         with lock:
             if instance is None:
                 from .service import DesignService
-                instance = DesignService(paths.memory_root, paths.artifact_root)
+                from .print_checks import LocalPrintChecker
+                checker = LocalPrintChecker(paths) if hasattr(paths, 'runtime_root') else None
+                instance = DesignService(paths.memory_root, paths.artifact_root, print_checker=checker)
             return instance
 
     def shutdown():

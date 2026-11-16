@@ -14,13 +14,16 @@ from .profiles import DesignError, Store
 
 
 class DesignService:
-    def __init__(self, memory_root, artifact_root, *, catalog=None, executor=None, max_pending=2):
+    def __init__(self, memory_root, artifact_root, *, catalog=None, executor=None, max_pending=2, print_checker=None):
         if type(max_pending) is not int or not 1 <= max_pending <= 2:
             raise ValueError('Design supports one active and at most one queued job')
         self.catalog = catalog or DesignCatalog()
         self.store = Store(Path(memory_root)/'design_workspace')
         self.artifact_root = Path(artifact_root).absolute()/'design_workspace'
         self.executor = executor
+        self.print_checker = print_checker
+        self.print_stores = {}
+        self.print_lock = threading.Lock()
         self.max_pending = max_pending
         self.lock = threading.RLock()
         self.condition = threading.Condition(self.lock)
@@ -234,6 +237,23 @@ class DesignService:
                 raise DesignError('not_found', 'Artifact not available')
             stl = verify_receipt(job, self.artifact_root/job_id, job['receipt'])
             return stl.parent / ARTIFACTS[artifact_id][0]
+
+    def printer_profiles(self):
+        if self.print_checker is None: return []
+        return self.print_checker.profiles()
+
+    def print_checks(self, job_id, *, profile_id=None, idempotency_key=None):
+        from .print_checks import PrintCheckStore
+        stl = self.artifact(job_id, 'stl')
+        with self.lock:
+            store = self.print_stores.setdefault(job_id, PrintCheckStore(stl.parent.parent/'print_checks', self.print_checker))
+        if profile_id is None: return store.results(stl)
+        if not self.print_lock.acquire(blocking=False): raise DesignError('queue_full', 'Print check already running')
+        try:
+            with self.lock:
+                if self.active is not None: raise DesignError('queue_full', 'Wait for geometry generation')
+            return store.check(stl, profile_id, idempotency_key)
+        finally: self.print_lock.release()
 
     def _run(self):
         while True:

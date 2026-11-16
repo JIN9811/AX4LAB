@@ -95,3 +95,11 @@ def resolve_profile(path: Path, stack: tuple[Path, ...] = ()) -> dict:
     merged.pop('inherits', None)
     merged.pop('include', None)
     return merged
+
+
+def support_process_profile(profile: dict, requirements: dict) -> dict:
+    from utils.printing_requirements import support_enabled
+    result = copy.deepcopy(profile)
+    result.update(enable_support="1" if support_enabled(requirements) else "0",
+                  support_on_build_plate_only="0", support_type="normal(auto)")
+    return result

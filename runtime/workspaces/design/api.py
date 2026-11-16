@@ -79,6 +79,11 @@ class ModuleState(Payload):
     enabled: StrictBool
 
 
+class PrintCheck(Payload):
+    profile_id: str = Field(min_length=1, max_length=128, pattern=r'^[A-Za-z0-9_-]+$')
+    idempotency_key: str = Field(min_length=1, max_length=128, pattern=r'^[A-Za-z0-9_-]+$')
+
+
 def create_router(service, templates=None):
     router = APIRouter(route_class=LocalBoundedRoute)
 
@@ -153,6 +158,18 @@ def create_router(service, templates=None):
     @router.get('/api/design/jobs')
     def jobs():
         return call(lambda s:{'jobs':s.jobs()})
+
+    @router.get('/api/design/printer-profiles')
+    def printer_profiles():
+        return call(lambda s:{'profiles':s.printer_profiles()})
+
+    @router.get('/api/design/jobs/{job_id}/print-checks')
+    def print_checks(job_id: str):
+        return call(lambda s:{'checks':s.print_checks(job_id)})
+
+    @router.post('/api/design/jobs/{job_id}/print-checks')
+    def print_check(job_id: str, body: PrintCheck):
+        return call(lambda s:s.print_checks(job_id, **body.model_dump()))
 
     @router.post('/api/design/jobs', status_code=202)
     def submit(body: Submit):

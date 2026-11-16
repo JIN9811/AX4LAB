@@ -1,5 +1,8 @@
 """Explicit numerical entry points; never submit an AgentContext or device registry."""
 def execute(job, payload):
+    if job == 'geometry.printability':
+        from mcp_tools.printability import assess_mesh_printability
+        return assess_mesh_printability(payload['stl_path'], payload['process'])
     if job == 'geometry.design_generate':
         from pathlib import Path
         from workspaces.design.catalog import DesignCatalog

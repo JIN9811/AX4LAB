@@ -54,6 +54,10 @@
       <p id="result-checks" class="hint"></p>
       <a id="result-download" class="btn" hidden>Download STL</a>
       <details id="section-result" hidden><summary>2D section</summary><img id="section-image" alt="Accepted STL mid-width section"><a id="section-download" class="btn">Download SVG</a></details>
+      <div id="print-check-controls" hidden>
+        <div class="design-actions"><label>Printer profile<select id="printer-profile"></select></label><button id="check-print" class="btn">Check printability</button></div>
+        <p id="print-check-status" class="hint" role="status">Not checked</p>
+      </div>
     </section>
   </div>
   <section class="panel" aria-label="Job history"><div class="panel-title-row"><h2>Jobs</h2><span class="hint">Latest 20</span></div><div id="design-jobs"></div></section>

@@ -151,6 +151,13 @@
       },
     };
   }
+  function printCheckLabel(record) {
+    if (!record) return 'Not checked';
+    if (record.current === false) return 'Stale — run a new check';
+    const result = record.result || {}, r = result.printing_requirements;
+    if (!r) return result.error || result.failure_code || 'Unavailable';
+    return `${r.printable === true ? 'Passed' : r.printable === false ? 'Failed' : 'Unassessed'} · Support: ${r.support_required === true ? 'Required' : r.support_required === false ? 'Not required' : 'Unassessed'}${r.reasons?.length ? ' · ' + r.reasons.join(', ') : ''}`;
+  }
   function boot() {
     const $ = (id) => document.getElementById(id);
     if (!$("design-page")) return;
@@ -766,7 +773,22 @@
         checks = receipt.checks;
       $("result-checks").textContent =
         `${receipt.final_geometry_valid ? "Final geometry valid" : "Preview only"} · Watertight: ${checks.watertight ? "Yes" : "No"} · Volume fraction: ${(receipt.volume_fraction * 100).toFixed(1)}% · Manufacturing ready: No`;
+      $('print-check-controls').hidden = false;
+      $('print-check-status').textContent = 'Not checked';
+      const savedChecks = await api(`/jobs/${job.id}/print-checks`);
+      if (desiredJob === job.id) $('print-check-status').textContent = printCheckLabel(savedChecks.checks[0]);
     }
+    $('check-print').onclick = action(async () => {
+      const jobId = loadedJob, profileId = $('printer-profile').value;
+      if (!jobId || !profileId) throw Error('Select a printer profile');
+      $('check-print').disabled = true;
+      $('print-check-status').textContent = 'Checking local slice…';
+      try {
+        const result = await api(`/jobs/${jobId}/print-checks`, 'POST', {
+          profile_id:profileId, idempotency_key:crypto.randomUUID()});
+        if (loadedJob === jobId) $('print-check-status').textContent = printCheckLabel(result);
+      } finally { $('check-print').disabled = false; }
+    });
     $("reset-camera").onclick = () => {
       if (viewer) {
         viewer.camera.setPosition(1, -1, 1);
@@ -802,6 +824,8 @@
       renderModules();
       await refreshProfiles();
       await pollJobs();
+      const printers = await api('/printer-profiles');
+      options($('printer-profile'), printers.profiles.map(p=>[p.id,p.label]), printers.profiles[0]?.id);
       if (data.errors.length)
         message(data.errors.map((e) => e.message).join("; "), true);
     })();
@@ -818,6 +842,7 @@
     window.addEventListener("pagehide", () => clearTimeout(timer));
   }
   return {
+    printCheckLabel,
     designTypes, geometriesForType, derivedSize,
     parameterGroups,
     normalizeColor,

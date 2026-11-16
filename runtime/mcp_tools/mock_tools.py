@@ -902,6 +902,11 @@ def _check_manufacturability(payload: dict[str, Any]) -> dict[str, Any]:
     if "geometry_request" in payload:
         from agents.design.geometry_adapter import check_manufacturing
         return check_manufacturing(payload)
+    if payload.get("require_printability"):
+        from mcp_tools.printability import manufacturing_report
+        legacy_payload = {key:value for key,value in payload.items() if key != "require_printability"}
+        legacy_payload["constraints"] = {**payload.get("constraints", {}), "_geometry_unsliced": True}
+        return manufacturing_report(payload, _check_manufacturability(legacy_payload))
     constraints = payload.get("constraints", {})
     constraints = constraints if isinstance(constraints, dict) else {}
     mesh_report = payload.get("mesh_report", {})
@@ -1005,6 +1010,7 @@ def _create_specimen_handoff(payload: dict[str, Any]) -> dict[str, Any]:
         "geometry_result": geometry_result,
         "mesh_result": payload.get("mesh_result", {}),
         "manufacturability_result": payload.get("manufacturability_result", {}),
+        "printing_requirements": payload.get("experiment_spec", {}).get("printing_requirements"),
     }
     handoff_path.write_text(json.dumps(handoff_package, ensure_ascii=True, indent=2), encoding="utf-8")
     return {

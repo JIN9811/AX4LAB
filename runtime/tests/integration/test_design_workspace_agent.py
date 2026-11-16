@@ -63,6 +63,19 @@ def state_for(value, **contract):
         run_metadata={"orchestrator_design_contract": {"geometry_request": value, **contract}})
 
 
+def prepare_to_handoff(state, context):
+    """Exercise real preparation; never dispatch handoff or device execution."""
+    steps = SpecimenMakingAgent()._prepare_fabrication_steps(state, context)
+    sent = None
+    try:
+        while True:
+            name, payload = steps.send(sent)
+            if name == 'artifact.create_specimen_handoff': return payload
+            sent = context.tools.call(name, payload)
+    finally:
+        steps.close()
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("value", [request("schwarz_p"), request("spinodoid", seed=42), request()])
 async def test_registered_graph_final_stl_and_specimen_reuse(context, value):
@@ -94,16 +107,14 @@ async def test_registered_graph_final_stl_and_specimen_reuse(context, value):
     state.current_experiment_spec = deepcopy(spec)
     state.stage = Stage.SPECIMEN
     before = len(context.tools.calls)
-    prepared = await SpecimenMakingAgent().run(state, context)
+    prepared = prepare_to_handoff(state, context)
     assert [name for name, _ in context.tools.calls[before:]] == [
         "geometry.check_mesh_quality", "geometry.check_manufacturability"]
-    assert prepared.success is False
-    assert prepared.data["failure_code"] == "MANUFACTURABILITY_REJECTED"
-    assert prepared.data["specimen_result"]["manufacturability"]["manufacturability_status"] == "review_required"
-    report = prepared.data["fabrication_report"]
-    assert report["digital_thread"]["geometry_receipt"] == receipt
-    assert report["process_plan"]["estimated_mass_g"] is None
-    assert next(g for g in report["quality_gates"] if g["gate"] == "manufacturability")["status"] == "review_required"
+    manufacturing = prepared['manufacturability_result']
+    assert manufacturing['manufacturability_status'] == 'pass'
+    assert manufacturing['printing_requirements']['printable'] is None
+    assert manufacturing['expected_mass_g'] is None
+    assert prepared['experiment_spec']['geometry_receipt'] == receipt
     assert state.current_experiment_spec["geometry_request"] == spec["geometry_request"]
 
 
@@ -201,21 +212,21 @@ async def test_bad_receipt_regenerates_same_request_seed_and_rechecks(context, d
     else: Path(spec["geometry_result"]["stl_path"]).with_name("receipt.json").unlink()
     state.current_experiment_spec = spec
     before = len(context.tools.calls)
-    prepared = await SpecimenMakingAgent()._prepare_fabrication_async(state, context)
+    prepared = prepare_to_handoff(state, context)
     calls = context.tools.calls[before:]
     assert [name for name, _ in calls] == ["geometry.generate_metamaterial_stl",
         "geometry.check_mesh_quality", "geometry.check_manufacturability"]
     assert calls[0][1]["geometry_request"] == spec["geometry_request"]
     assert calls[0][1]["geometry_request"]["seed"] == 42
-    assert prepared.success is False
+    assert prepared['manufacturability_result']['printing_requirements']['printable'] is None
     repaired = state.current_experiment_spec
-    assert repaired["geometry_receipt"] == prepared.data["fabrication_report"]["digital_thread"]["geometry_receipt"]
-    assert repaired["geometry_result"] == prepared.data["specimen_result"]["geometry_result"]
+    assert repaired["geometry_receipt"] == prepared['experiment_spec']['geometry_receipt']
+    assert repaired["geometry_result"] == prepared['geometry_result']
     retry_start = len(context.tools.calls)
-    retry = await SpecimenMakingAgent()._prepare_fabrication_async(state, context)
+    retry = prepare_to_handoff(state, context)
     assert [name for name, _ in context.tools.calls[retry_start:]] == [
         "geometry.check_mesh_quality", "geometry.check_manufacturability"]
-    assert retry.data["specimen_result"]["geometry_receipt"] == repaired["geometry_receipt"]
+    assert retry['experiment_spec']['geometry_receipt'] == repaired["geometry_receipt"]
 
 
 def test_nested_request_fingerprint_and_lock_include_seed_and_family(context):

@@ -320,6 +320,19 @@ class BambuStudioSlicerRunner:
             return self._blocked("BAMBU_XY_SPEED_PROFILE_INVALID", error=str(exc))
         slicer_profile["xy_speed_scale"] = xy_speed_evidence
 
+        printing_requirements = None
+        resolved_print_settings = None
+        if (experiment_spec or {}).get("printing_requirements") is not None:
+            from .print_checks import prepare_bambu_support
+            try:
+                if extra_args:
+                    raise ValueError("Print checks do not accept untracked slicer argument overrides")
+                effective_load_settings, printing_requirements, resolved_print_settings = prepare_bambu_support(
+                    source, output_dir, effective_load_settings, effective_load_filaments, experiment_spec)
+                auto_orient = False  # The assessed/exported STL defines the build axes.
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                return self._blocked("PRINT_PROCESS_INVALID", error=str(exc))
+
         orientation = {"enabled": False}
         original_source = source
         # Orient before explicit placement: rotating an already translated
@@ -416,7 +429,7 @@ class BambuStudioSlicerRunner:
             }
 
         outputs = [path for path in self._candidate_outputs(output_dir) if path.resolve() not in before]
-        if not outputs:
+        if not outputs and printing_requirements is None:
             outputs = self._candidate_outputs(output_dir)
         outputs = sorted(outputs, key=lambda path: path.stat().st_mtime if path.exists() else 0, reverse=True)
         selected = outputs[0] if outputs else None
@@ -464,10 +477,19 @@ class BambuStudioSlicerRunner:
         data = selected.read_bytes()
         from utils.printer_wait_timing import sliced_duration_seconds
         from utils.slicer_mass import sliced_mass_grams
+        if printing_requirements is not None:
+            from utils.printing_requirements import finalize_print_check
+            printing_requirements = finalize_print_check(printing_requirements, original_source, selected,
+                {"resolved_profiles":resolved_print_settings, "print_start_settings":print_start_settings,
+                 "slicer":resolved, "orientation":"exported_STL"})
+            if printing_requirements["printable"] is not True:
+                return self._blocked("PRINT_CHECK_NOT_PASSED", printing_requirements=printing_requirements,
+                    sliced_artifact_path=str(selected), slicer_profile=slicer_profile)
         return {
             "ok": True,
             "tool": "printer.bambu.slice_artifact",
             "status": "sliced_not_published",
+            **({"printing_requirements":printing_requirements} if printing_requirements is not None else {}),
             "source_path": str(original_source),
             "orientation": orientation,
             "sliced_artifact_path": str(selected),

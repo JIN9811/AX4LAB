@@ -254,6 +254,8 @@ def finalize_steps(agent, state, ctx, prepared, candidate, decision):
     evaluation["validity"].update(status="pass", reasons=[], source="verified final serialized geometry receipt")
     selected["candidate_status"] = "selected"
     selected["expected_volume_mm3"] = selected["geometry_receipt"]["volume_mm3"]
+    from utils.printing_requirements import initial_requirements
+    selected["printing_requirements"] = initial_requirements(generated["stl_path"])
     evaluation["cost"]["volume"].update(value=selected["expected_volume_mm3"], status="serialized_mesh")
     ledger = [deepcopy(selected if c["candidate_id"] == selected["candidate_id"] else c) for c in prepared["ranked"]]
     for item in ledger:
@@ -360,7 +362,8 @@ def specimen_geometry_steps(state, ctx, spec):
     manufacturing = yield ("geometry.check_manufacturability", {"stl_path": geometry["stl_path"],
         "geometry_request": request, "geometry_receipt": spec["geometry_receipt"],
         "mesh_report": mesh["mesh_report"], "constraints": spec.get("constraints", {}),
-        "printer_profile": spec["printer_profile"], "material": spec["material"]})
+        "printer_profile": spec["printer_profile"], "material": spec["material"],
+        "experiment_spec": spec})
     return payload, geometry, mesh, manufacturing
 
 
@@ -387,13 +390,8 @@ def blocked_specimen_result(state, spec, geometry, mesh, manufacturing):
 
 
 def check_manufacturing(payload):
-    """CPU-worker check boundary: geometry evidence never certifies printing.
-
-    Gyroid sheet retains its existing manufacturing rules. Other providers have
-    no verified overhang/bridge/fixture policy yet and report pending evidence,
-    alongside the same actual-STL wall inspection (not nominal strut diameter).
-    """
-    from mcp_tools.wall_thickness import inspect_wall_thickness
+    """Shared mesh/process preflight; final acceptance belongs to the slicer."""
+    from mcp_tools.printability import manufacturing_report
     request = normalize_request(payload["geometry_request"], DesignCatalog())
     constraints = deepcopy(payload.get("constraints") or {})
     receipt = payload.get("geometry_receipt") or {}
@@ -402,19 +400,5 @@ def check_manufacturing(payload):
         constraints.update(request["parameters"], geometry_type="gyroid",
             relative_density=receipt.get("volume_fraction"), _geometry_unsliced=True)
         return _check_manufacturability({key: value for key, value in
-            {**payload, "constraints": constraints}.items() if key != "geometry_request"})
-    required_wall = max(float(constraints.get(key, .4)) for key in
-                        ("minimum_feature_size_mm", "min_wall_thickness_mm", "fdm_min_wall_thickness_mm"))
-    wall = inspect_wall_thickness(payload["stl_path"], required_wall)
-    reasons = ["family_manufacturing_evidence_unavailable"]
-    if not payload.get("mesh_report", {}).get("ok"):
-        reasons.append("mesh_checks_failed")
-    if wall.get("status") != "pass":
-        reasons.append("generated_mesh_minimum_wall_" + str(wall.get("status")))
-    return {"ok": False, "tool": "geometry.check_manufacturability",
-        "manufacturability_status": "review_required", "reject_reasons": reasons,
-        "expected_mass_g": None, "expected_print_time_min": None,
-        "wall_thickness_verification": wall, "minimum_feature_size_mm": required_wall,
-        "overhang_risk": "unassessed", "unsupported_island_risk": "unassessed",
-        "compression_fixture_status": "unassessed", "warnings": [
-            "Provider numerical calibration and final receipt are not physical printability evidence."]}
+            {**payload, "constraints": constraints, "require_printability": True}.items() if key != "geometry_request"})
+    return manufacturing_report(payload)
