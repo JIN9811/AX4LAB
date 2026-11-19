@@ -6,22 +6,26 @@ attest_module_source(__file__)
 
 
 MAX_GRID_POINTS = 4_251_528  # Includes the two closure samples on each axis.
+MAX_PROVIDER_GRID_POINTS = 9_000_000  # Bounded opt-in for installed, measured providers.
 
 
-def validate_grid_shape(shape):
+def validate_grid_shape(shape, *, max_points=MAX_GRID_POINTS):
+    if type(max_points) is not int or not 8 <= max_points <= MAX_PROVIDER_GRID_POINTS:
+        raise ValueError('Invalid sampling budget')
     if (not isinstance(shape, (list, tuple)) or len(shape) != 3 or
             any(type(n) is not int or n < 2 for n in shape)):
         raise ValueError("Sampling grid requires three integer axis counts >= 2")
-    if math.prod(n + 2 for n in shape) > MAX_GRID_POINTS:
+    if math.prod(n + 2 for n in shape) > max_points:
         raise ValueError(f"Required grid {shape} exceeds numerical resource budget; "
                          "increase minimum thickness or reduce dimensions")
     return tuple(shape)
 
 
-def create_grid(request, shape=None):
+def create_grid(request, shape=None, *, max_points=MAX_GRID_POINTS):
     import numpy as np
     size = np.asarray(request["specimen_size_mm"], dtype=float)
-    shape = validate_grid_shape(shape if shape is not None else [request["resolution"]] * 3)
+    shape = validate_grid_shape(shape if shape is not None else [request["resolution"]] * 3,
+                                max_points=max_points)
     axes = [np.linspace(-extent / 2, extent / 2, n) for extent, n in zip(size, shape)]
     world = np.meshgrid(*axes, indexing="ij")
     x, y, z = np.deg2rad(request["orientation_deg"])
@@ -51,20 +55,35 @@ def mesh_field(grid, result, stl_path):
         raise ValueError("Provider bounds do not match sampled domain")
     spacing = np.asarray(grid["spacing_mm"])
     bounds = np.asarray(grid["bounds_mm"])
-    padded = np.pad(field, 1, constant_values=max(1., float(field.max())))
-    vertices, faces, _, _ = marching_cubes(padded, level=0, spacing=spacing, gradient_direction="descent")
-    vertices += bounds[0] - spacing
-    vertices = np.clip(vertices, bounds[0], bounds[1])
-    # Snap only float32-roundoff distance from a grid plane before STL welding.
-    planes = np.round((vertices - bounds[0]) / spacing) * spacing + bounds[0]
-    vertices = np.where(np.abs(vertices - planes) <= np.finfo(np.float32).eps * (bounds[1] - bounds[0]), planes, vertices)
-    mesh = trimesh.Trimesh(vertices=vertices.astype(np.float32), faces=faces, process=True)
-    mesh.update_faces(mesh.nondegenerate_faces())
-    mesh.update_faces(mesh.unique_faces())
-    mesh.remove_unreferenced_vertices()
+    def extract(offset=0.):
+        padded = np.pad(field+offset, 1, constant_values=max(1., float(field.max())+offset))
+        vertices, faces, _, _ = marching_cubes(padded, level=0, spacing=spacing, gradient_direction="descent")
+        vertices += bounds[0] - spacing
+        vertices = np.clip(vertices, bounds[0], bounds[1])
+        # Snap only float32-roundoff distance from a grid plane before STL welding.
+        planes = np.round((vertices - bounds[0]) / spacing) * spacing + bounds[0]
+        vertices = np.where(np.abs(vertices - planes) <= np.finfo(np.float32).eps * (bounds[1] - bounds[0]), planes, vertices)
+        candidate = trimesh.Trimesh(vertices=vertices.astype(np.float32), faces=faces, process=True)
+        candidate.update_faces(candidate.nondegenerate_faces())
+        candidate.update_faces(candidate.unique_faces())
+        candidate.remove_unreferenced_vertices()
+        return candidate
+    mesh=extract()
+    level_offset=0.
+    if not mesh.is_watertight and (result.get('regularize_nodal_zero_level') is True
+                                  or result.get('regularize_ring_zero_level') is True):
+        # Nodal or capsule/ring intersections on sample planes can collapse faces
+        # during float32 STL welding. One bounded field-level perturbation avoids
+        # that degeneracy; never smooth, fill holes, or relax downstream checks.
+        tolerance=2*np.finfo(np.float32).eps*float(np.max(bounds[1]-bounds[0]))
+        candidate=extract(tolerance)
+        if candidate.is_watertight:
+            mesh=candidate
+            level_offset=float(tolerance)
     mesh.export(stl_path)
     metadata = {key: value for key, value in result.items() if key not in {"field", "bounds_mm"}}
     metadata.update(field_bounds_mm=bounds.tolist(), spacing_mm=spacing.tolist(),
+                    numerical_field_offset=level_offset,
                     grid_shape=list(grid["shape"]),
                     sampled_solid_fraction=float(np.count_nonzero(field < 0) / field.size),
                     sampling="uniform_finite_domain", boundary_closure="one_voxel_padding_clamped_to_domain",

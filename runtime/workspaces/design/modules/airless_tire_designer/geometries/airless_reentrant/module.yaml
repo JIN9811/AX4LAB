@@ -1,0 +1,329 @@
+{
+  "meshing_strategy": "planar_extrusion",
+  "schema": "ax4lab.geometry_provider.v1",
+  "agent_handoff": true,
+  "id": "airless_reentrant",
+  "version": "1.0.0",
+  "label": "Re-entrant honeycomb",
+  "representations": [
+    "planar_extruded"
+  ],
+  "default_representation": "planar_extruded",
+  "design_dimension": "2d",
+  "dimension_mode": "annular",
+  "auxiliary_outputs": [
+    "section_svg"
+  ],
+  "stochastic": false,
+  "fields": [
+    {
+      "key": "outer_diameter_mm",
+      "label": "Outer diameter",
+      "type": "number",
+      "min": 10,
+      "max": 500,
+      "unit": "mm",
+      "description": "Overall outer envelope, including the outer ring when enabled. This is not the spoke-centerline diameter."
+    },
+    {
+      "key": "inner_diameter_mm",
+      "label": "Bore diameter",
+      "type": "number",
+      "min": 1,
+      "max": 490,
+      "unit": "mm",
+      "description": "Diameter of the empty central bore. The inner ring grows outward from this radius; this is not the spoke-root diameter."
+    },
+    {
+      "key": "width_mm",
+      "label": "Axial width",
+      "type": "number",
+      "min": 1,
+      "max": 300,
+      "unit": "mm",
+      "description": "Total tire width along Z. Planar cells are extruded through this width; spatial cells vary along Z."
+    },
+    {
+      "key": "phase_deg",
+      "label": "Pattern rotation",
+      "type": "number",
+      "min": -360,
+      "max": 360,
+      "unit": "deg",
+      "description": "Common rotation of the repeated pattern around Z. It does not change the cell shape or its local inclination."
+    },
+    {
+      "key": "inner_ring",
+      "label": "Inner ring",
+      "type": "boolean",
+      "description": "Include the annular connection ring at the bore; this is a geometric ring, not a material or hub model."
+    },
+    {
+      "key": "outer_ring",
+      "label": "Outer ring",
+      "type": "boolean",
+      "description": "Include the annular connection ring at the outside; this is not a composite shear-band or tread model."
+    },
+    {
+      "key": "inner_ring_thickness_mm",
+      "label": "Inner ring thickness",
+      "type": "number",
+      "min": 0.2,
+      "max": 80,
+      "unit": "mm",
+      "description": "Radial thickness measured outward from the bore. Used only while the inner ring is enabled.",
+      "visible_when": {
+        "field": "inner_ring",
+        "equals": true
+      }
+    },
+    {
+      "key": "outer_ring_thickness_mm",
+      "label": "Outer ring thickness",
+      "type": "number",
+      "min": 0.2,
+      "max": 80,
+      "unit": "mm",
+      "description": "Radial thickness measured inward from the outer envelope. Used only while the outer ring is enabled.",
+      "visible_when": {
+        "field": "outer_ring",
+        "equals": true
+      }
+    },
+    {
+      "key": "spoke_thickness_mm",
+      "label": "Cell-wall thickness",
+      "type": "number",
+      "min": 0.2,
+      "max": 40,
+      "unit": "mm",
+      "description": "Width of the wall in the XY section. It is independent of tire axial width, ring thickness and repetition count."
+    },
+    {
+      "key": "circumferential_repeats",
+      "label": "Circumferential cell repeats",
+      "type": "integer",
+      "min": 4,
+      "max": 64,
+      "description": "Number of periodic repeats around the tire. Each repeat contains two staggered hexagon columns; this is not the total cell count.",
+      "visible_when": {
+        "field": "placement_mode",
+        "equals": "counts"
+      }
+    },
+    {
+      "key": "cell_angle_deg",
+      "label": "Cell angle",
+      "type": "number",
+      "min": -70,
+      "max": -1,
+      "unit": "deg",
+      "description": "Negative inclined-wall angle in the unwrapped plane. Geometric re-entrance does not certify a negative Poisson ratio after rolling or printing."
+    },
+    {
+      "key": "wall_length_ratio",
+      "label": "Wall length ratio h/l",
+      "type": "number",
+      "min": 0.1,
+      "max": 5,
+      "description": "Tangential straight wall length h divided by inclined wall length l. Independent of angle and wall thickness."
+    },
+    {
+      "key": "placement_mode",
+      "label": "Placement basis",
+      "type": "enum",
+      "options": [
+        "counts",
+        "cell_size"
+      ],
+      "description": "Counts use explicit integer repeats. Cell size fits target pitch to the nearest whole number of repeats; effective dimensions are reported."
+    },
+    {
+      "key": "circumferential_cell_size_mm",
+      "label": "Target circumferential cell size",
+      "type": "number",
+      "min": 0.2,
+      "max": 500,
+      "step": 0.05,
+      "description": "Target full repeat pitch at the mean bore/outer radius; hexagons use two staggered columns per repeat.",
+      "unit": "mm",
+      "visible_when": {
+        "field": "placement_mode",
+        "equals": "cell_size"
+      }
+    },
+    {
+      "key": "cell_tilt_deg",
+      "label": "Cell tangential tilt",
+      "type": "number",
+      "min": -45,
+      "max": 45,
+      "step": 0.05,
+      "description": "Periodic shear: tangential offset = radial distance × tan(tilt). Not a rigid rotation of the whole tire.",
+      "unit": "deg"
+    },
+    {
+      "key": "wall_radial_gradient",
+      "label": "Radial wall taper",
+      "type": "number",
+      "min": -0.4,
+      "max": 0.4,
+      "step": 0.05,
+      "description": "Wall width factor 1 + gradient × (2s-1), from root to tip. Zero keeps uniform thickness."
+    },
+    {
+      "key": "tangential_wall_ratio",
+      "label": "Tangential / inclined wall thickness",
+      "type": "number",
+      "min": 0.5,
+      "max": 2,
+      "step": 0.05,
+      "description": "Thickness multiplier for tangential walls; inclined walls retain the base thickness."
+    },
+    {
+      "key": "cell_radial_scale",
+      "label": "Cell radial stretch",
+      "type": "number",
+      "min": 0.5,
+      "max": 2,
+      "step": 0.05,
+      "description": "Radial stretch of the unwrapped cell before rolling. Changes the effective angle/aspect ratio."
+    },
+    {
+      "key": "cell_radial_phase",
+      "label": "Radial cell phase",
+      "type": "number",
+      "min": 0,
+      "max": 1,
+      "step": 0.05,
+      "description": "Translation measured in radial cell periods before radial clipping."
+    },
+    {
+      "key": "radial_cell_bias",
+      "label": "Radial cell-size grading",
+      "type": "number",
+      "min": -0.5,
+      "max": 0.5,
+      "step": 0.05,
+      "description": "Monotone radial placement warp preserving the inner and outer attachment radii."
+    },
+    {
+      "key": "joint_blend_mm",
+      "label": "Joint blend width",
+      "type": "number",
+      "min": 0,
+      "max": 5,
+      "unit": "mm",
+      "description": "Polynomial implicit smooth union only at tire ring joins. Not an exact circular fillet radius; zero preserves the legacy union."
+    }
+  ],
+  "defaults": {
+    "outer_diameter_mm": 142,
+    "inner_diameter_mm": 82,
+    "width_mm": 28,
+    "phase_deg": 0,
+    "inner_ring": true,
+    "outer_ring": true,
+    "inner_ring_thickness_mm": 2,
+    "outer_ring_thickness_mm": 2,
+    "spoke_thickness_mm": 1.62,
+    "circumferential_repeats": 16,
+    "cell_angle_deg": -30,
+    "wall_length_ratio": 2,
+    "placement_mode": "counts",
+    "circumferential_cell_size_mm": 21.991148575128552,
+    "cell_tilt_deg": 0,
+    "wall_radial_gradient": 0,
+    "tangential_wall_ratio": 1,
+    "cell_radial_scale": 1.1026577908435842,
+    "cell_radial_phase": 0,
+    "radial_cell_bias": 0,
+    "joint_blend_mm": 0
+  },
+  "design_family": "airless_spokes",
+  "parameter_roles": {
+    "outer_diameter_mm": "design",
+    "inner_diameter_mm": "design",
+    "width_mm": "design",
+    "phase_deg": "design",
+    "inner_ring": "design",
+    "outer_ring": "design",
+    "inner_ring_thickness_mm": "design",
+    "outer_ring_thickness_mm": "design",
+    "spoke_thickness_mm": "design",
+    "circumferential_repeats": "design",
+    "cell_angle_deg": "design",
+    "wall_length_ratio": "design",
+    "placement_mode": "design",
+    "circumferential_cell_size_mm": "design",
+    "cell_tilt_deg": "design",
+    "wall_radial_gradient": "design",
+    "tangential_wall_ratio": "design",
+    "cell_radial_scale": "design",
+    "cell_radial_phase": "design",
+    "radial_cell_bias": "design",
+    "joint_blend_mm": "design"
+  },
+  "representation_orientation_axes": {
+    "planar_extruded": [
+      "z"
+    ]
+  },
+  "default_basis": "Literature-inspired common envelope: 142 mm outer diameter, 82 mm bore, 28 mm width and 2 mm rings (Kim et al., Fig. 4; OD derived from the 2+26+2 mm radial section). Fig. 4 reference: AC=16, CR=14 mm, CH=14 mm, VF=0.30, minimum wall 1.62 mm. Wall width and AC use those values. AX4LAB chooses angle -30 degrees, h/l=2 and radial stretch 1.1026577908435842 to obtain a 14 mm radial pitch at the reference radius; those choices are not reported paper values. The section is extruded through 28 mm, so CH is not an independent geometry variable. No exact VF or mechanical equivalence is asserted.",
+  "design_notes": [
+    "Free radial span = (outer diameter - bore diameter) / 2 minus the enabled ring thicknesses. The generator adds a half-wall overlap at enabled ring attachments.",
+    "Field limits are software admission bounds. Defaults are editable comparison starting points, not a paper optimum or mechanical certification.",
+    "Angle and h/l independently control the unwrapped cell. Circumferential repeats fix the inclined length; radial rows are derived and boundary cells are clipped to the rings. Rolling changes the local physical angle away from the reference radius.",
+    "The cited study motivates angle, wall length and thickness as separate variables; this is an independently implemented geometry, not a reproduced performance result.",
+    "The h/l ratio must exceed 2 |sin(angle)| to prevent crossed walls. The actual pore must remain wider than the wall.",
+    "Placement count and target cell size are alternative inputs. The validated effective layout reports fitted periods; inactive controls are retained in profiles but excluded from active SDL parameters."
+  ],
+  "parameter_sections": [
+    {
+      "id": "tire",
+      "label": "Tire parameters",
+      "fields": [
+        "outer_diameter_mm",
+        "inner_diameter_mm",
+        "width_mm",
+        "placement_mode",
+        "phase_deg",
+        "inner_ring",
+        "outer_ring",
+        "inner_ring_thickness_mm",
+        "outer_ring_thickness_mm",
+        "circumferential_repeats",
+        "circumferential_cell_size_mm",
+        "cell_tilt_deg",
+        "joint_blend_mm"
+      ]
+    },
+    {
+      "id": "unit_cell",
+      "label": "Unit-cell parameters",
+      "fields": [
+        "spoke_thickness_mm",
+        "cell_angle_deg",
+        "wall_length_ratio",
+        "wall_radial_gradient",
+        "tangential_wall_ratio",
+        "cell_radial_scale",
+        "cell_radial_phase",
+        "radial_cell_bias"
+      ]
+    }
+  ],
+  "research_sources": [
+    {
+      "title": "Kim et al. (2024): cylindrical TPMS versus honeycomb and re-entrant spokes",
+      "url": "https://doi.org/10.1007/s40684-023-00587-4"
+    },
+    {
+      "title": "Seshadri et al. (2023): hexagonal, auxetic and hybrid tire spoke concepts",
+      "url": "https://doi.org/10.1007/s12008-022-01144-0"
+    }
+  ],
+  "representation_labels": {
+    "planar_extruded": "Extruded wall"
+  }
+}

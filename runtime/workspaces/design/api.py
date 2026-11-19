@@ -1,5 +1,6 @@
 """Loopback/same-origin Design API; host paths are never request inputs."""
 import ipaddress
+import re
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, HTTPException, Request
@@ -10,6 +11,28 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from .profiles import DesignError
 
 MAX_BODY = 65536
+
+
+def artifact_download_name(request, artifact_id):
+    """Name exports from the accepted request, never the current editable draft.
+
+    Archive basenames and receipts stay immutable; historical jobs gain readable
+    downloads without renaming any files used by agent/print consumers.
+    """
+    from .engine import request_sha256
+    from .jobs import ARTIFACTS
+    def slug(value):
+        return re.sub(r'[^A-Za-z0-9_-]+', '-', str(value)).strip('-_')[:64] or 'geometry'
+    parameters = request['parameters']
+    if request['module_id'] == 'airless_tire_designer':
+        dimensions = '_'.join(f'{label}{parameters[key]:g}' for label, key in (
+            ('od', 'outer_diameter_mm'), ('id', 'inner_diameter_mm'), ('w', 'width_mm'))) + 'mm'
+    else:
+        dimensions = 'x'.join(f'{value:g}' for value in request['specimen_size_mm']) + 'mm'
+    stem = '_'.join((slug(request['geometry_id']), slug(request['representation']),
+                     dimensions, request_sha256(request)[:12]))
+    suffix = '_section.svg' if artifact_id == 'section_svg' else '.' + ARTIFACTS[artifact_id][0].rsplit('.', 1)[1]
+    return stem + suffix
 
 
 def local_only(request):
@@ -155,6 +178,10 @@ def create_router(service, templates=None):
     def validate(body: Validate):
         return call(lambda s:s.validate(body.request))
 
+    @router.post('/api/design/layout')
+    def layout(body: Validate):
+        return call(lambda s:s.layout(body.request))
+
     @router.get('/api/design/jobs')
     def jobs():
         return call(lambda s:{'jobs':s.jobs()})
@@ -188,7 +215,8 @@ def create_router(service, templates=None):
         from .jobs import ARTIFACTS
         def download(s):
             path = s.artifact(job_id, artifact_id)
-            name, mime = ARTIFACTS[artifact_id]
+            _, mime = ARTIFACTS[artifact_id]
+            name = artifact_download_name(s.job(job_id)['receipt']['request'], artifact_id)
             return FileResponse(path, filename=name, media_type=mime, headers={
                 'X-Content-Type-Options':'nosniff', 'Content-Security-Policy':"default-src 'none'; sandbox"})
         return call(download)

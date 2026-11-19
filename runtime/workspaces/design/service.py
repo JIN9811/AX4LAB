@@ -8,7 +8,7 @@ import uuid
 
 from .catalog import DesignCatalog
 from .contracts import geometry_input_contract
-from .engine import normalize_request, request_sha256
+from .engine import normalize_request, request_sha256, describe_request
 from .jobs import TERMINAL, contained, verify_receipt
 from .profiles import DesignError, Store
 
@@ -102,17 +102,22 @@ class DesignService:
             self.store.save(data)
             return deepcopy(data['modules'][module_id])
 
-    def validate(self, request):
+    def layout(self, request):
+        return self.validate(request, layout_only=True)
+
+    def validate(self, request, *, layout_only=False):
         with self.lock:
             try:
-                normalized = normalize_request(request, self.catalog)
+                normalized = normalize_request(request, self.catalog, check_sampling=not layout_only)
                 record = self.catalog.resolve(normalized['module_id'], normalized['geometry_id'], normalized['provider_version'])
+                description = describe_request(normalized, self.catalog, include_layout=layout_only)
             except (ValueError, TypeError, KeyError) as exc:
                 raise DesignError('invalid_request', str(exc)) from exc
             if not self.module_state(normalized['module_id'])['enabled']:
                 raise DesignError('module_disabled', 'Module disabled for new requests')
             return {'ok':True, 'request':normalized, 'request_sha256':request_sha256(normalized),
-                    'source_fingerprint':record['source_fingerprint']}
+                    **({'geometry_validated':False} if layout_only else {}),
+                    'source_fingerprint':record['source_fingerprint'], **description}
 
     def _profile_payload(self, payload):
         if not isinstance(payload, dict) or set(payload) != {'name', 'request'}:
@@ -153,7 +158,8 @@ class DesignService:
         with self.lock:
             result = deepcopy(self._lookup('profiles', profile_id))
             try:
-                self.validate(result['request'])
+                # Present migrated controls without silently rewriting saved revisions.
+                result['request'] = self.validate(result['request'])['request']
                 result['available'] = True
             except DesignError as exc:
                 result.update(available=False, unavailable_reason=str(exc))

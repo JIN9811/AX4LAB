@@ -40,6 +40,203 @@ const root = () => {
   return doc.createElement("div");
 };
 const all = (el) => [el, ...el.children.flatMap(all)];
+test('hybrid preview identifies zones and joining band without claiming an STL', () => {
+  assert.equal(Design.placementPreviewLabel({kind:'labelled_assembly'}),'Zone A / B & joining band · not an STL');
+  assert.equal(Design.placementPreviewLabel({kind:'placement_only'}),'Envelope & cell placement · not an STL');
+  assert.equal(Design.placementPreviewLabel({kind:'envelope_only'}),'Envelope & rings · not an STL');
+});
+test('annular editor partitions unit-cell and tire placement fields without dropping inputs', () => {
+  const g={dimension_mode:'annular',fields:['wall','od','count','band','resolution'].map(key=>({key})),
+    parameter_roles:{resolution:'fixed'},parameter_sections:[
+      {id:'tire',label:'Tire parameters',fields:['od']},
+      {id:'placement',label:'Placement',fields:['count']},
+      {id:'unit_cell',label:'Unit-cell parameters',fields:['wall','band']}]};
+  const columns=Design.parameterColumns(g,'sheet');
+  assert.deepEqual(columns.unit.flatMap(s=>s.fields),['wall','band']);
+  assert.deepEqual(columns.tire.flatMap(s=>s.fields),['od','count']);
+  assert.deepEqual(Design.parameterGroups(g,'sheet').settings,['resolution']);
+  assert.deepEqual(Design.parameterColumns({...g,dimension_mode:'box'},'sheet').tire,[]);
+});
+test('accepted result association compares request values rather than property order or display state', () => {
+  const a={module_id:'airless',geometry_id:'honeycomb',provider_version:'1',representation:'planar',
+    parameters:{wall:.4,od:142},specimen_size_mm:[142,142,15],orientation_deg:[0,0,0],seed:null,quality:'final',resolution:128};
+  const b={...a,parameters:{od:142,wall:.4},receipt:{}};
+  assert.equal(Design.sameDesign(a,b),true);
+  assert.equal(Design.sameDesign(a,{...b,parameters:{od:142,wall:.5}}),false);
+  assert.equal(Design.sameDesign(a,{...b,geometry_id:'primitive'}),false);
+  assert.equal(Design.sameDesign(a,{...b,resolution:96}),false);
+  assert.equal(Design.sameDesign(a,null),false);
+});
+test('hybrid assembly controls belong to the tire column, separate from wall dimensions', () => {
+  const g={dimension_mode:'annular',fields:['wall','assembly_mode','split_fraction'].map(key=>({key})),
+    parameter_sections:[{id:'assembly',label:'Assembly parameters',fields:['assembly_mode','split_fraction']},
+      {id:'unit_cell',label:'Unit-cell parameters',fields:['wall']}]};
+  const columns=Design.parameterColumns(g,'planar_extruded');
+  assert.deepEqual(columns.tire.flatMap(s=>s.fields),['assembly_mode','split_fraction']);
+  assert.deepEqual(columns.unit.flatMap(s=>s.fields),['wall']);
+});
+test('generation feedback follows accepted job states and freezes elapsed time on completion', () => {
+  let time = 1000;
+  const progress = Design.createGenerationTracker(() => time);
+  progress.begin({geometry_id:'airless_honeycomb'});
+  assert.equal(progress.view().state, 'submitting');
+  assert.equal(progress.view().busy, true);
+  progress.accept({id:'a',state:'queued',request:{geometry_id:'airless_honeycomb'}});
+  time = 4000;
+  progress.accept({id:'a',state:'running'});
+  assert.equal(progress.view().elapsed, '0m 03s');
+  assert.equal(progress.view().label, 'Generating STL…');
+  progress.accept({id:'other',state:'failed',error:{message:'wrong job'}});
+  assert.equal(progress.view().state, 'running');
+  time = 8000;
+  progress.accept({id:'a',state:'succeeded'});
+  time = 20000;
+  assert.equal(progress.view().elapsed, '0m 07s');
+  assert.equal(progress.view().busy, false);
+  progress.loading('a');
+  assert.equal(progress.view().label, 'Loading STL…');
+  progress.accept({id:'a',state:'succeeded'}); // Polls must not erase download status.
+  assert.equal(progress.view().label, 'Loading STL…');
+  progress.loaded('a');
+  assert.equal(progress.view().label, 'STL ready');
+});
+test('generation feedback distinguishes loss of status from failure and shows terminal errors', () => {
+  const progress = Design.createGenerationTracker(() => 1000);
+  progress.accept({id:'restored',state:'running',request:{geometry_id:'airless_twisted'}});
+  assert.equal(progress.view().elapsed, ''); // Unknown start time is not invented on reload.
+  progress.disconnected();
+  assert.match(progress.view().label, /Reconnecting/);
+  progress.accept({id:'restored',state:'failed',error:{message:'Sampling budget exceeded'}});
+  assert.equal(progress.view().busy, false);
+  assert.equal(progress.view().error, 'Sampling budget exceeded');
+  progress.begin({geometry_id:'airless_honeycomb'});
+  progress.fail('Invalid wall thickness');
+  assert.equal(progress.view().state, 'failed');
+  assert.equal(progress.view().error, 'Invalid wall thickness');
+  progress.begin({geometry_id:'airless_honeycomb'});
+  progress.accept({id:'cancelled',state:'cancelled'});
+  assert.equal(progress.view().busy, false);
+  assert.equal(progress.view().label, 'Generation cancelled');
+});
+test('generate shows local busy feedback, blocks duplicates and surfaces server failure beside viewer', async () => {
+  const h = await bootHarness();
+  try {
+    await h.choose('a');
+    const submitting = h.node('generate-design').onclick();
+    assert.equal(h.node('generation-feedback').hidden, false);
+    assert.equal(h.node('generation-progress').hidden, false);
+    await submitting;
+    assert.match(h.node('generation-status').textContent, /Queued/);
+    assert.equal(h.node('generate-design').disabled, true);
+    await h.node('generate-design').onclick();
+    assert.equal(h.sent.filter(r=>r.url.endsWith('/jobs')).length, 1);
+    h.jobs([{id:'created-job',state:'failed',request:{geometry_id:'ga'},error:{message:'Mesh is disconnected'}}]);
+    await h.poll();
+    assert.match(h.node('generation-detail').textContent, /Mesh is disconnected/);
+    assert.equal(h.node('generation-progress').hidden, true);
+    assert.equal(h.node('generate-design').disabled, false);
+  } finally {h.close();}
+});
+test('request validation failure is visible beside viewer without searching job history', async () => {
+  const h = await bootHarness();
+  try {
+    await h.choose('a'); h.jobError('Resolution exceeds limit');
+    await h.node('generate-design').onclick();
+    assert.equal(h.node('generation-feedback').hidden, false);
+    assert.match(h.node('generation-detail').textContent, /Resolution exceeds limit/);
+    assert.equal(h.node('generation-progress').hidden, true);
+    assert.equal(h.node('generate-design').disabled, false);
+  } finally {h.close();}
+});
+function introHarness(reducedMotion=false) {
+  let next=0,angle=0,fits=0;
+  const frames=new Map();
+  const motion=Design.createIntroMotion({
+    requestFrame:cb=>{frames.set(++next,cb);return next;},
+    cancelFrame:id=>frames.delete(id),
+    fit:()=>fits++, rotate:degrees=>angle+=degrees, reducedMotion,
+  });
+  return {motion,frames,angle:()=>angle,fits:()=>fits,
+    frame:time=>{const callbacks=[...frames.values()];frames.clear();callbacks.forEach(cb=>cb(time));}};
+}
+test('first displayed mesh fits without scheduling or applying automatic rotation', () => {
+  const h=introHarness();h.motion.show();h.frame(0);h.frame(50);
+  assert.equal(h.fits(),1);assert.equal(h.angle(),0);assert.equal(h.frames.size,0);
+  h.motion.show();h.frame(100);
+  assert.equal(h.fits(),1);assert.equal(h.angle(),0);assert.equal(h.frames.size,0);
+});
+test('reduced motion still frames the mesh but never starts animation', () => {
+  const h=introHarness(true);h.motion.show();h.frame(0);
+  assert.equal(h.fits(),1);assert.equal(h.angle(),0);assert.equal(h.frames.size,0);
+});
+test('switching geometry fits the new object once without starting rotation', () => {
+  const h=introHarness();h.motion.show('cell');
+  h.motion.show('tire');h.motion.show('tire');
+  assert.equal(h.fits(),2);assert.equal(h.frames.size,0);
+});
+test('independent viewers each fit once and preserve their own view on mesh updates', () => {
+  const cell=introHarness(), tire=introHarness(), final=introHarness();
+  cell.motion.show('cell');tire.motion.show('tire');final.motion.show('result');
+  cell.motion.show('cell');tire.motion.show('tire');final.motion.show('result');
+  assert.deepEqual([cell.fits(),tire.fits(),final.fits()],[1,1,1]);
+  assert.deepEqual([cell.frames.size,tire.frames.size,final.frames.size],[0,0,0]);
+});
+test('layout renderer receives only the newest mesh and no mesh on validation error', async () => {
+  const pending=[],shown=[];
+  const refresh=Design.createLayoutValidator(() => new Promise((resolve,reject)=>pending.push({resolve,reject})),
+    (text,error,response)=>shown.push({error,response}));
+  const one=refresh.update({}),two=refresh.update({});
+  pending[1].resolve({layout_mesh:{points:[1,2,3],lines:[]}}); await two;
+  pending[0].resolve({layout_mesh:{points:[9,9,9],lines:[]}}); await one;
+  assert.deepEqual(shown,[{error:false,response:{layout_mesh:{points:[1,2,3],lines:[]}}}]);
+  const three=refresh.update({});pending[2].reject(Error('invalid CH'));await three;
+  assert.equal(shown[1].error,true);assert.equal(shown[1].response,undefined);
+});
+test('expanded parameter UI invalidates pre-expansion browser assets', () => {
+  const html=fs.readFileSync(path.join(__dirname,'../../web/templates/design.html'),'utf8');
+  for(const [asset,oldVersion] of [['workspace_fields.js',1],['design_workspace.js',6]]) {
+    const match=html.match(new RegExp(asset.replace('.', '\\.')+'\\?v=(\\d+)'));
+    assert.ok(match && Number(match[1])>oldVersion, asset+' must not reuse the old cached renderer');
+  }
+});
+test('effective placement summary distinguishes fitted counts and pitch', () => {
+  assert.equal(Design.layoutLabel(null),'');
+  assert.match(Design.layoutLabel({circumferential_count:8,circumferential_pitch_mm:17.6715,
+    radial_count:1,radial_pitch_mm:10.2,axial_count:1,axial_pitch_mm:20}),
+    /Circumferential 8 × 17.67 mm.*Radial 1 × 10.20 mm.*Axial 1 × 20.00 mm/);
+  assert.match(Design.layoutLabel({radial_count:10.2/14,radial_pitch_mm:14}), /Radial 0.729 × 14.00 mm/);
+});
+test('a pending generation only selects its result while the view revision is unchanged', async () => {
+  let resolve,revision=0;const selected=[];
+  const pending=Design.selectSubmittedJob(new Promise(r=>resolve=r),()=>revision===0,id=>selected.push(id));
+  revision++;resolve({id:'old'});await pending;
+  assert.deepEqual(selected,[]);
+  await Design.selectSubmittedJob(Promise.resolve({id:'new'}),()=>true,id=>selected.push(id));
+  assert.deepEqual(selected,['new']);
+});
+test('zero-valued shape parent hides but preserves its dependent input', () => {
+  const container=root();
+  const f=Fields.render(container,[
+    {key:'bow',label:'Bow',type:'number',min:0,max:10},
+    {key:'skew',label:'Skew',type:'number',min:-1,max:1,visible_when:{field:'bow',not_equals:0}},
+  ],{bow:0,skew:.5});
+  assert.equal(f.rows.skew.hidden,true);
+  f.controls.bow[0].value='2';f.controls.bow[0].oninput();
+  assert.equal(f.rows.skew.hidden,false);assert.equal(f.read().skew,.5);
+});
+test('validated layout ignores stale responses after input or context changes', async () => {
+  const pending=[];const shown=[];
+  const refresh=Design.createLayoutValidator(request=>new Promise(resolve=>pending.push({request,resolve})),v=>shown.push(v));
+  const first=refresh.update({parameters:{phase_deg:0}});
+  const second=refresh.update({parameters:{phase_deg:10}});
+  pending[1].resolve({effective_layout:{circumferential_count:10,circumferential_pitch_mm:14}});
+  await second;
+  pending[0].resolve({effective_layout:{circumferential_count:16,circumferential_pitch_mm:9}});
+  await first;
+  assert.equal(shown.length,1); assert.match(shown[0],/Circumferential 10/);
+  const third=refresh.update({});refresh.invalidate();pending[2].resolve({effective_layout:{circumferential_count:20,circumferential_pitch_mm:7}});await third;
+  assert.equal(shown.length,1);
+});
 test('adaptive sampling displays the actual grid rather than the base resolution', () => {
   assert.equal(Design.samplingLabel({request:{resolution:128},
     receipt:{provider_metadata:{grid_shape:[201,201,35]}}}), ' · Grid 201×201×35');
@@ -70,6 +267,26 @@ const geometry = {
     },
   },
 };
+
+test('descriptor sections partition active design fields without losing legacy or fixed inputs', () => {
+  const g = {...geometry, fields:[
+    {key:'diameter'}, {key:'thickness'}, {key:'seed'},
+  ], parameter_roles:{diameter:'design', thickness:'design', seed:'fixed'},
+  parameter_sections:[
+    {id:'tire', label:'Tire parameters', fields:['diameter']},
+    {id:'unit_cell', label:'Unit-cell parameters', fields:['thickness', 'seed']},
+  ]};
+  assert.deepEqual(Design.parameterSections(g, 'solid'), [
+    {id:'tire', label:'Tire parameters', fields:['diameter']},
+    {id:'unit_cell', label:'Unit-cell parameters', fields:['thickness']},
+  ]);
+  assert.deepEqual(Design.parameterSections(g, 'network'), [
+    {id:'design', label:'Design variables', fields:['level']},
+  ]);
+  assert.deepEqual(Design.parameterSections(geometry, 'solid'), [
+    {id:'design', label:'Design variables', fields:['amount']},
+  ]);
+});
 
 test('annular type filtering and derived dimensions survive switching families and modules', async () => {
   const planar = {...geometry, id:'airless_straight', design_dimension:'2d', dimension_mode:'annular',
@@ -298,7 +515,7 @@ test("representation drafts retain independent parameters and valid orientation 
 
 // Real boot handlers, delayed transport only. The request assertion catches
 // invisible stale-model commits even when the visible field remains unchanged.
-async function bootHarness(actions = ["preview", "generate"]) {
+async function bootHarness(actions = ["preview", "generate"], descriptorOverrides = {}) {
   const nodes = new Map();
   const doc = { createElement: (t) => new Element(t, doc),
     getElementById: (id) => {
@@ -307,19 +524,20 @@ async function bootHarness(actions = ["preview", "generate"]) {
     }};
   const g = (id) => ({...geometry, id: "g" + id,
     agent_handoff: id === "a", fields: [{key: id + "_value", label: id, type: "number"}],
-    defaults: {[id + "_value"]: 1}});
+    defaults: {[id + "_value"]: 1}, ...descriptorOverrides[id]});
   const profiles = ["a", "b", "missing"].map((id) => ({id, name: id, revision: 1,
     available: id !== "missing", request: {module_id: id, geometry_id: "g" + id,
-      provider_version: "1.0.0", representation: "solid", parameters: {[id + "_value"]: 1},
+      provider_version: "1.0.0", representation: g(id).default_representation, parameters: g(id).defaults,
       specimen_size_mm: [10,10,10], orientation_deg: [0,0,0], seed: null, quality:"preview", resolution:48}}));
-  let release, delayed, deletion;
+  let release, delayed, deletion, jobs = [], jobError = null;
+  const timers = [];
   const sent = [];
   global.document = doc;
   global.window = {addEventListener() {}};
   global.WorkspaceFields = Fields;
   global.confirm = () => true;
   const timeout = global.setTimeout;
-  global.setTimeout = () => 0;
+  global.setTimeout = (fn, ms) => { timers.push({fn, ms}); return timers.length; };
   global.fetch = async (url, options) => {
     if (options.method !== "GET") sent.push({url, method: options.method, body: JSON.parse(options.body)});
     if (url.endsWith("/geometries") && url.includes("/" + delayed + "/"))
@@ -330,7 +548,12 @@ async function bootHarness(actions = ["preview", "generate"]) {
     if (url.endsWith("/modules")) data = {modules: ["a","b"].map((id) => ({id, label:id,
       actions, state:{enabled:true}, icon_url:"/icon"})), errors:[]};
     else if (url.endsWith("/geometries")) data = {geometries:[g(url.split("/").at(-2))]};
-    else if (url.endsWith("/jobs")) data = {jobs:[]};
+    else if (url.endsWith("/jobs") && options.method === "POST") {
+      if (jobError) return {ok:false, json:async () => ({detail:{message:jobError}})};
+      const job = {id:"created-job", state:"queued", ...JSON.parse(options.body)};
+      jobs = [job]; data = job;
+    }
+    else if (url.endsWith("/jobs")) data = {jobs};
     else if (options.method === "POST" || options.method === "PUT") data = {id:"saved", ...JSON.parse(options.body)};
     else data = {profiles};
     return {ok:true, json:async () => data};
@@ -342,9 +565,43 @@ async function bootHarness(actions = ["preview", "generate"]) {
   node("preview-resolution").value = "48";
   node("final-resolution").value = "96";
   const choose = (id) => {node("profile-select").value=id; return node("profile-select").onchange();};
-  return {node, sent, choose, flush, delay: (id) => delayed=id, deleteDelay: () => deletion=true,
+  return {node, sent, choose, flush, jobs: value => jobs=value, jobError: value => jobError=value,
+    poll: async () => {await timers.filter(t=>t.ms===1500).at(-1).fn();},
+    delay: (id) => delayed=id, deleteDelay: () => deletion=true,
     release: () => release(), close: () => {global.setTimeout=timeout;}};
 }
+
+test('annular structure selector submits the selected material mode and restores its own draft', async () => {
+  const shared=[{key:'outer_diameter_mm',type:'number'},{key:'width_mm',type:'number'}];
+  const h=await bootHarness(['generate'],{a:{dimension_mode:'annular',design_dimension:'3d',
+    representations:['cylindrical_sheet','network_positive','network_negative'],
+    default_representation:'cylindrical_sheet',
+    representation_labels:{cylindrical_sheet:'Sheet / wall',network_positive:'Solid network (+)',network_negative:'Solid network (−)'},
+    fields:[...shared,{key:'wall_thickness_mm',type:'number'}],
+    defaults:{outer_diameter_mm:60,width_mm:12,wall_thickness_mm:1.2},
+    representation_parameters:{network_positive:{fields:[...shared,{key:'target_volume_fraction',type:'number'}],
+      defaults:{outer_diameter_mm:60,width_mm:12,target_volume_fraction:.3}}}}});
+  try {
+    await h.choose('a');
+    assert.equal(h.node('representation-row').hidden,false,'Structure choice must remain visible for tires');
+    assert.deepEqual(h.node('representation-select').children.map(n=>n.textContent),
+      ['Sheet / wall','Solid network (+)','Solid network (−)']);
+    h.node('representation-select').value='network_positive';
+    h.node('representation-select').onchange();
+    assert.equal(all(h.node('design-fields')).filter(n=>n.name==='wall_thickness_mm').length,0);
+    const vf=all(h.node('design-fields')).find(n=>n.name==='target_volume_fraction');
+    vf.value='.4';vf.oninput();
+    h.node('representation-select').value='cylindrical_sheet';h.node('representation-select').onchange();
+    assert.equal(all(h.node('design-fields')).find(n=>n.name==='wall_thickness_mm').value,'1.2');
+    h.node('representation-select').value='network_positive';h.node('representation-select').onchange();
+    assert.equal(all(h.node('design-fields')).find(n=>n.name==='target_volume_fraction').value,'0.4');
+    await h.node('generate-design').onclick();
+    const req=h.sent.find(r=>r.url.endsWith('/jobs')).body.request;
+    assert.equal(req.representation,'network_positive');
+    assert.equal(req.parameters.target_volume_fraction,.4);
+    assert.equal('wall_thickness_mm' in req.parameters,false);
+  } finally {h.close();}
+});
 
 for (const interruption of ["new", "empty", "unavailable"]) {
   test("profile load interrupted by " + interruption + " cannot commit invisible request", async () => {

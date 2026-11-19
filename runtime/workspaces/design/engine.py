@@ -45,7 +45,7 @@ def _vector(value, name, *, positive=False):
     return [float(x) if x else 0.0 for x in value]
 
 
-def normalize_request(request: dict, catalog: DesignCatalog) -> dict:
+def normalize_request(request: dict, catalog: DesignCatalog, *, check_sampling=True) -> dict:
     if not isinstance(request, dict) or set(request) - _KEYS:
         raise ValueError("Unknown geometry request keys")
     if request.get("schema", REQUEST_SCHEMA) != REQUEST_SCHEMA:
@@ -56,7 +56,15 @@ def normalize_request(request: dict, catalog: DesignCatalog) -> dict:
     if representation not in descriptor["representations"]:
         raise ValueError("Unsupported representation")
     fields, defaults = parameter_schema(descriptor, representation)
-    parameters = normalize_fields(fields, defaults, request.get("parameters", {}))
+    supplied = request.get("parameters", {})
+    if descriptor.get("engine") != "legacy_gyroid":
+        _pin_sources(record)
+        migrate = _load_provider_namespace(record).get("migrate_parameters")
+        if migrate is not None:
+            if not callable(migrate):
+                raise ValueError("Provider migrate_parameters must be callable")
+            supplied = migrate(deepcopy(supplied), deepcopy(fields), deepcopy(defaults))
+    parameters = normalize_fields(fields, defaults, supplied)
     for field in fields:
         if field["type"] == "number":
             parameters[field["key"]] = float(parameters[field["key"]])
@@ -105,7 +113,8 @@ def normalize_request(request: dict, catalog: DesignCatalog) -> dict:
             if not callable(preflight):
                 raise ValueError("Provider preflight must be callable")
             preflight(deepcopy(normalized))
-        _sampling_shape(record, normalized)
+        if check_sampling:
+            _sampling_shape(record, normalized)
     return normalized
 
 
@@ -115,7 +124,61 @@ def _sampling_shape(record, request):
         return None
     if not callable(hook):
         raise ValueError("Provider sampling_shape must be callable")
-    return validate_grid_shape(hook(deepcopy(request)))
+    shape = hook(deepcopy(request))
+    strategy = record['descriptor'].get('meshing_strategy', 'dense_field')
+    if strategy == 'planar_extrusion':
+        from .planar_meshing import validate_planar_shape
+        return validate_planar_shape(shape)
+    if strategy == 'chunked_field':
+        from .chunked_meshing import validate_chunked_shape
+        return validate_chunked_shape(shape)
+    return validate_grid_shape(shape,
+        max_points=record['descriptor'].get('sampling_budget_points',MAX_GRID_POINTS))
+
+
+def describe_request(request, catalog, *, include_layout=False):
+    """Describe validated inputs without changing the request or running a job."""
+    record=catalog.resolve(request['module_id'],request['geometry_id'],request['provider_version'])
+    fields,_=parameter_schema(record['descriptor'],request['representation'])
+    active=[]
+    for field in fields:
+        condition=field.get('visible_when')
+        if condition:
+            value=request['parameters'][condition['field']]
+            if (('equals' in condition and value != condition['equals']) or
+                    ('not_equals' in condition and value == condition['not_equals']) or
+                    ('in' in condition and value not in condition['in'])):
+                continue
+        if record['descriptor'].get('parameter_roles',{}).get(field['key'],'design') == 'design':
+            active.append(field['key'])
+    result={'active_parameter_keys':active}
+    if record['descriptor'].get('engine') != 'legacy_gyroid':
+        hook=_load_provider_namespace(record).get('describe_parameters')
+        if hook is not None:
+            if not callable(hook): raise ValueError('Provider describe_parameters must be callable')
+            layout=hook(deepcopy(request))
+            if not isinstance(layout,dict): raise ValueError('Provider layout must be an object')
+            canonical_json(layout)
+            result['effective_layout']=layout
+        if include_layout:
+            namespace=_load_provider_namespace(record)
+            hook=namespace.get('layout_mesh')
+            if not callable(hook):
+                raise ValueError('This geometry does not provide a live placement mesh')
+            result['layout_mesh']=hook(deepcopy(request))
+            preview=namespace.get('unit_cell_mesh')
+            if preview is not None:
+                try:
+                    if not callable(preview):
+                        raise ValueError('Provider unit_cell_mesh must be callable')
+                    mesh=preview(deepcopy(request))
+                    if not isinstance(mesh,dict):
+                        raise ValueError('Provider unit-cell mesh must be an object')
+                    canonical_json(mesh)
+                    result['unit_cell_mesh']=mesh
+                except Exception as exc:
+                    result['unit_cell_error']=str(exc) or type(exc).__name__
+    return result
 
 
 def _identity(value):
@@ -169,8 +232,15 @@ def generate_geometry(request: dict, output_dir: Path, *, identity: dict, catalo
     if record["descriptor"].get("engine") == "legacy_gyroid" and normalized["representation"] == "sheet":
         from .tool_adapter import write_legacy_gyroid
         metadata = write_legacy_gyroid(normalized, stl)
+    elif record['descriptor'].get('meshing_strategy') == 'planar_extrusion':
+        from .planar_meshing import mesh_planar
+        metadata = mesh_planar(normalized, _sampling_shape(record, normalized), _load_provider(record), stl)
+    elif record['descriptor'].get('meshing_strategy') == 'chunked_field':
+        from .chunked_meshing import mesh_chunked
+        metadata = mesh_chunked(normalized, _sampling_shape(record, normalized), _load_provider(record), stl)
     else:
-        grid = create_grid(normalized, shape=_sampling_shape(record, normalized))
+        grid = create_grid(normalized, shape=_sampling_shape(record, normalized),
+                           max_points=record['descriptor'].get('sampling_budget_points',MAX_GRID_POINTS))
         field = _load_provider(record)(grid, deepcopy(normalized))
         metadata = mesh_field(grid, field, stl)
     provider_validation = metadata.get("validation", {"ok": True, "reject_reasons": [], "status": "not_applicable"})

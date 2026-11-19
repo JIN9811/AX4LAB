@@ -7,6 +7,38 @@ The installed package is metadata-discovered, never code-uploaded. Common
 
 ## Add another module/provider
 
+Optional provider hook `describe_parameters(normalized_request) -> dict` reports
+derived layout without modifying the request or creating artifacts. Validation
+and the public contract expose it as `effective_layout`, alongside descriptor-
+derived `active_parameter_keys` (conditional design fields only). Tire providers
+use this hook for counts/pitches fitted from requested cell sizes. The GUI reads
+the validated response; it does not duplicate placement equations.
+
+Optional code-owned `layout_mesh(normalized_request)` returns flat VTK-compatible
+`points`, `lines`, `bounds_mm` and `kind` (`placement_only` or `envelope_only`).
+`POST /api/design/layout` uses the same normalization and provider preflight as
+the final path, but deliberately skips final sampling-grid admission. It returns
+`geometry_validated: false`, creates no jobs/files and cannot operate hardware.
+The tire UI debounces this call; only Generate creates a high-resolution STL.
+Unsupported providers reject layout requests rather than inventing a mesh.
+
+Primitive/Gyroid example for layout, validate and jobs:
+
+```json
+{"request":{"module_id":"airless_tire_designer","geometry_id":"airless_tpms_primitive",
+"provider_version":"1.0.0","parameters":{"placement_mode":"cylindrical_cells",
+"cell_height_mm":20,"cell_radius_mm":14,"arc_count":8,
+"density_mode":"volume_fraction","target_volume_fraction":0.30}}}
+```
+
+Jobs additionally require the normal idempotency key. Agents use this same
+`geometry_request` with the existing Design adapter; there is no alternate mesh
+generator. Omitted placement/density modes preserve legacy counts/band defaults.
+CH/CR are exact periods, AC is integer angular repetition. VF is calibrated with
+bounded equal-volume sampling of the free annular spoke core, excluding rings;
+the receipt records target, sampled fraction, band, method and sample count.
+The sampled fraction is not a measured STL or printed-material fraction.
+
 A third module needs no new hard-coded browser card. For example, install a
 reviewed `modules/lattice_study/` containing `module.yaml`, `provider.py`,
 `icon.svg`, and `geometries/study_cubic/` with the same three filenames.
@@ -26,7 +58,7 @@ The geometry descriptor uses `ax4lab.geometry_provider.v1`, ID `study_cubic`,
 version `1.0.0`, `representations: [strut]`, `default_representation: strut`,
 and typed `fields`/`defaults` (copy the reviewed Simple Cubic descriptor shape).
 Set `agent_handoff: false` for manual-only providers (also the conservative default
-if omitted). Only a literal boolean is accepted. The twenty shipped providers
+if omitted). Only a literal boolean is accepted. The shipped providers
 explicitly set it true; Design and Specimen reject manual-only providers, and
 the GUI discloses the boundary. This flag is not manufacturing approval.
 
@@ -40,7 +72,8 @@ Custom executable actions are not supported. Generate-only modules support both
 the workspace and agent handoff when `agent_handoff: true`. Agent PNGs render the
 same final geometry; they do not require a second Preview action or STL.
 
-Geometry metadata may declare `design_family`, `parameter_roles` (field key to
+Geometry metadata may declare `design_family`, `representation_labels` (supported
+representation ID to concise structure name), `parameter_roles` (field key to
 `design`, `fixed` or `numerical`), field `description`, `design_notes`,
 `default_basis`, `research_sources` (`title` and HTTPS `url`), and `default_seed`.
 Role keys can cover the union of all representation fields; the contract and UI
@@ -49,7 +82,8 @@ metadata only and never executable provider or asset locations.
 
 `GET /api/design/modules/{module}/geometries/{geometry}/contract?representation=...`
 returns `ax4lab.geometry_input_contract.v1`, with active `parameters` including
-roles/defaults and a normalized `request_template`. Other local agents can copy
+roles/defaults, representation labels, mode-specific sections and a normalized
+`request_template`. Other local agents can copy
 that template, override inputs, call `/api/design/validate`, then `/api/design/jobs`
 and poll the returned job ID. Unknown parameters and unsupported representations
 are errors. Omitted stochastic seed uses its declared default; explicit zero stays
@@ -123,6 +157,27 @@ seam. Twisted webs rotate the planar section continuously by `twist*z/width`;
 their thickness is in-section, not a constant 3D normal thickness. Crossed struts
 are capsules on an explicit radial/axial graph. Providers bound sampling and work
 and reject disconnected or unresolved geometry. Rings overlap spoke endpoints.
+
+Honeycomb/re-entrant cells now use independent unwrapped angle and h/l. Repeats
+fix the inclined length; radial pitch and clipped row count are derived rather
+than independently refitting the cell. The optional code-owned
+`migrate_parameters(supplied, fields, defaults)` hook converts old honeycomb
+`radial_rows` inputs before typed normalization and rejects mixed old/new controls.
+The descriptor's `legacy_parameters` allowlist forwards retired flat agent inputs
+to that hook without advertising them as current GUI fields. Profile reads return
+normalized controls; the stored revision changes only on an explicit save.
+Other providers have no migration hook; existing unit-cell behavior is unchanged.
+
+Six annular TPMS providers reuse the shared Fourier nodal functions in
+cylindrical coordinates with integer angular periods. They expose sheet and
+positive/negative network representations with separate schemas. Their
+`iso_half_band` is dimensionless, not a constant mm offset. Primitive/Gyroid
+also expose an explicitly checked, local physical-wall mode. BCC/FCC/Octet use
+the shared graph definitions and mapped physical capsules. Conservative
+physical-gradient/feature bounds set rectangular sampling; rings and envelope
+are combined in mm-scaled fields.
+Topology and manufacturing checks remain the same. Formula/source details:
+`system/references/airless_metamaterial_geometry.md`.
 
 The optional code-owned `sampling_shape(request)` hook returns three axis counts.
 The host checks integer counts and the 4,251,528-point budget (including closure

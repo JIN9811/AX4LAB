@@ -20,6 +20,12 @@
   const orientationAxes = (geometry, representation) =>
     geometry.representation_orientation_axes?.[representation] ||
     geometry.orientation_axes || ["x", "y", "z"];
+  const structureLabel = (geometry, mode) => geometry.representation_labels?.[mode] || ({
+    cylindrical_sheet: 'Sheet / wall', sheet: 'Sheet / wall',
+    network_positive: 'Solid network (+)', network_negative: 'Solid network (−)',
+    strut: 'Strut / beam', planar_extruded: 'Extruded wall', extruded_wall: 'Extruded wall',
+    spatial: 'Spatial web / strut',
+  }[mode] || mode.replaceAll('_', ' '));
   function parameterGroups(geometry, representation) {
     const groups = {design: [], settings: []};
     for (const field of parameters(geometry, representation).fields) {
@@ -27,6 +33,34 @@
       groups[role === "design" ? "design" : "settings"].push(field.key);
     }
     return groups;
+  }
+  function parameterSections(geometry, representation) {
+    const remaining = new Set(parameterGroups(geometry, representation).design);
+    const sections = [];
+    for (const section of geometry.parameter_sections || []) {
+      const fields = section.fields.filter(key => remaining.delete(key));
+      if (fields.length) sections.push({...section, fields});
+    }
+    if (remaining.size) sections.push({id:"design", label:"Design variables", fields:[...remaining]});
+    return sections;
+  }
+  function parameterColumns(geometry, representation) {
+    const result = {unit: [], tire: []};
+    for (const section of parameterSections(geometry, representation)) {
+      const column = geometry.dimension_mode === 'annular' && ['tire', 'placement', 'assembly'].includes(section.id)
+        ? 'tire' : 'unit';
+      result[column].push(section);
+    }
+    return result;
+  }
+  function sameDesign(left, right) {
+    if (!left || !right) return false;
+    const ordered = value => Array.isArray(value) ? value.map(ordered)
+      : value && typeof value === 'object'
+        ? Object.fromEntries(Object.keys(value).sort().map(key => [key, ordered(value[key])])) : value;
+    return ['module_id','geometry_id','provider_version','representation','parameters',
+      'specimen_size_mm','orientation_deg','seed','quality','resolution'].every(key =>
+      JSON.stringify(ordered(left[key])) === JSON.stringify(ordered(right[key])));
   }
   const normalizeColor = (value) => typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value)
     ? value.toLowerCase() : "#3d94b8";
@@ -36,6 +70,41 @@
     return shape?.length === 3 && shape.some(n => n !== job.request.resolution)
       ? ` · Grid ${shape.join('×')}` : '';
   }
+  function layoutLabel(layout) {
+    if (!layout) return '';
+    const parts = [];
+    for (const [key, label] of [['circumferential','Circumferential'],['radial','Radial'],['axial','Axial']]) {
+      const pitch = layout[key + '_pitch_mm'], count = layout[key + '_count'];
+      if (Number.isFinite(pitch)) parts.push(`${label} ${Number.isFinite(count) ? Number(count.toFixed(3)) + ' × ' : ''}${pitch.toFixed(2)} mm`);
+    }
+    if (Number.isFinite(layout.radial_rows)) parts.push(`${layout.radial_rows.toFixed(2)} radial rows`);
+    return parts.join(' · ');
+  }
+  function placementPreviewLabel(mesh) {
+    const label = {labelled_assembly:'Zone A / B & joining band',
+      placement_only:'Envelope & cell placement'}[mesh.kind] || 'Envelope & rings';
+    return label + ' · not an STL';
+  }
+  function createLayoutValidator(validate, show) {
+    let token = 0;
+    return {
+      invalidate() { token++; },
+      async update(request) {
+        const own = ++token;
+        try {
+          const response = await validate(request);
+          if (own === token) show(layoutLabel(response.effective_layout), false, response);
+        } catch (error) {
+          if (own === token) show(error.message, true);
+        }
+      },
+    };
+  }
+  async function selectSubmittedJob(pending, isCurrent, select) {
+    const job = await pending;
+    if (isCurrent()) select(job.id);
+    return job;
+  }
   function errorMessage(body) {
     const d = body?.detail ?? body;
     return typeof d === "string"
@@ -43,6 +112,42 @@
       : Array.isArray(d)
         ? d.map((e) => `${(e.loc || []).join(".")}: ${e.msg}`).join("; ")
         : d?.message || "Request failed";
+  }
+  function createGenerationTracker(now = () => Date.now()) {
+    let job = null;
+    const pending = state => ['submitting', 'queued', 'running'].includes(state);
+    return {
+      begin(request) {
+        job = {state:'submitting', request, startedAt:now(), confirmedAt:now(), connected:true};
+      },
+      accept(value) {
+        if (job?.id && job.id !== value.id) return;
+        job = {...job, ...value, connected:true, confirmedAt:now()};
+        if (!pending(value.state) && job.finishedAt == null) job.finishedAt = now();
+      },
+      fail(error) {
+        job = {...job, state:'failed', error:{message:error}, finishedAt:now(), connected:true};
+      },
+      disconnected() { if (job) job.connected = false; },
+      loading(id) { if (job?.id === id) job.loading = true; },
+      loaded(id, error = '') {
+        if (job?.id === id) {job.loading = false; job.viewError = error;}
+      },
+      view() {
+        if (!job) return null;
+        const busy = pending(job.state) || Boolean(job.loading);
+        const offline = pending(job.state) && job.id &&
+          (!job.connected || now() - job.confirmedAt > 10000);
+        const labels = {submitting:'Submitting…', queued:'Queued', running:'Generating STL…',
+          succeeded:'STL ready', failed:'Generation failed', cancelled:'Generation cancelled',
+          interrupted:'Generation interrupted'};
+        const seconds = job.startedAt == null ? null :
+          Math.max(0, Math.floor(((job.finishedAt ?? now()) - job.startedAt) / 1000));
+        return {...job, busy, label:offline ? 'Reconnecting…' : job.loading ? 'Loading STL…' : labels[job.state] || job.state,
+          elapsed:seconds == null ? '' : `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, '0')}s`,
+          error:job.error?.message || (job.viewError ? `Viewer: ${job.viewError}. STL remains available in Jobs.` : '')};
+      },
+    };
   }
   function createArtifactLoader(fetcher) {
     const pending = new Map();
@@ -163,10 +268,19 @@
     if (!r) return result.error || result.failure_code || 'Unavailable';
     return `${r.printable === true ? 'Passed' : r.printable === false ? 'Failed' : 'Unassessed'} · Support: ${r.support_required === true ? 'Required' : r.support_required === false ? 'Not required' : 'Unassessed'}${r.reasons?.length ? ' · ' + r.reasons.join(', ') : ''}`;
   }
+  function createIntroMotion({fit}) {
+    let fitted=false, context;
+    return {
+      show(key) {
+        if (!fitted || key !== context) {fit(); fitted=true; context=key;}
+      },
+    };
+  }
   function boot() {
     const $ = (id) => document.getElementById(id);
     if (!$("design-page")) return;
     const model = createModel();
+    const generation = createGenerationTracker();
     let modules = [],
       profiles = [],
       profile = null,
@@ -182,6 +296,8 @@
       fieldGeneration = 0,
       viewer = null,
       noticeJob = null;
+    let lastStl = null;
+    const viewers = new Map();
     const message = (text, error = false, jobId = null) => {
       noticeJob = jobId;
       const el = $("design-message");
@@ -189,6 +305,20 @@
       el.hidden = !text;
       el.dataset.error = String(error);
     };
+    function renderGeneration() {
+      const status = generation.view();
+      $('generation-feedback').hidden = !status;
+      if (status) {
+        $('generation-feedback').dataset.state = status.state;
+        $('generation-status').textContent = status.label;
+        $('generation-elapsed').textContent = status.elapsed ? `Elapsed ${status.elapsed}` : '';
+        $('generation-detail').textContent = [status.request?.geometry_id,
+          status.id?.slice(0, 8), status.error].filter(Boolean).join(' · ');
+        // Indeterminate: the worker reports lifecycle states, not a measured percentage.
+        $('generation-progress').hidden = !status.busy;
+      }
+      updateAvailability();
+    }
     async function api(path, method = "GET", body) {
       const response = await fetch("/api/design" + path, {
         method,
@@ -198,6 +328,52 @@
       const data = await response.json();
       if (!response.ok) throw Error(errorMessage(data));
       return data;
+    }
+    let layoutTimer;
+    const layoutValidator = createLayoutValidator(
+      request => api('/layout', 'POST', {request}),
+      (text, error, response) => {
+        const el = $('effective-layout');
+        el.textContent = text ? `${error ? 'Layout: ' : 'Effective layout: '}${text}` : '';
+        el.dataset.error = String(error);
+        el.hidden = !text;
+        if (error) clearLayout('Invalid parameters');
+        else if (response?.layout_mesh) showLayout(response);
+      },
+    );
+    function scheduleLayout() {
+      clearTimeout(layoutTimer);
+      layoutValidator.invalidate();
+      desiredJob = null;
+      assetToken++;
+      const el = $('effective-layout');
+      el.textContent = '';
+      el.hidden = true;
+      const annular = model.geometry?.dimension_mode === 'annular';
+      markResultCurrent();
+      if (!annular) {
+        clearLayout('Select a tire pattern');
+        return;
+      }
+      clearLayout('Updating preview…');
+      layoutTimer = setTimeout(() => {
+        try {
+          const request = readDraft();
+          request.resolution = Number($('final-resolution').value);
+          void layoutValidator.update(request);
+        } catch (error) {
+          el.hidden = false; el.dataset.error = 'true'; el.textContent = error.message;
+          clearLayout('Invalid layout');
+        }
+      }, 250);
+    }
+    function markResultCurrent() {
+      let current = false;
+      try {
+        current = sameDesign(lastStl?.request, {...readDraft(), quality:'final',
+          resolution:Number($('final-resolution').value)});
+      } catch {}
+      $('result-stale').hidden = !lastStl || current;
     }
     const action = (fn) => async (event) => {
       try {
@@ -240,6 +416,7 @@
     function dirty() {
       editGeneration++;
       $("save-state").textContent = "Unsaved";
+      scheduleLayout();
     }
     function changeProfileContext() {
       model.invalidateSelection();
@@ -250,16 +427,25 @@
     for (const id of ["profile-name", "final-resolution"])
       $(id).addEventListener("input", dirty);
     function renderFields() {
+      clearTimeout(layoutTimer); layoutValidator.invalidate();
+      $('effective-layout').hidden = true;
       const generation = ++fieldGeneration;
       const g = model.geometry,
         d = model.draft;
       $("design-editor").hidden = !g;
+      const annular = g?.dimension_mode === 'annular';
+      $('design-columns').dataset.annular = String(Boolean(annular));
+      $('tire-editor').hidden = !annular;
+      $('unit-preview-pane').hidden = !annular;
+      $('editor-title').textContent = annular ? 'Unit cell' : 'Geometry';
+      $(annular ? 'tire-common-slot' : 'result-common-slot').append($('design-common'));
       if (!g) return;
       const types = designTypes(model.geometries);
       $('design-type-row').hidden = !types.length;
       options($('design-type'), types.map(t => [t, t === '2d' ? '2D / Planar' : '3D / Spatial']), g.design_dimension);
       $('geometry-label').textContent = types.length ? 'Pattern' : 'Geometry';
-      $('representation-row').hidden = Boolean(types.length);
+      $('representation-row').hidden = false;
+      $('representation-select').disabled = g.representations.length < 2;
       options(
         $("geometry-select"),
         geometriesForType(model.geometries, g.design_dimension).map((g) => [g.id, g.label]),
@@ -267,7 +453,7 @@
       );
       options(
         $("representation-select"),
-        g.representations.map((r) => [r, r.replaceAll("_", " ")]),
+        g.representations.map((r) => [r, structureLabel(g, r)]),
         d.representation,
       );
       const schema = parameters(g, d.representation);
@@ -284,8 +470,20 @@
       );
       const groups = parameterGroups(g, d.representation);
       $("design-settings").replaceChildren();
+      $('tire-fields').replaceChildren();
       for (const key of groups.settings) $("design-settings").append(fields.rows[key]);
       $("design-settings-panel").hidden = !groups.settings.length;
+      const columns = parameterColumns(g, d.representation);
+      for (const [column, sections] of Object.entries(columns)) for (const section of sections) {
+        const panel = document.createElement("section");
+        panel.className = "design-parameter-section";
+        panel.dataset.section = section.id;
+        const heading = document.createElement("h3"); heading.textContent = section.label;
+        const inputs = document.createElement("div"); inputs.className = "workspace-fields";
+        for (const key of section.fields) inputs.append(fields.rows[key]);
+        panel.append(heading, inputs);
+        $(column === 'tire' ? 'tire-fields' : 'design-fields').append(panel);
+      }
       for (const field of schema.fields) {
         if (field.description) fields.rows[field.key].title = field.description;
       }
@@ -333,6 +531,7 @@
       });
       common.rows.seed.hidden = !g.stochastic && !("defect_ratio" in d.parameters);
       updateAvailability();
+      scheduleLayout();
     }
     function renderGuide(g, schema) {
       const root = $("parameter-guide");
@@ -362,7 +561,10 @@
         module?.state.enabled &&
         Boolean(model.geometry);
       $("save-profile").disabled = !available || !module.actions?.includes("generate");
-      $("generate-design").disabled = !available || !module.actions?.includes("generate");
+      const progress = generation.view();
+      $("generate-design").disabled = !available || !module.actions?.includes("generate") || Boolean(progress?.busy);
+      $("generate-design").textContent = progress?.busy ? progress.label : 'Generate STL';
+      $("generate-design").setAttribute('aria-busy', String(Boolean(progress?.busy)));
       const selectedProfile =
         profiles.find((p) => p.id === profile?.id) || profile;
       if (selectedProfile?.available === false)
@@ -587,20 +789,29 @@
       const request = readDraft();
       request.quality = "final";
       request.resolution = numberValue("final-resolution");
-      const job = await api("/jobs", "POST", {
+      const viewRevision = assetToken, context = profileContext;
+      const job = await selectSubmittedJob(api("/jobs", "POST", {
         request,
         idempotency_key: crypto.randomUUID(),
-      });
-      desiredJob = job.id;
+      }), () => viewRevision === assetToken && context === profileContext,
+      id => { desiredJob = id; });
+      generation.accept(job);
+      renderGeneration();
       message("STL generation queued", false, job.id);
-      await pollJobs();
+      try { await pollJobs(); }
+      catch (error) { generation.disconnected(); renderGeneration(); message(error.message, true); }
     }
       $("generate-design").onclick = action(async () => {
-        $("generate-design").disabled = true;
+        if (generation.view()?.busy) return;
+        generation.begin(model.draft);
+        renderGeneration();
         try {
           await submit();
+        } catch (error) {
+          generation.fail(error.message);
+          message(error.message, true);
         } finally {
-          updateAvailability();
+          renderGeneration();
         }
       });
     const attribution = (job) =>
@@ -667,6 +878,14 @@
       const { jobs } = await api("/jobs");
       if (!model.acceptJobs(jobs, token)) return;
       renderJobs();
+      const tracked = generation.view();
+      const progressJob = tracked?.id ? jobs.find(j => j.id === tracked.id)
+        : !tracked ? jobs.find(j => ['queued', 'running'].includes(j.state)) : null;
+      if (progressJob) {
+        generation.accept(progressJob);
+        if (!tracked && !model.moduleId) desiredJob = progressJob.id;
+      }
+      renderGeneration();
       const notice = jobs.find((j) => j.id === noticeJob);
       if (notice && !["queued", "running"].includes(notice.state))
         message(
@@ -676,9 +895,12 @@
       const selected = jobs.find((j) => j.id === desiredJob);
       if (selected?.state === "succeeded") await showJob(selected);
     }
-    function savedCamera() {
+    function savedCamera(key) {
       try {
-        return JSON.parse(localStorage.getItem("ax4lab.design.camera"));
+        const saved = JSON.parse(localStorage.getItem(key));
+        return saved && ['position','focalPoint','viewUp'].every(k =>
+          Array.isArray(saved[k]) && saved[k].length === 3 && saved[k].every(Number.isFinite))
+          && Number.isFinite(saved.parallelScale) && saved.parallelScale > 0 ? saved : null;
       } catch {
         return null;
       }
@@ -690,16 +912,16 @@
     $("stl-color").oninput = () => {
       viewerColor = normalizeColor($("stl-color").value);
       try { localStorage.setItem("ax4lab.design.color", viewerColor); } catch {}
-      if (viewer) {
-        viewer.actor.getProperty().setColor(...colorRGB(viewerColor));
-        viewer.win.getRenderWindow().render();
+      for (const view of viewers.values()) {
+        view.actor.getProperty().setColor(...colorRGB(viewerColor));
+        view.win.getRenderWindow().render();
       }
     };
-    function makeViewer() {
+    function makeViewer(id) {
       const win = vtk.Rendering.Misc.vtkGenericRenderWindow.newInstance({
         background: [0.97, 0.98, 1],
       });
-      win.setContainer($("design-viewer"));
+      win.setContainer($(id));
       const renderer = win.getRenderer(),
         mapper = vtk.Rendering.Core.vtkMapper.newInstance(),
         actor = vtk.Rendering.Core.vtkActor.newInstance();
@@ -709,7 +931,8 @@
       actor.getProperty().setColor(...colorRGB(viewerColor));
       renderer.addActor(actor);
       const camera = renderer.getActiveCamera();
-      const saved = savedCamera();
+      const cameraKey = id === 'design-viewer' ? 'ax4lab.design.camera' : `ax4lab.design.camera.${id}`;
+      const saved = savedCamera(cameraKey);
       if (saved) camera.set(saved);
       else {
         camera.setPosition(1, -1, 1);
@@ -718,7 +941,7 @@
       const save = () => {
         try {
           localStorage.setItem(
-            "ax4lab.design.camera",
+            cameraKey,
             JSON.stringify({
               position: camera.getPosition(),
               focalPoint: camera.getFocalPoint(),
@@ -730,8 +953,70 @@
       };
       win.getInteractor().onEndAnimation(save);
       window.addEventListener("pagehide", save);
-      new ResizeObserver(() => win.resize()).observe($("design-viewer"));
-      return { win, renderer, mapper, actor, camera, save, hasCamera: Boolean(saved) };
+      const element=$(id);
+      const motion=createIntroMotion({
+        fit:()=>{win.resize(); renderer.resetCamera();},
+      });
+      const resize=new ResizeObserver(()=>win.resize());
+      resize.observe(element);
+      window.addEventListener('pagehide',()=>{
+        resize.disconnect();
+      });
+      return { win, renderer, mapper, actor, camera, save, motion, poly: null };
+    }
+    function clearPreview(id, text) {
+      const view = viewers.get(id);
+      if (view) {
+        view.actor.setVisibility(false);
+        view.win.getRenderWindow().render();
+      }
+      $(id + '-empty').hidden = false;
+      $(id + '-empty').textContent = text;
+      delete $(id).dataset.requestHash;
+    }
+    function clearLayout(text) {
+      clearPreview('unit-viewer',text); clearPreview('tire-viewer',text);
+      $('unit-preview-label').textContent = '';
+      $('tire-preview-label').textContent = '';
+    }
+    function displayPoly(poly, request, id = 'design-viewer') {
+      if (!viewers.has(id)) viewers.set(id, makeViewer(id));
+      const view = viewers.get(id), previous = view.poly;
+      // A fresh mapper clears VTK's cached facet-normal shader when switching
+      // between STL triangles and line-only placement data. Keep the camera.
+      const oldMapper = view.mapper;
+      view.mapper = vtk.Rendering.Core.vtkMapper.newInstance();
+      view.mapper.setScalarVisibility(false);
+      view.mapper.setInputData(poly);
+      view.actor.setMapper(view.mapper);
+      oldMapper.delete();
+      view.poly = poly;
+      if (previous && previous !== poly) previous.delete();
+      view.actor.setVisibility(true);
+      view.motion.show(JSON.stringify([request.module_id,request.geometry_id,request.representation]));
+      view.renderer.resetCameraClippingRange();
+      view.win.resize(); view.win.getRenderWindow().render();
+      $(id === 'design-viewer' ? 'viewer-empty' : id+'-empty').hidden = true;
+      return view;
+    }
+    function displayPreview(mesh, request, id) {
+      const poly = vtk.Common.DataModel.vtkPolyData.newInstance();
+      poly.getPoints().setData(new Float32Array(mesh.points),3);
+      if (mesh.lines?.length) poly.getLines().setData(new Uint32Array(mesh.lines));
+      if (mesh.polys?.length) poly.getPolys().setData(new Uint32Array(mesh.polys));
+      displayPoly(poly, request, id);
+    }
+    function showLayout(response) {
+      displayPreview(response.layout_mesh, response.request, 'tire-viewer');
+      $('tire-preview-label').textContent = placementPreviewLabel(response.layout_mesh);
+      $('tire-viewer').dataset.requestHash = response.request_sha256;
+      if (response.unit_cell_mesh?.points?.length) {
+        displayPreview(response.unit_cell_mesh, response.request, 'unit-viewer');
+        $('unit-viewer').dataset.requestHash = response.request_sha256;
+        $('unit-preview-label').textContent = response.unit_cell_mesh.label || 'Reference unit cell · not an STL';
+      } else {
+        clearPreview('unit-viewer', response.unit_cell_error || 'Unit-cell preview unavailable');
+      }
     }
     const loadArtifact = createArtifactLoader(async (url) => {
       const response = await fetch(url);
@@ -746,22 +1031,29 @@
     });
     async function showJob(job) {
       if (loadedJob === job.id) return;
+      generation.loading(job.id);
+      renderGeneration();
+      try {
+        await displayJob(job);
+        generation.loaded(job.id);
+      } catch (error) {
+        generation.loaded(job.id, error.message);
+        throw error;
+      } finally { renderGeneration(); }
+    }
+    async function displayJob(job) {
       const token = ++assetToken;
       const data = await loadArtifact(job.artifact_urls.stl);
       if (token !== assetToken || desiredJob !== job.id) return;
-      if (!viewer) viewer = makeViewer();
       const reader = vtk.IO.Geometry.vtkSTLReader.newInstance();
       reader.parseAsArrayBuffer(data);
       const poly = reader.getOutputData();
       if (!poly?.getNumberOfPoints()) throw Error("Empty STL");
-      viewer.mapper.setInputData(poly);
-      if (!viewer.hasCamera) {
-        viewer.renderer.resetCamera();
-        viewer.hasCamera = true;
-      }
-      viewer.renderer.resetCameraClippingRange();
-      viewer.win.resize();
-      viewer.win.getRenderWindow().render();
+      viewer = displayPoly(poly, job.request);
+      lastStl = job;
+      markResultCurrent();
+      $('design-viewer').dataset.view = 'stl';
+      delete $('design-viewer').dataset.requestHash;
       viewer.save();
       reader.delete();
       loadedJob = job.id;
@@ -777,11 +1069,14 @@
       const receipt = job.receipt,
         checks = receipt.checks;
       $("result-checks").textContent =
-        `${receipt.final_geometry_valid ? "Final geometry valid" : "Preview only"} · Watertight: ${checks.watertight ? "Yes" : "No"} · Volume fraction: ${(receipt.volume_fraction * 100).toFixed(1)}% · Manufacturing ready: No`;
+        `${receipt.final_geometry_valid ? "Final geometry valid" : "Preview only"} · Watertight: ${checks.watertight ? "Yes" : "No"} · Envelope volume fraction: ${(receipt.volume_fraction * 100).toFixed(1)}% · Manufacturing ready: No`;
+      const density = receipt.provider_metadata?.density;
+      if (density?.mode === 'volume_fraction') $('result-checks').textContent +=
+        ` · Core VF target ${(density.target*100).toFixed(1)}% / sampled ${(density.sampled_achieved*100).toFixed(1)}%`;
       $('print-check-controls').hidden = false;
       $('print-check-status').textContent = 'Not checked';
       const savedChecks = await api(`/jobs/${job.id}/print-checks`);
-      if (desiredJob === job.id) $('print-check-status').textContent = printCheckLabel(savedChecks.checks[0]);
+      if (loadedJob === job.id) $('print-check-status').textContent = printCheckLabel(savedChecks.checks[0]);
     }
     $('check-print').onclick = action(async () => {
       const jobId = loadedJob, profileId = $('printer-profile').value;
@@ -794,19 +1089,21 @@
         if (loadedJob === jobId) $('print-check-status').textContent = printCheckLabel(result);
       } finally { $('check-print').disabled = false; }
     });
-    $("reset-camera").onclick = () => {
-      if (viewer) {
-        viewer.camera.setPosition(1, -1, 1);
-        viewer.camera.setFocalPoint(0, 0, 0);
-        viewer.camera.setViewUp(0, 0, 1);
-        viewer.renderer.resetCamera();
-        viewer.win.getRenderWindow().render();
-        viewer.save();
+    function fitView(id) {
+      const view = viewers.get(id);
+      if (view) {
+        view.camera.setPosition(1, -1, 1);
+        view.camera.setFocalPoint(0, 0, 0);
+        view.camera.setViewUp(0, 0, 1);
+        view.renderer.resetCamera();
+        view.win.getRenderWindow().render();
+        view.save();
       }
-    };
-    $("design-viewer").onkeydown = (event) => {
-      if (!viewer) return;
-      const c = viewer.camera;
+    }
+    function cameraKey(event, id) {
+      const view = viewers.get(id);
+      if (!view) return;
+      const c = view.camera;
       if (event.key === "ArrowLeft" || event.key === "ArrowRight")
         c.azimuth(event.key === "ArrowLeft" ? -15 : 15);
       else if (event.key === "ArrowUp" || event.key === "ArrowDown")
@@ -814,15 +1111,44 @@
       else if (event.key === "+" || event.key === "=") c.dolly(1.15);
       else if (event.key === "-") c.dolly(1 / 1.15);
       else if (event.key.toLowerCase() === "r") {
-        $("reset-camera").click();
+        fitView(id);
         return;
       } else return;
       event.preventDefault();
       c.orthogonalizeViewUp();
-      viewer.renderer.resetCameraClippingRange();
-      viewer.win.getRenderWindow().render();
-      viewer.save();
-    };
+      view.renderer.resetCameraClippingRange();
+      view.win.getRenderWindow().render();
+      view.save();
+    }
+    let expanded = null;
+    function expandView(id, title, trigger) {
+      const dialog = $('viewer-dialog'), wrapper = $(id).parentElement;
+      if (expanded) dialog.close();
+      expanded = {id, wrapper, parent:wrapper.parentElement, next:wrapper.nextSibling, trigger};
+      $('expanded-viewer-title').textContent = title;
+      $('expanded-viewer-content').append(wrapper);
+      dialog.showModal();
+      viewers.get(id)?.win.resize();
+    }
+    $('viewer-dialog').addEventListener('close', () => {
+      if (!expanded) return;
+      const {id, wrapper, parent, next, trigger} = expanded;
+      parent.insertBefore(wrapper,next);
+      expanded = null;
+      viewers.get(id)?.win.resize();
+      trigger.focus({preventScroll:true});
+    });
+    $('close-expanded-viewer').onclick = () => $('viewer-dialog').close();
+    $('expanded-fit').onclick = () => {if (expanded) fitView(expanded.id);};
+    for (const [id, fit, expand, title] of [
+      ['unit-viewer','reset-unit-camera','expand-unit-viewer','Unit cell'],
+      ['tire-viewer','reset-tire-camera','expand-tire-viewer','Tire layout'],
+      ['design-viewer','reset-camera','expand-final-viewer','Final result'],
+    ]) {
+      $(fit).onclick = () => fitView(id);
+      $(expand).onclick = () => expandView(id,title,$(expand));
+      $(id).onkeydown = event => cameraKey(event,id);
+    }
     action(async () => {
       const data = await api("/modules");
       modules = data.modules;
@@ -839,18 +1165,33 @@
       try {
         if (!document.hidden) await pollJobs();
       } catch (error) {
+        generation.disconnected();
+        renderGeneration();
         message(error.message, true);
       }
       timer = setTimeout(tick, 1500);
     }
     timer = setTimeout(tick, 1500);
-    window.addEventListener("pagehide", () => clearTimeout(timer));
+    let progressTimer;
+    function refreshElapsed() {
+      if (!document.hidden && generation.view()?.busy) renderGeneration();
+      progressTimer = setTimeout(refreshElapsed, 1000);
+    }
+    progressTimer = setTimeout(refreshElapsed, 1000);
+    window.addEventListener("pagehide", () => {
+      clearTimeout(timer); clearTimeout(progressTimer); clearTimeout(layoutTimer); layoutValidator.invalidate();
+    });
   }
   return {
+    createGenerationTracker,
+    createIntroMotion,
+    layoutLabel, placementPreviewLabel, createLayoutValidator, selectSubmittedJob,
     samplingLabel,
     printCheckLabel,
     designTypes, geometriesForType, derivedSize,
     parameterGroups,
+    parameterSections,
+    parameterColumns, sameDesign,
     normalizeColor,
     colorRGB,
     parameters,

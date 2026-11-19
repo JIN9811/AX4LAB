@@ -116,8 +116,9 @@ def resolve_agent_inputs(source, *, memory_root=None, catalog=None):
         record = matches[0]
         representation = values.get("representation", record["descriptor"]["default_representation"])
         fields, _ = parameter_schema(record["descriptor"], representation)
-        # Only this family's declared fields may migrate from flat legacy input.
-        parameters = {f["key"]: deepcopy(values[f["key"]]) for f in fields if f["key"] in values}
+        # Legacy controls also reach the provider's explicit migration hook.
+        keys = {f["key"] for f in fields} | set(record["descriptor"].get("legacy_parameters", []))
+        parameters = {key: deepcopy(values[key]) for key in keys if key in values}
         supplied = values.get("geometry_parameters", {})
         if not isinstance(supplied, dict):
             raise ValueError("geometry_parameters must be an object")

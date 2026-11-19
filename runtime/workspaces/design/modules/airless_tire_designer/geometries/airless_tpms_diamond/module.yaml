@@ -1,0 +1,1151 @@
+{
+  "meshing_strategy": "chunked_field",
+  "schema": "ax4lab.geometry_provider.v1",
+  "agent_handoff": true,
+  "id": "airless_tpms_diamond",
+  "version": "1.0.0",
+  "label": "Diamond TPMS tire",
+  "representations": [
+    "cylindrical_sheet",
+    "network_positive",
+    "network_negative"
+  ],
+  "default_representation": "cylindrical_sheet",
+  "design_dimension": "3d",
+  "dimension_mode": "annular",
+  "stochastic": false,
+  "fields": [
+    {
+      "key": "outer_diameter_mm",
+      "label": "Outer diameter",
+      "type": "number",
+      "min": 10,
+      "max": 500,
+      "unit": "mm",
+      "description": "Overall outer envelope, including the outer ring when enabled. This is not the spoke-centerline diameter."
+    },
+    {
+      "key": "inner_diameter_mm",
+      "label": "Bore diameter",
+      "type": "number",
+      "min": 1,
+      "max": 490,
+      "unit": "mm",
+      "description": "Diameter of the empty central bore. The inner ring grows outward from this radius; this is not the spoke-root diameter."
+    },
+    {
+      "key": "width_mm",
+      "label": "Axial width",
+      "type": "number",
+      "min": 1,
+      "max": 300,
+      "unit": "mm",
+      "description": "Total tire width along Z. Planar cells are extruded through this width; spatial cells vary along Z."
+    },
+    {
+      "key": "phase_deg",
+      "label": "Pattern rotation",
+      "type": "number",
+      "min": -360,
+      "max": 360,
+      "unit": "deg",
+      "description": "Common rotation of the repeated pattern around Z. It does not change the cell shape or its local inclination."
+    },
+    {
+      "key": "inner_ring",
+      "label": "Inner ring",
+      "type": "boolean",
+      "description": "Include the annular connection ring at the bore; this is a geometric ring, not a material or hub model."
+    },
+    {
+      "key": "outer_ring",
+      "label": "Outer ring",
+      "type": "boolean",
+      "description": "Include the annular connection ring at the outside; this is not a composite shear-band or tread model."
+    },
+    {
+      "key": "inner_ring_thickness_mm",
+      "label": "Inner ring thickness",
+      "type": "number",
+      "min": 0.2,
+      "max": 80,
+      "unit": "mm",
+      "description": "Radial thickness measured outward from the bore. Used only while the inner ring is enabled.",
+      "visible_when": {
+        "field": "inner_ring",
+        "equals": true
+      }
+    },
+    {
+      "key": "outer_ring_thickness_mm",
+      "label": "Outer ring thickness",
+      "type": "number",
+      "min": 0.2,
+      "max": 80,
+      "unit": "mm",
+      "description": "Radial thickness measured inward from the outer envelope. Used only while the outer ring is enabled.",
+      "visible_when": {
+        "field": "outer_ring",
+        "equals": true
+      }
+    },
+    {
+      "key": "circumferential_repeats",
+      "label": "Circumferential cell repeats",
+      "type": "integer",
+      "min": 4,
+      "max": 64,
+      "description": "Integer periods of the nodal surface around a full turn, guaranteeing seam closure.",
+      "visible_when": {
+        "field": "placement_mode",
+        "equals": "counts"
+      }
+    },
+    {
+      "key": "radial_cells",
+      "label": "Radial cell periods",
+      "type": "integer",
+      "min": 1,
+      "max": 8,
+      "description": "Full nodal periods across the free radial span between enabled rings.",
+      "visible_when": {
+        "field": "placement_mode",
+        "equals": "counts"
+      }
+    },
+    {
+      "key": "axial_cells",
+      "label": "Axial cell periods",
+      "type": "integer",
+      "min": 1,
+      "max": 8,
+      "description": "Full nodal periods across the tire axial width.",
+      "visible_when": {
+        "field": "placement_mode",
+        "equals": "counts"
+      }
+    },
+    {
+      "key": "iso_half_band",
+      "label": "Sheet half-band",
+      "type": "number",
+      "min": 0.05,
+      "max": 8,
+      "description": "Dimensionless half-band c in |f| <= c. Not a constant wall thickness.",
+      "visible_when": {
+        "field": "density_mode",
+        "equals": "band"
+      }
+    },
+    {
+      "key": "placement_mode",
+      "label": "Placement basis",
+      "type": "enum",
+      "options": [
+        "counts",
+        "cell_size",
+        "cylindrical_cells"
+      ],
+      "description": "Cylindrical cells use exact CH/CR and integer AC. Counts and fitted cell size preserve legacy placement."
+    },
+    {
+      "key": "circumferential_cell_size_mm",
+      "label": "Target circumferential cell size",
+      "type": "number",
+      "min": 0.2,
+      "max": 500,
+      "step": 0.05,
+      "description": "Target full repeat pitch at the mean bore/outer radius; hexagons use two staggered columns per repeat.",
+      "unit": "mm",
+      "visible_when": {
+        "field": "placement_mode",
+        "equals": "cell_size"
+      }
+    },
+    {
+      "key": "radial_cell_size_mm",
+      "label": "Target radial cell size",
+      "type": "number",
+      "min": 0.2,
+      "max": 300,
+      "step": 0.05,
+      "description": "Target period fitted to the available span using a whole number of cells.",
+      "unit": "mm",
+      "visible_when": {
+        "field": "placement_mode",
+        "equals": "cell_size"
+      }
+    },
+    {
+      "key": "axial_cell_size_mm",
+      "label": "Target axial cell size",
+      "type": "number",
+      "min": 0.2,
+      "max": 300,
+      "step": 0.05,
+      "description": "Target period fitted to the available span using a whole number of cells.",
+      "unit": "mm",
+      "visible_when": {
+        "field": "placement_mode",
+        "equals": "cell_size"
+      }
+    },
+    {
+      "key": "cell_height_mm",
+      "label": "CH · Cell height",
+      "type": "number",
+      "min": 0.2,
+      "max": 300,
+      "step": 0.1,
+      "unit": "mm",
+      "description": "Exact axial period. Partial cells at the tire faces are clipped, not fitted.",
+      "visible_when": {
+        "field": "placement_mode",
+        "equals": "cylindrical_cells"
+      }
+    },
+    {
+      "key": "cell_radius_mm",
+      "label": "CR · Radial cell size",
+      "type": "number",
+      "min": 0.2,
+      "max": 300,
+      "step": 0.1,
+      "unit": "mm",
+      "description": "Exact radial period in the free spoke core; not the tire radius.",
+      "visible_when": {
+        "field": "placement_mode",
+        "equals": "cylindrical_cells"
+      }
+    },
+    {
+      "key": "arc_count",
+      "label": "AC · Arc count",
+      "type": "integer",
+      "min": 4,
+      "max": 64,
+      "description": "Number of full cells around 360 degrees; angular pitch = 360 / AC.",
+      "visible_when": {
+        "field": "placement_mode",
+        "equals": "cylindrical_cells"
+      }
+    },
+    {
+      "key": "density_mode",
+      "label": "Density control",
+      "type": "enum",
+      "options": [
+        "band",
+        "volume_fraction"
+      ],
+      "description": "Target VF solves the sheet band in the free annular spoke core, excluding rings."
+    },
+    {
+      "key": "target_volume_fraction",
+      "label": "VF · Target volume fraction",
+      "type": "number",
+      "min": 0.05,
+      "max": 0.85,
+      "step": 0.01,
+      "description": "Material volume / free spoke-core volume (0.30 = 30%). Excludes bore and rings.",
+      "visible_when": {
+        "field": "density_mode",
+        "equals": "volume_fraction"
+      }
+    },
+    {
+      "key": "cell_tilt_deg",
+      "label": "Cell tangential tilt",
+      "type": "number",
+      "min": -45,
+      "max": 45,
+      "step": 0.05,
+      "description": "Periodic shear: tangential offset = radial distance × tan(tilt). Not a rigid rotation of the whole tire.",
+      "unit": "deg"
+    },
+    {
+      "key": "cell_twist_deg",
+      "label": "Cell axial twist",
+      "type": "number",
+      "min": -90,
+      "max": 90,
+      "step": 0.05,
+      "description": "Total pattern rotation across the tire width; angular seam remains periodic.",
+      "unit": "deg"
+    },
+    {
+      "key": "radial_phase_deg",
+      "label": "Radial cell phase",
+      "type": "number",
+      "min": -180,
+      "max": 180,
+      "step": 0.05,
+      "description": "Nodal phase shift in the radial direction.",
+      "unit": "deg"
+    },
+    {
+      "key": "axial_phase_deg",
+      "label": "Axial cell phase",
+      "type": "number",
+      "min": -180,
+      "max": 180,
+      "step": 0.05,
+      "description": "Nodal phase shift along the tire axis.",
+      "unit": "deg"
+    },
+    {
+      "key": "level_offset",
+      "label": "Surface level offset",
+      "type": "number",
+      "min": -0.75,
+      "max": 0.75,
+      "step": 0.05,
+      "description": "Shift the nodal surface: |f - level offset| <= local half-band."
+    },
+    {
+      "key": "radial_band_gradient",
+      "label": "Radial band gradient",
+      "type": "number",
+      "min": -0.4,
+      "max": 0.4,
+      "step": 0.05,
+      "description": "Linear dimensionless half-band grading: negative at the bore, positive at the tread."
+    },
+    {
+      "key": "axial_band_gradient",
+      "label": "Axial band gradient",
+      "type": "number",
+      "min": -0.4,
+      "max": 0.4,
+      "step": 0.05,
+      "description": "Linear half-band grading from the negative to positive Z face."
+    },
+    {
+      "key": "radial_cell_bias",
+      "label": "Radial cell-size grading",
+      "type": "number",
+      "min": -0.5,
+      "max": 0.5,
+      "step": 0.05,
+      "description": "Monotone coordinate warp s + bias × s × (1-s); zero is uniform pitch."
+    },
+    {
+      "key": "joint_blend_mm",
+      "label": "Joint blend width",
+      "type": "number",
+      "min": 0,
+      "max": 5,
+      "unit": "mm",
+      "description": "Optional smooth union in mm-scaled field units. Not an exact circular fillet or physical displacement bound."
+    }
+  ],
+  "defaults": {
+    "outer_diameter_mm": 142,
+    "inner_diameter_mm": 82,
+    "width_mm": 28,
+    "phase_deg": 0,
+    "inner_ring": true,
+    "outer_ring": true,
+    "inner_ring_thickness_mm": 2,
+    "outer_ring_thickness_mm": 2,
+    "circumferential_repeats": 8,
+    "radial_cells": 1,
+    "axial_cells": 1,
+    "iso_half_band": 0.6,
+    "placement_mode": "counts",
+    "circumferential_cell_size_mm": 43.982297150257104,
+    "radial_cell_size_mm": 26,
+    "axial_cell_size_mm": 28,
+    "cell_tilt_deg": 0,
+    "cell_twist_deg": 0,
+    "radial_phase_deg": 0,
+    "axial_phase_deg": 0,
+    "level_offset": 0,
+    "radial_band_gradient": 0,
+    "axial_band_gradient": 0,
+    "radial_cell_bias": 0,
+    "cell_height_mm": 20,
+    "cell_radius_mm": 14,
+    "arc_count": 8,
+    "density_mode": "band",
+    "target_volume_fraction": 0.3,
+    "joint_blend_mm": 0
+  },
+  "design_family": "airless_tpms",
+  "parameter_roles": {
+    "outer_diameter_mm": "design",
+    "inner_diameter_mm": "design",
+    "width_mm": "design",
+    "phase_deg": "design",
+    "inner_ring": "design",
+    "outer_ring": "design",
+    "inner_ring_thickness_mm": "design",
+    "outer_ring_thickness_mm": "design",
+    "circumferential_repeats": "design",
+    "radial_cells": "design",
+    "axial_cells": "design",
+    "iso_half_band": "design",
+    "placement_mode": "design",
+    "circumferential_cell_size_mm": "design",
+    "radial_cell_size_mm": "design",
+    "axial_cell_size_mm": "design",
+    "cell_tilt_deg": "design",
+    "cell_twist_deg": "design",
+    "radial_phase_deg": "design",
+    "axial_phase_deg": "design",
+    "level_offset": "design",
+    "radial_band_gradient": "design",
+    "axial_band_gradient": "design",
+    "radial_cell_bias": "design",
+    "cell_height_mm": "design",
+    "cell_radius_mm": "design",
+    "arc_count": "design",
+    "density_mode": "design",
+    "target_volume_fraction": "design",
+    "joint_blend_mm": "design"
+  },
+  "representation_orientation_axes": {
+    "cylindrical_sheet": [
+      "z"
+    ],
+    "network_positive": [
+      "z"
+    ],
+    "network_negative": [
+      "z"
+    ]
+  },
+  "default_basis": "AX4LAB mapping of shared Fourier nodal equation. Common Kim envelope: 142/82/28 mm, 2 mm rings. Topology, 8/1/1 periods and band are demonstration choices, not paper-reported tire specimens.",
+  "design_notes": [
+    "Cylindrical Fourier-nodal sheet joined to optional inner/outer rings. This is not a constant-thickness offset, nor a rotated-Primitive auxetic (RPAS) reproduction.",
+    "Integer angular repeats close the seam. Radial and axial periods are independent; the half-band controls material occupancy rather than prescribing mechanical properties.",
+    "Thin bands or dense periods can exceed the sampling budget. The generator rejects those settings rather than silently coarsening the mesh.",
+    "Default values are editable demonstration geometry. Use the existing printability check for wall, support and slicer evidence; no load capacity or negative Poisson ratio is certified.",
+    "Placement count and target cell size are alternative inputs. The validated effective layout reports fitted periods; inactive controls are retained in profiles but excluded from active SDL parameters.",
+    "Signed solid networks change STL geometry, not slicer infill. VF excludes rings."
+  ],
+  "parameter_sections": [
+    {
+      "id": "tire",
+      "label": "Tire parameters",
+      "fields": [
+        "outer_diameter_mm",
+        "inner_diameter_mm",
+        "width_mm",
+        "inner_ring",
+        "outer_ring",
+        "inner_ring_thickness_mm",
+        "outer_ring_thickness_mm",
+        "joint_blend_mm"
+      ]
+    },
+    {
+      "id": "placement",
+      "label": "Cell placement",
+      "fields": [
+        "placement_mode",
+        "phase_deg",
+        "cell_height_mm",
+        "cell_radius_mm",
+        "arc_count",
+        "circumferential_repeats",
+        "circumferential_cell_size_mm",
+        "radial_cells",
+        "axial_cells",
+        "radial_cell_size_mm",
+        "axial_cell_size_mm",
+        "cell_tilt_deg",
+        "cell_twist_deg"
+      ]
+    },
+    {
+      "id": "unit_cell",
+      "label": "Unit-cell parameters",
+      "fields": [
+        "density_mode",
+        "target_volume_fraction",
+        "iso_half_band",
+        "radial_phase_deg",
+        "axial_phase_deg",
+        "level_offset",
+        "radial_band_gradient",
+        "axial_band_gradient",
+        "radial_cell_bias"
+      ]
+    }
+  ],
+  "research_sources": [
+    {
+      "title": "Kim et al. (2024): common envelope, not this topology",
+      "url": "https://doi.org/10.1007/s40684-023-00587-4"
+    }
+  ],
+  "representation_labels": {
+    "cylindrical_sheet": "Sheet / wall",
+    "network_positive": "Solid network (+)",
+    "network_negative": "Solid network (−)"
+  },
+  "sampling_budget_points": 9000000,
+  "representation_parameters": {
+    "network_positive": {
+      "fields": [
+        {
+          "key": "outer_diameter_mm",
+          "label": "Outer diameter",
+          "type": "number",
+          "min": 10,
+          "max": 500,
+          "unit": "mm",
+          "description": "Overall outer envelope, including the outer ring when enabled. This is not the spoke-centerline diameter."
+        },
+        {
+          "key": "inner_diameter_mm",
+          "label": "Bore diameter",
+          "type": "number",
+          "min": 1,
+          "max": 490,
+          "unit": "mm",
+          "description": "Diameter of the empty central bore. The inner ring grows outward from this radius; this is not the spoke-root diameter."
+        },
+        {
+          "key": "width_mm",
+          "label": "Axial width",
+          "type": "number",
+          "min": 1,
+          "max": 300,
+          "unit": "mm",
+          "description": "Total tire width along Z. Planar cells are extruded through this width; spatial cells vary along Z."
+        },
+        {
+          "key": "phase_deg",
+          "label": "Pattern rotation",
+          "type": "number",
+          "min": -360,
+          "max": 360,
+          "unit": "deg",
+          "description": "Common rotation of the repeated pattern around Z. It does not change the cell shape or its local inclination."
+        },
+        {
+          "key": "inner_ring",
+          "label": "Inner ring",
+          "type": "boolean",
+          "description": "Include the annular connection ring at the bore; this is a geometric ring, not a material or hub model."
+        },
+        {
+          "key": "outer_ring",
+          "label": "Outer ring",
+          "type": "boolean",
+          "description": "Include the annular connection ring at the outside; this is not a composite shear-band or tread model."
+        },
+        {
+          "key": "inner_ring_thickness_mm",
+          "label": "Inner ring thickness",
+          "type": "number",
+          "min": 0.2,
+          "max": 80,
+          "unit": "mm",
+          "description": "Radial thickness measured outward from the bore. Used only while the inner ring is enabled.",
+          "visible_when": {
+            "field": "inner_ring",
+            "equals": true
+          }
+        },
+        {
+          "key": "outer_ring_thickness_mm",
+          "label": "Outer ring thickness",
+          "type": "number",
+          "min": 0.2,
+          "max": 80,
+          "unit": "mm",
+          "description": "Radial thickness measured inward from the outer envelope. Used only while the outer ring is enabled.",
+          "visible_when": {
+            "field": "outer_ring",
+            "equals": true
+          }
+        },
+        {
+          "key": "circumferential_repeats",
+          "label": "Circumferential cell repeats",
+          "type": "integer",
+          "min": 4,
+          "max": 64,
+          "description": "Integer periods of the nodal surface around a full turn, guaranteeing seam closure.",
+          "visible_when": {
+            "field": "placement_mode",
+            "equals": "counts"
+          }
+        },
+        {
+          "key": "radial_cells",
+          "label": "Radial cell periods",
+          "type": "integer",
+          "min": 1,
+          "max": 8,
+          "description": "Full nodal periods across the free radial span between enabled rings.",
+          "visible_when": {
+            "field": "placement_mode",
+            "equals": "counts"
+          }
+        },
+        {
+          "key": "axial_cells",
+          "label": "Axial cell periods",
+          "type": "integer",
+          "min": 1,
+          "max": 8,
+          "description": "Full nodal periods across the tire axial width.",
+          "visible_when": {
+            "field": "placement_mode",
+            "equals": "counts"
+          }
+        },
+        {
+          "key": "placement_mode",
+          "label": "Placement basis",
+          "type": "enum",
+          "options": [
+            "counts",
+            "cell_size",
+            "cylindrical_cells"
+          ],
+          "description": "Cylindrical cells use exact CH/CR and integer AC. Counts and fitted cell size preserve legacy placement."
+        },
+        {
+          "key": "circumferential_cell_size_mm",
+          "label": "Target circumferential cell size",
+          "type": "number",
+          "min": 0.2,
+          "max": 500,
+          "step": 0.05,
+          "description": "Target full repeat pitch at the mean bore/outer radius; hexagons use two staggered columns per repeat.",
+          "unit": "mm",
+          "visible_when": {
+            "field": "placement_mode",
+            "equals": "cell_size"
+          }
+        },
+        {
+          "key": "radial_cell_size_mm",
+          "label": "Target radial cell size",
+          "type": "number",
+          "min": 0.2,
+          "max": 300,
+          "step": 0.05,
+          "description": "Target period fitted to the available span using a whole number of cells.",
+          "unit": "mm",
+          "visible_when": {
+            "field": "placement_mode",
+            "equals": "cell_size"
+          }
+        },
+        {
+          "key": "axial_cell_size_mm",
+          "label": "Target axial cell size",
+          "type": "number",
+          "min": 0.2,
+          "max": 300,
+          "step": 0.05,
+          "description": "Target period fitted to the available span using a whole number of cells.",
+          "unit": "mm",
+          "visible_when": {
+            "field": "placement_mode",
+            "equals": "cell_size"
+          }
+        },
+        {
+          "key": "cell_height_mm",
+          "label": "CH · Cell height",
+          "type": "number",
+          "min": 0.2,
+          "max": 300,
+          "step": 0.1,
+          "unit": "mm",
+          "description": "Exact axial period. Partial cells at the tire faces are clipped, not fitted.",
+          "visible_when": {
+            "field": "placement_mode",
+            "equals": "cylindrical_cells"
+          }
+        },
+        {
+          "key": "cell_radius_mm",
+          "label": "CR · Radial cell size",
+          "type": "number",
+          "min": 0.2,
+          "max": 300,
+          "step": 0.1,
+          "unit": "mm",
+          "description": "Exact radial period in the free spoke core; not the tire radius.",
+          "visible_when": {
+            "field": "placement_mode",
+            "equals": "cylindrical_cells"
+          }
+        },
+        {
+          "key": "arc_count",
+          "label": "AC · Arc count",
+          "type": "integer",
+          "min": 4,
+          "max": 64,
+          "description": "Number of full cells around 360 degrees; angular pitch = 360 / AC.",
+          "visible_when": {
+            "field": "placement_mode",
+            "equals": "cylindrical_cells"
+          }
+        },
+        {
+          "key": "density_mode",
+          "label": "Density control",
+          "type": "enum",
+          "options": [
+            "level",
+            "volume_fraction"
+          ],
+          "description": "Signed solid network: direct level or calibrated free-core material VF."
+        },
+        {
+          "key": "target_volume_fraction",
+          "label": "VF · Target volume fraction",
+          "type": "number",
+          "min": 0.05,
+          "max": 0.85,
+          "step": 0.01,
+          "description": "Material volume / free spoke-core volume (0.30 = 30%). Excludes bore and rings.",
+          "visible_when": {
+            "field": "density_mode",
+            "equals": "volume_fraction"
+          }
+        },
+        {
+          "key": "cell_tilt_deg",
+          "label": "Cell tangential tilt",
+          "type": "number",
+          "min": -45,
+          "max": 45,
+          "step": 0.05,
+          "description": "Periodic shear: tangential offset = radial distance × tan(tilt). Not a rigid rotation of the whole tire.",
+          "unit": "deg"
+        },
+        {
+          "key": "cell_twist_deg",
+          "label": "Cell axial twist",
+          "type": "number",
+          "min": -90,
+          "max": 90,
+          "step": 0.05,
+          "description": "Total pattern rotation across the tire width; angular seam remains periodic.",
+          "unit": "deg"
+        },
+        {
+          "key": "radial_phase_deg",
+          "label": "Radial cell phase",
+          "type": "number",
+          "min": -180,
+          "max": 180,
+          "step": 0.05,
+          "description": "Nodal phase shift in the radial direction.",
+          "unit": "deg"
+        },
+        {
+          "key": "axial_phase_deg",
+          "label": "Axial cell phase",
+          "type": "number",
+          "min": -180,
+          "max": 180,
+          "step": 0.05,
+          "description": "Nodal phase shift along the tire axis.",
+          "unit": "deg"
+        },
+        {
+          "key": "level_offset",
+          "label": "Surface level offset",
+          "type": "number",
+          "min": -0.75,
+          "max": 0.75,
+          "step": 0.05,
+          "description": "Positive f >= level; negative f <= level. VF mode independently solves this level.",
+          "visible_when": {
+            "field": "density_mode",
+            "equals": "level"
+          }
+        },
+        {
+          "key": "radial_cell_bias",
+          "label": "Radial cell-size grading",
+          "type": "number",
+          "min": -0.5,
+          "max": 0.5,
+          "step": 0.05,
+          "description": "Monotone coordinate warp s + bias × s × (1-s); zero is uniform pitch."
+        },
+        {
+          "key": "joint_blend_mm",
+          "label": "Joint blend width",
+          "type": "number",
+          "min": 0,
+          "max": 5,
+          "unit": "mm",
+          "description": "Optional smooth union in mm-scaled field units. Not an exact circular fillet or physical displacement bound."
+        }
+      ],
+      "defaults": {
+        "outer_diameter_mm": 142,
+        "inner_diameter_mm": 82,
+        "width_mm": 28,
+        "phase_deg": 0,
+        "inner_ring": true,
+        "outer_ring": true,
+        "inner_ring_thickness_mm": 2,
+        "outer_ring_thickness_mm": 2,
+        "circumferential_repeats": 8,
+        "radial_cells": 1,
+        "axial_cells": 1,
+        "placement_mode": "counts",
+        "circumferential_cell_size_mm": 43.982297150257104,
+        "radial_cell_size_mm": 26,
+        "axial_cell_size_mm": 28,
+        "cell_tilt_deg": 0,
+        "cell_twist_deg": 0,
+        "radial_phase_deg": 0,
+        "axial_phase_deg": 0,
+        "level_offset": 0,
+        "radial_cell_bias": 0,
+        "cell_height_mm": 20,
+        "cell_radius_mm": 14,
+        "arc_count": 8,
+        "density_mode": "level",
+        "target_volume_fraction": 0.3,
+        "joint_blend_mm": 0
+      }
+    },
+    "network_negative": {
+      "fields": [
+        {
+          "key": "outer_diameter_mm",
+          "label": "Outer diameter",
+          "type": "number",
+          "min": 10,
+          "max": 500,
+          "unit": "mm",
+          "description": "Overall outer envelope, including the outer ring when enabled. This is not the spoke-centerline diameter."
+        },
+        {
+          "key": "inner_diameter_mm",
+          "label": "Bore diameter",
+          "type": "number",
+          "min": 1,
+          "max": 490,
+          "unit": "mm",
+          "description": "Diameter of the empty central bore. The inner ring grows outward from this radius; this is not the spoke-root diameter."
+        },
+        {
+          "key": "width_mm",
+          "label": "Axial width",
+          "type": "number",
+          "min": 1,
+          "max": 300,
+          "unit": "mm",
+          "description": "Total tire width along Z. Planar cells are extruded through this width; spatial cells vary along Z."
+        },
+        {
+          "key": "phase_deg",
+          "label": "Pattern rotation",
+          "type": "number",
+          "min": -360,
+          "max": 360,
+          "unit": "deg",
+          "description": "Common rotation of the repeated pattern around Z. It does not change the cell shape or its local inclination."
+        },
+        {
+          "key": "inner_ring",
+          "label": "Inner ring",
+          "type": "boolean",
+          "description": "Include the annular connection ring at the bore; this is a geometric ring, not a material or hub model."
+        },
+        {
+          "key": "outer_ring",
+          "label": "Outer ring",
+          "type": "boolean",
+          "description": "Include the annular connection ring at the outside; this is not a composite shear-band or tread model."
+        },
+        {
+          "key": "inner_ring_thickness_mm",
+          "label": "Inner ring thickness",
+          "type": "number",
+          "min": 0.2,
+          "max": 80,
+          "unit": "mm",
+          "description": "Radial thickness measured outward from the bore. Used only while the inner ring is enabled.",
+          "visible_when": {
+            "field": "inner_ring",
+            "equals": true
+          }
+        },
+        {
+          "key": "outer_ring_thickness_mm",
+          "label": "Outer ring thickness",
+          "type": "number",
+          "min": 0.2,
+          "max": 80,
+          "unit": "mm",
+          "description": "Radial thickness measured inward from the outer envelope. Used only while the outer ring is enabled.",
+          "visible_when": {
+            "field": "outer_ring",
+            "equals": true
+          }
+        },
+        {
+          "key": "circumferential_repeats",
+          "label": "Circumferential cell repeats",
+          "type": "integer",
+          "min": 4,
+          "max": 64,
+          "description": "Integer periods of the nodal surface around a full turn, guaranteeing seam closure.",
+          "visible_when": {
+            "field": "placement_mode",
+            "equals": "counts"
+          }
+        },
+        {
+          "key": "radial_cells",
+          "label": "Radial cell periods",
+          "type": "integer",
+          "min": 1,
+          "max": 8,
+          "description": "Full nodal periods across the free radial span between enabled rings.",
+          "visible_when": {
+            "field": "placement_mode",
+            "equals": "counts"
+          }
+        },
+        {
+          "key": "axial_cells",
+          "label": "Axial cell periods",
+          "type": "integer",
+          "min": 1,
+          "max": 8,
+          "description": "Full nodal periods across the tire axial width.",
+          "visible_when": {
+            "field": "placement_mode",
+            "equals": "counts"
+          }
+        },
+        {
+          "key": "placement_mode",
+          "label": "Placement basis",
+          "type": "enum",
+          "options": [
+            "counts",
+            "cell_size",
+            "cylindrical_cells"
+          ],
+          "description": "Cylindrical cells use exact CH/CR and integer AC. Counts and fitted cell size preserve legacy placement."
+        },
+        {
+          "key": "circumferential_cell_size_mm",
+          "label": "Target circumferential cell size",
+          "type": "number",
+          "min": 0.2,
+          "max": 500,
+          "step": 0.05,
+          "description": "Target full repeat pitch at the mean bore/outer radius; hexagons use two staggered columns per repeat.",
+          "unit": "mm",
+          "visible_when": {
+            "field": "placement_mode",
+            "equals": "cell_size"
+          }
+        },
+        {
+          "key": "radial_cell_size_mm",
+          "label": "Target radial cell size",
+          "type": "number",
+          "min": 0.2,
+          "max": 300,
+          "step": 0.05,
+          "description": "Target period fitted to the available span using a whole number of cells.",
+          "unit": "mm",
+          "visible_when": {
+            "field": "placement_mode",
+            "equals": "cell_size"
+          }
+        },
+        {
+          "key": "axial_cell_size_mm",
+          "label": "Target axial cell size",
+          "type": "number",
+          "min": 0.2,
+          "max": 300,
+          "step": 0.05,
+          "description": "Target period fitted to the available span using a whole number of cells.",
+          "unit": "mm",
+          "visible_when": {
+            "field": "placement_mode",
+            "equals": "cell_size"
+          }
+        },
+        {
+          "key": "cell_height_mm",
+          "label": "CH · Cell height",
+          "type": "number",
+          "min": 0.2,
+          "max": 300,
+          "step": 0.1,
+          "unit": "mm",
+          "description": "Exact axial period. Partial cells at the tire faces are clipped, not fitted.",
+          "visible_when": {
+            "field": "placement_mode",
+            "equals": "cylindrical_cells"
+          }
+        },
+        {
+          "key": "cell_radius_mm",
+          "label": "CR · Radial cell size",
+          "type": "number",
+          "min": 0.2,
+          "max": 300,
+          "step": 0.1,
+          "unit": "mm",
+          "description": "Exact radial period in the free spoke core; not the tire radius.",
+          "visible_when": {
+            "field": "placement_mode",
+            "equals": "cylindrical_cells"
+          }
+        },
+        {
+          "key": "arc_count",
+          "label": "AC · Arc count",
+          "type": "integer",
+          "min": 4,
+          "max": 64,
+          "description": "Number of full cells around 360 degrees; angular pitch = 360 / AC.",
+          "visible_when": {
+            "field": "placement_mode",
+            "equals": "cylindrical_cells"
+          }
+        },
+        {
+          "key": "density_mode",
+          "label": "Density control",
+          "type": "enum",
+          "options": [
+            "level",
+            "volume_fraction"
+          ],
+          "description": "Signed solid network: direct level or calibrated free-core material VF."
+        },
+        {
+          "key": "target_volume_fraction",
+          "label": "VF · Target volume fraction",
+          "type": "number",
+          "min": 0.05,
+          "max": 0.85,
+          "step": 0.01,
+          "description": "Material volume / free spoke-core volume (0.30 = 30%). Excludes bore and rings.",
+          "visible_when": {
+            "field": "density_mode",
+            "equals": "volume_fraction"
+          }
+        },
+        {
+          "key": "cell_tilt_deg",
+          "label": "Cell tangential tilt",
+          "type": "number",
+          "min": -45,
+          "max": 45,
+          "step": 0.05,
+          "description": "Periodic shear: tangential offset = radial distance × tan(tilt). Not a rigid rotation of the whole tire.",
+          "unit": "deg"
+        },
+        {
+          "key": "cell_twist_deg",
+          "label": "Cell axial twist",
+          "type": "number",
+          "min": -90,
+          "max": 90,
+          "step": 0.05,
+          "description": "Total pattern rotation across the tire width; angular seam remains periodic.",
+          "unit": "deg"
+        },
+        {
+          "key": "radial_phase_deg",
+          "label": "Radial cell phase",
+          "type": "number",
+          "min": -180,
+          "max": 180,
+          "step": 0.05,
+          "description": "Nodal phase shift in the radial direction.",
+          "unit": "deg"
+        },
+        {
+          "key": "axial_phase_deg",
+          "label": "Axial cell phase",
+          "type": "number",
+          "min": -180,
+          "max": 180,
+          "step": 0.05,
+          "description": "Nodal phase shift along the tire axis.",
+          "unit": "deg"
+        },
+        {
+          "key": "level_offset",
+          "label": "Surface level offset",
+          "type": "number",
+          "min": -0.75,
+          "max": 0.75,
+          "step": 0.05,
+          "description": "Positive f >= level; negative f <= level. VF mode independently solves this level.",
+          "visible_when": {
+            "field": "density_mode",
+            "equals": "level"
+          }
+        },
+        {
+          "key": "radial_cell_bias",
+          "label": "Radial cell-size grading",
+          "type": "number",
+          "min": -0.5,
+          "max": 0.5,
+          "step": 0.05,
+          "description": "Monotone coordinate warp s + bias × s × (1-s); zero is uniform pitch."
+        },
+        {
+          "key": "joint_blend_mm",
+          "label": "Joint blend width",
+          "type": "number",
+          "min": 0,
+          "max": 5,
+          "unit": "mm",
+          "description": "Optional smooth union in mm-scaled field units. Not an exact circular fillet or physical displacement bound."
+        }
+      ],
+      "defaults": {
+        "outer_diameter_mm": 142,
+        "inner_diameter_mm": 82,
+        "width_mm": 28,
+        "phase_deg": 0,
+        "inner_ring": true,
+        "outer_ring": true,
+        "inner_ring_thickness_mm": 2,
+        "outer_ring_thickness_mm": 2,
+        "circumferential_repeats": 8,
+        "radial_cells": 1,
+        "axial_cells": 1,
+        "placement_mode": "counts",
+        "circumferential_cell_size_mm": 43.982297150257104,
+        "radial_cell_size_mm": 26,
+        "axial_cell_size_mm": 28,
+        "cell_tilt_deg": 0,
+        "cell_twist_deg": 0,
+        "radial_phase_deg": 0,
+        "axial_phase_deg": 0,
+        "level_offset": 0,
+        "radial_cell_bias": 0,
+        "cell_height_mm": 20,
+        "cell_radius_mm": 14,
+        "arc_count": 8,
+        "density_mode": "level",
+        "target_volume_fraction": 0.3,
+        "joint_blend_mm": 0
+      }
+    }
+  }
+}

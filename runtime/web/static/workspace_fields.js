@@ -11,6 +11,8 @@
       !c ||
       ("equals" in c
         ? JSON.stringify(values[c.field]) === JSON.stringify(c.equals)
+        : "not_equals" in c
+          ? JSON.stringify(values[c.field]) !== JSON.stringify(c.not_equals)
         : c.in.some(
             (v) => JSON.stringify(v) === JSON.stringify(values[c.field]),
           ))

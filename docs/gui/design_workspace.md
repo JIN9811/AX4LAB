@@ -13,13 +13,44 @@ implies manufacturing approval.
 
 ## Configure and generate
 
+**Structure** selects the material geometry written into the STL:
+
+| Structure | Material region | Main size control |
+| --- | --- | --- |
+| Sheet / wall | A layer around a TPMS surface | Nodal band, core VF, or supported physical wall target |
+| Solid network (+ / −) | One of the two regions separated by the TPMS surface | Surface level or core VF |
+| Strut / beam | Tubes along a lattice graph | Full strut diameter in mm |
+| Extruded wall | A planar cell-wall section extended through the tire width | Full wall width in mm |
+
+Only modes supported by the selected pattern appear. A solid network is not a
+fully solid tire: its complementary region remains void. This selector is **not
+slicer infill**. Switch the structure before choosing its density/thickness
+controls; each mode keeps its own draft values. Existing profiles retain their
+explicit structure, and editing the draft never relabels an older STL.
+
+Airless spoke attachment follows each ring's thickness: the centerline reaches
+the ring midpoint (0.5 mm into a 1 mm ring). Ring thickness is not changed.
+TPMS retains its free-core cell mapping and VF definition. This connection rule
+is not a strength guarantee; existing STL files need regeneration to use it.
+
 1. Select **New**, name a profile and edit geometry parameters, specimen dimensions
    and orientation. **Save profile** persists the draft; it does not generate or
    operate equipment. Unsaved edits remain visibly distinct from saved state.
 2. **Generate STL** creates one high-resolution geometry, normally at resolution
    128 (allowed 96–160). Its completed STL automatically appears in the viewer.
+   The status above the viewer shows queueing, generation, STL loading and the
+   final result, with elapsed time from your submission. Its moving bar indicates
+   activity, not a percentage estimate. Failures appear in the same place. The
+   Generate button stays disabled until that operation finishes; after reloading,
+   active jobs are detected without inventing an unknown start time.
    **Download STL** downloads that exact file; there is no separate preview mesh.
-   Changing inputs does not relabel an existing mesh or regenerate automatically.
+   Downloads are named by geometry, representation, dimensions and a short settings
+   ID. Tire dimensions are outer diameter (`od`), bore diameter (`id`) and width
+   (`w`), in mm. The 2D section uses the same name with `_section.svg`. Names come
+   from the generated job, not unsaved edits; existing archive paths stay unchanged.
+   Tire input changes switch the viewer to a lightweight **Live layout**, without
+   creating another STL job. **STL** returns to the last viewed generated result;
+   its job ID and parameters remain unchanged.
 3. **Color** changes the viewer color immediately and remembers it in this browser.
    It does not change the STL bytes, geometry hash or agent inputs. Standard STL
    does not provide a portable material-color field. Old preview jobs remain in
@@ -92,14 +123,201 @@ change along Z: this changes geometry, not just the camera view.
 
 | Type | Patterns | Family-specific controls |
 | --- | --- | --- |
-| 2D / Planar | Straight, curved, sinusoidal, honeycomb | Endpoint offset, bow, waves, or radial/circumferential repeats |
-| 3D / Spatial | Twisted webs, crossed struts | Twist/bow or axial bays, connection offset and strut diameter |
+| 2D / Planar | Straight, curved, sinusoidal | Web width, offset, bow or wave shape |
+| 2D / Planar | Honeycomb, re-entrant, rhombus, anti-tetrachiral | Cell angles/pitches and wall widths; anti-tetrachiral node and ligament dimensions |
+| 3D / Spatial | Twisted webs, crossed struts, BCC, FCC, Octet | Web twist/bow or physical beam diameter and graph placement |
+| 3D / Spatial | Primitive, Gyroid, Diamond, I-WP, Neovius, Fischer–Koch S | Sheet or signed solid network, nodal periods, density/level and supported wall controls |
+| 3D / Spatial | Layered hybrid | Two cell families, radial/axial stacking, split, phase and connecting band |
 
 Common controls include outer/bore diameter, width, phase and independent inner
-and outer rings. Defaults are 60 mm outer diameter, 30 mm bore, 20 mm width.
+and outer rings. Tire families start with a 142 mm outer diameter,
+82 mm bore, 28 mm width and 2 mm inner/outer rings. Explicit saved profiles retain
+their values; these defaults apply to new designs.
 Size is derived as `[outer diameter, outer diameter, width]`; conflicting crop
 boxes are rejected. Planar results include an actual mid-width STL section SVG.
 Color changes the viewer only. These geometries do not predict tire mechanics.
+
+### Tire parameters and unit-cell parameters
+
+The editor uses three columns: **Unit cell**, **Tire**, and **Final result**.
+The first two pair their parameters with separate previews; the third contains
+STL generation, progress, validation and downloads. This grouping is also returned as `parameter_sections` in
+the agent input contract. Existing row-fitted honeycomb requests are converted
+to equivalent angle/length-ratio values when validated; new drafts use the
+expanded controls directly.
+
+| Section | Controls |
+| --- | --- |
+| Tire parameters | Envelope and rings; non-TPMS families also group placement here |
+| Cell placement (TPMS) | Pattern rotation, placement basis, CH/CR/AC or counts/pitches, cell tilt/twist |
+| Assembly parameters (hybrid) | Radial/axial stacking, two cell families, split fraction, connecting band and second-zone phase |
+| Unit-cell parameters | Wall thickness/taper, angle and h/l, wall-thickness ratio, stretch/phase/size grading, bow/wave shape, or TPMS level/phase/band grading |
+
+Choose **Placement basis** before tuning a tire. **counts** uses explicit repeat
+counts. **cell_size** fits your target pitch to whole repeats and shows the actual
+counts and pitches in **Effective layout**. Hidden inputs remain saved for mode
+switching but do not control the current geometry. Honeycomb repeats contain two
+staggered columns; radial rows may be fractional because cells are clipped at
+the rings. Invalid combinations report a layout or sampling-budget error.
+
+- **Honeycomb / Re-entrant:** base wall thickness, angle, h/l, tangential wall
+  thickness ratio, radial stretch/phase, wall taper and radial cell-size grading.
+  Cell tangential tilt is a placement shear, not whole-tire rotation.
+- **TPMS:** circumferential/radial/axial counts or target sizes; cell tilt/twist;
+  radial/axial phase, surface-level offset, half-band, radial/axial band grading
+  and radial cell-size grading. Half-band is dimensionless, **not** constant
+  wall thickness in millimetres. Solid networks expose level/VF instead of sheet
+  controls. Primitive/Gyroid sheets also offer a physical wall target; its local
+  numerical check excludes ring joints and face crops, so it is not a global
+  minimum-wall or printed-wall guarantee. Unsupported combinations are rejected.
+- **BCC / FCC / Octet:** full strut diameter, circumferential/radial/axial cell
+  counts or target pitches, tilt and twist. Beams follow the mapped graph.
+- **Rhombus:** included angle, radial stretch and wall width. Effective angle
+  changes with radial stretch and is reported separately.
+- **Anti-tetrachiral:** node radius, node-wall width, ligament width and radial
+  pitch. Each circumferential repeat is a two-node period for seam closure.
+- **Hybrid:** two independently specified wall zones joined by actual geometry;
+  changing the stack direction changes the STL. Honeycomb/re-entrant zone angles
+  are fixed at their declared defaults; rhombus shape controls are shared.
+- **Other spokes:** wall taper for all; bow asymmetry for curved/twisted spokes;
+  wave phase/amplitude grading for sinusoidal spokes; axial twist-distribution
+  control for twisted spokes.
+
+For TPMS tires, choose **cylindrical_cells** to enter **CH** (axial
+cell height, mm), **CR** (radial cell pitch, mm) and **AC** (cells around 360°).
+CH and CR remain exact; boundary cells are clipped rather than fitted to whole
+counts. AC sets angular pitch to `360 / AC`. Choose **volume_fraction** under
+Density control to set **VF**, e.g. `0.30` for 30% of the free spoke core.
+Rings and the bore are excluded from this target. VF is numerically calibrated
+for the selected sheet or signed network, not a physical wall-thickness or
+performance claim. A positive network and a negative network can require
+different levels for the same VF.
+
+**Joint blend width** rounds ring connections through a smooth implicit union.
+Zero preserves the sharp union. It is a field-blending width, not an exact CAD
+fillet radius; it neither changes the requested envelope nor certifies strength.
+
+The unit-cell preview shows a bounded reference cell or representative spoke,
+before cylindrical placement. It is not the final clipped tire or a printable
+artifact. Non-TPMS reference walls use the nominal thickness; tire-wide wall
+grading is applied to the final STL and identified in the preview label when active.
+The tire preview shows the envelope and, for TPMS, mapped cell
+boundaries; beam families show their mapped graph. Both update after
+a short input pause and preserve their own camera. **Generate STL** applies the
+cell shape/VF and runs the
+existing final mesh checks. One verified example is the 60/30/20 mm envelope,
+2.4 mm rings, CH=20, CR=14, AC=8 and VF=0.30. Other combinations can fail geometry
+or sampling checks; a valid live layout is not proof that STL generation will pass.
+The displayed envelope fraction and core VF use different denominators.
+
+**Primitive default:** CH=14 mm, CR=14 mm, AC=22, VF=0.30 and width=28 mm,
+following the comparison specimen in [Kim et al., Fig. 4](https://link.springer.com/article/10.1007/s40684-023-00587-4).
+The 82 mm bore and 2+26+2 mm radial section give a 142 mm outer diameter.
+The radial phase of 90° is an AX4LAB choice to avoid isolated void shells at the
+ring junction, not a reported paper setting. This is a literature-inspired nodal
+sheet, not an exact reproduction or a validated mechanical tire.
+
+The other families use the same envelope, with these distinct starting points:
+
+| Family | Pattern defaults | Relation to the paper |
+| --- | --- | --- |
+| Honeycomb | 16 repeats; 2.23 mm wall; 14 mm radial pitch | Fig. 4 reference wall/count; our rolled-cell implementation |
+| Re-entrant | 16 repeats; 1.62 mm wall; 14 mm radial pitch | Fig. 4 reference wall/count; our rolled-cell implementation |
+| Straight | 38 plate webs; 2.78 mm section width | Paper count; plate width chosen for approximately 30% free-core occupancy, not the paper's 4.97 mm round columns |
+| Curved / sinusoidal / twisted / crossed | Existing family-specific controls | Common envelope only; not paper comparison specimens |
+| Gyroid TPMS | 8 angular repeats, 1 radial/axial period, half-band 0.8 | Common envelope only; band mode does not enforce VF=0.30 |
+| Diamond / I-WP TPMS | 8 angular repeats, 1 radial/axial period; sheet band 0.6 / 2.5 | AX4LAB starting values, not a reported tire specimen |
+| Neovius / Fischer–Koch S | AC=4, CH=56 mm, CR=52 mm; sheet band 0.7 / 0.6 | AX4LAB boundary-connected starting values, not a reported tire specimen |
+| BCC / FCC / Octet, rhombus, anti-tetrachiral, layered hybrid | Geometry-specific values supplied by the descriptor | Research-informed families with AX4LAB defaults; no paper-equivalence claim |
+
+The hexagon angle/h/l defaults (30°/1 and −30°/2) and radial stretch
+1.1026577908435842 are AX4LAB mapping choices, not quoted paper settings. The
+stretch gives a 14 mm radial period at this reference radius. These planar
+sections are extruded through the width; CH does not add axial layers. Their
+reference wall widths do not guarantee exactly 30% VF in our geometry. Use
+generated geometry/mass evidence for quantitative comparisons.
+
+New structure modes have their own starting values. For example, the Primitive
+negative network uses a coarser 8/1/1 placement to remain connected at the rings;
+it does not replace the original Primitive sheet default. Saved explicit inputs
+are not silently retuned when new modes are added.
+
+The additional families follow the scope of [Seshadri et al. (hybrid spokes)](https://doi.org/10.1007/s12008-022-01144-0)
+and [Wu et al. (anti-tetrachiral spokes)](https://doi.org/10.1080/15376494.2020.1734888).
+Their reported mechanical performance is not transferred to these generated
+geometries. The implementation equations, validation limits and source mapping
+are documented in the [geometry reference](../../system/references/airless_metamaterial_geometry.md).
+
+This Primitive provider opts into a bounded 9-million-sample grid (including
+closure padding); crossed struts allow 5 million for the common-envelope default,
+and other providers retain the usual 4,251,528-sample cap. The
+default STL took about 8 seconds and peaked near 2.7 GiB RAM on the development
+host. Actual runtime depends on the machine; denser combinations can still exceed
+the limit. Mesh connectivity and watertightness checks are unchanged.
+
+Each viewer fits its first mesh automatically, with no automatic rotation.
+Drag to rotate, scroll to zoom, or use the camera keys. Parameter updates keep
+your view; selecting a different geometry fits the new object once. **Fit**
+fits that viewer only. **Expand** opens that same viewer in a larger overlay;
+**Close** or Escape restores it without changing the camera.
+
+Editing parameters does not erase the last accepted STL. The result column
+marks it as **Inputs changed** until you generate or select the matching result.
+Downloads always refer to the accepted job, not the editable draft.
+
+The same fields and bounds are available to agents in the geometry contract.
+`POST /api/design/validate` with `{"request": <geometry request>}` returns
+`active_parameter_keys` and `effective_layout`. Use the active keys for the
+chosen placement mode in an SDL search space; derived pitch/count values are
+outputs, not additional independent variables. The generated receipt retains
+the request and effective layout. This does not automatically replace a running
+BO experiment's existing search-space contract.
+`POST /api/design/layout` accepts the same request and additionally returns the
+read-only `layout_mesh` and `unit_cell_mesh` (`geometry_validated: false`),
+without creating jobs or files. A reference-cell preview failure is reported
+separately as `unit_cell_error`; it does not discard the tire layout.
+
+Hover a field label for its precise definition, or expand **Parameter guide &
+sources**. A bow is not a curvature radius; attachment offset is not local spoke
+inclination; axial twist is not a helical pitch. Wall thickness is an XY-section
+width (including twisted webs), whereas crossed struts use a true capsule diameter.
+
+The free radial span is `(outer diameter - bore diameter) / 2` minus the enabled
+ring thicknesses. Circumferential spoke pitch is `360 / spoke count` degrees.
+Counts change the arrangement; wall thickness changes the local geometry.
+
+Published parameter studies inform the definitions, not a universal default:
+
+- [Ali et al. (2022)](https://doi.org/10.1186/s44147-022-00093-5) distinguish
+  honeycomb cell angle, inclined/vertical wall lengths and wall thickness. The
+  expanded rolled honeycomb independently accepts cell angle and h/l. The angle
+  is measured from the radial direction in the unwrapped plane; h is the
+  tangential wall. Circumferential repeats fix scale, and radial rows are derived
+  without automatic stretching to fit. Explicit radial stretch and grading are
+  separate controls; boundary cells are clipped at the rings.
+- [Andrä et al. (2025)](https://doi.org/10.3390/polym17040505) compare straight,
+  curved and sinusoidal concepts and vary spoke geometry, count and thickness.
+  Their material, scale and load conditions differ from a small printed prototype.
+- [Phromjan and Suvanjumrat (2023)](https://doi.org/10.1016/j.heliyon.2023.e18984)
+  study curved-spoke count and thickness. Our parabolic bow is not a reproduction
+  of their tire. Twisted and crossed families remain experimental constructions,
+  without a paper-validated preset.
+
+- [Kim et al. (2024)](https://doi.org/10.1007/s40684-023-00587-4) study cylindrical
+  Primitive TPMS spokes and compare re-entrant and honeycomb structures.
+  **Re-entrant honeycomb** uses negative angles; **Primitive TPMS tire** uses a
+  cylindrical nodal sheet. Neither choice guarantees an auxetic printed tire.
+- [D’Aprile, chapter 4](https://iris.unipv.it/bitstream/11571/1532376/2/Tesi_PhD_Donato_DAprile_Defense.pdf)
+  investigates Gyroid-based airless tires. **Gyroid TPMS tire** exposes angular,
+  radial and axial periods plus **Sheet half-band**, the dimensionless c in
+  `|f| <= c`. Increasing c thickens the sheet, but it is **not mm wall thickness**.
+
+Numeric limits are software admission limits, not recommended experimental
+ranges. The new honeycomb defaults are 30° and h/l=1; re-entrant defaults are
+−20° and h/l=2. These are editable demonstration geometries, not paper optima.
+Old `radial_rows` input is accepted for compatibility only; combining it with
+an explicit angle or h/l is rejected. The receipt records derived wall lengths,
+radial pitch and row count. See the [tire formula reference](../../system/references/airless_metamaterial_geometry.md).
 
 **Check printability** uses the selected server-owned profile and local slicer.
 It cannot upload, print or eject. Checks are immutable receipts, separate from
@@ -111,7 +329,8 @@ support removal is not a pass. Physical preparation requires a passed real slice
 An operator-verified `support_removal_verified: true` in the experiment specification
 records a removal assessment; it cannot replace missing support toolpaths.
 
-Isolated Bambu Studio 02.07.01.57, X2D 0.4 mm, PLA, 0.2 mm layer validation:
+Earlier six-family Bambu Studio 02.07.01.57, X2D 0.4 mm, PLA, 0.2 mm layer validation
+(before the expanded honeycomb and new metamaterial families):
 
 - All six defaults generated valid STLs and G-code; the four planar defaults passed.
 - Crossed struts produced support; removal remains unassessed.
@@ -119,6 +338,9 @@ Isolated Bambu Studio 02.07.01.57, X2D 0.4 mm, PLA, 0.2 mm layer validation:
   that default is **not print-checked**.
 - No physical output, support-removal or tire load test was performed. Prusa option
   mapping is tested; the six-family real CLI check used Bambu only.
+
+New/changed geometry needs a fresh print check. Prior slicing evidence does not
+certify the expanded honeycomb, re-entrant, Primitive or Gyroid tire defaults.
 
 To generate a larger tire, use module `airless_tire_designer`, geometry
 `airless_straight`, provider version `1.0.0`, and for example
@@ -128,10 +350,32 @@ limits still apply, so a 60 mm tire cannot enter a 30 mm experiment contract.
 
 For tire spokes, resolution is a base setting: larger diameters or thinner walls
 automatically refine the sampling grid without changing the dimensions or
-thickness. The result shows the actual grid. For example, a 120 mm outer diameter,
-80 mm bore, 20 mm width and 1.8 mm honeycomb spokes use a 201×201×35 grid at base
-resolution 128. Requests beyond the existing memory budget are rejected before
-generation; use thicker features or smaller dimensions in that case.
+thickness. The result shows the actual grid:
+
+- **2D / Planar:** one XY section is triangulated, preserving the bore and cell
+  holes, then extruded to the requested width. For example, 120 mm outer diameter,
+  80 mm bore and 1.8 mm walls use a 201×201×1 section; increasing width does not
+  copy that section into hundreds of voxels. Capsule-based spokes are checked
+  against every final section edge: an entered 0.4 mm minimum must remain at
+  least 0.4 mm after STL conversion. Small numerical undercuts are compensated
+  in the spoke field, without changing saved inputs or ring attachment depths.
+  If needed, bounded refinement increases XY resolution. The receipt records
+  the verified lower bound and numerical allowance in `planar_wall_floor`.
+  Intentional taper and wall ratios still determine the design's minimum width.
+  This checks spoke width within the prescribed bore/outer envelope, not the
+  longitudinal distance from an endpoint to that envelope. Internal ring/cell
+  junction edges remain included; ring thickness is a separate design input.
+  Rounded caps on a disabled-ring side are excluded and identified in the receipt.
+- **3D / Spatial:** overlapping Z slabs retain the same global sampling spacing.
+  The surfaces are welded without adding caps inside the tire. TPMS density is
+  calibrated for the complete annulus and reused across slabs.
+
+The existing generated-STL topology checks still apply. Working-memory, total
+sampling and triangle budgets remain bounded; extreme combinations may still
+require thicker features, fewer repeats or smaller dimensions. These limits do
+not change your parameters or silently reduce resolution. Geometry validation
+does not certify physical wall thickness or printability. The planar spoke
+width check is not a thickness certificate for TPMS or other 3D surfaces.
 
 `GET /api/design/printer-profiles` lists choices. Submit `profile_id` and a unique
 `idempotency_key` to `POST /api/design/jobs/{id}/print-checks`; GET lists retained

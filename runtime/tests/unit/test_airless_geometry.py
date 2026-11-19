@@ -10,11 +10,20 @@ from workspaces.design.meshing import create_grid
 FAMILIES = ['straight', 'curved', 'sinusoidal', 'honeycomb', 'twisted', 'crossed']
 
 def request(family, **kw):
+    # Keep the original small regression geometry explicit. Current defaults
+    # for all nine families are generated in test_airless_paper_defaults.py.
+    p = dict(outer_diameter_mm=60, inner_diameter_mm=30, width_mm=20,
+             inner_ring_thickness_mm=2.4, outer_ring_thickness_mm=2.4)
+    if family == 'straight':
+        p.update(spoke_count=16, spoke_thickness_mm=1.8)
+    if family == 'honeycomb':
+        p.update(spoke_thickness_mm=1.8, cell_radial_scale=1)
+    kw['parameters'] = {**p, **kw.get('parameters', {})}
     return dict(module_id='airless_tire_designer', geometry_id='airless_'+family,
                 provider_version='1.0.0', **kw)
 
 @pytest.mark.parametrize('family', FAMILIES)
-def test_default_stl_is_connected_watertight_and_has_bore(tmp_path, family):
+def test_small_stl_is_connected_watertight_and_has_bore(tmp_path, family):
     receipt = generate_geometry(request(family), tmp_path/family, identity={}, catalog=DesignCatalog())
     mesh = trimesh.load_mesh(tmp_path/family/'geometry.stl', process=True)
     assert mesh.is_watertight and mesh.volume > 0

@@ -119,13 +119,15 @@ def _validate_visibility(field: dict, by_key: dict[str, dict]):
         return
     if not isinstance(condition, dict):
         raise ValueError(f"visible_when for {field['key']} must be an object")
-    if set(condition) not in ({"field", "equals"}, {"field", "in"}):
-        raise ValueError(f"visible_when for {field['key']} supports only equals or in")
+    if set(condition) not in ({"field", "equals"}, {"field", "not_equals"}, {"field", "in"}):
+        raise ValueError(f"visible_when for {field['key']} supports only equals, not_equals or in")
     dependency = condition.get("field")
     if dependency not in by_key or dependency == field["key"]:
         raise ValueError(f"visible_when for {field['key']} references an invalid field")
     if "equals" in condition:
         _validate_value(by_key[dependency], condition["equals"])
+    elif "not_equals" in condition:
+        _validate_value(by_key[dependency], condition["not_equals"])
     else:
         members = condition["in"]
         if not isinstance(members, list) or not members:

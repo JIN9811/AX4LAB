@@ -1,0 +1,237 @@
+{
+  "schema": "ax4lab.geometry_provider.v1",
+  "agent_handoff": true,
+  "id": "airless_antitetrachiral",
+  "version": "1.0.0",
+  "label": "Anti-tetrachiral",
+  "meshing_strategy": "planar_extrusion",
+  "representations": [
+    "planar_extruded"
+  ],
+  "representation_labels": {
+    "planar_extruded": "Extruded wall"
+  },
+  "default_representation": "planar_extruded",
+  "design_dimension": "2d",
+  "dimension_mode": "annular",
+  "auxiliary_outputs": [
+    "section_svg"
+  ],
+  "stochastic": false,
+  "fields": [
+    {
+      "key": "outer_diameter_mm",
+      "label": "Outer diameter",
+      "type": "number",
+      "min": 10,
+      "max": 500,
+      "unit": "mm",
+      "description": "Overall outer envelope, including the outer ring when enabled. This is not the spoke-centerline diameter."
+    },
+    {
+      "key": "inner_diameter_mm",
+      "label": "Bore diameter",
+      "type": "number",
+      "min": 1,
+      "max": 490,
+      "unit": "mm",
+      "description": "Diameter of the empty central bore. The inner ring grows outward from this radius; this is not the spoke-root diameter."
+    },
+    {
+      "key": "width_mm",
+      "label": "Axial width",
+      "type": "number",
+      "min": 1,
+      "max": 300,
+      "unit": "mm",
+      "description": "Total tire width along Z. Planar cells are extruded through this width; spatial cells vary along Z."
+    },
+    {
+      "key": "phase_deg",
+      "label": "Pattern rotation",
+      "type": "number",
+      "min": -360,
+      "max": 360,
+      "unit": "deg",
+      "description": "Common rotation of the repeated pattern around Z. It does not change the cell shape or its local inclination."
+    },
+    {
+      "key": "inner_ring",
+      "label": "Inner ring",
+      "type": "boolean",
+      "description": "Include the annular connection ring at the bore; this is a geometric ring, not a material or hub model."
+    },
+    {
+      "key": "outer_ring",
+      "label": "Outer ring",
+      "type": "boolean",
+      "description": "Include the annular connection ring at the outside; this is not a composite shear-band or tread model."
+    },
+    {
+      "key": "inner_ring_thickness_mm",
+      "label": "Inner ring thickness",
+      "type": "number",
+      "min": 0.2,
+      "max": 80,
+      "unit": "mm",
+      "description": "Radial thickness measured outward from the bore. Used only while the inner ring is enabled.",
+      "visible_when": {
+        "field": "inner_ring",
+        "equals": true
+      }
+    },
+    {
+      "key": "outer_ring_thickness_mm",
+      "label": "Outer ring thickness",
+      "type": "number",
+      "min": 0.2,
+      "max": 80,
+      "unit": "mm",
+      "description": "Radial thickness measured inward from the outer envelope. Used only while the outer ring is enabled.",
+      "visible_when": {
+        "field": "outer_ring",
+        "equals": true
+      }
+    },
+    {
+      "key": "circumferential_repeats",
+      "label": "Circumferential cell repeats",
+      "type": "integer",
+      "min": 4,
+      "max": 64,
+      "description": "Whole angular periods. The anti-tetrachiral family uses two alternating nodes per period."
+    },
+    {
+      "key": "joint_blend_mm",
+      "label": "Joint blend width",
+      "type": "number",
+      "min": 0,
+      "max": 5,
+      "unit": "mm",
+      "description": "Polynomial implicit smooth union at tire ring joins. Not an exact circular fillet radius; zero preserves sharp union."
+    },
+    {
+      "key": "node_radius_mm",
+      "label": "Node centerline radius",
+      "type": "number",
+      "min": 0.5,
+      "max": 20,
+      "unit": "mm",
+      "description": "Circular wall centerline radius in the unwrapped plane; rolling distorts its shape."
+    },
+    {
+      "key": "node_wall_width_mm",
+      "label": "Node-wall width",
+      "type": "number",
+      "min": 0.2,
+      "max": 10,
+      "unit": "mm",
+      "description": "XY capsule width along the circular node centerline."
+    },
+    {
+      "key": "ligament_width_mm",
+      "label": "Ligament width",
+      "type": "number",
+      "min": 0.2,
+      "max": 10,
+      "unit": "mm",
+      "description": "XY capsule width of alternating common tangent connections."
+    },
+    {
+      "key": "radial_pitch_mm",
+      "label": "Radial node pitch",
+      "type": "number",
+      "min": 2,
+      "max": 60,
+      "unit": "mm",
+      "description": "Distance between node rows in the unwrapped plane."
+    }
+  ],
+  "defaults": {
+    "outer_diameter_mm": 142,
+    "inner_diameter_mm": 82,
+    "width_mm": 28,
+    "phase_deg": 0,
+    "inner_ring": true,
+    "outer_ring": true,
+    "inner_ring_thickness_mm": 2,
+    "outer_ring_thickness_mm": 2,
+    "circumferential_repeats": 8,
+    "joint_blend_mm": 0,
+    "node_radius_mm": 3,
+    "node_wall_width_mm": 0.8,
+    "ligament_width_mm": 0.8,
+    "radial_pitch_mm": 14
+  },
+  "design_family": "airless_spokes",
+  "parameter_roles": {
+    "outer_diameter_mm": "design",
+    "inner_diameter_mm": "design",
+    "width_mm": "design",
+    "phase_deg": "design",
+    "inner_ring": "design",
+    "outer_ring": "design",
+    "inner_ring_thickness_mm": "design",
+    "outer_ring_thickness_mm": "design",
+    "circumferential_repeats": "design",
+    "joint_blend_mm": "design",
+    "node_radius_mm": "design",
+    "node_wall_width_mm": "design",
+    "ligament_width_mm": "design",
+    "radial_pitch_mm": "design"
+  },
+  "representation_orientation_axes": {
+    "planar_extruded": [
+      "z"
+    ]
+  },
+  "default_basis": "AX4LAB editable defaults: 142 mm outer diameter, 82 mm bore, 28 mm width and 2 mm rings are a common comparison envelope. All cell dimensions, angles, counts, widths, zone choices and joining-band values here are AX4LAB choices, not dimensions recovered from the cited papers.",
+  "design_notes": [
+    "Literature-inspired family only; no exact paper reproduction, experimentally verified auxetic response, mechanical equivalence or manufacturing qualification is claimed.",
+    "Reference-plane cells are rolled onto a cylinder; local dimensions and angles vary with radius. Boundary cells are clipped without refitting.",
+    "Joint blend width is an implicit smooth-union parameter, not a circular fillet radius.",
+    "Two-node angular periods preserve alternating tangent parity at the seam. Circular node centerlines are chord approximations with sagitta bounded by node-wall width / 40."
+  ],
+  "parameter_sections": [
+    {
+      "id": "tire",
+      "label": "Tire parameters",
+      "fields": [
+        "outer_diameter_mm",
+        "inner_diameter_mm",
+        "width_mm",
+        "phase_deg",
+        "inner_ring",
+        "outer_ring",
+        "inner_ring_thickness_mm",
+        "outer_ring_thickness_mm",
+        "circumferential_repeats",
+        "joint_blend_mm"
+      ]
+    },
+    {
+      "id": "unit_cell",
+      "label": "Unit-cell parameters",
+      "fields": [
+        "node_radius_mm",
+        "node_wall_width_mm",
+        "ligament_width_mm",
+        "radial_pitch_mm"
+      ]
+    }
+  ],
+  "research_sources": [
+    {
+      "title": "Seshadri et al.: hybrid metamaterial tire spoke families",
+      "url": "https://doi.org/10.1007/s12008-022-01144-0"
+    },
+    {
+      "title": "Sim et al.: spoke junction shape as a design variable",
+      "url": "https://www.mdpi.com/2076-3417/11/5/2369"
+    },
+    {
+      "title": "Wu et al.: gradient anti-tetrachiral structures (family-level provenance)",
+      "url": "https://doi.org/10.1080/15376494.2020.1734888"
+    }
+  ]
+}

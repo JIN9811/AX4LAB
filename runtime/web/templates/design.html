@@ -6,10 +6,10 @@
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/static/styles.css">
   <link rel="stylesheet" href="/static/serial_workspace.css?v=4">
-  <link rel="stylesheet" href="/static/design_workspace.css?v=4">
+  <link rel="stylesheet" href="/static/design_workspace.css?v=8">
   <script src="/static/vendor/vtk-34.15.4.js" defer></script>
-  <script src="/static/workspace_fields.js?v=1" defer></script>
-  <script src="/static/design_workspace.js?v=5" defer></script>
+  <script src="/static/workspace_fields.js?v=2" defer></script>
+  <script src="/static/design_workspace.js?v=13" defer></script>
 </head>
 <body>
 <main id="design-page" class="page equipment-setup-page serial-page design-page">
@@ -29,28 +29,54 @@
     <button id="save-profile" class="btn" disabled>Save profile</button>
     <button id="delete-profile" class="btn danger">Delete</button><span id="save-state" class="hint"></span>
   </section>
-  <div class="design-columns">
+  <div id="design-columns" class="design-columns">
     <section id="design-editor" class="panel" hidden>
-      <h2>Geometry</h2>
+      <h2 id="editor-title">Geometry</h2>
+      <div class="design-controls">
       <div class="workspace-fields design-selection">
         <label id="design-type-row" hidden>Design type<select id="design-type"></select></label>
         <label><span id="geometry-label">Geometry</span><select id="geometry-select"></select></label>
-        <label id="representation-row">Representation<select id="representation-select"></select></label>
+        <label id="representation-row">Structure<select id="representation-select"></select></label>
       </div>
-      <h3>Design variables</h3>
-      <div id="design-fields" class="workspace-fields"></div>
+      <div id="design-fields"></div>
       <details id="design-settings-panel"><summary>Fixed / numerical settings</summary><div id="design-settings" class="workspace-fields"></div></details>
       <details class="parameter-guide"><summary>Parameter guide &amp; sources</summary><div id="parameter-guide"></div></details>
-      <div id="design-common" class="workspace-fields design-common"></div>
+      </div>
+      <div id="unit-preview-pane" class="viewer-pane" hidden>
+        <div class="panel-title-row"><h3>Unit-cell preview</h3><div class="viewer-actions"><button id="reset-unit-camera" class="btn mini">Fit</button><button id="expand-unit-viewer" class="btn mini" aria-label="Expand unit-cell preview">Expand</button></div></div>
+        <div class="design-viewer-wrap"><div id="unit-viewer" class="mesh-viewer" tabindex="0" role="img" aria-label="Unit-cell preview. Drag to rotate; scroll to zoom."></div><span id="unit-viewer-empty" class="viewer-empty hint">Select a pattern</span></div>
+        <p id="unit-preview-label" class="hint preview-label" role="status"></p>
+      </div>
+    </section>
+    <section id="tire-editor" class="panel" hidden>
+      <h2>Tire</h2>
+      <div class="design-controls"><div id="tire-fields"></div><div id="tire-common-slot"></div><div id="effective-layout" class="serial-message" role="status" hidden></div></div>
+      <div id="tire-preview-pane" class="viewer-pane">
+        <div class="panel-title-row"><h3>Tire layout</h3><div class="viewer-actions"><button id="reset-tire-camera" class="btn mini">Fit</button><button id="expand-tire-viewer" class="btn mini" aria-label="Expand tire preview">Expand</button></div></div>
+        <div class="design-viewer-wrap"><div id="tire-viewer" class="mesh-viewer" tabindex="0" role="img" aria-label="Tire placement preview. Drag to rotate; scroll to zoom."></div><span id="tire-viewer-empty" class="viewer-empty hint">Select a pattern</span></div>
+        <p id="tire-preview-label" class="hint preview-label" role="status"></p>
+      </div>
+    </section>
+    <section class="panel design-result" aria-label="Geometry result">
+      <div class="panel-title-row"><h2>Final result</h2><label class="stl-color-control" title="Viewer color only; STL geometry is unchanged">Color<input id="stl-color" type="color" value="#3d94b8" aria-label="STL viewer color"></label></div>
+      <div class="design-controls">
+      <div id="result-common-slot"><div id="design-common" class="workspace-fields design-common"></div></div>
       <div class="design-actions">
         <label>STL resolution<input id="final-resolution" type="number" min="96" max="160" step="1" value="128"></label>
         <button id="generate-design" class="btn primary">Generate STL</button>
       </div>
-    </section>
-    <section class="panel design-result" aria-label="Geometry result">
-      <div class="panel-title-row"><h2>STL</h2><div class="viewer-actions"><label class="stl-color-control" title="Viewer color only; STL geometry is unchanged">Color<input id="stl-color" type="color" value="#3d94b8" aria-label="STL viewer color"></label><button id="reset-camera" class="btn mini">Reset view</button></div></div>
+      <div id="generation-feedback" class="generation-feedback" hidden>
+        <div class="generation-heading"><strong id="generation-status" role="status" aria-live="polite"></strong><span id="generation-elapsed"></span></div>
+        <progress id="generation-progress" aria-label="STL generation in progress"></progress>
+        <div id="generation-detail"></div>
+      </div>
+      <p id="result-stale" class="result-stale" role="status" hidden>Inputs changed · showing the previous STL</p>
       <p id="result-title" class="hint">No result selected</p>
-      <div class="design-viewer-wrap"><div id="design-viewer" tabindex="0" role="img" aria-label="3D geometry. Arrow keys rotate, plus and minus zoom, R resets."></div><span id="viewer-empty" class="hint">Select a module to begin</span></div>
+      </div>
+      <div id="final-preview-pane" class="viewer-pane">
+        <div class="viewer-actions final-viewer-actions"><button id="reset-camera" class="btn mini">Fit</button><button id="expand-final-viewer" class="btn mini" aria-label="Expand final result">Expand</button></div>
+        <div class="design-viewer-wrap"><div id="design-viewer" class="mesh-viewer" tabindex="0" role="img" aria-label="Final STL. Arrow keys rotate, plus and minus zoom, R resets."></div><span id="viewer-empty" class="viewer-empty hint">Generate STL to view the final result</span></div>
+      </div>
       <p id="result-checks" class="hint"></p>
       <a id="result-download" class="btn" hidden>Download STL</a>
       <details id="section-result" hidden><summary>2D section</summary><img id="section-image" alt="Accepted STL mid-width section"><a id="section-download" class="btn">Download SVG</a></details>
@@ -62,4 +88,8 @@
   </div>
   <section class="panel" aria-label="Job history"><div class="panel-title-row"><h2>Jobs</h2><span class="hint">Latest 20</span></div><div id="design-jobs"></div></section>
 </main>
+<dialog id="viewer-dialog" aria-labelledby="expanded-viewer-title">
+  <div class="panel-title-row"><h2 id="expanded-viewer-title">Preview</h2><div class="viewer-actions"><button id="expanded-fit" class="btn mini">Fit</button><button id="close-expanded-viewer" class="btn" autofocus>Close</button></div></div>
+  <div id="expanded-viewer-content"></div>
+</dialog>
 </body></html>

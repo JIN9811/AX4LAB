@@ -27,12 +27,16 @@ def unique_segments(segments):
                             for a,b in segments if np.linalg.norm(a-b)>1e-10}))
 
 
-def union_distance(grid, segments, radius, orientation):
+def union_distance(grid, segments, radius, orientation, *, positive_support_mm=0.):
     """Exact near-solid segment distance; truncated positive far field.
 
     Local segment AABBs rasterize only nearby world voxels, bounding both
     memory and work. Round caps are part of the geometry, not a mesh repair.
+    Optional positive support extends exact distances for downstream smooth
+    operations. Zero retains the legacy two-voxel positive truncation exactly.
     """
+    if not np.isfinite(positive_support_mm) or positive_support_mm < 0:
+        raise ValueError('Positive distance support must be finite and nonnegative')
     if len(segments)>12000:
         raise ValueError('segment count exceeds numerical resource budget')
     x,y,z=np.deg2rad(orientation)
@@ -43,7 +47,7 @@ def union_distance(grid, segments, radius, orientation):
     spacing=np.array(grid['spacing_mm'])
     lower=np.asarray(grid['bounds_mm'][0])
     shape=np.array(grid['shape'])
-    margin=radius+2*max(spacing)
+    margin=radius+2*max(spacing)+positive_support_mm
     field=np.full(grid['shape'],margin-radius)
     work=0
     for a,b in segments:

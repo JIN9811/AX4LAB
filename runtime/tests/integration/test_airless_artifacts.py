@@ -1,4 +1,5 @@
 import time
+import re
 from concurrent.futures import Future
 from pathlib import Path
 import pytest
@@ -23,9 +24,9 @@ class LocalGeometry:
 
 
 @pytest.mark.parametrize('geometry,parameters,expected_shape', [
-    ('airless_straight', {}, [128, 128, 128]),
+    ('airless_straight', {}, [214, 214, 1]),
     ('airless_honeycomb', {'outer_diameter_mm':120, 'inner_diameter_mm':80,
-        'width_mm':20, 'spoke_thickness_mm':1.8}, [201, 201, 35]),
+        'width_mm':20, 'spoke_thickness_mm':1.8}, [201, 201, 1]),
 ])
 def test_section_download_receipt_integrity_and_restart(tmp_path, geometry, parameters, expected_shape):
     memory, artifacts = tmp_path/'memory', tmp_path/'artifacts'
@@ -49,11 +50,14 @@ def test_section_download_receipt_integrity_and_restart(tmp_path, geometry, para
             stl = client.get(job['artifact_urls']['stl'])
             assert stl.status_code == 200 and len(stl.content) > 84
             assert stl.content == service.artifact(job['id'], 'stl').read_bytes()
+            size = 'od142_id82_w28mm' if geometry == 'airless_straight' else 'od120_id80_w20mm'
+            filename = stl.headers['content-disposition'].split('filename="')[1].rstrip('"')
+            assert re.fullmatch(geometry + r'_planar_extruded_' + size + r'_[0-9a-f]{12}\.stl', filename)
             url = job['artifact_urls']['section_svg']
             result = client.get(url)
             assert result.status_code == 200
             assert result.headers['content-type'].startswith('image/svg+xml')
-            assert 'section.svg' in result.headers['content-disposition']
+            assert result.headers['content-disposition'] == f'attachment; filename="{filename[:-4]}_section.svg"'
             assert 'sandbox' in result.headers['content-security-policy']
             assert client.get(url.replace('section_svg','unknown')).status_code == 404
             section = service.artifact(job['id'], 'section_svg')

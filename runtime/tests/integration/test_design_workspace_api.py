@@ -1,6 +1,7 @@
 """Minimal public host only: never import the production controller."""
 from dataclasses import replace
 import json
+import re
 import time
 
 from fastapi import FastAPI
@@ -17,6 +18,36 @@ def request(**updates):
     value = {'module_id':MODULE, 'geometry_id':'simple_cubic', 'provider_version':'1.0.0'}
     value.update(updates)
     return value
+
+
+@pytest.mark.parametrize('family', ['straight', 'curved', 'sinusoidal', 'honeycomb',
+    'reentrant', 'twisted', 'crossed', 'tpms_gyroid', 'tpms_primitive'])
+def test_download_names_identify_each_tire_and_its_accepted_dimensions(family):
+    from workspaces.design.api import artifact_download_name
+    from workspaces.design.catalog import DesignCatalog
+    from workspaces.design.engine import normalize_request
+    accepted = normalize_request(dict(module_id='airless_tire_designer',
+        geometry_id='airless_' + family, provider_version='1.0.0'), DesignCatalog())
+    name = artifact_download_name(accepted, 'stl')
+    assert name.startswith('airless_' + family + '_' + accepted['representation'] + '_od142_id82_w28mm_')
+    assert re.fullmatch(r'[A-Za-z0-9_.-]+\.stl', name)
+    assert artifact_download_name(accepted, 'section_svg') == name[:-4] + '_section.svg'
+
+
+def test_download_names_distinguish_settings_without_renaming_archive():
+    from copy import deepcopy
+    from workspaces.design.api import artifact_download_name
+    from workspaces.design.catalog import DesignCatalog
+    from workspaces.design.engine import normalize_request
+    from workspaces.design.jobs import ARTIFACTS
+    accepted = normalize_request(request(specimen_size_mm=[30, 40.5, 20]), DesignCatalog())
+    original = artifact_download_name(accepted, 'stl')
+    changed = deepcopy(accepted)
+    changed['parameters']['strut_diameter_mm'] = 3
+    assert original.startswith('simple_cubic_strut_30x40.5x20mm_')
+    assert artifact_download_name(changed, 'stl') != original
+    assert artifact_download_name(deepcopy(accepted), 'stl') == original
+    assert ARTIFACTS['stl'][0] == 'geometry.stl'
 
 
 @pytest.fixture
@@ -81,6 +112,52 @@ def test_unconfigured_compute_is_503_without_job_submission(client):
     response = client.post('/api/design/jobs', json={'request':request(), 'idempotency_key':'no-pool'})
     assert response.status_code == 503
     assert client.get('/api/design/jobs').json() == {'jobs':[]}
+
+
+def test_live_layout_is_read_only_and_not_a_final_mesh_certificate(client):
+    req={'module_id':'airless_tire_designer','geometry_id':'airless_tpms_primitive',
+         'provider_version':'1.0.0','parameters':{'placement_mode':'cylindrical_cells',
+         'cell_height_mm':14,'cell_radius_mm':7,'arc_count':8}}
+    response=client.post('/api/design/layout',json={'request':req})
+    assert response.status_code==200
+    body=response.json()
+    assert body['geometry_validated'] is False
+    assert body['layout_mesh']['kind']=='placement_only'
+    assert body['effective_layout']['angular_pitch_deg']==45
+    assert 'artifacts' not in body
+    assert client.get('/api/design/jobs').json()=={'jobs':[]}
+    req['parameters']['cell_height_mm']=0
+    assert client.post('/api/design/layout',json={'request':req}).status_code==422
+
+
+@pytest.mark.parametrize('geometry,structure', [
+    ('airless_tpms_gyroid', 'network_positive'),
+    ('airless_tpms_diamond', 'network_negative'),
+    ('airless_bcc', 'strut'),
+    ('airless_rhombus', 'planar_extruded'),
+    ('airless_antitetrachiral', 'planar_extruded'),
+    ('airless_layered', 'planar_extruded'),
+])
+def test_tire_structure_survives_api_contract_profile_and_layout(client, geometry, structure):
+    route = f'/api/design/modules/airless_tire_designer/geometries/{geometry}/contract'
+    response = client.get(route, params={'representation': structure})
+    assert response.status_code == 200, response.text
+    contract = response.json()
+    req = contract['request_template']
+    assert req['representation'] == structure
+    assert structure in contract['representation_labels']
+    if structure.startswith('network'):
+        req['parameters'].update(density_mode='volume_fraction', target_volume_fraction=.4)
+        assert 'wall_thickness_mm' not in req['parameters']
+    saved = client.post('/api/design/profiles', json={'name': 'Structure test', 'request': req})
+    assert saved.status_code == 201, saved.text
+    loaded = client.get('/api/design/profiles/' + saved.json()['id']).json()
+    assert loaded['request'] == req
+    layout = client.post('/api/design/layout', json={'request': loaded['request']})
+    assert layout.status_code == 200, layout.text
+    assert layout.json()['unit_cell_mesh']['polys']
+    assert layout.json()['geometry_validated'] is False
+    assert client.get('/api/design/jobs').json() == {'jobs': []}
 
 
 def test_host_registration_is_lazy_and_uses_private_paths(tmp_path):
@@ -167,6 +244,8 @@ def test_real_api_generation_download_and_receipt_restart(tmp_path, monkeypatch)
             assert receipt['checks']['watertight'] is True
             data = c.get(job['artifact_urls']['stl'])
             assert data.status_code == 200
+            assert re.fullmatch(r'attachment; filename="simple_cubic_strut_30x30x30mm_[0-9a-f]{12}\.stl"',
+                                data.headers['content-disposition'])
             assert len(data.content) == receipt['artifacts']['stl']['size_bytes']
             assert c.post('/api/design/jobs', json=body).json()['id'] == job['id']
             assert pool.status()['completed'] == 1

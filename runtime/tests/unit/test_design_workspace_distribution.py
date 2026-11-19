@@ -1,5 +1,6 @@
 """Installed-wheel consumers must work without the checkout on sys.path."""
 import ast
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -7,6 +8,17 @@ import sys
 import zipfile
 
 RUNTIME = Path(__file__).resolve().parents[2]
+
+
+def test_all_installed_tire_geometry_sources_ship_in_both_distributions():
+    manifest = json.loads((RUNTIME / 'distribution-files.json').read_text())
+    module = RUNTIME / 'workspaces/design/modules/airless_tire_designer'
+    files = {str(p.relative_to(RUNTIME)) for p in module.rglob('*')
+             if p.is_file() and p.suffix in {'.py', '.yaml', '.svg'}}
+    files.update(str(p.relative_to(RUNTIME)) for p in
+                 (RUNTIME / 'workspaces/design/providers').glob('airless*.py'))
+    for section in ('wheel', 'sdist'):
+        assert not files - set(manifest[section]), (section, sorted(files - set(manifest[section])))
 
 
 def test_main_binding_registers_design_without_numerical_imports(tmp_path):
@@ -35,6 +47,10 @@ assert not any(name in sys.modules for name in ('numpy', 'scipy', 'trimesh', 'se
 
 
 def test_extracted_wheel_discovers_sources_and_serves_gui_api(tmp_path):
+    from workspaces.design.catalog import DesignCatalog
+    source_catalog = DesignCatalog()
+    assert not source_catalog.errors, source_catalog.errors
+    expected_geometries = sorted(source_catalog.geometries)
     build = subprocess.run([sys.executable, 'setup.py', 'egg_info', '--egg-base', str(tmp_path),
         'build', '--build-base', str(tmp_path/'build'), 'bdist_wheel',
         '--bdist-dir', str(tmp_path/'bdist'), '--dist-dir', str(tmp_path/'dist')],
@@ -47,6 +63,7 @@ def test_extracted_wheel_discovers_sources_and_serves_gui_api(tmp_path):
     script = """
 import sys
 import re
+import json
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 root = Path(sys.argv[1])
@@ -60,8 +77,7 @@ assert not any(n in sys.modules for n in ('numpy', 'trimesh', 'serial'))
 from workspaces.design.catalog import DesignCatalog
 catalog = DesignCatalog()
 assert not catalog.errors, catalog.errors
-assert len(catalog.geometries) == 20
-assert len([g for (m,g) in catalog.geometries if m == 'airless_tire_designer']) == 6
+assert sorted(catalog.geometries) == [tuple(key) for key in json.loads(sys.argv[2])]
 assert Path(sys.modules['workspaces.design.catalog'].__file__).is_relative_to(root)
 for record in catalog.geometries.values():
     assert 'utils/source_identity.py' in record['source_files']
@@ -85,11 +101,15 @@ with TestClient(app, base_url='http://localhost', client=('127.0.0.1',1)) as c:
     contract = c.get('/api/design/modules/metamaterial_unit_cell_designer/geometries/spinodoid/contract')
     assert contract.status_code == 200, contract.text
     assert contract.json()['request_template']['seed'] == 42
+    layout = c.post('/api/design/layout', json={'request':dict(module_id='airless_tire_designer',geometry_id='airless_tpms_primitive',provider_version='1.0.0',parameters=dict(placement_mode='cylindrical_cells',cell_height_mm=20,cell_radius_mm=14,arc_count=8,density_mode='volume_fraction',target_volume_fraction=.3))})
+    assert layout.status_code == 200, layout.text
+    assert layout.json()['layout_mesh']['kind'] == 'placement_only'
+    assert layout.json()['geometry_validated'] is False
     for asset in ('design_workspace.js','design_workspace.css','workspace_icons/design.svg'):
         assert c.get('/static/'+asset).status_code == 200, asset
     for asset in re.findall(r'(?:src|href)="(/static/[^" ]+)"', page.text):
         assert c.get(asset).status_code == 200, asset
 """
-    result = subprocess.run([sys.executable, '-I', '-c', script, str(target)], cwd=tmp_path,
+    result = subprocess.run([sys.executable, '-I', '-c', script, str(target), json.dumps(expected_geometries)], cwd=tmp_path,
         env={k:v for k,v in os.environ.items() if k != 'PYTHONPATH'}, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr

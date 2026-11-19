@@ -34,6 +34,18 @@ def _module_schema(value):
 def _geometry_schema(value):
     if value.get("schema") != "ax4lab.geometry_provider.v1":
         raise ValueError("Unsupported geometry provider schema")
+    strategy = value.get('meshing_strategy', 'dense_field')
+    if strategy not in ('dense_field', 'planar_extrusion', 'chunked_field'):
+        raise ValueError('Unsupported meshing_strategy')
+    if strategy != 'dense_field' and value.get('dimension_mode') != 'annular':
+        raise ValueError('Bounded meshing strategies require annular providers')
+    if strategy == 'planar_extrusion' and value.get('design_dimension') != '2d':
+        raise ValueError('Planar extrusion requires a 2d provider')
+    if 'sampling_budget_points' in value:
+        from .meshing import MAX_GRID_POINTS, MAX_PROVIDER_GRID_POINTS
+        budget=value['sampling_budget_points']
+        if type(budget) is not int or not MAX_GRID_POINTS <= budget <= MAX_PROVIDER_GRID_POINTS:
+            raise ValueError('sampling_budget_points must be within the host allocation limit')
     if type(value.get("agent_handoff", False)) is not bool:
         raise ValueError("agent_handoff must be boolean")
     value = {**value, "agent_handoff": value.get("agent_handoff", False)}
@@ -50,6 +62,11 @@ def _geometry_schema(value):
         raise ValueError("Invalid representations")
     if value.get("default_representation") not in modes:
         raise ValueError("Invalid default representation")
+    if "representation_labels" in value:
+        labels = value["representation_labels"]
+        if (not isinstance(labels, dict) or set(labels) - set(modes) or
+                any(not isinstance(label, str) or not label.strip() for label in labels.values())):
+            raise ValueError("Representation labels must name supported structures")
     if not isinstance(value.get("stochastic", False), bool):
         raise ValueError("stochastic must be boolean")
     if value.get("engine", "field") not in {"field", "legacy_gyroid"}:
@@ -63,6 +80,28 @@ def _geometry_schema(value):
             raise ValueError("Representation parameters require fields and defaults")
         normalize_fields(group["fields"], group["defaults"], {})
     keys = {field["key"] for mode in modes for field in parameter_schema(value, mode)[0]}
+    if "legacy_parameters" in value:
+        legacy = value["legacy_parameters"]
+        if (not isinstance(legacy, list) or
+                any(not isinstance(key, str) or not key.isidentifier() for key in legacy) or
+                len(set(legacy)) != len(legacy) or set(legacy) & keys):
+            raise ValueError("legacy_parameters must be unique retired parameter names")
+    if "parameter_sections" in value:
+        sections = value["parameter_sections"]
+        if not isinstance(sections, list) or not sections:
+            raise ValueError("parameter_sections must be a non-empty list")
+        section_ids, section_fields = [], []
+        for section in sections:
+            if (not isinstance(section, dict) or set(section) != {"id", "label", "fields"} or
+                    any(not isinstance(section[k], str) or not section[k].strip() for k in ("id", "label")) or
+                    not isinstance(section["fields"], list) or not section["fields"] or
+                    any(not isinstance(key, str) for key in section["fields"])):
+                raise ValueError("Invalid parameter section")
+            section_ids.append(section["id"])
+            section_fields.extend(section["fields"])
+        if (len(set(section_ids)) != len(section_ids) or
+                len(set(section_fields)) != len(section_fields) or set(section_fields) != keys):
+            raise ValueError("parameter_sections must cover each field exactly once")
     if "parameter_roles" in value:
         roles = value["parameter_roles"]
         if (not isinstance(roles, dict) or set(roles) != keys or
@@ -114,7 +153,8 @@ def source_files(record, module):
     paths = [RUNTIME_ROOT / name for name in (
         "workspaces/catalog.py", "workspaces/fields.py", "workspaces/design/catalog.py",
         "workspaces/design/engine.py", "workspaces/design/contracts.py", "workspaces/design/dimensions.py", "workspaces/design/meshing.py", "workspaces/design/tool_adapter.py",
-        "workspaces/design/sections.py", "mcp_tools/tpms_geometry.py", "mcp_tools/mesh_quality.py", "utils/source_identity.py")]
+        "workspaces/design/sections.py", "workspaces/design/planar_meshing.py", "workspaces/design/planar_wall_guard.py", "workspaces/design/chunked_meshing.py",
+        "mcp_tools/tpms_geometry.py", "mcp_tools/mesh_quality.py", "utils/source_identity.py")]
     paths.extend(sorted((RUNTIME_ROOT / "workspaces/design/providers").glob("*.py")))
     for path in paths:
         if not path.is_file():
@@ -124,7 +164,7 @@ def source_files(record, module):
         files[path.relative_to(RUNTIME_ROOT).as_posix()] = path
     hashes = {name: hashlib.sha256(path.read_bytes()).hexdigest() for name, path in sorted(files.items())}
     dependencies = {"python": platform.python_version()}
-    for name in ("numpy", "scipy", "scikit-image", "trimesh"):
+    for name in ("numpy", "scipy", "scikit-image", "trimesh", "mapbox-earcut"):
         try:
             dependencies[name] = version(name)
         except PackageNotFoundError:

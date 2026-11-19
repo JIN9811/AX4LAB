@@ -1,4 +1,5 @@
 {
+  "meshing_strategy": "planar_extrusion",
   "schema": "ax4lab.geometry_provider.v1",
   "agent_handoff": true,
   "id": "airless_sinusoidal",
@@ -21,7 +22,8 @@
       "type": "number",
       "min": 10,
       "max": 500,
-      "unit": "mm"
+      "unit": "mm",
+      "description": "Overall outer envelope, including the outer ring when enabled. This is not the spoke-centerline diameter."
     },
     {
       "key": "inner_diameter_mm",
@@ -29,7 +31,8 @@
       "type": "number",
       "min": 1,
       "max": 490,
-      "unit": "mm"
+      "unit": "mm",
+      "description": "Diameter of the empty central bore. The inner ring grows outward from this radius; this is not the spoke-root diameter."
     },
     {
       "key": "width_mm",
@@ -37,25 +40,29 @@
       "type": "number",
       "min": 1,
       "max": 300,
-      "unit": "mm"
+      "unit": "mm",
+      "description": "Total tire width along Z. Planar cells are extruded through this width; spatial cells vary along Z."
     },
     {
       "key": "phase_deg",
-      "label": "Phase",
+      "label": "Pattern rotation",
       "type": "number",
       "min": -360,
       "max": 360,
-      "unit": "deg"
+      "unit": "deg",
+      "description": "Common rotation of the repeated pattern around Z. It does not change the cell shape or its local inclination."
     },
     {
       "key": "inner_ring",
       "label": "Inner ring",
-      "type": "boolean"
+      "type": "boolean",
+      "description": "Include the annular connection ring at the bore; this is a geometric ring, not a material or hub model."
     },
     {
       "key": "outer_ring",
       "label": "Outer ring",
-      "type": "boolean"
+      "type": "boolean",
+      "description": "Include the annular connection ring at the outside; this is not a composite shear-band or tread model."
     },
     {
       "key": "inner_ring_thickness_mm",
@@ -63,7 +70,12 @@
       "type": "number",
       "min": 0.2,
       "max": 80,
-      "unit": "mm"
+      "unit": "mm",
+      "description": "Radial thickness measured outward from the bore. Used only while the inner ring is enabled.",
+      "visible_when": {
+        "field": "inner_ring",
+        "equals": true
+      }
     },
     {
       "key": "outer_ring_thickness_mm",
@@ -71,22 +83,33 @@
       "type": "number",
       "min": 0.2,
       "max": 80,
-      "unit": "mm"
+      "unit": "mm",
+      "description": "Radial thickness measured inward from the outer envelope. Used only while the outer ring is enabled.",
+      "visible_when": {
+        "field": "outer_ring",
+        "equals": true
+      }
     },
     {
       "key": "spoke_count",
-      "label": "Spokes",
+      "label": "Circumferential spoke count",
       "type": "integer",
       "min": 4,
-      "max": 64
+      "max": 64,
+      "description": "Number of equally spaced spoke positions around the tire. Angular pitch is 360 / count degrees.",
+      "visible_when": {
+        "field": "placement_mode",
+        "equals": "counts"
+      }
     },
     {
       "key": "spoke_thickness_mm",
-      "label": "Spoke thickness",
+      "label": "Cell-wall thickness",
       "type": "number",
       "min": 0.2,
       "max": 40,
-      "unit": "mm"
+      "unit": "mm",
+      "description": "Width of the wall in the XY section. It is independent of tire axial width, ring thickness and repetition count."
     },
     {
       "key": "wave_amplitude_mm",
@@ -94,29 +117,110 @@
       "type": "number",
       "min": 0,
       "max": 10,
-      "unit": "mm"
+      "unit": "mm",
+      "description": "Tangential amplitude A in A*sin(2*pi*k*s). Peak-to-peak excursion is 2*A; s spans the inner to outer attachment."
     },
     {
       "key": "wave_count",
-      "label": "Waves",
+      "label": "Waves per spoke",
       "type": "integer",
       "min": 1,
-      "max": 4
+      "max": 4,
+      "description": "Integer number k of complete sine periods across one radial spoke. The radial-coordinate wavelength is attachment span / k, not the curved arc length.",
+      "visible_when": {
+        "field": "wave_amplitude_mm",
+        "not_equals": 0
+      }
+    },
+    {
+      "key": "placement_mode",
+      "label": "Placement basis",
+      "type": "enum",
+      "options": [
+        "counts",
+        "cell_size"
+      ],
+      "description": "Counts use explicit integer repeats. Cell size fits target pitch to the nearest whole number of repeats; effective dimensions are reported."
+    },
+    {
+      "key": "circumferential_cell_size_mm",
+      "label": "Target circumferential cell size",
+      "type": "number",
+      "min": 0.2,
+      "max": 500,
+      "step": 0.05,
+      "description": "Target full repeat pitch at the mean bore/outer radius; hexagons use two staggered columns per repeat.",
+      "unit": "mm",
+      "visible_when": {
+        "field": "placement_mode",
+        "equals": "cell_size"
+      }
+    },
+    {
+      "key": "wall_radial_gradient",
+      "label": "Radial wall taper",
+      "type": "number",
+      "min": -0.4,
+      "max": 0.4,
+      "step": 0.05,
+      "description": "Wall width factor 1 + gradient × (2s-1), from root to tip. Zero keeps uniform thickness."
+    },
+    {
+      "key": "wave_phase_deg",
+      "label": "Wave phase",
+      "type": "number",
+      "min": -180,
+      "max": 180,
+      "step": 0.05,
+      "description": "Phase of the sinusoid with endpoint correction to preserve both ring attachments.",
+      "unit": "deg",
+      "visible_when": {
+        "field": "wave_amplitude_mm",
+        "not_equals": 0
+      }
+    },
+    {
+      "key": "wave_amplitude_gradient",
+      "label": "Wave amplitude grading",
+      "type": "number",
+      "min": -0.8,
+      "max": 0.8,
+      "step": 0.05,
+      "description": "Linear amplitude envelope from spoke root to tip.",
+      "visible_when": {
+        "field": "wave_amplitude_mm",
+        "not_equals": 0
+      }
+    },
+    {
+      "key": "joint_blend_mm",
+      "label": "Joint blend width",
+      "type": "number",
+      "min": 0,
+      "max": 5,
+      "unit": "mm",
+      "description": "Polynomial implicit smooth union only at tire ring joins. Not an exact circular fillet radius; zero preserves the legacy union."
     }
   ],
   "defaults": {
-    "outer_diameter_mm": 60,
-    "inner_diameter_mm": 30,
-    "width_mm": 20,
+    "outer_diameter_mm": 142,
+    "inner_diameter_mm": 82,
+    "width_mm": 28,
     "phase_deg": 0,
     "inner_ring": true,
     "outer_ring": true,
-    "inner_ring_thickness_mm": 2.4,
-    "outer_ring_thickness_mm": 2.4,
+    "inner_ring_thickness_mm": 2,
+    "outer_ring_thickness_mm": 2,
     "spoke_count": 16,
     "spoke_thickness_mm": 1.8,
     "wave_amplitude_mm": 1.5,
-    "wave_count": 1
+    "wave_count": 1,
+    "placement_mode": "counts",
+    "circumferential_cell_size_mm": 21.991148575128552,
+    "wall_radial_gradient": 0,
+    "wave_phase_deg": 0,
+    "wave_amplitude_gradient": 0,
+    "joint_blend_mm": 0
   },
   "design_family": "airless_spokes",
   "parameter_roles": {
@@ -131,17 +235,69 @@
     "spoke_count": "design",
     "spoke_thickness_mm": "design",
     "wave_amplitude_mm": "design",
-    "wave_count": "design"
+    "wave_count": "design",
+    "placement_mode": "design",
+    "circumferential_cell_size_mm": "design",
+    "wall_radial_gradient": "design",
+    "wave_phase_deg": "design",
+    "wave_amplitude_gradient": "design",
+    "joint_blend_mm": "design"
   },
   "representation_orientation_axes": {
     "planar_extruded": [
       "z"
     ]
   },
-  "default_basis": "Small editable demonstration geometry, not a validated tire or literature optimum.",
+  "default_basis": "Literature-inspired common envelope: 142 mm outer diameter, 82 mm bore, 28 mm width and 2 mm rings (Kim et al., Fig. 4; OD derived from the 2+26+2 mm radial section). Only the common envelope follows Kim et al. Fig. 4; this family is not a reported comparison specimen. Its existing shape controls remain independent AX4LAB choices.",
   "design_notes": [
-    "Diameters include enabled connection rings. All dimensions in mm; angles in degrees.",
-    "Planar XY section extruded along axial Z.",
-    "Printability is assessed separately against the selected printer/process profile."
-  ]
+    "Free radial span = (outer diameter - bore diameter) / 2 minus the enabled ring thicknesses. The generator adds a half-wall overlap at enabled ring attachments.",
+    "Field limits are software admission bounds. Defaults are editable comparison starting points, not a paper optimum or mechanical certification.",
+    "A published sine-spoke example uses one full period with 10 mm amplitude in a 400 mm outer-diameter study. This is a reference example, not the default or a directly transferable recommendation for a small printed tire.",
+    "Placement count and target cell size are alternative inputs. The validated effective layout reports fitted periods; inactive controls are retained in profiles but excluded from active SDL parameters."
+  ],
+  "parameter_sections": [
+    {
+      "id": "tire",
+      "label": "Tire parameters",
+      "fields": [
+        "outer_diameter_mm",
+        "inner_diameter_mm",
+        "width_mm",
+        "placement_mode",
+        "phase_deg",
+        "inner_ring",
+        "outer_ring",
+        "inner_ring_thickness_mm",
+        "outer_ring_thickness_mm",
+        "spoke_count",
+        "circumferential_cell_size_mm",
+        "joint_blend_mm"
+      ]
+    },
+    {
+      "id": "unit_cell",
+      "label": "Unit-cell parameters",
+      "fields": [
+        "spoke_thickness_mm",
+        "wave_amplitude_mm",
+        "wave_count",
+        "wall_radial_gradient",
+        "wave_phase_deg",
+        "wave_amplitude_gradient"
+      ]
+    }
+  ],
+  "research_sources": [
+    {
+      "title": "Andrä et al. (2025): straight, curved and sinusoidal NPT spoke concepts",
+      "url": "https://doi.org/10.3390/polym17040505"
+    },
+    {
+      "title": "Kim et al. (2024), Fig. 4: common envelope and comparison specimens",
+      "url": "https://doi.org/10.1007/s40684-023-00587-4"
+    }
+  ],
+  "representation_labels": {
+    "planar_extruded": "Extruded wall"
+  }
 }
