@@ -1,0 +1,5 @@
+{
+  "request": "응. 방금 말한 대로 새 측정값에 근거해 다음 후보를 제안한 뒤에 계속할지를 딱 한 번만 확인해. 그 한 번의 결정으로 다음 회차 첫 시편을 만드는 것까지 판단해. 응답이 없거나 중지하면 다음 시편을 만들지 마. 앞서 정한 SEA 측정법과 시편 수, 회수 뒤 새 비움 영상, 오류 처리와 영상 대기 규칙은 그대로야. 이제 그 기준으로 필요한 선택을 해서 실험 그래프 검토안을 작성해 줘. 승인하거나 실행하지 마.",
+  "raw": "{\"kind\": \"revise\", \"boundary\": \"shared_review_once\", \"phase_decisions\": {\"vision\": {\"priority\": \"utm_clear_next_stage\", \"protect\": [\"next_stage:error\"], \"phase\": \"utm_clear_next_stage:analysis\", \"waiting\": \"next_stage:vision\", \"on_missing\": \"guardian\", \"evidence\": [5, 6], \"reason\": \"회수 뒤 이번 시편의 새 비움 영상 신호를 우선하며, 오류 처리 및 영상 대기 규칙을 유지함.\"}}, \"evidence\": [1, 2, 3, 4, 5, 6], \"reason\": \"운영자의 요청에 따라 새 측정값 기반의 후보 제안 후 단 한 번의 확인 절차로 다음 회차 첫 시편 제작 여부를 결정하도록 경계를 설정하고, 기존의 SEA 측정법, 시편 수, 회수 후 새 비움 영상 우선 원칙 및 오류 처리 규칙을 유지하여 검토안을 작성함.\"}",
+  "sha256": "1f1b47ad9de610bad1f077d3eb366bfb505f7c092e860826311386919a46d554"
+}

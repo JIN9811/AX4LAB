@@ -82,9 +82,14 @@ class OpenAIBackend(BaseLLMBackend):
 
     @staticmethod
     def _response_format_for_metadata(metadata: dict[str, Any] | None) -> dict[str, Any] | None:
-        if isinstance(metadata, dict) and metadata.get("task_type") == "equipment_computer_use":
+        if isinstance(metadata, dict):
             value = metadata.get("response_format")
             if isinstance(value, dict) and value.get("type") == "json_schema":
+                spec = value.get("json_schema")
+                planning_intent = (metadata.get("task_type") == "orchestrator_plan" and isinstance(spec, dict)
+                                   and spec.get("name") == "experiment_behavior" and spec.get("strict") is True)
+                if metadata.get("task_type") != "equipment_computer_use" and not planning_intent:
+                    return None
                 if len(json.dumps(value, allow_nan=False)) > 32768:
                     raise ValueError("Response schema exceeds metadata limit")
                 return deepcopy(value)

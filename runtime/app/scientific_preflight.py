@@ -1,7 +1,6 @@
 """Produce and recheck bounded, non-actuating owner evidence in a disconnected run."""
 
-from experiments.disconnected_lab import verification_kit_enabled
-import os
+from experiments.disconnected_lab import require_disconnected_review
 import time
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -9,7 +8,6 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.research_measurements import PRODUCERS
 from device_bridges.serial_communication.errors import SerialError
 from orchestrator.approval_binding import fingerprint
-from tools.repository_layout.sandbox import require_boundary
 
 
 class MeasurementScope(BaseModel):
@@ -23,9 +21,7 @@ class MeasurementScope(BaseModel):
 
 
 def require_scope(controller, selection):
-    if not verification_kit_enabled():
-        raise ValueError("Measurement preflight requires a disconnected workspace")
-    require_boundary()
+    require_disconnected_review()
     state = controller._state
     if (state.run_id, state.experiment_id, (state.current_experiment_spec or {}).get("specimen_id"), state.loop_count) != (
             selection.run_id, selection.experiment_id, selection.specimen_id, selection.loop_count):

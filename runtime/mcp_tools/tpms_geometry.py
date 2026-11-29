@@ -775,6 +775,8 @@ def write_smooth_gyroid_stl(
     mesh.update_faces(mesh.nondegenerate_faces())
     mesh.update_faces(mesh.unique_faces())
     mesh.remove_unreferenced_vertices()
+    from mcp_tools.mesh_quality import compact_crop_planes
+    removed_planar_triangles = compact_crop_planes(mesh)
     mesh.metadata["name"] = name
     mesh.export(stl_path)
     # Float32 STL serialization can collapse tiny triangles that were valid in
@@ -785,6 +787,7 @@ def write_smooth_gyroid_stl(
     solid_fraction = float(np.count_nonzero(levelset <= 0.0)) / float(levelset.size)
     return {
         "generator_backend": "tpms_gyroid_marching_cubes",
+        "coplanar_crop_facets_removed": removed_planar_triangles,
         "gyroid_parameterization": "wall_cell_v1",
         "tpms_surface": "gyroid",
         "tpms_equation": "canonical_gyroid: sin(xr)cos(yr)+sin(yr)cos(zc)+sin(zc)cos(xr)=0",

@@ -488,6 +488,21 @@ class LabEquipmentAgent(BaseAgent):
                 payload["experiment_spec"] = {key: state.current_experiment_spec[key] for key in
                     ("specimen_id", "specimen_size_mm", "size_mm", "gauge_length_mm", "height_mm", "target_strain")
                     if key in state.current_experiment_spec}
+        if state is not None and tool == "equipment.pyautogui.run":
+            resource = getattr(ctx.tools, "resource", lambda name: None)
+            service = resource("objective.service")
+            if service is not None and service.store.load_binding(state.run_id):
+                try:
+                    compiled = service.compiled_for_run(state.run_id)
+                    if "sea_protocol" in compiled.spec.metadata:
+                        from experiments.source_mass import received_mass
+                        # Reuse already received measurements before handing a compression
+                        # request to transport. This never polls or reconnects the scale.
+                        received_mass(state, ctx, compiled)
+                except (ValueError, KeyError, TypeError, OSError, RuntimeError) as exc:
+                    return {"ok": False, "status": "blocked", "tool": tool,
+                            "failure_code": "SEA_SOURCE_EVIDENCE_REQUIRED", "message": str(exc),
+                            "retryable": False, "actuation_performed": False}
         return await asyncio.to_thread(ctx.tools.call, tool, payload)
 
     @staticmethod

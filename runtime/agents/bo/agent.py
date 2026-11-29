@@ -31,6 +31,7 @@ from agents.base_agent import AgentContext, AgentResult, BaseAgent
 from agents.bo.decision import run_bo_decision
 from utils.agent_artifact_archive import archive_agent_run
 from learning.bo_parameter_space import BOParameterSpace
+from orchestrator.approval_binding import fingerprint
 from orchestrator.state import Mode, OrchestratorState
 
 
@@ -113,6 +114,7 @@ class BOAgent(BaseAgent):
         "safe_constrained_bo",
         "multi_objective_pareto",
         "multi_fidelity_bo",
+        "llambo",
     )
     BENCHMARK_STRATEGY_MAP = {
         "llm_warmstart": "bo",
@@ -340,6 +342,18 @@ class BOAgent(BaseAgent):
         state: OrchestratorState,
     ) -> dict[str, Any]:
         """Keep non-optimized manufacturing settings aligned with the active specimen."""
+        boundary = state.run_metadata.get("orchestrator_planning_boundary") or {}
+        design = state.run_metadata.get("orchestrator_design_contract") or {}
+        if "bo_setup_binding" in boundary or "bo_setup_binding" in design:
+            binding = boundary.get("bo_setup_binding")
+            if (not isinstance(binding, dict) or design.get("bo_setup_binding") != binding
+                    or binding.get("run_id") != state.run_id
+                    or binding.get("space_sha256") != fingerprint(parameter_space)
+                    or binding["space_sha256"] != fingerprint(design.get("parameter_space"))):
+                raise ValueError("BO Setup domain no longer matches the reviewed design")
+            # A generated specimen can contain derived geometry values. Its realized
+            # thickness level must never replace the reviewed control for the next trial.
+            return deepcopy(parameter_space)
         resolved = dict(parameter_space)
         current = state.current_experiment_spec if isinstance(state.current_experiment_spec, dict) else {}
         nested = current.get("constraints") if isinstance(current.get("constraints"), dict) else {}
@@ -1526,6 +1540,9 @@ class BOAgent(BaseAgent):
         settings: dict[str, Any] | None = None,
     ) -> AgentResult:
         """Run BO Agent with GUI/API-supplied settings."""
+        if str((settings or {}).get("strategy", "")).strip().lower() == "llambo":
+            return AgentResult(success=False, summary="LLAMBO requires an explicit BO Workspace study",
+                               data={"bo_result": {"ok": False, "failure_code": "LLAMBO_WORKSPACE_REQUIRED"}})
         if str((settings or {}).get("strategy", "")).strip().lower() == "multi_fidelity_bo":
             from agents.bo.multi_fidelity import propose_study
             return propose_study(state, ctx, settings, self._active_binding_from_context(state, ctx))

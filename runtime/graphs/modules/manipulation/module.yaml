@@ -58,6 +58,24 @@ module:
     - {source: task, target: deliver, 'on': next, kind: evidence}
     terminals: [deliver]
   io_contract:
+    # An attempted transfer and a confirmed empty fixture are independent measurements.
+    phase_contracts:
+      specimen_placement:
+        operation: specimen_transfer
+        purpose: move_identified_specimen_into_fixture
+        requires: [specimen_result, observation.pickup_target]
+        produces: [robot_task_result.v1, post_place_interlock]
+      post_test_disposal:
+        operation: tested_specimen_disposal
+        purpose: remove_tested_specimen_on_scoped_request
+        requires: [utm_clear_execution]
+        produces: [utm_clear_execution]
+    # ManipulationAgent scopes the task result to a specimen. The runtime owns
+    # the independent clearance state in utils.utm_clear_cycle.
+    planning:
+      reads: [specimen_result, transfer_readiness.camera_returned_to_vla, observation.pickup_target, utm_clear_execution]
+      writes: [robot_task_result.v1, post_place_interlock, requested_next_stage]
+      signals: {next_stage: stage, utm_clear_next_stage: stage}
     input:
     - OrchestratorState with specimen_result, latest Vision observation, and manipulation profile
     - transfer_readiness.camera_returned_to_vla

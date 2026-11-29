@@ -1680,12 +1680,17 @@ class LangGraphRunLoop:
 
     async def _pause_for_guardian_recovery(
         self, *, stage: Stage, status: AgentRuntimeStatus, result_data: dict[str, Any],
+        blocked_reason: str = "",
     ) -> bool:
         """A recovery recommendation is not completion of the current experiment."""
-        guardian = result_data.get("guardian")
-        if stage != Stage.GUARDIAN or not isinstance(guardian, dict):
+        if stage != Stage.GUARDIAN:
             return False
-        if guardian.get("decision") != "continue" or guardian.get("action") not in {"recover", "retry"}:
+        guardian = result_data.get("guardian")
+        guardian = guardian if isinstance(guardian, dict) else {}
+        decision = guardian.get("decision")
+        if decision not in ("continue", "stop", "error"):
+            blocked_reason = blocked_reason or "No valid decision was received from this Guardian attempt."
+        if not blocked_reason and (decision != "continue" or guardian.get("action") not in {"recover", "retry"}):
             previous = self._state.run_metadata.get("guardian_recovery_wait")
             if isinstance(previous, dict) and previous.get("run_id") == self._state.run_id and previous.get("loop_id") == self._state.loop_count:
                 if previous.get("status") == "waiting" and guardian.get("decision") == "continue":
@@ -1702,7 +1707,8 @@ class LangGraphRunLoop:
             "schema": "guardian_recovery_wait.v1", "status": "waiting",
             "run_id": self._state.run_id, "loop_id": self._state.loop_count,
             "specimen_id": self._state.current_experiment_spec.get("specimen_id", ""),
-            "action": guardian["action"], "reason": guardian.get("reason", "Recovery review required"),
+            "action": "review" if blocked_reason else guardian["action"],
+            "reason": blocked_reason or guardian.get("reason", "Recovery review required"),
             "graph_gate_pressure": compact_runtime_payload(guardian.get("graph_gate_pressure", {})),
         }
         from orchestrator.approval_binding import fingerprint
@@ -3209,9 +3215,25 @@ class LangGraphRunLoop:
     async def _resume_completed_handoff(self, key: str) -> None:
         """Consume only the saved result; never reenter owner/archive/counters."""
         record = handoff_checkpoint(self._state.run_metadata, key, action="read")
+        if record.get("status") == "consumed":
+            return
         payload = record.get("payload", {})
         stage = Stage(payload["stage"])
         next_stage = Stage(payload["next_stage"])
+        if stage == Stage.GUARDIAN and not (
+                self._state.stop_requested or self._state.safe_stop_requested or self._state.emergency_stop_requested):
+            data = payload.get("result_data")
+            data = data if isinstance(data, dict) else {}
+            guardian = data.get("guardian")
+            decision = guardian.get("decision") if isinstance(guardian, dict) else None
+            expected = self._graph_config.next_stage(
+                stage.value, guardian_decision=decision, state_metadata={**self._state.run_metadata, "agent_result": data})
+            if decision not in ("continue", "stop", "error") or expected != next_stage.value:
+                status = self._ensure_agent_status("guardian_agent")
+                await self._pause_for_guardian_recovery(
+                    stage=stage, status=status, result_data=data,
+                    blocked_reason="Saved handoff does not match its Guardian decision; reconciliation is required.")
+                return
         if (self._supervision_declared and payload.get("reuse_observation_task")
                 and self._state.run_metadata.get("orchestrator_observation_task")
                 and not self._observation_task_admitted()):
@@ -3545,7 +3567,7 @@ class LangGraphRunLoop:
             if stage == Stage.GUARDIAN:
                 if await self._pause_for_guardian_recovery(stage=stage, status=status, result_data=result_data):
                     return
-                guardian_decision = str(result.data.get("guardian", {}).get("decision", "continue"))
+                guardian_decision = result_data["guardian"]["decision"]
                 from orchestrator.cycle_progress import record_guardian_completion
                 record_guardian_completion(self._state)
             transition_context = {**self._state.run_metadata, "agent_result": compact_runtime_payload(result.data)}

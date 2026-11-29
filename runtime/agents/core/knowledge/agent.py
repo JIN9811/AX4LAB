@@ -56,6 +56,12 @@ class KnowledgeAgent(BaseAgent):
 
     name = "knowledge_agent"
 
+    def get_route_evidence(self, ctx: AgentContext, *, query: str, studies: dict) -> dict:
+        """Retrieve citeable facts without invoking execution, private memory or archival tools."""
+        from agents.core.knowledge.study_reference import retrieve_studies
+
+        return retrieve_studies(query, studies, owner=self.name)
+
     def plan_contract(self) -> dict[str, Any]:
         from agents.core.knowledge.plan import knowledge_plan_contract
 

@@ -636,6 +636,9 @@ def run_benchmark(
     catalog_setup=None,
 ) -> dict[str, Any]:
     """Run deterministic random/grid/bo comparison over a virtual or supplied evaluator."""
+    if isinstance(payload.get("strategies"), list) and any(str(s).strip().lower() == "llambo" for s in payload["strategies"]):
+        return {"ok": False, "strategies": {}, "failure": {"failure_code": "LLAMBO_WORKSPACE_REQUIRED",
+                "message": "LLAMBO requires an explicit study and selected inference provider."}}
     if isinstance(payload.get("strategies"), list) and "multi_fidelity_bo" in payload["strategies"]:
         from experiments.multi_fidelity_strategy import benchmark_study
         return benchmark_study(payload, objective_service=objective_service, catalog_setup=catalog_setup)

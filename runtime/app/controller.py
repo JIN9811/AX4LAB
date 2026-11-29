@@ -1974,6 +1974,8 @@ class MainController:
 
     def _active_graph_module_root(self) -> Path:
         """Resolve module root for the active graph config path."""
+        if self._state.run_metadata.get("reviewed_run") and getattr(self, "_reviewed_graph_module_root", None):
+            return self._reviewed_graph_module_root
         if self._active_graph_config_path is None:
             return self._paths.runtime_root / "graphs"
         graph_dir = Path(self._active_graph_config_path).resolve().parent
@@ -2253,6 +2255,11 @@ class MainController:
 
         if matched.get("status") != "pending":
             return {"matched": False, "reason": "Approval is no longer pending"}
+        if matched.get("source") == "reviewed_plan":
+            from app.reviewed_run import resolution
+            reason = resolution(self, matched)
+            if reason:
+                return {"matched": False, "reason": reason}
         if matched.get("source") == "guardian_gate":
             from policies.guardian_condition import revision
             loop = self._new_execution_run_loop(interval_seconds=0, on_event=None)
@@ -2306,7 +2313,7 @@ class MainController:
                     "note": note, "gate_key": matched_key}
             return {"matched": True, "execution_gate": False, "approval_id": approval_id,
                     "decision": normalized_decision, "requires_policy_recheck": True}
-        if matched.get("source") == "operator_request":
+        if matched.get("source") in {"operator_request", "reviewed_plan"}:
             return {"matched": True, "execution_gate": False, "approval_id": approval_id,
                     "decision": normalized_decision}
         if normalized_decision == "approved":
@@ -2450,6 +2457,9 @@ class MainController:
         return projection
 
     async def planning_setup_action(self, action: dict) -> dict:
+        if isinstance(action, dict) and action.get("action") == "propose_reviewed":
+            from app.planning_setup import propose_reviewed
+            return propose_reviewed(self, action)
         required = {"action", "proposal_id", "expected_revision", "request_id", "session_id", "target"}
         if (not isinstance(action, dict) or set(action) != required or action["action"] not in {"confirm", "discard"}
                 or action["target"] != "next_run" or type(action["expected_revision"]) is not int
@@ -4131,7 +4141,8 @@ class MainController:
         if (self._run_task and not self._run_task.done()) or self._planning_handoff_active():
             return self.planning_snapshot()
         self._apply_inference_backend(backend)
-        self._state.mode = Mode.LIVE
+        from app.planning_recovery import planning_mode
+        self._state.mode = planning_mode()
         if has_research_goal(goal):
             self._state.active_goal = goal
         if reset:
@@ -4520,6 +4531,9 @@ class MainController:
         )
 
     async def _run_live_or_test(self) -> None:
+        if self._state.run_metadata.get("reviewed_run"):
+            from app.reviewed_run import check_started
+            check_started(self)
         configured_interval = float(self._deps.system_config.get("loop_interval_seconds", 1.25))
         loop = self._new_execution_run_loop(
             interval_seconds=0.0 if self._state.mode == Mode.TEST else configured_interval,
@@ -4548,7 +4562,8 @@ class MainController:
                 )
             raise
         finally:
-            self._schedule_post_run_vllm_transition()
+            if not self._state.run_metadata.get("reviewed_run"):
+                self._schedule_post_run_vllm_transition()
 
     def set_terminal_error_notifier(
         self,
@@ -5868,6 +5883,9 @@ class MainController:
             return await self.stop()
         if safety_command in {"emergency stop", "긴급정지", "긴급 정지"}:
             return await self.emergency_stop(source="planning_chat")
+        current_request = self._planning_pending_request() or {}
+        if current_request.get("purpose") == "route_design" and session_id and session_id != self._planning_session_id:
+            return {"ok": False, "message": "Use the session that owns this experiment review."}
         try:
             self._apply_inference_backend(backend)
         except Exception as exc:
@@ -6036,19 +6054,25 @@ class MainController:
         if self._explicit_memory_text(clean_message) is not None:
             intake["intent"] = "question"
         has_route_draft = (pending or {}).get("purpose") == "route_design"
-        if (intake["intent"] == "design_experiment_route"
+        concrete_route = has_route_draft and (pending["request"]["draft"].get("inverse_design") or {}).get("program")
+        if concrete_route and intake["intent"] in {"unclear", "change_setup", "start_run"} and not setup_context:
+            return {"ok": False, "message": "현재 경로의 어느 부분을 수정할지, 또는 별도의 새 실험을 설계할지 알려 주세요.",
+                    "session": self.planning_snapshot()}
+        if (intake["intent"] in {"infer_experiment_route", "design_experiment_route", "revise_route_draft", "new_route_draft"}
                 or (has_route_draft and intake["intent"] in {"start_run", "change_setup", "confirm_pending", "discard_route_draft"})):
             if (automatic_input or setup_context is not None or selection or campaign_enabled
                     or self._planning_request_lock.locked() or scope["running"]):
                 return {"ok": False, "message": "Finish the current operation before reviewing an experiment route."}
             if has_route_draft and (expected_pending_id != pending["pending_id"] or session_id != self._planning_session_id):
                 return {"ok": False, "message": "Reopen the current route draft before editing or confirming it."}
-            if intake["intent"] == "confirm_pending" and intake.get("pending_id") != pending["pending_id"]:
+            if (intake["intent"] in {"confirm_pending", "revise_route_draft", "new_route_draft"}
+                    and (not has_route_draft or intake.get("pending_id") != pending["pending_id"])):
                 return {"ok": False, "message": "The selected route review changed."}
             from app.route_conversation import turn as design_route
             async with self._planning_request_lock:
                 with primary_planning_backend(planning_backend):
-                    return await design_route(self, clean_message, intake["intent"], scope)
+                    return await design_route(self, clean_message, intake["intent"], scope,
+                                              **({"edit_contract": intake["edit_contract"]} if "edit_contract" in intake else {}))
         if intake["intent"] == "start_run":
             plc_rejection = await self._plc_service_start_rejection()
             if plc_rejection:
@@ -7191,13 +7215,20 @@ class MainController:
                 return value
         return ""
 
-    def _live_gui_timeout_s(self) -> float:
+    def _live_gui_timeout_s(self, *, route_author_budget_s: float | None = None) -> float:
         """Resolve Live GUI orchestrator route timeout."""
-        timeout_s = float(os.getenv(
-            "AUTONOMOUS_PLANNING_PRIMARY_TIMEOUT_S",
-            str(self._deps.system_config.get("planning_primary_timeout_seconds", 240)),
-        ))
-        return max(30.0, timeout_s)
+        default_s = 240.0
+        explicit = os.getenv("AUTONOMOUS_PLANNING_PRIMARY_TIMEOUT_S")
+        configured = float(self._deps.system_config.get("planning_primary_timeout_seconds", default_s)
+                           if explicit is None else explicit)
+        if route_author_budget_s is not None:
+            # A dedicated author replaces only the ordinary default and respects an explicit shorter limit.
+            if explicit is None and configured == default_s:
+                return route_author_budget_s
+            if not configured > 0:
+                raise ValueError("The configured planning timeout must be positive.")
+            return min(route_author_budget_s, configured)
+        return max(30.0, configured)
 
     @staticmethod
     def _load_optional_guideline(path: Path, *, limit: int) -> str:
@@ -8219,6 +8250,8 @@ class MainController:
         optimization = constraints.get("design_optimization") if isinstance(constraints.get("design_optimization"), dict) else {}
         initial_design = optimization.get("initial_design") if isinstance(optimization.get("initial_design"), dict) else {}
         uses_lhs = bool(agreed_space) or is_test or initial_design.get("sampler") == "latin_hypercube"
+        if approved and cycle_index > 1 and not next_parameters:
+            raise ValueError("Approved BO Setup requires an accepted next candidate for this design cycle")
         if uses_lhs and (cycle_index <= 1 or not next_parameters):
             initial_request = BOAgent.initial_design_request(
                 self._state,
@@ -8978,7 +9011,10 @@ class MainController:
                     "decision": "pending_vision_verification",
                     "message": "UTM placement verification must succeed before the next design cycle.",
                 }
-            decision = str(last_tail.get("decision", "continue"))
+            decision = last_tail.get("decision")
+            if not decision:
+                return {**last_tail, "ok": False, "decision": "error",
+                        "message": "The completed tail did not report a Guardian decision."}
             if decision != "continue":
                 return last_tail
             previous_spec = dict(current_spec)
@@ -10739,7 +10775,7 @@ class MainController:
             )
         if stage == Stage.GUARDIAN:
             guardian = data.get("guardian") if isinstance(data.get("guardian"), dict) else {}
-            decision = str(guardian.get("decision", "continue")).strip() or "continue"
+            decision = str(guardian.get("decision") or "missing")
             action = str(guardian.get("action", "")).strip()
             reason = str(guardian.get("reason", "")).strip()
             return (
@@ -11081,6 +11117,12 @@ class MainController:
                 from utils.vision_polling import vision_poll_pending
                 was_clear_poll = vision_poll_pending(self._state)
                 await loop.step()
+                guardian_wait = self._state.run_metadata.get("guardian_recovery_wait") or {}
+                if (self._state.is_paused and self._state.stage == Stage.GUARDIAN and
+                        guardian_wait.get("status") == "waiting" and guardian_wait.get("run_id") == self._state.run_id):
+                    if self._state.emergency_stop_requested or self._state.safe_stop_requested or self._state.stop_requested:
+                        return await halt_for_control_flag()
+                    return {"ok": True, "decision": "pending_guardian_review", "message": guardian_wait["reason"]}
                 if (self._state.run_metadata.get("orchestrator_pending_handoff")
                         or self._state.run_metadata.get("orchestrator_waiting_entry")):
                     if self._state.emergency_stop_requested or self._state.safe_stop_requested or self._state.stop_requested:
@@ -11184,7 +11226,9 @@ class MainController:
                 # allowing the outer test-cycle loop to restart at Design.
                 decision = "stop"
             else:
-                decision = str(guardian_payload.get("decision", "continue")).strip() or "continue"
+                decision = guardian_payload.get("decision")
+                if decision not in ("continue", "stop", "error"):
+                    decision = "error"
             planned_final_stop = (
                 bool(guardian_payload)
                 and decision == "stop"
@@ -11570,9 +11614,24 @@ class MainController:
         if isinstance(source_preview_candidate, str) and source_preview_candidate.strip():
             source_preview = Path(source_preview_candidate).expanduser()
 
+        archive_spec = experiment_spec
+        flat_gyroid = ("geometry_request" not in experiment_spec and
+                       experiment_spec.get("geometry_type") == "gyroid" and
+                       experiment_spec.get("gyroid_parameterization") == "wall_cell_v1")
+        receipt = specimen_paths.get("design_workspace_receipt") if flat_gyroid else None
+        if flat_gyroid:
+            from workspaces.design.tool_adapter import campaign_stl_export, write_campaign_gyroid
+            scoped = {**experiment_spec, "run_id":self._state.run_id, "experiment_id":self._state.experiment_id}
         if source_stl is None or not source_stl.exists():
+            if receipt is not None:
+                raise ValueError("Source STL for the Design Workspace receipt is missing")
             source_stl = stl_path
-            self._write_planning_stl(source_stl, experiment_spec)
+            if flat_gyroid:
+                receipt = write_campaign_gyroid(source_stl, scoped)
+            else:
+                self._write_planning_stl(source_stl, experiment_spec)
+        if receipt is not None:
+            archive_spec = {**experiment_spec, "design_workspace_export":campaign_stl_export(source_stl, scoped, receipt)}
         if source_preview is None or not source_preview.exists():
             source_preview = preview_path
             source_preview.write_text(self._preview_svg(experiment_spec), encoding="utf-8")
@@ -11582,7 +11641,7 @@ class MainController:
         if source_preview != preview_path:
             shutil.copy2(source_preview, preview_path)
 
-        spec_path.write_text(json.dumps(experiment_spec, ensure_ascii=True, indent=2), encoding="utf-8")
+        spec_path.write_text(json.dumps(archive_spec, ensure_ascii=True, indent=2), encoding="utf-8")
 
     @staticmethod
     def _write_planning_stl(stl_path: Path, experiment_spec: dict[str, Any]) -> None:

@@ -28767,3 +28767,17 @@ body.planning-live-body .live-message-composer .planning-composer-actions #btn-p
   .erp-authored .erp-fact { grid-template-columns:1fr; gap:1px; }
   .erp-authored .erp-stage-detail { padding:8px; }
 }
+
+.bo-optimizer-settings [hidden] { display: none; }
+.bo-optimizer-settings #llambo-study-field { min-width: 0; }
+.bo-page .equipment-setup-grid:has(#llambo-study-field:not([hidden])) > article {
+  min-width: 0;
+}
+@media (max-width: 680px) {
+  .bo-page .equipment-setup-grid:has(#llambo-study-field:not([hidden])) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .bo-optimizer-settings:has(#llambo-study-field:not([hidden])) .lerobot-form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

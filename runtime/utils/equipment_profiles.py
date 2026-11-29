@@ -73,16 +73,23 @@ class EquipmentProfileStore:
                 if os.path.exists(name):
                     os.unlink(name)
 
-    def create(self, label: str) -> "EquipmentProfile":
+    def create(self, label: str, *, manufacturer: str = "", model: str = "") -> "EquipmentProfile":
         clean = str(label).strip()
         if not clean or len(clean) > 80 or any(ord(c) < 32 for c in clean):
             raise ValueError("Profile name must contain 1–80 printable characters")
+        identity = {}
+        for key, value in (("manufacturer", manufacturer), ("model", model)):
+            value = value.strip()
+            if len(value) > 80 or (value and not value.isprintable()):
+                raise ValueError(f"Invalid equipment {key}")
+            if value:
+                identity[key] = value
         with self._edit() as data:
             names = {"utm", "windows desktop macro", *(str(p["label"]).casefold() for p in data["profiles"])}
             if clean.casefold() in names:
                 raise ValueError("A profile with this name already exists")
             profile_id = "utm_" + uuid.uuid4().hex[:16]
-            data["profiles"].append({"profile_id": profile_id, "label": clean})
+            data["profiles"].append({"profile_id": profile_id, "label": clean, **identity})
         return EquipmentProfileRegistry.default(memory_root=self.root).get(profile_id)
 
     def apply(self, profile_id: str) -> None:
@@ -120,6 +127,13 @@ class EquipmentProfile:
     vision_link: dict[str, Any] = field(default_factory=lambda: {"enabled": False, "required_modes": []})
     completion_policy: dict[str, Any] = field(default_factory=lambda: {"interpreter": "program_result_v1"})
     manual_knowledge_scope: str = ""
+    manufacturer: str = ""
+    model: str = ""
+
+    def selection_metadata(self) -> dict[str, str | None]:
+        """Describe a registered instrument without asserting its presence or calibration."""
+        return {"profile_id": self.profile_id, "label": self.label, "bridge_provider": self.bridge_provider,
+                "manufacturer": self.manufacturer or None, "model": self.model or None}
 
     def to_safe_dict(self) -> dict[str, object]:
         return {
@@ -134,6 +148,8 @@ class EquipmentProfile:
             "vision_link": deepcopy(self.vision_link),
             "completion_policy": deepcopy(self.completion_policy),
             "manual_knowledge_scope": self.manual_knowledge_scope,
+            **({"manufacturer": self.manufacturer} if self.manufacturer else {}),
+            **({"model": self.model} if self.model else {}),
         }
 
 
@@ -230,7 +246,8 @@ class EquipmentProfileRegistry:
             profile_id = str(item.get("profile_id") or "")
             if not profile_id.startswith("utm_") or not profile_id[4:].isalnum() or profile_id in registry._by_id:
                 raise ValueError("Invalid custom equipment profile identity")
-            custom.append(replace(template, profile_id=profile_id, label=str(item["label"])))
+            custom.append(replace(template, profile_id=profile_id, label=str(item["label"]),
+                                  manufacturer=str(item.get("manufacturer") or ""), model=str(item.get("model") or "")))
         return cls((*registry.list(), *custom), str(stored.get("selected_profile_id") or DEFAULT_UTM_PROFILE_ID))
 
     def list(self) -> tuple[EquipmentProfile, ...]:

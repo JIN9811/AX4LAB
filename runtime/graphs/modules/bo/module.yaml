@@ -36,6 +36,26 @@ module:
     - {source: task, target: deliver, 'on': next, kind: evidence}
     terminals: [deliver]
   io_contract:
+    # These phases cover initial_design_request and the admitted Analysis observation path.
+    # A count of historical trials is insufficient to condition an acquisition on their values.
+    phase_contracts:
+      initial_design:
+        operation: lhs_initial_design
+        purpose: sample_unobserved_parameter_point
+        requires: [parameter_space]
+        produces: [bo_initial_design_request.v1]
+        # MainController publishes this BO-owned helper during Design preparation.
+        # BOAgent.run remains the observation-conditioned pipeline.
+        invocation: {kind: stage_preparation, stage: design}
+      observation_conditioned_design:
+        operation: botorch_candidate_selection
+        purpose: choose_candidate_from_eligible_observation
+        requires: [bo_observation.v1, bo_observation.ok_for_bo, bo_observation.metric_name, parameter_space]
+        produces: [next_design_request.v1]
+    # BOAgent admits evidence and reads run_metadata.knowledge when it is available.
+    planning:
+      reads: [bo_observation, experiment_evaluations, latest_analysis, run_metadata.knowledge]
+      writes: [next_design_request.v1, candidate_ranking]
     input: OrchestratorState
     output: AgentResult.data merged into OrchestratorState
   notes: >-

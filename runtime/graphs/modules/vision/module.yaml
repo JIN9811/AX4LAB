@@ -46,6 +46,24 @@ module:
     - {source: clearance, target: deliver_clearance, 'on': next, kind: evidence}
     terminals: [deliver, deliver_prepared, deliver_clearance]
   io_contract:
+    # merge_utm_clear_cycle retains placement and empty-fixture observations independently.
+    phase_contracts:
+      verify_placement:
+        operation: placement_verification
+        purpose: confirm_scoped_placement_after_transfer
+        requires: [post_place_interlock, rollout_stop]
+        produces: [vision_manipulation_completion]
+      verify_clearance:
+        operation: clearance_verification
+        purpose: verify_empty_fixture_after_disposal
+        requires: [utm_clear_execution]
+        produces: [utm_verification_2]
+    # VisionAgent publishes observations of ejection and placement. The runtime
+    # owns the independently scoped clearance checkpoint in utils.utm_clear_cycle.
+    planning:
+      reads: [current_experiment_spec, active_cam_ejection_check, robot_task_result.v1, post_place_interlock]
+      writes: [observation.pickup_target, transfer_readiness.camera_returned_to_vla, vision_manipulation_completion, utm_verification_2]
+      signals: {next_stage: stage, utm_clear_next_stage: stage}
     input: OrchestratorState
     output: AgentResult.data merged into OrchestratorState
     preserves:

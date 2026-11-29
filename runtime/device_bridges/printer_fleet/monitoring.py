@@ -39,6 +39,7 @@ class MqttMonitor:
         self.received = 0.0
         self.received_at = ""
         self.connected = False
+        self.connection_epoch = None
         self.closed = False
         self.last_access = time.monotonic()
         self.stop = threading.Event()
@@ -65,6 +66,7 @@ class MqttMonitor:
         code = int(getattr(reason_code, "value", reason_code))
         with self.condition:
             self.connected = code == 0
+            self.connection_epoch = uuid.uuid4().hex if self.connected else None
             # Never combine a pre-disconnect job with a new connection's deltas.
             self.report = {}
             self.received = 0.0
@@ -141,6 +143,21 @@ class MqttMonitor:
 
 _mqtt_lock = threading.Lock()
 _mqtt_monitors = {}
+
+
+def cached_planning_connections():
+    """Inspect existing subscriptions without refreshing, waiting or extending their lifetime."""
+    with _mqtt_lock:
+        monitors = tuple(_mqtt_monitors.values())
+    rows = []
+    for monitor in monitors:
+        with monitor.condition:
+            age = time.monotonic() - monitor.received
+            if (monitor.closed or not monitor.connected or not monitor.connection_epoch or not monitor.received
+                    or not 0 <= age <= monitor.MAX_AGE):
+                continue
+            rows.append({"binding": monitor.connection_epoch, "device": "bambu", "channels": ["print"]})
+    return rows
 
 
 def read_mqtt_monitor(mqtt, config, *, timeout_sec, force_refresh=False, **connection):

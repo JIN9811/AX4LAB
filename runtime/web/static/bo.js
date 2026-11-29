@@ -24,6 +24,8 @@ const btnSeaDraft = document.getElementById("btn-sea-draft");
 let seaRevision = 0, selectedProposal = null;
 let reviewedCatalogSetup = null;
 const strategyInput = document.getElementById("bo-strategy-input");
+const llamboStudyInput = document.getElementById("llambo-study-input");
+let llamboPending = false;
 const strategyControlInput = document.getElementById("bo-strategy-control-input");
 const backendInput = document.getElementById("bo-backend-input");
 const initialSamplerInput = document.getElementById("bo-initial-sampler-input");
@@ -232,6 +234,16 @@ async function openSeaDraft() {
 
 function showStudyField() {
   clearSeaSelection();
+  const llambo = strategyInput.value === "llambo";
+  const field = document.getElementById("llambo-study-field");
+  for (const label of field.parentElement.children) {
+    if (!label.contains(strategyInput) && label !== field && label.id !== "mf-study-field") label.hidden = llambo;
+  }
+  field.hidden = !llambo;
+  parameterSpaceInput.closest("section").hidden = llambo;
+  btnSave.hidden = btnRun.hidden = llambo;
+  btnBenchmark.textContent = llambo ? "Propose candidate" : "Run Benchmark";
+  btnBenchmark.disabled = llambo && llamboPending;
   document.getElementById("mf-study-field").hidden = strategyInput.value !== "multi_fidelity_bo";
 }
 strategyInput.addEventListener("change", showStudyField);
@@ -247,6 +259,9 @@ function showCatalogSetup(review) {
 }
 
 function settingsPayload() {
+  if (strategyInput.value === "llambo") {
+    return {strategy: "llambo", mode: "test", llambo_study: parseJsonField(llamboStudyInput, {})};
+  }
   if (strategyInput.value === "multi_fidelity_bo") {
     const study = parseJsonField(document.getElementById("mf-study-input"), {});
     if (study?.schema === "ax4lab.sea_study.v1" && reviewedCatalogSetup) {
@@ -497,7 +512,7 @@ function connectBoEventStream() {
     source.close();
     boEventSource = null;
     setTimeout(async () => {
-      try { await loadConfig(); } catch (_error) { /* reconnect still proceeds */ }
+      try { await loadConfig({reconnect: true}); } catch (_error) { /* reconnect still proceeds */ }
       connectBoEventStream();
     }, 1200);
   };
@@ -628,7 +643,8 @@ function renderResult(data) {
   const strategyPayload = benchmark?.strategies ? Object.values(benchmark.strategies)[0] || {} : {};
   const backendNote = boResult ? ` · backend=${boResult.bo_backend || "botorch"}/${strategyPayload.backend_active || "botorch"}` : "";
   const score = recommendation.objective_score ?? (benchmark?.strategies ? strategyPayload.best_score : "n/a");
-  const sea = strategyPayload.status === "proposal" && strategyPayload.unit === "J/g" ? strategyPayload : null;
+  const multiFidelity = benchmark?.strategies?.multi_fidelity_bo;
+  const sea = multiFidelity?.status === "proposal" && multiFidelity.unit === "J/g" ? multiFidelity : null;
   recommendationLabel.textContent = sea
     ? `${sea.next.spoke_thickness_mm} mm spoke · ${sea.next.source.toUpperCase()}`
     : recommendation.candidate_id || "benchmark only";
@@ -641,6 +657,13 @@ function renderResult(data) {
   acceptBenchmarkVisualizations(benchmark);
   if (boResult?.lhs_visualization) acceptLhsVisualization(boResult.lhs_visualization);
   if (boResult?.visualization) acceptVisualization(boResult.visualization);
+  const proposal = benchmark?.strategies?.llambo;
+  if (proposal) {
+    recommendationLabel.textContent = proposal.next ? "LLAMBO proposal" : "Stopped";
+    bestScoreLabel.textContent = proposal.best_observed == null ? "n/a" : `${numberText(proposal.best_observed)} ${proposal.unit}`;
+    recommendationPanel.textContent = proposal.reason || "";
+    if (proposal.next) recommendationPanel.innerHTML = paramsHtml(proposal.next);
+  }
   resultJson.textContent = pretty(data);
 }
 
@@ -1038,12 +1061,15 @@ function loadSelectedObjectivePreset() {
   return objectiveStateKey(selectedObjectiveState);
 }
 
-async function loadConfig() {
+async function loadConfig({reconnect = false} = {}) {
+  // Reconnecting telemetry must preserve a private, unsaved proposal study.
+  if (reconnect && strategyInput.value === "llambo") return;
   setDot(boStatusDot, "idle");
   boStatusLabel.textContent = "Loading";
   boStatusDetail.textContent = "Reading BO defaults.";
   const res = await fetch("/api/bo/config");
   const data = await res.json();
+  if (reconnect && strategyInput.value === "llambo") return;
   showCatalogSetup(data.catalog_setup);
   applyDefaults(data);
   applySettings(data.saved || {});
@@ -1082,17 +1108,31 @@ async function saveSettings() {
 }
 
 async function runBenchmark() {
+  const llambo = strategyInput.value === "llambo";
+  if (llambo && llamboPending) return;
   const revision = clearSeaSelection();
+  if (llambo) {
+    llamboPending = true;
+    btnBenchmark.disabled = true;
+    recommendationLabel.textContent = "Awaiting proposal";
+    recommendationPanel.textContent = "";
+    bestScoreLabel.textContent = "n/a";
+    resultJson.textContent = "";
+  }
   try {
     setDot(boStatusDot, "busy");
-    boStatusLabel.textContent = "Benchmarking";
+    boStatusLabel.textContent = llambo ? "Requesting proposal" : "Benchmarking";
     resetVisualizationRun();
     const data = await postJson("/api/bo/benchmark", settingsPayload());
     if (revision !== seaRevision) return;
     renderResult(data);
     boStatusLabel.textContent = data.ok ? "Benchmark complete" : "Benchmark failed";
     const study = data.benchmark?.strategies?.multi_fidelity_bo;
-    if (data.benchmark?.failure?.failure_code === "SEA_STUDY_HOLD") {
+    if (llambo) {
+      const proposal = data.benchmark.strategies.llambo;
+      boStatusLabel.textContent = proposal.status === "proposal" ? "Proposal ready" : "Stopped";
+      boStatusDetail.textContent = proposal.reason || `${proposal.phase} · ${proposal.provider} · ${proposal.observations_used} observations · ${proposal.evaluations_performed} evaluations performed`;
+    } else if (data.benchmark?.failure?.failure_code === "SEA_STUDY_HOLD") {
       boStatusLabel.textContent = "Proposal on hold";
       boStatusDetail.textContent = data.benchmark.failure.message;
     } else if (study?.status === "stopped" && study.unit === "J/g") {
@@ -1112,6 +1152,12 @@ async function runBenchmark() {
     boStatusLabel.textContent = "Error";
     boStatusDetail.textContent = String(err);
     setDot(boStatusDot, "warn");
+    if (llambo) recommendationLabel.textContent = "No proposal";
+  } finally {
+    if (llambo) {
+      llamboPending = false;
+      if (strategyInput.value === "llambo") btnBenchmark.disabled = false;
+    }
   }
 }
 
@@ -1133,6 +1179,15 @@ async function runBOAgent() {
   }
 }
 
+llamboStudyInput.addEventListener("input", () => {
+  clearSeaSelection();
+  boStatusLabel.textContent = "Study edited";
+  boStatusDetail.textContent = "Request a proposal for the updated study.";
+  recommendationLabel.textContent = "Awaiting proposal";
+  recommendationPanel.textContent = "";
+  bestScoreLabel.textContent = "n/a";
+  resultJson.textContent = "";
+});
 document.getElementById("mf-study-input").addEventListener("input", clearSeaSelection);
 btnSeaDraft.addEventListener("click", openSeaDraft);
 btnBenchmark.addEventListener("click", runBenchmark);

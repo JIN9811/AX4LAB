@@ -77,6 +77,7 @@ from device_bridges.lerobot.task_console import CONSOLE_URL as B601_CONSOLE_URL,
 from agents.bo.agent import BOAgent
 from agents.equipment.agent import LabEquipmentAgent
 from app.planning_recovery import ResearchRecoveryConflict
+from experiments.llambo import Study as LLAMBOStudy
 from app.bootstrap import load_runtime
 from graphs import ATRLangGraphCompiler, GraphConfig, GraphVersionStore, HandlerRegistry, ModuleConfig, ModuleConfigStore, load_graph_config
 from graphs import review_catalog
@@ -144,6 +145,7 @@ from utils.manipulation_profile import (
 )
 from utils.recording_specimen_pose import load_recording_specimen_pose
 from utils.ids import is_run_id, make_event_id
+from app.equipment_skill_selection import skill_rows
 from utils.equipment_profiles import (DEFAULT_UTM_PROFILE_ID, EquipmentProfile, EquipmentProfileRegistry,
     EquipmentProfileStore, equipment_profile_scope, scoped_equipment_profile_id, build_execution_contract)
 from utils.equipment_skill_runtime import EquipmentSkillRegistry, SkillContractError, canonical_sha256
@@ -780,6 +782,7 @@ from app.chat_attachment_routes import LiveMessageRoute, submit_attachment
 live_messages = APIRouter(route_class=LiveMessageRoute)
 from device_bridges.serial_communication.host import install_serial_workspace
 existing_serial_owner = install_serial_workspace(app, RUNTIME_PATHS, templates)
+controller._deps.agent_context.tools.register_resource("serial.existing_owner", existing_serial_owner)
 from app.sea_design_review import select_draft
 from workspaces.design.host import install_design_workspace
 install_design_workspace(app, RUNTIME_PATHS, templates,
@@ -892,8 +895,16 @@ async def shutdown_lerobot_subprocesses() -> None:
         _KNOWLEDGE_RECONCILIATION_KNOWLEDGE_SERVICE.close()
 
 
+from app.reviewed_run import ReviewedPlanRequest
+
+
 class StartRunRequest(BaseModel):
     """Request body for run start endpoint."""
+
+    # A caller-supplied approval or review scope must never be silently discarded.
+    model_config = {"extra": "forbid"}
+
+    reviewed_plan: ReviewedPlanRequest | None = None
 
     mode: Literal["live", "test", "replay", "fault-injection"] = "test"
     goal: str | None = None
@@ -960,6 +971,13 @@ class PlanningSetupActionRequest(BaseModel):
     request_id: str = Field(min_length=1)
     session_id: str = Field(min_length=1)
     target: Literal["next_run"]
+
+
+class ReviewedSetupProposalRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    action: Literal["propose_reviewed"]
+    session_id: str = Field(min_length=1, max_length=192)
+    review_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
 class PlanningBootstrapRequest(BaseModel):
@@ -1150,11 +1168,17 @@ class BOAgentRequest(BaseModel):
     parameter_space: dict[str, object] = Field(default_factory=dict)
     objective: dict[str, object] = Field(default_factory=dict)
     multi_fidelity_study: dict[str, object] | None = None
+    llambo_study: LLAMBOStudy | None = None
     mode: Literal["test", "live", "virtual", "replay"] = "test"
 
     @model_validator(mode="after")
     def validate_continuous_domain(self) -> "BOAgentRequest":
         # Reject malformed bounds at the API boundary before save or execution.
+        if self.strategy.strip().lower() == "llambo" or self.llambo_study is not None:
+            if (self.strategy.strip().lower() != "llambo" or self.llambo_study is None or self.mode != "test"
+                    or self.model_fields_set - {"strategy", "mode", "llambo_study"}):
+                raise ValueError("LLAMBO requires explicit test mode scope and a standalone single-source study")
+            return self
         if self.multi_fidelity_study:
             from experiments.multi_fidelity_strategy import STRATEGY, is_sea_followup, is_sea_study
             if (is_sea_study(self.multi_fidelity_study) or is_sea_followup(self.multi_fidelity_study)) and (self.strategy.strip().lower() != STRATEGY or self.mode != "test"):
@@ -1589,6 +1613,8 @@ class EquipmentProfileSettingsRequest(BaseModel):
 
 class EquipmentProfileCreateRequest(BaseModel):
     label: str = Field(min_length=1, max_length=80)
+    manufacturer: str = Field(default="", max_length=80)
+    model: str = Field(default="", max_length=80)
 
 
 class EquipmentProfileApplyRequest(BaseModel):
@@ -7382,7 +7408,9 @@ async def get_runtime_graphs() -> dict[str, object]:
 @app.get("/api/graphs/{graph_id}")
 async def get_runtime_graph(graph_id: str) -> dict[str, object]:
     """Return one runtime graph config."""
-    return {"ok": True, "graph": _graph_config_payload(graph_id)}
+    from orchestrator.approval_binding import graph_config_digest
+    config = _load_runtime_graph_config(graph_id)
+    return {"ok": True, "graph": config.model_dump(mode="json"), "graph_digest": graph_config_digest(config)}
 
 
 @app.get("/api/handlers")
@@ -8148,6 +8176,9 @@ async def get_runtime_graph_dry_run_gate(graph_id: str) -> dict[str, object]:
 @app.post("/api/graphs/{graph_id}/run")
 async def run_runtime_graph(graph_id: str, req: StartRunRequest) -> dict[str, object]:
     """Compile-check one graph config and start it through the shared LangGraph run loop."""
+    if req.reviewed_plan is not None:
+        from app.reviewed_run import start
+        return await start(controller, req, graph_id=graph_id)
     config_path = _graph_config_path(graph_id)
     config = load_graph_config(config_path)
     compiler = _runtime_graph_compiler(config)
@@ -8480,6 +8511,8 @@ async def get_bo_config(visualization_only: bool = False) -> dict[str, object]:
 @app.post("/api/bo/config")
 async def save_bo_config(req: BOAgentRequest) -> dict[str, object]:
     """Persist BO Workspace settings for future GUI sessions."""
+    if req.llambo_study is not None:
+        raise HTTPException(409, "LLAMBO studies are proposal-only and are not saved as campaign settings.")
     settings, warnings = BOAgent.normalize_settings(req.model_dump())
     saved: dict[str, Any] = {
         **settings,
@@ -8508,6 +8541,13 @@ if DISCONNECTED_LAB_ENABLED:
 @app.post("/api/bo/benchmark")
 async def post_bo_benchmark(req: BOAgentRequest, request: Request) -> dict[str, object]:
     """Run experiment.benchmark from BO Workspace without changing hardware state."""
+    if req.llambo_study is not None:
+        from experiments.llambo import propose
+        try:
+            proposal = await propose(req.llambo_study, controller._deps.agent_context)
+        except (ValueError, RuntimeError, TimeoutError, OverflowError) as exc:
+            raise HTTPException(409, str(exc) or "LLAMBO proposal timed out") from exc
+        return {"ok": True, "warnings": [], "benchmark": {"ok": True, "strategies": {"llambo": proposal}}}
     settings, warnings = BOAgent.normalize_settings(req.model_dump())
     if settings["strategy"] == "multi_fidelity_bo":
         from experiments.multi_fidelity_strategy import is_sea_followup, is_sea_study
@@ -8610,6 +8650,8 @@ async def post_bo_benchmark(req: BOAgentRequest, request: Request) -> dict[str, 
 @app.post("/api/bo/run")
 async def post_bo_run(req: BOAgentRequest) -> dict[str, object]:
     """Run the registered BO decision path and store its governed proposal."""
+    if req.llambo_study is not None:
+        raise HTTPException(409, "Use the BO Workspace proposal action for LLAMBO.")
     state = controller._state
     if req.strategy.strip().lower() != "multi_fidelity_bo" and req.mode in {"test", "live", "replay"}:
         state.mode = Mode(req.mode)
@@ -12495,7 +12537,7 @@ async def get_equipment_skills(profile_id: str = "") -> dict[str, Any]:
     skills = _equipment_skill_registry().list()
     if profile_id:
         skills = [item for item in skills if item.get("target_profile") == profile_id]
-    return {"ok": True, "skills": skills, "root": str(EQUIPMENT_SKILL_ROOT)}
+    return {"ok": True, "skills": skill_rows(skills, _equipment_profile_registry()), "root": str(EQUIPMENT_SKILL_ROOT)}
 
 
 @app.get("/api/equipment/workers/{bridge_id}/recordings")
@@ -13577,7 +13619,7 @@ def _equipment_skill_flow_payload(
         "profile_id": profile.profile_id,
         "flow": flow,
         "graph": graph,
-        "skills": skills,
+        "skills": skill_rows(skills, _equipment_profile_registry()),
         "vision_tasks": list_equipment_vision_tasks(),
         "agentic_tasks": list_equipment_agentic_tasks(),
         "flow_templates": [build_utm_compression_flow_template(profile.profile_id)],
@@ -13822,7 +13864,7 @@ async def get_equipment_profiles() -> dict[str, object]:
 @app.post("/api/equipment/profiles")
 async def create_equipment_profile(req: EquipmentProfileCreateRequest) -> dict[str, object]:
     try:
-        profile = EquipmentProfileStore(RUNTIME_PATHS.memory_root).create(req.label)
+        profile = EquipmentProfileStore(RUNTIME_PATHS.memory_root).create(req.label, manufacturer=req.manufacturer, model=req.model)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return {"ok": True, "profile": profile.to_safe_dict()}
@@ -14053,7 +14095,8 @@ async def post_equipment_profile_preflight(profile_id: str, req: EquipmentPrefli
             raise HTTPException(409, str(exc)) from exc
     if req.measurement_scope is not None:
         from app.scientific_preflight import publish
-        if not DISCONNECTED_LAB_ENABLED or req.confirm_execute:
+        # publish() verifies the namespace boundary independently of the optional lab API.
+        if req.confirm_execute:
             raise HTTPException(409, "Measurement preflight is disconnected and non-actuating")
         try:
             result = publish(controller, req.measurement_scope, profile_id, existing_serial_owner, _equipment_profile_state)
@@ -19423,7 +19466,7 @@ app.include_router(live_messages)
 
 
 @app.post("/api/planning/setup/actions")
-async def post_planning_setup_action(req: PlanningSetupActionRequest) -> dict[str, object]:
+async def post_planning_setup_action(req: PlanningSetupActionRequest | ReviewedSetupProposalRequest) -> dict[str, object]:
     from orchestrator.experimental_setup import SetupConflict, SetupValidationError
     try:
         return await controller.planning_setup_action(req.model_dump())
@@ -19450,6 +19493,9 @@ async def get_planning_artifact(run_id: str, specimen_id: str, filename: str) ->
 @app.post("/api/run/start")
 async def start_run(req: StartRunRequest) -> dict[str, object]:
     """Start a new orchestration run."""
+    if req.reviewed_plan is not None:
+        from app.reviewed_run import start
+        return await start(controller, req)
     if req.mode == "live":
         config = _load_runtime_graph_config(PRIMARY_RUNTIME_GRAPH_ID)
         compiler = _runtime_graph_compiler(config)

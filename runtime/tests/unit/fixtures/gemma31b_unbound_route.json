@@ -1,0 +1,140 @@
+{
+  "kind": "plan",
+  "language": "ko",
+  "summary": "과거 캠페인(E-INSPECT-CAMPAIGN-001)의 Gyroid 유닛셀 조건(셀 크기 6-9mm, 벽 두께 0.6-0.9mm)을 참고하여, 압축 SEA(Specific Energy Absorption)를 최대화하는 최적의 유닛셀 설계를 찾는 베이지안 최적화(BO) 기반 실험 계획입니다.",
+  "study_id": null,
+  "steps": [
+    {
+      "stage": "initial_design",
+      "operation": "lhs_initial_design",
+      "purpose": "참고 조건 범위 내에서 초기 샘플링 설계 생성"
+    },
+    {
+      "stage": "specimen_fabrication",
+      "operation": "specimen_fabrication",
+      "purpose": "설계된 유닛셀 시편 제작"
+    },
+    {
+      "stage": "compression_test",
+      "operation": "utm_compression_cycle",
+      "purpose": "UTM을 이용한 압축 시험 및 하중-변위 데이터 수집"
+    },
+    {
+      "stage": "sea_analysis",
+      "operation": "utm_measurement_analysis",
+      "purpose": "압축 곡선과 질량을 이용해 SEA(J/g) 계산"
+    },
+    {
+      "stage": "bo_optimization",
+      "operation": "botorch_candidate_selection",
+      "purpose": "분석 결과를 바탕으로 SEA를 높일 다음 후보군 설계"
+    }
+  ],
+  "protocol": {
+    "question": "Gyroid 유닛셀의 셀 크기와 벽 두께가 압축 SEA에 미치는 영향은 무엇이며, 이를 최대화하는 최적 조건은 무엇인가?",
+    "factors": [
+      "cell_size_mm",
+      "wall_thickness_mm"
+    ],
+    "comparison": "베이지안 최적화를 통한 SEA 값의 점진적 증가 및 최적점 탐색",
+    "endpoints": [
+      {
+        "method": "loading_work_per_source_mass.v1",
+        "metric": "specific_energy_absorption_j_per_g",
+        "unit": "J/g",
+        "stage": "sea_analysis",
+        "operation": "utm_measurement_analysis"
+      }
+    ],
+    "sampling": "LHS(Latin Hypercube Sampling)로 초기 설계 후 BO(Bayesian Optimization)로 반복 최적화",
+    "replicates": null,
+    "limitations": [
+      "참고 데이터의 파라미터 범위(6-9mm, 0.6-0.9mm) 내로 제한",
+      "제작 가능성(Manufacturability) 검토 필요"
+    ]
+  },
+  "graph_edit": {
+    "title": "SEA Optimization Workflow",
+    "actions": [
+      {
+        "op": "add_node",
+        "stage": "initial_design",
+        "purpose": "Generate initial design candidates using LHS"
+      },
+      {
+        "op": "add_node",
+        "stage": "specimen_fabrication",
+        "purpose": "Fabricate unit cell specimens"
+      },
+      {
+        "op": "add_node",
+        "stage": "compression_test",
+        "purpose": "Perform UTM compression tests"
+      },
+      {
+        "op": "add_node",
+        "stage": "sea_analysis",
+        "purpose": "Analyze compression data to calculate SEA"
+      },
+      {
+        "op": "add_node",
+        "stage": "bo_optimization",
+        "purpose": "Select next candidates using BO"
+      },
+      {
+        "op": "connect",
+        "source": "entry",
+        "target": "initial_design",
+        "reason": "Start with initial sampling"
+      },
+      {
+        "op": "connect",
+        "source": "initial_design",
+        "target": "specimen_fabrication",
+        "reason": "Pass design to fabrication"
+      },
+      {
+        "op": "connect",
+        "source": "specimen_fabrication",
+        "target": "compression_test",
+        "reason": "Test fabricated specimens"
+      },
+      {
+        "op": "connect",
+        "source": "compression_test",
+        "target": "sea_analysis",
+        "reason": "Analyze test results"
+      },
+      {
+        "op": "connect",
+        "source": "sea_analysis",
+        "target": "bo_optimization",
+        "reason": "Use analysis for BO handoff"
+      },
+      {
+        "op": "connect",
+        "source": "bo_optimization",
+        "target": "specimen_fabrication",
+        "reason": "Iterate with new candidates",
+        "when": "requested"
+      },
+      {
+        "op": "connect",
+        "source": "bo_optimization",
+        "target": "success",
+        "reason": "Optimization converged or budget reached",
+        "when": "requested"
+      }
+    ]
+  },
+  "evidence_ids": [
+    "E-INSPECT-CAMPAIGN-001"
+  ],
+  "equipment_bindings": [
+    {
+      "stage": "compression_test",
+      "ref": "windows_pyautogui",
+      "operation": "utm_compression_cycle"
+    }
+  ]
+}

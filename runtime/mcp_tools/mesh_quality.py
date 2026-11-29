@@ -109,3 +109,77 @@ def finalize_generated_stl(path, expected_bbox=None):
     return {'schema': 'serialized_mesh_cleanup.v1', 'faces_before': faces_before,
             'removed_degenerate_faces': removed_degenerate, 'removed_duplicate_faces': removed_duplicate,
             'final_validation': checked}
+
+
+PRINTABILITY_FACE_LIMIT = 2_000_000
+
+
+def compact_crop_planes(mesh, face_limit=PRINTABILITY_FACE_LIMIT):
+    """Retriangulate only flat interior vertex fans on the six clipping planes.
+
+    Each replacement uses the identical oriented boundary on the exact plane.
+    Curved facets, rim vertices and coordinates never move. An irreducible
+    mesh remains subject to the original printability limit.
+    """
+    import numpy as np
+    if len(mesh.faces) <= face_limit:
+        return 0
+    before = len(mesh.faces)
+    bounds = mesh.bounds.copy()
+    for _ in range(4):
+        faces = mesh.faces
+        vertices = mesh.vertices
+        incidence = np.bincount(faces.ravel(), minlength=len(vertices))
+        remove = np.zeros(len(faces), dtype=bool)
+        replacements = []
+        removed_pairs = 0
+        for axis in range(3):
+            for bound in bounds[:, axis]:
+                on_plane = vertices[:, axis] == bound
+                flat_ids = np.flatnonzero(on_plane[faces].all(axis=1))
+                stars = {}
+                for fid, face in zip(flat_ids.tolist(), faces[flat_ids].tolist()):
+                    for i, vertex in enumerate(face):
+                        stars.setdefault(vertex, []).append((fid, face[(i+1)%3], face[(i+2)%3]))
+                for center, star in stars.items():
+                    if len(star) != incidence[center] or any(remove[f] for f, _, _ in star):
+                        continue
+                    if not 3 <= len(star) <= 16:
+                        continue
+                    successors = {a:b for _, a, b in star}
+                    ring = [star[0][1]]
+                    while len(ring) <= len(star):
+                        nxt = successors.get(ring[-1])
+                        if nxt is None or nxt in ring:
+                            break
+                        ring.append(nxt)
+                    if len(ring) != len(star) or successors.get(ring[-1]) != ring[0]:
+                        continue
+                    # Positive fan areas put every replacement triangle inside
+                    # the original simple polygon with unchanged winding.
+                    xy = vertices[ring][:, [(axis+1)%3,(axis+2)%3]].tolist()
+                    sign = 1 if bound == bounds[1,axis] else -1
+                    for j in range(len(ring)):
+                        pts = xy[j:] + xy[:j]
+                        x, y = pts[0]
+                        if all(sign*((a-x)*(d-y)-(b-y)*(c-x)) > 0
+                               for (a,b),(c,d) in zip(pts[1:-1],pts[2:])):
+                            ordered = ring[j:] + ring[:j]
+                            replacements.extend((ordered[0],a,b) for a,b in zip(ordered[1:-1],ordered[2:]))
+                            for fid, _, _ in star:
+                                remove[fid] = True
+                            removed_pairs += 1
+                            break
+                    if len(faces)-2*removed_pairs <= face_limit:
+                        break
+                if len(faces)-2*removed_pairs <= face_limit:
+                    break
+            if len(faces)-2*removed_pairs <= face_limit:
+                break
+        if not replacements:
+            break
+        mesh.faces = np.concatenate((faces[~remove], np.asarray(replacements, dtype=faces.dtype)))
+        mesh.remove_unreferenced_vertices()
+        if len(mesh.faces) <= face_limit:
+            break
+    return before-len(mesh.faces)

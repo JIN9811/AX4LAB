@@ -58,6 +58,10 @@ module:
     - {source: decide, target: owner_review, 'on': blocked, kind: validation}
     terminals: [finalize, owner_review]
   io_contract:
+    # A request or Setup constraints can seed a design before an observation exists.
+    planning:
+      reads: [current_experiment_spec, geometry_request, next_design_request, run_metadata.orchestrator_design_contract]
+      writes: [design_candidate.v1, experiment_spec]
     input: OrchestratorState with objective, constraints, prior_context, bo_result, knowledge, and failure_memory
     output: AgentResult.data with experiment_spec, design_report, design_candidate, candidate_ledger, decisions, metrics, and handoff_packet
   metadata:

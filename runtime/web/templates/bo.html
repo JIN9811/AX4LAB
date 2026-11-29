@@ -204,7 +204,7 @@ Modification guide:
       </section>
 
       <section class="panel equipment-setup-grid printer-setup-grid">
-        <article>
+        <article class="bo-optimizer-settings">
           <h2>1. Optimizer Settings</h2>
           <div class="lerobot-form-grid">
             <label>
@@ -216,10 +216,25 @@ Modification guide:
                 <option value="llm_preference_bo">llm_preference_bo</option>
                 <option value="safe_constrained_bo">safe_constrained_bo</option>
                 <option value="multi_objective_pareto">multi_objective_pareto</option>
+                <option value="llambo">LLAMBO · model-guided proposal</option>
                 <option value="multi_fidelity_bo">multi_fidelity_bo</option>
                 <option value="random">random</option>
                 <option value="grid">grid</option>
               </select>
+            </label>
+            <label id="llambo-study-field" hidden>
+              <span>Single-source study</span>
+              <textarea id="llambo-study-input" class="text-input" rows="9" spellcheck="false"
+                aria-describedby="llambo-study-help">{
+  "provider": "vllm", "metric": "loading_SEA", "unit": "J/g", "source": "synthetic",
+  "direction": "maximize", "budget": 6,
+  "parameter_space": {"cell_mm": [6, 9], "material": ["TPU"]},
+  "observations": [
+    {"parameters": {"cell_mm": 7, "material": "TPU"}, "score": 0.08,
+     "metric": "loading_SEA", "unit": "J/g", "source": "synthetic"}
+  ]
+}</textarea>
+              <small id="llambo-study-help">Edit the synthetic example or leave observations empty for a first design. Propose candidate sends this study to the provider named above (vllm or openai).</small>
             </label>
             <label id="mf-study-field" hidden>
               <span>Offline multi-fidelity study JSON</span>

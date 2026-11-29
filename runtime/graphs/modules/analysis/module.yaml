@@ -35,6 +35,10 @@ module:
     - {source: task, target: deliver, 'on': next, kind: evidence}
     terminals: [deliver]
   io_contract:
+    # AnalysisAgent resolves raw files and specimen identity before emitting an observation.
+    planning:
+      reads: [experiment_spec, equipment_result, result_file, utm_csv_path]
+      writes: [bo_observation.v1, objective_evaluation, knowledge_payload, utm_metrics]
     input: OrchestratorState
     output: AgentResult.data merged into OrchestratorState
   notes: >-

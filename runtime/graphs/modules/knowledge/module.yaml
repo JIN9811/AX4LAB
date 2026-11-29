@@ -35,6 +35,11 @@ module:
     - {source: task, target: deliver, 'on': next, kind: evidence}
     terminals: [deliver]
   io_contract:
+    # The run-stage owner curates current observations; pre-planning retrieval alone
+    # does not publish the run's measured evidence.
+    planning:
+      reads: [latest_analysis, raw_artifact_refs, objective_evaluation]
+      writes: [experiment_knowledge_record, knowledge_context.v1, knowledge_report.v1]
     input: OrchestratorState
     output: AgentResult.data with knowledge_context.v1 and knowledge_report.v1
   output_contracts:
