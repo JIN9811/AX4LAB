@@ -26,19 +26,30 @@ def checked_bo_domain(snapshot, proposal, run_id, memory_root, *, state=None):
             or receipt.get("request_id") != f"{proposal_id}:bo_agent:{run_id}"
             or receipt.get("owner") != "bo_agent" or domain != expected):
         raise ValueError("BO Setup approval or application receipt changed")
-    # The proposal may use integral millimetres; the owner stores normalized floats.
+    request_digest = fingerprint(domain)
+    if (fingerprint(block["confirmed_values"].get("bo.parameter_space")) != request_digest
+            or fingerprint((receipt.get("expected") or {}).get("parameter_space")) != request_digest):
+        raise ValueError("BO Setup domain does not match its confirmed request")
     if is_catalog_domain(domain):
-        verified = fingerprint(reviewed_domain(domain, memory_root)) == fingerprint(domain)
+        applied = reviewed_domain(domain, memory_root)
+        if fingerprint(applied) != fingerprint(expected):
+            raise ValueError("Catalog BO Setup domain requires review")
     else:
-        verified = (state is not None and isinstance(domain, dict) and set(domain) == set(BOAgent.DEFAULT_PARAMETER_SPACE)
-                    and not BOAgent().validate_setup({"parameter_space": domain}, state)["requires_confirmation"])
-    if not verified or block["confirmed_values"].get("bo.parameter_space") != domain:
-        raise ValueError("BO Setup domain is incomplete or requires review")
+        if state is None or not isinstance(domain, dict) or set(domain) != set(BOAgent.DEFAULT_PARAMETER_SPACE):
+            raise ValueError("BO Setup domain is incomplete or requires review")
+        validation = BOAgent().validate_setup({"parameter_space": domain}, state)
+        if validation["requires_confirmation"]:
+            raise ValueError("BO Setup domain requires review")
+        # The receipt keeps the reviewed JSON. Compare the applied values in the
+        # owner's representation, where integral millimetres are stored as floats.
+        applied = validation["values"]["parameter_space"]
     digest = fingerprint(expected)
-    for readback in (receipt.get("expected"), receipt.get("readback"), block.get("effective_values")):
+    if fingerprint(applied) != digest:
+        raise ValueError("BO Setup domain does not match its validated definition")
+    for readback in (receipt.get("readback"), block.get("effective_values")):
         if not isinstance(readback, dict) or fingerprint(readback.get("parameter_space")) != digest:
             raise ValueError("BO Setup domain does not match its owner readback")
-    return expected
+    return applied
 
 
 def approved_bo_space(state, session, get_store, *, memory_root=None):

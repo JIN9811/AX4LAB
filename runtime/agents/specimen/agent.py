@@ -1264,6 +1264,8 @@ class SpecimenMakingAgent(BaseAgent):
             "output_dir": str(output_dir),
             "output_format": "stl",
         }
+        if spec.get("gyroid_parameterization") == "wall_cell_v1":
+            geometry_payload["gyroid_parameterization"] = "wall_cell_v1"
         for optional_key in ("tpms_surface", "tpms_thickness", "tpms_resolution"):
             if optional_key in spec and spec[optional_key] not in (None, "", []):
                 geometry_payload[optional_key] = spec[optional_key]
@@ -1636,6 +1638,8 @@ class SpecimenMakingAgent(BaseAgent):
             "operator_actions": response.get("operator_actions") or printer_runtime.get("operator_actions", []),
             "autoejection": response.get("autoejection") or response.get("autoejection_gate") or printer_runtime.get("autoejection", {}),
             "autoejection_handoff": response.get("autoejection_handoff") or response.get("handoff") or printer_runtime.get("autoejection_handoff", {}),
+            **({"design_workspace_receipt": geometry_result["geometry_receipt"]}
+               if geometry_payload.get("gyroid_parameterization") == "wall_cell_v1" and "geometry_receipt" in geometry_result else {}),
             "stl_path": geometry_result.get("stl_path"),
             "sliced_path": response.get("sliced_path"),
             "preview_image_path": geometry_result.get("preview_image_path"),

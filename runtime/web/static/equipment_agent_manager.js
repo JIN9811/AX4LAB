@@ -180,7 +180,10 @@
     const options = eligibleSkills().map((item) => {
       const value = `${item.skill_id}@@${item.version}`;
       const selected = item.skill_id === selectedId && item.version === selectedVersion ? " selected" : "";
-      return `<option value="${escapeHtml(value)}"${selected}>${escapeHtml(item.name || item.skill_id)} · ${escapeHtml(item.version)}</option>`;
+      const device = item.equipment;
+      const label = [item.name || item.skill_id, item.version, device?.label, device?.manufacturer, device?.model]
+        .filter(Boolean).join(" · ");
+      return `<option value="${escapeHtml(value)}"${selected}>${escapeHtml(label)}</option>`;
     });
     return placeholder + options.join("");
   }

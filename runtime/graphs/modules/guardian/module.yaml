@@ -37,6 +37,12 @@ module:
     - {source: task, target: deliver, 'on': next, kind: evidence}
     terminals: [deliver]
   io_contract:
+    # GuardianAgent supplies decisions; GraphConfig.next_stage recognizes error
+    # as well as the normal continue and stop outcomes. This declares no successor.
+    planning:
+      reads: [current_experiment_spec, device_health, guardian_gates, incident_records, latest_analysis, stop_requested]
+      writes: [guardian_decision]
+      signals: {guardian_decision: [continue, error, stop]}
     input: OrchestratorState
     output: AgentResult.data merged into OrchestratorState
   notes: >-

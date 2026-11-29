@@ -1658,7 +1658,9 @@ class WindowsPyAutoGUIBridge(BaseBridge):
                     "failure_code": None,
                 }
             program_type = str(programs[program_id].get("program_type") or "")
-            if program_type.startswith("utm_") or program_id.startswith("utm_"):
+            # Published Skill segments may carry the instrument prefix even when they only position a jig.
+            registered_macro = programs[program_id].get("schema") == "atr.pyautogui_program.v1" and program_type == "macro"
+            if program_type.startswith("utm_") or (program_id.startswith("utm_") and not registered_macro):
                 return self._run_simulated_utm_protocol(
                     payload=payload,
                     sequence_id=sequence_id,

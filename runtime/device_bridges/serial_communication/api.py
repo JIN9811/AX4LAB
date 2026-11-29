@@ -1,5 +1,6 @@
 """Loopback-only HTTP adapter. The device core has no web dependencies."""
 import ipaddress
+from typing import Annotated
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -58,6 +59,14 @@ class PollRequest(Payload):
 
 class RecordRequest(Payload):
     enabled: StrictBool
+
+
+class MassWindowRequest(Payload):
+    session_id: str = Field(min_length=1, max_length=128, strict=True)
+    revision: int = Field(ge=1, strict=True)
+    tare: list[Annotated[int, Field(gt=0, strict=True)]] = Field(min_length=3, max_length=12)
+    gross: list[Annotated[int, Field(gt=0, strict=True)]] = Field(min_length=3, max_length=12)
+    tolerance_kg: float = Field(gt=0, strict=True)
 
 
 def create_router(service, templates=None):
@@ -160,6 +169,20 @@ def create_router(service, templates=None):
     @router.get('/api/serial/profiles/{profile_id}/events')
     def events(profile_id: str, after: int = Query(default=0, ge=0)):
         return call(lambda s:s.events(profile_id,after))
+
+    @router.post('/api/serial/profiles/{profile_id}/mass-window')
+    def mass_window(profile_id: str, body: MassWindowRequest):
+        """Validate received CAS tare/gross frames without reading the instrument."""
+        def op(s):
+            try:
+                result = s.mass_window({'profile_id': profile_id, **body.model_dump()})
+            except SerialError:
+                raise
+            except ValueError as exc:
+                raise HTTPException(409, {'code': 'mass_evidence_unavailable', 'message': str(exc)}) from exc
+            # Print-text frames have no Run/specimen identity; this is not an execution receipt.
+            return {**result, 'attribution': {'status': 'not_provided_by_protocol'}}
+        return call(op)
 
     @router.post('/api/serial/profiles/{profile_id}/read')
     def read(profile_id: str, body: ReadRequest = ReadRequest()):

@@ -1,57 +1,17 @@
 """Author a reviewable experiment itinerary against installed LangGraph contracts."""
 from collections import Counter
-import re
-from typing import Annotated, Literal
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import BaseModel, ConfigDict, Field
 
 from agents.core.orchestrator.capabilities import OwnerCatalog
+from agents.core.orchestrator.experiment_route import Endpoint as Endpoint, ExperimentProtocol, ShortText, Step
 from app import gyroid_study
 from graphs import review_catalog
 from graphs.agent_edits import GraphEditProgram, authoring_palette
 from graphs.schema import GraphConfig
 from graphs.compiler import ATRLangGraphCompiler
 from orchestrator.approval_binding import fingerprint, graph_config_digest
-
-
-class Step(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
-    stage: str = Field(min_length=1, max_length=80)
-    operation: str | None = Field(default=None, min_length=1, max_length=128)
-    purpose: str = Field(min_length=1, max_length=200)
-
-
-ShortText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)]
-
-
-class Endpoint(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
-    method: ShortText | None = None
-    metric: ShortText
-    unit: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=32)]
-    stage: str | None = Field(min_length=1, max_length=80)
-    operation: str | None = Field(default=None, min_length=1, max_length=128)
-
-
-class ExperimentProtocol(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
-    question: ShortText
-    factors: list[ShortText] = Field(max_length=6)
-    comparison: ShortText
-    endpoints: list[Endpoint] = Field(min_length=1, max_length=4)
-    sampling: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=640)]
-    replicates: int | None = Field(ge=1, le=10000)
-    limitations: list[ShortText] = Field(max_length=6)
-
-    @field_validator("replicates", mode="before")
-    @classmethod
-    def normalize_replicates(cls, value):
-        # A total across conditions or a range cannot determine independent replicates per condition.
-        if isinstance(value, str):
-            match = re.fullmatch(r"([1-9][0-9]{0,4})(?: per condition)?", value)
-            if match:
-                return int(match.group(1))
-        return value
 
 
 class Proposal(BaseModel):
@@ -110,7 +70,7 @@ def environment_evidence(controller, owners):
     return {"owner_reports": scoped_reports(controller, owners), "device_health": dict(health)}
 
 
-def inventory(controller):
+def inventory(controller, *, include_studies=True, include_measurement_plan=False):
     root = controller._paths.runtime_root / "graphs"
     names = sorted(controller._deps.agent_registry.names())
     installed = review_catalog.config_items(root / "configs", "atr_closed_loop")
@@ -164,9 +124,12 @@ def inventory(controller):
                      "missing_sources": [r for r in p.requires if r not in PRODUCERS],
                      "requires_objective_parameters": bool(p.metadata_contract)}
                  for m, p in PROTOCOLS.items()}
-    return configs, {"graphs": choices, **environment_evidence(controller, owner_names),
+    context = {"graphs": choices, **environment_evidence(controller, owner_names),
                      "metric_protocols": protocols, "objective": objective,
-                     "study_references": gyroid_study.references(controller._paths.runtime_root)}, owner_names
+                     "study_references": gyroid_study.references(controller._paths.runtime_root) if include_studies else {}}
+    if include_measurement_plan:
+        context["execution_measurement_plan"] = plan
+    return configs, context, owner_names
 
 
 def environment_digest(context, study_id=None):
@@ -177,7 +140,21 @@ def environment_digest(context, study_id=None):
     return fingerprint(scope)
 
 
-def review_protocol(protocol, stages, context, language="en", *, study_reference=None):
+def measurement_method_issue(endpoint, registered, *, explicit=False):
+    """Validate registry identity only; source ownership and reviewed parameters remain separate gates."""
+    if not registered:
+        return None
+    method = endpoint.get("method")
+    if explicit and method is None:
+        return "missing"
+    if endpoint["unit"] != registered["unit"] or (method is not None and method != registered["method"]):
+        return "mismatch"
+    if endpoint.get("operation") is not None:
+        return "registry_operation"
+    return None
+
+
+def review_protocol(protocol, stages, context, language="en", *, study_reference=None, authored=False, study_scope=None):
     if protocol is None:
         raise ValueError("A proposed plan requires an experimental protocol.")
     def message(english, korean):
@@ -197,10 +174,20 @@ def review_protocol(protocol, stages, context, language="en", *, study_reference
         if metric in provided:
             raise ValueError(f"Duplicate experimental endpoint: {metric}")
         provided.add(metric)
-        if endpoint.get("method") is None:
+        registered = context.get("metric_protocols", {}).get(metric)
+        proposed_method = endpoint.get("method")
+        if proposed_method is None:
             endpoint.pop("method", None)
+            # Identical metric names and units can refer to different source masses or loading intervals.
+            if authored and (study_reference or measurement_method_issue(endpoint, registered, explicit=bool(registered and registered.get("requires_objective_parameters"))) == "missing"):
+                endpoint["binding"] = "unverified"
+                holds.append(message(f"{metric}: specify the proposed measurement method so its sources and conditions can be checked.",
+                                     f"{metric}: 자료 출처와 조건을 확인할 수 있도록 사용할 측정법을 명시해 주세요."))
+                continue
         if study_reference:
-            gyroid_study.bind_endpoint(endpoint, stages, study_reference, bound_metrics)
+            if authored and study_scope is None:
+                raise ValueError("The authored study method needs its scoped measurement owners and same-trial evidence contracts.")
+            gyroid_study.bind_endpoint(endpoint, stages, study_reference, bound_metrics, study_scope=study_scope)
             continue
         endpoint["binding"] = "unverified"
         selected = [i for i, s in enumerate(stages) if s["stage"] == endpoint["stage"]]
@@ -210,16 +197,16 @@ def review_protocol(protocol, stages, context, language="en", *, study_reference
             continue
         i = selected[0]
         stage = stages[i]
-        registered = context.get("metric_protocols", {}).get(metric)
         if registered:
             available_owners = {s["owner"] for s in stages[:i+1]}
-            if (registered.get("missing_sources") or registered["unit"] != endpoint["unit"] or registered["owner"] != stage["owner"]
-                    or endpoint["operation"] is not None or endpoint.get("method", registered["method"]) != registered["method"]
+            if (registered.get("missing_sources") or measurement_method_issue(endpoint, registered) or registered["owner"] != stage["owner"]
                     or not set(registered["source_owners"]) <= available_owners):
                 holds.append(message(f"{metric}: the registered unit, Analysis stage and preceding evidence sources must match.",
                                  f"{metric}의 등록 단위, 분석 단계, 선행 측정 자료가 일치해야 합니다."))
                 continue
             endpoint.update(binding="registered_protocol", method=registered["method"], requires=registered["requires"])
+            if authored and proposed_method is None:
+                endpoint["method_source"] = "metric_registry"
             if registered.get("requires_objective_parameters") and metric not in bound_metrics:
                 holds.append(message(f"{metric}: the registered method needs a bound objective with reviewed measurement parameters.",
                                  f"{metric}의 측정 조건을 확인하고 해당 목표에 연결해 주세요."))
@@ -247,12 +234,34 @@ def review_protocol(protocol, stages, context, language="en", *, study_reference
     return review, holds
 
 
-def build_draft(controller, raw, configs, context, owners, previous, trigger, model):
-    answer = Proposal.model_validate(raw)
-    compact = {"summary": answer.summary, "model": model, "trigger": trigger, "environment": environment_digest(context, answer.study_id),
+def draft_header(answer, context, owners, previous, trigger, model):
+    return {"summary": answer.summary, "model": model, "trigger": trigger, "environment": environment_digest(context, answer.study_id),
                "owner_names": owners, "availability_digest": fingerprint({k: context[k] for k in ("owner_reports", "device_health")}),
                "revision": 1 + (previous or {}).get("revision", 0), "parent_digest": (previous or {}).get("digest"),
                "kind": answer.kind, "language": answer.language, "stages": [], "transitions": []}
+
+
+def stage_projection(step, owner, node_id, label, report):
+    return {"stage": step.stage, "node": node_id, "label": label, "purpose": step.purpose, "owner": owner,
+            "operation": step.operation, "reported_status": report.get("status", "unknown") if owner else None,
+            "report_source": report["source"] if step.operation and report else None}
+
+
+def review_step(step, owner, node_id, label, context):
+    reports = context["owner_reports"].get(owner, {})
+    if step.operation is not None and step.operation not in reports:
+        raise ValueError("The operation is absent from this owner's scoped reports")
+    status = reports.get(step.operation, {}).get("status", "unknown") if owner else None
+    if reports and all(r["status"] in {"blocked", "busy", "unavailable"} for r in reports.values()) and not step.operation:
+        raise ValueError(f"No reported operation is available for {owner}; select an alternative or clarify.")
+    if step.operation and status != "ready":
+        raise ValueError(f"The proposed operation {step.operation} is {status}; revise the experiment or clarify.")
+    return stage_projection(step, owner, node_id, label, reports.get(step.operation, {}))
+
+
+def build_draft(controller, raw, configs, context, owners, previous, trigger, model):
+    answer = Proposal.model_validate(raw)
+    compact = draft_header(answer, context, owners, previous, trigger, model)
     if answer.kind == "clarify":
         if answer.study_id is not None or answer.graph_id is not None or answer.steps or answer.protocol is not None or answer.graph_edit is not None:
             raise ValueError("Clarification cannot carry a graph, stages or experimental protocol")
@@ -285,18 +294,7 @@ def build_draft(controller, raw, configs, context, owners, previous, trigger, mo
                 raise ValueError("Unknown stage in proposed itinerary")
             node = nodes[graph.stage_dispatch[step.stage]]
             owner = node.handler.removeprefix("agent.") if node.handler.startswith("agent.") else None
-            reports = context["owner_reports"].get(owner, {})
-            if step.operation is not None and step.operation not in reports:
-                raise ValueError("The operation is absent from this owner's scoped reports")
-            status = reports.get(step.operation, {}).get("status", "unknown") if owner else None
-            if reports and all(r["status"] in {"blocked", "busy", "unavailable"} for r in reports.values()) and not step.operation:
-                raise ValueError(f"No reported operation is available for {owner}; select an alternative or clarify.")
-            if step.operation and status != "ready":
-                raise ValueError(f"The proposed operation {step.operation} is {status}; revise the experiment or clarify.")
-            compact["stages"].append({"stage": step.stage, "node": graph.stage_dispatch[step.stage],
-                                      "label": node.label, "purpose": step.purpose, "owner": owner,
-                                      "operation": step.operation, "reported_status": status,
-                                      "report_source": reports[step.operation]["source"] if step.operation else None})
+            compact["stages"].append(review_step(step, owner, node.id, node.label, context))
         for a, b in zip(order, order[1:]):
             edges = [e for e in graph.transition_candidates(a) if e["to_stage"] == b]
             if len(edges) != 1:

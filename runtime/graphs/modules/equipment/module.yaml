@@ -58,6 +58,25 @@ module:
     - {source: task, target: deliver, 'on': next, kind: evidence}
     terminals: [deliver]
   io_contract:
+    # _real_manipulation_preflight_ready and the disconnected saved-flow preflight
+    # accept different evidence. A preflight record never establishes that a transfer happened.
+    phase_contracts:
+      compression_after_transfer:
+        operation: utm_compression_cycle
+        purpose: acquire_specimen_compression_curve
+        requires: [experiment_spec, verified_specimen_utm_handoff, vision_manipulation_completion]
+        produces: [utm_data_ready.v1, utm_csv_path]
+      disconnected_preflight:
+        operation: bounded_equipment_workflow
+        purpose: inspect_saved_flow_without_actuation
+        requires: [manipulation_preflight.v1, experiment_spec]
+        produces: [equipment_preflight.v1]
+    # The compression task's entry gate verifies the specimen handoff. A scoped
+    # clearance signal may be published by merge_utm_clear_cycle after acquisition.
+    planning:
+      reads: [verified_specimen_utm_handoff, experiment_spec]
+      writes: [utm_data_ready.v1, result_file, utm_csv_path]
+      signals: {utm_clear_next_stage: stage}
     input: OrchestratorState
     output: AgentResult.data merged into OrchestratorState
   notes: >-

@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import threading
+import time
 
 from .catalog import ModuleCatalog
 from .errors import SerialError
@@ -24,6 +25,37 @@ class SerialService:
         self.transport_factory = transport_factory or open_transport
         self.sessions = {}
         self.lock = threading.RLock()
+
+    def cached_planning_connections(self):
+        """Inspect only host-owned open sessions and never request another measurement."""
+        if self.transport_factory is not open_transport:
+            return []
+        with self.lock:
+            if not self.sessions:
+                return []
+            if len(self.sessions) > 64:
+                raise SerialError('planning_limit', 'Too many retained serial sessions')
+            saved = {profile['id']: profile for profile in self.store.list()}
+            rows = []
+            for identity, session in self.sessions.items():
+                profile = saved.get(identity)
+                with session.cv:
+                    if (not profile or profile['revision'] != session.profile['revision']
+                            or profile['module_id'] != session.descriptor.get('id') or session.state != 'connected'
+                            or session.transport_closed or session.stop.is_set()):
+                        continue
+                    sample = session.measurement or {}
+                    received = sample.get('received_at')
+                    if (sample.get('valid') is not True or type(received) not in (int, float)
+                            or not 0 <= time.time() - received < profile['settings']['stale_after_s']):
+                        continue
+                    declared = {channel['key'] for channel in session.descriptor['channels']}
+                    channels = sorted(key for key, value in sample.get('values', {}).items() if key in declared
+                                      and type(value) in (int, float) and math.isfinite(value))
+                    if channels:
+                        rows.append({'binding': session.id, 'revision': profile['revision'], 'device': profile['module_id'],
+                                     'channels': channels, 'capabilities': sorted(session.descriptor['capabilities'])})
+            return rows
 
     def profiles(self):
         result = self.store.list()
@@ -172,6 +204,16 @@ class SerialService:
         with self.lock:
             s = self.sessions.get(identity)
         return s.events(after) if s else {'session_id':None,'cursor':0,'gap':False,'events':[]}
+
+    def mass_window(self, selection):
+        """Snapshot selected received frames without issuing a scale request."""
+        from .mass import received_mass
+        with self.lock:
+            profile = self.store.get(selection['profile_id'])
+            session = self._session(profile['id'])
+            with session.cv:
+                return received_mass(profile, session, selection,
+                                     synthetic=self.transport_factory is not open_transport)
 
     def read(self,identity,timeout_s=None):
         s = self._session(identity)

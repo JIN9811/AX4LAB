@@ -61,6 +61,10 @@ module:
     - {source: decide, target: review, 'on': blocked, kind: validation}
     terminals: [finalize, review, operator_input]
   io_contract:
+    # Fabrication uses the reviewed design specification and produces a specimen record.
+    planning:
+      reads: [experiment_spec, stl_path]
+      writes: [specimen_fabricated.v1, specimen_result]
     input: OrchestratorState
     output: AgentResult.data merged into OrchestratorState
   notes: >-

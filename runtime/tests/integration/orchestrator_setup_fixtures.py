@@ -238,16 +238,14 @@ def equipment_io(controller, monkeypatch, tmp_path, guard):
             filename = (f"{context['mode']}_{context['session_id']}_{context['specimen_id']}_"
                 f"loop-{context['loop_index']:04d}_rep-{context['repeat_index']:04d}.csv")
             csv = root / filename
+            # The recording worker supplies sensor readings only when the registered macro requests its export.
             if payload.get("virtual_bridge_simulation") is True:
-                import shutil
-                shutil.copyfile(result["result_file"], csv)
-                saved["row_count"] = result["data_acquisition"]["row_count_probe"]
-                saved["columns"] = result["data_acquisition"]["columns_probe"]
-            else:
-                values = [0, 80, 180, 310, 430, 520, 500, 455, 390, 340, 300]
-                data = "time_s,force_N,displacement_mm\n" + "".join(f"{i / 2},{force},{i / 2}\n" for i, force in enumerate(values))
-                csv.write_text(data)
-                saved.update(row_count=11, columns=["time_s", "force_N", "displacement_mm"])
+                assert result["mode"] == "simulator" and result["program_type"] == "macro"
+                assert not result.get("result_file")
+            values = [0, 80, 180, 310, 430, 520, 500, 455, 390, 340, 300]
+            data = "time_s,force_N,displacement_mm\n" + "".join(f"{i / 2},{force},{i / 2}\n" for i, force in enumerate(values))
+            csv.write_text(data)
+            saved.update(row_count=len(values), columns=["time_s", "force_N", "displacement_mm"])
             saved.update(path=str(csv), sha=hashlib.sha256(csv.read_bytes()).hexdigest(), windows="C:/exports/" + filename)
         if block in {"save_raw_data", "validate_raw_data"}:
             artifact = {"kind": "utm_csv", "artifact_id": "controlled-export", "windows_path": saved["windows"],

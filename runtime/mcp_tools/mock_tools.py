@@ -698,7 +698,15 @@ def _generate_geometry_stl(payload: dict[str, Any]) -> dict[str, Any]:
     generator_meta: dict[str, Any] = {}
     wrote_stl = False
 
-    if geometry_type == "gyroid":
+    workspace_receipt = None
+    if geometry_type == "gyroid" and payload.get("gyroid_parameterization") == "wall_cell_v1":
+        from workspaces.design.tool_adapter import write_campaign_gyroid
+        workspace_receipt = write_campaign_gyroid(
+            stl_path, {**payload, "skin_thickness_mm": skin_thickness_mm,
+                       "top_cap_enabled": top_cap, "bottom_cap_enabled": bottom_cap})
+        generator_meta = workspace_receipt["provider_metadata"]["legacy"]
+        wrote_stl = True
+    elif geometry_type == "gyroid":
         generator_meta = write_smooth_gyroid_stl(
             stl_path=stl_path,
             name=specimen_id,
@@ -831,6 +839,9 @@ def _generate_geometry_stl(payload: dict[str, Any]) -> dict[str, Any]:
         "tool_version": "tpms-geometry-v3",
         **generator_meta,
     }
+    if workspace_receipt is not None:
+        metadata_payload["geometry_request"] = workspace_receipt["request"]
+        metadata_payload["geometry_receipt"] = workspace_receipt
     metadata_path.write_text(json.dumps(metadata_payload, ensure_ascii=True, indent=2), encoding="utf-8")
     generation_log.write_text(
         (
@@ -852,6 +863,8 @@ def _generate_geometry_stl(payload: dict[str, Any]) -> dict[str, Any]:
         "viewer_capture_path": str(viewer_capture_path) if capture_ready else "",
         "capture_image_path": str(viewer_capture_path) if capture_ready else "",
         "geometry_report": metadata_payload,
+        **({"geometry_request": workspace_receipt["request"], "geometry_receipt": workspace_receipt}
+           if workspace_receipt is not None else {}),
         "estimated_volume_mm3": round(estimated_volume, 3),
         "estimated_mass_g": round(estimated_mass, 3),
         "bounding_box_mm": size,

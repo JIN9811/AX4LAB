@@ -28,16 +28,19 @@ import asyncio
 from abc import ABC, abstractmethod
 import inspect
 import re
-from contextlib import contextmanager
+from contextlib import AsyncExitStack, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Awaitable, Callable
+from typing import TYPE_CHECKING, Any, Awaitable, Callable
+
+if TYPE_CHECKING:
+    from agents.core.orchestrator.experiment_route import InverseRouteResponseSchema
 
 from backends.llm_backend import BaseLLMBackend, LLMImageInput, LLMResponse
 from backends.llm_lease import GUARDIAN_PRIORITY, LLMLeaseCoordinator, WORKFLOW_PRIORITY
 from backends.model_router import ModelRouter
-from backends.prompt_registry import get_system_prompt
+from backends.prompt_registry import PlanningPurpose, get_system_prompt
 from knowledge.experiment_db import ExperimentDB
 from knowledge.failure_memory import FailureMemory
 from knowledge.rag import HybridRAG
@@ -46,13 +49,19 @@ from orchestrator.state import OrchestratorState
 from utils.runtime_paths import RuntimePaths
 
 
+_ROUTE_OUTPUT_TOKENS = {
+    PlanningPurpose.ROUTE_INTENT: 1536,
+    PlanningPurpose.INVERSE_ROUTE: 4096,
+    PlanningPurpose.ROUTE_AMENDMENT: 1024,
+    PlanningPurpose.OPERATOR_REVISION: 2048,
+}
 _planning_backend: ContextVar[str | None] = ContextVar("primary_planning_backend", default=None)
 _receipt_id = re.compile(r"[A-Za-z0-9._:/@-]{1,200}")
 
 
 @contextmanager
-def primary_planning_backend(provider: str):
-    """Pin a Live planning turn to one configured provider across awaits."""
+def primary_model_backend(provider: str):
+    """Pin a scoped model request to one configured provider across awaits."""
     if provider not in ("vllm", "openai"):
         raise ValueError("Unsupported planning provider.")
     token = _planning_backend.set(provider)
@@ -60,6 +69,9 @@ def primary_planning_backend(provider: str):
         yield
     finally:
         _planning_backend.reset(token)
+
+
+primary_planning_backend = primary_model_backend
 
 
 @dataclass(slots=True)
@@ -129,6 +141,14 @@ class AgentContext:
         profile["backend_fallback"] = self.backend_fallbacks.get(self.active_backend, "")
         return profile
 
+    def local_route_author_timeout_s(self) -> float | None:
+        """Resolve only the pinned vLLM route author's per-model budget."""
+        if _planning_backend.get() != "vllm":
+            return None
+        router = self.model_routers.get("vllm")
+        budget = getattr(self.primary_backends.get("vllm"), "route_author_timeout_s", None)
+        return budget(router.select("orchestrator_plan").primary) if router and callable(budget) else None
+
     async def complete(
         self,
         task_type: str,
@@ -140,16 +160,44 @@ class AgentContext:
         lease_wait: bool = True,
         images: list[LLMImageInput] | None = None,
         reference_check: Callable[[], Any] | None = None,
+        planning_purpose: PlanningPurpose | None = None,
+        inverse_route_schema: InverseRouteResponseSchema | None = None,
     ) -> LLMResponse:
         """Call selected model with fallback backend on failure."""
-        if self.llm_lease is None:
-            return await self._complete_unleased(task_type, user_prompt, timeout_s=timeout_s, images=images, reference_check=reference_check)
-        resolved_priority = GUARDIAN_PRIORITY if task_type.startswith("guardian") else WORKFLOW_PRIORITY
-        if priority is not None:
-            resolved_priority = int(priority)
-        lease_owner = owner or f"agent:{task_type}"
-        async with self.llm_lease.acquire(priority=resolved_priority, owner=lease_owner, wait=lease_wait):
-            return await self._complete_unleased(task_type, user_prompt, timeout_s=timeout_s, images=images, reference_check=reference_check)
+        if planning_purpose in (PlanningPurpose.ROUTE_INTENT, PlanningPurpose.ROUTE_AMENDMENT, PlanningPurpose.OPERATOR_REVISION) and inverse_route_schema is None:
+            raise ValueError("A route amendment requires a scoped edit schema.")
+        if inverse_route_schema is not None:
+            from agents.core.orchestrator.experiment_route import InverseRouteResponseSchema
+            if (not isinstance(inverse_route_schema, InverseRouteResponseSchema)
+                    or planning_purpose not in _ROUTE_OUTPUT_TOKENS or owner != "orchestrator_agent"
+                    or task_type != "orchestrator_plan" or reference_check is not None or images):
+                raise ValueError("A route response schema requires the registered text-only inverse-route author.")
+        budget = None
+        if (planning_purpose in _ROUTE_OUTPUT_TOKENS and task_type == "orchestrator_plan"
+                and owner == "orchestrator_agent" and reference_check is None and not images):
+            budget = self.local_route_author_timeout_s()
+        async with AsyncExitStack() as stack:
+            deadline = None
+            if budget is not None:
+                if timeout_s is not None and not timeout_s > 0:
+                    raise ValueError("Local route-author request timeout must be positive.")
+                # The model slot, managed endpoint and response share one monotonic deadline.
+                deadline = await stack.enter_async_context(asyncio.timeout(
+                    min(timeout_s, budget) if timeout_s is not None else budget))
+            if self.llm_lease is not None:
+                resolved_priority = GUARDIAN_PRIORITY if task_type.startswith("guardian") else WORKFLOW_PRIORITY
+                if priority is not None:
+                    resolved_priority = int(priority)
+                await stack.enter_async_context(self.llm_lease.acquire(
+                    priority=resolved_priority, owner=owner or f"agent:{task_type}", wait=lease_wait))
+            if deadline is not None:
+                timeout_s = deadline.when() - asyncio.get_running_loop().time()
+                if timeout_s <= 0:
+                    raise TimeoutError("Local graph-author deadline expired while waiting for the model.")
+            return await self._complete_unleased(task_type, user_prompt, timeout_s=timeout_s, images=images,
+                                                 reference_check=reference_check, planning_purpose=planning_purpose,
+                                                 inverse_route_schema=inverse_route_schema,
+                                                 response_timeout_s=timeout_s if deadline is not None else None)
 
     async def _complete_unleased(
         self,
@@ -159,8 +207,17 @@ class AgentContext:
         timeout_s: float | None = None,
         images: list[LLMImageInput] | None = None,
         reference_check: Callable[[], Any] | None = None,
+        planning_purpose: PlanningPurpose | None = None,
+        response_timeout_s: float | None = None,
+        inverse_route_schema: InverseRouteResponseSchema | None = None,
     ) -> LLMResponse:
-        provider = _planning_backend.get() if task_type == "orchestrator_plan" and reference_check is None else None
+        provider = _planning_backend.get() if task_type in {"orchestrator_plan", "bo_llambo"} and reference_check is None else None
+        if task_type == "bo_llambo" and provider is None:
+            raise ValueError("LLAMBO requires an explicitly selected provider.")
+        if planning_purpose is not None and (
+            planning_purpose not in _ROUTE_OUTPUT_TOKENS or provider is None or images
+        ):
+            raise ValueError("Inverse route authoring requires a text-only, provider-pinned planning call.")
         if provider is None:
             router = self.model_routers.get(self.active_backend, self.model_router)
             primary_backend = self.primary_backends.get(self.active_backend, self.primary_backend)
@@ -169,12 +226,12 @@ class AgentContext:
             primary_backend = self.primary_backends.get(provider)
             if router is None or primary_backend is None:
                 raise RuntimeError(f"Planning provider {provider} is not configured.")
-        selection = router.select(task_type)
+        selection = router.select("bo_policy" if task_type == "bo_llambo" else task_type)
         if provider is not None and (
             "://" in selection.primary or not _receipt_id.fullmatch(selection.primary)
         ):
             raise RuntimeError(f"Planning provider {provider} has an invalid endpoint identity.")
-        system_prompt = get_system_prompt(task_type)
+        system_prompt = get_system_prompt(task_type, planning_purpose=planning_purpose)
 
         if reference_check is not None:
             reference_check()
@@ -194,10 +251,33 @@ class AgentContext:
                 # on primary and fallback providers, not just a prose request.
                 call_kwargs["metadata"]["response_format"] = "json_object"
             if provider is not None:
-                call_kwargs["metadata"].update(response_format="json_object", max_tokens=2048)
+                budget = _ROUTE_OUTPUT_TOKENS.get(planning_purpose, 2048)
+                if planning_purpose == PlanningPurpose.ROUTE_AMENDMENT and inverse_route_schema is not None:
+                    from agents.core.orchestrator.experiment_route import amendment_operations
+                    edits = {item["properties"]["op"]["const"]
+                             for item in amendment_operations(inverse_route_schema.schema)}
+                    if "replace_execution_plan" in edits:
+                        # A complete itinerary plus its decisions needs the same bound as a new proposal.
+                        budget = max(budget, _ROUTE_OUTPUT_TOKENS[PlanningPurpose.INVERSE_ROUTE])
+                    elif "replace_routes" in edits:
+                        # The complete decision table includes every selected source.
+                        budget = max(budget, 2304)
+                call_kwargs["metadata"].update(response_format="json_object", max_tokens=budget)
+                if provider == "vllm" and inverse_route_schema is not None:
+                    call_kwargs["inverse_route_schema"] = inverse_route_schema
+                    if planning_purpose in (PlanningPurpose.INVERSE_ROUTE, PlanningPurpose.ROUTE_AMENDMENT):
+                        from agents.core.orchestrator.experiment_route import guided_author_prompt
+                        call_kwargs["user_prompt"] = guided_author_prompt(user_prompt, inverse_route_schema)
+                elif provider == "openai" and planning_purpose == PlanningPurpose.ROUTE_INTENT and inverse_route_schema is not None:
+                    from agents.core.orchestrator.behavior_contract import api_behavior_format
+                    strict_format = api_behavior_format(inverse_route_schema)
+                    if strict_format is not None:
+                        call_kwargs["metadata"]["response_format"] = strict_format
             if reference_check is not None:
                 call_kwargs["metadata"].update(response_format="json_object", max_tokens=640)
                 call_kwargs["reference_check"] = reference_check
+            if response_timeout_s is not None:
+                call_kwargs["response_timeout_s"] = response_timeout_s
             if images:
                 call_kwargs["images"] = images
             coro = backend.complete(**call_kwargs)

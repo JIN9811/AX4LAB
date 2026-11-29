@@ -1,0 +1,292 @@
+{
+  "kind": "plan",
+  "summary": "과거 캠페인(E-INSPECT-CAMPAIGN-001)의 유닛셀 조건(Gyroid, cell size 6-9mm, wall thickness 0.6-0.9mm)을 기반으로, 압축 SEA(Specific Energy Absorption)를 최대화하는 최적의 유닛셀 설계를 찾는 베이지안 최적화(BO) 루프를 설계합니다.",
+  "language": "ko",
+  "study_id": "E-INSPECT-CAMPAIGN-001",
+  "evidence_ids": [
+    "E-INSPECT-CAMPAIGN-001"
+  ],
+  "equipment_bindings": [],
+  "protocol": {
+    "question": "Gyroid 유닛셀의 cell size와 wall thickness 범위 내에서 압축 SEA를 최대화하는 최적 조건은 무엇인가?",
+    "factors": [
+      "cell_size_mm",
+      "wall_thickness_mm"
+    ],
+    "comparison": "과거 관측 데이터 및 신규 샘플의 SEA(J/g) 값 비교를 통한 최적점 탐색",
+    "endpoints": [
+      {
+        "method": "slicer_mass_loading_work_50pct.v1",
+        "metric": "specific_energy_absorption_j_per_g",
+        "unit": "J/g",
+        "stage": "analysis"
+      }
+    ],
+    "sampling": "LHS 초기 샘플링 후 BoTorch 기반 적응적 샘플링 수행",
+    "replicates": 3,
+    "limitations": [
+      "과거 데이터의 신뢰성에 의존함",
+      "제조 가능성 검토 단계에서 일부 후보가 제외될 수 있음"
+    ]
+  },
+  "steps": [
+    {
+      "stage": "idle",
+      "purpose": "실험 시작 및 과거 데이터 로드"
+    },
+    {
+      "stage": "bo",
+      "purpose": "초기 LHS 샘플링 또는 유효 SEA 기반 최적 후보군 선정"
+    },
+    {
+      "stage": "design",
+      "purpose": "선정된 후보의 기하학적 설계 및 스펙 생성"
+    },
+    {
+      "stage": "specimen",
+      "purpose": "유닛셀 샘플 제작 (조건당 3개)"
+    },
+    {
+      "stage": "vision",
+      "purpose": "출력 시편 상태 사진 확인"
+    },
+    {
+      "stage": "manipulation",
+      "purpose": "제작된 샘플을 UTM 지그에 배치"
+    },
+    {
+      "stage": "vision",
+      "purpose": "샘플 배치 상태 확인 및 재배치 판단"
+    },
+    {
+      "stage": "equipment",
+      "purpose": "압축 시험 수행 및 데이터 획득"
+    },
+    {
+      "stage": "manipulation",
+      "purpose": "시험 완료 후 시편 회수"
+    },
+    {
+      "stage": "vision",
+      "purpose": "지그 비어있음 및 잔류물 확인"
+    },
+    {
+      "stage": "analysis",
+      "purpose": "회수 확인 후 SEA 메트릭 계산 및 결과 분석"
+    },
+    {
+      "stage": "knowledge",
+      "purpose": "결과 기록"
+    },
+    {
+      "stage": "guardian",
+      "purpose": "안전 상태 및 계속 여부 검토"
+    },
+    {
+      "stage": "complete",
+      "purpose": "최적 유닛셀 조건 도출 및 실험 종료"
+    }
+  ],
+  "graph_edit": {
+    "title": "SEA Optimization Loop",
+    "actions": [
+      {
+        "op": "add_node",
+        "stage": "bo",
+        "purpose": "Select next candidate based on SEA observations"
+      },
+      {
+        "op": "add_node",
+        "stage": "design",
+        "purpose": "Generate experiment spec from candidate"
+      },
+      {
+        "op": "add_node",
+        "stage": "specimen",
+        "purpose": "Fabricate unit cell specimen"
+      },
+      {
+        "op": "add_node",
+        "stage": "manipulation",
+        "purpose": "Transfer specimen to UTM"
+      },
+      {
+        "op": "add_node",
+        "stage": "vision",
+        "purpose": "Verify specimen placement"
+      },
+      {
+        "op": "add_node",
+        "stage": "equipment",
+        "purpose": "Perform compression test"
+      },
+      {
+        "op": "add_node",
+        "stage": "analysis",
+        "purpose": "Calculate SEA and evaluate objective"
+      },
+      {
+        "op": "add_node",
+        "stage": "knowledge",
+        "purpose": "Record findings to knowledge base"
+      },
+      {
+        "op": "connect",
+        "source": "idle",
+        "target": "bo",
+        "reason": "Start optimization loop",
+        "default_route": true
+      },
+      {
+        "op": "connect",
+        "source": "bo",
+        "target": "design",
+        "reason": "Candidate selected for design",
+        "default_route": true
+      },
+      {
+        "op": "connect",
+        "source": "design",
+        "target": "specimen",
+        "reason": "Spec generated for fabrication",
+        "default_route": true
+      },
+      {
+        "op": "connect",
+        "source": "specimen",
+        "target": "vision",
+        "reason": "출력된 시편을 옮기기 전 사진으로 상태를 먼저 확인해야 함",
+        "default_route": true
+      },
+      {
+        "op": "connect",
+        "source": "manipulation",
+        "target": "vision",
+        "reason": "Transfer complete, verify placement",
+        "default_route": true
+      },
+      {
+        "op": "connect",
+        "source": "vision",
+        "target": "equipment",
+        "reason": "배치 확인 완료 (vision_manipulation_completion)",
+        "when": "next_stage:equipment",
+        "default_route": true
+      },
+      {
+        "op": "connect",
+        "source": "vision",
+        "target": "manipulation",
+        "reason": "틀어짐 확인 시 1회 재배치 요청",
+        "when": "next_stage:manipulation",
+        "default_route": false
+      },
+      {
+        "op": "connect",
+        "source": "vision",
+        "target": "error",
+        "reason": "배치 불확실 또는 재배치 후 미확인 시 중단",
+        "when": "next_stage:error",
+        "default_route": false
+      },
+      {
+        "op": "connect",
+        "source": "vision",
+        "target": "analysis",
+        "reason": "지그가 비어있음이 확인된 후에만 해당 시편의 곡선을 분석하고 기록함",
+        "when": "utm_clear_next_stage:analysis",
+        "default_route": false
+      },
+      {
+        "op": "connect",
+        "source": "equipment",
+        "target": "manipulation",
+        "reason": "압축 종료 후 분석보다 시편 회수가 우선되어야 함",
+        "default_route": true
+      },
+      {
+        "op": "connect",
+        "source": "analysis",
+        "target": "knowledge",
+        "reason": "Analysis result to be recorded",
+        "default_route": true
+      },
+      {
+        "op": "connect",
+        "source": "knowledge",
+        "target": "guardian",
+        "reason": "Check if loop should continue",
+        "default_route": true
+      },
+      {
+        "op": "connect",
+        "source": "guardian",
+        "target": "bo",
+        "reason": "Continue to next iteration",
+        "when": "guardian_decision:continue"
+      },
+      {
+        "op": "connect",
+        "source": "guardian",
+        "target": "complete",
+        "reason": "Optimization goal reached",
+        "when": "guardian_decision:stop"
+      },
+      {
+        "op": "connect",
+        "source": "guardian",
+        "target": "error",
+        "reason": "Critical failure detected",
+        "when": "guardian_decision:error"
+      }
+    ]
+  },
+  "design_basis": {
+    "sampling_mode": "adaptive",
+    "initial_observations": "new",
+    "handoffs": [
+      {
+        "producer": "bo",
+        "artifact": "next_design_request.v1",
+        "consumer": "design",
+        "use": "same_trial"
+      },
+      {
+        "producer": "design",
+        "artifact": "experiment_spec",
+        "consumer": "specimen",
+        "use": "same_trial"
+      },
+      {
+        "producer": "specimen",
+        "artifact": "specimen_result",
+        "consumer": "manipulation",
+        "use": "same_trial"
+      },
+      {
+        "producer": "manipulation",
+        "artifact": "post_place_interlock",
+        "consumer": "vision",
+        "use": "same_trial"
+      },
+      {
+        "producer": "vision",
+        "artifact": "vision_manipulation_completion",
+        "consumer": "equipment",
+        "use": "same_trial"
+      },
+      {
+        "producer": "equipment",
+        "artifact": "utm_csv_path",
+        "consumer": "analysis",
+        "use": "same_trial"
+      },
+      {
+        "producer": "analysis",
+        "artifact": "bo_observation.v1",
+        "consumer": "bo",
+        "use": "next_trial"
+      }
+    ]
+  }
+}

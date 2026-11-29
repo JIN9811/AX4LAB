@@ -127,7 +127,8 @@ async def test_new_human_package_conversation_clears_previous_test_policy(monkey
     d.test_policy = {"test_mode_autofill": True, "printer_test_path": "installed_printer"}
     d.test_bo_defaults = {"initial_design_size": 12, "cell_size_bounds_mm": [6, 9]}
     async def classify(*args, **kwargs):
-        return {"intent": "question", "pending_id": None, "reason": "package question"}
+        # Registered-experiment questions use the planning lane of the current classifier.
+        return {"intent": "planning_question", "pending_id": None, "reason": "package question"}
     async def model(**kwargs):
         return response("invite", "등록된 실험을 계획해 볼까요?"), "ok"
     monkeypatch.setattr("app.controller.classify_chat_request", classify)

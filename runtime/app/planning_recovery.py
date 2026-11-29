@@ -54,6 +54,9 @@ def _replace(controller, status, fields=None, *, explicit_reset=False):
                 raise ResearchRecoveryConflict("The research decision changed. Reload the current session.")
         if not explicit_reset and status == "writing" and old.get("status") == "writing":
             raise ResearchRecoveryConflict("An interrupted research turn requires an explicit new session.")
+        if (status in {"writing", "ready"} and old.get("status") in {"ready", "writing"}
+                and old.get("review_mode", "live") != controller._state.mode.value):
+            raise ResearchRecoveryConflict("The pending review belongs to a different execution mode.")
         if status == "writing" and old.get("status") == "closed" and old.get("session_id") == controller._planning_session_id:
             raise ResearchRecoveryConflict("The prior research decision is closed.")
         if status == "writing" and old.get("status") == "ready" and getattr(controller, "_restored_research_pending_id", None):
@@ -66,6 +69,8 @@ def _replace(controller, status, fields=None, *, explicit_reset=False):
             return
         record = {"version":1, "token":str(uuid4()), "status":status,
                   "session_id":controller._planning_session_id or old["session_id"], **(fields or {})}
+        if status in {"writing", "ready"} and controller._state.mode == Mode.TEST:
+            record["review_mode"] = "test"
         try:
             atomic_write_json(path, record)
         except OSError as exc:
@@ -79,6 +84,7 @@ def verify_measurement_confirmation(controller, pending):
     if (record.get("status") != "ready" or record.get("token") != getattr(controller, "_research_checkpoint_token", None)
             or (record.get("run_id"), record.get("experiment_id"), record.get("active_session_id")) !=
                (state.run_id, state.experiment_id, state.active_session_id)
+            or record.get("review_mode", "live") != state.mode.value
             or record.get("session_id") != controller._planning_session_id or record.get("pending") != pending):
         raise ResearchRecoveryConflict("The measurement review checkpoint requires reconciliation.")
 
@@ -97,9 +103,27 @@ def _idle_for_research(c):
             or c._test_scenario.active)
 
 
-def start_turn(dialogue, *, consuming=False):
+def _require_test_review():
+    from experiments.disconnected_lab import require_disconnected_review
+    try:
+        require_disconnected_review()
+    except (ValueError, RuntimeError, OSError) as exc:
+        raise ResearchRecoveryConflict("Test route review requires a device-disconnected workspace.") from exc
+
+
+def planning_mode():
+    if os.environ.get("AX4LAB_DISCONNECTED_LAB") == "1":
+        _require_test_review()
+        return Mode.TEST
+    return Mode.LIVE
+
+
+def start_turn(dialogue, *, consuming=False, route_review=False):
     c = dialogue.controller
-    if c._state.mode != Mode.LIVE or not _idle_for_research(c) or dialogue.test_policy or dialogue.test_bo_defaults:
+    disconnected = route_review and c._state.mode == Mode.TEST
+    if disconnected:
+        _require_test_review()
+    if (c._state.mode != Mode.LIVE and not disconnected) or not _idle_for_research(c) or dialogue.test_policy or dialogue.test_bo_defaults:
         if consuming and getattr(c, "_restored_research_pending_id", None):
             raise ResearchRecoveryConflict("The restored decision no longer belongs to an idle research session.")
         close_review(c)
@@ -196,6 +220,15 @@ def restore_review(c, requested_session, *, limit):
         return
     if record["status"] != "ready":
         raise ResearchRecoveryConflict("An interrupted research turn requires reconciliation or an explicit new session.")
+    mode = record.get("review_mode", Mode.LIVE.value)
+    if mode not in (Mode.TEST.value, Mode.LIVE.value):
+        raise ResearchRecoveryConflict("Invalid research checkpoint mode.")
+    if mode == Mode.TEST.value:
+        if state.mode != Mode.TEST:
+            raise ResearchRecoveryConflict("A disconnected route cannot be restored into Live mode.")
+        _require_test_review()
+    elif state.mode == Mode.TEST and os.environ.get("AX4LAB_DISCONNECTED_LAB") == "1":
+        raise ResearchRecoveryConflict("A Live decision cannot authorize a disconnected session.")
     try:
         root = c._deps.run_root.resolve()
         origin = Path(record["origin"])
@@ -244,7 +277,7 @@ def restore_review(c, requested_session, *, limit):
                 raise ResearchRecoveryConflict("Research decision changed during recovery.")
             logger = build_logger_bundle(run_id=origin.parts[0], run_root=root, logging_config=c._deps.logging_config)
             state.run_id, state.experiment_id, state.active_session_id = record["run_id"], record["experiment_id"], record["active_session_id"]
-            state.active_goal, state.mode = record["goal"], Mode.LIVE
+            state.active_goal, state.mode = record["goal"], Mode(mode)
             c._logger_bundle = logger
             c._planning_session_id = c._experimental_setup_session = session
             c._canonical_planning_transcript_path, c._experimental_setup_store = transcript, store

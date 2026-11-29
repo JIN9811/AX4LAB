@@ -21,9 +21,14 @@ Modification guide:
 
 from __future__ import annotations
 
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
+
+if TYPE_CHECKING:
+    from agents.core.orchestrator.experiment_route import InverseRouteResponseSchema
 import logging
 import json
+import math
+import os
 from copy import deepcopy
 
 import httpx
@@ -33,6 +38,7 @@ from backends.nemoclaw_vllm_runtime import NemoClawVLLMRuntime
 from backends.endpoint_routes import is_loopback_url, resolve_endpoint, endpoint_token, endpoint_ref
 
 LOG = logging.getLogger(__name__)
+DEFAULT_HTTP_TIMEOUT_S = 300.0
 
 
 DEFAULT_MAX_TOKENS_BY_TASK = {
@@ -61,7 +67,7 @@ class VLLMBackend(BaseLLMBackend):
         self,
         *,
         base_url: str = "http://127.0.0.1:8000/v1",
-        timeout_s: float = 300.0,
+        timeout_s: float = DEFAULT_HTTP_TIMEOUT_S,
         api_key: str | None = None,
         model_base_urls: dict[str, str] | None = None,
         nemoclaw_runtime: NemoClawVLLMRuntime | None = None,
@@ -76,6 +82,38 @@ class VLLMBackend(BaseLLMBackend):
             if str(model).strip() and str(url).strip()
         }
         self._nemoclaw_runtime = nemoclaw_runtime
+
+    def route_author_timeout_s(self, model: str) -> float | None:
+        """Read the local operator's opt-in wall-clock budget for this registered model."""
+        raw = os.getenv("AX4LAB_VLLM_ROUTE_AUTHOR_TIMEOUTS")
+        if not raw:
+            return None
+        endpoint = resolve_endpoint(self, model)
+        if not endpoint or not is_loopback_url(endpoint["base_url"]):
+            return None
+        if len(raw) > 4096:
+            raise ValueError("Local route-author timeout profile is too large.")
+        profile = json.loads(raw)
+        if not isinstance(profile, dict) or len(profile) > 16:
+            raise ValueError("Expected at most 16 model-specific route-author timeouts.")
+        model_name = endpoint["model"]
+        if model_name not in profile:
+            return None
+        seconds = profile[model_name]
+        if type(seconds) not in (float, int) or not 1 <= seconds <= 1800:
+            raise ValueError("Local route-author timeout must be between 1 and 1800 seconds.")
+        if self._timeout_s != DEFAULT_HTTP_TIMEOUT_S:
+            if not math.isfinite(self._timeout_s) or self._timeout_s <= 0:
+                raise ValueError("Configured vLLM timeout must be finite and positive.")
+            seconds = min(seconds, self._timeout_s)
+        for key in ("VLLM_TIMEOUT_S", "AUTONOMOUS_PLANNING_PRIMARY_TIMEOUT_S"):
+            configured = os.getenv(key)
+            if configured is not None:
+                limit = float(configured)
+                if not math.isfinite(limit) or limit <= 0:
+                    raise ValueError(f"{key} must be finite and positive.")
+                seconds = min(seconds, limit)
+        return float(seconds)
 
     @staticmethod
     def _max_tokens_for_metadata(metadata: dict[str, Any] | None) -> int | None:
@@ -209,7 +247,18 @@ class VLLMBackend(BaseLLMBackend):
         metadata: dict[str, Any] | None = None,
         images: list[LLMImageInput] | None = None,
         reference_check: Callable[[], Any] | None = None,
+        response_timeout_s: float | None = None,
+        inverse_route_schema: InverseRouteResponseSchema | None = None,
     ) -> LLMResponse:
+        response_format = self._response_format_for_metadata(metadata)
+        if inverse_route_schema is not None:
+            from agents.core.orchestrator.experiment_route import InverseRouteResponseSchema
+            if (not isinstance(inverse_route_schema, InverseRouteResponseSchema) or not metadata
+                    or metadata.get("task_type") != "orchestrator_plan" or images or reference_check is not None):
+                raise ValueError("Invalid inverse-route schema binding.")
+            # The owner supplies this session's registered vocabulary separately from the operator's text.
+            response_format = {"type": "json_schema", "json_schema": {
+                "name": "ax4lab_inverse_route", "strict": True, "schema": inverse_route_schema.schema}}
         endpoint = resolve_endpoint(self, model)
         if images and endpoint is not None and not endpoint.get('capabilities', {}).get('vision', False):
             raise ValueError('This endpoint is not configured for image input.')
@@ -231,7 +280,6 @@ class VLLMBackend(BaseLLMBackend):
         max_tokens = self._max_tokens_for_metadata(metadata)
         if max_tokens is not None:
             payload["max_tokens"] = max_tokens
-        response_format = self._response_format_for_metadata(metadata)
         if response_format is not None:
             payload["response_format"] = response_format
         if metadata:
@@ -246,7 +294,9 @@ class VLLMBackend(BaseLLMBackend):
 
         # A consent-bound loopback request must not acquire an external proxy from the host environment.
         local_transport = {"trust_env": False} if reference_check is not None and is_loopback_url(base_url) else {}
-        async with httpx.AsyncClient(timeout=self._timeout_s, follow_redirects=False, **local_transport) as client:
+        timeout = (httpx.Timeout(self._timeout_s, read=response_timeout_s)
+                   if response_timeout_s is not None else self._timeout_s)
+        async with httpx.AsyncClient(timeout=timeout, follow_redirects=False, **local_transport) as client:
             if reference_check is not None:
                 reference_check()
             response = await client.post(

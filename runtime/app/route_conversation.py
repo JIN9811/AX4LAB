@@ -2,33 +2,54 @@
 import json
 from uuid import uuid4
 
-from app import planning_recovery
+from agents.core.orchestrator.decision_completion import DecisionHold
+from app import inverse_route, operator_question_evidence, planning_recovery
 from app.planning_dialogue import dialogue_for
-from app.route_authoring import Proposal, build_draft, environment_digest, environment_evidence, inventory, verify_draft
-from graphs.agent_edits import GraphEditProgram
+from app.route_authoring import environment_digest, environment_evidence, inventory, verify_draft
 from orchestrator.approval_binding import fingerprint
-
-
-def planning_reference(reference):
-    """Expose protocol inputs to the planner without disclosing historic outcomes or source files."""
-    history = reference["history"]
-    measurement = history["historical_observation"]
-    graph = reference["replay_choice"]["source_graph"]
-    return {
-        "study_id": reference["study_id"], "title": reference["title"], "method": reference["method"],
-        "graph_id": graph["id"], "graph_version": graph["version"],
-        "geometry": history["case"], "specimen_dimensions_mm": history["specimen_dimensions_mm"],
-        "parameter_bounds_mm": history["parameter_bounds_mm"], "unreported": history["not_reported"],
-        "endpoint": {"metric": measurement["metric_id"].lower(), "unit": measurement["unit"],
-                     "stage": "analysis", "mass_source": measurement["mass_source"],
-                     "compression_window_mm": measurement["compression_window_mm"]},
-    }
 
 
 def current(pending):
     if (pending or {}).get("purpose") != "route_design":
         return None
     return pending["request"]["draft"]
+
+
+def proposal_question(draft):
+    record = draft.get("inverse_design") or {}
+    if not record.get("followup_question") or not record.get("program"):
+        return None
+    return {"parent_digest": draft["digest"], "requested_change": record["operator_request"],
+            "question": record["followup_question"], "proposal_question": True}
+
+
+def revision_reply(draft):
+    record = draft.get("inverse_design") or {}
+    edit = record.get("operator_edit") or {}
+    if not edit or not record.get("program"):
+        return draft["summary"]
+    edges = []
+    for action, change in zip(record["program"]["actions"], edit["action_changes"], strict=True):
+        if action.get("op") == "connect" and change in ("added", "revised"):
+            label = f"{action['source']} → {action['target']}"
+            if action.get("when"):
+                label += f" ({action['when']})"
+            edges.append(label)
+    removed = sum(edit.get("removed_by_source", {}).values())
+    if not edges and not removed:
+        return draft["summary"]
+    ko = draft["language"] == "ko"
+    revision = draft["revision"]
+    lines = [f"{revision}차 초안에서 연결을 수정했습니다." if ko else f"Updated connections in draft {revision}."]
+    lines.extend("• " + label for label in edges[:4])
+    if len(edges) > 4:
+        lines.append(f"외 {len(edges)-4}개 연결" if ko else f"{len(edges)-4} more connections")
+    if removed:
+        lines.append(f"이전 연결 {removed}개 제거" if ko else f"Removed {removed} previous connections.")
+    if not draft.get("authored_graph"):
+        lines.append("현재 초안은 아직 그래프 컴파일 검사를 통과하지 못했습니다." if ko else
+                     "This draft still needs changes before the graph compiles.")
+    return "\n".join(lines)
 
 
 def projection(controller, state):
@@ -41,13 +62,16 @@ def projection(controller, state):
         try:
             verify_draft(draft)
             availability = environment_evidence(controller, draft["owner_names"])
-            state["route_design_stale"] = (draft["availability_digest"] != fingerprint(availability)
+            activation = draft.get("inverse_design", {}).get("activation_digest")
+            state["route_design_stale"] = (bool(activation and activation != inverse_route.activation_digest(
+                                              controller, draft["owner_names"]))
+                                          or draft["availability_digest"] != fingerprint(availability)
                                           or draft["setup_revision"] != state["setup"]["revision"])
         except (ValueError, KeyError, TypeError):
             state["route_design_stale"] = True
 
 
-async def turn(controller, message, intent, scope):
+async def turn(controller, message, intent, scope, *, edit_contract=None):
     c = controller
     dialogue = dialogue_for(c)
     pending = dialogue.pending
@@ -55,6 +79,7 @@ async def turn(controller, message, intent, scope):
     session = c._planning_session_id
     owner = (c._state.run_id, session)
     published_digest = None
+    handoff_question = None
 
     def unchanged():
         if scope != c._planning_intake_scope():
@@ -75,13 +100,24 @@ async def turn(controller, message, intent, scope):
             verify_draft(prior)
             if (prior["run_id"], prior["session_id"]) != owner:
                 raise ValueError("This experiment route belongs to another session.")
-        configs, context, owners = inventory(c)
+        if edit_contract is not None:
+            from agents.core.orchestrator.decision import FEEDBACK_EDIT, feedback_review_codes
+            if edit_contract != FEEDBACK_EDIT or intent != "revise_route_draft" or not feedback_review_codes(prior or {}):
+                raise ValueError("This edit requires a current compiled adaptive review with an unresolved feedback or branch contract.")
+        # Reopening an older receipt uses its original read contract. A new draft never inherits it.
+        legacy_review = bool(prior and not inverse_route.independent_review(prior) and intent != "new_route_draft")
+        configs, context, owners = inventory(c, include_studies=legacy_review)
         revision = c._setup_store().revision()
         prior_study = ((prior or {}).get("study_reference") or {}).get("study_id")
         stale = prior and (prior["environment"] != environment_digest(context, prior_study)
                            or prior["setup_revision"] != revision)
+        if prior and intent != "new_route_draft" and prior.get("inverse_design") and not stale:
+            try:
+                inverse_route.verify_scope(c, prior, context, dialogue.values())
+            except ValueError:
+                stale = True
         if intent == "discard_route_draft" and prior:
-            if not planning_recovery.start_turn(dialogue):
+            if not planning_recovery.start_turn(dialogue, route_review=True):
                 raise ValueError("Cannot discard a route outside its recoverable session.")
             c._record_planning_message({"role": "operator", "content": message, "conversation_input": True})
             answer = "경로 초안을 닫았습니다." if dialogue.language != "en" else "Route draft closed."
@@ -93,9 +129,17 @@ async def turn(controller, message, intent, scope):
                 dialogue.pending = pending
                 raise
             return {"ok": True, "message": answer, "status": "route_design_closed", "session": c.planning_snapshot()}
+        if intent == "confirm_pending" and stale:
+            raise ValueError("This route is stale. Reopen it and request a new design before confirmation.")
+        if intent == "confirm_pending" and (pending or {}).get("request", {}).get("edit_question"):
+            raise ValueError("Resolve the pending edit clarification before confirming a route.")
+        if intent == "revise_route_draft" and (stale or not (prior or {}).get("inverse_design", {}).get("program")):
+            raise ValueError("The selected route or its scientific conditions changed. Request a fresh design.")
         if intent == "confirm_pending" and not stale:
             if not prior or prior["kind"] != "plan":
                 raise ValueError("Clarify the requested experiment before confirming a route draft.")
+            if prior.get("inverse_design"):
+                inverse_route.verify_scope(c, prior, context, dialogue.values())
             if prior.get("objective_holds"):
                 raise ValueError("The route does not yet satisfy the active measurement objective.")
             if prior.get("protocol_holds"):
@@ -107,111 +151,106 @@ async def turn(controller, message, intent, scope):
                       else "Plan revision reviewed. Execution requires separate approval.")
             reviewed = True
         else:
-            trigger = "environment_changed" if stale else "operator_revision" if prior else "initial_request"
-            for attempt in range(2):
-                references = {key: planning_reference(ref) for key, ref in context["study_references"].items()}
-                previous = prior
-                if prior and prior.get("study_reference"):
-                    previous = {**prior, "study_reference": planning_reference(prior["study_reference"])}
-                await progress("awaiting_model")
-                packet = {"operation": "author_experiment_route", "request": message, "reason": trigger,
-                          "conversation": c._planning_memory_context(limit=8, max_chars=400),
-                          "setup": dialogue.values(), "previous": previous,
-                          "catalog": {**context, "study_references": references},
-                          "policy": "Design the requested experiment or propose a feasible alternative given the equipment reports. "
-                                    "Answer in the operator's language. Return one JSON object. For a plan choose an installed graph and author "
-                                    "the intended path from the registered initial stage to a successful terminal. Use the selected template's editor palette. "
-                                    "For editable_path, retain prerequisite order and supply the optional reporting stages that serve this experiment. "
-                                    "For retained_topology, preserve every installed guard and connection. You may include graph_edit with explicit "
-                                    "add_node and connect actions in application order or leave graph_edit null for the editor design pass. Describe the "
-                                    "experimental purpose of each step. Include a protocol grounded in the operator's research question: factors, "
-                                    "comparison or single-condition rationale, endpoints with metric, unit and collecting or analysis stage, "
-                                    "sampling, replicates per condition when known, and limitations. Use exact registered metric IDs and units "
-                                    "when they match the requested measurement, or explicitly describe the unavailable measurement. "
-                                    "For a request to revisit a previous study, select its study_id only if its registered conditions "
-                                    "match. Use that source's bounds, endpoint, mass method and graph version. Historical "
-                                    "observations do not establish current device readiness or replicates per condition. For an "
-                                    "ambiguous reference or a conflicting requested method, ask which study or new protocol is intended. "
-                                    "For unrelated experiments leave study_id null. "
-                                    "Do not invent a device report, numeric acceptance target, replicate count, or calibration. "
-                                    "Conditional edges are expectations, never forced outcomes. "
-                                    "Device-health strings are contextual signals, never proof that a device or operation is ready. Use only matching owner-reported operation IDs; an absent report means unknown. Busy, unavailable, stale "
-                                    "and unknown devices are not ready. If the environment changed, explain what changed and preserve the goal, "
-                                    "or identify a different experiment as an alternative for review. If nothing is supported or more input "
-                                    "is needed, use clarify, graph_id null and no steps. Never claim execution, measurements, or approval.",
-                          "response_schema": Proposal.model_json_schema()}
-                response, _ = await c._complete_live_planning_prompt(prompt=json.dumps(packet, ensure_ascii=False))
+            if intent == "new_route_draft":
+                trigger = "new_experiment"
+            else:
+                trigger = "environment_changed" if stale else "operator_revision" if prior else "initial_request"
+            await progress("authoring_graph")
+            try:
+                edit_question = (pending or {}).get("request", {}).get("edit_question")
+                if intent == "revise_route_draft" and edit_question and "question_evidence" in edit_question:
+                    operator_question_evidence.verify_pending_question(c, edit_question, prior)
+                if intent == "revise_route_draft" and edit_question and "canvas_receipt" in edit_question:
+                    from app.operator_canvas import pending_handoff_question
+                    if pending_handoff_question(prior) != edit_question:
+                        raise ValueError("The handoff answer no longer matches the exact question and review.")
+                if edit_question and edit_question.get("proposal_question") and proposal_question(prior) != edit_question:
+                    raise ValueError("The reply belongs to a different proposal question.")
+                reference = None
+                author_message = message
+                if edit_contract == "feedback_cycle.v1" and message.startswith("> "):
+                    from app.feedback_resolution import quoted_answer
+                    reference, author_message = quoted_answer(message)
+                elif (intent == "revise_route_draft" and edit_question
+                      and edit_question.get("requested_change","").startswith("> ")):
+                    if edit_contract not in (None, "feedback_cycle.v1"):
+                        raise ValueError("Select the current pending experiment review before answering.")
+                    # The model classified a revision of this exact pending question; resume that contract.
+                    edit_contract = "feedback_cycle.v1"
+                    from app.feedback_resolution import quoted_answer
+                    reference, _ = quoted_answer(edit_question["requested_change"])
+                draft = await inverse_route.author(c, author_message, prior, configs, context, owners, dialogue.values(), trigger,
+                                                   unchanged, operator_edit=intent == "revise_route_draft",
+                                                   edit_question=edit_question,
+                                                   **({"edit_contract": edit_contract} if edit_contract else {}),
+                                                   **({"feedback_reference": reference} if reference else {}))
+            except inverse_route.OperatorEditQuestion as question:
                 unchanged()
-                if len(response.text) > 24000:
-                    raise ValueError("The model's proposed route exceeds the review limit.")
-                raw = json.loads(response.text)
-                proposal = Proposal.model_validate(raw)
-                if proposal.study_id and proposal.study_id not in references:
-                    raise ValueError("The proposed study reference is unavailable.")
-                editor_reply = response
-                if proposal.kind == "plan" and proposal.graph_edit is None:
-                    selected = next((g for g in context["graphs"] if g["id"] == proposal.graph_id), None)
-                    if selected is None:
-                        raise ValueError("The proposed editor template is not installed.")
-                    await progress("authoring_graph")
-                    packet = {"operation": "author_ide_graph", "request": message,
-                              "experiment": proposal.model_dump(exclude={"graph_edit"}, exclude_none=True),
-                              "editor_palette": selected["editor"], "owner_reports": context["owner_reports"],
-                              **({"study_reference": references[proposal.study_id]}
-                                 if proposal.study_id else {}),
-                              "previous_actions": (prior or {}).get("ide_edit", {}).get("actions", []),
-                              "instruction": "Act as the graph designer. Choose nodes and connections for the experiment using "
-                                  "the supplied editor palette. Return title and actions as JSON. Add each required editable "
-                                  "stage and only useful optional stages before connecting them. Fixed stages already exist. "
-                                  "Connect every nonterminal default stage exactly once. In retained_topology preserve the "
-                                  "defaults. For editable_path retain scientific prerequisites; justify each edge in the user's language. "
-                                  "A plan is a draft and cannot start any experiment.",
-                              "response_schema": GraphEditProgram.model_json_schema()}
-                    editor_reply, _ = await c._complete_live_planning_prompt(prompt=json.dumps(packet, ensure_ascii=False))
-                    unchanged()
-                    if len(editor_reply.text) > 24000:
-                        raise ValueError("The structural edit exceeds the review limit.")
-                    raw["graph_edit"] = GraphEditProgram.model_validate_json(editor_reply.text).model_dump(exclude_none=True)
-                refreshed_configs, refreshed_context, refreshed_owners = inventory(c)
-                if environment_digest(refreshed_context, proposal.study_id) != environment_digest(context, proposal.study_id):
-                    if attempt or refreshed_context["objective"] != context["objective"]:
-                        raise ValueError("The environment or objective is still changing. Request a fresh review.")
-                    configs, context, owners = refreshed_configs, refreshed_context, refreshed_owners
-                    trigger = "environment_changed"
-                    continue
-                await progress("checking_transitions")
-                receipt = (getattr(response, "raw", None) or {}).get("ax4lab_delivery", {})
-                draft = build_draft(c, raw, configs, context, owners, prior, trigger,
-                                    receipt.get("model") or response.model)
-                if draft.get("ide_edit"):
-                    edit_receipt = (getattr(editor_reply, "raw", None) or {}).get("ax4lab_delivery", {})
-                    draft["ide_edit"]["model"] = edit_receipt.get("model") or editor_reply.model
-                if receipt:
-                    draft["delivery"] = {key: receipt[key] for key in ("provider", "endpoint", "model")
-                                         if isinstance(receipt.get(key), str)}
-                break
+                prior_answers = list(edit_question.get("prior_answers", ())) if edit_question else []
+                requested_change = edit_question["requested_change"] if edit_question else message
+                if edit_question:
+                    prior_answers.append({"requested_change": requested_change, "question": edit_question["question"],
+                                          "answer": message})
+                question_context = {"parent_digest": prior["digest"], "requested_change": requested_change,
+                                    "question": str(question), **({"prior_answers": prior_answers} if prior_answers else {})}
+                if len(prior_answers) >= 8 or len(json.dumps(question_context, ensure_ascii=False).encode()) > 12000:
+                    raise ValueError("Consolidate the experiment requirements into a new route review.")
+                if question.resolution_receipt:
+                    question_context["resolution_receipt"] = question.resolution_receipt
+                if question.evidence is not None:
+                    question_context["question_evidence"] = operator_question_evidence.save_receipt(c, question.evidence)
+                if not planning_recovery.start_turn(dialogue, route_review=True):
+                    raise ValueError("A recoverable Live session is required for a route edit.")
+                c._record_planning_message({"role": "operator", "content": message, "conversation_input": True})
+                answer = str(question)
+                await c._append_planning_message({"role": "orchestrator", "content": answer, "ok": True,
+                                                  "route_edit_question_for": prior["digest"]})
+                unchanged()
+                # The draft survives; only an answer to this particular outstanding question can edit it.
+                dialogue.pending = {**pending, "pending_id": str(uuid4()), "request": {"draft": prior,
+                                    "edit_question": question_context}}
+                try:
+                    planning_recovery.finish_turn(dialogue, consumed=False)
+                except Exception:
+                    dialogue.pending = pending
+                    raise
+                return {"ok": True, "status": "route_edit_clarification", "message": answer,
+                        "session": c.planning_snapshot()}
             draft["run_id"], draft["session_id"] = owner
             draft["setup_revision"] = revision
-            draft["digest"] = fingerprint({k: v for k, v in draft.items() if k != "digest"})
-            answer, reviewed = draft["summary"], False
+            draft["digest"] = fingerprint(draft)
+            from app.operator_canvas import pending_handoff_question
+            handoff_question = pending_handoff_question(draft)
+            answer, reviewed = handoff_question["question"] if handoff_question else revision_reply(draft), False
+            if not handoff_question:
+                handoff_question = proposal_question(draft)
+                if handoff_question:
+                    answer += "\n\n" + handoff_question["question"]
         unchanged()
-        selected_study = (draft.get("study_reference") or {}).get("study_id")
-        if environment_digest(inventory(c)[1], selected_study) != draft["environment"]:
-            raise ValueError("Equipment reports or the graph catalog changed while planning. Request a new draft.")
-        persist = planning_recovery.start_turn(dialogue)
+        def verify_current():
+            selected_study = (draft.get("study_reference") or {}).get("study_id")
+            fresh_context = inventory(c, include_studies=not inverse_route.independent_review(draft))[1]
+            if (c._setup_store().revision() != revision
+                    or environment_digest(fresh_context, selected_study) != draft["environment"]):
+                raise ValueError("The experiment conditions changed before the review was saved.")
+            if draft.get("inverse_design"):
+                inverse_route.verify_scope(c, draft, fresh_context, dialogue.values())
+
+        verify_current()
+        persist = planning_recovery.start_turn(dialogue, route_review=True)
         if not persist:
             raise ValueError("A recoverable idle Live session is required for route review.")
         c._record_planning_message({"role": "operator", "content": message, "conversation_input": True})
         await c._append_planning_message({"role": "orchestrator", "content": answer, "ok": True,
                                           "route_design_digest": draft["digest"]})
         unchanged()
-        if environment_digest(inventory(c)[1], selected_study) != draft["environment"]:
-            raise ValueError("The planning environment changed before the review was saved.")
+        verify_current()
         dialogue.language = draft["language"]
         dialogue.pending = {"kind": "conversation", "purpose": "route_design",
                             "pending_id": pending["pending_id"] if reviewed else str(uuid4()),
                             "description": answer, "request": {"draft": draft,
-                            **({"reviewed_digest": draft["digest"]} if reviewed else {})}}
+                            **({"reviewed_digest": draft["digest"]} if reviewed else {}),
+                            **({"edit_question": handoff_question} if handoff_question else {})}}
         try:
             await c.emit_runtime_event(event_type="route_design_recorded", message="Experiment route review recorded.",
                                        payload={"status": "reviewed" if reviewed else "proposed", "session_id": session,
@@ -222,6 +261,12 @@ async def turn(controller, message, intent, scope):
             raise
         published_digest = draft["digest"]
         status = "route_design_reviewed" if reviewed else "route_design_proposed"
+        if handoff_question:
+            status = "route_edit_clarification"
+    except DecisionHold as held:
+        c._route_design_activity = None
+        return {"ok": False, "status": "route_review_held", "message": str(held), "hold": held.detail,
+                "session": c.planning_snapshot()}
     except (OSError, RuntimeError, TypeError, ValueError, KeyError) as exc:
         c._route_design_activity = None
         return {"ok": False, "message": str(exc)[:400], "session": c.planning_snapshot()}

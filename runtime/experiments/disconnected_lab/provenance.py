@@ -11,6 +11,47 @@ from workspaces.design.profile_reference import profile_reference
 UTM_PROGRAM = "utm_compression_start_v1"
 
 
+def verify_mass_fixture(value, run_id, specimen_id, cycle):
+    """Validate an explicitly synthetic CAS window, without contacting the scale.
+
+    The caller supplies the existing cycle identity; zero and one are not
+    interchangeable. A fresh channel sample alone is not a specimen mass.
+    """
+    from device_bridges.serial_communication.modules.cas_mwii_plus.protocol import create_protocol
+    from experiments.disconnected_lab.contracts import MassFixture
+
+    raw = value.model_dump() if isinstance(value, MassFixture) else value
+    if not isinstance(raw, dict):
+        raise ValueError("A corresponding synthetic CAS mass window is required")
+    for name in ("tare", "gross"):
+        samples = raw.get(name)
+        if (not isinstance(samples, list) or not 3 <= len(samples) <= 12
+                or any(type(v) not in (int, float) or not math.isfinite(v) or v < 0 for v in samples)):
+            raise ValueError("Three to twelve finite nonnegative CAS readings are required")
+    reading = MassFixture.model_validate(raw)
+    if (reading.run_id, reading.specimen_id, reading.cycle) != (run_id, specimen_id, cycle):
+        raise ValueError("CAS run, specimen or cycle differs from the approved scope")
+    scale = {"kg": 1.0, "g": 0.001, "mg": 1e-6}[reading.unit]
+
+    def stable(values):
+        parser, samples = create_protocol("print_text"), []
+        for index, quantity in enumerate(values):
+            rows = parser.feed(f"12:00:{index:02d} W: {quantity:.12f} {reading.unit}\n".encode("ascii"))
+            if len(rows) != 1 or rows[0].get("valid") is not True:
+                raise ValueError("CAS fixture cannot be decoded by the registered parser")
+            samples.append(rows[0]["values"]["weight"] * scale)
+        if max(samples) - min(samples) > 1e-6:
+            raise ValueError("The synthetic CAS repeatability window is unstable")
+        return sum(samples) / len(samples)
+
+    tare, gross = stable(reading.tare), stable(reading.gross)
+    if not math.isfinite(gross - tare) or gross <= tare:
+        raise ValueError("Net specimen mass must be positive and finite")
+    return {"instrument": "CAS virtual balance", "tare_kg": tare, "gross_kg": gross, "net_kg": gross - tare,
+            "unit": "kg", "stability": "synthetic repeatability window", "span_limit_kg": 1e-6,
+            "source": "synthetic_cas", "input": reading.model_dump(), "physical_model_verified": False}
+
+
 def virtual_utm_checkpoint(result, stage_id):
     expected = {
         "bridge": "windows_pyautogui", "tool": "equipment.pyautogui.run", "program_id": UTM_PROGRAM,

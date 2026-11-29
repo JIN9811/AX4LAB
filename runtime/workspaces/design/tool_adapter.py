@@ -51,6 +51,72 @@ def write_legacy_gyroid(request, stl_path):
             "density_status": "sampled_estimate", "orientation": "legacy_z_field_rotation_before_clipping"}
 
 
+def _campaign_request(payload, catalog):
+    from utils.runtime_paths import current_paths
+    from .agent_inputs import MIN_FINAL_RESOLUTION, resolve_agent_inputs
+
+    requested = payload.get("tpms_resolution")
+    if requested is None:
+        requested = round(max(payload["specimen_size_mm"]) * 3)
+    if type(requested) is not int or requested <= 0:
+        raise ValueError("Invalid campaign mesh resolution")
+    # Only agreed geometry controls belong to the request; unrelated planning
+    # state must not override the selected BO candidate via a nested profile.
+    fields = ("cell_size_mm", "wall_thickness_mm", "anisotropy_ratio", "defect_ratio",
+              "skin_thickness_mm", "specimen_size_mm", "orientation_deg")
+    inputs = {key:payload[key] for key in fields if key in payload}
+    legacy_cap = payload.get("top_bottom_cap", False)
+    inputs.update(geometry_type="gyroid", representation="sheet", resolution=max(MIN_FINAL_RESOLUTION, requested),
+                  top_cap_enabled=payload.get("top_cap_enabled", legacy_cap),
+                  bottom_cap_enabled=payload.get("bottom_cap_enabled", legacy_cap),
+                  seed=payload.get("defect_seed", 1))
+    return resolve_agent_inputs(inputs, catalog=catalog, memory_root=current_paths().memory_root)["geometry_request"]
+
+
+def campaign_stl_export(stl, payload, receipt):
+    """Bind a downloadable planning specification to the exact Workspace input and STL."""
+    import hashlib
+    from .catalog import DesignCatalog
+    from .engine import request_sha256
+
+    catalog = DesignCatalog()
+    request = _campaign_request(payload, catalog)
+    record = catalog.resolve(request["module_id"], request["geometry_id"], request["provider_version"])
+    if (receipt.get("final_geometry_valid") is not True or receipt.get("request") != request
+            or receipt.get("request_sha256") != request_sha256(request)
+            or receipt.get("source_fingerprint") != record["source_fingerprint"]):
+        raise ValueError("Design Workspace receipt does not match the campaign geometry")
+    for key in ("run_id", "specimen_id", "candidate_id", "experiment_id"):
+        if payload.get(key) and receipt.get("identity", {}).get(key) != payload[key]:
+            raise ValueError(f"Design Workspace receipt has a different {key}")
+    with stl.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    if digest != receipt["artifacts"]["stl"]["sha256"]:
+        raise ValueError("Campaign STL differs from the Design Workspace receipt")
+    return {"request":request, "request_sha256":receipt["request_sha256"], "stl_sha256":digest,
+            "source_fingerprint":record["source_fingerprint"]}
+
+
+def write_campaign_gyroid(stl_path, payload):
+    """Publish an agreed BO candidate with the same final engine as the Workspace job API."""
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    from .catalog import DesignCatalog
+    from .engine import generate_geometry
+
+    catalog = DesignCatalog()
+    request = _campaign_request(payload, catalog)
+    identity = {k:payload[k] for k in ("run_id","experiment_id","candidate_id","specimen_id") if payload.get(k)}
+    # Keep the historical specimen basename, and publish only after final validation.
+    with TemporaryDirectory(prefix=".design-final-", dir=stl_path.parent) as temp:
+        output = Path(temp) / "result"
+        receipt = generate_geometry(request, output, identity=identity, catalog=catalog)
+        if not receipt["final_geometry_valid"]:
+            raise ValueError("Design Workspace final validation failed")
+        (output / receipt["artifacts"]["stl"]["basename"]).replace(stl_path)
+    return receipt
+
+
 def generate_tool(payload: dict) -> dict:
     """Internal adapter only: output_dir is a host-owned NEW artifact directory.
 

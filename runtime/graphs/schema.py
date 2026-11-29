@@ -365,30 +365,49 @@ class GraphConfig(BaseModel):
         return False
 
     def next_stage(
+        self, stage: str, *, guardian_decision: str | None = None, state_metadata: dict[str, Any] | None = None,
+    ) -> str:
+        """Only an explicit decision from the current Guardian can release the next cycle."""
+        if stage == "guardian":
+            if guardian_decision == "stop":
+                return "complete"
+            if guardian_decision != "continue":
+                return "error"
+            # Routing hints can belong to another owner or a previous cycle.
+            state_metadata = {**(state_metadata or {}), "guardian_decision": guardian_decision}
+        elif guardian_decision is None:
+            guardian_decision = "continue"
+        return self.configured_next_stage(stage, guardian_decision=guardian_decision, state_metadata=state_metadata,
+                                          allow_route_hint=stage != "guardian")
+
+    def configured_next_stage(
         self,
         stage: str,
         *,
-        guardian_decision: str = "continue",
+        guardian_decision: str = "",
         state_metadata: dict[str, Any] | None = None,
+        allow_route_hint: bool = True,
     ) -> str:
         """Return the next configured stage using logical edge candidates when present."""
         context = state_metadata if isinstance(state_metadata, dict) else {}
         agent_result = context.get("agent_result") if isinstance(context.get("agent_result"), dict) else {}
-        requested_next_stage = str(
-            context.get("next_stage")
-            or context.get("requested_next_stage")
-            or context.get("transition_next_stage")
-            or agent_result.get("next_stage")
-            or agent_result.get("requested_next_stage")
-            or ""
-        ).strip()
-        requested_decision = str(
-            context.get("transition_decision")
-            or context.get("routing_decision")
-            or agent_result.get("transition_decision")
-            or agent_result.get("routing_decision")
-            or ""
-        ).strip().lower()
+        requested_next_stage = requested_decision = ""
+        if allow_route_hint:
+            requested_next_stage = str(
+                context.get("next_stage")
+                or context.get("requested_next_stage")
+                or context.get("transition_next_stage")
+                or agent_result.get("next_stage")
+                or agent_result.get("requested_next_stage")
+                or ""
+            ).strip()
+            requested_decision = str(
+                context.get("transition_decision")
+                or context.get("routing_decision")
+                or agent_result.get("transition_decision")
+                or agent_result.get("routing_decision")
+                or ""
+            ).strip().lower()
 
         candidates = self.transition_candidates(stage)
         for candidate in candidates:
@@ -400,12 +419,6 @@ class GraphConfig(BaseModel):
                 requested_decision=requested_decision,
             ):
                 return str(candidate.get("to_stage") or "complete")
-
-        if stage == "guardian":
-            if guardian_decision == "stop":
-                return "complete"
-            if guardian_decision == "error":
-                return "error"
 
         default_edges = [candidate for candidate in candidates if bool(candidate.get("default"))]
         if default_edges:

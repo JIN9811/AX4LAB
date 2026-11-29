@@ -13,7 +13,7 @@ def assess_mesh_printability(stl_path: Path, process: dict) -> dict:
         return compute_sync("geometry.printability", {"stl_path":str(stl_path), "process":process})
     import numpy as np
     import trimesh
-    from mcp_tools.mesh_quality import inspect_stl
+    from mcp_tools.mesh_quality import PRINTABILITY_FACE_LIMIT, inspect_stl
     from mcp_tools.wall_thickness import inspect_wall_thickness
     path = Path(stl_path)
     if path.stat().st_size > 256*1024*1024: raise ValueError("STL exceeds print-check budget")
@@ -34,7 +34,7 @@ def assess_mesh_printability(stl_path: Path, process: dict) -> dict:
         result["reasons"] = ["process_incomplete"]
         return result
     mesh = trimesh.load_mesh(path, process=True)
-    if len(mesh.faces) > 2_000_000: raise ValueError("Mesh face budget exceeded")
+    if len(mesh.faces) > PRINTABILITY_FACE_LIMIT: raise ValueError("Mesh face budget exceeded")
     reasons = result["reasons"]
     if np.any(mesh.extents > np.asarray(volume)+1e-5): reasons.append("outside_build_volume")
     if resolved["layer_height_mm"] > .75*resolved["nozzle_diameter_mm"]: reasons.append("layer_exceeds_nozzle_rule")
