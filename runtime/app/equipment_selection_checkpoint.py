@@ -12,13 +12,14 @@ from types import SimpleNamespace
 
 from app.equipment_selection_recovery import selection_recovery_inputs
 from app.printer_wait_recovery import digest
-from app.run_recovery import run_directory
+from app.run_recovery import claim_recovery, run_directory
 from orchestrator.state import OrchestratorState, Stage
+from policies.guardian_condition import open_blocker, open_incident, recovery_inputs, revision
 
 
-def _controller(snapshot, root):
+def _controller(snapshot, root, agent_context=None):
     state = OrchestratorState.model_validate(snapshot['state'])
-    return SimpleNamespace(_state=state, _deps=SimpleNamespace(run_root=root),
+    return SimpleNamespace(_state=state, _deps=SimpleNamespace(run_root=root, agent_context=agent_context),
         _active_safety_sources=lambda: state.run_metadata.get('active_safety_sources') or {})
 
 
@@ -61,7 +62,7 @@ def save_checkpoint(snapshot, planning, root, run_id):
         'source_execution_id': record['execution_id'], 'actuation_performed': False}
 
 
-def load_checkpoint(root, run_id):
+def load_checkpoint(root, run_id, agent_context=None):
     run = run_directory(root, run_id)
     if (run / 'recovery/equipment_selection.claim').exists():
         raise ValueError('This selection recovery was already dispatched; inspect its execution')
@@ -71,7 +72,7 @@ def load_checkpoint(root, run_id):
     saved = json.loads(envelope['payload_json'])
     if saved.get('schema') != 'equipment_selection_checkpoint.v1' or saved.get('run_id') != run_id:
         raise ValueError('Invalid selection checkpoint')
-    controller = _controller(saved['snapshot'], root)
+    controller = _controller(saved['snapshot'], root, agent_context)
     record, specimen = selection_recovery_inputs(controller)
     if record != saved['record'] or specimen != saved['specimen']:
         raise ValueError('Selection or transfer evidence changed since checkpoint')
@@ -93,7 +94,7 @@ def restore_checkpoint(controller, run_id):
     if controller._active_safety_sources() or any(getattr(controller._state, k) for k in
             ('stop_requested', 'safe_stop_requested', 'emergency_stop_requested')):
         raise ValueError('Safety recovery required before restore')
-    saved = load_checkpoint(controller._deps.run_root, run_id)
+    saved = load_checkpoint(controller._deps.run_root, run_id, getattr(controller._deps, "agent_context", None))
     state = OrchestratorState.model_validate(saved['snapshot']['state'])
     state.run_metadata['specimen_result'] = deepcopy(saved['specimen'])
     # Old Python tasks do not survive restart; do not route Resume to them.
@@ -130,8 +131,13 @@ async def resume_selection(controller):
         recovery = state.run_metadata.get('equipment_selection_resume') or {}
         if recovery.get('status') == 'running' and controller._planning_handoff_active():
             return {'ok': True, 'status': 'already_resuming'}
-        try:
-            if (recovery.get('status') != 'ready' or controller.snapshot().get('is_running')
+        def validate():
+            wait = state.run_metadata.get('guardian_recovery_wait') or {}
+            if (controller._state is not state or not state.is_paused or state.stage != Stage.GUARDIAN
+                    or any(getattr(state, k) for k in ('stop_requested', 'safe_stop_requested', 'emergency_stop_requested'))
+                    or state.run_metadata.get('equipment_selection_resume') is not recovery
+                    or wait.get('status') != 'waiting' or wait.get('run_id') != state.run_id or wait.get('loop_id') != state.loop_count
+                    or recovery.get('status') != 'ready' or controller.snapshot().get('is_running')
                     or controller._planning_request_lock.locked()
                     or recovery.get('run_id') != state.run_id or recovery.get('loop_id') != state.loop_count
                     or recovery.get('specimen_id') != state.current_experiment_spec.get('specimen_id')):
@@ -139,18 +145,37 @@ async def resume_selection(controller):
             record, specimen = selection_recovery_inputs(controller)
             if record['execution_id'] != recovery['source_execution_id']:
                 raise ValueError('Selection identity changed')
-            # Recheck immutable archives and the source checkpoint before dispatch.
-            load_checkpoint(controller._deps.run_root, state.run_id)
+            return record, specimen
+
+        try:
+            validate()
+            rejection = await controller._plc_service_start_rejection()
+            if rejection:
+                return rejection
+            # The passive preflight yields control; the saved evidence and current policy
+            # must still describe this exact work immediately before the single-use claim.
+            record, specimen = validate()
+            saved = load_checkpoint(controller._deps.run_root, state.run_id, getattr(controller._deps, "agent_context", None))
+            original = OrchestratorState.model_validate(saved['snapshot']['state'])
+            def open_conditions(current):
+                metadata = current.run_metadata
+                gates = {revision(row) for row in metadata.get('guardian_gates') or []
+                         if isinstance(row, dict) and open_blocker(row)}
+                incidents = {(row.get('incident_id'), row.get('severity'), row.get('reason_code'), row.get('status'))
+                             for row in metadata.get('incident_records') or [] if isinstance(row, dict) and open_incident(row)}
+                return gates, incidents
+
+            current_gates, current_incidents = open_conditions(state)
+            saved_gates, saved_incidents = open_conditions(original)
+            if current_gates - saved_gates or current_incidents - saved_incidents:
+                raise ValueError('Additional Guardian evidence requires correction')
+            if recovery_inputs(state) != recovery_inputs(original):
+                raise ValueError('Guardian scope, approved route or inputs changed; review again')
         except (ValueError, OSError, KeyError) as exc:
             return {'ok': False, 'status': 'blocked', 'message': str(exc)}
-        rejection = await controller._plc_service_start_rejection()
-        if rejection:
-            return rejection
-        claim = run_directory(controller._deps.run_root, state.run_id) / 'recovery/equipment_selection.claim'
         try:
-            with claim.open('x') as stream:
-                json.dump(dict(recovery), stream)
-            claim.chmod(0o600)
+            claim_recovery(run_directory(controller._deps.run_root, state.run_id), "equipment_selection.claim",
+                           {"run_id": state.run_id, "loop_id": state.loop_count, "source_execution_id": record['execution_id']})
         except FileExistsError:
             return {'ok': False, 'status': 'blocked', 'message': 'Selection recovery already dispatched'}
         state.run_metadata['specimen_result'] = specimen

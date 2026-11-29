@@ -6,6 +6,8 @@ const profileId=new URLSearchParams(window.location.search).get('profile_id') ||
 const backParams=new URLSearchParams({module_id:document.body.dataset.moduleId});
 if (profileId) backParams.set('profile_id',profileId);
 $('backSerial').href='/serial?'+backParams;
+$('fullWorkcell').target='_top';
+$('backSerial').target='_top';
 $('fullWorkcell').href='/serial/modules/qm_indicator/views/workcell'+(profileId?'?'+new URLSearchParams({profile_id:profileId}):'');
 let timer=null, controller=null, stopped=false;
 

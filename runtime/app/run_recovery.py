@@ -2,6 +2,7 @@
 from copy import deepcopy
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -17,6 +18,23 @@ def run_directory(root, run_id):
     if path.parent != root:
         raise ValueError("Invalid recovery run directory")
     return path
+
+
+def claim_recovery(run, filename, identity):
+    """Persist the one-use boundary before creating a continuation task."""
+    directory = run / "recovery"
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path = directory / filename
+    with open(path, "x", opener=lambda name, flags: os.open(name, flags, 0o600)) as stream:
+        json.dump(identity, stream)
+        stream.flush()
+        os.fsync(stream.fileno())
+    for parent in (directory, run):
+        fd = os.open(parent, os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
 
 
 def _hash(path):

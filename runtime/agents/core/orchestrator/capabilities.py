@@ -111,6 +111,27 @@ class OwnerCatalog:
         except KeyError as exc:
             raise ValueError(f"Owner is not registered: {owner}") from exc
 
+    def registered(self, owner):
+        try:
+            self._owner(owner)
+        except ValueError:
+            return False
+        return True
+
+    def cached_availability(self, owner, capability, state):
+        """Use only an existing scoped report; review must never probe a device."""
+        reports = state.run_metadata.get("availability_reports", {})
+        reports = reports.get(owner, {}) if isinstance(reports, dict) else {}
+        report = reports.get(capability, {}) if isinstance(reports, dict) else {}
+        return self._availability(owner, capability, state, report)
+
+    @staticmethod
+    def _availability(owner, capability, state, report):
+        if (not isinstance(report, dict) or report.get("owner") != owner
+                or report.get("capability") != capability or report.get("run_id") != state.run_id):
+            return {"owner": owner, "capability": capability, "status": "unknown"}
+        return availability_view(report, time.time())
+
     def describe(self, state, ctx):
         rows = self._bindings()
         descriptors = {}
@@ -142,15 +163,8 @@ class OwnerCatalog:
             report = callback(capability, state, ctx)
             if inspect.isawaitable(report):
                 report = await report
-        else:
-            reports = state.run_metadata.get("availability_reports", {})
-            reports = reports.get(owner, {}) if isinstance(reports, dict) else {}
-            report = reports.get(capability, {}) if isinstance(reports, dict) else {}
-        if not isinstance(report, dict) or report.get("owner") != owner or report.get("capability") != capability:
-            return unknown
-        if report.get("run_id") != state.run_id:
-            return unknown
-        return availability_view(report, time.time())
+            return self._availability(owner, capability, state, report)
+        return self.cached_availability(owner, capability, state)
 
     def _setup_owner(self, owner):
         agent = self._owner(owner)

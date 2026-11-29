@@ -4,15 +4,15 @@
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Design · AX4LAB</title>
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/static/styles.css">
+  <link rel="stylesheet" href="/static/styles.css?v=20261121-workspace-width-2&amp;device-gutter-20261122=1">
   <link rel="stylesheet" href="/static/serial_workspace.css?v=4">
   <link rel="stylesheet" href="/static/design_workspace.css?v=8">
   <script src="/static/vendor/vtk-34.15.4.js" defer></script>
   <script src="/static/workspace_fields.js?v=2" defer></script>
-  <script src="/static/design_workspace.js?v=13" defer></script>
+  <script src="/static/design_workspace.js?v=16" defer></script>
 </head>
 <body>
-<main id="design-page" class="page equipment-setup-page serial-page design-page">
+<main id="design-page" class="page equipment-setup-page serial-page design-page device-workspace">
   <header class="hero panel serial-header">
     <div class="hero-copy"><p class="eyebrow">Design Workspace</p><h1>Design</h1></div>
     <div class="equipment-header-actions"><button id="refresh-modules" class="btn">Refresh modules</button></div>
@@ -27,8 +27,12 @@
     <input id="profile-name" aria-label="Profile name" placeholder="Profile name" maxlength="120">
     <button id="new-profile" class="btn">New</button>
     <button id="save-profile" class="btn" disabled>Save profile</button>
+    <a id="profile-to-live" class="btn" hidden>Plan with saved revision</a>
     <button id="delete-profile" class="btn danger">Delete</button><span id="save-state" class="hint"></span>
   </section>
+  <details id="sea-design-evidence" hidden>
+    <summary id="sea-design-summary"></summary><pre id="sea-design-lineage" class="log-viewer"></pre>
+  </details>
   <div id="design-columns" class="design-columns">
     <section id="design-editor" class="panel" hidden>
       <h2 id="editor-title">Geometry</h2>
@@ -65,6 +69,7 @@
         <label>STL resolution<input id="final-resolution" type="number" min="96" max="160" step="1" value="128"></label>
         <button id="generate-design" class="btn primary">Generate STL</button>
       </div>
+      <label class="checkbox-inline" title="Only detached pieces touching the specimen boundary, totaling at most 0.1% of material volume. Original STL is retained."><input id="boundary-cleanup" type="checkbox" checked> Remove tiny boundary fragments (≤0.1%)</label>
       <div id="generation-feedback" class="generation-feedback" hidden>
         <div class="generation-heading"><strong id="generation-status" role="status" aria-live="polite"></strong><span id="generation-elapsed"></span></div>
         <progress id="generation-progress" aria-label="STL generation in progress"></progress>
@@ -79,6 +84,7 @@
       </div>
       <p id="result-checks" class="hint"></p>
       <a id="result-download" class="btn" hidden>Download STL</a>
+      <a id="result-original" class="btn" hidden>Original STL (before cleanup)</a>
       <details id="section-result" hidden><summary>2D section</summary><img id="section-image" alt="Accepted STL mid-width section"><a id="section-download" class="btn">Download SVG</a></details>
       <div id="print-check-controls" hidden>
         <div class="design-actions"><label>Printer profile<select id="printer-profile"></select></label><button id="check-print" class="btn">Check printability</button></div>

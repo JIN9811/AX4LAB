@@ -421,6 +421,8 @@ def load_runtime(*, paths: RuntimePaths | None = None) -> MainController:
     agent_registry.register(OrchestratorAgent())
     for module in discover_agent_modules():
         agent_registry.register_module(module)
+    if "bo_agent" in agent_registry.names():
+        agent_registry.get_installed("bo_agent").design_memory_root = paths.memory_root
     agent_registry.register(KnowledgeAgent())
     agent_registry.register(GuardianAgent())
 
@@ -434,4 +436,7 @@ def load_runtime(*, paths: RuntimePaths | None = None) -> MainController:
         runtime_profile=runtime_profile,
         paths=paths,
     )
-    return MainController(deps)
+    controller = MainController(deps)
+    from orchestrator.setup_design_space import catalog_study_scope
+    tools.register_resource("bo.catalog_setup", lambda run, proposal: catalog_study_scope(controller, run, proposal))
+    return controller

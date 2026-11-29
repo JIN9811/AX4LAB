@@ -218,11 +218,26 @@ async def classify_chat_request(state, ctx, *, message: str, pending_id: str | N
     """Semantic intake only; never performs actions or grants unbound approval."""
     context = context or {}
     unclear = {'intent': 'unclear', 'reason': 'Unable to establish a scoped request', 'pending_id': None}
+    intents = ["question", "change_setup", "start_run", "confirm_pending", "out_of_scope", "unclear"]
+    # Missing or excluded evidence must reach the same explicit hold as stale evidence.
+    intents.append("evidence_question")
+    if context.get("route_design"):
+        intents.append("design_experiment_route")
+        if (context.get("request", {}).get("pending_request") or {}).get("purpose") == "route_design":
+            intents.append("discard_route_draft")
+    if context.get("planning_questions"):
+        intents.append("planning_question")
+    if context.get("research_advice"):
+        intents.extend(("research_advice", "revise_research_advice", "measurement_preference"))
+    if context.get("campaign_objective"):
+        intents.append("research_objective")
     try:
         response = await ctx.complete('orchestrator_plan', json.dumps({
             'operation': 'classify_chat_request', 'message': message,
             'pending_id': pending_id, 'run_id': state.run_id,
             'context': context.get('request', {}),
+            **({"route_design_policy": "Use design_experiment_route when asked to design the experiment path, compose steps from available equipment, revise a route in natural language or replan when conditions change. A normal question about a route is planning_question. An explicit request to design a route takes precedence over generic start_run. For pending route_design, confirm_pending reviews only that draft, never execution. Use discard_route_draft only for an explicit request to discard this route proposal."}
+               if context.get("route_design") else {}),
             'command_contract': {
                 'scenario_start': ['테스트 모드', '테스트 모드, 가상 브릿지',
                                    '테스트 모드, 실제 프린터', '테스트 모드, 설치 프린터',
@@ -246,6 +261,11 @@ async def classify_chat_request(state, ctx, *, message: str, pending_id: str | N
                     '"실행하지 말고 다음 실험 목표 설정만 수정해줘" is change_setup because it '
                     'explicitly requests editing only. A positive command substring never overrides its negation.',
             },
+            **({'question_routing': 'Use planning_question only for a question about which registered experiments can be '
+                'planned or about the particular setup or route under discussion. Use question for general knowledge, '
+                'agent roles, system status and source or memory questions, including while a plan is waiting. '
+                'An explicit request to begin planning is start_run. Neither type of question consents to anything.'}
+               if context.get('planning_questions') else {}),
             'policy': 'Classify semantics, not keyword substrings. Questions, negations, quoted commands '
                       'and hypothetical examples never authorize execution. An arbitrary yes/approval '
                       'without a server pending_id is unclear. pending_id MUST be null for every '
@@ -259,15 +279,16 @@ async def classify_chat_request(state, ctx, *, message: str, pending_id: str | N
                       'is confirm_pending with the current pending_id. begin_planning consent is not execution consent. '
                       'With pending run_review, a request to start the AGREED experiment is confirm_pending; '
                       'a request to plan a DIFFERENT experiment is start_run, never execution consent for the old review. '
-                      'A system question mid-conversation remains question and preserves the pending request. '
+                      'Use evidence_question for a follow-up about a prior attachment, including when the evidence is unavailable. General system questions remain question. Both preserve the pending request. '
                       'Do not extract execution arguments.',
-            'response_schema': {'intent': ['question', 'change_setup', 'start_run', 'confirm_pending', 'out_of_scope', 'unclear'],
+            'response_schema': {'intent': intents,
                                 'reason': 'short explanation', 'pending_id': 'server pending ID or null'},
-        }, ensure_ascii=False), timeout_s=context.get('settings', {}).get('timeout_s'))
+        }, ensure_ascii=False), timeout_s=context.get('settings', {}).get('timeout_s'),
+            **({'reference_check': context['reference_check']} if context.get('reference_check') else {}))
         value = _json_response(response.text)
         if not isinstance(value, dict) or set(value) != {'intent', 'reason', 'pending_id'}:
             return unclear
-        if value['intent'] not in ('question', 'change_setup', 'start_run', 'confirm_pending', 'out_of_scope', 'unclear') or not _text(value['reason']):
+        if value['intent'] not in intents or not _text(value['reason']):
             return unclear
         if value['intent'] == 'confirm_pending':
             if not _text(pending_id) or value['pending_id'] != pending_id:

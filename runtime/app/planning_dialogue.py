@@ -4,8 +4,11 @@ import json
 import math
 import re
 from uuid import uuid4
+from utils.research_objective import has_research_goal
 from utils.gyroid_contract import BOUNDS, POLICY, parameter_space, validate_candidate
-from app.test_bo_settings import validate_initial_design_size, with_initial_design
+from app.planning_research_review import research_review, reviewed_constraints
+from app import planning_recovery
+from app.test_bo_settings import validate_initial_design_size
 from workspaces.design.agent_inputs import catalog_input_fields, is_catalog_input, resolve_agent_inputs
 
 from agents.core.knowledge.context import build_reference_context, mark_reference_delivered, record_reference_use
@@ -13,10 +16,16 @@ from agents.core.knowledge.context import build_reference_context, mark_referenc
 PREFIX = "conversation.input."
 
 
+class ResearchReviewChanged(ValueError):
+    """Execution consent no longer matches the inputs shown for review."""
+
+
 def missing_inputs(values):
     request = values.get("geometry_request") if isinstance(values.get("geometry_request"), dict) else {}
     profile = values.get("design_profile_id")
-    missing = [key for key in ("goal", "material") if not values.get(key)]
+    missing = [] if has_research_goal(values.get("goal")) else ["goal"]
+    if not values.get("material"):
+        missing.append("material")
     if not (values.get("specimen_size_mm") or request.get("specimen_size_mm") or profile):
         missing.append("specimen_size_mm")
     if not (values.get("geometry_type") or values.get("experiment_domain") or request.get("geometry_id") or profile):
@@ -133,7 +142,7 @@ class ResearchDialogue:
             validate_candidate(result)
         return result
 
-    async def turn(self, message, *, intent, goal=None, constraints=None, scope=None, editing=False):
+    async def turn(self, message, *, intent, goal=None, constraints=None, scope=None, editing=False, profile_selection=None):
         c = self.controller
         # A new test selection replaces old session BO inputs. Accepted updates
         # below amend this selection, so only this request's chat wins over it.
@@ -148,9 +157,13 @@ class ResearchDialogue:
             allowed_actions = ["answer", "decline"]
         elif not editing and intent == "confirm_pending" and (self.pending or {}).get("purpose") == "run_review":
             allowed_actions.append("execute")
+        if profile_selection:
+            # A Workspace handoff selects inputs. It does not confirm a pending run.
+            allowed_actions = ["collect", "review"]
         if not editing and not missing_inputs(current) and intent in {"confirm_pending", "change_setup"}:
             allowed_actions.remove("collect")
         packet = {"operation": "research_conversation", "message": message, "semantic_intent": intent,
+            **({"selected_workspace_profile": profile_selection} if profile_selection else {}),
             "allowed_actions": allowed_actions,
             "admission_status": {"missing_inputs": missing_inputs(current),
                 "instruction": "If missing_inputs is empty, research conditions are complete: review or answer, do not request optional fields. geometry_type and experiment_domain are alternatives."},
@@ -200,7 +213,16 @@ class ResearchDialogue:
             if action not in {"answer", "invite", "collect", "review", "execute", "decline"}:
                 raise ValueError("Invalid dialogue action")
             answer = plain_message(decision["answer"])
-            updates = self._updates(decision["updates"], message, intent)
+            proposed = decision["updates"]
+            if profile_selection:
+                if not isinstance(proposed, list) or any(
+                    not isinstance(update, dict) or update.get("field") not in profile_selection
+                    or update.get("value") != profile_selection[update["field"]] for update in proposed
+                ):
+                    raise ValueError("Workspace selection only accepts the submitted profile revision")
+                proposed = [{"field": key, "value": value, "source_quote": message}
+                            for key, value in profile_selection.items()]
+            updates = self._updates(proposed, message, intent)
             if editing and not set(updates) <= set(editing["draft_values"]):
                 raise ValueError("Edit only the selected research input")
             pending = self.pending
@@ -217,6 +239,20 @@ class ResearchDialogue:
             if before != c._planning_intake_scope():
                 raise ValueError("Conversation scope changed")
             merged = {**current, **updates}
+            if action in {"review", "execute"}:
+                admitted = reviewed_constraints(constraints, merged, self.test_policy)
+            confirmation = None
+            if action == "execute":
+                from app.scientific_review import verify_displayed_plan
+                reviewed = pending["request"]["review"]
+                verify_displayed_plan(reviewed)
+                confirmation = reviewed["identity"].get("measurement_plan_sha256")
+            if confirmation and reviewed["identity"]["measurement_status"] == "hold":
+                raise ResearchReviewChanged("Measurement requirements are on hold. Request a new review after correction.")
+            if action == "execute" and (merged != pending["request"].get("agreed_inputs")
+                    or research_review(c, merged, admitted, include_route=False) != pending["request"].get("review", {}).get("identity")):
+                # Consent covers the reviewed values, including edits made in another tab.
+                raise ResearchReviewChanged("Research inputs, setup or route changed. Request a new review before execution.")
             # Automatic operator prose is model output, not authority to change
             # the scenario's objective. Reject drift before writing Setup/admission.
             driver = c._test_scenario
@@ -231,6 +267,15 @@ class ResearchDialogue:
                 validate_candidate(merged)
             if action in {"execute", "review"} and missing_inputs(merged):
                 raise ValueError("Required research inputs are missing")
+            if confirmation and reviewed.get("confirmed_measurement_sha256") == confirmation:
+                planning_recovery.verify_measurement_confirmation(c, pending)
+                return {"ok": True, "status": "measurement_plan_confirmed", "session": c.planning_snapshot()}
+            persist = planning_recovery.start_turn(self, consuming=action == "execute" and not confirmation)
+            if confirmation and not persist:
+                raise ResearchReviewChanged("A recoverable idle review is required before confirming a measurement plan.")
+            if confirmation:
+                answer = ("측정 계획을 확인했습니다. 수집 작업은 별도 실행 승인이 필요합니다." if decision["language"] == "ko" else
+                          "Measurement plan confirmed. Acquisition requires a separate execution approval.")
             self.language = decision["language"]
             for key, value in updates.items():
                 store = c._setup_store()
@@ -243,8 +288,11 @@ class ResearchDialogue:
                 "goal": merged.get("goal"), "constraints": {k:v for k,v in updates.items() if k != "goal"}})
             if action in {"invite", "collect", "review"}:
                 purpose = {"invite": "begin_planning", "collect": "provide_inputs", "review": "run_review"}[action]
+                request = {"agreed_inputs": deepcopy(merged)}
+                if action == "review":
+                    request["review"] = research_review(c, merged, admitted, include_route=True)
                 self.pending = {"kind": "conversation", "pending_id": str(uuid4()), "purpose": purpose,
-                    "description": answer, "request": {"agreed_inputs": merged}}
+                    "description": answer, "request": request}
             elif action == "decline":
                 self.pending = None
             # A system question/answer retains the prior pending request unchanged.
@@ -254,23 +302,37 @@ class ResearchDialogue:
                 "model": response.model, "ok": True, "requires_design_inputs": action == "collect"})
             await c.emit_runtime_event(event_type="planning_setup_changed", message="Conversation inputs updated.",
                 payload={"setup": c._planning_setup_projection()})
+            if persist:
+                try:
+                    if confirmation:
+                        if research_review(c, merged, admitted, include_route=False) != reviewed["identity"]:
+                            raise ResearchReviewChanged("Measurement evidence changed during confirmation. Request a new review.")
+                        # Only a completed conversation checkpoint may carry the planning receipt.
+                        reviewed["confirmed_measurement_sha256"] = confirmation
+                    planning_recovery.finish_turn(self, consumed=action == "execute" and not confirmation)
+                except (OSError, ValueError, RuntimeError):
+                    if confirmation:
+                        reviewed.pop("confirmed_measurement_sha256", None)
+                    raise
         except (ValueError, TypeError, KeyError, RuntimeError) as exc:
             self.last_error = {"reason": str(exc), "model_response": getattr(locals().get("response"), "text", "")}
-            failure = "Could not complete this conversation turn. Please retry."
+            failure = str(exc) if isinstance(exc, ResearchReviewChanged) else "Could not complete this conversation turn. Please retry."
             if self.session_id == c._planning_session_id:
                 if "recorded_entry" not in locals():
                     c._record_planning_message({"role": "operator", "content": message, "conversation_input": True})
                 await c._append_planning_message({"role": "orchestrator", "content": failure, "ok": False})
             return {"ok": False, "message": failure,
                     "error_type": type(exc).__name__, "session": c.planning_snapshot()}
+        if confirmation:
+            return {"ok": True, "status": "measurement_plan_confirmed", "message": answer, "session": c.planning_snapshot()}
         if action == "execute":
             if committed_scope != c._planning_intake_scope():
                 return {"ok": False, "message": "Request changed before execution; review the current conversation."}
             self.pending = None
-            admitted = with_initial_design({**(constraints or {}), **{k:v for k,v in merged.items() if k != "goal"}, **self.test_policy})
             return await c._planning_message_locked(message=message, goal=merged.get("goal") or goal,
                 constraints=admitted, session_id=c._planning_session_id,
-                intake={"intent": "start_run"}, intake_scope=c._planning_intake_scope(), recorded_entry=recorded_entry)
+                intake={"intent": "start_run"}, research_identity=pending["request"]["review"]["identity"],
+                intake_scope=c._planning_intake_scope(), recorded_entry=recorded_entry)
         return {"ok": True, "message": answer, "session": c.planning_snapshot()}
 
 

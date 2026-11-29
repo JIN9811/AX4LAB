@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+from tempfile import NamedTemporaryFile
 from pathlib import Path
 from typing import Any
 
@@ -109,12 +110,22 @@ class ObjectiveStore:
 
     def save_spec(self, spec: ObjectiveSpec) -> Path:
         path = self._artifact_path(spec.objective_id, spec.version, "spec")
-        if path.exists():
-            current = ObjectiveSpec.model_validate(self._read_json(path))
-            if current != spec:
-                raise ObjectiveConflict(f"objective {spec.objective_id} v{spec.version} is immutable")
-            return path
-        self._atomic_json(path, spec.model_dump(mode="json"))
+        # Publish only complete immutable versions, including when two editors reserve the same version.
+        with NamedTemporaryFile(dir=path.parent, mode="w", encoding="utf-8") as staged:
+            json.dump(spec.model_dump(mode="json"), staged, ensure_ascii=True, indent=2, sort_keys=True)
+            staged.write("\n")
+            staged.flush()
+            os.fsync(staged.fileno())
+            try:
+                os.link(staged.name, path)
+            except FileExistsError:
+                if ObjectiveSpec.model_validate(self._read_json(path)) != spec:
+                    raise ObjectiveConflict(f"objective {spec.objective_id} v{spec.version} is immutable")
+            descriptor = os.open(path.parent, os.O_RDONLY)
+            try:
+                os.fsync(descriptor)
+            finally:
+                os.close(descriptor)
         return path
 
     def load_spec(self, objective_id: str, version: int | None = None) -> ObjectiveSpec:

@@ -783,6 +783,8 @@ class LangGraphRunLoop:
         module_root: str | Path | None = None,
         run_orchestrator_before_design: bool | None = None,
         owner_catalog: OwnerCatalog | None = None,
+        is_current_state: Callable[[OrchestratorState], bool] | None = None,
+        planning_publication=None,
         decision_settings: dict | None = None,
         module_configs: Mapping[str, Mapping[str, Any]] | None = None,
     ) -> None:
@@ -794,6 +796,8 @@ class LangGraphRunLoop:
         self._max_retry_per_stage = max_retry_per_stage
         self._interval_seconds = interval_seconds
         self._on_event = on_event
+        self._is_current_state = is_current_state
+        self._planning_publication = planning_publication
         self._run_orchestrator_before_design = run_orchestrator_before_design
         self._module_root = self._resolve_module_root(module_root)
         self._graph_config = self._load_config(graph_config_path)
@@ -1053,8 +1057,8 @@ class LangGraphRunLoop:
 
     def _graph_config_digest(self) -> str:
         """Return a stable digest for the active runtime graph config."""
-        payload = json.dumps(self._graph_config.model_dump(mode="json"), ensure_ascii=True, sort_keys=True, default=str)
-        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+        from orchestrator.approval_binding import graph_config_digest
+        return graph_config_digest(self._graph_config)
 
     def _pre_run_gate_payload(self) -> dict[str, Any]:
         """Build the graph-wide Guardian pre-run contract payload."""
@@ -1684,6 +1688,14 @@ class LangGraphRunLoop:
         if guardian.get("decision") != "continue" or guardian.get("action") not in {"recover", "retry"}:
             previous = self._state.run_metadata.get("guardian_recovery_wait")
             if isinstance(previous, dict) and previous.get("run_id") == self._state.run_id and previous.get("loop_id") == self._state.loop_count:
+                if previous.get("status") == "waiting" and guardian.get("decision") == "continue":
+                    from agents.core.guardian.agent import GuardianAgent
+                    from orchestrator.approval_binding import fingerprint
+                    if (previous.get("route_digest") != fingerprint(self.approval_binding(stage))
+                            or GuardianAgent._resolve_graph_gate_pressure(self._state)["status"] == "fail"):
+                        self._state.is_paused = True
+                        status.state, status.success = "waiting", None
+                        return True
                 previous["status"] = "resolved" if guardian.get("decision") == "continue" else "stopped"
             return False
         record = {
@@ -1693,11 +1705,21 @@ class LangGraphRunLoop:
             "action": guardian["action"], "reason": guardian.get("reason", "Recovery review required"),
             "graph_gate_pressure": compact_runtime_payload(guardian.get("graph_gate_pressure", {})),
         }
+        from orchestrator.approval_binding import fingerprint
+        binding = self.approval_binding(stage)
+        record["condition_id"] = fingerprint([record["run_id"], self._state.experiment_id,
+                                              record["loop_id"], stage.value, record["specimen_id"]])
+        record["route_digest"] = fingerprint(binding)
+        record["revision"] = fingerprint([binding, record["action"], record["reason"], record["graph_gate_pressure"]])
+        previous = self._state.run_metadata.get("guardian_recovery_wait") or {}
+        repeated = all(previous.get(key) == record[key] for key in ("status", "condition_id", "revision"))
         self._state.run_metadata["guardian_recovery_wait"] = record
         self._state.stage = Stage.GUARDIAN
         self._state.is_paused = True
         status.state, status.success = "waiting", None
         status.last_result = str(record["reason"])
+        if repeated:
+            return True
         await self._emit(
             event_type="operator_input_required",
             message="Guardian recovery requires review; retaining the current specimen and cycle. No new fabrication started.",
@@ -1865,7 +1887,8 @@ class LangGraphRunLoop:
             if incident_id:
                 seen.add(incident_id)
             self._append_guardian_event(copied)
-        del stored[:-100]
+        from policies.guardian_condition import open_incident, trim_recent
+        trim_recent(stored, 100, open_incident)
 
     @staticmethod
     def _guardian_gate_event_level(gate: dict[str, Any]) -> str:
@@ -1885,15 +1908,25 @@ class LangGraphRunLoop:
             approvals = {}
             self._state.run_metadata["runtime_approvals"] = approvals
         gate_id = str(gate.get("gate_id") or make_event_id())
-        gate_key = f"guardian:{gate.get('stage', self._state.stage.value)}:{gate.get('phase', '')}:{gate.get('tool') or gate.get('agent') or 'runtime'}:{gate_id}"
-        existing = approvals.get(gate_key) if isinstance(approvals.get(gate_key), dict) else None
-        if existing:
-            return existing
+        from policies.guardian_condition import condition_id, evaluated_at, revision
+        identity, evidence = condition_id(gate), revision(gate)
+        stage = Stage(gate.get("stage") or self._state.stage.value)
+        binding = self.approval_binding(stage)
+        gate_key = f"guardian:{identity}"
+        existing = approvals.get(gate_key)
+        if isinstance(existing, dict):
+            old_time = evaluated_at(existing.get("guardian_gate") or {})
+            new_time = evaluated_at(gate)
+            if (old_time is not None and (new_time is None or new_time <= old_time)
+                    or existing.get("status") == "pending" and existing.get("revision") == evidence
+                    and existing.get("binding") == binding):
+                return existing
         approval_id = gate_id.replace("guardian-gate-", "approval-", 1) if gate_id.startswith("guardian-gate-") else make_event_id().replace("evt-", "approval-", 1)
         record = {
             "approval_id": approval_id,
             "gate_key": gate_key,
             "source": "guardian_gate",
+            "condition_id": identity, "revision": evidence, "binding": binding,
             "stage": gate.get("stage", self._state.stage.value),
             "phase": gate.get("phase", ""),
             "tool": gate.get("tool", ""),
@@ -1908,12 +1941,10 @@ class LangGraphRunLoop:
             "requested_at": datetime.now(timezone.utc).isoformat(),
         }
         approvals[gate_key] = record
-        queue = self._state.run_metadata.setdefault("guardian_approval_queue", [])
-        if not isinstance(queue, list):
-            queue = []
-            self._state.run_metadata["guardian_approval_queue"] = queue
-        queue.append(record)
-        del queue[:-100]
+        # Legacy dashboards consume this short projection. Runtime approvals own review state.
+        self._state.run_metadata["guardian_approval_queue"] = [
+            item for item in approvals.values() if isinstance(item, dict) and item.get("source") == "guardian_gate"
+        ][-100:]
         return record
 
     def _record_tool_call_snapshot(self, record: dict[str, Any]) -> None:
@@ -1929,20 +1960,45 @@ class LangGraphRunLoop:
         del records[:-200]
         self._append_guardian_event(copied)
 
-    def _record_guardian_gate_snapshot(self, gate: dict[str, Any]) -> None:
+    def _record_guardian_gate_snapshot(self, gate: dict[str, Any]) -> tuple[bool, dict | None]:
         """Persist a Guardian gate from synchronous tool-call sidecars."""
         gates = self._state.run_metadata.setdefault("guardian_gates", [])
         if not isinstance(gates, list):
             gates = []
             self._state.run_metadata["guardian_gates"] = gates
+        from policies.guardian_condition import evaluated_at, open_blocker, revision, trim_recent
+        gate_id = gate.get("gate_id")
+        previous = next((row for row in reversed(gates) if isinstance(row, dict) and gate_id and row.get("gate_id") == gate_id), None)
+        if previous is not None:
+            if revision(previous) != revision(gate):
+                self._state.safe_stop_requested = self._state.is_paused = True
+                raise ValueError("Conflicting Guardian evidence for the same evaluation ID")
+            return False, None
+        input_revision = (gate.get("audit_log") or {}).get("input_revision")
+        if open_blocker(gate) and input_revision:
+            evidence = revision(gate)
+            for prior in reversed(gates):
+                if isinstance(prior, dict) and open_blocker(prior) and (prior.get("audit_log") or {}).get("input_revision") == input_revision and revision(prior) == evidence:
+                    return False, None
+        if gate.get("decision") == "allow":
+            from policies.guardian_condition import condition_id
+            reviews = self._state.run_metadata.get("runtime_approvals") or {}
+            if f"guardian:{condition_id(gate)}" in reviews:
+                from orchestrator.approval_binding import fingerprint
+                gate.setdefault("audit_log", {})["reviewed_route_digest"] = fingerprint(self.approval_binding(Stage(gate["stage"])))
         gates.append(gate)
         from policies.guardian_gate_lifecycle import resolve_image_rechecks
         resolve_image_rechecks(gates, self._state.run_metadata.get("incident_records", []))
-        del gates[:-200]
-        self._state.run_metadata["latest_guardian_gate"] = gate
-        decision = gate.get("guardian_decision")
-        if isinstance(decision, dict):
-            self._state.run_metadata["latest_guardian_gate_decision"] = decision
+        if (gate.get("audit_log") or {}).get("agent_completion"):
+            from policies.guardian_gate_lifecycle import resolve_completed_retries
+            resolve_completed_retries(gates, self._state.run_metadata.get("incident_records", []),
+                                      self._state.run_metadata.get("corrective_actions", []))
+        trim_recent(gates, 200, open_blocker)
+        latest = self._state.run_metadata.get("latest_guardian_gate") or {}
+        previous_time, current_time = evaluated_at(latest), evaluated_at(gate)
+        if not latest or previous_time is None or (current_time is not None and current_time >= previous_time):
+            self._state.run_metadata["latest_guardian_gate"] = gate
+            self._state.run_metadata["latest_guardian_gate_decision"] = gate.get("guardian_decision") or {}
         contract = gate.get("guardian_contract")
         if isinstance(contract, dict):
             contracts = self._state.run_metadata.setdefault("guardian_contracts", [])
@@ -1963,44 +2019,16 @@ class LangGraphRunLoop:
         incident_records = [item for item in incidents if isinstance(item, dict)]
         if incident_records:
             self._record_incident_records(incident_records)
-        self._queue_guardian_approval(gate)
+        return True, self._queue_guardian_approval(gate)
 
     async def _record_guardian_gate_result(self, gate: dict[str, Any]) -> None:
         """Persist and emit one Guardian graph-wide gate decision."""
-        gates = self._state.run_metadata.setdefault("guardian_gates", [])
-        if not isinstance(gates, list):
-            gates = []
-            self._state.run_metadata["guardian_gates"] = gates
-        gates.append(gate)
-        from policies.guardian_gate_lifecycle import resolve_image_rechecks
-        resolve_image_rechecks(gates, self._state.run_metadata.get("incident_records", []))
-        del gates[:-200]
-        self._state.run_metadata["latest_guardian_gate"] = gate
+        recorded, approval_record = self._record_guardian_gate_snapshot(gate)
+        if not recorded:
+            return
         decision = gate.get("guardian_decision")
-        if isinstance(decision, dict):
-            self._state.run_metadata["latest_guardian_gate_decision"] = decision
         contract = gate.get("guardian_contract")
-        if isinstance(contract, dict):
-            contracts = self._state.run_metadata.setdefault("guardian_contracts", [])
-            if not isinstance(contracts, list):
-                contracts = []
-                self._state.run_metadata["guardian_contracts"] = contracts
-            contracts.append(contract)
-            del contracts[:-200]
-        corrective_actions = gate.get("corrective_actions") if isinstance(gate.get("corrective_actions"), list) else []
-        if corrective_actions:
-            stored_actions = self._state.run_metadata.setdefault("corrective_actions", [])
-            if not isinstance(stored_actions, list):
-                stored_actions = []
-                self._state.run_metadata["corrective_actions"] = stored_actions
-            stored_actions.extend(item for item in corrective_actions if isinstance(item, dict))
-            del stored_actions[:-200]
-        incidents = gate.get("incident_records") if isinstance(gate.get("incident_records"), list) else []
-        incident_records = [item for item in incidents if isinstance(item, dict)]
-        if incident_records:
-            self._record_incident_records(incident_records)
-        approval_record = self._queue_guardian_approval(gate)
-
+        incident_records = [item for item in gate.get("incident_records") or [] if isinstance(item, dict)]
         level = self._guardian_gate_event_level(gate)
         await self._emit(
             event_type="guardian.gate",
@@ -2750,6 +2778,67 @@ class LangGraphRunLoop:
         return not (transport == "real" and bool(paths & physical_paths))
 
 
+    def approval_binding(self, stage: Stage) -> dict[str, Any]:
+        from orchestrator.approval_binding import module_binding
+        from utils.vision_cycle_runtime import current_request
+        binding = module_binding(self._state, stage, self._graph_config, self._graph_config_digest(),
+                                 self._module_configs, self._owner_module_configs)
+        request = current_request(self._state) if stage == Stage.DESIGN else None
+        if request:
+            binding["vision_preparation"] = dict(request)
+            from workspaces.design.profile_reference import publication_pin
+            selected = publication_pin(self._state.run_metadata.get("orchestrator_design_contract") or {})
+            if selected:
+                binding["planning_design"] = selected
+        return binding
+
+    def vision_preparation_is_current(self, request):
+        from utils.vision_cycle_runtime import plan_cycle_vision_runtime, VisionPreparationHold
+        try:
+            return plan_cycle_vision_runtime(self._state, self._ctx, request["cycle"]) == request
+        except (VisionPreparationHold, KeyError, TypeError, ValueError):
+            return False
+
+    async def _hold_vision_preparation(self, request, cycle, status, reason):
+        from utils.vision_cycle_runtime import RECEIPT
+        self._state.run_metadata[RECEIPT] = {"request": request, "cycle": cycle, "status": "held", "reason": reason}
+        self._state.is_paused = True
+        status.state, status.success, status.last_result = "blocked", False, reason
+        await self._emit(event_type="vision_preparation.held", message=reason,
+                         payload={"stage": Stage.DESIGN.value, "cycle": cycle}, level="WARNING")
+
+    def _vision_preparation_approval(self):
+        state = self._state
+        if (state.stage != Stage.DESIGN or state.is_paused or state.stop_requested or state.safe_stop_requested
+                or state.emergency_stop_requested or state.run_metadata.get("active_safety_sources")):
+            return None
+        if self._is_current_state and not self._is_current_state(state):
+            return None
+        pre_gate = guardian_gate(state=state, stage=Stage.DESIGN.value, phase="pre",
+                                 agent=self._agent_name_for_stage(Stage.DESIGN),
+                                 payload={"module_runtime": self._module_runtime_payload(Stage.DESIGN)})
+        if pre_gate.get("decision") not in {"allow", "allow_with_warning"}:
+            return None
+        binding = self.approval_binding(Stage.DESIGN)
+        request = binding.get("vision_preparation")
+        if not request or not self.vision_preparation_is_current(request):
+            return None
+        approvals = state.run_metadata.get("runtime_approvals") or {}
+        matches = [gate.get("approval_id") for gate in approvals.values() if isinstance(gate, dict)
+                   and gate.get("source") == "module_gate" and gate.get("status") == "approved"
+                   and gate.get("binding") == binding]
+        return matches[0] if len(matches) == 1 else None
+
+    def remember_approval_route(self, binding):
+        metadata = self._state.run_metadata
+        if (metadata.get("module_approval_route") or {}).get("graph_digest") != binding["graph_digest"]:
+            graph = self._graph_config
+            metadata["module_approval_route"] = {
+                "graph_digest": binding["graph_digest"], "entry": graph.entry_node,
+                "finish": list(graph.finish_nodes),
+                "edges": [[edge.source, edge.target, edge.condition] for edge in graph.edges],
+            }
+
     async def _module_approval_ready(
         self,
         *,
@@ -2760,15 +2849,27 @@ class LangGraphRunLoop:
     ) -> bool:
         """Enforce module.safety.requires_human_approval before executing a stage."""
         safety = module_runtime.get("safety") if isinstance(module_runtime.get("safety"), dict) else {}
-        if not bool(safety.get("requires_human_approval")):
-            return True
-
         approvals = self._state.run_metadata.setdefault("runtime_approvals", {})
         if not isinstance(approvals, dict):
             approvals = {}
             self._state.run_metadata["runtime_approvals"] = approvals
         gate_key = self._approval_gate_key(stage, module_runtime)
         gate = approvals.get(gate_key) if isinstance(approvals.get(gate_key), dict) else None
+        if gate is None:
+            # A module rename or relaxed safety setting must still invalidate its earlier approval.
+            for previous_key, previous in approvals.items():
+                previous_binding = previous.get("binding", {}) if isinstance(previous, dict) else {}
+                if (previous_binding.get("stage"), previous_binding.get("loop")) == (stage.value, self._state.loop_count):
+                    gate_key, gate = previous_key, previous
+                    break
+        from utils.vision_cycle_runtime import APPROVAL_REASON, current_request
+        vision_request = current_request(self._state) if stage == Stage.DESIGN else None
+        if not gate and not safety.get("requires_human_approval") and not vision_request:
+            return True
+        binding = self.approval_binding(stage)
+        if gate and gate.get("status") in {"approved", "pending"} and gate.get("binding") != binding:
+            # Replace the approval ID as well as the snapshot so stale tabs cannot consent.
+            gate = None
         if gate and str(gate.get("status") or "") == "approved":
             return True
         if gate and str(gate.get("status") or "") in {"rejected", "cancelled"}:
@@ -2792,17 +2893,16 @@ class LangGraphRunLoop:
             return False
 
         if not gate:
-            approval_id = make_event_id().replace("evt-", "approval-", 1)
-            gate = {
-                "approval_id": approval_id,
-                "gate_key": gate_key,
-                "stage": stage.value,
-                "module_id": module_runtime.get("module_id", stage.value),
-                "agent": agent_name,
-                "status": "pending",
-                "requested_at": datetime.now(timezone.utc).isoformat(),
-                "safety": safety,
-            }
+            from orchestrator.approval_binding import pending_module_gate
+            self.remember_approval_route(binding)
+            reason = APPROVAL_REASON if vision_request else "module.safety.requires_human_approval is enabled"
+            gate = pending_module_gate(binding, gate_key=gate_key, stage=stage.value,
+                                       module_id=module_runtime.get("module_id", stage.value),
+                                       agent=agent_name, safety=deepcopy(safety),
+                                       title=f"Human approval required: {stage.value}",
+                                       reason=reason,
+                                       safety_class="module_safety_gate")
+            approval_id = gate["approval_id"]
             approvals[gate_key] = gate
             self._state.is_paused = True
             status.state = "waiting_approval"
@@ -2814,7 +2914,7 @@ class LangGraphRunLoop:
                     "approval_id": approval_id,
                     "gate_key": gate_key,
                     "title": f"Human approval required: {stage.value}",
-                    "reason": "module.safety.requires_human_approval is enabled",
+                    "reason": reason,
                     "stage": stage.value,
                     "node_id": stage.value,
                     "module_id": module_runtime.get("module_id", ""),
@@ -3271,6 +3371,18 @@ class LangGraphRunLoop:
                 level="WARNING",
             )
             return
+        from utils.vision_cycle_runtime import (
+            current_request, prepare_cycle_vision_runtime, require_unclaimed_local_cycle, VisionPreparationHold,
+        )
+        request = current_request(self._state) if stage == Stage.DESIGN else None
+        if stage == Stage.DESIGN and not request:
+            cycle = (self._state.run_metadata.get("orchestrator_design_contract") or {}).get("cycle_index")
+            if type(cycle) is int and cycle > 0:
+                try:
+                    require_unclaimed_local_cycle(self._run_dir(), cycle)
+                except VisionPreparationHold as exc:
+                    await self._hold_vision_preparation(None, cycle, status, str(exc))
+                    return
         if not await self._module_approval_ready(stage=stage, agent_name=agent_name, module_runtime=module_runtime, status=status):
             return
         await self._emit(
@@ -3290,6 +3402,13 @@ class LangGraphRunLoop:
                 status.state = "waiting"
                 return
             await self._execute_module_internal_steps(stage=stage, agent_name=agent_name, module_runtime=module_runtime)
+            if request:
+                try:
+                    await prepare_cycle_vision_runtime(self._state, self._ctx, request["cycle"],
+                        run_dir=self._run_dir(), authorize=self._vision_preparation_approval)
+                except VisionPreparationHold as exc:
+                    await self._hold_vision_preparation(request, request["cycle"], status, str(exc))
+                    return
             ctx = self._context_for_stage(stage)
             result = await agent.run(self._state, ctx)
             result_data = result.data if isinstance(result.data, dict) else {}
@@ -3365,12 +3484,6 @@ class LangGraphRunLoop:
                 from policies.guardian_gate_lifecycle import complete_agent_attempt
                 complete_agent_attempt(post_gate, result_data)
             await self._record_guardian_gate_result(post_gate)
-            from policies.guardian_gate_lifecycle import resolve_completed_retries
-            resolve_completed_retries(
-                self._state.run_metadata.get("guardian_gates", []),
-                self._state.run_metadata.get("incident_records", []),
-                self._state.run_metadata.get("corrective_actions", []),
-            )
             log_agent_event(
                 self._logger,
                 run_id=self._state.run_id,
@@ -3566,9 +3679,13 @@ class LangGraphRunLoop:
                 payload={"node_id": "guardian", "status": "done"},
             )
             return
+        if self._planning_publication and await self._planning_publication(self):
+            return
         result = await self._compiled_graph.ainvoke({"state": self._state})
         if isinstance(result, dict) and isinstance(result.get("state"), OrchestratorState):
             self._state = result["state"]
+        if self._planning_publication and self._state.stage == Stage.SPECIMEN:
+            await self._planning_publication(self)
 
     async def run(self) -> OrchestratorState:
         """Run until complete/error/stop_requested using the compiled LangGraph runtime."""

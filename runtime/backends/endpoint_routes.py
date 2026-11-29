@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 from copy import deepcopy
+import ipaddress
+from urllib.parse import urlsplit
 
 
 def endpoint_ref(endpoint_id: str) -> str:
@@ -83,3 +85,12 @@ def normalize_roles(config: dict) -> dict:
     cfg['task_routes'] = {task: ('worker' if role == 'e4b' else role)
                           for task, role in cfg.get('task_routes', {}).items()}
     return cfg
+
+
+def is_loopback_url(url: str) -> bool:
+    try:
+        parts = urlsplit(url)
+        return (parts.scheme in {"http", "https"} and not parts.username and not parts.password
+                and ipaddress.ip_address(parts.hostname or "").is_loopback)
+    except ValueError:
+        return False

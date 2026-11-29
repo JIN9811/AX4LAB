@@ -15,14 +15,20 @@ import signal
 import time
 
 
+def read_episode_info(dataset: Path) -> dict:
+    with (dataset / "meta/info.json").open(encoding="utf-8") as stream:
+        info = json.load(stream)
+    if not isinstance(info, dict) or not str(info.get("codebase_version", "")).startswith("v2."):
+        raise ValueError("Managed replay requires a local LeRobot v2 episode.")
+    return info
+
+
 def load_episode(root: Path, episode_index: int) -> dict:
     """Read and validate one local v2 episode; never download or alter the source."""
     import pyarrow.parquet as pq
 
     root = Path(root).expanduser().resolve()
-    info = json.loads((root / "meta/info.json").read_text())
-    if not str(info.get("codebase_version", "")).startswith("v2."):
-        raise ValueError("Managed replay requires a local LeRobot v2 episode.")
+    info = read_episode_info(root)
     if episode_index < 0 or episode_index >= int(info["total_episodes"]):
         raise ValueError("Replay episode is outside the dataset.")
     fps = float(info["fps"])

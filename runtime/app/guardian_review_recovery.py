@@ -7,7 +7,8 @@ import json
 from pathlib import Path
 
 from orchestrator.state import Stage
-from policies.guardian_gate_lifecycle import resolve_image_rechecks
+from policies.guardian_condition import recovery_inputs
+from policies.guardian_gate_lifecycle import resolve_completed_retries, resolve_image_rechecks
 
 
 def validate_boundary(controller):
@@ -78,9 +79,10 @@ def reconciled_gates(state, log_path):
             gates[index] = full
     incidents = deepcopy(state.run_metadata.get("incident_records") or [])
     resolve_image_rechecks(gates, incidents)
+    resolve_completed_retries(gates, incidents, [])
     blocked = [g for g in gates if g.get("decision") in {"block", "safe_stop"}]
     if not blocked or any((g.get("audit_log") or {}).get("lifecycle") != "resolved" or not (g.get("audit_log") or {}).get("resolved_by") for g in blocked):
-        raise ValueError("A blocking gate lacks a proven successful matching image recheck")
+        raise ValueError("A blocking gate lacks a proven matching completion")
     return gates, incidents
 
 
@@ -117,7 +119,8 @@ def prepare(controller):
     controller._state.run_metadata["guardian_gates"] = gates
     controller._state.run_metadata["incident_records"] = incidents
     controller._state.run_metadata["guardian_review_retry"] = {
-        "run_id": boundary[0], "experiment_id": boundary[1], "cycle": boundary[2], "status": "ready"}
+        "run_id": boundary[0], "experiment_id": boundary[1], "cycle": boundary[2], "status": "ready",
+        "reviewed_inputs": recovery_inputs(controller._state)}
     return {"ok": True, "status": "guardian_recheck_ready", "run_id": boundary[0], "actuation_performed": False}
 
 
@@ -130,11 +133,30 @@ async def resume_review(controller):
         if (marker.get("run_id"), marker.get("experiment_id"), marker.get("cycle")) != boundary or marker.get("status") != "ready":
             raise ValueError("Guardian recovery identity changed")
         from agents.core.guardian.agent import GuardianAgent
-        if GuardianAgent._resolve_graph_gate_pressure(controller._state)["status"] == "fail":
-            raise ValueError("An unresolved Guardian gate still blocks recovery")
+        state = controller._state
+        reviewed = marker.get("reviewed_inputs")
+        if not reviewed:
+            raise ValueError("Prepare a fresh Guardian review for this legacy checkpoint")
+        def recheck():
+            if (controller._state is not state or validate_boundary(controller) != boundary
+                    or state.run_metadata.get("guardian_review_retry") is not marker
+                    or marker.get("status") != "ready" or recovery_inputs(state) != reviewed):
+                raise ValueError("Guardian review scope changed; prepare a new review")
+            if GuardianAgent._resolve_graph_gate_pressure(state)["status"] == "fail":
+                raise ValueError("An unresolved Guardian gate still blocks recovery")
+        recheck()
         rejection = await controller._plc_service_start_rejection()
         if rejection:
             return rejection
+        recheck()
+        from app.run_recovery import claim_recovery, run_directory
+        try:
+            claim_recovery(run_directory(controller._deps.run_root, state.run_id),
+                           f"guardian_review_{boundary[2]}.claim",
+                           {"run_id": boundary[0], "experiment_id": boundary[1], "cycle": boundary[2],
+                            "reviewed_inputs": reviewed})
+        except FileExistsError as exc:
+            raise ValueError("Guardian continuation already claimed; reconcile its outcome") from exc
         context = controller._state.run_metadata["_planning_resume_context"]
         controller._state.is_paused = False
         marker["status"] = "running"

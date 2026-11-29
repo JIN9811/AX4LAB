@@ -46,6 +46,7 @@ def write_legacy_gyroid(request, stl_path):
     if report is None:
         raise ValueError("Legacy Gyroid requires numpy, scikit-image and trimesh; no fallback allowed")
     return {"method": "legacy_gyroid_writer", "legacy": report,
+            "grid_shape": report["tpms_resolution"], "sampling": "legacy_adaptive",
             "thickness_status": "normal_calibrated_target_not_independent_measurement",
             "density_status": "sampled_estimate", "orientation": "legacy_z_field_rotation_before_clipping"}
 
@@ -66,6 +67,8 @@ def generate_tool(payload: dict) -> dict:
     request = normalize_request(payload.get("geometry_request"), catalog)
     identity = {key: payload[key] for key in ("run_id", "candidate_id", "specimen_id", "experiment_id", "job_id")
                 if key in payload}
+    from .profile_reference import profile_reference
+    identity.update(profile_reference(payload))
     output = Path(payload["output_dir"])
     from utils.compute_pool import compute_enabled, compute_sync
     render_preview = payload.get("render_preview", False)

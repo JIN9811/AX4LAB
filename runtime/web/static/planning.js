@@ -53,6 +53,8 @@ const liveBinderContextMenu = document.getElementById("live-binder-context-menu"
 const liveReportPanel = document.getElementById("live-report-panel");
 const liveBackendPanel = document.getElementById("live-backend-panel");
 const liveGraphPanel = document.getElementById("live-graph-panel");
+const liveRuntimeGraphContent = document.getElementById("live-runtime-graph-content") || liveGraphPanel;
+let acceptedRouteSession = null;
 const liveArtifactPanel = document.getElementById("live-artifact-panel");
 const liveTimelineDetailPanel = document.getElementById("live-timeline-detail-panel");
 const liveViewTabs = Array.from(document.querySelectorAll(".live-view-tab"));
@@ -455,7 +457,6 @@ let liveChatReadWatermarkCount = 0;
 let liveChatUnreadInitialized = false;
 let planningBootstrapStarted = false;
 let planningRefreshTimer = null;
-let planningFreshSessionInitialized = false;
 let planningPendingSpecimenInput = null;
 let planningHistoryHasMore = false;
 let planningHistoryTotal = 0;
@@ -1285,7 +1286,7 @@ function collectLiveBoxCache() {
   const boxes = {};
   let totalChars = 0;
   LIVE_BOX_CACHE_IDS.forEach((id) => {
-    const element = document.getElementById(id);
+    const element = id === "live-graph-panel" ? liveRuntimeGraphContent : document.getElementById(id);
     if (!element) return;
     const html = String(element.innerHTML || "");
     if (!html.trim() || html.length > LIVE_BOX_CACHE_MAX_ITEM_CHARS) return;
@@ -1349,7 +1350,7 @@ function restoreLiveBoxCache(boxCache) {
   let restored = false;
   applyCachedExpandedChatGroups(boxCache);
   Object.entries(boxes).forEach(([id, item]) => {
-    const element = document.getElementById(id);
+    const element = id === "live-graph-panel" ? liveRuntimeGraphContent : document.getElementById(id);
     if (!element || !item || typeof item.html !== "string") return;
     element.innerHTML = item.html;
     const scrollTop = Number(item.scrollTop || 0);
@@ -1493,8 +1494,6 @@ function persistLivePlanningCache(session = liveLastSession) {
 }
 
 function restoreCachedPlanningState() {
-  const params = new URLSearchParams(window.location.search);
-  if (params.get("fresh") === "1") return false;
   const storage = liveSessionStorage();
   const key = planningSessionCacheKey(ensurePlanningSessionId());
   if (!storage || !key) return false;
@@ -1518,7 +1517,7 @@ function restoreCachedPlanningState() {
     liveRecentEvents = Array.isArray(payload.recentEvents) ? payload.recentEvents : liveRecentEvents;
     liveGraphPayload = payload.graph || liveGraphPayload;
     applyCachedExpandedChatGroups(payload.ui || {});
-    applyPlanningSession(payload.session || {});
+    applyPlanningSession(payload.session || {}, { fromBrowserCache: true });
     const restoredBoxes = restoreLiveBoxCache(payload.boxes || null);
     if (restoredBoxes) persistLivePlanningCache(liveLastSession);
     setChatStatus("RESTORED", "idle", "Last browser-cached Live GUI state restored; server sync is running.");
@@ -1592,14 +1591,9 @@ function resetLiveRunScopedStateForAuthoritativeSession(serverSession = {}) {
 }
 
 function restoreLiveUiState() {
-  const params = new URLSearchParams(window.location.search);
   const storage = liveSessionStorage();
   if (!storage) return;
   try {
-    if (params.get("fresh") === "1") {
-      storage.removeItem(LIVE_UI_STATE_KEY);
-      return;
-    }
     const saved = JSON.parse(storage.getItem(LIVE_UI_STATE_KEY) || "{}");
     if (knownLiveAgent(saved.selectedAgent)) liveSelectedAgent = saved.selectedAgent;
     if (LIVE_VIEW_IDS.has(saved.currentView)) liveCurrentView = saved.currentView;
@@ -1789,13 +1783,8 @@ function persistPlanningSessionId(sessionId) {
 
 function ensurePlanningSessionId() {
   const key = "autonomousLivePlanningSessionId";
-  const params = new URLSearchParams(window.location.search);
   const storage = liveSessionStorage();
   try {
-    if (params.get("fresh") === "1" && !planningFreshSessionInitialized) {
-      if (storage) storage.removeItem(key);
-      planningFreshSessionInitialized = true;
-    }
     let existing = storage ? storage.getItem(key) : "";
     if (!existing) {
       existing = planningSessionId || `live-${Date.now()}-${Math.random().toString(16).slice(2)}`;
@@ -1909,6 +1898,10 @@ function collectOptionalConstraints() {
 
 function collectPlanningPayload(message, options = {}) {
   const constraints = collectOptionalConstraints();
+  if (planningMessageInput?.dataset.profileId && message === planningMessageInput.defaultValue.trim()) {
+    constraints.design_workspace_selection = {design_profile_id: planningMessageInput.dataset.profileId,
+      design_profile_revision: Number(planningMessageInput.dataset.profileRevision)};
+  }
   if (options.runtimeFollowupQueueOnly) {
     constraints.live_runtime_followup_queue_only = true;
     constraints.live_followup_source = "live_gui_busy_chat";
@@ -1919,6 +1912,10 @@ function collectPlanningPayload(message, options = {}) {
     backend: queryBackend,
     session_id: liveSetupSessionId || ensurePlanningSessionId(),
     constraints,
+    ...(acceptedRouteSession?.planning_session_id === (liveSetupSessionId || ensurePlanningSessionId())
+        && acceptedRouteSession.state.pending_request?.purpose === "route_design"
+      ? {expected_pending_id: acceptedRouteSession.state.pending_request.pending_id} : {}),
+    ...reviewActionPayload(message, researchReviewDialog?.dataset),
     ...(liveSetupEditContext ? { setup_context: { ...liveSetupEditContext } } : {}),
   };
 }
@@ -2601,11 +2598,17 @@ function renderChatGroupIcon(agent) {
   return `<img src="${escapeHtml(agent.iconPath)}" alt="" aria-hidden="true" loading="eager" onerror="this.replaceWith(document.createTextNode('${fallback}'))">`;
 }
 
+function planningChatContent(msg) {
+  const text = escapeHtml(normalizeDisplayText(msg.content)).replaceAll("\n", "<br />");
+  return msg.role === "operator" && msg.attachment
+    ? `${text}<br><small>${escapeHtml(msg.attachment.filename)}</small>` : text;
+}
+
 function renderPlanningChatMessageDetail(msg, messageIndex, controls = "") {
   const role = msg.role || "orchestrator";
   const model = msg.model ? ` / ${msg.model}` : "";
   const content = msg.content
-    ? escapeHtml(normalizeDisplayText(msg.content)).replaceAll("\n", "<br />")
+    ? planningChatContent(msg)
     : msg.pendingReasoning
       ? "응답을 준비하고 있습니다."
       : "";
@@ -2654,7 +2657,7 @@ function renderPlanningLoopArchiveMessageDetail(msg, messageIndex) {
 
 function renderOperatorPlanningMessage(msg, messageIndex) {
   const content = msg.content
-    ? escapeHtml(normalizeDisplayText(msg.content)).replaceAll("\n", "<br />")
+    ? planningChatContent(msg)
     : "";
   return `
     <article class="planning-chat-item operator planning-chat-operator-direct" data-chat-item-type="operator" data-message-index="${escapeHtml(String(messageIndex))}">
@@ -3605,7 +3608,7 @@ async function loadOlderPlanningMessages() {
   const previousHeight = planningChatLog.scrollHeight;
   const previousTop = planningChatLog.scrollTop;
   try {
-    const sessionId = encodeURIComponent(ensurePlanningSessionId());
+    const sessionId = encodeURIComponent(liveSetupSessionId || ensurePlanningSessionId());
     const res = await fetch(`/api/planning/messages?session_id=${sessionId}&before=${before}&limit=80`);
     if (!res.ok) throw new Error(`history HTTP ${res.status}`);
     const payload = await res.json();
@@ -4723,8 +4726,18 @@ function liveGraphPanelWidthKey() {
   return Math.round(panel.clientWidth || panel.getBoundingClientRect().width || 0);
 }
 
+function renderAcceptedRoutePlanning(session) {
+  if (liveCurrentView !== "graph" || window.AX4LABReplay) return;
+  const state = acceptedRouteSession?.state;
+  if (state?.run_id && state.run_id === session?.state?.run_id && acceptedRouteSession.planning_session_id === session.planning_session_id) {
+    const setup = liveSetupSnapshot?.session_id === acceptedRouteSession.planning_session_id ? liveSetupSnapshot : state.setup;
+    window.ExperimentalRoutePlanning?.render({...state, setup, planning_session_id: acceptedRouteSession.planning_session_id}, [...liveRunEvents.slice(-160), ...liveRecentEvents.slice(-160)]);
+  } else window.ExperimentalRoutePlanning?.render({}, []);
+}
+
 function renderActiveLiveCenterPanel(session = liveLastSession, options = {}) {
   if (!session) return;
+  renderAcceptedRoutePlanning(session);
   const key = liveCenterRenderKey(session);
   if (!options.force && liveCenterRenderKeys.get(liveCurrentView) === key) {
     if (liveCurrentView === "report") scheduleOrcEchartsRender();
@@ -4986,7 +4999,11 @@ function updateSelectedReportSectionDom() {
   liveReportPanel.querySelectorAll(".live-report-section[data-report-section-title]").forEach((section) => {
     const selected = section.dataset.reportSectionTitle === liveSelectedReportSectionTitle;
     section.classList.toggle("selected", selected);
-    section.setAttribute("aria-selected", selected ? "true" : "false");
+    if (section.hasAttribute("data-card-variant")) {
+      section.querySelector(":scope > .ar-report-card-head .ar-card-title-select").setAttribute("aria-pressed", String(selected));
+    } else {
+      section.setAttribute("aria-selected", String(selected));
+    }
   });
 }
 
@@ -6464,6 +6481,7 @@ function renderLiveChatContextStrip() {
 }
 
 function syncLiveSetupSession(session, options = {}) {
+  window.LiveChatAttachment?.sync(session);
   const canonical = session.planning_session_id;
   if (!canonical) return;
   if (liveSetupSessionId !== canonical) {
@@ -6554,11 +6572,16 @@ function renderLiveExperimentSetupPanel() {
   });
 }
 
-async function refreshLiveSetupState() {
+async function refreshLiveSetupState(scope) {
   const version = ++liveSetupTransportVersion;
-  const response = await fetch(`/api/planning/session?session_id=${encodeURIComponent(ensurePlanningSessionId())}`);
+  const sessionId = scope?.sessionId || liveSetupSessionId || ensurePlanningSessionId();
+  const response = await fetch(`/api/planning/session?session_id=${encodeURIComponent(sessionId)}`);
   if (!response.ok) throw new Error(`Setup refresh HTTP ${response.status}`);
-  applyPlanningSession(await response.json(), { setupVersion: version });
+  const session = await response.json();
+  if (scope && (liveLastSession?.planning_session_id !== sessionId || session.planning_session_id !== sessionId
+      || liveLastSession?.state?.run_id !== scope.runId || session.state?.run_id !== scope.runId
+      || version < liveSetupAppliedVersion)) return;
+  applyPlanningSession(session, { setupVersion: version });
 }
 
 async function onSetupBlockAction(action, block) {
@@ -7002,6 +7025,15 @@ function renderDashboardCard(title, body, options = {}) {
   const sectionTitle = String(options.sectionTitle || title || "Section");
   const selected = sectionTitle === liveSelectedReportSectionTitle;
   const sectionKey = reportSectionKey(sectionTitle);
+  const variant = options.variant;
+  const roleCard = variant === "controls" || variant === "recovery" || variant === "decision";
+  const selectionLabel = escapeHtml(`Select report section: ${sectionTitle}`);
+  const semantics = roleCard
+    ? `data-card-variant="${variant}" aria-label="${escapeHtml(sectionTitle)}"`
+    : `tabindex="0" role="button" aria-selected="${selected}" aria-label="${selectionLabel}"`;
+  const heading = roleCard
+    ? `<button type="button" class="ar-card-title-select" aria-label="${selectionLabel}" aria-pressed="${selected}">${escapeHtml(title)}</button>`
+    : escapeHtml(title);
   const eyebrow = options.eyebrow ? `<span class="ar-report-card-eyebrow">${escapeHtml(options.eyebrow)}</span>` : "";
   const meta = options.meta ? `<small>${escapeHtml(options.meta)}</small>` : "";
   const action = options.action || "";
@@ -7014,11 +7046,11 @@ function renderDashboardCard(title, body, options = {}) {
     }).join("")
     : "";
   return `
-    <section class="ar-report-card live-report-section ${dashboardSectionClass(options.span, options.tone)}${extraClass}${selected ? " selected" : ""}" data-report-section-title="${escapeHtml(sectionTitle)}" data-report-section-key="${escapeHtml(sectionKey)}"${dataAttrs} tabindex="0" role="button" aria-selected="${selected ? "true" : "false"}" aria-label="Select report section: ${escapeHtml(sectionTitle)}">
+    <section class="ar-report-card live-report-section ${dashboardSectionClass(options.span, options.tone)}${extraClass}${selected ? " selected" : ""}" data-report-section-title="${escapeHtml(sectionTitle)}" data-report-section-key="${escapeHtml(sectionKey)}"${dataAttrs} ${semantics}>
       <div class="ar-report-card-head">
         <div>
           ${eyebrow}
-          <h4>${escapeHtml(title)}</h4>
+          <h4>${heading}</h4>
           ${meta}
         </div>
         ${action}
@@ -15395,7 +15427,12 @@ async function runEquipmentLiveAction(action, button = null) {
         ? String(testPayload.message || testPayload.health?.message || "Bridge health test failed")
         : "";
     }
-    setChatStatus(testPayload && testPayload.ok === false ? "EQUIPMENT CHECK" : "EQUIPMENT READY", testPayload && testPayload.ok === false ? "warning" : "ok");
+    if (normalized === "refresh") {
+      const failed = Boolean(liveEquipmentRuntimeError);
+      setChatStatus(failed ? "EQUIPMENT REFRESH FAILED" : "EQUIPMENT REFRESHED", failed ? "warning" : "ok");
+    } else {
+      setChatStatus(testPayload && testPayload.ok === false ? "EQUIPMENT CHECK" : "EQUIPMENT READY", testPayload && testPayload.ok === false ? "warning" : "ok");
+    }
     return liveEquipmentRuntimeSnapshot;
   } catch (err) {
     liveEquipmentRuntimeError = String(err);
@@ -16456,7 +16493,7 @@ function renderGraphMiniPanel(session) {
   const focusKey = `${focusNodeId}|${state.stage || ""}`;
   const shouldFocusGraph = Boolean(focusNodeId && liveGraphFocusPending);
 
-  liveGraphPanel.innerHTML = `
+  liveRuntimeGraphContent.innerHTML = `
     <div class="live-graph-mini-wrap">
       <div class="runtime-card-section live-graph-summary-card">
         <h4>Active Graph</h4>
@@ -16843,11 +16880,127 @@ function renderAttentionApprovalCard(item, runId = "") {
       <small>${escapeHtml(item.stage || "approval")} · ${escapeHtml(item.approval_id || "-")}</small>
       <div class="button-row">
         <button class="btn primary live-approval-action" data-run-id="${escapeHtml(runId)}" data-approval-id="${escapeHtml(item.approval_id || "")}" data-decision="approved" title="Approve this runtime gate" aria-label="Approve this runtime gate" ${item.approval_id ? "" : "disabled"}>Approve</button>
-        <button class="btn live-approval-action" ${item.approval_id ? "" : "disabled"} data-run-id="${escapeHtml(runId)}" data-approval-id="${escapeHtml(item.approval_id || "")}" data-decision="cancelled" title="Revise this runtime gate" aria-label="Revise this runtime gate">Revise</button>
+        <button class="btn live-approval-action" ${item.approval_id ? "" : "disabled"} data-run-id="${escapeHtml(runId)}" data-approval-id="${escapeHtml(item.approval_id || "")}" data-decision="cancelled" title="Cancel this runtime gate" aria-label="Cancel this runtime gate">Cancel</button>
         <button class="btn warning live-approval-action" data-run-id="${escapeHtml(runId)}" data-approval-id="${escapeHtml(item.approval_id || "")}" data-decision="rejected" title="Reject this runtime gate" aria-label="Reject this runtime gate" ${item.approval_id ? "" : "disabled"}>Reject</button>
       </div>
     </article>
   `;
+}
+
+const researchReviewButton = document.getElementById("live-research-review-open");
+const researchReviewDialog = document.getElementById("live-research-review");
+researchReviewButton?.addEventListener("click", () => {
+  if (researchReviewDialog.dataset.objectiveKey) {
+    researchReviewDialog.dataset.viewedObjective = researchReviewDialog.dataset.objectiveKey;
+  }
+  researchReviewDialog.showModal();
+});
+
+function reviewActionPayload(message, data) {
+  const actions = new Map([["목표 변경 확인","confirm"], ["목표 변경 취소","cancel"],
+                           ["Confirm objective change","confirm"], ["Cancel objective change","cancel"]]);
+  const action = actions.get(message.trim());
+  if (action) {
+    return data?.objectiveKey && data.viewedObjective === data.objectiveKey
+      ? {campaign_review_action: {action, review_sha256: data.objectiveKey}}
+      : {};
+  }
+  return data?.pendingId ? {expected_pending_id:data.pendingId} : {};
+}
+
+function campaignReviewHtml(edit) {
+  const effects = {review_again:"별도 승인 필요", unchanged:"기존 승인 유지", replacement_required:"새 측정 경로 검토까지 보류"};
+  const branches = Object.entries(edit.impact).map(([source, effect]) =>
+    `<li>${escapeHtml(source.toUpperCase())} · ${escapeHtml(effects[effect] || effect)}</li>`).join("");
+  let note = "내용을 확인한 뒤 창을 닫고 채팅에 ‘목표 변경 확인’ 또는 ‘목표 변경 취소’를 입력하세요.";
+  if (edit.status === "reconciliation_required") note = "적용 결과 확인이 필요합니다. 자동으로 재시도하지 않습니다.";
+  else if (edit.stale) note = "기존 목표 또는 초안이 바뀌었습니다. 최신 상태에서 다시 제안해 주세요.";
+  const strain = edit.protocol.strain_interval.map(value => `${Number((100 * value).toFixed(6))}%`).join("–");
+  return `<section><h3>연구 목표 변경 · v${escapeHtml(edit.version)}</h3><p>${escapeHtml(edit.edit.quote)}</p>
+    <p>하중 축 ${escapeHtml(edit.protocol.axis)} · 변형률 ${escapeHtml(strain)} · ${escapeHtml(edit.protocol.geometry_reference)}</p>
+    <p>${escapeHtml(JSON.stringify(edit.criteria))}</p>
+    <ul>${branches}</ul><p>${escapeHtml(note)}</p><small>SHA-256 <code>${escapeHtml(edit.sha256)}</code></small></section>`;
+}
+
+function renderResearchReview(state) {
+  if (!researchReviewButton || !researchReviewDialog) return;
+  const pending = state.pending_request;
+  const request = pending?.purpose === "run_review" ? pending.request : null;
+  const review = request?.review;
+  const gate = state.module_approval;
+  const objective = gate ? null : state.campaign_objective_review;
+  const objectiveKey = objective && !objective.stale && objective.status === "pending" ? objective.sha256 : "";
+  if (researchReviewDialog.dataset.objectiveKey !== objectiveKey) delete researchReviewDialog.dataset.viewedObjective;
+  researchReviewDialog.dataset.objectiveKey = objectiveKey;
+  const visible = !window.AX4LABReplay && Boolean(gate || review || objective);
+  researchReviewButton.hidden = !visible;
+  if (visible && review && !gate) researchReviewDialog.dataset.pendingId = pending.pending_id;
+  else delete researchReviewDialog.dataset.pendingId;
+  if (!visible) {
+    if (researchReviewDialog.open) researchReviewDialog.close();
+    delete researchReviewDialog.dataset.reviewKey;
+    return;
+  }
+  const stale = review && state.setup?.revision !== review.identity.setup_revision;
+  const key = JSON.stringify([state.run_id, gate?.approval_id, pending?.pending_id, review?.confirmed_measurement_sha256, stale, objective?.sha256, objective?.status, objective?.stale]);
+  if (researchReviewDialog.dataset.reviewKey === key) return;
+  researchReviewDialog.dataset.reviewKey = key;
+  const title = gate ? `Approval required · ${gate.stage}` : objective ? "Review objective change" : "Review setup and route";
+  researchReviewButton.textContent = title;
+  document.getElementById("live-review-title").textContent = title;
+  const content = document.getElementById("live-review-content");
+  if (gate) {
+    const binding = gate.binding;
+    const reviewed = binding ? `<p>${escapeHtml(binding.goal)}</p><p>${escapeHtml(binding.graph_id)} ·
+      v${escapeHtml(binding.graph_version)}<br><small>Graph SHA-256 <code>${escapeHtml(binding.graph_digest)}</code></small></p>` : "";
+    const vision = binding?.vision_preparation;
+    const target = vision ? `<p>UTM vision · cycle ${escapeHtml(vision.cycle)}<br>
+      <small>Configuration SHA-256 <code>${escapeHtml(vision.target_digest)}</code></small></p>` : "";
+    content.innerHTML = reviewed + target + renderAttentionApprovalCard(gate, state.run_id);
+    return;
+  }
+  const objectiveHtml = objective ? campaignReviewHtml(objective) : "";
+  if (!review) {
+    content.innerHTML = objectiveHtml;
+    return;
+  }
+  const {graph, identity} = review;
+  const labels = {goal:"Objective", objective_type:"Metric", objective_direction:"Direction",
+    material:"Material", experiment_domain:"Study", specimen_size_mm:"Specimen size (mm)",
+    max_specimen_size_mm:"Maximum size (mm)", utm_fixture_limit_mm:"Fixture limit (mm)",
+    max_print_time_min:"Print time limit (min)", nozzle_diameter_mm:"Nozzle diameter (mm)",
+    layer_height_mm:"Layer height (mm)", start_print_on_dispatch:"Start print on dispatch"};
+  const rows = values => Object.entries(values).map(([field, value]) => {
+    const display = Array.isArray(value) ? value.join(" × ") : typeof value === "object" ? JSON.stringify(value) : String(value);
+    return `<dt>${escapeHtml(labels[field] || field.replaceAll("_", " "))}</dt><dd>${escapeHtml(display)}</dd>`;
+  }).join("");
+  const plan = review.measurement_plan;
+  let measurements = "";
+  if (plan) {
+    const metrics = plan.metrics.map(item => `<li>${escapeHtml(item.metric)} (${escapeHtml(item.unit)}) · ${escapeHtml(item.requires.join(", "))}<dl>${rows(item.protocol || {method: "Unsupported protocol"})}</dl></li>`).join("");
+    const evidence = Object.entries(plan.requirements).map(([name, item]) => {
+      const units = (item.offer?.units || []).join(", ");
+      const refs = (item.readiness?.evidence_refs || []).join(", ");
+      return `<li>${escapeHtml(name)} · ${escapeHtml(item.offer?.operation || "Unavailable")} · ${escapeHtml(item.status)}
+        <small>${escapeHtml([units, refs].filter(Boolean).join(" · "))}</small></li>`;
+    }).join("");
+    const holds = plan.holds.map(reason => `<li>${escapeHtml(reason)}</li>`).join("");
+    const decision = review.confirmed_measurement_sha256 === plan.sha256 ? "Confirmed for planning" : "Pending review";
+    measurements = `<h3>Measurement plan · ${escapeHtml(decision)}</h3><p>${escapeHtml(plan.specimen_id || "Specimen required")} · ${escapeHtml(plan.status)} at review · recorded test evidence</p>
+      <ul>${metrics}${evidence}${holds}</ul><small>Plan SHA-256 <code>${escapeHtml(plan.sha256)}</code></small>
+      <p>Confirmation records this measurement plan. Acquisition requires separate execution approval.</p>`;
+  }
+  const settings = rows(review.settings || {});
+  const transitions = graph.transitions.map(edge =>
+    `<li>${escapeHtml(edge.from_stage)} → ${escapeHtml(edge.to_stage)} <small>${escapeHtml(edge.condition)}</small></li>`).join("");
+  const instruction = stale ? "Setup changed. Request a new review in chat."
+    : plan && review.confirmed_measurement_sha256 === plan.sha256 ? "The confirmed plan is available for review."
+    : "Confirm or revise this proposal in chat.";
+  content.innerHTML = objectiveHtml + `<p>${instruction}</p>
+    <h3>Experimental setup · revision ${escapeHtml(identity.setup_revision)}</h3><dl>${rows(request.agreed_inputs)}</dl>
+    ${settings ? `<h3>Configured settings</h3><dl>${settings}</dl>` : ""}
+    ${measurements}<h3>Configured route</h3><p>${escapeHtml(graph.id)} · v${escapeHtml(graph.version)} · entry ${escapeHtml(graph.entry)}</p>
+    <ul>${transitions}</ul><small>Graph SHA-256 <code>${escapeHtml(identity.graph_digest)}</code></small>`;
 }
 
 function renderAttentionReportPage(session = liveLastSession) {
@@ -17736,43 +17889,23 @@ async function resolveLiveApproval(runId, approvalId, decision) {
       body: JSON.stringify({ decision, operator: "live_gui", note: `Resolved from Live GUI: ${decision}` }),
     });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok || data.ok === false) {
-      throw new Error(data.detail || data.message || `HTTP ${res.status}`);
+    if (!res.ok || data.ok !== true || data.approval_id !== approvalId || data.run_id !== runId) {
+      throw new Error(data.detail || data.message || `Approval not confirmed (HTTP ${res.status}). Refresh before retrying.`);
     }
     liveResolvedApprovalIds.add(String(approvalId));
-    const previousApprovals = liveApprovals || { approvals: [], pending: [], resolved: [] };
-    const resolvedItems = Array.isArray(data.resolved) ? data.resolved : [];
-    liveApprovals = normalizedLiveApprovals({
-      approvals: Array.isArray(data.approvals) ? data.approvals : (Array.isArray(previousApprovals.approvals) ? previousApprovals.approvals : []),
-      pending: Array.isArray(data.pending)
-        ? data.pending
-        : (Array.isArray(previousApprovals.pending) ? previousApprovals.pending.filter((item) => String(item.approval_id || "") !== String(approvalId)) : []),
-      resolved: resolvedItems.length
-        ? resolvedItems
-        : [...(Array.isArray(previousApprovals.resolved) ? previousApprovals.resolved : []), { approval_id: approvalId, decision }],
-    });
-    appendLiveRuntimeEvent({
-      event_type: "approval.resolved",
-      level: "INFO",
-      node_id: liveSelectedAgent || "guardian",
-      message: `Approval ${decision}: ${approvalId}`,
-      payload: data,
-    });
-    const detailSession = (liveLastSession && liveLastSession.state && String(liveLastSession.state.run_id || "") === String(runId))
-      ? liveLastSession
-      : { ...(liveLastSession || {}), state: { ...((liveLastSession && liveLastSession.state) || {}), run_id: runId } };
-    await refreshLiveRunDetails(detailSession);
-    setChatStatus("READY", "idle");
+    liveApprovals = normalizedLiveApprovals(data);
+    if (data.event) appendLiveRuntimeEvent(data.event);
+    try {
+      await refreshPlanningState({force:true});
+      setChatStatus("READY", "idle");
+    } catch (syncError) {
+      if (researchReviewDialog?.open) researchReviewDialog.close();
+      setChatStatus("SYNC ERROR", "warning", "The decision was recorded. Refresh to see the current stage.");
+    }
     return data;
   } catch (err) {
-    appendLiveRuntimeEvent({
-      event_type: "approval.resolve_failed",
-      level: "ERROR",
-      node_id: liveSelectedAgent || "guardian",
-      message: `Approval resolve failed: ${String(err)}`,
-      payload: { run_id: runId, approval_id: approvalId, decision, error: String(err) },
-    });
-    setChatStatus("APPROVAL ERROR", "warning");
+    await refreshPlanningState({force:true, background:true});
+    setChatStatus("APPROVAL ERROR", "warning", String(err));
     throw err;
   }
 }
@@ -17954,6 +18087,17 @@ function applyPlanningSession(session, options = {}) {
   syncLiveSetupSession(liveLastSession, { version: options.setupVersion });
   const snapshot = liveLastSnapshot || {};
   const state = liveLastSession.state || snapshot.state || {};
+  if (options.setupVersion === undefined || options.setupVersion >= liveSetupAppliedVersion) {
+    if (!options.fromBrowserCache) {
+      acceptedRouteSession = {planning_session_id: liveLastSession.planning_session_id, state: {
+        run_id: state.run_id, loop_count: state.loop_count, stage: state.stage, setup: {revision: state.setup?.revision},
+        pending_request: state.pending_request, module_approval: Boolean(state.module_approval),
+        route_design_stale: state.route_design_stale, route_design_activity: state.route_design_activity,
+        run_metadata: {latest_orchestration_plan: state.run_metadata?.latest_orchestration_plan}
+      }};
+    }
+    renderResearchReview(state);
+  }
   const metadata = state.run_metadata || {};
   openPendingOperatorTeleopHandoff(metadata);
   ensureEquipmentRuntimeSnapshot();
@@ -18170,7 +18314,7 @@ async function refreshPlanningState(options = {}) {
     try {
       const setupVersion = ++liveSetupTransportVersion;
       await refreshLiveAgentManifest({ silent: background, skipRender: true });
-      const sessionId = encodeURIComponent(ensurePlanningSessionId());
+      const sessionId = encodeURIComponent(liveSetupSessionId || ensurePlanningSessionId());
       const sessionRes = await fetch(`/api/planning/session?session_id=${sessionId}`);
       if (!sessionRes.ok) throw new Error(`session HTTP ${sessionRes.status}`);
       const session = await sessionRes.json();
@@ -18212,7 +18356,7 @@ function schedulePlanningRefresh() {
   }, 300);
 }
 
-async function sendPlanningMessage(message) {
+async function sendPlanningMessage(message, fromComposer = false) {
   const clean = String(message || "").trim();
   if (!clean) return;
   if (planningMessageSubmitInFlight) {
@@ -18220,6 +18364,11 @@ async function sendPlanningMessage(message) {
     return;
   }
   const queueOnly = Boolean(liveBackendPlanningBusy || planningThinkingCount > 0 || liveQuickActionBusy);
+  const attachment = fromComposer ? window.LiveChatAttachment?.capture() : null;
+  if (attachment && queueOnly) {
+    setChatStatus("WAITING", "warning", "Live is busy. Your file is still in the composer.");
+    return;
+  }
   planningMessageSubmitInFlight = true;
   updatePlanningControls();
   if (planningMessageInput) planningMessageInput.value = "";
@@ -18241,13 +18390,28 @@ async function sendPlanningMessage(message) {
 
   try {
     const setupVersion = ++liveSetupTransportVersion;
+    let body;
+    try {
+      body = attachment ? await attachment.body(clean) : collectPlanningPayload(clean, { runtimeFollowupQueueOnly: queueOnly });
+    } catch (error) {
+      attachment?.failed?.(error.message);
+      if (planningMessageInput && !planningMessageInput.value) planningMessageInput.value = clean;
+      renderPlanningMessages(baseMessages);
+      setChatStatus("UNSENT", "warning", error.message);
+      return;
+    }
+    attachment?.sending?.();
     const res = await fetch("/api/planning/message", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(collectPlanningPayload(clean, { runtimeFollowupQueueOnly: queueOnly })),
+      body: JSON.stringify(body),
     });
     const data = await res.json();
     if (!res.ok) {
+      if (attachment) {
+        if (res.status >= 500) attachment.unconfirmed?.();
+        else attachment.rejected?.(res.status);
+      }
       // A rejected contextual edit is not a sent transcript entry. Preserve its
       // text unless the user has already started a new message during the await.
       if (planningMessageInput && !planningMessageInput.value) planningMessageInput.value = clean;
@@ -18260,26 +18424,27 @@ async function sendPlanningMessage(message) {
       setChatStatus("ERROR", "warning", liveSetupNotice);
       return;
     }
-    if (data.session) applyPlanningSession(data.session, { setupVersion });
-    setChatStatus(data.ok ? "READY" : "ERROR", data.ok ? "idle" : "warning");
-  } catch (err) {
-    try {
-      await refreshPlanningState();
-      setChatStatus("READY", "idle");
-    } catch (refreshErr) {
-      setChatStatus("ERROR", "warning");
-      renderPlanningMessages([
-        ...baseMessages,
-        {
-          role: "operator",
-          content: clean,
-        },
-        {
-          role: "system",
-          content: `Live GUI request failed: ${err}`,
-        },
-      ]);
+    if (attachment) {
+      if (data.ok && data.attachment) attachment.sent();
+      else {
+        if (planningMessageInput && !planningMessageInput.value) planningMessageInput.value = clean;
+        renderPlanningMessages(baseMessages);
+        if (data.ok) attachment.unconfirmed?.();
+        else attachment.failed?.(typeof data.message === "string" ? data.message.slice(0, 160) : "");
+        setChatStatus(data.ok ? "UNCONFIRMED" : "ERROR", "warning", data.message);
+        if (data.session) applyPlanningSession(data.session, { setupVersion });
+        return;
+      }
     }
+    if (data.session) applyPlanningSession(data.session, { setupVersion });
+    if (data.status === "awaiting_approval") setChatStatus("APPROVAL", "warning", data.message);
+    else setChatStatus(data.ok ? "READY" : "ERROR", data.ok ? "idle" : "warning", data.message);
+  } catch (err) {
+    attachment?.unconfirmed?.();
+    if (attachment && planningMessageInput && !planningMessageInput.value) planningMessageInput.value = clean;
+    renderPlanningMessages(baseMessages);
+    await refreshPlanningState({background:true, force:true});
+    setChatStatus("UNCONFIRMED", "warning", "Delivery unconfirmed. Check conversation history before resending.");
   } finally {
     planningMessageSubmitInFlight = false;
     finishPlanningPendingMessage(pendingMessage);
@@ -18298,8 +18463,9 @@ function collectPlanningContextPayload() {
 
 async function bootstrapLiveOrchestrator() {
   const params = new URLSearchParams(window.location.search);
-  const shouldAutoStart = params.get("auto") === "1" || params.get("fresh") === "1";
-  if (planningBootstrapStarted || !shouldAutoStart) return;
+  const navigation = window.performance?.getEntriesByType?.("navigation")[0];
+  if (params.get("auto") !== "1" || planningBootstrapStarted) return;
+  if (navigation?.type !== "navigate") return;
   planningBootstrapStarted = true;
 
   const baseMessages = [...planningMessagesCache];
@@ -18465,8 +18631,24 @@ function connectPlanningEventStream() {
       const eventType = String(data.event_type || data.type || "");
       const eventTime = data.ts || data.timestamp || new Date().toISOString();
       markLiveStreamState("live", eventTime);
+      if (eventType === "route_design_progress") {
+        const {status, session_id} = data.payload || {};
+        const projection = acceptedRouteSession;
+        if (!projection || !session_id || !data.run_id || session_id !== projection.planning_session_id
+            || session_id !== liveLastSession?.planning_session_id || data.run_id !== projection.state.run_id
+            || data.run_id !== liveLastSession?.state?.run_id || window.AX4LABReplay
+            || !["awaiting_model", "authoring_graph", "checking_transitions", "finished"].includes(status)) return;
+        projection.state.route_design_activity = status === "finished" ? null : status;
+        renderAcceptedRoutePlanning(liveLastSession);
+        if (status === "finished" && liveCurrentView === "graph") {
+          refreshLiveSetupState({sessionId: session_id, runId: data.run_id}).catch(markLiveSyncError);
+        }
+        return;
+      }
       if (eventType === "planning_setup_changed") {
-        acceptLiveSetupSnapshot(data.payload && data.payload.setup);
+        if (acceptLiveSetupSnapshot(data.payload && data.payload.setup) && liveCurrentView === "graph") {
+          renderActiveLiveCenterPanel(liveLastSession);
+        }
         return;
       }
       if (eventType === "bo.visualization.updated") {
@@ -18487,6 +18669,8 @@ function connectPlanningEventStream() {
       const sameCompletedRunEvent = shouldFreezeCompletedTestRun(liveLastSession)
         && (!eventRunId || eventRunId === liveCurrentRunId());
       if (sameCompletedRunEvent) return;
+      if (liveCurrentView === "graph" && data.payload?.module_id === "orchestrator"
+          && data.payload?.schema === "ax4lab.execution_trace.v1") renderActiveLiveCenterPanel(liveLastSession);
       selectAgentOnAttentionRequest(data);
       if (shouldRefreshPlanningForRuntimeEvent(eventType, data)) {
         schedulePlanningRefresh();
@@ -19159,7 +19343,7 @@ document.addEventListener("keydown", (event) => {
     return;
   }
   const section = event.target.closest && event.target.closest(".live-report-section[data-report-section-title]");
-  if (section && !event.target.closest(".runtime-support-detail > summary") && (event.key === "Enter" || event.key === " ")) {
+  if (section && !section.hasAttribute("data-card-variant") && !event.target.closest(".runtime-support-detail > summary") && (event.key === "Enter" || event.key === " ")) {
     event.preventDefault();
     selectLiveReportSection(section.dataset.reportSectionTitle || "");
     return;
@@ -19456,7 +19640,8 @@ document.addEventListener("click", (event) => {
     return;
   }
   const reportSection = event.target.closest(".live-report-section[data-report-section-title]");
-  if (reportSection && !event.target.closest("button, a, input, select, textarea, .runtime-support-detail > summary")) {
+  const sectionTitleButton = event.target.closest(".ar-card-title-select");
+  if (reportSection && (sectionTitleButton || !event.target.closest("button, a, input, select, textarea, .runtime-support-detail > summary"))) {
     closeBinderContextMenu();
     selectLiveReportSection(reportSection.dataset.reportSectionTitle || "");
     return;
@@ -19551,13 +19736,8 @@ document.addEventListener("click", (event) => {
   }
   const approvalButton = event.target.closest(".live-approval-action");
   if (approvalButton) {
-    resolveLiveApproval(approvalButton.dataset.runId, approvalButton.dataset.approvalId, approvalButton.dataset.decision).catch((err) => {
-      setChatStatus("ERROR", "warning");
-      renderPlanningMessages([
-        ...planningMessagesCache,
-        { role: "system", content: `Approval resolve failed: ${err}` },
-      ]);
-    });
+    resolveLiveApproval(approvalButton.dataset.runId, approvalButton.dataset.approvalId,
+      approvalButton.dataset.decision).catch(() => {});
     return;
   }
   const timelineButton = event.target.closest(".live-timeline-item[data-agent-id]");
@@ -19890,7 +20070,7 @@ if (btnPlanningGenerate) {
 
 if (btnPlanningSend) {
   btnPlanningSend.addEventListener("click", () => {
-    sendPlanningMessage(planningMessageInput ? planningMessageInput.value : "");
+    sendPlanningMessage(planningMessageInput ? planningMessageInput.value : "", true);
   });
 }
 
@@ -19898,7 +20078,7 @@ if (planningMessageInput) {
   planningMessageInput.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.isComposing) {
       event.preventDefault();
-      sendPlanningMessage(planningMessageInput.value);
+      sendPlanningMessage(planningMessageInput.value, true);
     }
   });
 }
@@ -19910,7 +20090,7 @@ function initializeLiveAgentLanding() {
   liveReportPage = "agent";
   liveSelectedEventKey = "";
   liveSelectedReportSectionTitle = "Overview / Summary";
-  setLiveView("report");
+  setLiveView(!window.AX4LABReplay && location.hash === "#live-route-planning" ? "graph" : "report");
 }
 
 async function initializeLiveGuiRuntime() {

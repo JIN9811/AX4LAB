@@ -59,6 +59,17 @@ class DeviceJobQueue:
             state.counter += 1
             return f"job-{device.replace(':', '-')}-{state.counter:04d}"
 
+    def restore_after_job(self, device: str, job_id: str) -> None:
+        """Advance the counter past a previously issued receipt after process recovery."""
+        prefix = f"job-{device.replace(':', '-')}-"
+        number = job_id.removeprefix(prefix)
+        if (not number.isascii() or not number.isdecimal() or int(number) == 0
+                or job_id != f"{prefix}{int(number):04d}"):
+            raise ValueError("Unexpected predecessor job ID")
+        with self._global_lock:
+            state = self._states[device]
+            state.counter = max(state.counter, int(number))
+
     def submit_sync(
         self,
         *,

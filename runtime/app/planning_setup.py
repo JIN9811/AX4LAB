@@ -107,6 +107,11 @@ async def propose_from_chat(*, store, catalog, projection, state, ctx, message, 
             "block_id", "revision", "topic_key", "owners", "draft_values", "fields", "target")}
             for block in blocks.values()],
     }
+    if block_id and blocks.get(block_id, {}).get("topic_key") == "bo.parameter_space" and getattr(ctx, "paths", None):
+        from workspaces.design.setup_domain import edit_context
+        profile = edit_context(message, ctx.paths.memory_root)
+        if profile is not None:
+            proposal_evidence["catalog_profile"] = profile
     return await decide_orchestration(state, ctx, context={"scope": deepcopy(scope),
         "current_scope": checked_scope, "settings": settings,
         "request": {"message": message, "target": "next_run", "instruction":

@@ -21,7 +21,7 @@ Modification guide:
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Callable
 import logging
 import json
 from copy import deepcopy
@@ -30,7 +30,7 @@ import httpx
 
 from backends.llm_backend import BaseLLMBackend, LLMImageInput, LLMResponse, openai_user_content
 from backends.nemoclaw_vllm_runtime import NemoClawVLLMRuntime
-from backends.endpoint_routes import resolve_endpoint, endpoint_token, endpoint_ref
+from backends.endpoint_routes import is_loopback_url, resolve_endpoint, endpoint_token, endpoint_ref
 
 LOG = logging.getLogger(__name__)
 
@@ -208,11 +208,16 @@ class VLLMBackend(BaseLLMBackend):
         user_prompt: str,
         metadata: dict[str, Any] | None = None,
         images: list[LLMImageInput] | None = None,
+        reference_check: Callable[[], Any] | None = None,
     ) -> LLMResponse:
         endpoint = resolve_endpoint(self, model)
         if images and endpoint is not None and not endpoint.get('capabilities', {}).get('vision', False):
             raise ValueError('This endpoint is not configured for image input.')
         base_url = await self._base_url_for_model(model)
+        if reference_check is not None and (
+            not endpoint or base_url.rstrip("/") != endpoint["base_url"].rstrip("/")
+        ):
+            raise ValueError("Managed attachment destination differs from the registered endpoint.")
 
         payload: dict[str, Any] = {
             "model": endpoint['model'] if endpoint is not None else model,
@@ -239,7 +244,11 @@ class VLLMBackend(BaseLLMBackend):
         if token:
             headers["Authorization"] = f"Bearer {token}"
 
-        async with httpx.AsyncClient(timeout=self._timeout_s, follow_redirects=False) as client:
+        # A consent-bound loopback request must not acquire an external proxy from the host environment.
+        local_transport = {"trust_env": False} if reference_check is not None and is_loopback_url(base_url) else {}
+        async with httpx.AsyncClient(timeout=self._timeout_s, follow_redirects=False, **local_transport) as client:
+            if reference_check is not None:
+                reference_check()
             response = await client.post(
                 f"{base_url}/chat/completions",
                 json=payload,

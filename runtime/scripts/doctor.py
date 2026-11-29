@@ -10,6 +10,7 @@ import argparse
 import importlib
 from importlib.machinery import PathFinder
 from importlib import metadata
+import ipaddress
 import json
 import os
 from pathlib import Path, PureWindowsPath
@@ -59,10 +60,16 @@ def redact(value: object) -> str:
 
 class Doctor:
     def __init__(self, *, core_only: bool = False, hardware: bool = False,
-                 paths: RuntimePaths | None = None, integrations: list[str] | None = None) -> None:
+                 paths: RuntimePaths | None = None, integrations: list[str] | None = None,
+                 lerobot_python: Path | None = None, lerobot_source: Path | None = None,
+                 lerobot_plugins: tuple[str, ...] = (), lerobot_replay_dataset: Path | None = None) -> None:
         self.paths = paths or current_paths()
         self.core_only = core_only
         self.hardware = hardware
+        self.lerobot_python = lerobot_python
+        self.lerobot_source = lerobot_source
+        self.lerobot_plugins = lerobot_plugins
+        self.lerobot_replay_dataset = lerobot_replay_dataset
         self.integrations = set(integrations or [])
         if self.integrations - set(INTEGRATIONS):
             raise ValueError("Unknown integration selection")
@@ -273,7 +280,23 @@ class Doctor:
 
     def check_lerobot(self) -> None:
         raw = self.get("lerobot.lerobot", {})
-        self.resource("LeRobot source", raw.get("source_root"), "directory")
+        source = self.resource("LeRobot source", self.lerobot_source or raw.get("source_root"), "directory")
+        if self.lerobot_python is not None:
+            from utils.lerobot_preflight import inspect_environment
+            if source is not None:
+                inspect_environment(self, self.lerobot_python, source, self.lerobot_plugins)
+            if self.lerobot_replay_dataset is not None:
+                from scripts.lerobot_managed_replay import read_episode_info
+                try:
+                    read_episode_info(self.lerobot_replay_dataset)
+                except (OSError, ValueError):
+                    self.fail("Managed replay dataset version", "Missing, invalid or unsupported OMX episode metadata.")
+                else:
+                    self.ok("Managed replay dataset version", "v2 metadata accepted by the OMX reader; frames not read.")
+            self.add("warn", "LeRobot runtime readiness",
+                     "File metadata only. Conda selection, imports, plugin registration and hardware readiness are unverified.",
+                     status="unverified")
+            return
         self.resource("LeRobot conda", raw.get("conda_executable"), "executable", command=True)
         if not raw.get("conda_env_name"):
             self.fail("LeRobot environment", "conda_env_name not configured")
@@ -313,6 +336,19 @@ class Doctor:
             (self.ok if PathFinder.find_spec(name) else self.fail)("desktop package: " + name, "package spec inspection only; not imported")
         for name in ("scrot", "wmctrl", "xdotool"):
             self.resource("desktop tool: " + name, name, "executable", command=True)
+
+    def check_server_bind(self) -> None:
+        from utils.launcher_settings import load_launcher_settings
+        settings = load_launcher_settings(self.paths.repository_root, self.paths.runtime_root,
+                                         system_config=self.config.get("system", {}))
+        try:
+            loopback = ipaddress.ip_address(settings.host).is_loopback
+        except ValueError:
+            loopback = settings.host.lower().rstrip(".") == "localhost"
+        if loopback:
+            self.ok("server bind", "Configured loopback listener; network reachability untested.")
+        else:
+            self.warn("server bind", "Configured a non-loopback address or unresolved hostname; external reachability and authorization unverified.")
 
     def check_endpoints(self) -> None:
         """Report URL references, never secrets or whole configuration blobs."""
@@ -360,6 +396,10 @@ class Doctor:
                  status="unverified")
         if loaded:
             try:
+                self.check_server_bind()
+            except (OSError, ValueError, TypeError):
+                self.fail("server bind", "Invalid launcher settings; source values suppressed.")
+            try:
                 self.check_endpoints()
             except Exception as exc:
                 self.fail("endpoints", f"{type(exc).__name__}: endpoint inspection failed; error text suppressed")
@@ -399,11 +439,22 @@ def main() -> int:
     parser.add_argument("--integration", action="append", choices=INTEGRATIONS, default=[],
                         help="Require local integration resources; repeatable; no tools executed.")
     parser.add_argument("--hardware", action="store_true", help="Explicit RealSense enumeration; outside offline acceptance.")
+    parser.add_argument("--lerobot-python", type=Path, help="Inspect this Linux Python prefix without executing it.")
+    parser.add_argument("--lerobot-source", type=Path, help="Compare this checkout with the selected Python metadata.")
+    parser.add_argument("--lerobot-plugin", action="append", default=[], metavar="NAME==VERSION",
+                        help="Check an exact plugin distribution pin in the selected environment. Repeatable.")
+    parser.add_argument("--lerobot-replay-dataset", type=Path, help="Inspect only local OMX replay format metadata.")
     args = parser.parse_args()
+    has_lerobot_options = any((args.lerobot_python, args.lerobot_source, args.lerobot_plugin,
+                               args.lerobot_replay_dataset))
+    if has_lerobot_options and ("lerobot" not in args.integration or not args.lerobot_python):
+        parser.error("LeRobot detail options require --integration lerobot and --lerobot-python")
     if args.core_only and (args.integration or args.hardware):
         parser.error("--core-only cannot be combined with --integration or --hardware")
     try:
-        doctor = Doctor(core_only=args.core_only, hardware=args.hardware, integrations=args.integration)
+        doctor = Doctor(core_only=args.core_only, hardware=args.hardware, integrations=args.integration,
+                        lerobot_python=args.lerobot_python, lerobot_source=args.lerobot_source,
+                        lerobot_plugins=tuple(args.lerobot_plugin), lerobot_replay_dataset=args.lerobot_replay_dataset)
         results = doctor.run()
         code = doctor.exit_code()
     except (OSError, ValueError) as exc:

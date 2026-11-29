@@ -14,6 +14,38 @@ ROUTES = (
 )
 
 
+def _guardian_resume_hold(controller):
+    from agents.core.guardian.agent import GuardianAgent
+    from policies.guardian_condition import condition_id, evaluated_at
+    from orchestrator.approval_binding import fingerprint
+    state = controller._state
+    metadata = state.run_metadata
+    if GuardianAgent._resolve_graph_gate_pressure(state)["status"] == "fail":
+        return "An unresolved Guardian condition requires scoped correction."
+    if metadata.get("approval_blocked_stage"):
+        return "The execution stage still requires approval."
+    for item in (metadata.get("runtime_approvals") or {}).values():
+        if not isinstance(item, dict) or item.get("source") != "guardian_gate":
+            continue
+        gate = item.get("guardian_gate") or {}
+        if (gate.get("run_id"), gate.get("loop_id"), gate.get("stage")) != (state.run_id, state.loop_count, state.stage.value):
+            continue
+        if item.get("status") != "approved":
+            return "Guardian operator review remains open."
+        loop = controller._new_execution_run_loop(interval_seconds=0, on_event=None)
+        if item.get("binding") != loop.approval_binding(state.stage):
+            return "Guardian approval inputs changed; review again."
+        resolved = evaluated_at({"created_at": item.get("resolved_at")})
+        candidates = (row for row in metadata.get("guardian_gates") or [] if isinstance(row, dict)
+                      and condition_id(row) == item.get("condition_id") and evaluated_at(row))
+        current = max(candidates, key=evaluated_at, default=None)
+        if (not resolved or not current or evaluated_at(current) <= resolved
+                or (current.get("audit_log") or {}).get("reviewed_route_digest") != fingerprint(item["binding"])
+                or current.get("decision") != "allow" or current.get("ok_for_next_stage") is not True):
+            return "A fresh passing Guardian policy evaluation is required."
+    return ""
+
+
 async def dispatch(controller):
     state = controller._state
     if controller._active_safety_sources() or any(getattr(state, key) for key in
@@ -39,6 +71,9 @@ async def dispatch(controller):
         task = getattr(controller, '_run_task', None)
         if not (controller._planning_handoff_active() or (task is not None and not task.done())):
             return {'ok': False, 'status': 'blocked', 'message': 'Paused execution ended while checking Resume.'}
+        hold = _guardian_resume_hold(controller)
+        if hold:
+            return {"ok": False, "status": "blocked", "message": hold}
         state.is_paused = False
         await controller._emit_control_event('run_resume', 'Existing paused execution resumed; no stage redispatched',
                                              {'status': 'resumed', 'operator_action': True})
@@ -68,6 +103,9 @@ async def dispatch(controller):
     from app.specimen_resume import current_failure, resume
     if current_failure(state):
         return await resume(controller)
+    from app.design_publication import CURSOR, resume_publication
+    if CURSOR in metadata and state.stage in {Stage.DESIGN, Stage.SPECIMEN}:
+        return await resume_publication(controller)
     if state.stage == Stage.ERROR:
         return None  # Existing proven Equipment terminal-review recovery remains authoritative.
     return {'ok': False, 'status': 'blocked', 'run_id': state.run_id,

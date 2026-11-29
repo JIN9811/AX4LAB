@@ -28,6 +28,9 @@ class Element {
   setAttribute(k, v) {
     this[k] = String(v);
   }
+  removeAttribute(k) {
+    delete this[k];
+  }
   addEventListener(k, fn) {
     this["on" + k] = fn;
   }
@@ -40,6 +43,11 @@ const root = () => {
   return doc.createElement("div");
 };
 const all = (el) => [el, ...el.children.flatMap(all)];
+test('changing boundary cleanup makes an old STL stale', () => {
+  const old = {geometry_id:'gyroid', parameters:{cell_size_mm:12}};
+  assert.equal(Design.sameDesign(old, {...old, boundary_cleanup:true}), false);
+  assert.equal(Design.sameDesign(old, {...old, boundary_cleanup:false}), true);
+});
 test('hybrid preview identifies zones and joining band without claiming an STL', () => {
   assert.equal(Design.placementPreviewLabel({kind:'labelled_assembly'}),'Zone A / B & joining band · not an STL');
   assert.equal(Design.placementPreviewLabel({kind:'placement_only'}),'Envelope & cell placement · not an STL');
@@ -570,6 +578,23 @@ async function bootHarness(actions = ["preview", "generate"], descriptorOverride
     delay: (id) => delayed=id, deleteDelay: () => deletion=true,
     release: () => release(), close: () => {global.setTimeout=timeout;}};
 }
+
+test('cleanup checkbox persists to profile and legacy profiles stay strict', async () => {
+  const h = await bootHarness();
+  try {
+    await h.choose('a');
+    assert.equal(h.node('boundary-cleanup').checked, false);
+    h.node('boundary-cleanup').checked = true;
+    h.node('boundary-cleanup').oninput();
+    await h.node('save-profile').onclick();
+    assert.equal(h.sent.at(-1).body.request.boundary_cleanup, true);
+    h.node('boundary-cleanup').checked = false;
+    h.node('boundary-cleanup').oninput();
+    await h.node('generate-design').onclick();
+    assert.equal(h.sent.at(-1).url, '/api/design/jobs');
+    assert.equal(h.sent.at(-1).body.request.boundary_cleanup, undefined);
+  } finally { h.close(); }
+});
 
 test('annular structure selector submits the selected material mode and restores its own draft', async () => {
   const shared=[{key:'outer_diameter_mm',type:'number'},{key:'width_mm',type:'number'}];

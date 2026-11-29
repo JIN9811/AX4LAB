@@ -20,6 +20,9 @@ Dependencies:
 const boStatusDot = document.getElementById("bo-status-dot");
 const boStatusLabel = document.getElementById("bo-status-label");
 const boStatusDetail = document.getElementById("bo-status-detail");
+const btnSeaDraft = document.getElementById("btn-sea-draft");
+let seaRevision = 0, selectedProposal = null;
+let reviewedCatalogSetup = null;
 const strategyInput = document.getElementById("bo-strategy-input");
 const strategyControlInput = document.getElementById("bo-strategy-control-input");
 const backendInput = document.getElementById("bo-backend-input");
@@ -202,7 +205,56 @@ function parseJsonField(el, fallback) {
   }
 }
 
+function clearSeaSelection() {
+  selectedProposal = null;
+  btnSeaDraft.hidden = true;
+  return ++seaRevision;
+}
+
+async function openSeaDraft() {
+  const key = selectedProposal;
+  if (!key || btnSeaDraft.disabled) return;
+  btnSeaDraft.disabled = true;
+  try {
+    const draft = await postJson("/api/design/profiles/from-sea-proposal", {proposal_sha256:key});
+    if (key === selectedProposal && draft.review_pending && draft.revision === 1) {
+      window.location.assign("/design?" + new URLSearchParams({profile:draft.id, revision:draft.revision}));
+    }
+  } catch (error) {
+    if (key === selectedProposal) {
+      boStatusLabel.textContent = "Design review unavailable";
+      boStatusDetail.textContent = error.message;
+    }
+  } finally {
+    btnSeaDraft.disabled = false;
+  }
+}
+
+function showStudyField() {
+  clearSeaSelection();
+  document.getElementById("mf-study-field").hidden = strategyInput.value !== "multi_fidelity_bo";
+}
+strategyInput.addEventListener("change", showStudyField);
+
+function showCatalogSetup(review) {
+  reviewedCatalogSetup = review || null;
+  const hint = document.getElementById("mf-study-field").querySelector("small");
+  if (review?.status === "reviewed") {
+    hint.textContent = `Design revision ${review.design_profile_revision} · ${review.parameter} ${review.bounds.join("–")} ${review.unit}`;
+  } else {
+    hint.textContent = review?.reason || "Use Run Benchmark for a referenced SEA study (J/g).";
+  }
+}
+
 function settingsPayload() {
+  if (strategyInput.value === "multi_fidelity_bo") {
+    const study = parseJsonField(document.getElementById("mf-study-input"), {});
+    if (study?.schema === "ax4lab.sea_study.v1" && reviewedCatalogSetup) {
+      if (reviewedCatalogSetup.status !== "reviewed") throw new Error(reviewedCatalogSetup.reason || "Review the catalog Setup");
+      if (!Object.hasOwn(study, "setup_proposal_id")) study.setup_proposal_id = reviewedCatalogSetup.setup_proposal_id;
+    }
+    return {strategy: strategyInput.value, mode: "test", bo_backend: "botorch", multi_fidelity_study: study};
+  }
   return {
     strategy: strategyInput.value,
     strategy_control: strategyControlInput?.value || "configured",
@@ -231,6 +283,7 @@ function settingsPayload() {
 function applyDefaults(data) {
   defaults = data.defaults || {};
   strategyInput.value = defaults.strategy || "bo";
+  showStudyField();
   if (strategyControlInput) strategyControlInput.value = defaults.strategy_control || "configured";
   if (backendInput) backendInput.value = defaults.bo_backend || "botorch";
   if (initialSamplerInput) initialSamplerInput.value = defaults.initial_sampler || "latin_hypercube";
@@ -253,6 +306,7 @@ function applyDefaults(data) {
 function applySettings(settings) {
   if (!settings || typeof settings !== "object") return;
   if (settings.strategy) strategyInput.value = settings.strategy;
+  showStudyField();
   if (strategyControlInput) strategyControlInput.value = settings.strategy_control || "configured";
   if (settings.bo_backend && backendInput) backendInput.value = settings.bo_backend;
   if (settings.initial_sampler && initialSamplerInput) initialSamplerInput.value = settings.initial_sampler;
@@ -574,7 +628,10 @@ function renderResult(data) {
   const strategyPayload = benchmark?.strategies ? Object.values(benchmark.strategies)[0] || {} : {};
   const backendNote = boResult ? ` · backend=${boResult.bo_backend || "botorch"}/${strategyPayload.backend_active || "botorch"}` : "";
   const score = recommendation.objective_score ?? (benchmark?.strategies ? strategyPayload.best_score : "n/a");
-  recommendationLabel.textContent = recommendation.candidate_id || "benchmark only";
+  const sea = strategyPayload.status === "proposal" && strategyPayload.unit === "J/g" ? strategyPayload : null;
+  recommendationLabel.textContent = sea
+    ? `${sea.next.spoke_thickness_mm} mm spoke · ${sea.next.source.toUpperCase()}`
+    : recommendation.candidate_id || "benchmark only";
   bestScoreLabel.textContent = `${score ?? "n/a"}${backendNote}`;
   renderRecommendationPanel(recommendation, boResult ? boResult.next_design_request : null);
   renderPriorSummary(boResult ? boResult.prior_summary : null);
@@ -593,6 +650,9 @@ function objectiveStateKey(state) {
 
 function objectiveLifecycle(state) {
   if (!state) return "No objective";
+  const revision = objectiveRuntimeStatus?.campaign_revision;
+  if (revision && state.objective_hash === revision.objective_hash) return "Active campaign revision";
+  if (state.active && revision) return "Original run objective";
   if (state.active) return "Active";
   if (state.approved) return "Approved";
   if (state.preview && Number(state.preview.usable_rows || 0) > 0) return "Previewed";
@@ -984,6 +1044,7 @@ async function loadConfig() {
   boStatusDetail.textContent = "Reading BO defaults.";
   const res = await fetch("/api/bo/config");
   const data = await res.json();
+  showCatalogSetup(data.catalog_setup);
   applyDefaults(data);
   applySettings(data.saved || {});
   setDot(boStatusDot, data.ok ? "busy" : "warn");
@@ -1021,16 +1082,33 @@ async function saveSettings() {
 }
 
 async function runBenchmark() {
+  const revision = clearSeaSelection();
   try {
     setDot(boStatusDot, "busy");
     boStatusLabel.textContent = "Benchmarking";
     resetVisualizationRun();
     const data = await postJson("/api/bo/benchmark", settingsPayload());
+    if (revision !== seaRevision) return;
     renderResult(data);
     boStatusLabel.textContent = data.ok ? "Benchmark complete" : "Benchmark failed";
-    boStatusDetail.textContent = data.warnings && data.warnings.length ? data.warnings.join("; ") : "Virtual benchmark completed.";
+    const study = data.benchmark?.strategies?.multi_fidelity_bo;
+    if (data.benchmark?.failure?.failure_code === "SEA_STUDY_HOLD") {
+      boStatusLabel.textContent = "Proposal on hold";
+      boStatusDetail.textContent = data.benchmark.failure.message;
+    } else if (study?.status === "stopped" && study.unit === "J/g") {
+      boStatusLabel.textContent = study.stop === "budget" ? "Budget exhausted" : "No eligible observation";
+      boStatusDetail.textContent = `Target UTM · charged ${study.charged_cost} synthetic units · remaining ${study.remaining_budget}`;
+    } else if (study?.status === "proposal") {
+      selectedProposal = study.proposal_sha256 || null;
+      btnSeaDraft.hidden = !selectedProposal;
+      boStatusLabel.textContent = "Offline proposal ready";
+      boStatusDetail.textContent = `Target UTM · expected gain ${study.next.gain_j_per_g.toPrecision(3)} J/g · synthetic cost ${study.next.cost}`;
+    } else {
+      boStatusDetail.textContent = data.warnings && data.warnings.length ? data.warnings.join("; ") : "Virtual benchmark completed.";
+    }
     setDot(boStatusDot, data.ok ? "busy" : "warn");
   } catch (err) {
+    if (revision !== seaRevision) return;
     boStatusLabel.textContent = "Error";
     boStatusDetail.textContent = String(err);
     setDot(boStatusDot, "warn");
@@ -1038,6 +1116,7 @@ async function runBenchmark() {
 }
 
 async function runBOAgent() {
+  clearSeaSelection();
   try {
     setDot(boStatusDot, "busy");
     boStatusLabel.textContent = "Running BO Agent";
@@ -1054,6 +1133,8 @@ async function runBOAgent() {
   }
 }
 
+document.getElementById("mf-study-input").addEventListener("input", clearSeaSelection);
+btnSeaDraft.addEventListener("click", openSeaDraft);
 btnBenchmark.addEventListener("click", runBenchmark);
 btnRun.addEventListener("click", runBOAgent);
 btnSave.addEventListener("click", saveSettings);

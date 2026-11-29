@@ -7,7 +7,8 @@ from .engine import request_sha256
 from .profiles import DesignError
 
 TERMINAL = {'succeeded', 'failed', 'cancelled', 'interrupted'}
-ARTIFACTS = {'stl': ('geometry.stl', 'model/stl'), 'section_svg': ('section.svg', 'image/svg+xml')}
+ARTIFACTS = {'stl': ('geometry.stl', 'model/stl'), 'section_svg': ('section.svg', 'image/svg+xml'),
+             'original_stl': ('geometry_original.stl', 'model/stl')}
 
 
 def contained(root, path):

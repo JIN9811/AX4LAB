@@ -97,7 +97,7 @@ Usage:
 Commands:
   up          Start the AX4LAB GUI server.
   down        Stop this checkout's GUI server process; server shutdown releases LeRobot live subprocesses.
-  restart     Run down, then up only after down succeeds; same stop/start behavior.
+  restart     Verify the checkout environment, then stop and start this checkout server.
   gui         Open the main GUI URL.
   live        Open the Live GUI URL with auto bootstrap.
   docs        Open FastAPI docs.
@@ -409,6 +409,8 @@ esac
 case "\${1:-}" in
   restart)
     [[ "\$#" -eq 1 ]] || { usage; exit 2; }
+    source "\${RUNTIME_DIR}/install/venv_guard.sh"
+    check_checkout_venv "\${PROJECT_DIR}/.venv"
     "\$0" down
     exec "\$0" up
     ;;

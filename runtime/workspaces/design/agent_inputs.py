@@ -7,7 +7,7 @@ from copy import deepcopy
 
 from .catalog import DesignCatalog, parameter_schema
 from .engine import normalize_request
-from .profiles import Store
+from .profiles import Store, review_pending
 
 
 ALIASES = {
@@ -45,6 +45,33 @@ def flatten_inputs(source):
     return {**deepcopy(nested), **{k: deepcopy(v) for k, v in source.items() if k != "constraints"}}
 
 
+def agent_handoff_error(catalog, record, module_states):
+    module_id = record["module_id"]
+    module = next(m for m in catalog.modules if m["id"] == module_id)
+    if record["descriptor"]["agent_handoff"] is not True:
+        return "Design provider is manual-only; agent handoff is not supported"
+    if "generate" not in module["descriptor"]["actions"]:
+        return "Design agent handoff requires the generate module action"
+    if module_states.get(module_id, {"enabled": True}).get("enabled") is not True:
+        return "Design geometry module disabled"
+    return None
+
+
+MIN_FINAL_RESOLUTION = 96
+
+
+def final_request(value):
+    if not isinstance(value, dict):
+        raise ValueError("geometry_request must be an object")
+    result = deepcopy(value)
+    # Upgrade a request only. Historical preview evidence never qualifies as a final STL.
+    result["quality"] = "final"
+    result.setdefault("resolution", 128)
+    if type(result["resolution"]) is not int or result["resolution"] < MIN_FINAL_RESOLUTION:
+        raise ValueError(f"Agent final geometry resolution must be at least {MIN_FINAL_RESOLUTION}")
+    return result
+
+
 def catalog_input_fields(*, memory_root=None, catalog=None):
     """Expose descriptor-owned inputs, not a second hard-coded geometry list."""
     catalog = catalog or DesignCatalog()
@@ -52,9 +79,7 @@ def catalog_input_fields(*, memory_root=None, catalog=None):
     variants = []
     for record in catalog.geometries.values():
         descriptor = record["descriptor"]
-        module = next(m for m in catalog.modules if m["id"] == record["module_id"])
-        if (not descriptor["agent_handoff"] or "generate" not in module["descriptor"]["actions"] or
-                not saved.get("modules", {}).get(record["module_id"], {"enabled": True}).get("enabled")):
+        if agent_handoff_error(catalog, record, saved.get("modules", {})):
             continue
         for mode in descriptor["representations"]:
             fields, defaults = parameter_schema(descriptor, mode)
@@ -80,7 +105,7 @@ def is_catalog_input(source):
                  "geometry_candidates", "design_module_id"} & values.keys()) or name not in {"", "gyroid"}
 
 
-def resolve_agent_inputs(source, *, memory_root=None, catalog=None):
+def resolve_agent_inputs(source, *, memory_root=None, catalog=None, require_saved_final=False):
     """Return a normalized geometry contract, or None for legacy Gyroid BO.
 
     Catalog-specific inputs opt Gyroid into the shared final-STL path. Existing
@@ -104,7 +129,11 @@ def resolve_agent_inputs(source, *, memory_root=None, catalog=None):
         revision = values.get("design_profile_revision", profile["revision"])
         if type(revision) is not int or revision != profile["revision"]:
             raise ValueError("Selected design profile revision changed")
+        if review_pending(profile):
+            raise ValueError("Save the reviewed SEA design before selecting it for planning")
         raw = deepcopy(profile["request"])
+        if require_saved_final and raw.get("quality") != "final":
+            raise ValueError("Save the final design profile before selecting it for Live")
         profile_ref = {"design_profile_id": profile_id, "design_profile_revision": revision}
     elif "geometry_request" in values:
         raw = deepcopy(values["geometry_request"])
@@ -130,13 +159,7 @@ def resolve_agent_inputs(source, *, memory_root=None, catalog=None):
                 raw[key] = deepcopy(values[key])
         if type(raw.get("orientation_deg")) in (int, float):
             raw["orientation_deg"] = [0, 0, raw["orientation_deg"]]
-    if not isinstance(raw, dict):
-        raise ValueError("geometry_request must be an object")
-    raw["quality"] = "final"
-    raw.setdefault("resolution", 128)
-    if type(raw["resolution"]) is not int or raw["resolution"] < 96:
-        raise ValueError("Agent final geometry resolution must be at least 96")
-    request = normalize_request(raw, catalog)
+    request = normalize_request(final_request(raw), catalog)
     if explicit:
         for key, expected in (("geometry_type", request["geometry_id"]),
                               ("specimen_size_mm", request["specimen_size_mm"]),
@@ -153,11 +176,9 @@ def resolve_agent_inputs(source, *, memory_root=None, catalog=None):
             if normalize_request(merged, catalog) != request:
                 raise ValueError("Conflicting locked geometry input: geometry_parameters")
     record = catalog.resolve(request["module_id"], request["geometry_id"], request["provider_version"])
-    module = next(m for m in catalog.modules if m["id"] == request["module_id"])
-    if not record["descriptor"]["agent_handoff"] or "generate" not in module["descriptor"]["actions"]:
-        raise ValueError("Design provider does not support agent handoff")
-    if saved is not None and saved["modules"].get(request["module_id"], {"enabled": True}).get("enabled") is not True:
-        raise ValueError("Design geometry module disabled")
+    error = agent_handoff_error(catalog, record, saved["modules"] if saved else {})
+    if error:
+        raise ValueError(error)
     manufacturing = values.get("manufacturing_constraints", {})
     if not isinstance(manufacturing, dict):
         raise ValueError("manufacturing_constraints must be an object")

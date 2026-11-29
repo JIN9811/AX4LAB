@@ -1,9 +1,43 @@
 # Installed Design providers
 
+## Review a catalog domain for an offline SEA proposal
+
+Save a final Design Workspace profile for the straight-spoke family. In Live, use the
+existing Setup parameter-space edit and name the profile ID, revision, coordinate and
+interval. For example, request `spoke_thickness_mm` from 2.4 to 3.1 mm. The next-run
+review shows the registered unit, immutable profile reference, and the other parameter
+values held fixed. Confirm the expanded values and enter the new test run.
+
+In the BO workspace, verify the displayed revision and interval. The existing study input
+carries the displayed Setup reference. API clients supply that same `setup_proposal_id`
+from `GET /api/bo/config`. The study requires the run's active SEA objective, two
+compatible recorded FEM/UTM anchor references, and a candidate grid inside the reviewed
+interval. Include the two anchor coordinates in the grid. Run Benchmark proposes a
+candidate. Opening it for Design review creates a draft that requires its own review.
+A changed reference revision requires fresh Setup approval.
+
+To continue, save the selected draft and select its exact revision in an idle Live
+conversation. Review and approve the new Design publication and its disconnected
+source route. In BO, submit the existing SEA follow-up for the proposal and the
+approved route digest. Admission checks the original Setup ledger, current profile,
+published STL and loading conditions. A FEM result uses its own modeled mass. A QM
+result requires the corresponding specimen's CAS measurement. Recovery can read the
+saved decision without charging again. Each new candidate needs separate review.
+An older draft without a ledger location can be verified only when the original
+planning session still resolves its confirmed receipt.
+
 The installed package is metadata-discovered, never code-uploaded. Common
 `workspaces.catalog` and `workspaces.fields` also support Serial Communication.
 `install_design_workspace(app, paths, templates)` binds `/design` and
 `/api/design/*` lazily; the host supplies private roots and the existing CPU pool.
+
+## Plan with a saved design
+
+1. In **Design**, save a final profile from a module that supports agent handoff.
+2. Select **Plan with saved revision** and send the prepared message in **Live**. The orchestrator records the profile ID and revision in the experiment setup. Specify the goal, material and fixture limits, then review the proposed run.
+3. After normal run admission, Design generates a final STL from the saved request. Its geometry receipt records the profile revision, request digest and STL digest. Specimen checks that receipt before preparing fabrication.
+
+The generated mesh belongs to the run. A later profile edit requires a new selection for future runs. A changed or missing file for a pinned revision requires review. Standalone Workspace job exports remain independent.
 
 ## Add another module/provider
 
@@ -68,6 +102,11 @@ excluded during discovery. Generate maps to `quality: final`; the old Preview
 action remains an internal compatibility capability only. New public jobs use
 final quality, base resolution 128, minimum 96 and maximum 160. Annular providers
 may refine individual axis counts within the same total grid-memory budget.
+Gyroid sheet uses the existing writer's adaptive grid, bounded at 256 samples
+per axis independently of the base-resolution input. A 50 mm cube with a
+0.8 mm target wall uses 189³ samples. Receipts and the result label show the
+actual grid; requests needing more than 256³ are rejected before generation,
+without reducing wall sampling quality.
 Custom executable actions are not supported. Generate-only modules support both
 the workspace and agent handoff when `agent_handoff: true`. Agent PNGs render the
 same final geometry; they do not require a second Preview action or STL.
@@ -120,6 +159,16 @@ Missing hooks imply only common schema/resource checks, never geometric validity
 Data-dependent work, topology and calibration remain pending until the actual
 final mesh is verified. Relevant enabled descriptors/schemas are supplied to the
 bounded decision context for the explicit candidate pool, not as search authority.
+
+## Boundary-fragment cleanup
+
+Set `boundary_cleanup: true` on a geometry request to remove tiny detached crop
+pieces (combined volume ≤0.1% of material volume). The GUI exposes the same
+checkbox and saves it with the profile. Old profiles/API requests remain strict.
+The original STL is retained as `original_stl`; the receipt records the removed
+volume/count/bounds. Internal shells, large separated bodies and other mesh
+errors remain rejected. The accepted STL is validated again with unchanged
+checks; design parameters, phase and seed are never rewritten.
 
 ## Scientific and license scope
 

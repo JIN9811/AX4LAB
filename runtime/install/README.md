@@ -213,6 +213,24 @@ Before installing `ax4lab`, run the same check directly:
 .venv/bin/python runtime/scripts/doctor.py
 ```
 
+### Linux LeRobot compatibility check
+
+Select the Python executable and source checkout for the intended robot profile.
+For the native B601 adapter, use its saved Python path. For OMX, use the Python
+inside its selected Conda environment. The check does not run either Python.
+
+```bash
+ax4lab doctor --integration lerobot --lerobot-python "$ROBOT_PYTHON" --lerobot-source "$ROBOT_SOURCE" --json
+```
+
+A matching result reports the installed and source-declared LeRobot versions.
+For an editable install it also compares the recorded local checkout. Add
+`--lerobot-plugin 'distribution==version'` for each required plugin pin.
+`--lerobot-replay-dataset "$DATASET"` checks a single local dataset's metadata
+against the managed OMX v2 reader. Plugin registration, episode frames, native
+ABI and device readiness require separate verification. Missing or conflicting
+required metadata produces a nonzero exit code.
+
 Supported distribution model:
 
 - The supported operator install is a source checkout plus `.venv`.
@@ -734,6 +752,15 @@ compatibility patch at:
 ```text
 patches/lerobot/spark_realsense_d405_rsusb.patch
 ```
+
+Check the selected source before applying the patch:
+
+```bash
+bash runtime/install/apply_lerobot_d405_patch.sh --check "$ROBOT_SOURCE"
+```
+
+The check reports applicable, already applied or incompatible. An incompatible
+source returns a nonzero status. The check leaves the source and index untouched.
 
 Apply it to the external LeRobot checkout with:
 

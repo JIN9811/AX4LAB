@@ -8,7 +8,7 @@ import statistics
 import uuid
 from typing import Any
 
-from objectives.compiler import compile_objective, validate_objective
+from objectives.compiler import CompiledObjective, compile_objective, validate_objective
 from objectives.evaluator import evaluate_objective
 from objectives.metric_registry import MetricRegistry
 from objectives.presets import get_objective_preset, list_objective_presets
@@ -83,6 +83,13 @@ class ObjectiveService:
         revision_of: str | None = None,
     ) -> tuple[ObjectiveSpec, ObjectiveValidation]:
         """Create a server-normalized operator-authored objective draft."""
+        draft = self.prepare_manual_draft(spec, operator=operator, revision_of=revision_of)
+        return self.save_manual_draft(draft)
+
+    def prepare_manual_draft(
+        self, spec: dict[str, Any], *, operator: str, revision_of: str | None = None, created_at: str | None = None,
+    ) -> ObjectiveSpec:
+        """Normalize a candidate without publishing a version or recording operator consent."""
         operator_name = operator.strip()
         if not operator_name:
             raise ValueError("operator is required for manual objective drafts")
@@ -127,16 +134,16 @@ class ObjectiveService:
                 "version": resolved_version,
                 "lifecycle": "draft",
                 "created_by": f"operator:{operator_name}",
-                "created_at": now_iso(),
+                "created_at": created_at or now_iso(),
                 "metric_registry_version": self.registry.version_id,
                 "metadata": metadata,
             }
         )
-        draft = self.create_draft(
-            payload,
-            decision_operator=operator_name,
-            decision_reason="manual objective draft",
-        )
+        return ObjectiveSpec.model_validate(payload)
+
+    def save_manual_draft(self, draft: ObjectiveSpec) -> tuple[ObjectiveSpec, ObjectiveValidation]:
+        draft = self.create_draft(draft, decision_operator=draft.metadata["operator"],
+                                  decision_reason="manual objective draft")
         validation = validate_objective(draft, self.registry)
         self.store.save_validation(validation)
         return draft, validation
@@ -149,6 +156,13 @@ class ObjectiveService:
             "allowed_operators": sorted(ALLOWED_OPERATORS - {"reference"}),
             "constraints": "list of boolean expression nodes",
             "prohibited": ["python", "shell", "cypher", "filesystem paths", "unregistered metrics"],
+        }
+        from agents.analysis.research_protocols import authoring_protocols
+        contract["experimental_protocols"] = {
+            "usage": "For experimental measurement planning, select the exact registered method for each metric "
+                     "in metadata.experimental_protocols, including metrics used only in constraints. "
+                     "Preserve the requested quantity and interval. Ask for clarification if unsupported.",
+            "supported": authoring_protocols(item["metric_id"] for item in metrics),
         }
         revision = current.model_dump(mode="json") if current else None
         return (
@@ -359,13 +373,17 @@ class ObjectiveService:
         self.store.append_decision(decision)
         return decision
 
-    def activate(self, objective_id: str, version: int, *, run_id: str, operator: str) -> ObjectiveBinding:
+    def approved_definition(self, objective_id: str, version: int) -> CompiledObjective:
         approved_hash = self._approved_hash(objective_id, version)
         if not approved_hash:
             raise ObjectiveConflict("recorded approval is required before activation")
         compiled = compile_objective(self.store.load_spec(objective_id, version), self.registry)
         if compiled.objective_hash != approved_hash:
             raise ObjectiveConflict("approved objective hash does not match compiled objective")
+        return compiled
+
+    def activate(self, objective_id: str, version: int, *, run_id: str, operator: str) -> ObjectiveBinding:
+        approved_hash = self.approved_definition(objective_id, version).objective_hash
         binding = ObjectiveBinding(
             run_id=run_id,
             objective_id=objective_id,
@@ -387,6 +405,16 @@ class ObjectiveService:
         )
         return binding
 
+    def compiled_for_run(self, run_id: str) -> CompiledObjective:
+        """Resolve and verify the existing active objective without recording an evaluation."""
+        binding = self.store.load_binding(run_id)
+        if binding is None:
+            raise ObjectiveNotFound(f"run {run_id} has no active objective binding")
+        compiled = compile_objective(self.store.load_spec(binding.objective_id, binding.version), self.registry)
+        if compiled.objective_hash != binding.objective_hash:
+            raise ObjectiveConflict("active binding hash does not match stored objective")
+        return compiled
+
     def evaluate(
         self,
         *,
@@ -397,12 +425,10 @@ class ObjectiveService:
         provenance_refs: list[str] | None = None,
         fidelity: str = "measured",
     ) -> ObjectiveEvaluation:
-        binding = self.store.load_binding(run_id)
-        if binding is None:
-            raise ObjectiveNotFound(f"run {run_id} has no active objective binding")
-        compiled = compile_objective(self.store.load_spec(binding.objective_id, binding.version), self.registry)
-        if compiled.objective_hash != binding.objective_hash:
-            raise ObjectiveConflict("active binding hash does not match stored objective")
+        compiled = self.compiled_for_run(run_id)
+        if "sea_protocol" in compiled.spec.metadata:
+            # Scalar metrics omit the approved loading interval, STL and mass receipt.
+            raise ObjectiveConflict("A source-bound SEA objective requires reviewed curve and mass evidence")
         evaluation = evaluate_objective(
             compiled,
             metrics,

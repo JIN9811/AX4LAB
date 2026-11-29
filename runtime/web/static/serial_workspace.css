@@ -1,4 +1,4 @@
-.serial-page{margin:auto;gap:18px;grid-template-columns:minmax(0,1fr)}
+.serial-page{margin-block:auto;gap:18px;grid-template-columns:minmax(0,1fr)}
 .serial-page .panel,.serial-page section{min-width:0}
 .serial-page [hidden]{display:none!important}
 .serial-toolbar{display:flex;align-items:center;gap:16px;flex-wrap:wrap}

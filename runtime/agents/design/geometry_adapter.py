@@ -10,10 +10,12 @@ import math
 from pathlib import Path
 from uuid import uuid4
 
+from workspaces.design.agent_inputs import agent_handoff_error, final_request
 from workspaces.design.catalog import DesignCatalog
 from workspaces.design.engine import normalize_request, request_sha256
 from workspaces.design.jobs import contained
 from workspaces.design.profiles import Store
+from workspaces.design.profile_reference import profile_reference
 
 
 MAX_CANDIDATES = 8
@@ -35,28 +37,11 @@ def enabled_catalog(ctx, request):
     catalog = DesignCatalog()
     normalized = normalize_request(request, catalog)
     record = catalog.resolve(normalized["module_id"], normalized["geometry_id"], normalized["provider_version"])
-    if record["descriptor"]["agent_handoff"] is not True:
-        raise ValueError("Design provider is manual-only; agent handoff is not supported")
-    module = next(m for m in catalog.modules if m["id"] == normalized["module_id"])
-    if "generate" not in module["descriptor"]["actions"]:
-        raise ValueError("Design agent handoff requires the generate module action")
     state = Store(paths.memory_root / "design_workspace").data
-    enabled = state["modules"].get(normalized["module_id"], {"enabled": True})
-    if enabled.get("enabled") is not True:
-        raise ValueError("Design geometry module disabled")
+    error = agent_handoff_error(catalog, record, state["modules"])
+    if error:
+        raise ValueError(error)
     return catalog, normalized
-
-
-def final_request(value):
-    if not isinstance(value, dict):
-        raise ValueError("geometry_request must be an object")
-    result = deepcopy(value)
-    # Upgrade the request, never historical evidence; generate and render one final STL.
-    result["quality"] = "final"
-    result.setdefault("resolution", 128)
-    if type(result["resolution"]) is not int or result["resolution"] < 96:
-        raise ValueError("Explicit geometry final resolution must be at least 96")
-    return result
 
 
 def validate_constraints(constraints):
@@ -116,6 +101,8 @@ def prepare(agent, state, ctx, contract=None):
         descriptors[(record["module_id"], record["id"])] = {
             **deepcopy(record["descriptor"]), "module_id": record["module_id"]}
         fingerprint = request_sha256(request)
+        if index == 0:
+            primary = fingerprint
         pool[fingerprint] = {"candidate_id": "geometry-" + fingerprint[:16],
             "candidate_fingerprint": fingerprint, "geometry_type": request["geometry_id"],
             "specimen_size_mm": deepcopy(request["specimen_size_mm"]),
@@ -123,6 +110,8 @@ def prepare(agent, state, ctx, contract=None):
             "geometry_request": request, "source_fingerprint": record["source_fingerprint"],
             "geometry_receipt": None, "candidate_status": "geometry_pending",
             "expected_mass_g": None, "expected_print_time_min": None, "expected_volume_mm3": None}
+    # Alternative proposals are not revisions of the operator's saved primary design.
+    pool[primary].update(profile_reference(contract))
     if len(pool) > MAX_CANDIDATES:
         raise ValueError("Candidate admission bounded to 8 distinct requests")
     ranked = sorted(pool.values(), key=lambda item: item["candidate_id"])
@@ -157,7 +146,7 @@ def evaluate(state, prepared, candidate):
 
 def identity(state, spec):
     return {"run_id": state.run_id, "experiment_id": state.experiment_id,
-            "candidate_id": spec["candidate_id"], "specimen_id": spec["specimen_id"]}
+            "candidate_id": spec["candidate_id"], "specimen_id": spec["specimen_id"], **profile_reference(spec)}
 
 
 def output_payload(state, ctx, spec, category):
@@ -348,9 +337,35 @@ def specimen_geometry_steps(state, ctx, spec):
             or request["specimen_size_mm"] != spec.get("specimen_size_mm")):
         raise ValueError("Specimen geometry identity/fingerprint differs from locked request")
     spec["geometry_request"] = request
+    reference = profile_reference(spec)
+    receipt = spec.get("geometry_receipt")
+    source = receipt.get("identity") if isinstance(receipt, dict) else None
+    received = profile_reference(source) if isinstance(source, dict) else {}
+    authorized = explicit_contract(state)
+    if authorized and (reference or profile_reference(authorized)):
+        primary = normalize_request(final_request(authorized["geometry_request"]), catalog)
+        expected = profile_reference(authorized)
+        if primary != request:
+            # A separate proposal can use its own receipt, never the primary profile's identity.
+            for proposal in authorized.get("geometry_candidates", []):
+                try:
+                    alternative = normalize_request(final_request(proposal), catalog)
+                except (KeyError, TypeError, ValueError):
+                    continue
+                if alternative == request:
+                    expected = {}
+                    break
+            else:
+                raise ValueError("Geometry was not admitted with this design profile")
+        if expected != reference:
+            raise ValueError("Design profile differs from the admitted route")
+    if received != reference:
+        raise ValueError("Design profile differs from the selected artifact receipt")
     payload = output_payload(state, ctx, spec, "specimens")
     geometry = verified_geometry(state, ctx, spec, catalog)
     if geometry is None:
+        if reference:
+            raise ValueError("Saved design profile artifact failed verification; review the original design")
         geometry = yield ("geometry.generate_metamaterial_stl", payload)
         spec.update(geometry_result=geometry, geometry_receipt=geometry.get("geometry_receipt"))
         if verified_geometry(state, ctx, spec, catalog) is None:

@@ -31,6 +31,7 @@ from typing import Any
 
 from agents.base_agent import AgentContext, AgentResult, BaseAgent
 from agents.analysis.decisions import decide
+from agents.analysis.loading_curve import curve_through_displacement, integrate_loading_work_mj
 from utils.agent_artifact_archive import archive_agent_run
 from orchestrator.state import Mode, OrchestratorState
 from utils.equipment_agentic_task import (
@@ -728,44 +729,8 @@ class AnalysisAgent(BaseAgent):
         slope = sum((x - x_mean) * (y - y_mean) for x, y in zip(xs, ys, strict=False)) / denom
         return max(0.0, slope)
 
-    @staticmethod
-    def _integrate_energy(points: list[dict[str, float]]) -> float:
-        energy = 0.0
-        for left, right in zip(points, points[1:], strict=False):
-            dx = max(0.0, right["displacement_mm"] - left["displacement_mm"])
-            energy += 0.5 * (left["force_N"] + right["force_N"]) * dx
-        return max(0.0, energy)
-
-    @staticmethod
-    def _curve_through_displacement(
-        points: list[dict[str, float]],
-        limit_mm: float,
-    ) -> tuple[list[dict[str, float]], bool]:
-        """Clip a monotonic curve at a measured boundary, interpolating but never extrapolating."""
-        if not points or limit_mm < 0.0:
-            return [], False
-        ordered = sorted(points, key=lambda item: float(item["displacement_mm"]))
-        eps = 1e-9
-        if float(ordered[-1]["displacement_mm"]) + eps < limit_mm:
-            return [], False
-        clipped = [dict(point) for point in ordered if float(point["displacement_mm"]) <= limit_mm + eps]
-        if clipped and abs(float(clipped[-1]["displacement_mm"]) - limit_mm) <= eps:
-            clipped[-1]["displacement_mm"] = float(limit_mm)
-            return clipped, True
-        for left, right in zip(ordered, ordered[1:], strict=False):
-            left_x = float(left["displacement_mm"])
-            right_x = float(right["displacement_mm"])
-            if left_x < limit_mm < right_x and right_x - left_x > eps:
-                ratio = (limit_mm - left_x) / (right_x - left_x)
-                boundary = {
-                    "displacement_mm": float(limit_mm),
-                    "force_N": float(left["force_N"]) + ratio * (float(right["force_N"]) - float(left["force_N"])),
-                }
-                if left.get("time_s") is not None and right.get("time_s") is not None:
-                    boundary["time_s"] = float(left["time_s"]) + ratio * (float(right["time_s"]) - float(left["time_s"]))
-                clipped.append(boundary)
-                return clipped, True
-        return [], False
+    _integrate_energy = staticmethod(integrate_loading_work_mj)
+    _curve_through_displacement = staticmethod(curve_through_displacement)
 
     @staticmethod
     def _curve_through_strain(
@@ -1281,6 +1246,18 @@ class AnalysisAgent(BaseAgent):
 
         if source_meta.get("path"):
             add_ref("utm_csv", path=source_meta["path"], source=str(source_meta.get("source") or "utm"))
+            export = equipment_result.get("raw_data_export")
+            fingerprint = source_meta.get("fingerprint") or {}
+            if (isinstance(export, dict) and export.get("validated") is True and export.get("artifact_id")
+                    and source_meta.get("parser_id") == "analysis.parsers.lab_equipment_utm_csv"
+                    and source_meta.get("ok") is True and fingerprint.get("exists") is True
+                    and export.get("path") == source_meta["path"] == fingerprint.get("path")
+                    and export.get("sha256") and export["sha256"] == source_meta.get("sha256") == fingerprint.get("sha256")
+                    and all(export.get(k) and export[k] == equipment_result.get(k) for k in ("run_id", "specimen_id"))):
+                # The parser digest identifies the bytes used to derive the curve. A filename alone cannot.
+                refs[-1]["verified_export"] = {key: export[key] for key in ("artifact_id", "sha256", "run_id", "specimen_id")}
+                refs[-1]["verified_export"].update(fidelity="utm",
+                    evidence="synthetic" if export.get("simulated") is True else "recorded_file")
 
         def default_kind_for_key(key: str) -> str:
             if "screen" in key:

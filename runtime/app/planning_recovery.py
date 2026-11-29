@@ -1,0 +1,261 @@
+"""Current idle research decision; transcript and scientific inputs remain in their own stores."""
+from collections import deque
+from contextlib import contextmanager
+import fcntl
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+from uuid import uuid4
+
+from logging_system.logger_factory import build_logger_bundle
+from orchestrator.approval_binding import graph_config_digest
+from orchestrator.experimental_setup import SetupConflict, SetupStore, SetupValidationError, atomic_write_json
+from orchestrator.state import Mode, Stage
+
+
+CHECKPOINT = ".live-research-review.json"
+
+
+class ResearchRecoveryConflict(SetupConflict):
+    """The shared Live decision cannot be safely recovered or submitted."""
+
+
+def _read(path):
+    try:
+        with path.open(encoding="utf-8") as stream:
+            record = json.load(stream)
+    except FileNotFoundError:
+        return {}
+    except (ValueError, OSError) as exc:
+        raise ResearchRecoveryConflict("Cannot read the Live research checkpoint.") from exc
+    if (not isinstance(record, dict) or record.get("version") != 1 or not isinstance(record.get("token"), str)
+            or not isinstance(record.get("session_id"), str)
+            or record.get("status") not in {"writing", "ready", "closed"}):
+        raise ResearchRecoveryConflict("Invalid Live research checkpoint.")
+    return record
+
+
+@contextmanager
+def _locked(path):
+    with path.with_suffix(".lock").open("a+") as stream:
+        fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
+        yield
+
+
+def _replace(controller, status, fields=None, *, explicit_reset=False):
+    path = controller._deps.run_root / CHECKPOINT
+    token = getattr(controller, "_research_checkpoint_token", None)
+    with _locked(path):
+        old = _read(path)
+        if not explicit_reset and old.get("token") != token:
+            if not (token is None and old.get("status") == "closed"
+                    and old.get("session_id") != controller._planning_session_id):
+                raise ResearchRecoveryConflict("The research decision changed. Reload the current session.")
+        if not explicit_reset and status == "writing" and old.get("status") == "writing":
+            raise ResearchRecoveryConflict("An interrupted research turn requires an explicit new session.")
+        if status == "writing" and old.get("status") == "closed" and old.get("session_id") == controller._planning_session_id:
+            raise ResearchRecoveryConflict("The prior research decision is closed.")
+        if status == "writing" and old.get("status") == "ready" and getattr(controller, "_restored_research_pending_id", None):
+            if _journal_end(controller._logger_bundle.json_log_path) != old["journal_end"]:
+                raise ResearchRecoveryConflict("The restored research evidence changed before submission.")
+            with controller._planning_transcript_path().open("rb") as stream:
+                _verify_recorded_turn(stream, old)
+        if status == "closed" and old.get("status") == "closed":
+            controller._research_checkpoint_token = old["token"]
+            return
+        record = {"version":1, "token":str(uuid4()), "status":status,
+                  "session_id":controller._planning_session_id or old["session_id"], **(fields or {})}
+        try:
+            atomic_write_json(path, record)
+        except OSError as exc:
+            raise ResearchRecoveryConflict("Could not persist the Live research decision.") from exc
+        controller._research_checkpoint_token = record["token"]
+
+
+def verify_measurement_confirmation(controller, pending):
+    record = _read(controller._deps.run_root / CHECKPOINT)
+    state = controller._state
+    if (record.get("status") != "ready" or record.get("token") != getattr(controller, "_research_checkpoint_token", None)
+            or (record.get("run_id"), record.get("experiment_id"), record.get("active_session_id")) !=
+               (state.run_id, state.experiment_id, state.active_session_id)
+            or record.get("session_id") != controller._planning_session_id or record.get("pending") != pending):
+        raise ResearchRecoveryConflict("The measurement review checkpoint requires reconciliation.")
+
+
+def close_review(controller, *, reset=False):
+    if getattr(controller, "_research_checkpoint_token", None) or (reset and (controller._deps.run_root / CHECKPOINT).exists()):
+        _replace(controller, "closed", explicit_reset=reset)
+
+
+def _idle_for_research(c):
+    state = c._state
+    return state.stage == Stage.IDLE and not (state.is_paused
+            or state.stop_requested or state.safe_stop_requested or state.emergency_stop_requested
+            or (c._run_task and not c._run_task.done()) or c._planning_handoff_active()
+            or state.run_metadata.get("active_safety_sources") or state.run_metadata.get("runtime_approvals")
+            or c._test_scenario.active)
+
+
+def start_turn(dialogue, *, consuming=False):
+    c = dialogue.controller
+    if c._state.mode != Mode.LIVE or not _idle_for_research(c) or dialogue.test_policy or dialogue.test_bo_defaults:
+        if consuming and getattr(c, "_restored_research_pending_id", None):
+            raise ResearchRecoveryConflict("The restored decision no longer belongs to an idle research session.")
+        close_review(c)
+        return False
+    # Invalidate the old consent before either store, the transcript, or an owner can change.
+    _replace(c, "writing")
+    return True
+
+
+def finish_turn(dialogue, *, consumed):
+    c = dialogue.controller
+    path = c._planning_transcript_path()
+    # The legacy append path can retain a message only in memory after a disk error.
+    # Consent requires both messages from this turn to have reached the transcript.
+    pair = c._planning_messages[-2:]
+    if ([m.get("role") for m in pair] != ["operator", "orchestrator"]
+            or pair[-1].get("transcript_index") != c._planning_message_total - 1):
+        raise ResearchRecoveryConflict("Incomplete Live research transcript.")
+    encoded = "".join(json.dumps(m, ensure_ascii=False, default=str) + "\n" for m in pair).encode("utf-8")
+    with path.open("rb") as stream:
+        transcript_bytes = os.fstat(stream.fileno()).st_size
+        stream.seek(max(0, transcript_bytes - len(encoded)))
+        if stream.read(len(encoded)) != encoded:
+            raise ResearchRecoveryConflict("Live transcript write was interrupted.")
+    if consumed:
+        close_review(c)
+        return
+    _replace(c, "ready", {
+        "run_id":c._state.run_id, "experiment_id":c._state.experiment_id,
+        "active_session_id":c._state.active_session_id, "goal":c._state.active_goal,
+        "origin":str(path.parent.relative_to(c._deps.run_root)), "setup_revision":c._setup_store().revision(),
+        "message_total":c._planning_message_total, "transcript_bytes":transcript_bytes,
+        "turn_bytes":len(encoded), "turn_sha256":sha256(encoded).hexdigest(),
+        "journal_end":_journal_end(c._logger_bundle.json_log_path),
+        "pending":dialogue.pending, "language":dialogue.language})
+
+
+def _journal_end(path):
+    # An intervening controller event can be a hold, dispatch, or a new approval.
+    # Do not infer continued admission from a newer or incomplete journal.
+    with path.open("rb") as stream:
+        size = os.fstat(stream.fileno()).st_size
+        stream.seek(max(0, size - 4096))
+        tail = stream.read(4096)
+    if not tail.endswith(b"\n"):
+        raise ResearchRecoveryConflict("Incomplete run journal. Reconciliation is required.")
+    return [size, sha256(tail).hexdigest()]
+
+
+def _verify_recorded_turn(stream, record):
+    size = os.fstat(stream.fileno()).st_size
+    length = record["turn_bytes"]
+    if size != record["transcript_bytes"] or type(length) is not int or not 0 < length <= size:
+        raise ResearchRecoveryConflict("Live transcript changed after the last complete decision.")
+    stream.seek(-length, os.SEEK_END)
+    digest = sha256()
+    for chunk in iter(lambda: stream.read(65536), b""):
+        digest.update(chunk)
+    if digest.hexdigest() != record["turn_sha256"]:
+        raise ResearchRecoveryConflict("The reviewed turn changed in the Live transcript.")
+
+
+def _recent_transcript(path, record, limit):
+    tail = deque(maxlen=limit)
+    with path.open("rb") as stream:
+        _verify_recorded_turn(stream, record)
+        stream.seek(0)
+        count = 0
+        for line in stream:
+            message = json.loads(line)
+            if not line.endswith(b"\n") or not isinstance(message, dict) or message.get("transcript_index") != count:
+                raise ResearchRecoveryConflict("Live transcript contains an incomplete or ambiguous turn.")
+            count += 1
+            tail.append(message)
+        if count != record["message_total"] or not tail or tail[-1].get("role") != "orchestrator":
+            raise ResearchRecoveryConflict("Live transcript and research checkpoint do not match.")
+    return list(tail)
+
+
+def restore_review(c, requested_session, *, limit):
+    state = c._state
+    if getattr(c, "_research_checkpoint_token", None) or c._planning_messages or not _idle_for_research(c):
+        return
+    path = c._deps.run_root / CHECKPOINT
+    record = _read(path)
+    if not record:
+        return
+    session = record["session_id"]
+    if requested_session and requested_session != session and not requested_session.startswith("live-"):
+        raise ResearchRecoveryConflict("This session does not own the current research decision.")
+    if record["status"] == "closed":
+        if requested_session == session:
+            raise ResearchRecoveryConflict("This research review is closed. Its outcome cannot be resumed from chat.")
+        return
+    if record["status"] != "ready":
+        raise ResearchRecoveryConflict("An interrupted research turn requires reconciliation or an explicit new session.")
+    try:
+        root = c._deps.run_root.resolve()
+        origin = Path(record["origin"])
+        if (origin.is_absolute() or ".." in origin.parts or len(origin.parts) not in {1,3}
+                or (len(origin.parts) == 3 and origin.parts[1:] != ("planning_sessions", session))):
+            raise ResearchRecoveryConflict("Invalid research session location.")
+        folder = root / origin
+        if folder.resolve() != folder or root not in folder.parents:
+            raise ResearchRecoveryConflict("Research session location is ambiguous.")
+        transcript = folder/"live_planning_transcript.jsonl"
+        setup = folder/"experimental_setup.json"
+        if not setup.is_file() or setup.is_symlink() or transcript.is_symlink():
+            raise ResearchRecoveryConflict("Required research evidence is unavailable.")
+        journal = root / origin.parts[0] / c._logger_bundle.json_log_path.relative_to(c._logger_bundle.run_dir)
+        if journal.resolve() != journal or _journal_end(journal) != record["journal_end"]:
+            raise ResearchRecoveryConflict("The run journal changed after the reviewed turn. Reconciliation is required.")
+        if (record["run_id"] != origin.parts[0] or record["language"] not in {"en", "ko"}
+                or not isinstance(record["goal"], str) or not all(isinstance(record.get(key), str) and record[key]
+                for key in ("experiment_id", "active_session_id"))):
+            raise ResearchRecoveryConflict("Invalid research run identity.")
+        store = SetupStore(folder, session)
+        if store.revision() != record["setup_revision"]:
+            raise ResearchRecoveryConflict("The experimental setup changed after the last complete research turn.")
+        pending = record["pending"]
+        if pending is not None:
+            if pending["kind"] != "conversation" or not pending["pending_id"] or pending["purpose"] not in {
+                    "provide_inputs", "begin_planning", "run_review", "route_design"}:
+                raise ResearchRecoveryConflict("Invalid pending research decision.")
+            if pending["purpose"] == "route_design":
+                from app.route_authoring import verify_draft
+                draft = pending["request"]["draft"]
+                verify_draft(draft)
+                if pending["request"].get("reviewed_digest") not in (None, draft["digest"]):
+                    raise ResearchRecoveryConflict("The recorded experiment route review is inconsistent.")
+            if pending["purpose"] == "run_review":
+                from app.scientific_review import verify_displayed_plan
+                verify_displayed_plan(pending["request"]["review"])
+                identity = pending["request"]["review"]["identity"]
+                graph = c._active_graph_config()
+                if (graph is None or identity["graph_digest"] != graph_config_digest(graph)
+                        or identity["setup_revision"] != record["setup_revision"]):
+                    raise ResearchRecoveryConflict("The proposed route or setup changed. A new review is required.")
+        messages = _recent_transcript(transcript, record, limit)
+        with _locked(path):
+            if _read(path).get("token") != record["token"]:
+                raise ResearchRecoveryConflict("Research decision changed during recovery.")
+            logger = build_logger_bundle(run_id=origin.parts[0], run_root=root, logging_config=c._deps.logging_config)
+            state.run_id, state.experiment_id, state.active_session_id = record["run_id"], record["experiment_id"], record["active_session_id"]
+            state.active_goal, state.mode = record["goal"], Mode.LIVE
+            c._logger_bundle = logger
+            c._planning_session_id = c._experimental_setup_session = session
+            c._canonical_planning_transcript_path, c._experimental_setup_store = transcript, store
+            c._planning_messages, c._planning_message_total = messages, record["message_total"]
+            c._research_checkpoint_token = record["token"]
+            c._planning_bootstrapped = True
+            from app.planning_dialogue import dialogue_for
+            dialogue = dialogue_for(c)
+            dialogue.pending, dialogue.language = pending, record["language"]
+            c._restored_research_pending_id = pending["pending_id"] if pending else None
+    except ResearchRecoveryConflict:
+        raise
+    except (KeyError, TypeError, ValueError, OSError, SetupValidationError, SetupConflict) as exc:
+        raise ResearchRecoveryConflict("Incomplete Live research checkpoint or transcript.") from exc

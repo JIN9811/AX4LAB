@@ -127,6 +127,14 @@ body {
   gap: 18px;
 }
 
+main.page.device-workspace,
+main.knowledge-shell.device-workspace {
+  width: 100%;
+  max-width: none;
+  margin-inline: 0;
+  padding-inline: clamp(8px, 1vw, 12px);
+}
+
 .panel {
   background: var(--surface);
   border: 1.5px solid var(--line);
@@ -4286,10 +4294,6 @@ body.planning-live-body .bo-objective-summary-card {
 .workspace-frame-empty {
   color: var(--muted);
   font-weight: 700;
-}
-
-.lerobot-page {
-  max-width: 1320px;
 }
 
 .lerobot-hero h1 {
@@ -26538,6 +26542,39 @@ body.planning-live-body .ar-vis-runtime-actions {
   gap: 0.4rem;
 }
 
+/* The title selects this report section. Operational controls keep their own focus and action. */
+body.planning-live-body .ar-report-card[data-card-variant] .ar-card-title-select {
+  display: inline-block;
+  max-width: 100%;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+body.planning-live-body .ar-card-title-select:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+body.planning-live-body [data-card-variant="controls"] > .ar-report-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+body.planning-live-body [data-card-variant="controls"] > .ar-report-card-head > :first-child {
+  flex: 1 0 min(11rem, 100%);
+}
+
+body.planning-live-body [data-card-variant="controls"] .ar-vis-runtime-actions-header {
+  flex-wrap: wrap;
+}
+
 body.planning-live-body .ar-report-card-head .ar-vis-runtime-actions-header {
   justify-self: end;
   align-self: center;
@@ -28487,4 +28524,246 @@ body.planning-live-body:not(.run-replay-mode) .mission-status-run #live-runtime-
   min-height: 16px !important;
   max-height: 16px !important;
   font-variant-numeric: tabular-nums;
+}
+
+/* Keep review in the conversation context strip. The native dialog also fits narrow workspaces. */
+#live-research-review-open[hidden] { display: none; }
+#live-research-review-open { flex: 0 1 auto; white-space: nowrap; margin-right: .5rem; }
+#live-chat-context-strip { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#live-research-review {
+  box-sizing: border-box; width: min(34rem, calc(100vw - 2rem)); max-height: 78vh;
+  overflow: auto; padding: 1rem; margin: auto; color: #edf4fb; background: #202935;
+  border: 1px solid #718598; border-radius: .4rem; overflow-wrap: anywhere;
+}
+#live-research-review::backdrop { background: rgb(10 16 24 / .65); }
+#live-research-review header { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }
+#live-research-review header form { flex-shrink: 0; margin: 0; }
+#live-research-review header button { width: auto; min-width: max-content; white-space: nowrap; }
+#live-research-review h2 { font-size: 1.1rem; margin: 0; }
+#live-research-review h3 { font-size: .95rem; margin-bottom: .5rem; }
+#live-research-review dl { display: grid; grid-template-columns: minmax(5rem, 1fr) 2fr; gap: .35rem .75rem; }
+#live-research-review dd { margin: 0; }
+#live-research-review dt, #live-research-review small { color: #b5c7d8; }
+
+/* The chat log takes remaining space after both composer rows are laid out. */
+body.planning-live-body .planning-runtime-shell:not(.live-chat-collapsed) .live-chat-panel.panel {
+  grid-template-rows: 36px 26px minmax(0, 1fr) auto !important;
+}
+body.planning-live-body .planning-runtime-shell .live-chat-panel .planning-composer {
+  grid-template-areas: "composer-input composer-actions" "tools tools" !important;
+  grid-template-rows: auto auto !important;
+  height: auto !important;
+  min-height: 0 !important;
+  max-height: none !important;
+  row-gap: 6px !important;
+}
+/* Keep the attachment, message and session actions in one surface within the dock's auto-sized row. */
+body.planning-live-body .planning-runtime-shell:not(.live-chat-collapsed) .live-chat-panel .planning-composer.live-message-composer {
+  display: flex !important;
+  flex-direction: column;
+  align-items: stretch !important;
+  gap: 6px !important;
+  padding: 8px 10px !important;
+  background: #242b36 !important;
+  border: 1px solid #4b5769 !important;
+  border-radius: 12px !important;
+  box-shadow: none !important;
+}
+body.planning-live-body .live-message-composer:focus-within { outline: 1px solid #7294ca; outline-offset: -1px; }
+body.planning-live-body .live-message-composer .planning-message-label { display: block !important; min-width: 0; margin: 0 !important; padding: 0 !important; }
+body.planning-live-body .live-message-composer #planning-message-input {
+  display: block; box-sizing: border-box; width: 100%;
+  min-height: 44px !important; height: 44px !important; max-height: 7rem !important;
+  margin: 0 !important; padding: 4px 2px !important; border: 0 !important; box-shadow: none !important;
+  background: transparent !important; color: #f2f5fa !important; outline: none; resize: vertical;
+}
+body.planning-live-body .live-message-composer #planning-message-input::placeholder { color: #aab5c6 !important; }
+.live-message-composer .composer-sr-only {
+  position: absolute !important; width: 1px !important; height: 1px !important;
+  overflow: hidden !important; clip-path: inset(50%); white-space: nowrap;
+}
+.live-composer-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; min-width: 0; font-size: .8rem; }
+.live-message-composer [hidden] { display: none !important; }
+.live-message-composer .composer-attach,
+.live-message-composer #live-session-context > summary,
+.live-message-composer .composer-file-remove {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 32px;
+  padding: 0 8px; border: 0; border-radius: 7px; background: transparent; color: #c1ccdc;
+  line-height: 1.3; font-family: inherit; font-size: 12px; font-weight: 550; cursor: pointer;
+}
+.live-message-composer .composer-attach { width: auto; height: 32px; padding: 0 10px 0 7px; border: 1px solid #5d6a7d; border-radius: 50%; color: #e8eef8; }
+.live-message-composer :is(.composer-attach,.composer-file-remove,#live-session-context > summary):hover { background: #404d61; color: #fff; }
+.live-message-composer :is(button,summary):focus-visible { outline: 2px solid #9fc4ff !important; outline-offset: 1px; }
+.live-message-composer .composer-attach:disabled { opacity: .55; cursor: default; }
+.live-message-composer #live-session-context { max-width: 100%; min-width: 0; }
+.live-message-composer #live-session-context > summary { list-style: none; }
+.live-message-composer #live-session-context > summary::-webkit-details-marker { display: none; }
+.live-message-composer #live-session-context > summary::after { content: ""; width: 5px; height: 5px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); margin: -3px 2px 0; }
+.live-message-composer #live-session-context[open] > summary::after { transform: rotate(225deg); margin-top: 3px; }
+.live-message-composer #live-session-context[open] { order: 3; flex: 1 1 100%; max-height: min(20vh, 9rem); overflow: auto; overflow-wrap: anywhere; }
+body.planning-live-body .live-message-composer .planning-composer-actions {
+  display: flex !important; align-items: center !important; align-self: center !important; gap: 6px !important;
+  width: auto !important; min-width: 0 !important; max-width: none !important; height: auto !important; margin: 0 0 0 auto !important;
+}
+body.planning-live-body .live-message-composer .planning-composer-actions #btn-planning-refresh {
+  display: inline-grid !important; place-items: center; width: 30px !important; min-width: 30px !important; height: 32px !important;
+  padding: 0 !important; border: 0 !important; border-radius: 7px !important; background: transparent !important; color: #c1ccdc !important; box-shadow: none !important;
+}
+body.planning-live-body .live-message-composer .planning-composer-actions #btn-planning-refresh:hover { background: #404d61 !important; }
+body.planning-live-body .live-message-composer .planning-composer-actions #btn-planning-send.btn.primary {
+  align-self: center !important; width: auto !important; min-width: 54px !important; height: 32px !important; min-height: 32px !important;
+  border: 1px solid #679bfa !important; border-radius: 7px !important; background: #245dcc !important; color: white !important; box-shadow: none !important;
+}
+body.planning-live-body .live-message-composer .planning-composer-actions #btn-planning-send.btn.primary:hover { background: #2e6bdd !important; }
+.live-message-composer .composer-file-chip {
+  display: inline-flex; align-self: start; align-items: center; gap: 8px; padding: 5px 4px 5px 6px;
+  max-width: min(100%, 26rem); min-width: 0; border: 1px solid #526175; border-radius: 8px; background: #303a48;
+}
+.composer-file-icon { display: grid; place-items: center; flex: 0 0 29px; height: 30px; color: #c2dbff; border-radius: 5px; background: #3b4c64; }
+.composer-file-chip .file-image-mark, .composer-file-chip[data-kind="image"] .file-document-mark { display: none; }
+.composer-file-chip[data-kind="image"] .file-image-mark { display: inline; }
+.composer-file-description { display: grid; gap: 2px; min-width: 0; }
+.composer-file-description > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.25; }
+.composer-file-description strong { font-size: 12px; font-weight: 600; color: #eef4fc; }
+.composer-file-description small { font-size: 11px; color: #bfcbdb; }
+.live-message-composer .composer-file-remove { min-width: 30px; min-height: 30px; flex-shrink: 0; padding: 0; }
+.live-message-composer #live-chat-file-status:not(.composer-sr-only) { color: #f3c594; line-height: 1.4; overflow-wrap: anywhere; font-size: 12px; }
+.live-message-composer .hint { margin: 0; }
+
+.composer-file-icon img { width: 29px; height: 30px; object-fit: cover; border-radius: inherit; }
+.composer-file-icon img:not([hidden]) + svg { display: none; }
+.live-message-composer .composer-attach { border-radius: 16px; }
+.live-message-composer .composer-attach-label { white-space: nowrap; }
+.live-message-composer .composer-file-chip[data-state="attention"] { border-color: #b18b61; }
+.live-message-composer #live-chat-file-feedback { color: #f0c59d; white-space: normal; overflow-wrap: anywhere; }
+.live-message-composer .composer-file-chip[data-state="sending"] { border-color: #7e9fc6; }
+@media (max-width: 350px) {
+  .live-message-composer .composer-attach { width: 32px; padding: 0; }
+  .live-message-composer .composer-attach-label { display: none; }
+}
+
+@media (max-width: 760px) {
+  body.planning-live-body .planning-runtime-shell:not(.live-chat-collapsed):not(.live-agent-report-focus) .live-chat-panel.panel {
+    grid-template-rows: 96px 24px 40px minmax(0, 1fr) auto !important;
+  }
+}
+
+/* The review snapshot and observed planner invocation have independent lifetimes. */
+#live-route-planning { box-sizing:border-box; min-width:0; margin:0 0 12px; padding:14px; color:#e2edf8; background:#16212e; border:1px solid #36485b; border-radius:9px; overflow-wrap:anywhere; }
+#live-route-planning header,.erp-section-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 12px; }
+#live-route-planning h3,#live-route-planning h4,#live-route-planning p { margin:0; }
+#live-route-planning h3 { font-size:16px; line-height:1.3; }
+#live-route-planning h4 { font-size:13px; line-height:1.4; }
+#live-route-planning [data-route-phase] { font-size:11px; color:#c5e0fa; padding:3px 8px; border-radius:6px; background:#25394c; }
+#live-route-planning [data-route-trace],#live-route-planning [data-route-map] { display:grid; gap:7px; padding-top:10px; margin-top:10px; border-top:1px solid #334253; }
+.erp-note,.erp-node small,.erp-link small,.erp-branches small { font-size:12px; color:#b0c1d3; }
+.erp-steps,.erp-sequence,.erp-branches { margin:0; padding:0; list-style:none; }
+.erp-steps,.erp-step,.erp-sequence { display:flex; flex-wrap:wrap; align-items:center; gap:5px; }
+.erp-node { border:1px solid #4b626e; border-left:3px solid #829ba9; background:#1d2d3b; padding:5px 9px; border-radius:5px; display:grid; }
+.erp-node strong,.erp-branches strong { font-size:13px; }
+.erp-node[data-status=started] { border-left-color:#77b9ff; }
+.erp-node[data-status=completed] { border-left-color:#7abdad; }
+.erp-node[data-status=failed],.erp-node[data-status=cancelled] { border-left-color:#eca28e; }
+.erp-link { display:inline-grid; justify-items:center; color:#8ea5b9; }
+.erp-link small { font-size:10px; }
+.erp-sequence li { display:inline-flex; align-items:center; gap:5px; font-size:12px; }
+.erp-sequence li:not(:last-child)::after { content:'→'; color:#93a9bf; }
+.erp-neighbors { display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:10px; background:#101b26; border-radius:6px; }
+.erp-source { display:grid; gap:4px; color:#b3c9da; font-size:11px; min-width:0; }
+.erp-branches { min-width:0; display:grid; gap:4px; }
+.erp-branches li { display:flex; align-items:baseline; flex-wrap:wrap; gap:6px; }
+.erp-arrow { color:#87b5da; }
+.erp-goal { font-size:13px; }
+.erp-hold { color:#f2c697; font-size:12px; }
+#live-route-planning [data-route-trace],#live-route-planning [data-route-map] { margin-top:12px; padding-top:10px; border-top:1px solid #304254; display:grid; gap:6px; }
+#live-route-planning ol,#live-route-planning ul { padding:0; margin:0; list-style:none; }
+#live-route-planning .erp-note,#live-route-planning .erp-node small,#live-route-planning .erp-branches small { color:#adc1d1; font-size:12px; }
+.run-replay-mode #live-route-planning { display:none; }
+.erp-stage { display:inline-block; padding:4px 7px; border:1px solid #3a5065; border-radius:5px; background:#203041; font-weight:550; }
+.erp-topology { position:relative; width:100%; min-width:0; background-color:#111c28; background-image:radial-gradient(#304054 .75px,transparent .75px); background-size:12px 12px; border-radius:6px; }
+.erp-topology svg { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
+.erp-map-node { position:absolute; transform:translate(-50%,-50%); height:30px; border:1px solid #516579; border-radius:5px; background:#203142; color:#e4edf6; cursor:pointer; padding:0 3px; font-weight:600; line-height:1.1; font-family:inherit; font-size:12px; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
+.erp-map-node[aria-pressed=true] { background:#224b65; color:white; border-color:#8cd3ed; }
+.erp-map-node:focus-visible { outline:2px solid #c0eaff; outline-offset:2px; }
+.erp-map-edge { fill:none; stroke:#627689; stroke-width:1.25px; vector-effect:non-scaling-stroke; }
+.erp-map-edge.selected { stroke:#9bd7ed; stroke-width:2px; }
+.erp-map-arrow { fill:#8699aa; }
+.erp-map-arrow.selected { fill:#a9e4f8; }
+.erp-source strong { color:#dcecf9; font-size:14px; }
+
+/* The authored route inspector shares Live's panel and leaves legacy snapshots intact. */
+#live-route-planning.erp-authored {
+  --erp-muted:#afc1d0;
+  --erp-accent:#9cd9ec;
+  container-type:inline-size;
+  padding:16px;
+  line-height:1.45;
+}
+#live-route-planning.erp-authored header { align-items:center; gap:6px 10px; }
+#live-route-planning.erp-authored h3 { font-size:17px; font-weight:650; }
+#live-route-planning.erp-authored [data-route-phase] {
+  padding:3px 8px; border:1px solid #42596b; background:#223547; color:#deebf6;
+}
+#live-route-planning.erp-authored [data-route-trace] { gap:8px; }
+#live-route-planning.erp-authored [data-route-map] { gap:10px; }
+.erp-authored .erp-build-mark {
+  flex:0 0 17px; height:17px; border:1px solid #4d726f; border-radius:50%;
+  display:inline-grid; place-items:center; color:#9fdbca; font:600 11px/1 system-ui,sans-serif;
+}
+.erp-authored .erp-design-meta,.erp-authored .erp-detail-head {
+  display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:3px 10px;
+}
+.erp-authored .erp-revision,.erp-authored .erp-detail-head small,.erp-authored .erp-metrics small {
+  color:var(--erp-muted); font-size:11px; font-weight:500;
+}
+.erp-authored .erp-revision { font-variant-numeric:tabular-nums; }
+.erp-authored .erp-summary { font-size:14px; line-height:1.55; color:#e4eff7; }
+.erp-authored .erp-graph-inspector {
+  min-width:0; overflow:hidden; border:1px solid #374d60; border-radius:8px; background:#142332;
+}
+.erp-authored .erp-topology { border-radius:0; }
+.erp-authored .erp-map-node {
+  padding:0 3px; text-overflow:ellipsis; overflow:hidden; white-space:nowrap;
+  color:#dce9f3; background:#203345; font-size:12px; font-weight:600;
+}
+.erp-authored .erp-map-node[aria-pressed=true] { border-color:var(--erp-accent); color:#edfaff; background:#20475c; }
+.erp-authored .erp-map-node:focus-visible,.erp-authored summary:focus-visible {
+  outline:2px solid var(--erp-accent); outline-offset:2px;
+}
+.erp-authored .erp-stage-detail {
+  display:grid; gap:3px; padding:9px 12px; border-top:1px solid #34495b; font-size:13px;
+}
+.erp-authored .erp-stage-detail small,.erp-authored .erp-facts { overflow-wrap:anywhere; }
+.erp-authored .erp-detail-head { color:#cfe1ed; }
+.erp-authored .erp-detail-head strong { font-size:12px; }
+.erp-authored .erp-approval-note,.erp-authored .erp-term { color:var(--erp-muted); font-size:12px; }
+.erp-authored .erp-approval-note { margin-top:2px; }
+.erp-authored .erp-protocol { display:grid; gap:5px; padding:4px 0; }
+.erp-authored .erp-protocol-question { font-size:13px; }
+#live-route-planning .erp-metrics { display:grid; gap:4px; }
+.erp-authored .erp-metrics li { padding-left:9px; border-left:2px solid #4c7583; display:grid; gap:2px; }
+.erp-authored .erp-metrics strong { font-size:12px; }
+.erp-authored .erp-disclosure { min-width:0; border-top:1px solid #314356; }
+.erp-authored .erp-disclosure summary {
+  padding:7px 2px 2px; width:fit-content; max-width:100%; color:#c2d6e5;
+  font-size:12px; cursor:pointer;
+}
+.erp-authored .erp-disclosure summary::marker { color:#86afc3; }
+.erp-authored .erp-disclosure summary:hover { color:#edf8ff; }
+.erp-authored .erp-facts { display:grid; gap:5px; margin:7px 0 4px; font-size:12px; }
+.erp-authored .erp-fact { display:grid; grid-template-columns:minmax(68px,32%) 1fr; gap:8px; }
+.erp-authored .erp-fact dt { color:var(--erp-muted); }
+.erp-authored .erp-fact dd { margin:0; min-width:0; color:#dceaf6; }
+.erp-authored .erp-sr {
+  position:absolute; width:1px; height:1px; padding:0; overflow:hidden;
+  clip-path:inset(50%); white-space:nowrap;
+}
+#live-route-planning .erp-build-steps { display:flex; flex-wrap:wrap; gap:6px 12px; }
+.erp-authored .erp-build-steps li {
+  display:flex; align-items:center; gap:5px; color:#c2d4e1; font-size:12px;
+}
+.erp-authored .erp-build-steps li[data-state=active] .erp-build-mark { border-color:#88b9d3; color:#bbdff3; }
+@container (max-width:300px) {
+  .erp-authored .erp-fact { grid-template-columns:1fr; gap:1px; }
+  .erp-authored .erp-stage-detail { padding:8px; }
 }

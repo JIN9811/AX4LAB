@@ -7,6 +7,8 @@ from collections import deque
 from copy import deepcopy
 import hashlib
 import json
+import os
+import stat
 from pathlib import Path
 
 from app.run_recovery import run_directory
@@ -72,12 +74,56 @@ def save_checkpoint(snapshot, planning, root, run_id):
     return {'checkpoint':str(path),'run_id':run_id,'task_id':task_id,'sha256':digest(path)}
 
 
+def _decode_envelope(raw):
+    envelope = json.loads(raw)
+    payload = envelope["payload_json"]
+    if hashlib.sha256(payload.encode()).hexdigest() != envelope["sha256"]:
+        raise ValueError("Printer checkpoint integrity mismatch")
+    return json.loads(payload)
+
+
+def recorded_wait(run, run_id):
+    """Describe a saved printer wait without polling the printer or loading referenced artifacts."""
+    unknown = {"status": "unverified", "current_outcome": "unknown"}
+    folder = run / "recovery"
+    path = folder / "printer_wait.json"
+    # Polling a historical run must have bounded I/O even for a legacy full-state checkpoint.
+    limit = 1024 * 1024
+    try:
+        if run.name != run_id or run.is_symlink() or not stat.S_ISDIR(folder.lstat().st_mode):
+            return unknown
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+            return unknown
+    except FileNotFoundError:
+        return {"status": "not_recorded", "current_outcome": "unknown"}
+    except OSError:
+        return unknown
+    try:
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+        with os.fdopen(os.open(path, flags), "rb") as stream:
+            if not os.path.samestat(info, os.fstat(stream.fileno())):
+                return unknown
+            raw = stream.read(info.st_size + 1)
+        if len(raw) != info.st_size:
+            return unknown
+        saved = _decode_envelope(raw)
+        if saved["schema"] != "printer_wait_recovery.v1" or saved["run_id"] != run_id:
+            return unknown
+        state, specimen, task = validate_boundary(saved["snapshot"], saved["planning"], run_id)
+        specimen_id = specimen["specimen_id"]
+        if (saved["task_id"] != task or not isinstance(specimen_id, str)
+                or len(task) > 256 or len(specimen_id) > 256):
+            return unknown
+        return {"status": "recorded_wait", "stage_at_save": state["stage"], "task_id": task,
+                "specimen_id": specimen_id, "current_outcome": "unknown"}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError, RecursionError):
+        return unknown
+
+
 def load_checkpoint(root, run_id):
     path = run_directory(root, run_id) / 'recovery/printer_wait.json'
-    envelope = json.loads(path.read_text())
-    if hashlib.sha256(envelope['payload_json'].encode()).hexdigest() != envelope['sha256']:
-        raise ValueError('Printer checkpoint integrity mismatch')
-    saved = json.loads(envelope['payload_json'])
+    saved = _decode_envelope(path.read_text())
     validate_boundary(saved['snapshot'], saved['planning'], run_id)
     for name in ('result', 'artifact'):
         if digest(saved[f'{name}_path']) != saved[f'{name}_sha256']:

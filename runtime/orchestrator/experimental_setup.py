@@ -365,6 +365,11 @@ class SetupStore:
 
             return self._mutate(change, "application_recorded", {"proposal_id": proposal_id, "owner": owner})
 
+    def revision(self) -> int:
+        with self._lock, self._file_lock():
+            self._refresh()
+            return self._state["revision"]
+
     def snapshot(self) -> dict:
         with self._lock, self._file_lock():
             self._refresh()
@@ -405,12 +410,25 @@ class SetupStore:
         return deepcopy(prior["result"])
 
     def _load(self) -> dict:
+        return self._read_existing(self._path, self._session_id)
+
+    @classmethod
+    def archived_proposal(cls, folder: Path, session_id: str, proposal_id: str):
+        """Read one atomically published generation without creating a store or a lock."""
+        path = folder / cls._FILE_NAME
+        if path.resolve() != path or not path.is_file():
+            raise ValueError("The original Setup ledger is unavailable")
+        state = cls._read_existing(path, session_id)
+        return {"blocks": state["blocks"]}, cls._proposal(state, proposal_id)
+
+    @classmethod
+    def _read_existing(cls, path: Path, session_id: str) -> dict:
         try:
-            state = json.loads(self._path.read_text(encoding="utf-8"))
+            state = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as error:
             raise SetupValidationError("experimental setup store is corrupt") from error
-        self._validate_state(state)
-        if state["session_id"] != self._session_id:
+        cls._validate_state(state)
+        if state["session_id"] != session_id:
             raise SetupConflict("setup store belongs to another session")
         return state
 
@@ -431,7 +449,8 @@ class SetupStore:
     def _empty_state(self) -> dict:
         return {"session_id": self._session_id, "revision": 0, "event_seq": 0, "blocks": [], "proposals": {}, "requests": {}, "events": []}
 
-    def _validate_state(self, state: Any) -> None:
+    @staticmethod
+    def _validate_state(state: Any) -> None:
         if not isinstance(state, dict) or not isinstance(state.get("session_id"), str):
             raise SetupValidationError("experimental setup store has an invalid schema")
         required = {"revision": int, "event_seq": int, "blocks": list, "proposals": dict, "requests": dict, "events": list}

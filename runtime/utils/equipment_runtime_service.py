@@ -47,6 +47,12 @@ class EquipmentRuntimeContractError(ValueError):
     """Raised when an Equipment execution identity or lifecycle is invalid."""
 
 
+class EquipmentDispatchConflict(EquipmentRuntimeContractError):
+    def __init__(self, execution_id: str):
+        super().__init__("command changed for a claimed sequence")
+        self.execution_id = execution_id
+
+
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -126,10 +132,59 @@ def _read_object(path: Path) -> dict[str, Any]:
 
 
 def _atomic_write(path: Path, value: dict[str, Any]) -> None:
+    sync_dirs = [path.parent]
+    while not sync_dirs[-1].exists():
+        sync_dirs.append(sync_dirs[-1].parent)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(f".{path.name}.{os.getpid()}.{uuid4().hex}.tmp")
-    temporary.write_text(json.dumps(value, ensure_ascii=True, indent=2) + "\n", encoding="utf-8")
+    with temporary.open("w", encoding="utf-8") as stream:
+        json.dump(value, stream, ensure_ascii=True, indent=2)
+        stream.flush()
+        os.fsync(stream.fileno())
     temporary.replace(path)
+    for directory in sync_dirs:
+        fd = os.open(directory, os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+
+def _new_execution(execution_id, identity, profile_id, mode, worker, execution_ref,
+                   contract, model_snapshot=None, metadata=None):
+    now = _now_iso()
+    return {
+        "schema": EXECUTION_SCHEMA,
+        "execution_id": execution_id,
+        "identity": identity,
+        "profile_id": profile_id,
+        "mode": mode,
+        "worker": worker,
+        "execution_ref": execution_ref,
+        "lifecycle_contract": contract,
+        "lifecycle": "RESOLVING",
+        "status": "resolving",
+        "detail": "execution contract accepted",
+        "evidence": [],
+        "completion": {},
+        "recovery": {},
+        "handoff": {},
+        "failure": {},
+        "raw_result": {},
+        "model_snapshot": deepcopy(model_snapshot or {}),
+        "metadata": deepcopy(metadata or {}),
+        "events": [
+            {
+                "lifecycle": "RESOLVING",
+                "status": "resolving",
+                "detail": "execution contract accepted",
+                "at": now,
+            }
+        ],
+        "idempotent": False,
+        "created_at": now,
+        "updated_at": now,
+    }
 
 
 class EquipmentRuntimeService:
@@ -144,13 +199,48 @@ class EquipmentRuntimeService:
 
     @contextmanager
     def _process_lock(self):
-        self.root.mkdir(parents=True, exist_ok=True)
+        if not self.root.exists():
+            self.root.mkdir(parents=True, exist_ok=True)
+            parent_fd = os.open(self.root.parent, os.O_DIRECTORY)
+            try:
+                os.fsync(parent_fd)
+            finally:
+                os.close(parent_fd)
         with self.process_lock_path.open("a+b") as lock_file:
             fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
             try:
                 yield
             finally:
                 fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+
+    def claim_dispatch(self, *, run_id, specimen_id, sequence_id, profile_id, mode, command):
+        """Claim one transport operation. A lost reply leaves a non-repeatable claim."""
+        identity = {key: _safe_identity(value, key) for key, value in (
+            ("run_id", run_id), ("experiment_id", run_id), ("specimen_id", specimen_id),
+            ("sequence_id", sequence_id))}
+        if mode not in {"live", "virtual"}:
+            raise EquipmentRuntimeContractError("Dispatch requires live or virtual mode")
+        profile_id = _safe_identity(profile_id, "profile_id")
+        execution_id = "equipment-" + _canonical_hash([identity, mode])[:32]
+        command_digest = _canonical_hash({"profile_id": profile_id, "command": command})
+        with self._lock, self._process_lock():
+            # Derive the path from the logical operation so a crash cannot orphan its claim.
+            path = self._state_path(execution_id)
+            if path.exists():
+                existing = self.get(execution_id)
+                if existing.get("command_digest") != command_digest:
+                    raise EquipmentDispatchConflict(execution_id)
+                return existing, False
+            state = _new_execution(execution_id, identity, profile_id, mode,
+                                   {"worker_id": "windows_pyautogui"},
+                                   {"type": "program", "program_id": command.get("program_id")},
+                                   _normalize_lifecycle_contract(None))
+            state.update(command_digest=command_digest, lifecycle="EXECUTING", status="effect_unknown",
+                         detail="Dispatch claimed. Reconcile unknown effects before further action.")
+            state["events"].append({**{k: state[k] for k in ("lifecycle", "status", "detail")},
+                                    "at": state["updated_at"]})
+            _atomic_write(path, state)
+            return state, True
 
     def begin(
         self,
@@ -166,6 +256,7 @@ class EquipmentRuntimeService:
         model_snapshot: dict[str, Any] | None = None,
         metadata: dict[str, Any] | None = None,
         lifecycle_contract: dict[str, Any] | None = None,
+        reuse_blocked: bool = False,
     ) -> dict[str, Any]:
         identity = {
             "run_id": _safe_identity(run_id, "run_id"),
@@ -199,50 +290,22 @@ class EquipmentRuntimeService:
             existing_id = str(index.get(sequence_hash) or "")
             if existing_id:
                 existing = self.get(existing_id)
-                if str(existing.get("lifecycle") or "").upper() != "BLOCKED":
+                if reuse_blocked or str(existing.get("lifecycle") or "").upper() != "BLOCKED":
                     existing["idempotent"] = True
                     return existing
             execution_id = f"equipment-{uuid4().hex}"
-            now = _now_iso()
-            state = {
-                "schema": EXECUTION_SCHEMA,
-                "execution_id": execution_id,
-                "identity": identity,
-                "profile_id": safe_profile,
-                "mode": clean_mode,
-                "worker": clean_worker,
-                "execution_ref": clean_ref,
-                "lifecycle_contract": clean_lifecycle_contract,
-                "lifecycle": "RESOLVING",
-                "status": "resolving",
-                "detail": "execution contract accepted",
-                "evidence": [],
-                "completion": {},
-                "recovery": {},
-                "handoff": {},
-                "failure": {},
-                "raw_result": {},
-                "model_snapshot": deepcopy(model_snapshot or {}),
-                "metadata": deepcopy(metadata or {}),
-                "events": [
-                    {
-                        "lifecycle": "RESOLVING",
-                        "status": "resolving",
-                        "detail": "execution contract accepted",
-                        "at": now,
-                    }
-                ],
-                "idempotent": False,
-                "created_at": now,
-                "updated_at": now,
-            }
+            state = _new_execution(execution_id, identity, safe_profile, clean_mode, clean_worker,
+                                   clean_ref, clean_lifecycle_contract, model_snapshot, metadata)
             state = _json_safe(state)
             _atomic_write(self._state_path(execution_id), state)
             index[sequence_hash] = execution_id
             _atomic_write(self.index_path, index)
             return deepcopy(state)
 
-    def transition(self, execution_id: str, lifecycle: str, **updates: Any) -> dict[str, Any]:
+    def transition(
+        self, execution_id: str, lifecycle: str, *, expected_lifecycle: str | None = None,
+        expected_updated_at: str | None = None, **updates: Any,
+    ) -> dict[str, Any]:
         safe_id = _safe_execution_id(execution_id)
         target = str(lifecycle or "").strip().upper()
         with self._lock, self._process_lock():
@@ -251,6 +314,10 @@ class EquipmentRuntimeService:
             if target not in contract:
                 raise EquipmentRuntimeContractError(f"invalid lifecycle: {lifecycle!r}")
             source = str(current.get("lifecycle") or "").upper()
+            if expected_updated_at is not None and current["updated_at"] != expected_updated_at:
+                raise EquipmentRuntimeContractError("Equipment execution changed before transition")
+            if expected_lifecycle is not None and source != expected_lifecycle:
+                raise EquipmentRuntimeContractError("Equipment lifecycle changed before transition")
             if target not in contract.get(source, []):
                 raise EquipmentRuntimeContractError(f"invalid lifecycle transition: {source} -> {target}")
             now = _now_iso()

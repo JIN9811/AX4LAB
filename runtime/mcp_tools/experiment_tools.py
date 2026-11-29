@@ -36,7 +36,8 @@ def register_experiment_tools(registry: ToolRegistry, devices_config: dict[str, 
 
     def benchmark(payload: dict[str, Any]) -> dict[str, Any]:
         normalized = dict(payload or {})
-        return run_benchmark(normalized, evaluator=runtime.evaluate)
+        return run_benchmark(normalized, evaluator=runtime.evaluate, objective_service=registry.resource("objective.service"),
+                             catalog_setup=registry.resource("bo.catalog_setup"))
 
     def queue_status(payload: dict[str, Any]) -> dict[str, Any]:
         return registry.queue_status()

@@ -31,6 +31,9 @@ def geometry_input_contract(catalog, record, representation=None):
                         "role": descriptor.get("parameter_roles", {}).get(field["key"], "design")}
                        for field in fields],
         "request_template": template,
+        "postprocessing": {"boundary_cleanup": {"type":"boolean", "default":False,
+            "max_removed_volume_fraction":.001, "original_stl_preserved":True,
+            "description":"Remove tiny detached boundary fragments only; retain interior shells and large components."}},
         "design_family": descriptor.get("design_family", ""),
         "design_notes": deepcopy(descriptor.get("design_notes", [])),
         "default_basis": descriptor.get("default_basis", ""),

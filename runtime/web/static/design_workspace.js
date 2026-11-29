@@ -55,6 +55,7 @@
   }
   function sameDesign(left, right) {
     if (!left || !right) return false;
+    if (Boolean(left.boundary_cleanup) !== Boolean(right.boundary_cleanup)) return false;
     const ordered = value => Array.isArray(value) ? value.map(ordered)
       : value && typeof value === 'object'
         ? Object.fromEntries(Object.keys(value).sort().map(key => [key, ordered(value[key])])) : value;
@@ -241,6 +242,7 @@
               seed: g.default_seed ?? (g.stochastic ? 42 : null),
               quality: "final",
               resolution: 128,
+              boundary_cleanup: true,
             }
           : null;
         if (this.draft)
@@ -276,6 +278,14 @@
       },
     };
   }
+  function pinnedReview(query, profiles) {
+    if (!query.has("profile") && !query.has("revision")) return null;
+    const profile = profiles.find(item => item.id === query.get("profile"));
+    if (!profile?.review_pending || profile.available === false || String(profile.revision) !== query.get("revision"))
+      throw Error("This Design review revision changed or is unavailable.");
+    return profile;
+  }
+
   function boot() {
     const $ = (id) => document.getElementById(id);
     if (!$("design-page")) return;
@@ -402,6 +412,8 @@
     }
     function readDraft() {
       if (!model.draft) throw Error("Select an available geometry");
+      if ($('boundary-cleanup').checked) model.draft.boundary_cleanup = true;
+      else delete model.draft.boundary_cleanup;
       if (fields) model.draft.parameters = fields.read();
       if (common) {
         const values = common.read();
@@ -424,7 +436,7 @@
       editGeneration = 0;
       $("save-state").textContent = "";
     }
-    for (const id of ["profile-name", "final-resolution"])
+    for (const id of ["profile-name", "final-resolution", "boundary-cleanup"])
       $(id).addEventListener("input", dirty);
     function renderFields() {
       clearTimeout(layoutTimer); layoutValidator.invalidate();
@@ -432,6 +444,7 @@
       const generation = ++fieldGeneration;
       const g = model.geometry,
         d = model.draft;
+      $('boundary-cleanup').checked = Boolean(d?.boundary_cleanup);
       $("design-editor").hidden = !g;
       const annular = g?.dimension_mode === 'annular';
       $('design-columns').dataset.annular = String(Boolean(annular));
@@ -562,11 +575,27 @@
         Boolean(model.geometry);
       $("save-profile").disabled = !available || !module.actions?.includes("generate");
       const progress = generation.view();
-      $("generate-design").disabled = !available || !module.actions?.includes("generate") || Boolean(progress?.busy);
+      $("generate-design").disabled = !available || !module.actions?.includes("generate")
+        || Boolean(profile?.review_pending || progress?.busy);
       $("generate-design").textContent = progress?.busy ? progress.label : 'Generate STL';
       $("generate-design").setAttribute('aria-busy', String(Boolean(progress?.busy)));
       const selectedProfile =
         profiles.find((p) => p.id === profile?.id) || profile;
+      const source = profile?.sea_proposal;
+      $("sea-design-evidence").hidden = !source;
+      $("sea-design-lineage").textContent = source ? JSON.stringify(source, null, 2) : "";
+      $("sea-design-summary").textContent = source
+        ? `Synthetic SEA proposal · ${source.value_mm} mm spoke · proposed ${source.source.toUpperCase()}` : "";
+      $("save-profile").textContent = profile?.review_pending ? "Save reviewed profile" : "Save profile";
+      const handoff = $("profile-to-live");
+      const canPlan = profile?.planning_url && selectedProfile?.available && profile.revision === selectedProfile.revision;
+      handoff.hidden = !canPlan;
+      if (canPlan) {
+        handoff.href = profile.planning_url;
+        handoff.textContent = `Plan with saved revision ${selectedProfile.revision}`;
+      } else {
+        handoff.removeAttribute("href");
+      }
       if (selectedProfile?.available === false)
         $("save-profile").disabled = true;
       $("selection-state").textContent = available
@@ -1061,6 +1090,9 @@
       $("design-viewer").dataset.jobId = job.id;
       $("result-download").href = job.artifact_urls.stl;
       $("result-download").hidden = false;
+      const original = job.artifact_urls.original_stl;
+      $('result-original').href = original || '';
+      $('result-original').hidden = !original;
       const section = job.artifact_urls.section_svg;
       $('section-result').hidden = !section;
       $('section-image').src = section || '';
@@ -1071,6 +1103,10 @@
       $("result-checks").textContent =
         `${receipt.final_geometry_valid ? "Final geometry valid" : "Preview only"} · Watertight: ${checks.watertight ? "Yes" : "No"} · Envelope volume fraction: ${(receipt.volume_fraction * 100).toFixed(1)}% · Manufacturing ready: No`;
       const density = receipt.provider_metadata?.density;
+      const cleanup = receipt.provider_metadata?.boundary_cleanup;
+      if (cleanup) $('result-checks').textContent += cleanup.removed_components
+        ? ` · Removed ${cleanup.removed_components} tiny boundary fragment(s): ${cleanup.removed_volume_mm3.toFixed(4)} mm³ (${(cleanup.removed_volume_fraction*100).toFixed(4)}%)`
+        : ' · Boundary cleanup: no change';
       if (density?.mode === 'volume_fraction') $('result-checks').textContent +=
         ` · Core VF target ${(density.target*100).toFixed(1)}% / sampled ${(density.sampled_achieved*100).toFixed(1)}%`;
       $('print-check-controls').hidden = false;
@@ -1154,6 +1190,11 @@
       modules = data.modules;
       renderModules();
       await refreshProfiles();
+      const review = pinnedReview(new URLSearchParams(window.location.search), profiles);
+      if (review) {
+        $("profile-select").value = review.id;
+        await $("profile-select").onchange();
+      }
       await pollJobs();
       const printers = await api('/printer-profiles');
       options($('printer-profile'), printers.profiles.map(p=>[p.id,p.label]), printers.profiles[0]?.id);
@@ -1199,6 +1240,7 @@
     errorMessage,
     createModel,
     createArtifactLoader,
+    pinnedReview,
     boot,
   };
 });

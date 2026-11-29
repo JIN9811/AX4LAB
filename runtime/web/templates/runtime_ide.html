@@ -26,7 +26,7 @@ Modification guide:
     <title>{{ title }}</title>
     <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
     <link rel="stylesheet" href="/static/styles.css?v=20260915-banner-small-3" />
-    <link rel="stylesheet" href="/static/runtime_ide.css?v=20260914-owner-plan-controls-1" />
+    <link rel="stylesheet" href="/static/runtime_ide.css?v=20261126-contract-replay" />
   </head>
   <body class="runtime-ide-body">
     <div id="live-boot-cover" data-boot-mode="ide" role="status" aria-label="Loading AX4LAB Runtime IDE">
@@ -211,6 +211,7 @@ Modification guide:
                   <small class="hint">Main System is fixed. Double-click an agent to open its internal graph tab.</small>
                 </div>
                 <div class="runtime-ide-canvas-actions">
+                  <button id="ide-agent-watch" class="btn tiny" type="button">에이전트 설계</button>
                   <button id="ide-zoom-out-btn" class="btn tiny" type="button">Zoom -</button>
                   <button id="ide-zoom-in-btn" class="btn tiny" type="button">Zoom +</button>
                   <button id="ide-zoom-reset-btn" class="btn tiny" type="button">100%</button>
@@ -225,6 +226,13 @@ Modification guide:
                   <span>loading graph evidence</span>
                 </div>
               </div>
+              <section id="ide-agent-edit-trace" class="ide-agent-edit-trace" aria-label="에이전트 그래프 편집" hidden>
+                <div class="ide-agent-edit-head"><strong id="ide-agent-edit-status" role="status"></strong>
+                  <button id="ide-agent-open-draft" type="button" class="btn tiny" hidden>새 초안 열기</button>
+                  <button id="ide-agent-replay" type="button" class="btn tiny" hidden>편집 과정 다시 보기</button></div>
+                <p id="ide-agent-current-action" class="hint" hidden></p>
+                <details id="ide-agent-actions-detail" hidden><summary>노드와 연결 편집 내역</summary><ol id="ide-agent-edit-actions"></ol></details>
+              </section>
               <div id="ide-graph-canvas" class="runtime-ide-canvas"></div>
               <div id="ide-trash-zone" class="runtime-ide-trash-zone" aria-hidden="true">Drop node here to remove from draft graph</div>
               <div class="runtime-ide-graph-aux-grid">
@@ -478,6 +486,7 @@ Modification guide:
     <script src="/static/module_control_view.js?v=20260913-llm-call-label"></script>
     <script src="/static/module_execution_editor.js?v=20260913-internal-relations-2"></script>
     <script src="/static/experimental_packages.js?v=20260914-owner-plans-1"></script>
-    <script src="/static/runtime_ide.js?v=20261025-endpoint-transform-2" defer></script>
+    <script src="/static/runtime_agent_review.js?v=20261126-authored-guards" defer></script>
+    <script src="/static/runtime_ide.js?v=20261129-sequential-wires" defer></script>
   </body>
 </html>

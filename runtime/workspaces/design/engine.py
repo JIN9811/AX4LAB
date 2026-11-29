@@ -10,6 +10,7 @@ from workspaces.fields import normalize_fields
 from .catalog import DesignCatalog, parameter_schema
 from .dimensions import normalize_size, OMITTED
 from .meshing import MAX_GRID_POINTS, validate_grid_shape
+from .profile_reference import FIELDS as PROFILE_FIELDS, profile_reference
 from utils.source_identity import attest_module_source, verify_loaded_source
 
 attest_module_source(__file__)
@@ -19,7 +20,7 @@ REQUEST_SCHEMA = "ax4lab.geometry_request.v1"
 ENGINE_VERSION = "1.0.0"
 MAX_RESOLUTION = 160
 _KEYS = {"schema", "module_id", "geometry_id", "provider_version", "representation", "parameters",
-         "specimen_size_mm", "orientation_deg", "quality", "resolution", "seed"}
+         "specimen_size_mm", "orientation_deg", "quality", "resolution", "seed", "boundary_cleanup"}
 _IDENTITY_KEYS = {"run_id", "candidate_id", "specimen_id", "experiment_id", "job_id"}
 _LOADED_SOURCES = {}
 
@@ -50,6 +51,8 @@ def normalize_request(request: dict, catalog: DesignCatalog, *, check_sampling=T
         raise ValueError("Unknown geometry request keys")
     if request.get("schema", REQUEST_SCHEMA) != REQUEST_SCHEMA:
         raise ValueError("Unsupported geometry request schema")
+    if type(request.get("boundary_cleanup", False)) is not bool:
+        raise ValueError("boundary_cleanup must be boolean")
     record = catalog.resolve(request.get("module_id"), request.get("geometry_id"), request.get("provider_version"))
     descriptor = record["descriptor"]
     representation = request.get("representation", descriptor["default_representation"])
@@ -97,15 +100,22 @@ def normalize_request(request: dict, catalog: DesignCatalog, *, check_sampling=T
         wall, cell = parameters["wall_thickness_mm"], parameters["cell_size_mm"]
         if not 0 < wall < cell / 2:
             raise ValueError("wall_thickness_mm must be below half cell_size_mm")
-        # Preserve the writer's adaptive sampling exactly, but reject rather than
-        # silently exceed this workspace's bounded numerical allocation budget.
+        from mcp_tools.tpms_geometry import SMOOTH_GYROID_MAX_RESOLUTION
+        # Base resolution is a GUI input, not the writer's adaptive-grid limit.
+        # Use the writer's existing bounded capacity; never silently clamp a
+        # required wall sampling grid down to that capacity.
         effective = max(48, resolution, math.ceil(max(size) * 3 / max(wall, .05)) + 1)
-        if effective > MAX_RESOLUTION:
-            raise ValueError("Legacy adaptive resolution exceeds workspace resource budget")
+        if effective > SMOOTH_GYROID_MAX_RESOLUTION:
+            raise ValueError(f"Gyroid sheet requires {effective} samples per axis; "
+                f"adaptive limit is {SMOOTH_GYROID_MAX_RESOLUTION}. "
+                "Reduce specimen dimensions or increase target wall thickness.")
     normalized = {"schema": REQUEST_SCHEMA, "module_id": record["module_id"], "geometry_id": record["id"],
             "provider_version": record["version"], "representation": representation,
             "parameters": parameters, "specimen_size_mm": size, "orientation_deg": orientation,
             "quality": quality, "resolution": resolution, "seed": seed}
+    # Omitted/false preserves historical normalized requests and their hashes.
+    if request.get("boundary_cleanup", False):
+        normalized["boundary_cleanup"] = True
     if descriptor.get("engine") != "legacy_gyroid" or representation != "sheet":
         _pin_sources(record)
         preflight = _load_provider_namespace(record).get("preflight")
@@ -136,22 +146,28 @@ def _sampling_shape(record, request):
         max_points=record['descriptor'].get('sampling_budget_points',MAX_GRID_POINTS))
 
 
+def active_design_fields(descriptor, representation, parameters):
+    """Return the provider's editable fields at these normalized coordinates."""
+    fields, _ = parameter_schema(descriptor, representation)
+    active = []
+    for field in fields:
+        condition = field.get("visible_when")
+        if condition:
+            value = parameters[condition["field"]]
+            if (("equals" in condition and value != condition["equals"])
+                    or ("not_equals" in condition and value == condition["not_equals"])
+                    or ("in" in condition and value not in condition["in"])):
+                continue
+        if descriptor.get("parameter_roles", {}).get(field["key"], "design") == "design":
+            active.append(field)
+    return active
+
+
 def describe_request(request, catalog, *, include_layout=False):
     """Describe validated inputs without changing the request or running a job."""
     record=catalog.resolve(request['module_id'],request['geometry_id'],request['provider_version'])
-    fields,_=parameter_schema(record['descriptor'],request['representation'])
-    active=[]
-    for field in fields:
-        condition=field.get('visible_when')
-        if condition:
-            value=request['parameters'][condition['field']]
-            if (('equals' in condition and value != condition['equals']) or
-                    ('not_equals' in condition and value == condition['not_equals']) or
-                    ('in' in condition and value not in condition['in'])):
-                continue
-        if record['descriptor'].get('parameter_roles',{}).get(field['key'],'design') == 'design':
-            active.append(field['key'])
-    result={'active_parameter_keys':active}
+    fields = active_design_fields(record["descriptor"], request["representation"], request["parameters"])
+    result = {"active_parameter_keys": [field["key"] for field in fields]}
     if record['descriptor'].get('engine') != 'legacy_gyroid':
         hook=_load_provider_namespace(record).get('describe_parameters')
         if hook is not None:
@@ -182,10 +198,11 @@ def describe_request(request, catalog, *, include_layout=False):
 
 
 def _identity(value):
-    if not isinstance(value, dict) or set(value) - _IDENTITY_KEYS:
+    if not isinstance(value, dict) or set(value) - _IDENTITY_KEYS - set(PROFILE_FIELDS):
         raise ValueError("Unknown artifact identity keys")
+    profile_reference(value)
     if any(not isinstance(item, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", item)
-           for item in value.values()):
+           for key, item in value.items() if key in _IDENTITY_KEYS):
         raise ValueError("Invalid artifact identity")
     return deepcopy(value)
 
@@ -253,6 +270,11 @@ def generate_geometry(request: dict, output_dir: Path, *, identity: dict, catalo
     # Any changed source invalidates the result before publication.
     catalog.resolve(normalized["module_id"], normalized["geometry_id"], normalized["provider_version"])
     _pin_sources(record)
+    if normalized.get("boundary_cleanup"):
+        import shutil
+        from .meshing import cleanup_boundary_fragments
+        shutil.copyfile(stl, output_dir / "geometry_original.stl")
+        metadata["boundary_cleanup"] = cleanup_boundary_fragments(stl, normalized["specimen_size_mm"])
     checked = validate_mesh(stl, normalized["specimen_size_mm"])
     if not checked["ok"]:
         raise ValueError(f"Generated mesh failed checks: {checked['reject_reasons']}")
@@ -272,6 +294,11 @@ def generate_geometry(request: dict, output_dir: Path, *, identity: dict, catalo
         "volume_method": "closed_serialized_triangle_mesh", "checks": checked,
         "provider_metadata": metadata,
     }
+    if normalized.get("boundary_cleanup"):
+        original = output_dir / "geometry_original.stl"
+        receipt["artifacts"]["original_stl"] = {
+            "basename": original.name, "sha256": hashlib.sha256(original.read_bytes()).hexdigest(),
+            "size_bytes": original.stat().st_size}
     if "section_svg" in record["descriptor"].get("auxiliary_outputs", []):
         from .sections import write_planar_section
         receipt["artifacts"]["section_svg"] = write_planar_section(stl, output_dir / "section.svg")

@@ -51,6 +51,21 @@ def validate_selection_boundary(state, record):
         raise ValueError("Verified stopped transfer required")
 
 
+def validate_dispatch_boundary(root, run_id, specimen_id):
+    from utils.equipment_runtime_service import EquipmentRuntimeService
+    store = EquipmentRuntimeService(root)
+    # A direct worker submission may have a different sequence from the rejected
+    # workflow selection. No historical claim for this specimen can be replayed.
+    for directory in store.execution_root.iterdir() if store.execution_root.exists() else ():
+        if not directory.is_dir():
+            continue
+        record = store.get(directory.name)
+        identity = record.get("identity") or {}
+        if (record.get("command_digest") and identity.get("run_id") == run_id
+                and identity.get("specimen_id") == specimen_id):
+            raise ValueError(f"Prior equipment dispatch {record['execution_id']} requires reconciliation")
+
+
 def selection_recovery_inputs(controller):
     from agents.equipment.agent import LabEquipmentAgent
     from app.run_recovery import run_directory
@@ -67,8 +82,9 @@ def selection_recovery_inputs(controller):
     data = archived_equipment.get("data") or {}
     if archived_equipment.get("status") != "failed" or data.get("failure_code") != "EQUIPMENT_WORKFLOW_SELECTION_REJECTED":
         raise ValueError("Only rejected selection can be reviewed")
-    record = EquipmentRuntimeService(LabEquipmentAgent._runtime_root(
-        getattr(controller._deps, "agent_context", None)) / "workflow_decisions").get(data["equipment_workflow_execution_id"])
+    runtime_root = LabEquipmentAgent._runtime_root(getattr(controller._deps, "agent_context", None))
+    validate_dispatch_boundary(runtime_root, state.run_id, state.current_experiment_spec.get("specimen_id"))
+    record = EquipmentRuntimeService(runtime_root / "workflow_decisions").get(data["equipment_workflow_execution_id"])
     validate_selection_boundary(state, record)
     paths = sorted((root / f"runtime/loops/loop-{state.loop_count + 1:06d}/specimen_agent").glob("attempt-*/result.json"))
     if not paths:

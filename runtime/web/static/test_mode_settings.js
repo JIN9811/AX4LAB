@@ -71,6 +71,7 @@ function render() {
   if (!profile) return;
   tabs.forEach((tab) => tab.classList.toggle("active", tab.dataset.profileId === state.active));
   activeLabel.textContent = profileLabels[state.active];
+  document.getElementById("virtual-lab").hidden = state.active !== "virtual_bridge";
   agentCards.forEach((card) => { card.querySelector("select").value = profile.agents[card.dataset.agentId].device_mode; });
   printBody.value = profile.printer_flow.print_body;
   coolingWait.value = profile.printer_flow.cooling_wait;
@@ -88,6 +89,46 @@ async function readJson(response) {
   return payload;
 }
 
+let virtualLabRead = 0;
+
+function virtualLabView(snapshot) {
+  const run = snapshot?.state;
+  const spec = run?.current_experiment_spec;
+  if (!run?.run_id || run.mode !== "test") {
+    return ["No current test run to show.", ""];
+  }
+  const scope = [run.run_id, run.stage, spec?.specimen_id, Number.isInteger(run.loop_count) ? `cycle ${run.loop_count}` : ""];
+  const summary = scope.filter(Boolean).join(" · ");
+  const execution = snapshot.equipment_runtime?.execution;
+  const projection = snapshot.equipment_runtime?.projection;
+  // Test profiles can mix physical and virtual agents. Only attribute a recorded job within its original scope.
+  if (!spec?.specimen_id || !Number.isInteger(run.loop_count)
+      || execution?.schema !== "atr.equipment_execution.v1" || execution.mode !== "virtual"
+      || execution.profile_id !== "virtual_bridge" || execution.identity?.run_id !== run.run_id
+      || execution.identity.specimen_id !== spec?.specimen_id || execution.metadata?.cycle !== run.loop_count
+      || !execution.execution_id || execution.execution_id !== projection?.execution_id
+      || projection.schema !== "atr.equipment_execution_projection.v1") {
+    return [summary, "No matching virtual equipment record for this specimen and cycle."];
+  }
+  return [summary, [execution.execution_id, projection.lifecycle, projection.status,
+    `${projection.evidence_count} evidence records`].join(" · ")];
+}
+
+async function loadVirtualLab() {
+  const token = ++virtualLabRead;
+  const title = document.getElementById("virtual-lab-run");
+  const record = document.getElementById("virtual-lab-record");
+  try {
+    const snapshot = await readJson(await fetch("/api/state?view=display", {cache: "no-store"}));
+    if (token === virtualLabRead) [title.textContent, record.textContent] = virtualLabView(snapshot);
+  } catch {
+    if (token === virtualLabRead) {
+      title.textContent = "Current Virtual Bridge run could not be read.";
+      record.textContent = "";
+    }
+  }
+}
+
 function acceptDocument(document) {
   totalCycles.value = document.total_cycles ?? '';
   totalCycles.disabled = false;
@@ -97,6 +138,7 @@ function acceptDocument(document) {
   revision.textContent = `Revision ${document.revision} · ${String(document.sha256 || "").slice(0, 12)}`;
   updated.textContent = document.updated_at ? `Updated ${document.updated_at}` : "Using built-in defaults; no file written yet.";
   render();
+  loadVirtualLab();
 }
 
 async function loadProfiles() {

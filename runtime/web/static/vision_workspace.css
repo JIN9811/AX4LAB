@@ -1,5 +1,4 @@
 /* Presentation only: keep the existing Vision bridge controls and contracts. */
-.vision-utm-page { max-width: 1880px; }
 .vision-utm-page .page-header {
   display: flex; align-items: center; justify-content: space-between;
   gap: 24px; padding: 24px; background: var(--surface);

@@ -45,22 +45,34 @@ def _reload_vision_cycle(key, stop, start, status):
 def _restart_vision_runtime(stop, start, status):
     """Require confirmed process replacement before accepting camera evidence."""
     before = dict(status())
+    if (before.get("ok") is not True or before.get("managed") is not True
+            or before.get("status") not in {"running", "stopped"}
+            or (before["status"] == "running" and (type(before.get("pid")) is not int or before["pid"] <= 0))
+            or (before["status"] == "stopped" and before.get("pid") is not None)):
+        return {"ok": False, "failure_code": "VISION_ROS_OWNER_UNCONFIRMED"}
     stopped = dict(stop())
+    if stopped.get("ok") is not True:
+        return {"ok": False, "failure_code": "VISION_ROS_STOP_UNCONFIRMED"}
     after_stop = dict(status())
     # The launch shell can exit before its ROS children finish shutting down.
     # Do not confuse that brief draining interval with a failed stop, nor start
     # a second camera owner while any of those children still exist.
     deadline = time.monotonic() + 10.0
-    while stopped.get("ok") is True and after_stop.get("status") == "running" and time.monotonic() < deadline:
+    while after_stop.get("ok") is True and after_stop.get("status") == "running" and time.monotonic() < deadline:
         time.sleep(0.1)
         after_stop = dict(status())
-    if stopped.get("ok") is not True or after_stop.get("status") == "running":
+    if (after_stop.get("ok") is not True
+            or after_stop.get("managed") is not True or after_stop.get("status") != "stopped"
+            or after_stop.get("pid") is not None):
         return {"ok": False, "failure_code": "VISION_ROS_STOP_UNCONFIRMED",
                 "runtime_status": after_stop}
     started = dict(start())
+    if started.get("ok") is not True or type(started.get("pid")) is not int or started["pid"] <= 0:
+        return {"ok": False, "failure_code": "VISION_ROS_RESTART_UNCONFIRMED"}
     after = dict(status())
     old_pid, new_pid = before.get("pid"), after.get("pid")
-    if (started.get("ok") is not True or after.get("status") != "running" or not new_pid
+    if (after.get("ok") is not True or after.get("managed") is not True or new_pid != started["pid"]
+            or after.get("status") != "running" or type(new_pid) is not int or new_pid <= 0
             or (old_pid and old_pid == new_pid)):
         return {"ok": False, "failure_code": "VISION_ROS_RESTART_UNCONFIRMED"}
     return {"ok": True, "status": "running", "previous_pid": old_pid,
@@ -637,6 +649,8 @@ def register_camera_tools(
     specimen_pose_tracker: Any | None = None,
 ) -> None:
     """Register camera capture and equipment cross-check tools."""
+    registry.register_resource("vision.utm_runtime.target_digest",
+                               getattr(utm_runtime_manager, "cycle_target_digest", None))
     registry.register(
         "camera.capture",
         lambda payload: {
@@ -663,7 +677,9 @@ def register_camera_tools(
             and payload.get("prefer_virtual_bridge_in_test") is True
             else
             {
-                **dict(utm_runtime_manager.start()),
+                **dict(utm_runtime_manager.start(managed_only=True, expected_target=payload.get("expected_target"))
+                       if payload.get("managed_only") is True
+                       else utm_runtime_manager.start()),
                 "tool": "vision.utm_runtime.start",
                 "request": payload if isinstance(payload, dict) else {},
             }
@@ -680,7 +696,8 @@ def register_camera_tools(
         "vision.utm_runtime.status",
         lambda payload: (
             {
-                **dict(utm_runtime_manager.status()),
+                **dict(utm_runtime_manager.status(managed_only=True, expected_target=payload.get("expected_target"))
+                       if payload.get("managed_only") is True else utm_runtime_manager.status()),
                 "tool": "vision.utm_runtime.status",
             }
             if utm_runtime_manager is not None
@@ -696,7 +713,9 @@ def register_camera_tools(
         "vision.utm_runtime.stop",
         lambda payload: (
             {
-                **dict(utm_runtime_manager.stop()),
+                **dict(utm_runtime_manager.stop(managed_only=True, expected_pid=payload.get("expected_pid"),
+                                                     expected_target=payload.get("expected_target"))
+                       if payload.get("managed_only") is True else utm_runtime_manager.stop()),
                 "tool": "vision.utm_runtime.stop",
                 "request": payload if isinstance(payload, dict) else {},
             }

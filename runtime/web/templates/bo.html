@@ -24,14 +24,14 @@ Modification guide:
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>{{ title }}</title>
     <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
-    <link rel="stylesheet" href="/static/styles.css?v=20260917-agent-attention-lhs-1" />
+    <link rel="stylesheet" href="/static/styles.css?v=20261121-workspace-width-2&amp;device-gutter-20261122=1" />
     <link rel="preload" as="image" href="/static/ax4lab-logo-transparent.png">
     <link rel="stylesheet" href="/static/workspace_boot.css?v=1">
   </head>
   <body>
     {% set workspace_title = "Bayesian Optimization Workspace" %}
     {% include "workspace_boot.html" %}
-    <main class="page equipment-setup-page printer-page bo-page">
+    <main class="page equipment-setup-page printer-page bo-page device-workspace">
       <section class="hero panel">
         <div class="hero-copy">
           <p class="eyebrow">Optimization Workspace</p>
@@ -221,6 +221,12 @@ Modification guide:
                 <option value="grid">grid</option>
               </select>
             </label>
+            <label id="mf-study-field" hidden>
+              <span>Offline multi-fidelity study JSON</span>
+              <textarea id="mf-study-input" class="text-input" rows="6" aria-label="Multi-fidelity study JSON"></textarea>
+              <small>Referenced SEA studies (J/g) require the disconnected verification environment.</small>
+              <a href="/static/airless_study_example.json" target="_blank" rel="noopener">Synthetic strength example (MPa)</a>
+            </label>
             <label>
               Numeric Backend
               <select id="bo-backend-input" class="text-input">
@@ -325,6 +331,7 @@ Modification guide:
           </section>
           <div class="button-row">
             <button id="btn-bo-benchmark" class="btn">Run Benchmark</button>
+            <button id="btn-sea-draft" class="btn" hidden>Create Design review draft</button>
             <button id="btn-bo-run" class="btn primary">Run BO Agent</button>
             <button id="btn-bo-save" class="btn">Save Settings</button>
             <button id="btn-bo-reset" class="btn">Reset Defaults</button>

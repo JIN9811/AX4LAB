@@ -82,6 +82,11 @@ class ToolRegistry:
         """Return sorted list of registered tool names."""
         return sorted(self._tools.keys())
 
+    @property
+    def device_job_queue(self) -> DeviceJobQueue:
+        """Share the process-owned queue with adapters that supply their own local handler."""
+        return self._job_queue
+
     def queue_status(self) -> dict[str, Any]:
         """Return current device queue/session history."""
         return self._job_queue.status()

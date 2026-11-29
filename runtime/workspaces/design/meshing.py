@@ -91,6 +91,57 @@ def mesh_field(grid, result, stl_path):
     return metadata
 
 
+BOUNDARY_FRAGMENT_MAX_FRACTION = .001
+
+
+def cleanup_boundary_fragments(stl_path, specimen_size_mm):
+    """Opt-in removal of tiny detached crop pieces, never a general mesh repair.
+
+    Keep the retained body's triangles exactly as serialized. A closed internal
+    shell can represent a designed void; neither it nor an invalid mesh is eligible.
+    The caller archives the original STL before calling and validates the result.
+    """
+    import numpy as np
+    import trimesh
+    from mcp_tools.mesh_quality import inspect_stl
+    report = dict(policy='tiny_boundary_fragments_v1',
+                  max_removed_volume_fraction=BOUNDARY_FRAGMENT_MAX_FRACTION,
+                  removed_components=0, removed_volume_mm3=0., removed_volume_fraction=0.,
+                  removed_bounds_mm=[], status='unchanged')
+    checked = inspect_stl(stl_path)
+    if checked['ok']:
+        return report
+    if set(checked['reject_reasons']) != {'disconnected_components'}:
+        return {**report, 'status':'ineligible_mesh_checks'}
+    mesh = trimesh.load_mesh(stl_path, process=True)
+    parts = mesh.split(only_watertight=False)
+    # split() is edge-connected; the validator is vertex-connected. A mismatch
+    # can mean a small part is attached at a vertex, not a detached crop speck.
+    if len(parts) != checked['disconnected_components']:
+        return {**report, 'status':'ambiguous_connectivity'}
+    if len(parts) < 2 or any(not p.is_watertight or not p.is_winding_consistent or
+                            not np.isfinite(p.volume) or p.volume <= 0 for p in parts):
+        return {**report, 'status':'ineligible_components'}
+    parts = sorted(parts, key=lambda p:p.volume, reverse=True)
+    retained, fragments = parts[0], parts[1:]
+    half = np.asarray(specimen_size_mm)/2
+    # STL coordinates are float32; compare their exact serialized planes, not
+    # a spatial tolerance which could classify an interior piece as boundary.
+    boundary = np.array([-half,half], dtype=np.float32).astype(np.float64)
+    if not np.array_equal(retained.bounds, mesh.bounds):
+        return {**report, 'status':'would_change_envelope'}
+    if any(not np.any(p.bounds == boundary) for p in fragments):
+        return {**report, 'status':'interior_components'}
+    removed = float(sum(p.volume for p in fragments))
+    fraction = removed / float(sum(p.volume for p in parts))
+    if fraction > BOUNDARY_FRAGMENT_MAX_FRACTION:
+        return {**report, 'status':'fragment_budget_exceeded'}
+    retained.export(stl_path)
+    return {**report, 'status':'removed', 'removed_components':len(fragments),
+            'removed_volume_mm3':removed, 'removed_volume_fraction':fraction,
+            'removed_bounds_mm':[p.bounds.tolist() for p in fragments]}
+
+
 def validate_mesh(stl_path, specimen_size_mm):
     import numpy as np
     import trimesh

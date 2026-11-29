@@ -174,9 +174,13 @@ def guardian_gate(
         evidence_refs=evidence_refs,
         created_at=now,
     )
+    from policies.guardian_condition import payload_revision
     return {
         "schema": "guardian_gate_result.v1",
-        "audit_log": {"clearance_completion": _clearance_completion_evidence(payload, state, stage, phase),
+        "audit_log": {
+            "input_revision": payload_revision(payload) if decision in {"block", "safe_stop", "require_human_approval"} else None,
+            "specimen_id": (getattr(state, "current_experiment_spec", None) or {}).get("specimen_id", ""),
+            "clearance_completion": _clearance_completion_evidence(payload, state, stage, phase),
             "preprint_validation": _preprint_validation_evidence(payload, state, stage, phase), "check_scope": (
             "utm_clearance" if payload.get("utm_verification_2") or payload.get("utm_clear_execution")
             else "utm_placement" if payload.get("utm_verification_1")

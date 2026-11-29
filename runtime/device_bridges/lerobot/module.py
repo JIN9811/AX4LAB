@@ -54,6 +54,7 @@ MODULE = BridgeModule("lerobot", "1.0.0", json.dumps({
     "ui": {"workspace": "/lerobot", "api": "/api/lerobot/config",
            "assets": "web/static/lerobot.js"},
     "apis": [
+        "/api/lerobot/b601/grasp-target",
         "/api/lerobot/config", "/api/lerobot/sessions", "/api/lerobot/ports",
         "/api/lerobot/camera/test", "/api/lerobot/teleoperate/start",
         "/api/lerobot/record/start", "/api/lerobot/train/start",
@@ -71,6 +72,7 @@ MODULE = BridgeModule("lerobot", "1.0.0", json.dumps({
         "run_artifacts": "runs",
     },
     "owned_references": {
+        "b601_task_console": "device_bridges/lerobot/task_console.py",
         "schemas": "mcp_tools/lerobot_schemas.py",
         "workspace_template": "web/templates/lerobot.html",
         "workspace_asset": "web/static/lerobot.js",

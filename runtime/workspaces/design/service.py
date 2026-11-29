@@ -5,12 +5,14 @@ from pathlib import Path
 import re
 import threading
 import uuid
+from urllib.parse import urlencode
 
+from .agent_inputs import MIN_FINAL_RESOLUTION, agent_handoff_error
 from .catalog import DesignCatalog
 from .contracts import geometry_input_contract
 from .engine import normalize_request, request_sha256, describe_request
 from .jobs import TERMINAL, contained, verify_receipt
-from .profiles import DesignError, Store
+from .profiles import DesignError, Store, review_pending
 
 
 class DesignService:
@@ -127,10 +129,38 @@ class DesignService:
             raise DesignError('invalid_request', 'Profile name must contain 1–120 characters')
         return {'name':name.strip(), 'request':self.validate(payload['request'])['request']}
 
-    def create_profile(self, payload):
+    def create_profile(self, payload, *, sea_proposal=None):
         with self.lock:
+            if sea_proposal:
+                self.store.require_current()
+            selection = sea_proposal['proposal_sha256'] if sea_proposal else None
+            used = self.store.data.get('sea_drafts', {})
+            if selection in used:
+                existing = self.store.data['profiles'].get(used[selection])
+                if (not existing or not review_pending(existing)
+                        or request_sha256(existing['request']) != sea_proposal['request_sha256']):
+                    raise DesignError('revision_conflict', 'The selected draft was edited or deleted')
+                result = self.profile(existing['id'])
+                if not result['available']:
+                    raise DesignError('module_unavailable', 'The selected Design provider is unavailable')
+                if existing['sea_proposal'] != sea_proposal:
+                    # Only re-selection of the identical, reverified digest can supply an older draft's recipe.
+                    legacy = {k:v for k,v in sea_proposal.items() if k not in {'origin_scope', 'study_options'}}
+                    if existing['sea_proposal'] != legacy or not {'origin_scope', 'study_options'} <= sea_proposal.keys():
+                        raise DesignError('revision_conflict', 'The original SEA proposal evidence changed')
+                    data = deepcopy(self.store.data)
+                    data['profiles'][existing['id']]['sea_proposal'] = deepcopy(sea_proposal)
+                    self.store.save(data)
+                    return self.profile(existing['id'])
+                return result
             profile = dict(self._profile_payload(payload), id=uuid.uuid4().hex, revision=1)
             data = deepcopy(self.store.data)
+            if sea_proposal:
+                if request_sha256(profile['request']) != sea_proposal['request_sha256']:
+                    raise DesignError('revision_conflict', 'The proposed geometry no longer matches its provider')
+                profile['sea_proposal'] = deepcopy(sea_proposal)
+                # Keep the claim after deletion so a delayed click cannot recreate a reviewed draft.
+                data.setdefault('sea_drafts', {})[selection] = profile['id']
             data['profiles'][profile['id']] = profile
             self.store.save(data)
             return self.profile(profile['id'])
@@ -140,10 +170,39 @@ class DesignService:
             current = self._lookup('profiles', profile_id)
             self._revision(current, revision)
             profile = dict(self._profile_payload(payload), id=profile_id, revision=revision+1)
+            if 'sea_proposal' in current:
+                self.store.require_current()
+                profile['sea_proposal'] = current['sea_proposal']
+                if 'sea_observation' in current:
+                    profile['sea_observation'] = current['sea_observation']
             data = deepcopy(self.store.data)
             data['profiles'][profile_id] = profile
             self.store.save(data)
             return self.profile(profile_id)
+
+    def claim_sea_observation(self, profile_id, revision, proposal_sha256, receipt, *, recover=False):
+        with self.lock:
+            self.store.require_current()
+            profile = self._lookup('profiles', profile_id)
+            self._revision(profile, revision)
+            if (review_pending(profile) or self.store.data.get('sea_drafts', {}).get(proposal_sha256) != profile_id
+                    or profile.get('sea_proposal', {}).get('proposal_sha256') != proposal_sha256):
+                raise DesignError('revision_conflict', 'The selected SEA profile changed')
+            saved = profile.get('sea_observation')
+            if recover:
+                if saved == receipt:
+                    return
+                # Old receipts lack two content hashes. All pre-existing fields must replay identically.
+                legacy = {k:v for k,v in receipt.items() if k != 'observation_sha256'}
+                if receipt.get('next'):
+                    legacy['next'] = {k:v for k,v in receipt['next'].items() if k != 'proposal_sha256'}
+                if saved is None or saved != legacy:
+                    raise DesignError('observation_conflict', 'The stored debit or decision differs from replay')
+            elif saved is not None:
+                raise DesignError('observation_conflict', 'This proposal already consumed an observation')
+            data = deepcopy(self.store.data)
+            data['profiles'][profile_id]['sea_observation'] = receipt
+            self.store.save(data)
 
     def delete_profile(self, profile_id, revision, *, confirmed):
         with self.lock:
@@ -157,9 +216,17 @@ class DesignService:
     def profile(self, profile_id):
         with self.lock:
             result = deepcopy(self._lookup('profiles', profile_id))
+            if 'sea_proposal' in result:
+                result['review_pending'] = review_pending(result)
             try:
                 # Present migrated controls without silently rewriting saved revisions.
                 result['request'] = self.validate(result['request'])['request']
+                request = result['request']
+                record = self.catalog.resolve(request['module_id'], request['geometry_id'], request['provider_version'])
+                if (not review_pending(result) and request['quality'] == 'final' and request['resolution'] >= MIN_FINAL_RESOLUTION
+                        and not agent_handoff_error(self.catalog, record, self.store.data['modules'])):
+                    result['planning_url'] = '/live?' + urlencode({
+                        'design_profile_id': result['id'], 'design_profile_revision': result['revision']})
                 result['available'] = True
             except DesignError as exc:
                 result.update(available=False, unavailable_reason=str(exc))
@@ -199,6 +266,8 @@ class DesignService:
             job = {key:value for key, value in validated.items() if key != 'ok'}
             record = self.catalog.resolve(job['request']['module_id'], job['request']['geometry_id'], job['request']['provider_version'])
             job['expected_artifacts'] = ['stl', *record['descriptor'].get('auxiliary_outputs', [])]
+            if job['request'].get('boundary_cleanup'):
+                job['expected_artifacts'].append('original_stl')
             job.update(id=uuid.uuid4().hex, state='queued', idempotency_key=idempotency_key,
                        created_sequence=1 + max((j.get('created_sequence', 0) for j in self.store.data['jobs'].values()), default=0),
                        submitted_request=deepcopy(request), catalog_root=str(self.catalog.root))

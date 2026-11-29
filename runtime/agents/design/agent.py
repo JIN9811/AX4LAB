@@ -370,18 +370,8 @@ class DesignAgent(BaseAgent):
                 parameter_space,
                 source="orchestrator design contract",
             )
-            minimum_cell = max(3.0, 3.0 * float(constraints.get("fdm_min_wall_thickness_mm", 0.4)))
-            maximum_cell = float(constraints.get("fdm_max_bridge_distance_mm", 10.0))
-            if not minimum_cell <= requested_cell <= maximum_cell:
-                raise ValueError(
-                    f"orchestrator design contract cell_size_mm={requested_cell} is outside "
-                    f"manufacturing safety bounds [{minimum_cell}, {maximum_cell}]"
-                )
-            if not 0.0 < requested_wall < requested_cell / 2:
-                raise ValueError(
-                    f"orchestrator design contract wall_thickness_mm={requested_wall} is outside "
-                    "physical sheet thickness bounds (0, cell/2)"
-                )
+            from utils.gyroid_contract import validate_manufacturing_point
+            validate_manufacturing_point(requested_cell, requested_wall, constraints)
         explicit_cell_size = bool(
             explicit_cell_size
             or bo_recommended.get("cell_size_mm") not in (None, "", [])
@@ -574,7 +564,7 @@ class DesignAgent(BaseAgent):
                 "wall_thickness_mm": float(wall),
                 "relative_density": float(rel_density),
                 "porosity": round(1.0 - rel_density, 4),
-                "anisotropy_ratio": round(anisotropy, 3),
+                "anisotropy_ratio": anisotropy if contract.get("bo_setup_binding") else round(anisotropy, 3),
                 "orientation_deg": float(
                     constraints.get("orientation_deg", 0.0)
                     if geometry == "gyroid"
@@ -582,7 +572,7 @@ class DesignAgent(BaseAgent):
                 ),
                 "defect_seed": int(base + idx + 1),
                 "defect_ratio": round(defect_ratio, 4),
-                "skin_thickness_mm": round(skin, 3),
+                "skin_thickness_mm": skin if contract.get("bo_setup_binding") else round(skin, 3),
                 "top_cap_enabled": top_cap_enabled,
                 "bottom_cap_enabled": bottom_cap_enabled,
                 "top_bottom_cap": top_bottom_cap,
@@ -595,6 +585,11 @@ class DesignAgent(BaseAgent):
             }
             if geometry == "gyroid":
                 candidate.update(self._tpms_fields(candidate))
+            if contract.get("bo_setup_binding"):
+                # wall_cell_v1 derives its physical TPMS level from the requested wall and period.
+                for key, value in requested.items():
+                    if key != "tpms_thickness" and candidate.get(key) != value:
+                        raise ValueError(f"Materialized Design candidate changed approved BO coordinate {key}")
             candidate.update(self._estimate_candidate(candidate, constraints=constraints))
             candidate["candidate_fingerprint"] = self._candidate_fingerprint(candidate)
             candidate["candidate_status"] = "generated"

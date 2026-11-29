@@ -86,6 +86,11 @@ class TestScenarioInput:
 
     async def answer_pending(self, pending):
         """Answer in natural language using only private scenario facts."""
+        from app.session_context_window import conversation
+        with conversation(self.controller):
+            return await self._answer_pending(pending)
+
+    async def _answer_pending(self, pending):
         c = self.controller
         if pending.get("kind") not in {"planning_boundary", "runtime_boundary", "conversation"}:
             return False

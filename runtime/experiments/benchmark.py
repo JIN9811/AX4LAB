@@ -632,8 +632,13 @@ def run_benchmark(
     payload: dict[str, Any],
     *,
     evaluator: Evaluator | None = None,
+    objective_service=None,
+    catalog_setup=None,
 ) -> dict[str, Any]:
     """Run deterministic random/grid/bo comparison over a virtual or supplied evaluator."""
+    if isinstance(payload.get("strategies"), list) and "multi_fidelity_bo" in payload["strategies"]:
+        from experiments.multi_fidelity_strategy import benchmark_study
+        return benchmark_study(payload, objective_service=objective_service, catalog_setup=catalog_setup)
     parameter_space = payload.get("parameter_space") if isinstance(payload.get("parameter_space"), dict) else {}
     if not parameter_space:
         parameter_space = {

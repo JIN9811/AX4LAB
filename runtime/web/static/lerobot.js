@@ -2921,11 +2921,15 @@ function renderRebotSettings(data, profile) {
   };
   const ports = $("device-port-setup");
   if (ports) ports.classList.toggle("hidden", native);
-  const nativeUnsupported = ["device-port-setup", "isaac-mirror-card", "isaac-augmentation-card", "visualization-card", "training-card", "rollout-card", "manipulation-agent-card"];
+  const nativeUnsupported = ["device-port-setup", "isaac-mirror-card", "isaac-augmentation-card", "visualization-card", "training-card", "rollout-card"];
   for (const id of nativeUnsupported) {
     const element = $(id);
     toggleNativeHidden(element, native);
     document.querySelectorAll(`a[href="#${id}"]`).forEach((link) => toggleNativeHidden(link, native));
+  }
+  // The B601 console owns its own workflow. Keep legacy policy controls scoped to other profiles.
+  for (const element of document.querySelectorAll("#manipulation-agent-card > :not(.panel-title-row, #b601-task-console)")) {
+    toggleNativeHidden(element, native);
   }
   for (const id of ["isaac-lab-tab-button", "btn-lerobot-find-ports", "lerobot-record-controls-hint",
     "lerobot-isaac-rgbd-render-action-status", "lerobot-render-failure-list"]) {
@@ -5926,6 +5930,34 @@ if (manipulationRtcEnabledInput) {
     await persistManipulationTaskProfile();
   });
 }
+function watchB601GraspTarget() {
+  const target = $("b601-grasp-target");
+  if (!target) return;
+  let pending = false;
+  async function refresh() {
+    if (document.hidden || pending) return;
+    pending = true;
+    try {
+      const response = await fetch(target.dataset.url, {cache: "no-store", signal: AbortSignal.timeout(5000)});
+      if (!response.ok) {
+        target.textContent = response.status === 503 ? "콘솔 연결 안 됨" : "조회 실패";
+        return;
+      }
+      const {name} = await response.json();
+      target.textContent = name ?? "선택된 STL 없음";
+    } catch {
+      target.textContent = "조회 실패";
+    } finally {
+      pending = false;
+    }
+  }
+  refresh();
+  window.addEventListener("focus", refresh);
+  document.addEventListener("visibilitychange", refresh);
+  window.setInterval(refresh, 15000);
+}
+
+watchB601GraspTarget();
 initializeTtsControls();
 applyManipulationTaskProfile(selectedManipulationTaskId(), defaultManipulationTaskProfile(selectedManipulationTaskId()));
 applyPolicyTypeDefaults();

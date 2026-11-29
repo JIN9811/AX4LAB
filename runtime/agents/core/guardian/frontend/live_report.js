@@ -73,7 +73,7 @@
       const badge = value => `<span class="grd-status grd-${tone(value)}">${text(value)}</span>`;
       const metric = (label, value) => `<div><small>${text(label)}</small><strong>${text(value)}</strong></div>`;
       const table = (headers, rows, empty) => rows.length ? `<div class="grd-table-scroll"><table class="grd-table"><thead><tr>${headers.map(h=>`<th scope="col">${text(h)}</th>`).join('')}</tr></thead><tbody>${rows.map(row=>`<tr>${row.map(cell=>`<td>${cell}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : `<p class="grd-empty">${text(empty)}</p>`;
-      const card = (title, body, span=6) => renderDashboardCard(title, body, {span,tone:'guardian',className:'grd-card',eyebrow:'Guardian'});
+      const card = (title, body, span=6, variant) => renderDashboardCard(title, body, {span,variant,tone:'guardian',className:'grd-card',eyebrow:'Guardian'});
       const currentDecision = decision.decision || 'Not evaluated';
       const reason = decision.reason || decision.reason_code || contract.failure_code || 'No decision evidence recorded.';
       const nextAction = decision.next_action || decision.recommended_action || 'No Guardian action recorded.';
@@ -88,7 +88,7 @@
       const deviceRows = devices.map(item=>[text(item.device_id),badge(item.heartbeat_status || 'unknown'),text(item.bridge_state),text(item.last_command)]);
       const approvalRows = pending.map(item=>[text(item.title || item.stage || 'Approval required'),text(item.reason || item.reason_code),badge(item.status || 'pending')]);
       const incidentRows = [...incidents].reverse().map(item=>[badge(item.severity || 'unknown'),text(item.stage),text(item.message || item.summary || item.reason_code),text(item.corrective_action || item.recommended_action)]);
-      return card('Current Decision', `<div class="grd-decision"><div><small>Recorded decision</small>${badge(currentDecision)}<p>Monitor status: ${text(status.status || 'unavailable')}</p></div><div><small>Reason</small><p>${text(reason)}</p></div><div><small>Next action</small><p>${text(nextAction)}</p></div></div><div class="grd-counters">${counters}</div>`,12)
+      return card('Current Decision', `<div class="grd-decision"><div><small>Recorded decision</small>${badge(currentDecision)}<p>Monitor status: ${text(status.status || 'unavailable')}</p></div><div><small>Reason</small><p>${text(reason)}</p></div><div><small>Next action</small><p>${text(nextAction)}</p></div></div><div class="grd-counters">${counters}</div>`,12,'decision')
         + card('Gate Checks',table(['Stage','Phase / Tool','Decision','Reason','Time'],gateRows,'No gate evaluations recorded.'))
         + card('Device & Stop Verification', `${table(['Device','Heartbeat','Bridge','Last command'],deviceRows,'No device heartbeat evidence recorded.')}<div class="grd-verification"><div><small>Safe stop</small>${badge(stop.status || 'not_requested')}</div>${metric('Requested',stop.requested === undefined ? undefined : stop.requested ? 'Yes' : 'No')}${metric('Verified',stop.verified === undefined ? undefined : stop.verified ? 'Yes' : 'No')}<div><small>Evidence</small>${badge(evidence.status || 'unavailable')}</div></div><p class="grd-note">Verification basis: ${text(stop.verification_basis)}</p>`)
         + card('Approval Queue',table(['Request','Reason','Status'],approvalRows,'No pending approvals.'))

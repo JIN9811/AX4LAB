@@ -34,7 +34,7 @@
 
       <section class="panel">
         <div class="test-mode-tabs" role="tablist" aria-label="Test path profiles">
-          <button class="btn active" type="button" data-profile-id="virtual_bridge">Virtual Bridge</button>
+          <button class="btn active" type="button" data-profile-id="virtual_bridge">Virtual Bridge · Virtual Lab</button>
           <button class="btn" type="button" data-profile-id="installed_printer">Installed Printer</button>
           <button class="btn" type="button" data-profile-id="physical_print">Physical Print</button>
         </div>
@@ -72,6 +72,17 @@
         </div>
       </section>
 
+      <section id="virtual-lab" class="panel" aria-labelledby="virtual-lab-title">
+        <div class="panel-title-row"><h2 id="virtual-lab-title">Virtual Lab</h2><span class="hint">Virtual Bridge · read-only</span></div>
+        <p id="virtual-lab-run" role="status">Reading the current run.</p>
+        <p id="virtual-lab-record" class="hint"></p>
+        <details>
+          <summary>Workcell and evidence</summary>
+          <p>X2D print → B601-RS transfer → CAS specimen mass → QM 100TE force–displacement.</p>
+          <p>The four-device sequence has been rehearsed offline. A recorded CAS or UTM result belongs to its original specimen and cycle. Physical calibration and Isaac simulation have not been verified.</p>
+        </details>
+      </section>
+
       <section class="panel test-mode-flow-grid">
         <article>
           <p class="eyebrow">Printer flow</p>
@@ -103,6 +114,6 @@
         <button id="btn-test-mode-restore-all" class="btn danger" type="button">Restore all profiles</button>
       </section>
     </main>
-    <script src="/static/test_mode_settings.js?v=20260921-total-cycles-1"></script>
+    <script src="/static/test_mode_settings.js?v=20261121-virtual-lab-2"></script>
   </body>
 </html>

@@ -31,7 +31,8 @@ def artifact_download_name(request, artifact_id):
         dimensions = 'x'.join(f'{value:g}' for value in request['specimen_size_mm']) + 'mm'
     stem = '_'.join((slug(request['geometry_id']), slug(request['representation']),
                      dimensions, request_sha256(request)[:12]))
-    suffix = '_section.svg' if artifact_id == 'section_svg' else '.' + ARTIFACTS[artifact_id][0].rsplit('.', 1)[1]
+    suffix = {'section_svg':'_section.svg', 'original_stl':'_original.stl'}.get(
+        artifact_id, '.' + ARTIFACTS[artifact_id][0].rsplit('.', 1)[1])
     return stem + suffix
 
 
@@ -107,7 +108,11 @@ class PrintCheck(Payload):
     idempotency_key: str = Field(min_length=1, max_length=128, pattern=r'^[A-Za-z0-9_-]+$')
 
 
-def create_router(service, templates=None):
+class ProposalSelection(Payload):
+    proposal_sha256: str = Field(pattern=r'^[a-f0-9]{64}$', min_length=64, max_length=64)
+
+
+def create_router(service, templates=None, *, select_sea_proposal=None):
     router = APIRouter(route_class=LocalBoundedRoute)
 
     def call(operation):
@@ -160,6 +165,12 @@ def create_router(service, templates=None):
     @router.post('/api/design/profiles', status_code=201)
     def create(body: Profile):
         return call(lambda s:s.create_profile(body.model_dump()))
+
+    @router.post('/api/design/profiles/from-sea-proposal')
+    def select_draft(body: ProposalSelection):
+        if select_sea_proposal is None:
+            raise HTTPException(409, 'No active SEA proposal context')
+        return call(lambda workspace:select_sea_proposal(workspace, body.proposal_sha256))
 
     @router.get('/api/design/profiles/{profile_id}')
     def profile(profile_id: str):

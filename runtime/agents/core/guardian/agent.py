@@ -270,11 +270,12 @@ class GuardianAgent(BaseAgent):
         # Retry summarization must not silently rewrite persisted audit records. The
         # runtime completion hook persists resolution; this projection also
         # handles restored checkpoints already carrying verified completion.
-        gates, incidents = deepcopy((gates, incidents))
-        resolve_completed_retries(gates, incidents, [])
+        if any((row.get("audit_log") or {}).get("agent_completion") for row in gates if isinstance(row, dict)):
+            gates, incidents = deepcopy((gates, incidents))
+            resolve_completed_retries(gates, incidents, [])
         active_gates: list[dict[str, Any]] = []
         warning_gates: list[dict[str, Any]] = []
-        for gate in gates[-30:]:
+        for index, gate in enumerate(gates):
             if not isinstance(gate, dict):
                 continue
             audit = gate.get("audit_log") or {}
@@ -294,25 +295,20 @@ class GuardianAgent(BaseAgent):
             }
             if decision in {"block", "safe_stop"}:
                 active_gates.append(summary)
-            elif decision in {"require_human_approval", "allow_with_warning"}:
+            elif index >= len(gates) - 30 and decision in {"require_human_approval", "allow_with_warning"}:
                 warning_gates.append(summary)
+        from policies.guardian_condition import open_incident
         active_incidents = []
-        for incident in incidents[-30:]:
+        for incident in incidents:
             if not isinstance(incident, dict):
                 continue
-            status = str(incident.get("status") or "open").lower()
-            severity = str(incident.get("severity") or incident.get("risk_class") or "").lower()
-            if status in {"resolved", "closed", "dismissed"}:
-                continue
-            if severity in {"critical", "blocking", "hardware", "robot", "equipment"} or incident.get("reason_code"):
-                active_incidents.append(
-                    {
-                        "incident_id": incident.get("incident_id") or incident.get("id") or "",
-                        "stage": incident.get("stage", ""),
-                        "reason_code": incident.get("reason_code") or incident.get("failure_code") or "",
-                        "severity": incident.get("severity", ""),
-                    }
-                )
+            if open_incident(incident):
+                active_incidents.append({
+                    "incident_id": incident.get("incident_id") or incident.get("id") or "",
+                    "stage": incident.get("stage", ""),
+                    "reason_code": incident.get("reason_code") or incident.get("failure_code") or "",
+                    "severity": incident.get("severity", ""),
+                })
         primary = active_gates[0] if active_gates else warning_gates[0] if warning_gates else active_incidents[0] if active_incidents else {}
         recommended_action = "continue"
         if any(str(item.get("decision")) == "safe_stop" for item in active_gates):

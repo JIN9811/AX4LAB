@@ -8716,3 +8716,73 @@ body.runtime-bridge-tab-active :is(#ide-draft-safety-strip, .runtime-ide-json-dr
     min-height: 360px;
   }
 }
+
+.ide-agent-edit-trace { margin-block: 6px; padding: 9px 12px; border: 1px solid #426177; border-radius: 6px; background: #152332; color: #c9deeb; }
+.ide-agent-edit-trace[hidden], .ide-agent-edit-trace [hidden] { display: none; }
+.ide-agent-edit-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.ide-agent-edit-head strong { flex: 1 1 185px; font-size: 13px; }
+.ide-agent-edit-trace details { margin-top: 6px; font-size: 12px; }
+.ide-agent-edit-trace ol { margin: 6px 0 0; padding-inline-start: 24px; max-height: 10rem; overflow-y: auto; }
+.ide-agent-edit-trace li { padding-block: 3px; overflow-wrap: anywhere; }
+.ide-agent-edit-trace [aria-current="step"] { color: #9be5f4; }
+
+/* The review marker leaves the source contract's semantic colors and line patterns intact. */
+.runtime-ide-canvas .runtime-ide-node[data-review-node] {
+  outline: 2px solid #f4f8ff;
+  outline-offset: 3px;
+}
+.runtime-ide-canvas path.runtime-ide-edge[data-review-edge] {
+  filter: drop-shadow(0 0 3px #f4f8ff);
+  stroke-width: 4px;
+}
+
+/* References cannot intercept native editing. Authored wires inspect their own action. */
+.runtime-ide-canvas .ide-authored-wire,
+.runtime-ide-canvas .ide-review-reference {
+  fill: none;
+  pointer-events: none;
+}
+.runtime-ide-canvas .ide-authored-wire {
+  pointer-events: stroke;
+  cursor: pointer;
+  stroke: #67e8f9;
+  stroke-width: 3.4;
+  marker-end: url(#ide-arrow);
+}
+.runtime-ide-canvas .ide-authored-wire[data-authored-status="proposal_only"] {
+  stroke: #f6be73;
+  stroke-dasharray: 9 5;
+}
+.runtime-ide-canvas .ide-authored-wire[data-authored-current="true"],
+.runtime-ide-canvas .ide-authored-wire[aria-pressed="true"],
+.runtime-ide-canvas .ide-authored-wire:focus-visible {
+  stroke-width: 5;
+  filter: drop-shadow(0 0 3px currentColor);
+}
+.runtime-ide-canvas .ide-review-reference {
+  stroke: #8da4be;
+  stroke-opacity: .50;
+  stroke-width: 1.2;
+  stroke-dasharray: 2 5;
+}
+.runtime-ide-canvas .runtime-ide-node[data-authored-node-index]:not([data-review-node]) {
+  outline: 1px solid #67e8f9;
+  outline-offset: 1px;
+}
+body.runtime-ide-body .runtime-ide-edge-legend-swatch.swatch-authored::before {
+  border-top: 3px solid #67e8f9;
+}
+body.runtime-ide-body .runtime-ide-edge-legend-swatch.swatch-proposal::before {
+  border-top: 3px dashed #f6be73;
+}
+body.runtime-ide-body .runtime-ide-edge-legend-swatch.swatch-reference::before {
+  border-top: 2px dotted #8da4be;
+}
+
+/* A scoped Live link must never flash the reference topology while its receipt is loading. */
+html[data-scratch-pending] :is(#ide-graph-canvas, #ide-minimap, #ide-graph-json, #ide-node-list, #ide-node-inspector) {
+  visibility: hidden;
+}
+#ide-graph-canvas[data-authored-scratch] [data-authored-role]:not([data-authored-role="capability"]) {
+  border-style: dashed;
+}

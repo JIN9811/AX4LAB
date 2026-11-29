@@ -1186,6 +1186,11 @@ class SpecimenMakingAgent(BaseAgent):
         spec = dict(state.current_experiment_spec or {})
         candidate = str(spec.get("candidate_id", "cand-unknown"))
         specimen_id = str(spec.get("specimen_id", f"specimen-{candidate}"))
+        if "geometry_request" not in spec:
+            from workspaces.design.profile_reference import profile_reference
+            contract = state.run_metadata.get("orchestrator_design_contract") or {}
+            if profile_reference(contract) or profile_reference(spec):
+                raise ValueError("Saved design profile requires its bound geometry request")
         missing = self._required_missing(spec)
         if missing:
             raise RuntimeError(f"specimen_agent missing required experiment_spec fields: {', '.join(missing)}")

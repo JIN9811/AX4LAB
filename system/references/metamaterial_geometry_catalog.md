@@ -11,7 +11,8 @@ Fourteen installed IDs use the common `ax4lab.geometry_request.v1` contract.
 Coordinates/lengths are millimetres; solid fields are negative. The fixed
 requested specimen is centered at the origin. Generic fields sample inverse
 active XYZ rotation before world-box clipping. No provider silently changes
-size, phase, seed, or removes disconnected fragments. `manufacturing_ready`
+size, phase, or seed. Disconnected fragments are retained unless the request
+explicitly enables `boundary_cleanup: true` (see below). `manufacturing_ready`
 remains false. Actual binary STL is reloaded and checked for finite bounds,
 positive volume, winding, watertightness and one connected surface component.
 An enclosed cavity creates a separate surface shell and is conservatively
@@ -20,6 +21,23 @@ printability, strength, SEA, mass, or physical wall measurement is claimed.
 
 Finite crops of periodic structures need not be connected. A different crop,
 angle, seed or density can fail; no automatic seed resampling takes place.
+
+### Optional boundary-fragment cleanup
+
+New GUI drafts enable **Remove tiny boundary fragments (≤0.1%)**; existing
+profiles and API requests without `boundary_cleanup: true` retain strict behavior.
+The option removes only detached, watertight, positive-volume pieces touching the
+specimen boundary, whose combined volume is at most 0.1% of the original material
+volume. The retained component must preserve the original bounding box. Its
+triangles are not smoothed, rescaled or regenerated. Interior shells, large
+disconnected pieces, and meshes failing other checks are not repaired this way.
+
+The receipt records the removed count, volume, fraction and bounds under
+`provider_metadata.boundary_cleanup`; final volume and volume fraction are
+recomputed from the resulting STL. `original_stl` archives the exact pre-cleanup
+STL with its hash and is downloadable separately, including when no cleanup was
+needed. The original may contain disconnected pieces and is evidence, not the
+accepted manufacturing input. All final mesh checks still apply.
 Underresolved previews retain explicit failed provider validation. Final
 requests cannot publish a receipt when that check or serialized mesh checks
 fail. New workspace/agent generation uses one final STL, default resolution 128
@@ -121,7 +139,10 @@ measurement is promoted into the common mesh report.
 Gyroid `sheet` is the explicit compatibility exception: its original writer,
 adaptive resolution, anisotropy, defect/cap parameters, z-only rotation and
 STL bytes are unchanged. Its historical defaults remain L=5, wall=.8 mm;
-the inherited adaptive grid resource restriction still applies.
+the writer's existing adaptive limit is 256 samples per axis, separate from the
+public base-resolution range 96–160. Required grids above that limit are rejected
+before allocation rather than silently clamped. For example, a 50 mm cube with a
+0.8 mm target wall requires a 189³ grid; its receipt records that actual grid.
 
 Primary sources: Fisher et al., Data in Brief 49 (2023),
 [doi:10.1016/j.dib.2023.109311](https://doi.org/10.1016/j.dib.2023.109311)

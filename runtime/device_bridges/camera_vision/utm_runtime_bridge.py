@@ -1230,20 +1230,36 @@ class UTMRuntimeProcessManager:
             probe_timeout_sec=config.probe_timeout_sec,
         )
 
-    def start(self) -> dict[str, Any]:
+    def cycle_target_digest(self) -> str | None:
+        """Fingerprint configured inputs without probing a camera, process, filesystem target, or ROS."""
+        cfg = self.config
+        if cfg.workspace_root is None or cfg.script_path is None:
+            return None
+        profile = self._active_camera_profile()
+        contract = {"workspace": str(cfg.workspace_root), "launcher": str(cfg.script_path),
+                    "ros_setup": cfg.ros_setup_paths, "extra_setup": cfg.extra_setup_paths,
+                    "environment": cfg.environment, "camera": {f.name: getattr(profile, f.name) for f in fields(profile)}}
+        return hashlib.sha256(json.dumps(contract, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+    def start(self, *, managed_only: bool = False, expected_target: str | None = None) -> dict[str, Any]:
         with self._lock:
+            if managed_only and (not expected_target or self.cycle_target_digest() != expected_target):
+                return self._error_payload("UTM_VISION_TARGET_CHANGED", "Review the current vision configuration.")
             if self.config.workspace_root is None or self.config.script_path is None:
                 return self._error_payload("UTM_RUNTIME_NOT_CONFIGURED", "Configure UTM workspace_root and script_path before launch.")
             for setup in self.config.ros_setup_paths + self.config.extra_setup_paths:
                 if not Path(setup).is_file():
                     return self._error_payload("UTM_RUNTIME_SETUP_NOT_FOUND", f"Required ROS setup not found: {setup}")
+            if managed_only and (self._is_running_locked() or self._external_runtime_processes()):
+                return self._error_payload("UTM_VISION_OWNERSHIP_CHANGED", "Vision process already present at start.")
             if self._is_running_locked():
                 payload = self._status_locked()
                 payload["already_running"] = True
                 payload["message"] = "UTM Vision runtime is already running."
                 return payload
             self._stop_mjpeg_streams_locked()
-            startup_cleanup = self._terminate_stale_runtime_processes()
+            startup_cleanup = ({"status": "disabled_for_managed_cycle"} if managed_only
+                               else self._terminate_stale_runtime_processes())
             if not self.config.script_path.is_file():
                 return self._error_payload(
                     "UTM_RUNTIME_SCRIPT_NOT_FOUND",
@@ -1278,14 +1294,26 @@ class UTMRuntimeProcessManager:
             payload["message"] = "UTM Vision runtime started."
             return payload
 
-    def stop(self) -> dict[str, Any]:
+    def stop(self, *, managed_only: bool = False, expected_pid: int | None = None,
+             expected_target: str | None = None) -> dict[str, Any]:
         with self._lock:
+            if managed_only:
+                if not expected_target or self.cycle_target_digest() != expected_target:
+                    return self._error_payload("UTM_VISION_TARGET_CHANGED", "Review the current vision configuration.")
+                process = self._process
+                owned_pid = process.pid if process is not None and process.poll() is None else None
+                if expected_pid != owned_pid or (owned_pid is None and self._external_runtime_processes()):
+                    return self._error_payload("UTM_VISION_OWNERSHIP_CHANGED", "Reviewed process is no longer the owned process.")
+                if owned_pid is None:
+                    return {"ok": True, "status": "stopped", "was_running": False}
             self._stop_mjpeg_streams_locked()
             process = self._process
             if process is None or process.poll() is not None:
                 self._process = None
                 external_processes = self._external_runtime_processes()
                 if external_processes:
+                    if managed_only:
+                        return self._error_payload("UTM_VISION_OWNERSHIP_CHANGED", "External process appeared during stop.")
                     cleanup = self._terminate_stale_runtime_processes()
                     payload = self._status_locked()
                     payload["was_running"] = True
@@ -1319,8 +1347,10 @@ class UTMRuntimeProcessManager:
                 "message": "UTM Vision runtime stopped.",
             }
 
-    def status(self) -> dict[str, Any]:
+    def status(self, *, managed_only: bool = False, expected_target: str | None = None) -> dict[str, Any]:
         with self._lock:
+            if managed_only and (not expected_target or self.cycle_target_digest() != expected_target):
+                return self._error_payload("UTM_VISION_TARGET_CHANGED", "Review the current vision configuration.")
             return self._status_locked()
 
     def probe(self) -> dict[str, Any]:
@@ -1659,7 +1689,8 @@ class UTMRuntimeProcessManager:
 
     def update_camera_config(self, payload: dict[str, Any]) -> dict[str, Any]:
         camera_config = self.config.camera_config or UTMCameraConfig.load(repo_root=self._repo_root(), paths=self.config.paths)
-        return camera_config.save_update(payload if isinstance(payload, dict) else {})
+        with self._lock:
+            return camera_config.save_update(payload if isinstance(payload, dict) else {})
 
     def discover_camera_devices(self) -> dict[str, Any]:
         return discover_v4l2_camera_devices()

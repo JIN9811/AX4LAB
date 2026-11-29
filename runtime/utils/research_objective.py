@@ -4,6 +4,16 @@ import re
 SEA_METRIC = "specific_energy_absorption_J_per_g"
 
 
+def has_research_goal(value):
+    text = str(value or "").strip()
+    return bool(text and text not in {
+        "Build and run autonomous AI researcher loop",
+        "Bootstrap autonomous researcher loop",
+        "Bootstrap AX4LAB loop",
+        "Design and validate a live-mode specimen plan before hardware execution.",
+    })
+
+
 def uses_sea(spec, goal=""):
     spec = spec if isinstance(spec, dict) else {}
     text = " ".join(str(spec.get(key) or "") for key in ("objective_type", "metric_name", "primary_metric"))

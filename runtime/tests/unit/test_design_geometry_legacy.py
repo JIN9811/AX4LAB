@@ -2,6 +2,42 @@
 import pytest
 
 
+def test_fifty_mm_sheet_uses_required_adaptive_grid_not_gui_resolution_cap(tmp_path):
+    from workspaces.design.catalog import DesignCatalog
+    from workspaces.design.engine import generate_geometry
+    receipt = generate_geometry({
+        'module_id':'metamaterial_unit_cell_designer', 'geometry_id':'gyroid',
+        'provider_version':'1.0.0', 'representation':'sheet',
+        'parameters':{'cell_size_mm':10, 'wall_thickness_mm':.8},
+        'specimen_size_mm':[50,50,50], 'resolution':128, 'boundary_cleanup':True,
+    }, tmp_path/'sheet50', identity={}, catalog=DesignCatalog())
+    assert receipt['checks']['ok'] and receipt['checks']['watertight']
+    assert receipt['checks']['component_count'] == 1
+    assert receipt['provider_metadata']['legacy']['tpms_resolution'] == [189]*3
+    assert receipt['provider_metadata']['grid_shape'] == [189]*3
+    assert receipt['provider_metadata']['legacy']['target_wall_thickness_mm'] == .8
+    assert receipt['request']['parameters']['cell_size_mm'] == 10
+    assert receipt['request']['resolution'] == 128
+    assert receipt['bounds_mm'] == [[-25]*3,[25]*3]
+    assert (tmp_path/'sheet50/geometry.stl').stat().st_size > 84
+
+
+def test_sheet_sampling_budget_accepts_writer_limit_but_rejects_silent_clamping():
+    from workspaces.design.catalog import DesignCatalog
+    from workspaces.design.engine import normalize_request
+    base = {'module_id':'metamaterial_unit_cell_designer', 'geometry_id':'gyroid',
+            'provider_version':'1.0.0', 'representation':'sheet',
+            'parameters':{'cell_size_mm':10, 'wall_thickness_mm':.6}, 'resolution':128}
+    catalog = DesignCatalog()
+    # 51*3/.6+1 = 256, exactly the existing writer's finite sampling limit.
+    assert normalize_request({**base,'specimen_size_mm':[51]*3}, catalog)['resolution'] == 128
+    with pytest.raises(ValueError, match='257.*256'):
+        normalize_request({**base,'specimen_size_mm':[51.1]*3}, catalog)
+    # The public base-resolution input contract is not widened for other paths.
+    with pytest.raises(ValueError, match='resolution'):
+        normalize_request({**base,'resolution':256}, catalog)
+
+
 @pytest.mark.parametrize("cell", [5., 10.])
 @pytest.mark.parametrize("wall", [.6, 1.2])
 @pytest.mark.parametrize("caps,angle", [(False, 0.), (True, 27.)])

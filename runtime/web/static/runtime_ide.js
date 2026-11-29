@@ -389,6 +389,584 @@ function deepLinkAction() {
 }
 
 
+// The sealed receipt identifies a detached editor document and its native edit program.
+const agentDraftPanel = document.getElementById("ide-agent-edit-trace");
+const agentDraftStatus = document.getElementById("ide-agent-edit-status");
+const agentDraftActions = document.getElementById("ide-agent-edit-actions");
+const agentPlaybackButton = document.getElementById("ide-agent-replay");
+const agentOpenButton = document.getElementById("ide-agent-open-draft");
+let agentReviewWatch = null;
+const scratchLink = new URLSearchParams(location.search);
+if (scratchLink.has("route_review") && scratchLink.get("session_id")) document.documentElement.setAttribute("data-scratch-pending","");
+let agentPlaybackTimer = null;
+let agentReviewRequest = 0;
+
+const agentDesignPhases = {awaiting_model:"모델이 실험 계획을 작성하고 있습니다.",
+  authoring_graph:"에이전트가 노드와 연결을 설계하고 있습니다.", checking_transitions:"그래프 연결을 검증하고 있습니다."};
+
+function agentActionLabel(action, operatorRevision = null) {
+  if (action.op === "add_node") return `${operatorRevision ? "노드" : "노드 추가"} · ${action.stage}`;
+  const guard = action.when === "requested" ? "조건부" : action.when;
+  const isDefault = action.default_route ?? !action.when;
+  const condition = ` (${[guard, isDefault ? "기본" : ""].filter(Boolean).join(" · ")})`;
+  return `연결 · ${action.source} → ${action.target}${condition}`;
+}
+
+function agentRevisionActionLabel(revision, index) {
+  const status = revision?.action_changes?.[index];
+  return ({added:"이번 수정에서 추가", revised:"이번 수정에서 변경", retained:"이전 초안에서 유지"})[status] || "";
+}
+
+function answerOperationLabel(op) {
+  if (op.op === "node") return op.stage + " 노드";
+  if (op.op === "outbound") return op.source + "에서 나가는 연결 전체";
+  if (op.op === "protocol") return "실험 프로토콜 · " + op.field;
+  return ({itinerary:"단계 순서", insert_visits:"방문 추가", handoffs:"단계 간 인계", summary:"계획 요약", sampling_basis:"표본 설계"})[op.op] || op.op;
+}
+
+function answerEvidence(revision, selected = null) {
+  if (revision?.goal_link_version !== 1 || typeof revision.request !== "string"
+      || !["proposal","clarification"].includes(revision.answer_to?.kind) || typeof revision.answer_to.text !== "string"
+      || !Array.isArray(revision.goals) || !Array.isArray(revision.operations)) return null;
+  const chars = Array.from(revision.request);
+  const block = document.createElement("section");
+  block.dataset.answerEvidence = selected ? "selection" : "all";
+  const title = document.createElement("h4");
+  title.textContent = "답변에서 반영한 변경";
+  block.append(title);
+  let count = 0;
+  for (const goal of revision.goals) {
+    // Backend offsets are Python Unicode code points, including supplementary characters.
+    if (!goal || typeof goal.reason !== "string" || !Number.isInteger(goal.start) || !Number.isInteger(goal.end) || goal.start < 0 || goal.end > chars.length
+        || goal.start >= goal.end || chars.slice(goal.start,goal.end).join("") !== goal.quote || !Array.isArray(goal.changes)) return null;
+    const ops = document.createElement("ul");
+    let matched = false;
+    for (const i of goal.changes) {
+      const op = revision.operations[i];
+      if (!Number.isInteger(i) || !op) return null;
+      if (selected && !(selected.op === "connect" && op.op === "outbound" && selected.source === op.source)
+          && !(selected.op === "add_node" && op.op === "node" && selected.stage === op.stage)) continue;
+      const entry = document.createElement("li");
+      entry.dataset.answerOperationIndex = String(i);
+      entry.textContent = "작업[" + i + "] " + op.op + " · " + answerOperationLabel(op);
+      ops.append(entry);
+      matched = true;
+    }
+    if (!matched) continue;
+    const quote = document.createElement("p"), reason = document.createElement("p");
+    quote.dataset.answerGoal = "";
+    quote.textContent = "“" + goal.quote + "”";
+    reason.dataset.answerReason = "";
+    reason.textContent = "에이전트 설명 · " + goal.reason;
+    block.append(quote, ops, reason);
+    count++;
+  }
+  return count ? block : null;
+}
+
+function scientificReviewDetails(review, operatorRevision) {
+  if (!review) return null;
+  const detail = document.createElement("details");
+  detail.id = "ide-agent-scientific-review";
+  const summary = document.createElement("summary");
+  const patch = review.amendment;
+  const revision = operatorRevision ? "사용자 요청을 반영한 초안" : patch?.outcome === "applied" ? "모델이 수정한 초안"
+    : review.response_count === 2 ? "모델 수정본" : "모델 초안";
+  summary.textContent = "설계 근거 · " + revision + (review.status === "held" ? " · 검토 보류" : "");
+  detail.append(summary);
+  function line(label, value) {
+    const p = document.createElement("p");
+    p.className = "hint";
+    p.textContent = label + " · " + value;
+    detail.append(p);
+    return p;
+  }
+  if (operatorRevision) {
+    const evidence = answerEvidence(operatorRevision);
+    if (evidence) line(operatorRevision.answer_to.kind === "clarification" ? "에이전트 질문" : "에이전트 제안", operatorRevision.answer_to.text);
+    line(evidence ? "사용자 답변" : "사용자 수정 요청", operatorRevision.request).style.whiteSpace = "pre-line";
+    line("수정 기준", `r${operatorRevision.parent_revision} · ${operatorRevision.parent_digest}`);
+    if (evidence) detail.append(evidence);
+    const removed = Object.entries(operatorRevision.removed_by_source || {});
+    if (removed.length) line("삭제된 연결 · 출발 단계별", removed.map(([source, count]) => `${source} (${count})`).join(", "));
+  }
+  if (patch?.outcome === "applied") {
+    line("모델 변경분", patch.operations.map(edit => edit.op + (Number.isInteger(edit.index)
+      ? " [" + edit.index + "]" : "")).join(" · ") || "추가 질문");
+  } else if (patch?.outcome === "unconfirmed" || patch?.outcome === "invalid") {
+    line("수정 응답", patch.outcome === "unconfirmed" ? "응답 미확인 · 원안 유지" : "변경분 검증 실패 · 원안 유지");
+  }
+  for (const example of review.behavior_examples || []) {
+    const observation = example.signals.length ? example.signals.join(" + ") : "신호 없음";
+    const actual = example.selected ?? "판정 불가";
+    line(example.passed ? "요구 동작 일치" : "요구 동작 불일치",
+      `“${example.quote}” · ${example.source} (${observation}) · 기대 ${example.expected} / 실제 ${actual}`);
+  }
+  for (const endpoint of review.endpoints) {
+    line("제안한 측정", [endpoint.metric, endpoint.unit, endpoint.method].filter(Boolean).join(" · "));
+  }
+  const basis = review.design_basis;
+  if (basis) {
+    const initial = {new:"새 관측 수집", available_rows:"제공된 관측 데이터 사용", none:"초기 관측 사용 안 함"};
+    line("표본 계획", [basis.sampling_mode === "adaptive" ? "관측에 따라 다음 조건 선택" : "사전 고정",
+      initial[basis.initial_observations]].filter(Boolean).join(" · "));
+    for (const h of basis.handoffs) {
+      line(h.use === "next_trial" ? "다음 실험에 전달" : "같은 실험에서 전달", h.producer + " → " + h.artifact + " → " + h.consumer);
+    }
+  }
+  if (review.response_count === 2 || patch?.outcome === "applied") {
+    for (const issue of review.initial_findings) line("초안 검토", issue);
+  }
+  for (const issue of review.findings) line("확인 필요", issue);
+  return detail;
+}
+
+function paintAgentReview(tab = activeGraphTab()) {
+  const authored = isAuthoredReviewTab(tab);
+  const edit = authored ? agentReviewWatch.contractReview : tab?.agentReview;
+  const operatorRevision = edit?.operatorRevision;
+  const origin = operatorRevision ? ` · 사용자 요청 수정본 r${operatorRevision.parent_revision + 1}`
+    : edit?.origin === "initial_request" ? " · 첫 초안" : "";
+  document.getElementById("ide-agent-watch").textContent = authored || agentReviewWatch?.scratch ? "검토 종료" : "에이전트 설계";
+  syncAuthoredReviewControls(tab);
+  agentDraftPanel.hidden = !edit && !agentReviewWatch?.notice;
+  agentDraftStatus.textContent = authored
+    ? `Main System · ${edit.binding.identity.graph_id} v${edit.binding.identity.version} · ${edit.author}${origin} · ${operatorRevision ? "수정본 구성" : "편집 기록"} ${edit.step}/${edit.actions.length}${edit.held ? " · 컴파일 보류" : ""}${edit.wiringSummary || ""}`
+    : edit
+    ? `버전 ${edit.revision} · 에이전트 편집 기록 ${edit.step}/${edit.actions.length}${tab.dirty ? " · 로컬 수정 중" : ""}${agentReviewWatch?.notice ? " · " + agentReviewWatch.notice : ""}`
+    : agentReviewWatch?.notice || "";
+  agentOpenButton.hidden = !agentReviewWatch?.available;
+  agentPlaybackButton.hidden = !edit;
+  agentPlaybackButton.disabled = Boolean(tab?.dirty || edit?.error);
+  graphJson.readOnly = authored || Boolean(edit?.working);
+  graphCanvas.inert = Boolean(edit?.working);
+  nodeInspector.inert = Boolean(edit?.working);
+  if (edit?.error) agentDraftStatus.textContent = edit.error;
+  const association = authored && edit.binding.actions[edit.step - 1];
+  const action = (authored || edit?.working) && !edit.error && edit.actions[edit.step - 1];
+  const current = document.getElementById("ide-agent-current-action");
+  current.hidden = !action;
+  if (association) current.dataset.contractMatch = association.status;
+  else delete current.dataset.contractMatch;
+  if (action) current.textContent = [agentRevisionActionLabel(operatorRevision, edit.step - 1),
+    association && contractMatchLabel(association), agentActionLabel(action, operatorRevision), action.reason || action.purpose].filter(Boolean).join(" · ");
+  agentPlaybackButton.textContent = edit && edit.step < edit.actions.length ? "완성본 보기"
+    : operatorRevision ? "수정본 구성 다시 보기" : "편집 과정 다시 보기";
+  if (!authored && edit?.systemOrder?.size && !tab.dirty && !edit.error) {
+    agentDraftStatus.textContent += ` · 기존 계약 연결 ${edit.systemStep}/${edit.systemOrder.size}`;
+    if (edit.working) agentPlaybackButton.textContent = edit.manual
+      ? (edit.step < edit.actions.length ? "다음 단계" : "다음 시스템 연결") : "완성본 보기";
+  }
+  if (edit?.scratch) {
+    const scope = operatorRevision ? "수정본 구성" : "초안 작성";
+    agentDraftStatus.textContent = `Graph Canvas · ${edit.author}${origin} · ${scope} ${edit.step}/${edit.actions.length}${edit.held ? " · 컴파일 보류" : ""}${edit.wiringSummary || ""}`;
+    agentPlaybackButton.textContent = edit.working ? "완성본 보기" : !hasNextReviewStep(edit)
+      ? "처음부터 다시 보기" : edit.step === edit.actions.length ? "다음 시스템 연결" : edit.step ? "다음 단계" : "구성 과정 재생";
+  }
+  const key = authored ? edit.binding.identity.draft_digest : edit ? tab.id : "";
+  if (agentDraftActions.dataset.trace !== key) {
+    agentDraftActions.dataset.trace = key;
+    document.getElementById("ide-agent-scientific-review")?.remove();
+    const science = authored && scientificReviewDetails(edit.scientificReview, edit.operatorRevision);
+    if (science && edit.held) {
+      for (const reason of edit.holds) {
+        const line = document.createElement("p");
+        line.className = "hint";
+        line.textContent = "컴파일 보류 · " + reason;
+        science.append(line);
+      }
+    }
+    if (science) document.getElementById("ide-agent-actions-detail").before(science);
+    agentDraftActions.replaceChildren();
+    for (const [index, action] of (edit?.actions || []).entries()) {
+      const item = document.createElement("li");
+      const label = document.createElement("strong");
+      const association = authored && edit.binding.actions[index];
+      if (association) item.dataset.contractMatch = association.status;
+      label.textContent = [agentRevisionActionLabel(operatorRevision, index), association && contractMatchLabel(association),
+        agentActionLabel(action, operatorRevision)].filter(Boolean).join(" · ");
+      item.append(label, document.createTextNode(" · " + (action.purpose || action.reason)));
+      if (association?.status === "proposal_only") item.append(document.createTextNode(" · " + association.reason));
+      agentDraftActions.append(item);
+    }
+  }
+  Array.from(agentDraftActions.children).forEach((row, i) => {
+    if (i === edit.step - 1) row.setAttribute("aria-current", "step"); else row.removeAttribute("aria-current");
+  });
+  const history = document.getElementById("ide-agent-actions-detail");
+  history.hidden = !edit;
+  history.querySelector("summary").textContent = operatorRevision ? "수정본의 노드와 연결" : "노드와 연결 편집 내역";
+  document.getElementById("ide-save-btn").disabled = Boolean(edit);
+}
+
+function contractMatchLabel(item) {
+  return item.status === "registered" ? "계약에 등록됨" : "제안에만 있음";
+}
+
+function clearAuthoredPreview(watch) {
+  const review = watch?.contractReview;
+  if (!review) return;
+  window.clearTimeout(agentPlaybackTimer);
+  watch.contractReview = null;
+  watch.applied = null;
+  if (activeGraphTab() === review.tab) renderGraph(review.tab.graph);
+}
+
+function isCurrentContractReview(review) {
+  if (agentReviewWatch?.contractReview !== review || activeGraphTab() !== review.tab) return false;
+  if (!review.tab.dirty && review.tab.baselineGraph === review.base && review.tab.graphDigest === review.binding.identity.base_digest)
+    return true;
+  if (review.scratch) document.documentElement.setAttribute("data-scratch-pending","");
+  clearAuthoredPreview(agentReviewWatch);
+  agentReviewWatch.notice = "그래프 계약이 변경되어 다시 검토해야 합니다.";
+  paintAgentReview();
+  return false;
+}
+
+function classifyReviewWires(graph, bindings) {
+  const authored = new Set();
+  const systemOrder = new Map();
+  for (const edge of logicalGraphEdges(graph)) {
+    if (Number.isInteger(edge.contractIndex) && bindings.has(edge.contractIndex)) authored.add(edge.key);
+    else systemOrder.set(edge.key, systemOrder.size + 1);
+  }
+  return {authored, systemOrder};
+}
+
+function hasNextReviewStep(review) {
+  return review.step < review.actions.length || review.systemStep < review.systemOrder.size;
+}
+
+function advanceReviewStep(review) {
+  if (review.step < review.actions.length) review.step++;
+  else if (review.systemStep < review.systemOrder.size) review.systemStep++;
+}
+
+function replayContractActions(review, animate) {
+  if (!isCurrentContractReview(review)) return;
+  window.clearTimeout(agentPlaybackTimer);
+  review.selectedEdge = null;
+  review.step = animate ? (review.scratch ? review.step : 0) : review.actions.length;
+  review.systemStep = animate && review.scratch ? review.systemStep : animate ? 0 : review.systemOrder.size;
+  function next() {
+    if (!isCurrentContractReview(review)) return;
+    advanceReviewStep(review);
+    review.working = hasNextReviewStep(review);
+    renderGraph(review.tab.graph);
+    if (review.working) agentPlaybackTimer = window.setTimeout(next, review.step < review.actions.length ? 500 : 1200);
+  }
+  if (animate && review.scratch) {
+    review.working = true;
+    renderGraph(review.tab.graph);
+    agentPlaybackTimer = window.setTimeout(next, 500);
+  } else next();
+}
+
+// Fixed runtime wiring is retained. Only the compiler's exact node and edge bindings
+// may be inserted by an authored action, including when several edges share endpoints.
+function initializeAgentDocument(tab) {
+  const edit = tab.agentReview;
+  const document = edit.document;
+  const added = new Set(edit.bindings.map(b => b.node_id).filter(Boolean));
+  edit.edgeIndices = new Set(document.edges.map((_, i) => i));
+  for (const binding of edit.bindings) edit.edgeIndices.delete(binding.edge_index);
+  tab.graph = cloneConfig(document);
+  tab.graph.nodes = tab.graph.nodes.filter(node => !added.has(node.id));
+  tab.graph.stage_dispatch = Object.fromEntries(Object.entries(document.stage_dispatch).filter(([, id]) => !added.has(id)));
+  tab.graph.transitions = {};
+  edit.step = 0;
+  edit.systemStep = 0;
+  const bound = new Set(edit.bindings.map(row => row.edge_index).filter(Number.isInteger));
+  edit.wires = classifyReviewWires(document, bound);
+  edit.systemOrder = edit.wires.systemOrder;
+  syncAgentWiring(tab);
+}
+
+function syncAgentWiring(tab) {
+  const { document, edgeIndices } = tab.agentReview;
+  const nodes = new Set(tab.graph.nodes.map(node => node.id));
+  tab.graph.edges = document.edges.filter((edge, index) =>
+    edgeIndices.has(index) && nodes.has(edge.source) && nodes.has(edge.target)).map(cloneConfig);
+}
+
+function applyAgentAction(tab) {
+  const edit = tab.agentReview;
+  const { document, actions, bindings } = edit;
+  if (edit.step === actions.length) {
+    edit.systemStep++;
+    edit.working = hasNextReviewStep(edit);
+    return;
+  }
+  const action = actions[edit.step], binding = bindings[edit.step];
+  if (action.op === "add_node") {
+    const node = document.nodes.find(n => n.id === binding.node_id);
+    if (!node || document.stage_dispatch[action.stage] !== node.id || action.stage in tab.graph.stage_dispatch)
+      throw new Error("노드 편집 기록이 검증된 문서와 일치하지 않습니다.");
+    tab.graph.nodes.push(cloneConfig(node));
+    tab.graph.stage_dispatch[action.stage] = node.id;
+    selectedNodeId = node.id;
+  } else {
+    const edge = document.edges[binding.edge_index];
+    if (!Number.isInteger(binding.edge_index) || !edge ||
+        tab.graph.stage_dispatch[action.source] !== edge.source || tab.graph.stage_dispatch[action.target] !== edge.target)
+      throw new Error("연결 편집 기록이 검증된 문서와 일치하지 않습니다.");
+    edit.edgeIndices.add(binding.edge_index);
+    if (action.default_route ?? !action.when) tab.graph.transitions[action.source] = action.target;
+    selectedNodeId = edge.target;
+  }
+  syncAgentWiring(tab);
+  edit.step += 1;
+  if (edit.step === actions.length) {
+    const order = new Map(document.nodes.map((node, index) => [node.id,index]));
+    tab.graph.nodes.sort((a,b) => order.get(a.id) - order.get(b.id));
+    if (JSON.stringify(stableConfigValue(tab.graph)) !== JSON.stringify(stableConfigValue(document)))
+      throw new Error("작업 결과가 검증된 그래프와 일치하지 않습니다.");
+    edit.working = hasNextReviewStep(edit);
+    edit.edgeIndices = null;
+  }
+}
+
+function advanceAgentDocument(tab, finish = false) {
+  const edit = tab?.agentReview;
+  if (!edit?.working || edit.error) return;
+  try {
+    do { applyAgentAction(tab); } while (finish && edit.working);
+  } catch (error) {
+    edit.error = error.message;
+    window.clearTimeout(agentPlaybackTimer);
+  }
+}
+
+function finishAgentReplay(tab = activeGraphTab()) {
+  window.clearTimeout(agentPlaybackTimer);
+  agentPlaybackTimer = null;
+  if (tab?.agentReview?.working && !tab.agentReview.error) {
+    advanceAgentDocument(tab, true);
+    if (activeGraphTab() === tab) setGraphJson(tab.graph);
+  }
+}
+
+function replayAgentActions(tab, animate = true) {
+  if (tab.dirty || activeGraphTab() !== tab) return;
+  window.clearTimeout(agentPlaybackTimer);
+  if (!tab.agentReview.working) initializeAgentDocument(tab);
+  tab.agentReview.working = true;
+  function next() {
+    if (activeGraphTab() !== tab || tab.dirty) return;
+    advanceAgentDocument(tab, !animate);
+    renderGraph(tab.graph);
+    if (tab.agentReview.working && !tab.agentReview.error)
+      agentPlaybackTimer = window.setTimeout(next, tab.agentReview.step < tab.agentReview.actions.length ? 500 : 1200);
+  }
+  next();
+}
+
+function openAgentReview(result) {
+  if (result.authored_graph || (result.compilation_status === "held" && result.uncompiled_graph)) {
+    const tab = graphTabs.find(item => item.id === MAIN_GRAPH_TAB_ID);
+    if (!tab?.baselineGraph || !tab.graphDigest || tab.dirty || !tab.graph
+        || graphConfigFingerprint(tab.graph) !== graphConfigFingerprint(tab.baselineGraph)
+        || (activeGraphTab() === tab && graphJson.value !== JSON.stringify(tab.graph, null, 2)))
+      throw new Error("원본 Main System 계약과 편집 상태를 확인한 뒤 설계를 다시 열어 주세요.");
+    const binding = window.RuntimeAgentReview.bindContract(result, tab.baselineGraph, tab.graphDigest);
+    const returnTabId = activeGraphTabId;
+    if (activeGraphTab() !== tab) {
+      parseGraphEditor();
+      activateGraphTab(tab.id);
+    }
+    clearAuthoredPreview(agentReviewWatch);
+    const scratch = agentReviewWatch.scratch;
+    const review = {tab, returnTabId, base:tab.baselineGraph, binding, actions:result.actions, author:result.author_agent,
+      scratch:scratch ? (result.authored_graph || result.uncompiled_graph) : null,
+      scientificReview:result.scientific_review, operatorRevision:result.operator_revision, origin:result.draft_origin,
+      held:result.compilation_status === "held", holds:result.holds || [],
+      step:scratch ? 0 : result.actions.length, working:false, systemStep:0, systemOrder:new Map()};
+    if (scratch && binding.wholeStudy) {
+      const reviewed = new Set(binding.actions.filter(row => row.action.op === "connect" && row.status === "registered")
+        .map(row => row.edge_index).filter(Number.isInteger));
+      // Preserve the renderer's canonical order and index for each distinct visible wire.
+      review.systemOrder = classifyReviewWires(tab.graph, reviewed).systemOrder;
+    }
+    agentReviewWatch.contractReview = review;
+    renderGraph(tab.graph);
+    document.documentElement.removeAttribute("data-scratch-pending");
+    return;
+  }
+  clearAuthoredPreview(agentReviewWatch);
+  const receipt = result.ide_edit;
+  if (!receipt?.graph?.id || !Array.isArray(receipt.actions) || !receipt.actions.length ||
+      !Array.isArray(receipt.action_bindings) || receipt.action_bindings.length !== receipt.actions.length ||
+      !receipt.actions.every(a => a.op === "add_node" || a.op === "connect"))
+    throw new Error("검증된 그래프 편집 기록을 열 수 없습니다.");
+  const id = "agent-review:" + result.draft_digest;
+  const existing = graphTabs.find(t => t.id === id);
+  if (existing) {
+    if (activeGraphTab() !== existing) activateGraphTab(id);
+    return;
+  }
+  // Switching away from invalid, unsaved JSON would discard the operator's text.
+  parseGraphEditor();
+  const tab = { id, kind: "agent_draft", title: "에이전트 설계", subtitle: receipt.graph.name,
+    graphId: receipt.graph.id, baselineGraph: receipt.graph, returnTabId: activeGraphTabId,
+    dirty: false, agentReview: { revision: result.revision, author: result.author_agent, document: receipt.graph,
+      actions: receipt.actions, bindings: receipt.action_bindings, step: 0 } };
+  initializeAgentDocument(tab);
+  tab.agentReview.working = true;
+  upsertGraphTab(tab);
+  activateGraphTab(id);
+  graphZoom = graphFitZoom(graphViewBounds(receipt.graph));
+  document.documentElement.removeAttribute("data-scratch-pending");
+  tab.agentReview.manual = tab.agentReview.systemOrder.size > 0 && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (tab.agentReview.manual) renderGraph(tab.graph);
+  else replayAgentActions(tab, !window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+}
+
+async function loadAgentReview(watch, digest = watch.digest, explicit = false) {
+  const request = ++agentReviewRequest;
+  const query = new URLSearchParams({ session_id: watch.session, route_review: digest });
+  try {
+    const response = await fetch("/api/planning/route-design/ide?" + query, { cache: "no-store" });
+    const result = await response.json();
+    if (watch !== agentReviewWatch || request !== agentReviewRequest) return;
+    if (response.status === 202) {
+      if (watch.scratch) document.documentElement.setAttribute("data-scratch-pending","");
+      clearAuthoredPreview(watch);
+      watch.notice = agentDesignPhases[result.status] || "이 Live 대화의 에이전트 설계안을 기다리고 있습니다.";
+      paintAgentReview();
+      return;
+    }
+    if (!response.ok || result.stale || result.session_id !== watch.session ||
+        !/^[a-f0-9]{64}$/.test(result.draft_digest) || (digest !== "pending" && result.draft_digest !== digest))
+      throw new Error(response.ok ? "현재 대화의 유효한 설계안과 일치하지 않습니다." : String(result.detail || "설계를 열 수 없습니다."));
+    if (watch.applied === result.draft_digest) return;
+    watch.available = result;
+    watch.notice = "새 에이전트 설계안을 검토할 수 있습니다.";
+    const current = activeGraphTab();
+    if (!explicit && (watch.localChanged || activeGraphTabId !== watch.fromTab || current?.dirty || (current?.graph && !current.agentReview && graphJson.value !== watch.editorText))) {
+      paintAgentReview();
+      return;
+    }
+    openAgentReview(result);
+    watch.applied = result.draft_digest;
+    watch.fromTab = activeGraphTabId;
+    watch.editorText = graphJson.value;
+    watch.localChanged = false;
+    watch.available = null;
+    watch.notice = "";
+    paintAgentReview();
+  } catch (error) {
+    if (watch !== agentReviewWatch || request !== agentReviewRequest) return;
+    watch.available = null;
+    if (watch.scratch) document.documentElement.setAttribute("data-scratch-pending","");
+    clearAuthoredPreview(watch);
+    watch.notice = String(error.message || error);
+    paintAgentReview();
+  }
+}
+
+async function watchAgentReview(session, digest = "pending") {
+  clearAuthoredPreview(agentReviewWatch);
+  const watch = {session, digest, scratch:Boolean(session), fromTab:activeGraphTabId, editorText:graphJson.value, notice:"에이전트 설계안을 확인하고 있습니다."};
+  agentReviewWatch = watch;
+  paintAgentReview();
+  if (!session) {
+    try {
+      const current = await requestJson("/api/planning/session");
+      if (agentReviewWatch !== watch) return;
+      watch.session = current.planning_session_id;
+      if (!watch.session) throw new Error("Live 대화에서 실험 설계를 시작해 주세요.");
+    } catch (error) { watch.notice = String(error.message || error); paintAgentReview(); return; }
+  }
+  await loadAgentReview(watch);
+}
+
+function consumeAgentReviewEvent(event) {
+  const watch = agentReviewWatch;
+  if (!watch || event.payload?.session_id !== watch.session) return;
+  const type = event.event_type || event.type;
+  const {status, digest} = event.payload;
+  if (watch.contractReview && ((type === "route_design_progress" && agentDesignPhases[status]) ||
+      (type === "route_design_recorded" && digest !== watch.applied))) {
+    if (watch.scratch) document.documentElement.setAttribute("data-scratch-pending","");
+    clearAuthoredPreview(watch);
+    watch.notice = "설계가 변경되어 현재 초안을 다시 확인해야 합니다.";
+    paintAgentReview();
+  }
+  if (watch.digest !== "pending") return;
+  if (type === "route_design_progress") {
+    if (agentDesignPhases[status]) {
+      watch.notice = agentDesignPhases[status];
+      paintAgentReview();
+      return;
+    }
+    if (status !== "finished") return;
+    if (!digest) {
+      ++agentReviewRequest;
+      watch.available = null;
+      watch.notice = "새로 게시된 설계안이 없습니다.";
+      paintAgentReview();
+      return;
+    }
+  } else if (type !== "route_design_recorded") return;
+  if (digest && digest !== watch.applied) loadAgentReview(watch, digest);
+}
+
+document.getElementById("ide-agent-watch").addEventListener("click", () => {
+  if (!isAuthoredReviewTab() && !agentReviewWatch?.scratch) return watchAgentReview(null);
+  ++agentReviewRequest;
+  const returnTabId = agentReviewWatch.contractReview?.returnTabId || activeGraphTabId;
+  clearAuthoredPreview(agentReviewWatch);
+  agentReviewWatch = null;
+  document.documentElement.removeAttribute("data-scratch-pending");
+  if (returnTabId !== activeGraphTabId && graphTabs.some(tab => tab.id === returnTabId)) activateGraphTab(returnTabId);
+  paintAgentReview();
+});
+agentPlaybackButton.addEventListener("click", () => {
+  const tab = activeGraphTab();
+  if (isAuthoredReviewTab(tab)) {
+    const review = agentReviewWatch.contractReview;
+    if (review.scratch) {
+      if (!isCurrentContractReview(review)) return;
+      window.clearTimeout(agentPlaybackTimer);
+      review.selectedEdge = null;
+      if (review.working) {
+        replayContractActions(review, false);
+      } else if (!hasNextReviewStep(review)) {
+        review.step = 0;
+        review.systemStep = 0;
+        review.working = false;
+        renderGraph(tab.graph);
+      } else if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        advanceReviewStep(review);
+        renderGraph(tab.graph);
+      } else {
+        replayContractActions(review, true);
+      }
+      return;
+    }
+    const motion = !review.working && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!motion) document.getElementById("ide-agent-actions-detail").open = true;
+    return replayContractActions(review, motion);
+  }
+  if (!tab?.agentReview || tab.dirty) return;
+  if (tab.agentReview.manual) {
+    if (!tab.agentReview.working) {
+      initializeAgentDocument(tab);
+      tab.agentReview.working = true;
+    } else advanceAgentDocument(tab);
+    renderGraph(tab.graph);
+  } else if (tab.agentReview.working) { finishAgentReplay(tab); renderGraph(tab.graph); }
+  else {
+    const motion = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!motion) document.getElementById("ide-agent-actions-detail").open = true;
+    replayAgentActions(tab, motion);
+  }
+});
+agentOpenButton.addEventListener("click", () => {
+  const watch = agentReviewWatch;
+  if (watch?.available) loadAgentReview(watch, watch.available.draft_digest, true);
+});
+
 function cloneConfig(value) {
   if (value === undefined || value === null) return value;
   return JSON.parse(JSON.stringify(value));
@@ -641,7 +1219,30 @@ function log(message, kind = "info") {
   renderEventLog();
 }
 
+function isAuthoredReviewTab(tab = activeGraphTab()) {
+  return Boolean(tab && tab === agentReviewWatch?.contractReview?.tab);
+}
+
+function syncAuthoredReviewControls(tab) {
+  const locked = isAuthoredReviewTab(tab);
+  const selector = ".runtime-ide-command-row, .runtime-ide-transition-editor, #ide-run-launcher-drawer, " +
+    "#ide-version-panel, #ide-pause-run-btn, #ide-resume-run-btn, #ide-stop-run-btn";
+  document.querySelectorAll(selector).forEach(el => {
+    if (locked && !el.inert) {
+      el.dataset.agentReviewLock = "1";
+      el.inert = true;
+    } else if (!locked && el.dataset.agentReviewLock) {
+      delete el.dataset.agentReviewLock;
+      el.inert = false;
+    }
+  });
+}
+
 async function requestJson(url, options = {}) {
+  // A detached proposal can be inspected while other runs are active. Never write on their behalf.
+  if (isAuthoredReviewTab() && !["GET", "HEAD"].includes(String(options.method || "GET").toUpperCase())) {
+    throw new Error("Agent route review is read only.");
+  }
   const res = await fetch(url, {
     headers: { "Content-Type": "application/json" },
     ...options,
@@ -831,11 +1432,19 @@ function graphLegendTabKey() {
   return normalizeGraphTabId(activeGraphTabId || MAIN_GRAPH_TAB_ID);
 }
 
-function edgeLegendMarkup(edges = [], moduleGraph = false) {
-  const entries = edgeLegendEntries(edges).map(entry => activeGraph?.metadata?.read_only
+function edgeLegendMarkup(edges = [], moduleGraph = false, wiring = null) {
+  const bridgeView = activeGraph?.metadata?.read_only && !isAuthoredReviewTab();
+  const entries = edgeLegendEntries(edges).map(entry => bridgeView
     ? { ...entry, label: "Contract link", detail: "uses · contains · exposes; not an execution route" } : entry);
+  if (wiring) {
+    entries.unshift(
+      {key:"authored-registered", label:"에이전트 · 계약 일치", detail:"기존 전이와 분기 조건이 일치", swatchClass:"swatch-authored"},
+      {key:"authored-proposal", label:"에이전트 · 제안 전용", detail:"새 연결 또는 다른 분기 조건", swatchClass:"swatch-proposal"},
+    );
+    if (wiring.references.length) entries.push({key:"contract-reference", label:"원본 배선", detail:`dispatch / return · ${wiring.references.length}개`, swatchClass:"swatch-reference"});
+  }
   if (!entries.length) return "";
-  const scope = activeGraph?.metadata?.read_only ? "bridge contracts" : moduleGraph ? "module internal" : "current graph";
+  const scope = bridgeView ? "bridge contracts" : moduleGraph ? "module internal" : "current graph";
   return `
     <aside class="runtime-ide-edge-legend" data-edge-legend="1" data-legend-scope="${escapeHtml(scope)}" aria-label="Visible edge legend">
       <div class="runtime-ide-edge-legend-head" data-edge-legend-drag="1" title="Drag legend">
@@ -936,7 +1545,7 @@ function logicalGraphEdges(graph) {
   const nodeByKey = nodeMapByStageOrId(nodes);
   const edges = [];
   const seen = new Set();
-  const pushEdge = (sourceStage, targetStage, source, target, metadata = {}, label = "", condition = "", sourceNodeId = "", targetNodeId = "") => {
+  const pushEdge = (sourceStage, targetStage, source, target, metadata = {}, label = "", condition = "", sourceNodeId = "", targetNodeId = "", contractIndex = null) => {
     if (!source || !target) return;
     const runtimeEdgeType = String(metadata.runtime_edge || (graph.metadata?.ide_tab_kind === "module" ? "logical_transition" : "logical_transition")).trim() || "logical_transition";
     const rawCondition = String(condition || metadata.condition || metadata.transition_condition || metadata.overlay_relation || metadata.bridge || "").trim();
@@ -945,7 +1554,10 @@ function logicalGraphEdges(graph) {
     const metadataDefault = metadata.default_transition === true;
     const isDefault = runtimeEdgeType === "logical_transition" && Boolean(transitions[sourceStage]) && transitions[sourceStage] === targetStage && (metadataDefault || conditionDefaultLike);
     const displayCondition = cleanCondition || (isDefault ? "default" : runtimeEdgeType === "logical_transition" ? "candidate" : runtimeEdgeType);
-    const key = `${sourceNodeId || source.id}:${targetNodeId || target.id}:${sourceStage}->${targetStage}:${runtimeEdgeType}:${displayCondition}`;
+    const baseKey = `${sourceNodeId || source.id}:${targetNodeId || target.id}:${sourceStage}->${targetStage}:${runtimeEdgeType}:${displayCondition}`;
+    const key = runtimeEdgeType === "logical_transition"
+      ? baseKey + JSON.stringify([isDefault, metadata.condition_key ?? null, metadata.condition_value ?? null])
+      : baseKey;
     if (seen.has(key)) return;
     seen.add(key);
     const inferred = inferPortPair(source, target);
@@ -959,7 +1571,7 @@ function logicalGraphEdges(graph) {
       label,
       condition: displayCondition,
       isDefault,
-      runtimeEdgeType,
+      runtimeEdgeType, contractIndex,
       sourceSide: autoPorts ? inferred.sourceSide : (metadata.source_port || metadata.source_side || inferred.sourceSide),
       targetSide: autoPorts ? inferred.targetSide : (metadata.target_port || metadata.target_side || inferred.targetSide),
       metadata,
@@ -968,7 +1580,7 @@ function logicalGraphEdges(graph) {
     });
   };
 
-  for (const edge of Array.isArray(graph.edges) ? graph.edges : []) {
+  for (const [contractIndex, edge] of (Array.isArray(graph.edges) ? graph.edges : []).entries()) {
     const runtimeEdgeType = String(edge?.metadata?.runtime_edge || "").trim();
     if (graph.metadata?.ide_tab_kind !== "module" && !DISPLAY_EDGE_TYPES.has(runtimeEdgeType)) continue;
     const source = nodeByKey.get(edge.source);
@@ -976,7 +1588,7 @@ function logicalGraphEdges(graph) {
     const sourceStage = edge.metadata?.from_stage || nodeStage(source) || edge.source;
     const targetStage = edge.metadata?.to_stage || nodeStage(target) || edge.target;
     const edgeCondition = edge.condition || edge.metadata?.condition || edge.metadata?.transition_condition || edge.metadata?.overlay_relation || edge.metadata?.bridge || (runtimeEdgeType === "logical_transition" ? "" : runtimeEdgeType) || "";
-    pushEdge(sourceStage, targetStage, source, target, edge.metadata || {}, edge.label || "", edgeCondition, edge.source, edge.target);
+    pushEdge(sourceStage, targetStage, source, target, edge.metadata || {}, edge.label || "", edgeCondition, edge.source, edge.target, contractIndex);
   }
 
   for (const [sourceStage, targetStage] of Object.entries(transitions)) {
@@ -992,6 +1604,87 @@ function logicalGraphEdges(graph) {
 
 function logicalTransitionEdges(graph) {
   return logicalGraphEdges(graph).filter((edge) => edgeRuntimeType(edge) === "logical_transition");
+}
+
+function reviewWiringProjection(graph, nativeEdges, review) {
+  const nodes = new Map();
+  for (const node of graph.nodes) nodes.set(node.id, nodes.has(node.id) ? null : node);
+  const byIndex = new Map(nativeEdges.map(edge => [edge.contractIndex, edge]));
+  const availableScratchEdges = review.scratch ? new Set(graph.edges.map(edge => edge.metadata.authored_index)) : null;
+  const stages = new Set(Object.values(graph.stage_dispatch));
+  const finishes = new Set(graph.finish_nodes);
+  const references = [];
+  for (const [index, raw] of graph.edges.entries()) {
+    const source = nodes.get(raw.source), target = nodes.get(raw.target);
+    if (raw.metadata?.runtime_edge || !source || !target) continue;
+    const dispatch = raw.source === graph.entry_node && stages.has(raw.target);
+    const returns = stages.has(raw.source) && finishes.has(raw.target);
+    if (dispatch || returns) references.push({source, target, index, key:String(index),
+      kind:dispatch ? "dispatch" : "return", ...inferPortPair(source, target)});
+  }
+  GRAPH_GEOMETRY.assignOffsets(references, graphGeometryOptions());
+
+  const pairKey = (a, b) => JSON.stringify([a, b].sort());
+  const fan = new Map();
+  for (const edge of nativeEdges) {
+    const key = pairKey(edge.source.id, edge.target.id);
+    fan.set(key, Math.max(fan.get(key) || 0, Math.abs(edge.parallelOffset) || 0));
+  }
+  const wires = [], authoredNodes = new Map(), selfLoops = new Map();
+  let unplaced = 0;
+  for (const item of review.binding.actions.slice(0, review.step)) {
+    if (item.action.op === "add_node") {
+      const id = review.scratch ? item.action.stage : item.node_ids[0];
+      if (nodes.get(id)) authoredNodes.set(id, item.index + 1);
+      continue;
+    }
+    if (item.action.op !== "connect") continue;
+    const [from, to] = review.scratch ? [item.action.source, item.action.target] : item.node_ids;
+    const source = nodes.get(from), target = nodes.get(to);
+    if (!source || !target || (availableScratchEdges && !availableScratchEdges.has(item.index))) { unplaced++; continue; }
+    let edge = byIndex.get(item.edge_index);
+    if (!review.scratch && item.status === "registered") {
+      if (!Number.isInteger(item.edge_index) || edge?.source.id !== from || edge?.target.id !== to) {
+        unplaced++;
+        continue;
+      }
+    } else {
+      // Allocate proposal lanes outside the contract's native curves. A new step must
+      // never move an earlier wire or collapse a different predicate on the same pair.
+      const key = pairKey(from, to);
+      const offset = fan.has(key) ? fan.get(key) + graphGeometryOptions().parallelSpacing : 0;
+      fan.set(key, offset);
+      edge = {source, target, ...inferPortPair(source, target), parallelOffset:from <= to ? offset : -offset};
+    }
+    let path = edgePath(edge);
+    if (from === to && edge.sourceSide === edge.targetSide) {
+      // The native distance-based handles coincide on a same-port edge. Draw a
+      // directional loop at that exact port so parallel retry predicates stay visible.
+      const lane = selfLoops.get(from) || 0;
+      selfLoops.set(from, lane + 1);
+      const opts = graphGeometryOptions();
+      const p = GRAPH_GEOMETRY.portPoint(source, edge.sourceSide, 0, opts.outwardOffset, opts);
+      const [nx, ny] = {top:[0,-1], right:[1,0], bottom:[0,1], left:[-1,0]}[edge.sourceSide];
+      const depth = 40 + 20 * lane, width = 32 + 10 * lane;
+      const cx = p.x + nx * depth, cy = p.y + ny * depth;
+      path = `M ${p.x} ${p.y} C ${cx - ny * width} ${cy + nx * width}, ${cx + ny * width} ${cy - nx * width}, ${p.x} ${p.y}`;
+    }
+    wires.push({item, path});
+  }
+  return {references, wires, authoredNodes, unplaced};
+}
+
+function reviewWiringMarkup(scene, step, selectedIndex = null, changes = []) {
+  return scene.wires.map(({item, path}) => {
+    const a = item.action, current = item.index + 1 === step;
+    const isDefault = a.default_route ?? !a.when;
+    const title = [`#${item.index + 1} ${a.source} → ${a.target}`, a.when,
+      isDefault ? "기본" : "", item.status === "registered" ? "계약 일치" : "제안 전용"].filter(Boolean).join(" · ");
+    return `<path class="ide-authored-wire" d="${path}" data-authored-action-index="${item.index + 1}"
+      ${changes[item.index] ? 'data-action-change="' + escapeHtml(changes[item.index]) + '"' : ""} data-authored-status="${escapeHtml(item.status)}" data-authored-source="${escapeHtml(a.source)}" data-authored-target="${escapeHtml(a.target)}"
+      data-authored-condition="${escapeHtml(a.when || "")}" data-authored-default="${isDefault}" data-authored-current="${current}"
+      role="button" tabindex="0" aria-pressed="${selectedIndex === item.index}" aria-label="${escapeHtml(title)}"><title>${escapeHtml(title)}</title></path>`;
+  }).join("");
 }
 
 
@@ -1118,7 +1811,8 @@ function updateCanvasViewHint(bounds) {
   const tab = activeGraphTab();
   const context = tab?.kind === "module"
     ? `module: ${tab.moduleId || activeGraph?.metadata?.module_id || "internal"}`
-    : tab?.kind === "bridges" ? (tab.bridgeId ? `bridge: ${tab.bridgeId}` : "device bridge plane") : "main system";
+    : tab?.kind === "bridges" ? (tab.bridgeId ? `bridge: ${tab.bridgeId}` : "device bridge plane")
+    : isAuthoredReviewTab(tab) ? "agent review" : "main system";
   const action = needsFit ? (canImproveWithFit ? "use Fit" : "scroll/map") : "ready";
   hint.textContent = `${context} · view: ${percent}% · zoom: ${zoomPercent}%${needsFit ? ` · ${action}` : ""}`;
   hint.className = `runtime-canvas-view-hint${needsFit ? " warn" : " ok"}`;
@@ -1135,7 +1829,8 @@ function graphFitZoom(bounds) {
 }
 
 function fitGraphToCanvas(options = {}) {
-  const graph = normalizeNodePositions(parseGraphEditor());
+  const documentGraph = isAuthoredReviewTab() ? activeGraph : parseGraphEditor();
+  const graph = activeGraphTab()?.agentReview ? documentGraph : normalizeNodePositions(documentGraph);
   const bounds = graphViewBounds(graph);
   graphZoom = graphFitZoom(bounds);
   renderGraph(graph);
@@ -1158,7 +1853,7 @@ function renderGraphExplorer(graph = activeGraph) {
   nodeListOutput.innerHTML = filtered.length
     ? filtered.map((node) => {
         const stage = node.stage || node.id;
-        const stateClass = stage === activeRuntimeStage ? " active" : visitedRuntimeStages.has(stage) ? " visited" : "";
+        const stateClass = isAuthoredReviewTab() ? "" : stage === activeRuntimeStage ? " active" : visitedRuntimeStages.has(stage) ? " visited" : "";
         return `
           <button type="button" class="runtime-explorer-node${stateClass}" data-explorer-node="${escapeHtml(node.id)}" title="${escapeHtml(stage)} · ${escapeHtml(node.handler || "no-handler")}">
             <strong>${escapeHtml(node.label || node.id)}</strong>
@@ -1266,7 +1961,7 @@ function uniqueName(base, existing) {
 }
 
 function addCatalogModuleAsGraphNode(module, event) {
-  if (activeGraph?.metadata?.read_only) return;
+  if (isAuthoredReviewTab() || activeGraph?.metadata?.read_only) return;
   const graph = parseGraphEditor();
   normalizeNodePositions(graph);
   graph.nodes = Array.isArray(graph.nodes) ? graph.nodes : [];
@@ -1342,7 +2037,7 @@ function addCatalogModuleAsInternalStep(module, event) {
 }
 
 function addCatalogModuleToCanvas(moduleId, event) {
-  if (activeGraph?.metadata?.read_only) return;
+  if (isAuthoredReviewTab() || activeGraph?.metadata?.read_only) return;
   const module = availableModules.find((item) => item.id === moduleId);
   if (!module) {
     log(`Module catalog item not found: ${moduleId}`, "error");
@@ -1361,7 +2056,7 @@ function handleCanvasCatalogDrop(event) {
 }
 
 function removeGraphNodeFromDraft(nodeId) {
-  if (activeGraph?.metadata?.read_only) return false;
+  if (isAuthoredReviewTab() || activeGraph?.metadata?.read_only) return false;
   const graph = parseGraphEditor();
   normalizeNodePositions(graph);
   const node = (Array.isArray(graph.nodes) ? graph.nodes : []).find((item) => item.id === nodeId);
@@ -1841,6 +2536,7 @@ function livePreflightStatus(graph = null, mode = runModeSelect?.value || "test"
   const confirmed = Boolean(runLiveConfirmInput?.checked);
   const moduleTab = draft?.metadata?.ide_tab_kind === "module";
   const issues = [];
+  if (tab?.agentReview) issues.push("에이전트 설계는 분리된 로컬 초안입니다.");
   if (moduleTab) issues.push("Run is only available from the Main System graph tab.");
   if (!draftClean) issues.push("Unsaved draft route/config changes are present. Validate and Save Version first.");
   if (liveMode && !gateOk) issues.push("Active dry-run gate is missing or stale. Click Record Active Dry-run Gate.");
@@ -1983,7 +2679,7 @@ function syncRunLauncherControls() {
     runLiveBtn.title = liveStatus.ready ? "Run saved active graph in live mode." : liveStatus.issues.join("; ");
   }
   if (recordLiveGateBtn) {
-    const canRecordGate = !selectedStatus.moduleTab && selectedStatus.draftClean;
+    const canRecordGate = !activeGraphTab()?.agentReview && !selectedStatus.moduleTab && selectedStatus.draftClean;
     recordLiveGateBtn.disabled = !canRecordGate;
     recordLiveGateBtn.title = canRecordGate ? "Record active-config dry-run gate." : "Save or discard editor draft changes before recording an active gate.";
   }
@@ -2058,6 +2754,7 @@ function runStartResultMarkup(result, mode) {
 }
 
 async function recordActiveDryRunGate() {
+  if (activeGraphTab()?.agentReview) return;
   const graphId = graphIdForRunLauncher();
   setRunLauncherStatus("warn", "recording", "<div>Running active-config dry-run gate...</div>");
   const result = await requestJson(`/api/graphs/${graphId}/dry-run`, {
@@ -2110,6 +2807,15 @@ function renderActivationChecklist() {
   if (!activationChecklistOutput) return;
   const graph = (() => { try { return parseGraphEditor(); } catch { return activeGraph || {}; } })();
   renderDraftSafetyStrip(graph);
+  if (isAuthoredReviewTab()) {
+    activationChecklistOutput.textContent = "Live review · execution disabled";
+    if (activationOverallBadge) {
+      activationOverallBadge.textContent = "review";
+      activationOverallBadge.className = "badge idle";
+    }
+    renderLivePreflight();
+    return;
+  }
   if (graph?.metadata?.ide_tab_kind === "module") {
     renderModuleActivationChecklist(graph);
     return;
@@ -2340,7 +3046,7 @@ function bridgeActionFieldValue(field, fallback = "") {
 }
 
 async function saveBridgeCustomActionDescriptor() {
-  if (activeGraph?.metadata?.read_only) return;
+  if (isAuthoredReviewTab() || activeGraph?.metadata?.read_only) return;
   const root = infraListOutput?.querySelector("[data-bridge-action-editor]");
   const status = root?.querySelector("[data-bridge-action-status]");
   const bridgeId = bridgeActionFieldValue("bridge_id");
@@ -2741,6 +3447,14 @@ function draftSafetyItemMarkup(item) {
 }
 
 function draftSafetyStripStatus(graph = null) {
+  if (isAuthoredReviewTab()) return {
+    mode:"authored_review", status:"idle", title:"에이전트 실험 경로", summary:"Live에서 검토 중인 설계입니다.",
+    nextAction:"Live에서 조건을 검토하고 변경을 요청할 수 있습니다.", items:[],
+  };
+  if (activeGraphTab()?.agentReview) return {
+    mode:"agent_draft", status:"idle", title:"에이전트 설계 초안", summary:"캔버스에서 편집하거나 YAML로 내보낼 수 있습니다.",
+    nextAction:"운영 그래프 적용과 실험 실행은 별도 검토가 필요합니다.", items:[],
+  };
   const draft = graph || activeGraph || (() => { try { return parseGraphEditor(); } catch { return {}; } })();
   const tab = activeGraphTab();
   const graphId = draft?.id || tab?.graphId || graphSelect?.value || "graph";
@@ -2869,7 +3583,7 @@ function renderDraftSafetyStrip(graph = null) {
         <strong>${escapeHtml(status.title)}</strong>
         <small>${escapeHtml(status.summary)}</small>
       </span>
-      <em>${escapeHtml(status.mode === "module" ? "module gate" : "graph gate")}</em>
+      <em>${escapeHtml(status.mode === "authored_review" ? "review" : status.mode === "module" ? "module gate" : "graph gate")}</em>
     </div>
     <div class="runtime-draft-safety-items">
       ${(status.items || []).map(draftSafetyItemMarkup).join("")}
@@ -3227,7 +3941,7 @@ function runtimeIdeStateSnapshot() {
   const tabKind = tab?.kind || currentGraphTabKind();
   const currentModuleId = tabKind === "module" ? (tab?.moduleId || activeModuleId || activeGraph?.metadata?.module_id || "") : "";
   const tabDirtyState = (item) => {
-    if (["bridges", "packages"].includes(item?.kind)) return false;
+    if (isAuthoredReviewTab(item) || ["bridges", "packages"].includes(item?.kind)) return false;
     const routeDiff = graphRouteDiff(item?.baselineGraph || null, item?.graph || {});
     const configDiff = graphConfigDiff(item?.baselineGraph || null, item?.graph || {});
     return Boolean(item?.dirty || routeDiff.changed || configDiff.changed);
@@ -3308,9 +4022,9 @@ function renderGraphTabs() {
       const isActive = tab.id === activeGraphTabId;
       const active = isActive ? " active" : "";
       const diff = graphRouteDiff(tab.baselineGraph || null, tab.graph || {});
-      const isDirty = Boolean(tab.dirty || diff.changed);
+      const isDirty = !isAuthoredReviewTab(tab) && Boolean(tab.dirty || diff.changed);
       const dirty = isDirty ? " dirty" : "";
-      const routeState = diff.changed ? ` · routes ${diff.added.length}+/${diff.removed.length}-` : "";
+      const routeState = !isAuthoredReviewTab(tab) && diff.changed ? ` · routes ${diff.added.length}+/${diff.removed.length}-` : "";
       const tabState = isActive ? "ACTIVE" : isDirty ? "DRAFT" : "";
       const stateBadge = tabState ? `<em class="runtime-ide-tab-state ${isActive ? "active" : "dirty"}">${tabState}</em>` : "";
       const close = tab.fixed ? "" : `<span class="runtime-ide-tab-close" data-close-graph-tab="${escapeHtml(tab.id)}" aria-label="Close ${escapeHtml(tab.title || tab.id)} tab">x</span>`;
@@ -3346,11 +4060,17 @@ function showRuntimeEquipmentFlowWorkspace(show) {
 }
 
 function activateGraphTab(tabId, options = {}) {
+  if (isAuthoredReviewTab()) {
+    if (normalizeGraphTabId(tabId) === activeGraphTabId) return;
+    clearAuthoredPreview(agentReviewWatch);
+  }
+  if (activeGraphTabId !== tabId) finishAgentReplay();
   if (options.remember !== false) rememberActiveGraphDraft();
   const targetTabId = normalizeGraphTabId(tabId);
   const tab = graphTabs.find((item) => item.id === targetTabId);
   if (!tab) return;
   const auxiliary = ["bridges", "packages"].includes(tab.kind);
+  if (auxiliary) paintAgentReview(tab);
   if (auxiliary && activeGraphTab()?.kind === "module") collectExperimentalModuleConfigurations();
   if (auxiliary && activeGraphTabId !== tab.id) {
     tab.returnTabId = ["bridges", "packages"].includes(activeGraphTab()?.kind)
@@ -3403,7 +4123,8 @@ function closeGraphTab(tabId) {
   const index = graphTabs.findIndex((item) => item.id === targetTabId);
   graphTabs.splice(index, 1);
   if (activeGraphTabId === targetTabId) {
-    const nextId = graphTabs[Math.max(0, index - 1)]?.id || MAIN_GRAPH_TAB_ID;
+    const origin = tab.kind === "authored_review" && graphTabs.find(item => item.id === tab.returnTabId);
+    const nextId = origin?.id || graphTabs[Math.max(0, index - 1)]?.id || MAIN_GRAPH_TAB_ID;
     // The closed editor must not be remembered into its replacement tab.
     activateGraphTab(nextId, { remember: false });
     return;
@@ -3415,7 +4136,9 @@ function closeGraphTab(tabId) {
 }
 
 function markActiveTabDirty(graph = activeGraph) {
-  if (graph?.metadata?.read_only) return;
+  finishAgentReplay();
+  if (activeGraphTab()?.agentReview) finishAgentReplay();
+  if (isAuthoredReviewTab() || graph?.metadata?.read_only) return;
   const tab = activeGraphTab();
   if (!tab) return;
   tab.graph = graph;
@@ -3989,6 +4712,7 @@ function isBlankGraphCanvasClick(event) {
 }
 
 function clearGraphCanvasSelection() {
+  if (isAuthoredReviewTab()) agentReviewWatch.contractReview.selectedEdge = null;
   selectedNodeId = "";
   activeRuntimeEdge = null;
   edgeConnectMode = false;
@@ -4013,15 +4737,24 @@ function renderGraph(graph) {
   }
   if (activeGraphTab()?.kind === "bridges" && graph?.metadata?.ide_tab_kind !== "bridges") return renderDeviceBridges();
   showPackageCompositionWorkspace(false);
-  activeGraph = normalizeNodePositions(graph);
   const tab = activeGraphTab();
-  if (tab) tab.graph = activeGraph;
+  const review = isAuthoredReviewTab(tab);
+  const contract = review ? agentReviewWatch.contractReview : null;
+  const completeStudy = contract?.binding.wholeStudy && contract.step === contract.actions.length;
+  const scratch = completeStudy ? null : contract?.scratch;
+  graphCanvas.toggleAttribute("data-complete-study", Boolean(completeStudy));
+  activeGraph = scratch ? window.RuntimeAgentReview.scratchPrefix(scratch, contract.actions, contract.step, defaultNodePosition,
+    contract.binding, {...graphGeometryOptions(), collisionGapY:GRAPH_NODE_COLLISION_GAP_Y})
+    : review ? tab.graph : tab?.agentReview ? graph : normalizeNodePositions(graph);
+  if (tab && !review) tab.graph = activeGraph;
+  graphCanvas.toggleAttribute("data-authored-scratch", Boolean(scratch));
   graphIdBadge.textContent = activeGraph.metadata?.ide_tab_kind === "module"
     ? `${activeGraph.metadata?.module_id || "module"} internal`
-    : activeGraph.id || "graph";
+    : completeStudy ? "기존 캠페인 전체 계약 · 분기 일치" : scratch ? "실험 경로 초안" : activeGraph.id || "graph";
   setGraphJson(activeGraph);
   renderGraphTabs();
-  const nodes = Array.isArray(activeGraph.nodes) ? activeGraph.nodes : [];
+  const nodes = activeGraph.nodes || [];
+  const edges = logicalGraphEdges(activeGraph);
   const selectedNodeExists = nodes.some((node) => node.id === selectedNodeId);
   if (selectedNodeId && !selectedNodeExists) {
     selectedNodeId = "";
@@ -4033,15 +4766,34 @@ function renderGraph(graph) {
   const bounds = graphViewBounds(activeGraph);
   const controlView = activeGraph.metadata?.control_view;
   graphCanvas.toggleAttribute('data-control-canvas', Boolean(controlView || activeGraph.metadata?.read_only));
-  const edges = logicalGraphEdges(activeGraph);
   const moduleGraph = activeGraph.metadata?.ide_tab_kind === "module";
   const executionTrace=isExecutionGraph(activeGraph)?executionTraceProjection(activeGraph):null;
-  const readiness = runtimeReadinessStatus(activeGraph);
-  const nodeReadinessIssues = runtimeReadinessNodeIssueMap(readiness);
-  const edgeViews = edges.map((edge, index) => {
-      const selectedEdge=activeRuntimeEdge?.source === edge.sourceStage && activeRuntimeEdge?.target === edge.targetStage && (!activeRuntimeEdge.condition || activeRuntimeEdge.condition === edge.condition);
+  const highlight = contract?.binding.actions[contract.step - 1];
+  const wiring = contract && !completeStudy ? reviewWiringProjection(activeGraph, scratch ? [] : edges, contract) : null;
+  if (completeStudy) {
+    const matched = contract.binding.wholeStudy;
+    contract.wiringSummary = ` · 실험 분기 ${matched.logical_edges}개 일치 · 전체 계약 ${matched.native_nodes}노드 / ${matched.native_edges}연결`;
+    if (contract.systemOrder.size) contract.wiringSummary += ` · 시스템 연결 ${contract.systemStep}/${contract.systemOrder.size}`;
+  }
+  const legacyReview = !review && tab?.agentReview && !tab.dirty ? tab.agentReview : null;
+  const wireReview = completeStudy ? contract : legacyReview;
+  const reviewedPorts = completeStudy ? new Map(contract.binding.actions
+    .filter(row => row.action.op === "connect" && row.status === "registered" && Number.isInteger(row.edge_index))
+    .map(row => [row.edge_index, row.index])) : null;
+  if (wiring) {
+    contract.wiringSummary = ` · 누적 연결 ${wiring.wires.length}개` + (wiring.unplaced ? ` · 위치 미확인 ${wiring.unplaced}개` : "");
+  }
+  paintAgentReview(tab);
+  const nodeReadinessIssues = review ? new Map() : runtimeReadinessNodeIssueMap(runtimeReadinessStatus(activeGraph));
+  const edgeViews = (scratch ? [] : edges).map((edge, index) => {
+      const selection = review ? contract.selectedEdge : activeRuntimeEdge;
+      const selectedEdge = review ? selection?.viewIndex === index :
+        selection?.source === edge.sourceStage && selection.target === edge.targetStage && (!selection.condition || selection.condition === edge.condition);
       const executedEdge=executionTrace?.edge?.source===edge.sourceStage && executionTrace.edge.target===edge.targetStage && executionTrace.edge.on===edge.condition;
-      const activeClass = selectedEdge || executedEdge ? " edge-active" : "";
+      const reviewEdge = highlight?.status === "registered" && Number.isInteger(highlight.edge_index)
+        && edge.contractIndex === highlight.edge_index;
+      const currentSystemWire = wireReview?.systemStep > 0 && wireReview.systemOrder.get(edge.key) === wireReview.systemStep;
+      const activeClass = selectedEdge || executedEdge || currentSystemWire ? " edge-active" : "";
       const defaultClass = edge.isDefault ? " edge-default" : " edge-candidate";
       const relation = isExecutionGraph(activeGraph) ? edge.metadata?.execution_kind : controlView && typeof AX4LABControlView !== "undefined"
         ? AX4LABControlView.relation(edge.source?.metadata?.control_area, edge.target?.metadata?.control_area) : "";
@@ -4055,14 +4807,16 @@ function renderGraph(graph) {
       const simpleDefaultLabel = edge.isDefault && ["", "default", "continue", "always"].includes(String(edge.condition || "").trim());
       const conditionalRouteLabel = edgeRuntimeType(edge) === "logical_transition" && !simpleDefaultLabel;
       const samePairCount=edges.filter(item=>item.sourceStage===edge.sourceStage && item.targetStage===edge.targetStage).length;
-      const showLabel = activeGraph.metadata?.read_only || (isExecutionGraph(activeGraph) ? samePairCount===1 || Boolean(activeClass) : (moduleGraph && !controlView) || conditionalRouteLabel || Boolean(activeClass));
+      const showLabel = (!review && activeGraph.metadata?.read_only) || (isExecutionGraph(activeGraph) ? samePairCount===1 || Boolean(activeClass) : (moduleGraph && !controlView) || conditionalRouteLabel || Boolean(activeClass));
       const maxLabelChars = moduleGraph ? 42 : 28;
       const labelText = label.length > maxLabelChars ? `${label.slice(0, maxLabelChars - 1)}…` : label;
       const labelWidth = isExecutionGraph(activeGraph)
         ? Math.max(44, Math.min(220, labelText.length * 6.6 + 18))
         : Math.max(moduleGraph ? 168 : 74, Math.min(moduleGraph ? 340 : 158, labelText.length * (moduleGraph ? 7.4 : 7.2) + 28));
       const labelHeight = isExecutionGraph(activeGraph) ? 20 : moduleGraph ? 24 : 22;
-      const edgeData = `data-edge-index="${index}" data-edge-source="${escapeHtml(edge.sourceStage)}" data-edge-target="${escapeHtml(edge.targetStage)}" data-edge-condition="${escapeHtml(edge.condition || "")}" data-edge-default="${edge.isDefault ? "true" : "false"}"`;
+      const actionIndex = reviewedPorts?.get(edge.contractIndex);
+      const reviewPort = actionIndex === undefined ? "" : ` data-reviewed-action="${actionIndex}"`;
+      const edgeData = `data-edge-index="${index}"${reviewPort}${currentSystemWire ? ' data-review-system-current="true"' : ""}${reviewEdge ? ' data-review-edge="registered"' : ""} data-edge-source="${escapeHtml(edge.sourceStage)}" data-edge-target="${escapeHtml(edge.targetStage)}" data-edge-condition="${escapeHtml(edge.condition || "")}" data-edge-default="${edge.isDefault ? "true" : "false"}"`;
       return {
         edge,
         index,
@@ -4080,6 +4834,14 @@ function renderGraph(graph) {
         simpleDefaultLabel,
       };
     });
+  if (wireReview?.systemStep > 0) {
+    const latest = edgeViews.find(view => wireReview.systemOrder.get(view.edge.key) === wireReview.systemStep);
+    const current = document.getElementById("ide-agent-current-action");
+    if (latest && current) {
+      current.hidden = false;
+      current.textContent = `시스템 연결 ${wireReview.systemStep}/${wireReview.systemOrder.size} · ${edgeTitle(latest.edge)}`;
+    }
+  }
   const labelNodes = controlView ? [...nodes, ...AX4LABControlView.internalDetails(nodes, controlView).nodes] : nodes;
   const labelPadding = isExecutionGraph(activeGraph) ? 2 : 8;
   const labelObstacles = labelNodes.map((node) => {
@@ -4110,6 +4872,11 @@ function renderGraph(graph) {
     { gap: isExecutionGraph(activeGraph) ? 2 : 8, obstacles: labelObstacles, maxX: bounds.width, maxY: bounds.height },
   ).map((label) => [label.key, label]));
   const edgeMarkup = edgeViews
+    .filter(({edge}) => {
+      if (!wireReview) return true;
+      if (legacyReview && legacyReview.step < legacyReview.actions.length) return legacyReview.wires.authored.has(edge.key);
+      return (wireReview.systemOrder.get(edge.key) || 0) <= wireReview.systemStep;
+    })
     .map((view) => {
       const {
         edge,
@@ -4146,19 +4913,22 @@ function renderGraph(graph) {
       const next = transitions[stage] || transitions[node.stage] || "";
       const outgoing = edges.filter((edgeItem) => edgeItem.sourceStage === stage);
       const status=executionTrace?.statuses[node.id];
-      const stateClass = executionTrace ? status==='running'?' active':status==='done'?' visited':status==='failed'?' execution-failed':status==='cancelled'?' execution-cancelled':'' : stage === activeRuntimeStage ? " active" : visitedRuntimeStages.has(stage) ? " visited" : "";
+      const stateClass = review ? "" : executionTrace ? status==='running'?' active':status==='done'?' visited':status==='failed'?' execution-failed':status==='cancelled'?' execution-cancelled':'' : stage === activeRuntimeStage ? " active" : visitedRuntimeStages.has(stage) ? " visited" : "";
+      const reviewNode = scratch && highlight ? [highlight.action.stage,highlight.action.source,highlight.action.target].includes(node.id)
+        : highlight?.node_ids.includes(node.id);
       const selectedClass = node.id === selectedNodeId ? " selected" : "";
-      const edgeActiveClass = activeRuntimeEdge?.source === stage ? " edge-active" : "";
+      const edgeActiveClass = (review ? contract.selectedEdge : activeRuntimeEdge)?.source === stage ? " edge-active" : "";
       const connectSourceClass = edgeConnectSource === stage || edgeConnectDraft?.sourceNodeId === node.id ? " connect-source" : "";
       const readinessIssue = nodeReadinessIssues.get(node.id) || null;
-      const readinessClass = readinessIssue ? ` readiness-${readinessIssue.level}` : " readiness-ok";
+      const readinessClass = review ? "" : readinessIssue ? ` readiness-${readinessIssue.level}` : " readiness-ok";
       const extraRouteCount = Math.max(0, outgoing.length - (next ? 1 : 0));
-      const edge = activeGraph.metadata?.read_only ? node.metadata.structure_kind : next
+      const edge = scratch ? (node.kind === "capability" ? node.description : "경계 · " + node.kind)
+        : activeGraph.metadata?.read_only ? node.metadata.structure_kind : next
         ? `${stageDisplayLabel(stage)} -> ${stageDisplayLabel(next)}${extraRouteCount > 0 ? ` · +${extraRouteCount}` : ""}`
         : outgoing.length
           ? `${outgoing.length} route candidate${outgoing.length > 1 ? "s" : ""}`
           : node.handler;
-      const routeBadge = outgoing.length > 1 && !activeGraph.metadata?.read_only ? `<em class="runtime-ide-node-route-count" title="${escapeHtml(outgoing.length)} outgoing runtime routes">${escapeHtml(outgoing.length)} routes</em>` : "";
+      const routeBadge = outgoing.length > 1 && (review || !activeGraph.metadata?.read_only) ? `<em class="runtime-ide-node-route-count" title="${escapeHtml(outgoing.length)} outgoing runtime routes">${escapeHtml(outgoing.length)} routes</em>` : "";
       const readinessBadge = readinessIssue ? `<em class="runtime-node-readiness-badge ${escapeHtml(readinessIssue.level)}" title="${escapeHtml(runtimeReadinessIssueTitle(readinessIssue))}">${escapeHtml(runtimeReadinessIssueLabel(readinessIssue))}</em>` : "";
       const runtimePlane = nodeRuntimePlane(node);
       const nodeKindClass = ` kind-${classToken(node.kind || "runtime")}`;
@@ -4166,12 +4936,14 @@ function renderGraph(graph) {
       const nonExecutableBadge = node.metadata?.runtime_node ? `<em class="runtime-node-plane-badge" title="${escapeHtml(node.description || runtimePlane)}">${escapeHtml(node.metadata.runtime_node)}</em>` : "";
       const outputCount = asArray(node.metadata?.outputs).length;
       const outputBadge = outputCount ? `<em class="runtime-node-output-badge" title="${escapeHtml(asArray(node.metadata?.outputs).join(", "))}">${escapeHtml(outputCount)} out</em>` : "";
-      const icon = node.metadata?.icon || node.kind || "node";
+      const role = scratch ? node.metadata.authored_role : "";
+      const icon = node.metadata?.icon || (role === "capability" || role === "guard" ? moduleIconName({id:node.id})
+        : role === "entry" ? "play" : node.kind) || "node";
       const x = Number(node.position?.x || 0);
       const y = Number(node.position?.y || 0);
       const ports = PORT_SIDES.map((side) => `<span class="runtime-ide-port runtime-ide-port-${side}" data-port-node="${escapeHtml(node.id)}" data-port-stage="${escapeHtml(stage)}" data-port-side="${side}" title="${escapeHtml(stage)} ${side} port"></span>`).join("");
       return `
-        <button class="runtime-ide-node${stateClass}${selectedClass}${edgeActiveClass}${connectSourceClass}${readinessClass}${nodeKindClass}${nodePlaneClass}" data-control-area="${escapeHtml(node.metadata?.control_area || '')}" data-node-id="${escapeHtml(node.id)}" data-node-stage="${escapeHtml(stage)}" type="button" style="left:${x}px;top:${y}px;">
+        <button class="runtime-ide-node${stateClass}${selectedClass}${edgeActiveClass}${connectSourceClass}${readinessClass}${nodeKindClass}${nodePlaneClass}" data-control-area="${escapeHtml(node.metadata?.control_area || '')}"${reviewNode ? ' data-review-node="' + highlight.status + '"' : ""}${wiring?.authoredNodes.has(node.id) ? ' data-authored-node-index="' + wiring.authoredNodes.get(node.id) + '"' : ""} ${role ? 'data-authored-role="' + escapeHtml(role) + '"' : ''} data-node-id="${escapeHtml(node.id)}" data-node-stage="${escapeHtml(stage)}" type="button" style="left:${x}px;top:${y}px;">
           ${ports}
           ${runtimeNodeIconMarkup(icon)}
           ${routeBadge}
@@ -4189,7 +4961,7 @@ function renderGraph(graph) {
     .join("");
   graphCanvas.innerHTML = `
     <div class="runtime-ide-canvas-world" style="width:${bounds.width}px;height:${bounds.height}px;transform:scale(${graphZoom});">
-      <svg class="runtime-ide-edge-layer" viewBox="0 0 ${bounds.width} ${bounds.height}" ${controlView || activeGraph.metadata?.read_only ? `style="width:${bounds.width}px;height:${bounds.height}px" aria-label="Code-owned internal relationships"`:''} aria-hidden="${controlView || activeGraph.metadata?.read_only ? 'false':'true'}">
+      <svg class="runtime-ide-edge-layer" viewBox="0 0 ${bounds.width} ${bounds.height}" ${review || controlView || activeGraph.metadata?.read_only ? `style="width:${bounds.width}px;height:${bounds.height}px" aria-label="${review ? "Proposed experiment route" : "Code-owned internal relationships"}"`:''} aria-hidden="${review || controlView || activeGraph.metadata?.read_only ? 'false':'true'}">
         <defs>
           <marker id="ide-arrow" markerWidth="14" markerHeight="12" refX="9.8" refY="5" orient="auto" markerUnits="userSpaceOnUse" overflow="visible">
             <path d="M0,0 L10,5 L0,10 L2.4,5 z" fill="context-stroke" stroke="none"></path>
@@ -4199,11 +4971,13 @@ function renderGraph(graph) {
           </marker>
         </defs>
         ${controlView && typeof AX4LABControlView !== "undefined" ? AX4LABControlView.backdrop(nodes, controlView, {selected:selectedNodeId}) : ''}
+        ${wiring ? wiring.references.map(edge => `<path class="ide-review-reference" data-review-reference-edge="${edge.index}" d="${edgePath(edge)}"><title>${escapeHtml(`원본 계약 · ${edge.kind} · ${edge.source.id} → ${edge.target.id}`)}</title></path>`).join("") : ""}
         ${edgeMarkup}
+        ${wiring ? reviewWiringMarkup(wiring, contract.step, contract.selectedEdge?.authoredIndex, contract.operatorRevision?.action_changes) : ""}
       </svg>
       ${nodeMarkup}
     </div>
-    ${edgeLegendMarkup(edges, moduleGraph)}
+    ${scratch && !wiring.wires.length ? "" : edgeLegendMarkup(scratch ? [] : edges, moduleGraph, wiring)}
   `;
   graphCanvas.style.minHeight = `${Math.max(460, Math.min(680, bounds.height * graphZoom + 96))}px`;
   bindGraphLegendDrag();
@@ -4216,6 +4990,22 @@ function renderGraph(graph) {
     }
   }
   updateCanvasViewHint(bounds);
+  if (wiring) graphCanvas.querySelectorAll("[data-authored-action-index]").forEach(el => {
+    const inspect = event => {
+      event.preventDefault();
+      event.stopPropagation();
+      const actionIndex = Number(el.dataset.authoredActionIndex) - 1;
+      const item = contract.binding.actions[actionIndex];
+      if (contract.working || !item || item.index !== actionIndex || actionIndex >= contract.step) return;
+      contract.selectedEdge = {source:item.action.source, authoredIndex:actionIndex};
+      selectedNodeId = scratch ? item.action.source : item.node_ids[0];
+      renderGraph(tab.graph);
+      if (event.type === "keydown") graphCanvas.querySelector(`[data-authored-action-index="${actionIndex + 1}"]`)?.focus();
+    };
+    el.addEventListener("pointerdown", event => event.stopPropagation());
+    el.addEventListener("click", inspect);
+    el.addEventListener("keydown", event => { if (event.key === "Enter" || event.key === " ") inspect(event); });
+  });
   graphCanvas.querySelectorAll('[data-implementation-owner]').forEach(el=>{
     const inspect=event=>{
       event.stopPropagation();
@@ -4255,6 +5045,17 @@ function renderGraph(graph) {
     });
   });
   graphCanvas.querySelectorAll("[data-edge-source]").forEach((el) => {
+    if (el.matches("path.runtime-ide-edge[data-reviewed-action]")) {
+      el.setAttribute("tabindex", "0");
+      el.setAttribute("role", "button");
+      el.setAttribute("aria-label", agentActionLabel(contract.actions[Number(el.dataset.reviewedAction)]));
+      el.addEventListener("keydown", event => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        event.preventDefault();
+        el.dispatchEvent(new MouseEvent("click", {bubbles:true}));
+        graphCanvas.querySelector(`path.runtime-ide-edge[data-reviewed-action="${el.dataset.reviewedAction}"]`)?.focus();
+      });
+    }
     el.addEventListener("click", () => {
       canvasAutoSelectNode = true;
       const source = el.getAttribute("data-edge-source") || "";
@@ -4262,6 +5063,13 @@ function renderGraph(graph) {
       transitionSource.value = source;
       transitionTarget.value = target;
       const condition = el.getAttribute("data-edge-condition") || "";
+      if (review) {
+        contract.selectedEdge = { source, viewIndex:Number(el.getAttribute("data-edge-index")) };
+        if (el.hasAttribute("data-reviewed-action")) contract.selectedEdge.authoredIndex = Number(el.dataset.reviewedAction);
+        selectedNodeId = activeGraph.stage_dispatch?.[source] || source;
+        renderGraph(tab.graph);
+        return;
+      }
       activeRuntimeEdge = { source, target, condition };
       updateEdgeEditStatus();
       renderGraph(parseGraphEditor());
@@ -4453,7 +5261,7 @@ function cancelPortConnection(message = "Connection cancelled. Drag from a port 
 }
 
 function beginPortConnect(nodeId, side = "right", event = null) {
-  if (activeGraph?.metadata?.read_only) return;
+  if (isAuthoredReviewTab() || activeGraph?.metadata?.read_only) return;
   const graph = parseGraphEditor();
   normalizeNodePositions(graph);
   const node = graph.nodes.find((item) => item.id === nodeId);
@@ -4572,7 +5380,7 @@ function finishPortConnect(nodeId, side = "left", options = {}) {
 }
 
 function beginNodeDrag(event, nodeId) {
-  if (activeGraph?.metadata?.read_only) return;
+  if (isAuthoredReviewTab() || activeGraph?.metadata?.read_only) return;
   if (event.button !== 0 || event.target.closest("[data-port-node]")) return;
   const graph = parseGraphEditor();
   normalizeNodePositions(graph);
@@ -4716,7 +5524,7 @@ function renderMiniMap(graph, bounds) {
         .map((node) => {
           const x = Number(node.position?.x || 0) * scale;
           const y = Number(node.position?.y || 0) * scale;
-          const activeClass = nodeStage(node) === activeRuntimeStage ? " active" : "";
+          const activeClass = !isAuthoredReviewTab() && nodeStage(node) === activeRuntimeStage ? " active" : "";
           return `<button class="runtime-ide-minimap-node${activeClass}" data-minimap-node="${escapeHtml(node.id)}" style="left:${x}px;top:${y}px;width:${GRAPH_NODE_WIDTH * scale}px;height:${GRAPH_NODE_HEIGHT * scale}px" title="${escapeHtml(node.label || node.id)}"></button>`;
         })
         .join("")}
@@ -4731,7 +5539,7 @@ function renderMiniMap(graph, bounds) {
 }
 
 function handleGraphNodeClick(nodeId) {
-  if (activeGraph?.metadata?.read_only) return selectNode(nodeId);
+  if (isAuthoredReviewTab() || activeGraph?.metadata?.read_only) return selectNode(nodeId);
   canvasAutoSelectNode = true;
   const graph = parseGraphEditor();
   normalizeNodePositions(graph);
@@ -4774,6 +5582,7 @@ function handleGraphNodeClick(nodeId) {
 }
 
 function toggleEdgeConnectMode() {
+  if (isAuthoredReviewTab()) return;
   edgeConnectMode = !edgeConnectMode;
   edgeConnectSource = "";
   edgeConnectDraft = null;
@@ -4783,7 +5592,7 @@ function toggleEdgeConnectMode() {
 }
 
 function deleteSelectedEdge() {
-  if (activeGraph?.metadata?.read_only) return;
+  if (isAuthoredReviewTab() || activeGraph?.metadata?.read_only) return;
   const graph = parseGraphEditor();
   const source = activeRuntimeEdge?.source || transitionSource.value;
   const target = activeRuntimeEdge?.target || transitionTarget.value || graph.transitions?.[source];
@@ -5329,6 +6138,48 @@ function renderExecutionInspector(node) {
 function renderNodeInspector() {
   const node = findNodeById(selectedNodeId);
   selectedNodeBadge.textContent = node?.id || "none";
+  if (isAuthoredReviewTab()) {
+    const contract = agentReviewWatch.contractReview;
+    if (!node) {
+      nodeInspector.textContent = contract.scratch ? "구성 과정에서 나타난 노드나 연결을 선택하세요." : "Main System에서 계약 노드를 선택하세요.";
+      return;
+    }
+    const index = contract.selectedEdge?.authoredIndex;
+    const item = Number.isInteger(index) && index < contract.step ? contract.binding.actions[index] : null;
+    const clause = item && contract.operatorRevision?.decision_clauses?.[index];
+    const edge = item?.action.op === "connect" ? item.action : null;
+    const examples = edge ? (contract.scientificReview?.behavior_examples || []).filter(row =>
+      row.source === item.action.source && (item.action.when ? row.signals.includes(item.action.when) : !row.signals.length)) : [];
+    const checked = examples.find(row => row.passed && row.expected === edge.target &&
+      (edge.when ? row.signals.length === 1 : row.evidence_kind === "procedure_handoff"));
+    const quote = clause?.quote || checked?.quote;
+    const priority = edge && (clause?.position || contract.actions.slice(0,index + 1)
+      .filter(action => action.op === "connect" && action.source === edge.source).length);
+    const decision = edge ? `<section class="runtime-node-inspector-card wide" data-routing-decision>
+      <h4>연결 판단 근거</h4>${quote ? `<blockquote>${clause ? "운영 지시" : "검증 예시"} · ${escapeHtml(quote)}</blockquote>` : ""}
+      <p>${escapeHtml(edge.source)} · 우선순위 ${priority} · ${escapeHtml(edge.when || "기본 경로")} → ${escapeHtml(edge.target)}</p>
+      <p>${escapeHtml(item.action.reason || "")}</p>
+      ${examples.map(row => `<p>${row.passed ? "검토 예시 일치" : "검토 예시 불일치"} · 예상 ${escapeHtml(row.expected)} · 선택 ${escapeHtml(row.selected || "미결정")}</p>`).join("")}
+    </section>` : "";
+    const scratchVisible = graphCanvas.hasAttribute("data-authored-scratch");
+    const authored = item && (scratchVisible ? item.action.source : item.node_ids[0]) === node.id ? `<section class="runtime-node-inspector-card wide" data-authored-inspection="${index + 1}">
+      <h4>${escapeHtml(agentActionLabel(item.action))}</h4>
+      ${contract.operatorRevision ? `<p>${escapeHtml(agentRevisionActionLabel(contract.operatorRevision,index))}</p>` : ""}
+      <p>${escapeHtml(contractMatchLabel(item))} · ${escapeHtml(item.reason)}</p>
+      ${decision ? "" : `<p>${escapeHtml(item.action.reason || "")}</p>`}</section>${decision}` : "";
+    const outgoing = logicalGraphEdges(activeGraph).filter(edge => edge.sourceNodeId === node.id);
+    nodeInspector.innerHTML = `${authored}<section class="runtime-node-inspector-card wide"><h3>${escapeHtml(node.label || node.id)}</h3>
+      <p>${escapeHtml(node.description || node.stage || node.id)}</p>
+      ${outgoing.map(edge => `<div class="runtime-node-event-row"><strong>${escapeHtml(edge.targetNodeId)}</strong>
+        <span>${escapeHtml(edge.runtimeEdgeType)} · ${escapeHtml(edge.condition || "default")}</span><small>${escapeHtml(edge.label || "")}</small></div>`).join("")}</section>`;
+    if (contract.operatorRevision?.goal_link_version === 1) {
+      const declared = item || contract.binding.actions.slice(0,contract.step).find(row => row.action.op === "add_node"
+        && (contract.scratch ? row.action.stage : row.node_ids[0]) === node.id);
+      const evidence = !clause && declared && answerEvidence(contract.operatorRevision, declared.action);
+      if (evidence) nodeInspector.append(evidence);
+    }
+    return;
+  }
   if (activeGraph?.metadata?.ide_tab_kind === "bridges") return renderBridgeNodeInspector(node);
   if (isExecutionGraph()) {
     renderExecutionInspector(node);
@@ -5508,8 +6359,9 @@ function focusGraphNodeInCanvas(nodeId) {
 }
 
 function selectNode(nodeId, options = {}) {
+  if (isAuthoredReviewTab()) agentReviewWatch.contractReview.selectedEdge = null;
   if (activeGraphTab()?.kind === "packages") closePackageCompositionView();
-  if (activeGraphTab()?.kind !== "bridges" && findNodeById(nodeId)?.kind === "bridge") return openPackageCompositionView("bridges");
+  if (!isAuthoredReviewTab() && activeGraphTab()?.kind !== "bridges" && findNodeById(nodeId)?.kind === "bridge") return openPackageCompositionView("bridges");
   canvasAutoSelectNode = true;
   selectedNodeId = nodeId;
   renderGraph(parseGraphEditor());
@@ -5603,6 +6455,8 @@ function focusRuntimeReadinessIssue(nodeId = "", kind = "") {
 }
 
 function parseGraphEditor() {
+  const tab = activeGraphTab();
+  if (isAuthoredReviewTab(tab)) return cloneConfig(tab.graph);
   return JSON.parse(graphJson.value || "{}");
 }
 
@@ -5639,6 +6493,7 @@ async function loadGraph(graphId = "") {
   edgeConnectMode = false;
   edgeConnectSource = "";
   edgeConnectDraft = null;
+  if (agentReviewWatch?.contractReview) clearAuthoredPreview(agentReviewWatch);
   upsertGraphTab({
     id: MAIN_GRAPH_TAB_ID,
     kind: "main",
@@ -5646,6 +6501,7 @@ async function loadGraph(graphId = "") {
     subtitle: graph.graph.name || graph.graph.id || selected,
     graphId: selected,
     graph: graph.graph,
+    graphDigest: graph.graph_digest,
     baselineGraph: cloneConfig(graph.graph),
     fixed: true,
     dirty: false,
@@ -5687,7 +6543,8 @@ function moduleLifecyclePreviewMarkup(impact) {
 }
 
 async function validateGraph() {
-  if (activeGraph?.metadata?.read_only) return;
+  if (activeGraphTab()?.agentReview?.working) return;
+  if (isAuthoredReviewTab() || activeGraph?.metadata?.read_only) return;
   const graph = parseGraphEditor();
   if (graph.metadata?.ide_tab_kind === "module") {
     applyModuleGraphDraftToEditor(graph);
@@ -5708,7 +6565,8 @@ async function validateGraph() {
 }
 
 async function compileGraph() {
-  if (activeGraph?.metadata?.read_only) return;
+  if (activeGraphTab()?.agentReview?.working) return;
+  if (isAuthoredReviewTab() || activeGraph?.metadata?.read_only) return;
   const graph = parseGraphEditor();
   if (graph.metadata?.ide_tab_kind === "module") {
     applyModuleGraphDraftToEditor(graph);
@@ -5790,7 +6648,8 @@ function replayValidationMarkup(event = null, startStage = "", result = {}) {
 }
 
 async function dryRunGraph(startStage = "idle", targetOutput = dryRunOutput) {
-  if (activeGraph?.metadata?.read_only) return;
+  if (activeGraphTab()?.agentReview?.working) return;
+  if (isAuthoredReviewTab() || activeGraph?.metadata?.read_only) return;
   const graph = parseGraphEditor();
   if (graph.metadata?.ide_tab_kind === "module") {
     applyModuleGraphDraftToEditor(graph);
@@ -5878,7 +6737,8 @@ async function loadGraphVersionDraft(versionId) {
 }
 
 async function saveGraph() {
-  if (activeGraph?.metadata?.read_only) return;
+  if (activeGraphTab()?.agentReview) return;
+  if (isAuthoredReviewTab() || activeGraph?.metadata?.read_only) return;
   const graph = parseGraphEditor();
   if (graph.metadata?.ide_tab_kind === "module") {
     applyModuleGraphDraftToEditor(graph);
@@ -6374,6 +7234,7 @@ function downloadExperimentalPackage(pkg) {
 }
 
 async function exportExperimentalPackage() {
+  if (isAuthoredReviewTab()) return;
   const graph = currentExperimentalPackageGraph();
   const exportState = AX4LABExperimentalPackages.buildExportState({
     graph,
@@ -6472,6 +7333,7 @@ function applyExperimentalPackageDraft(pkg, unresolvedBindings = []) {
 }
 
 async function importExperimentalPackageObject(payload, sourceJson = "") {
+  if (isAuthoredReviewTab()) return;
   const dirtyTargets = dirtyExperimentalPackageTargets(payload);
   if (dirtyTargets.length && !window.confirm(`Replace unsaved drafts for ${dirtyTargets.join(", ")}? Imported graph and module configurations remain unsaved until you use the existing Save Version controls.`)) {
     packageCompositionNotice = { kind: "warn", title: "Import cancelled", detail: "Existing unsaved graph and module drafts were preserved." };
@@ -6522,6 +7384,8 @@ async function importExperimentalPackageFile(file) {
 }
 
 async function exportGraphYaml() {
+  if (isAuthoredReviewTab()) return;
+  if (activeGraphTab()?.agentReview?.working) return;
   const graph = parseGraphEditor();
   const res = await fetch(`/api/graphs/${graph.id}/export-yaml`, {
     method: "POST",
@@ -6545,6 +7409,8 @@ async function exportGraphYaml() {
 }
 
 async function importGraphYamlText(yamlText) {
+  if (isAuthoredReviewTab()) return;
+  if (activeGraphTab()?.agentReview?.working) return;
   const current = parseGraphEditor();
   const graphId = current.id || activeGraph?.id || "atr_closed_loop";
   const result = await requestJson(`/api/graphs/${graphId}/import-yaml`, {
@@ -6680,7 +7546,9 @@ function syncLogicalTransitionEdge(graph, source, target, ports = {}) {
 
 
 function applyTransitionEdit() {
-  if (activeGraph?.metadata?.read_only) return;
+  if (isAuthoredReviewTab()) return;
+  if (activeGraphTab()?.agentReview?.working) return;
+  if (isAuthoredReviewTab() || activeGraph?.metadata?.read_only) return;
   const graph = parseGraphEditor();
   const { source, target, condition, makeDefault } = transitionConditionSpec();
   if (isExecutionGraph(graph)) {
@@ -8073,7 +8941,7 @@ async function loadRunContext(options = {}) {
     renderEventLog();
     return;
   }
-  const events = await requestJson(`/api/runs/${currentRunId}/events`);
+  const events = await requestJson(`/api/runs/${encodeURIComponent(currentRunId)}/events?limit=40`);
   if (Array.isArray(events.events) && events.events.length) {
     recentRuntimeEvents = events.events.slice(-40).reverse();
     if (preservedEventId) {
@@ -8504,6 +9372,10 @@ function runtimeReadinessModuleCard(status) {
 
 function renderRuntimeReadinessPanel(snapshot = latestStateSnapshot) {
   if (!runtimeReadinessOutput) return;
+  if (isAuthoredReviewTab()) {
+    runtimeReadinessOutput.textContent = "검토 전용 설계 · 실행 비활성";
+    return;
+  }
   if (activeGraph?.metadata?.read_only) {
     runtimeReadinessOutput.textContent = "Read-only bridge contracts. Execution readiness belongs to the orchestration plan; this view does not run devices.";
     return;
@@ -8739,6 +9611,7 @@ function eventUpdatesActiveStage(event) {
 }
 
 function consumeRuntimeEvent(event) {
+  consumeAgentReviewEvent(event);
   const eventType = event.event_type || event.type || "event";
   if (eventUpdatesRuntimeState(event)) mergeRuntimeEventState(event);
   recentRuntimeEvents.unshift(event);
@@ -8870,6 +9743,9 @@ function openSettingsFocus() {
 function connectEventStream() {
   if (!window.EventSource) return;
   const source = new EventSource("/api/events/stream");
+  source.addEventListener("open", () => {
+    if (agentReviewWatch?.digest === "pending") loadAgentReview(agentReviewWatch);
+  });
   source.addEventListener("update", (msg) => {
     try {
       consumeRuntimeEvent(JSON.parse(msg.data));
@@ -8894,6 +9770,9 @@ async function boot() {
     await loadRecentEvents();
     await loadRunContext();
     connectEventStream();
+    const params = runtimeIdeUrlParams();
+    if (params.has("route_review") && params.get("session_id"))
+      await watchAgentReview(params.get("session_id"), params.get("route_review"));
   } catch (err) {
     setStatus("warn", "IDE Error", String(err));
     log(String(err), "error");
@@ -8957,6 +9836,10 @@ designerCreateBtn?.addEventListener("click", () => createModuleFromDesigner().ca
   setDesignerStatus(String(err), "error");
   log(String(err), "error");
 }));
+graphJson.addEventListener("input", () => {
+  if (agentReviewWatch?.fromTab === activeGraphTabId) agentReviewWatch.localChanged = true;
+  if (activeGraphTab()?.agentReview) { finishAgentReplay(); activeGraphTab().dirty = true; paintAgentReview(); }
+});
 graphJson.addEventListener("change", () => {
   try {
     const graph = parseGraphEditor();

@@ -22,6 +22,8 @@ Modification guide:
 
 from __future__ import annotations
 
+from experiments.disconnected_lab import verification_kit_enabled
+
 import asyncio
 import hashlib
 import inspect
@@ -32,20 +34,27 @@ import shutil
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from itertools import islice
 from pathlib import Path
 from typing import Any
 from copy import deepcopy
+from contextlib import nullcontext
 from contextvars import ContextVar
 
 import httpx
 
-from agents.base_agent import AgentContext
+from agents.base_agent import AgentContext, primary_planning_backend
+from agents.execution_graph import EXECUTION_TRACE_SCHEMA
 from agents.bo.agent import BOAgent
 from agents.design.agent import DesignAgent
 from agents.registry import AgentRegistry
 from agents.core.orchestrator.capabilities import OwnerCatalog
 from agents.core.orchestrator.decision import classify_chat_request
 from agents.core.knowledge.context import build_reference_context, mark_reference_delivered, record_reference_use
+from app.chat_attachment_routes import attachment_options
+from app import session_context, session_context_window
+from app.planning_evidence import EvidenceRecall, document_span, recent_origins
+from fastapi import HTTPException
 from app.planning_setup import project_setup, propose_from_chat, planning_decision_settings
 from orchestrator.experimental_setup import SetupStore, SetupConflict, SetupValidationError
 from orchestrator.setup_application import SetupApplication, pending_setup_blocks
@@ -76,6 +85,8 @@ from orchestrator.supervisor import (
 )
 from policies.validation_policy import validate_agent_output
 from policies.guardian_gate import gate_blocks_execution, tool_requires_action_shield
+from utils.vision_cycle_runtime import VisionPreparationHold
+from utils.research_objective import has_research_goal
 from utils.active_cam_artifact import apply_active_cam_artifact_update
 from utils.ids import make_event_id, make_experiment_id, make_planning_session_id, make_run_id, run_purpose
 from utils.manipulation_execution import sync_manipulation_execution_status
@@ -133,6 +144,10 @@ class ControllerDeps:
     system_config: dict[str, Any]
     runtime_profile: dict[str, Any]
     paths: RuntimePaths | None = None
+
+
+class PlanningModuleApprovalPending(RuntimeError):
+    """The execution loop produced a pending gate for the current stage."""
 
 
 class MainController:
@@ -215,6 +230,9 @@ class MainController:
         self.review_event_sink = None
 
     def _new_logger_bundle(self, purpose: str = "planning") -> LoggerBundle:
+        if hasattr(self, "_state"):
+            from app.planning_recovery import close_review
+            close_review(self, reset=not getattr(self, "_research_checkpoint_token", None))
         run_id = make_run_id(purpose)
         return build_logger_bundle(
             run_id=run_id,
@@ -237,12 +255,7 @@ class MainController:
         )
 
     def _research_goal_rejection(self) -> dict[str, Any] | None:
-        goal = str(self._state.active_goal or "").strip()
-        if not goal or goal in {
-            "Build and run autonomous AI researcher loop",
-            "Bootstrap AX4LAB loop",
-            "Design and validate a live-mode specimen plan before hardware execution.",
-        }:
+        if not has_research_goal(self._state.active_goal):
             return {"ok": False, "status": "blocked", "failure_code": "RESEARCH_GOAL_REQUIRED",
                     "message": "Define the research objective in Chat before starting an experiment."}
         return None
@@ -957,6 +970,12 @@ class MainController:
             "retry_policy",
         }
         out: dict[str, Any] = {}
+        if payload.get("schema") == EXECUTION_TRACE_SCHEMA:
+            keep.update(("schema", "graph_revision"))
+            edge = payload.get("edge")
+            if isinstance(edge, dict):
+                out["edge"] = {key: edge[key][:500] for key in ("source", "target", "on", "kind")
+                               if isinstance(edge.get(key), str)}
         for key, value in payload.items():
             key_text = str(key)
             if key_text == "latest" and isinstance(value, dict):
@@ -973,6 +992,14 @@ class MainController:
                     latest.pop("content", None)
                 latest.update(knowledge_metadata)
                 out[key_text] = latest
+            elif key_text == "job_ids" and payload.get("source") == "synthetic_rehearsal" and isinstance(value, list):
+                # The only multi-command rehearsal stage records one goal for each arm.
+                out[key_text] = [job for job in value[:2] if isinstance(job, str) and len(job) <= 192]
+                if type(payload.get("attempt_index")) is int:
+                    out["attempt_index"] = payload["attempt_index"]
+                for field in ("specimen_id", "route_digest", "cas_execution_id"):
+                    if isinstance(payload.get(field), str):
+                        out[field] = payload[field][:192]
             elif key_text in keep:
                 if isinstance(value, (str, int, float, bool)) or value is None:
                     text = str(value) if isinstance(value, str) else value
@@ -2011,9 +2038,15 @@ class MainController:
             "agents": self._deps.agent_registry.active_names(),
         }
 
-    def recent_events(self) -> list[dict[str, Any]]:
-        """Return buffered recent events in display-sized form."""
-        return [self._compact_event_for_buffer(event) for event in self._trace.snapshot()]
+    def recent_events(self, *, run_id: str | None = None, limit: int | None = None) -> list[dict[str, Any]]:
+        """Select a window before allocating detached display payloads."""
+        events = self._trace.snapshot()
+        if run_id is None and limit is None:
+            return [self._compact_event_for_buffer(event) for event in events]
+        matches = (event for event in reversed(events) if run_id is None or event.get("run_id") == run_id)
+        window = [self._compact_event_for_buffer(event) for event in islice(matches, limit)]
+        window.reverse()
+        return window
 
     async def emit_runtime_event(
         self,
@@ -2218,6 +2251,38 @@ class MainController:
         if matched is None:
             return {"matched": False, "approval_id": approval_id, "decision": decision}
 
+        if matched.get("status") != "pending":
+            return {"matched": False, "reason": "Approval is no longer pending"}
+        if matched.get("source") == "guardian_gate":
+            from policies.guardian_condition import revision
+            loop = self._new_execution_run_loop(interval_seconds=0, on_event=None)
+            if (matched.get("stage") != self._state.stage.value
+                    or matched.get("binding") != loop.approval_binding(self._state.stage)
+                    or matched.get("revision") != revision(matched.get("guardian_gate") or {})):
+                return {"matched": False, "reason": "Guardian route or evidence changed. Re-evaluate the condition."}
+        if matched.get("source") == "module_gate":
+            loop = self._new_execution_run_loop(interval_seconds=0, on_event=None)
+            stage = Stage(matched["stage"])
+            if self._state.stage != stage:
+                return {"matched": False, "reason": "Approval belongs to another stage"}
+            current_binding = loop.approval_binding(stage)
+            vision_request = current_binding.get("vision_preparation")
+            if decision == "approved" and vision_request and not loop.vision_preparation_is_current(vision_request):
+                return {"matched": False, "reason": "Vision target changed. Review the configured cycle again."}
+            if matched.get("binding") != current_binding:
+                from orchestrator.approval_binding import pending_module_gate
+                details = {key: matched[key] for key in (
+                    "gate_key", "stage", "module_id", "agent", "safety", "title", "reason", "safety_class"
+                ) if key in matched}
+                if current_binding.get("vision_preparation"):
+                    from utils.vision_cycle_runtime import APPROVAL_REASON
+                    details["reason"] = APPROVAL_REASON
+                loop.remember_approval_route(current_binding)
+                replacement = pending_module_gate(current_binding, **details)
+                approvals[matched_key] = replacement
+                self._state.run_metadata["approval_blocked_stage"] = {
+                    "approval_id": replacement["approval_id"], "stage": stage.value, "gate_key": matched_key}
+                return {"matched": False, "reason": "Reviewed route or inputs changed. Refresh approvals."}
         normalized_decision = decision if decision in {"approved", "rejected", "cancelled"} else "cancelled"
         matched.update(
             {
@@ -2229,10 +2294,27 @@ class MainController:
             }
         )
         self._state.run_metadata["runtime_approvals"][matched_key] = matched
+        if matched.get("source") == "guardian_gate":
+            # Acknowledging a condition is not a current passing policy evaluation.
+            for projection in self._state.run_metadata.get("guardian_approval_queue") or []:
+                if isinstance(projection, dict) and projection.get("approval_id") == approval_id:
+                    projection.update(status=normalized_decision)
+            if normalized_decision != "approved":
+                self._state.is_paused, self._state.stage = True, Stage.ERROR
+                self._state.run_metadata["approval_rejection"] = {
+                    "approval_id": approval_id, "decision": normalized_decision, "operator": operator,
+                    "note": note, "gate_key": matched_key}
+            return {"matched": True, "execution_gate": False, "approval_id": approval_id,
+                    "decision": normalized_decision, "requires_policy_recheck": True}
+        if matched.get("source") == "operator_request":
+            return {"matched": True, "execution_gate": False, "approval_id": approval_id,
+                    "decision": normalized_decision}
         if normalized_decision == "approved":
-            self._state.is_paused = False
             if self._state.run_metadata.get("approval_blocked_stage", {}).get("approval_id") == approval_id:
                 self._state.run_metadata.pop("approval_blocked_stage", None)
+            from app.resume_routing import _guardian_resume_hold
+            self._state.is_paused = bool(_guardian_resume_hold(self)) or bool(self._active_safety_sources()) or any(
+                getattr(self._state, key) for key in ("stop_requested", "safe_stop_requested", "emergency_stop_requested"))
         else:
             self._state.is_paused = False
             self._state.stage = Stage.ERROR
@@ -2397,6 +2479,22 @@ class MainController:
         await self.emit_runtime_event(event_type="planning_setup_changed", message=message, payload={"setup": setup})
         return {"ok": True, "setup": setup, "message": message}
 
+    def _planning_module_approval(self) -> dict | None:
+        state = self._state
+        if not state.is_paused:
+            return None
+        blocked = state.run_metadata.get("approval_blocked_stage") or {}
+        records = state.run_metadata.get("runtime_approvals") or {}
+        gate = records.get(blocked.get("gate_key"))
+        if (not gate or gate.get("source") != "module_gate" or gate.get("status") != "pending"
+                or gate.get("stage") != state.stage.value or gate.get("approval_id") != blocked.get("approval_id")
+                or gate.get("binding", {}).get("run_id") != state.run_id):
+            return None
+        binding = gate["binding"]
+        return {**{k: gate.get(k, "") for k in ("approval_id", "stage", "title", "reason")},
+                "binding": {k: binding[k] for k in ("goal", "graph_id", "graph_version", "graph_digest",
+                                                    "vision_preparation") if k in binding}}
+
     def _planning_pending_request(self) -> dict | None:
         metadata = self._state.run_metadata
         refresh = metadata.get("orchestrator_observation_refresh", {})
@@ -2506,6 +2604,8 @@ class MainController:
         return RunLoop(
             state=self._state,
             owner_catalog=catalog,
+            is_current_state=lambda state: state is self._state,
+            planning_publication=self._resume_design_publication,
             decision_settings=deepcopy(self._execution_orchestrator_settings),
             module_configs=deepcopy(self._execution_module_configs),
             agent_registry=self._deps.agent_registry,
@@ -3081,7 +3181,12 @@ class MainController:
             )
         if "bo_result" in entry:
             compact["bo_result"] = self._planning_display_bo_result(entry.get("bo_result"))
+        if "research_advice" in entry:
+            compact["research_advice"] = entry["research_advice"]
         compact.update(self._planning_knowledge_metadata(entry))
+        if "research_advice" in compact:
+            # The frozen report is authoritative; derive its display reference on read.
+            compact.pop("research_advice_ref", None)
         for key in ("module_runtime", "module_step_trace", "vision_cross_check_event", "guardian_gate"):
             value = entry.get(key)
             if isinstance(value, dict):
@@ -3096,6 +3201,8 @@ class MainController:
         try:
             return json.loads(json.dumps(compact_entry, ensure_ascii=False, default=str))
         except Exception:
+            if entry.get("attachment_scope"):
+                raise ValueError("Cannot save the scoped attachment transcript.")
             return {
                 "role": str(entry.get("role") or "system"),
                 "content": str(entry.get("content") or ""),
@@ -3118,6 +3225,8 @@ class MainController:
 
     def _reset_planning_transcript(self) -> None:
         """Select a fresh session directory without deleting prior evidence."""
+        from app.planning_recovery import close_review
+        close_review(self, reset=True)
         self._test_scenario.cancel()
         self._planning_messages = []
         self._test_input_revision += 1
@@ -3142,8 +3251,13 @@ class MainController:
             path.parent.mkdir(parents=True, exist_ok=True)
             with path.open("a", encoding="utf-8") as handle:
                 handle.write(json.dumps(stored, ensure_ascii=False, default=str) + "\n")
+                if "research_advice" in stored:
+                    handle.flush()
+                    os.fsync(handle.fileno())
             self._planning_message_total = index + 1
         except OSError:
+            if "research_advice" in stored:
+                raise
             # Keep the GUI usable even if disk persistence is temporarily unavailable.
             self._planning_message_total = max(self._planning_message_total, index + 1)
         self._planning_messages.append(stored)
@@ -3198,8 +3312,29 @@ class MainController:
     def _planning_knowledge_metadata(entry: dict[str, Any]) -> dict[str, Any]:
         """Project retrieval state without source or private-memory content."""
         result: dict[str, Any] = {}
+        if isinstance(entry.get("attachment_scope"), dict):
+            result["attachment_scope"] = {k: entry["attachment_scope"].get(k) for k in ("run_id", "session_id", "route_revision")}
+        if entry.get("standalone_attachment_answer") is True:
+            result["standalone_attachment_answer"] = True
+        if isinstance(entry.get("document_span"), dict):
+            result["document_span"] = {k: entry["document_span"].get(k) for k in ("start", "length", "answer_sha256", "source_sha256")}
+        if isinstance(entry.get("evidence_recall"), dict):
+            r = entry["evidence_recall"]
+            result["evidence_recall"] = {k: deepcopy(r[k][:2]) for k in ("retrieved_ids", "delivered_ids", "cited_ids", "citation_spans", "sources") if isinstance(r.get(k), list)}
+        if isinstance(entry.get("attachment"), dict):
+            result["attachment"] = {k: entry["attachment"].get(k) for k in ("filename", "mime_type", "size_bytes", "sha256")}
         if entry.get("knowledge_request") is True:
             result["knowledge_request"] = True
+        if entry.get("research_advice_only") is True:
+            result["research_advice_only"] = True
+        report = entry.get("research_advice")
+        if isinstance(report, dict):
+            from app.research_advice import report_reference
+            ref = report_reference(report)
+            if ref is None:
+                result["research_advice_unavailable"] = True
+            else:
+                result["research_advice_ref"] = ref
         metadata = entry.get("citation_metadata")
         if isinstance(metadata, dict):
             result["citation_metadata"] = {key: metadata[key] for key in ("authority", "scope_ref", "revision") if key in metadata}
@@ -3435,7 +3570,8 @@ class MainController:
             "failure_code",
         )
         compact = {key: entry.get(key) for key in scalar_keys if key in entry}
-        if isinstance(compact.get("content"), str) and len(compact["content"]) > 1800:
+        if ("research_advice" not in entry and isinstance(compact.get("content"), str)
+                and len(compact["content"]) > 1800):
             compact["content"] = compact["content"][:1800] + "..."
         if isinstance(compact.get("reasoning"), str) and len(compact["reasoning"]) > 1200:
             compact["reasoning"] = compact["reasoning"][:1200] + "..."
@@ -3460,6 +3596,11 @@ class MainController:
             analysis = entry.get("analysis") if isinstance(entry.get("analysis"), dict) else {}
             compact["analysis"] = cls._planning_display_analysis(analysis)
         compact.update(cls._planning_knowledge_metadata(entry))
+        if compact.get("research_advice_ref"):
+            from app.research_advice import render
+            compact["content"] = render(entry["research_advice"])
+        elif compact.get("research_advice_unavailable"):
+            compact["content"] = "The stored recommendation could not be verified."
         # Agent reports can use state.run_metadata; avoid shipping bulky per-message internals every poll.
         for key in (
             "module_runtime",
@@ -3507,6 +3648,11 @@ class MainController:
         path = self._planning_transcript_path()
         records: list[dict[str, Any]] = []
         total = 0
+        def visible(entry):
+            scope = entry.get("attachment_scope")
+            return scope is None or (session_id == self._planning_session_id and isinstance(scope, dict)
+                                     and scope.get("session_id") == session_id and scope.get("run_id") == self._state.run_id)
+
         if path.exists():
             try:
                 with path.open("r", encoding="utf-8") as handle:
@@ -3523,16 +3669,16 @@ class MainController:
                         index = int(message.get("transcript_index", line_number))
                         message["transcript_index"] = index
                         total = max(total, index + 1)
-                        if clean_before is not None and index >= clean_before:
+                        if not visible(message) or (clean_before is not None and index >= clean_before):
                             continue
                         records.append(message)
                         if len(records) > clean_limit:
                             del records[0]
             except OSError:
-                records = list(self._planning_messages[-clean_limit:])
+                records = [m for m in self._planning_messages if visible(m)][-clean_limit:]
                 total = max(self._planning_message_total, len(records))
         else:
-            records = list(self._planning_messages[-clean_limit:])
+            records = [m for m in self._planning_messages if visible(m)][-clean_limit:]
             total = max(self._planning_message_total, len(records))
         self._planning_message_total = max(self._planning_message_total, total)
         first_index = int(records[0].get("transcript_index", 0)) if records else 0
@@ -3939,13 +4085,27 @@ class MainController:
         compact = self._compact_planning_state_for_display(state_json)
         compact["setup"] = self._planning_setup_projection()
         compact["pending_request"] = self._planning_pending_request()
+        if ((compact["pending_request"] or {}).get("purpose") == "route_design"
+                or getattr(self, "_route_design_activity", None)):
+            from app.route_conversation import projection as route_design_projection
+            route_design_projection(self, compact)
+        gate = self._planning_module_approval()
+        if gate:
+            compact["module_approval"] = gate
         # Detach the small result, preserving the existing JSON wire types.
         return to_jsonable_python(compact)
 
     def planning_snapshot(self, *, session_id: str | None = None) -> dict[str, Any]:
         """Return current live-planning context with only the latest transcript page."""
         page = self.planning_messages_page(session_id=session_id, limit=PLANNING_TRANSCRIPT_PAGE_LIMIT)
+        state = self._planning_state_payload()
+        if session_id and verification_kit_enabled():
+            from app.campaign_chat import projection
+            edit = projection(self, session_id)
+            if edit:
+                state["campaign_objective_review"] = edit
         return {
+            "attachment_options": attachment_options(self),
             "messages": page["messages"],
             "message_total": page["message_total"],
             "messages_loaded": page["messages_loaded"],
@@ -3953,7 +4113,7 @@ class MainController:
             "has_more_messages": page["has_more_messages"],
             "next_before": page["next_before"],
             "transcript_path": page["transcript_path"],
-            "state": self._planning_state_payload(),
+            "state": state,
             "runtime": self._runtime_profile(),
             "is_running": bool(self._run_task and not self._run_task.done()) or self._planning_handoff_active(),
             "is_planning_busy": self._planning_request_lock.locked() or self._planning_handoff_active(),
@@ -3972,11 +4132,7 @@ class MainController:
             return self.planning_snapshot()
         self._apply_inference_backend(backend)
         self._state.mode = Mode.LIVE
-        if goal and goal.strip() not in {
-            "Build and run autonomous AI researcher loop",
-            "Bootstrap AX4LAB loop",
-            "Design and validate a live-mode specimen plan before hardware execution.",
-        }:
+        if has_research_goal(goal):
             self._state.active_goal = goal
         if reset:
             self._reset_planning_transcript()
@@ -3986,11 +4142,17 @@ class MainController:
 
     def _bind_planning_session(self, session_id: str | None) -> None:
         """Bind Live GUI to a shared server-side conversation for all open windows."""
+        if session_id:
+            self.restore_live_research(session_id)
         if self._planning_session_id is None:
             self._planning_session_id = self._state.active_session_id
         # A newly opened browser window may have a different local id. Do not clear
-        # the server-side Live GUI transcript; reset is handled explicitly by fresh=1.
+        # the server-side Live GUI transcript; only an explicit controller reset rotates the transcript.
         return
+
+    def restore_live_research(self, session_id: str | None) -> None:
+        from app.planning_recovery import restore_review
+        restore_review(self, session_id, limit=PLANNING_TRANSCRIPT_MEMORY_LIMIT)
 
     def _ensure_planning_intro(self) -> None:
         """Keep the Live GUI session initialized without injecting static chat copy."""
@@ -5665,6 +5827,10 @@ class MainController:
         )
         return {"ok": True, "message": "Emergency reset complete", "state": self._state.model_dump(mode="json")}
 
+    async def _record_campaign_turn(self, message, result):
+        self._record_planning_message({"role":"operator","content":message,"conversation_input":True})
+        await self._append_planning_message({"role":"orchestrator","content":result["message"],"ok":True})
+
     async def planning_message(
         self,
         *,
@@ -5675,8 +5841,19 @@ class MainController:
         session_id: str | None = None,
         setup_context: dict | None = None,
         expected_pending_id: str | None = None,
+        campaign_action=None,
     ) -> dict[str, Any]:
         """Run the top-level orchestrator model for live-planning discussion only."""
+        if campaign_action is not None:
+            if (not verification_kit_enabled() or expected_pending_id is not None
+                    or setup_context is not None or self._test_scenario.is_submitting()):
+                raise ValueError("An explicit operator objective review is required")
+            from app import campaign_chat
+            async with self._planning_request_lock:
+                result = campaign_chat.decide(self, session_id, campaign_action, message)
+                if not result.get("replay"):
+                    await self._record_campaign_turn(message, result)
+                return {"ok":True, **result, "session":self.planning_snapshot(session_id=session_id)}
         automatic_input = self._test_scenario.is_submitting()
         if self._test_scenario.active and not automatic_input:
             if message.strip() == self._test_scenario.trigger_message:
@@ -5697,6 +5874,14 @@ class MainController:
             return {"ok": False, "message": str(exc), "session": self.planning_snapshot(session_id=session_id)}
         self._cancel_pending_vllm_transition()
         self._bind_planning_session(session_id)
+        with session_context_window.conversation(self):
+            return await self._planning_message_in_session(message=message, goal=goal, backend=backend, constraints=constraints,
+                session_id=session_id, setup_context=setup_context, expected_pending_id=expected_pending_id,
+                automatic_input=automatic_input)
+
+    async def _planning_message_in_session(self, *, message, goal, backend, constraints, session_id, setup_context,
+                                           expected_pending_id, automatic_input):
+        planning_backend = (backend or self._deps.agent_context.active_backend).strip().lower()
         self._ensure_planning_intro()
         constraints = deepcopy(constraints or {})
         self._planning_setup_projection()
@@ -5713,28 +5898,157 @@ class MainController:
             self._validate_setup_context(setup_context, session_id)
         scope = self._planning_intake_scope()
         if expected_pending_id is not None and (not scope["pending"] or scope["pending"]["pending_id"] != expected_pending_id):
-            return {"ok": False, "message": "Pending request changed; automatic reply discarded."}
-        from knowledge.chat_memory import manage_memory
-        memory_result = manage_memory(self, clean_message, session_id)
-        if memory_result is not None:
-            self._record_planning_message({'role': 'operator', 'content': clean_message, 'knowledge_request': True})
-            await self._append_planning_message({'role': 'orchestrator', 'content': memory_result['answer'],
-                'knowledge_request': True, 'ok': memory_result['ok'],
-                'memory_receipt': memory_result.get('memory_receipt')})
-            return {**memory_result, 'message': memory_result['answer'], 'session': self.planning_snapshot(session_id=session_id)}
+            return {"ok": False, "message": "Pending request changed. Review the current request before replying.",
+                    "session": self.planning_snapshot()}
         pending = scope["pending"]
-        intake = await classify_chat_request(self._state, self._deps.agent_context, message=clean_message,
-            pending_id=pending["pending_id"] if pending else None,
-            context={"request": {"pending_request": pending, "setup_context": setup_context,
-                "conversation": self._planning_memory_context(limit=8, max_chars=700),
-                "instruction": "A setup context is editing/discussion only, never run approval. For observation refresh, confirm_pending requires an explicit request for a fresh observation, not yes or ordinary continue."},
-                "settings": planning_decision_settings(self._planning_setup_catalog(), self._deps.orchestrator_agent_name)})
+        local_evidence = None
+        campaign_enabled = False
+        if (verification_kit_enabled() and session_id == self._planning_session_id
+                and session_id and not automatic_input and setup_context is None):
+            from app import campaign_chat
+            campaign_epoch = campaign_chat.authoring_epoch(self, session_id)
+            campaign_enabled = campaign_epoch is not None
+            if campaign_enabled and campaign_chat.is_review_phrase(clean_message):
+                return {"ok":False, "status":"review_required", "message":"검토 창에서 현재 변경안을 확인해 주세요.",
+                        "session":self.planning_snapshot(session_id=session_id)}
+        selection = constraints.pop("design_workspace_selection", None)
+        if selection is not None:
+            from workspaces.design.agent_inputs import resolve_agent_inputs
+            from workspaces.design.profile_reference import FIELDS, planning_draft, profile_reference
+            if not isinstance(selection, dict) or set(selection) != set(FIELDS):
+                raise ValueError("Invalid Design Workspace selection")
+            selection = profile_reference(selection)
+            if clean_message != planning_draft(selection):
+                raise ValueError("The message does not match the selected Design Workspace revision")
+            if (scope["running"] or any(scope["stop_flags"]) or (pending and pending["kind"] != "conversation")
+                    or setup_context is not None or automatic_input or self._planning_request_lock.locked()):
+                raise ValueError("Review the saved design in an idle planning conversation")
+            resolve_agent_inputs(selection, memory_root=self._paths.memory_root, require_saved_final=True)
+            intake = {"intent": "change_setup"}
+        else:
+            from knowledge.chat_memory import manage_memory
+            memory_result = manage_memory(self, clean_message, session_id)
+            if memory_result is not None:
+                self._record_planning_message({'role': 'operator', 'content': clean_message, 'knowledge_request': True})
+                await self._append_planning_message({'role': 'orchestrator', 'content': memory_result['answer'],
+                    'knowledge_request': True, 'ok': memory_result['ok'],
+                    'memory_receipt': memory_result.get('memory_receipt')})
+                return {**memory_result, 'message': memory_result['answer'], 'session': self.planning_snapshot(session_id=session_id)}
+            origins = recent_origins(self, session_id)
+            if origins and attachment_options(self).get("local_recall"):
+                try:
+                    local_evidence = EvidenceRecall.open(self, session_id)
+                except HTTPException:
+                    pass
+            advice_enabled = bool(session_id and session_id == self._planning_session_id and not automatic_input
+                                  and setup_context is None)
+            with (primary_planning_backend(planning_backend) if planning_backend in {"vllm", "openai"} else nullcontext()):
+                intake = await classify_chat_request(self._state, self._deps.agent_context, message=clean_message,
+                    pending_id=pending["pending_id"] if pending else None,
+                    context={"reference_check": local_evidence.check if local_evidence else None, "planning_questions": True, "route_design": not campaign_enabled and not automatic_input and setup_context is None and not scope["running"], "campaign_objective":campaign_enabled, "research_advice":advice_enabled, "request": {"pending_request": pending, "setup_context": setup_context,
+                        **({"recent_attachment_answer": True} if local_evidence else {}),
+                        **({"research_advice": "Use research_advice for a request to compare scientific explanations or rank evidence-backed next checks. Use revise_research_advice only for an explicit correction to the latest recommendation. Use measurement_preference for a read-only request to interpret a qualitative mechanical preference against measurements. Explicit campaign edits including ambiguous requests to change an objective still use research_objective. Ordinary questions and execution approvals retain their own intents."} if advice_enabled else {}),
+                        **({"research_objective":"Use research_objective for questions, ambiguous follow-ups or requested changes to this campaign's scientific goal, criterion or loading protocol. Never use it for equipment approval."} if campaign_enabled else {}),
+                        "conversation": self._planning_memory_context(limit=8, max_chars=700),
+                        "instruction": "A setup context is editing/discussion only, never run approval. For observation refresh, confirm_pending requires an explicit request for a fresh observation, not yes or ordinary continue."},
+                        "settings": planning_decision_settings(self._planning_setup_catalog(), self._deps.orchestrator_agent_name)})
         if scope != self._planning_intake_scope():
             return {"ok": False, "message": "Request scope changed while classifying; review the current request.", "session": self.planning_snapshot()}
+        if local_evidence is not None:
+            local_evidence.check()
+            if intake["intent"] == "unclear":
+                raise HTTPException(409, "Please clarify whether you are asking about earlier evidence or replying to the pending plan.")
+        if intake["intent"] == "evidence_question":
+            if setup_context is not None or self._planning_request_lock.locked():
+                raise HTTPException(409, "Finish the active edit or turn before asking about earlier evidence.")
+            async with self._planning_request_lock:
+                if local_evidence is None:
+                    raise HTTPException(409, "No recent evidence matches this session, run and authorized local model. Reattach the file.")
+                with session_context.lease(self):
+                    local_evidence.check()
+                    return await self._planning_knowledge_question(message=clean_message, session_id=session_id,
+                                                                   intake_scope=scope, recall=local_evidence)
+        if intake["intent"] in {"research_advice", "revise_research_advice", "measurement_preference"}:
+            from app import research_advice
+            async with self._planning_request_lock:
+                try:
+                    if scope != self._planning_intake_scope():
+                        raise research_advice.Hold("The campaign changed before review.")
+                    if intake["intent"] == "measurement_preference":
+                        from app.measurement_preference import review_preference
+                        result = await review_preference(self._deps.agent_context, clean_message)
+                    else:
+                        result = await research_advice.deliberate(
+                            self, clean_message, session_id, scope, revise=intake["intent"] == "revise_research_advice",
+                        )
+                except research_advice.Hold as exc:
+                    result = {"status": "research_hold", "message": str(exc)}
+                if scope != self._planning_intake_scope() or session_id != self._planning_session_id:
+                    return {"ok": False, "status": "research_hold",
+                            "message": "The research session changed. The advisory turn was not published."}
+                self._record_planning_message({"role": "operator", "content": clean_message, "knowledge_request": True,
+                                               "research_advice_only": True})
+                ok = result["status"] in {"advisory_report", "preference_proposal", "preference_clarification"}
+                entry = {"role": "orchestrator", "content": result["message"], "ok": ok,
+                         "research_advice_only": True}
+                if "band" in result:
+                    entry["sources"] = [{"citation_id": result["band"]["citation_id"], "revision": result["band"]["source_sha256"]}]
+                if "report" in result:
+                    entry.update(research_advice=result["report"], sources=result["report"]["sources"],
+                                 knowledge_delivery=result["knowledge_delivery"])
+                try:
+                    await self._append_planning_message(entry)
+                except OSError:
+                    return {"ok": False, "status": "publication_unconfirmed",
+                            "message": "Report storage could not be confirmed. Check conversation history before retrying."}
+                response = {"ok": ok, **result}
+                if session_id == self._planning_session_id and scope["run_id"] == self._state.run_id:
+                    response["session"] = self.planning_snapshot(session_id=session_id)
+                return response
+        if campaign_enabled and intake["intent"] == "research_objective":
+            async with self._planning_request_lock:
+                if campaign_chat.authoring_epoch(self, session_id) != campaign_epoch:
+                    from objectives.store import ObjectiveConflict
+                    raise ObjectiveConflict("The campaign changed while classifying this message")
+                result = await campaign_chat.conversation(self, session_id, clean_message)
+                await self._record_campaign_turn(clean_message, result)
+                return {"ok":True, **result, "session":self.planning_snapshot(session_id=session_id)}
+        if (campaign_enabled and not expected_pending_id and intake["intent"] in {"confirm_pending", "start_run", "unclear"}
+                and campaign_chat.projection(self,session_id)):
+            return {"ok":False, "status":"review_required", "message":"목표 변경과 실행 승인은 별도입니다. 현재 검토 내용을 확인해 주세요.",
+                    "session":self.planning_snapshot(session_id=session_id)}
+        if (intake["intent"] == "confirm_pending" and pending and pending.get("purpose") == "run_review"
+                and pending.get("request", {}).get("review", {}).get("measurement_plan")
+                and expected_pending_id != pending["pending_id"]):
+            return {"ok": False, "message": "Confirm the exact measurement review shown in this session.",
+                    "session": self.planning_snapshot()}
+        if (intake["intent"] == "confirm_pending" and pending and pending.get("purpose") == "run_review"
+                and getattr(self, "_restored_research_pending_id", None) == pending["pending_id"]
+                and (expected_pending_id != pending["pending_id"] or session_id != self._planning_session_id)):
+            raise SetupConflict("Submit the restored review from its current session and pending decision.")
+
+        # The dialogue accepts a planning question under its existing read-only question contract.
+        planning_question = intake["intent"] == "planning_question"
+        if planning_question:
+            intake = {**intake, "intent": "question"}
         if expected_pending_id is not None and intake["intent"] != "confirm_pending" and not (pending and pending["kind"] == "conversation"):
             return {"ok": False, "message": "Reply did not confirm the current request; no action taken."}
         if self._explicit_memory_text(clean_message) is not None:
             intake["intent"] = "question"
+        has_route_draft = (pending or {}).get("purpose") == "route_design"
+        if (intake["intent"] == "design_experiment_route"
+                or (has_route_draft and intake["intent"] in {"start_run", "change_setup", "confirm_pending", "discard_route_draft"})):
+            if (automatic_input or setup_context is not None or selection or campaign_enabled
+                    or self._planning_request_lock.locked() or scope["running"]):
+                return {"ok": False, "message": "Finish the current operation before reviewing an experiment route."}
+            if has_route_draft and (expected_pending_id != pending["pending_id"] or session_id != self._planning_session_id):
+                return {"ok": False, "message": "Reopen the current route draft before editing or confirming it."}
+            if intake["intent"] == "confirm_pending" and intake.get("pending_id") != pending["pending_id"]:
+                return {"ok": False, "message": "The selected route review changed."}
+            from app.route_conversation import turn as design_route
+            async with self._planning_request_lock:
+                with primary_planning_backend(planning_backend):
+                    return await design_route(self, clean_message, intake["intent"], scope)
         if intake["intent"] == "start_run":
             plc_rejection = await self._plc_service_start_rejection()
             if plc_rejection:
@@ -5742,7 +6056,8 @@ class MainController:
         # Idle research dialogue admits through the existing handoff only after
         # LLM-led collection/review. Runtime holds and owner setup stay unchanged.
         conversational = (not scope["running"] and (not pending or pending["kind"] == "conversation")
-            and (intake["intent"] != "change_setup" or (pending and pending["kind"] == "conversation") or setup_context is not None)
+            and (intake["intent"] != "question" or planning_question)
+            and (intake["intent"] != "change_setup" or selection or (pending and pending["kind"] == "conversation") or setup_context is not None)
             and self._explicit_memory_text(clean_message) is None)
         block = self._validate_setup_context(setup_context, session_id) if setup_context else None
         if conversational and (not block or block.get("conversation_input")):
@@ -5758,7 +6073,7 @@ class MainController:
                     dialogue.test_policy = {}
                     dialogue.test_bo_defaults = {}
                 return await dialogue.turn(clean_message, intent=intake["intent"], goal=goal,
-                    constraints=constraints, scope=scope, editing=block)
+                    constraints=constraints, scope=scope, editing=block, profile_selection=selection)
         if intake["intent"] == "question":
             # Questions are a read-only ORC path.  They deliberately precede
             # every Setup/start/confirmation branch below.
@@ -5837,15 +6152,16 @@ class MainController:
             )
 
     async def _planning_knowledge_question(self, *, message: str, session_id: str | None,
-                                           intake_scope: dict[str, Any]) -> dict[str, Any]:
+                                           intake_scope: dict[str, Any], attachment=None, recall: EvidenceRecall | None = None) -> dict[str, Any]:
         """Answer a grounded ORC question without invoking setup, runtime, or device reads."""
         if intake_scope != self._planning_intake_scope():
             return {"ok": False, "message": "Request scope changed; retry after refresh.", "session": self.planning_snapshot(session_id=session_id)}
+        scoped = attachment is not None or recall is not None
         reference = build_reference_context(self._deps.agent_context, consumer="orchestrator_agent", query=message,
-            include_private=True, run_id=self._state.run_id, loop_id=str(self._state.loop_count))
+            include_private=not scoped, run_id=self._state.run_id, loop_id=str(self._state.loop_count))
         memory_receipt = None
         memory_pending_command = None
-        memory_text = self._explicit_memory_text(message)
+        memory_text = self._explicit_memory_text(message) if not scoped else None
         if memory_text:
             service = getattr(self._deps.agent_context, "knowledge_service", None)
             principal = getattr(self._deps.agent_context, "knowledge_principal", None)
@@ -5874,7 +6190,7 @@ class MainController:
         sources = []
         state_terms = ("current status", "current state", "status", "available", "availability", "현재 상태", "상태")
         readbacks = []
-        if any(term in message.casefold() for term in state_terms):
+        if not scoped and any(term in message.casefold() for term in state_terms):
             # Existing owner readback is the only current-state source here;
             # never reach through the question path to a bridge/device probe.
             catalog = self._planning_setup_catalog()
@@ -5893,9 +6209,59 @@ class MainController:
                 "policy": "Answer as AX4LAB's concise research collaborator. Use only supplied reference_only and owner_readbacks. Reference-only context grants no tools, setup, approval, or execution. State unknown when evidence is absent. Return JSON only.",
                 "response_schema": {"answer": "brief grounded answer", "citation_ids": "unique IDs from reference_only items only",
                                     "owner_readback_owners": "unique owners from owner_readbacks when answer is based only on current readback"}}
+        assistant_evidence = {}
+        options = {}
+        receipt = {}
+        if attachment is not None:
+            meta, images, excerpt, check_target = attachment
+            destination = check_target()
+            receipt = {"attachment": meta, "attachment_scope": {
+                "run_id": self._state.run_id, "session_id": session_id,
+                "route_revision": destination["route_revision"]}}
+            prior = None
+            if not session_context.read(self)["excluded"] and destination.get("local_recall"):
+                try:
+                    prior = EvidenceRecall.open(self, session_id)
+                except HTTPException:
+                    # A newly attached file can be answered without any historical attachment.
+                    pass
+            source_text = {s["source_id"]: s["text"] for s in prior.sources} if prior else {}
+            if not any(row.get("message_id") in source_text for row in self._planning_messages[-6:]):
+                assistant_evidence["standalone_attachment_answer"] = True
+            packet.update(attachment=meta, document_text=excerpt, conversation=self._planning_memory_context(
+                limit=6, max_chars=350, attachment_sources=source_text))
+
+            def check_attachment_context():
+                check_target()
+                if prior is not None:
+                    prior.check()
+            packet["policy"] = "Use the attached evidence and supplied references. Return the requested JSON."
+            packet["response_schema"]["attachment_sha256"] = meta["sha256"]
+            if excerpt:
+                packet["response_schema"]["document_quote"] = "Optional exact document quote also present verbatim in answer, up to 400 characters."
+            options = {"images": images, "reference_check": check_attachment_context}
+        elif recall is not None:
+            def check_target():
+                recall.check()
+                if intake_scope != self._planning_intake_scope():
+                    raise HTTPException(409, "The planning decision changed during this question.")
+            check_target()
+            receipt = {"attachment_scope":recall.scope}
+            packet["previous_evidence"] = recall.sources
+            packet["policy"] = ("Answer from supplied evidence only. A previous image/document answer is an earlier "
+                                "interpretation, not the original file. If insufficient, return no evidence citations.")
+            packet["response_schema"]["evidence_citations"] = [{"source_id":"delivered source_id", "quote":"exact supporting passage"}]
+            options = {"reference_check":check_target}
+        recall_delivered = False
         try:
-            delivery = mark_reference_delivered(self._deps.agent_context, reference)
-            response = await self._deps.agent_context.complete("orchestrator_plan", json.dumps(packet, ensure_ascii=False), timeout_s=None)
+            if not scoped:
+                delivery = mark_reference_delivered(self._deps.agent_context, reference)
+            response = await self._deps.agent_context.complete("orchestrator_plan", json.dumps(packet, ensure_ascii=False),
+                timeout_s=45 if scoped else None, **options)
+            if recall is not None:
+                check_target()
+                delivery = mark_reference_delivered(self._deps.agent_context, reference)
+                recall_delivered = True
             response_value = json.loads(str(response.text))
             available = {str(item.get("citation_id") or item.get("record_id") or "") for item in items if isinstance(item, dict)}
             cited = response_value.get("citation_ids") if isinstance(response_value, dict) else None
@@ -5907,9 +6273,22 @@ class MainController:
                     any(not isinstance(value, str) or value not in available for value in cited) or
                     not isinstance(readback_owners, list) or len(readback_owners) != len(set(readback_owners)) or
                     any(not isinstance(value, str) or value not in known_readback_owners for value in readback_owners) or
-                    (not cited and not readback_owners)):
+                    (not scoped and not cited and not readback_owners) or
+                    (attachment is not None and response_value.get("attachment_sha256") != meta["sha256"])):
                 raise ValueError("invalid grounded question response")
             answer, used_citations = answer_value.strip(), cited
+            if attachment is not None and excerpt:
+                span = document_span(answer, excerpt, response_value.get("document_quote"), meta["sha256"])
+                if span:
+                    assistant_evidence["document_span"] = span
+            if recall is not None:
+                trace = recall.receipt(response_value.get("evidence_citations"))
+                assistant_evidence["evidence_recall"] = trace
+                if trace["cited_ids"]:
+                    answer += "\n\n" + recall.answer_note(trace)
+                else:
+                    answer = "The earlier answers do not establish that fact. Reattach the original file to inspect it."
+                    used_citations = cited = []
             sources = [{
                 "citation_id": item.get("citation_id") or item.get("record_id"),
                 "record_id": item.get("record_id") or item.get("citation_id"),
@@ -5919,15 +6298,33 @@ class MainController:
                 "source_revision": item.get("source_revision"),
                 "freshness": item.get("freshness", ""),
             } for item in items if isinstance(item, dict) and (item.get("citation_id") or item.get("record_id")) in set(cited)]
-        except (ValueError, TypeError, json.JSONDecodeError, RuntimeError, OSError):
+        except (ValueError, TypeError, RuntimeError, OSError, httpx.HTTPError):
+            if recall_delivered:
+                check_target()
+                public_use = record_reference_use(self._deps.agent_context, reference, "", citation_ids=[])
+                raise HTTPException(502, {"message": "The local model returned an invalid evidence citation.",
+                    "evidence_recall": recall.receipt([]), "knowledge_delivery": public_use}) from None
+            if recall is not None:
+                check_target()
+                raise HTTPException(502, {"message": "Delivery to the local model could not be confirmed.",
+                    "evidence_recall": {"retrieved_ids": [s["source_id"] for s in recall.sources],
+                                        "delivery_status": "unconfirmed", "cited_ids": []}}) from None
+            if scoped:
+                raise HTTPException(502, "The selected endpoint did not return a valid attachment answer.") from None
             answer = ("I can’t provide a grounded answer right now; the available context is unknown rather than "
                       "authorization to infer a capability or current state.")
         if memory_receipt and memory_receipt.get("status") == "candidate":
             answer += " Memory confirmation is needed before that candidate becomes active; it does not approve setup or execution."
+        if scoped:
+            check_target()
+            if not recall_delivered:
+                delivery = mark_reference_delivered(self._deps.agent_context, reference)
+            if intake_scope != self._planning_intake_scope():
+                raise HTTPException(409, "Live context changed while waiting for the attachment answer.")
         delivery = record_reference_use(self._deps.agent_context, reference, answer, citation_ids=used_citations)
         if intake_scope != self._planning_intake_scope():
             return {"ok": False, "message": "Request scope changed; retry after refresh.", "session": self.planning_snapshot(session_id=session_id)}
-        user_entry = self._record_planning_message({"role": "operator", "content": message, "knowledge_request": True})
+        self._record_planning_message({"role": "operator", "content": message, "knowledge_request": True, **receipt})
         assistant_entry = {"role": "orchestrator", "content": answer, "ok": True, "sources": sources,
                            "citation_metadata": {"authority": "reference_only", "revision": pack.get("revision", ""),
                                                  "scope_ref": pack.get("scope_ref", "public")},
@@ -5935,10 +6332,14 @@ class MainController:
                            "memory_pending_command": memory_pending_command}
         if intake_scope != self._planning_intake_scope():
             return {"ok": False, "message": "Request scope changed; retry after refresh.", "session": self.planning_snapshot(session_id=session_id)}
-        await self._append_planning_message(assistant_entry)
+        if not scoped:
+            await self._append_planning_message(assistant_entry)
+        else:
+            # The general SSE stream is shared across sessions.
+            self._record_planning_message({**assistant_entry, **receipt, **assistant_evidence})
         if intake_scope != self._planning_intake_scope():
             return {"ok": False, "message": "Request scope changed; retry after refresh.", "session": self.planning_snapshot(session_id=session_id)}
-        return {"ok": True, "message": answer, "answer": answer, "sources": sources,
+        return {"ok": True, **receipt, **assistant_evidence, "message": answer, "answer": answer, "sources": sources,
                 "citation_metadata": assistant_entry["citation_metadata"], "knowledge_delivery": delivery,
                 "memory_receipt": memory_receipt, "memory_pending_command": memory_pending_command,
                 "session": self.planning_snapshot(session_id=session_id)}
@@ -5963,6 +6364,7 @@ class MainController:
         session_id: str | None,
         intake: dict | None = None,
         intake_scope: dict | None = None,
+        research_identity: dict | None = None,
         recorded_entry: dict | None = None,
     ) -> dict[str, Any]:
         """Handle one operator message while the Live GUI planning lock is held."""
@@ -6083,16 +6485,19 @@ class MainController:
             return await self._handle_pending_specimen_operator_input(message=message, session_id=session_id)
 
         if can_start and not runtime_followup_active:
-            readiness = self._planning_design_handoff_readiness(goal=goal, constraints=constraints)
+            readiness = self._planning_start_readiness(goal=goal, constraints=constraints,
+                                                       include_history=research_identity is None)
             if readiness["missing"]:
                 return await self._request_missing_design_values(readiness, session_id=session_id)
-            admitted = dict(readiness.get("constraints", constraints))
-            if self._state.mode == Mode.LIVE and not self._is_planning_test_spec(admitted):
-                # Semantic start admission is explicit execution intent; opening
-                # the GUI or building a preview never enters this branch.
-                print_request = dict(admitted.get("print") or {})
-                print_request.setdefault("start_immediately", True)
-                admitted["print"] = print_request
+            admitted = readiness["constraints"]
+            if research_identity is not None:
+                from app.planning_research_review import review_identity
+                if research_identity.get("measurement_plan_sha256"):
+                    return {"ok": False, "message": "Measurement review does not authorize a Design or device run.",
+                            "session": self.planning_snapshot()}
+                if review_identity(self, admitted) != research_identity:
+                    return {"ok": False, "message": "Setup or route changed. Request a new review before execution.",
+                            "session": self.planning_snapshot()}
             handoff = self._start_planning_handoff_background if self._test_scenario.is_submitting() else self._handoff_planning_to_design
             return await handoff(
                 goal=str(readiness.get("goal") or goal or self._state.active_goal),
@@ -6644,24 +7049,43 @@ class MainController:
             "current_geometry_type": spec.get("geometry_type"),
         }
 
-    def _planning_memory_context(self, *, limit: int = 10, max_chars: int = 1200) -> str:
+    def _planning_memory_context(self, *, limit: int = 10, max_chars: int = 1200, attachment_sources: dict[str, str] | None = None) -> str:
         """Build compact, session-scoped conversation memory for Live GUI prompts."""
-        if not self._planning_messages:
-            return "No prior Live GUI messages in this session."
-        lines: list[str] = []
-        for msg in self._planning_messages[-limit:]:
+        empty = "No prior Live GUI messages in this session."
+        count = min(limit, session_context_window.MAX_RECENT_ROWS)
+        if count <= 0:
+            return empty
+        rows = session_context_window.reusable_rows(self, self._planning_messages[-count:])
+        remaining = session_context_window.MAX_RECENT_UTF8_BYTES
+        lines = []
+        # Keep the most recent turns under the wire budget, then return them in dialogue order.
+        for msg in reversed(rows):
             if not isinstance(msg, dict):
                 continue
-            role = str(msg.get("role", "unknown")).strip() or "unknown"
-            content = str(msg.get("content", "")).strip()
+            if msg.get("research_advice_only"):
+                if not msg.get("research_advice"):
+                    continue
+                content = "A read-only research recommendation is available for explicit follow-up."
+            elif msg.get("attachment_scope"):
+                content = (attachment_sources or {}).get(msg.get("message_id"), "")
+            else:
+                content = str(msg.get("content", "")).strip()
             if not content:
                 continue
             if len(content) > max_chars:
                 content = content[:max_chars] + "..."
-            model = str(msg.get("model", "")).strip()
+            role = str(msg.get("role", "unknown")).strip()[:32] or "unknown"
+            model = str(msg.get("model", "")).strip()[:140]
             model_part = f" model={model}" if model else ""
-            lines.append(f"{role}{model_part}: {content}")
-        return "\n\n".join(lines) if lines else "No prior Live GUI messages in this session."
+            encoded = f"{role}{model_part}: {content}".encode("utf-8")
+            if len(encoded) > remaining:
+                lines.append(encoded[:remaining].decode("utf-8", errors="ignore"))
+                break
+            lines.append(encoded.decode("utf-8"))
+            remaining -= len(encoded) + 2
+            if remaining <= 0:
+                break
+        return "\n\n".join(reversed(lines)) if lines else empty
 
     async def _complete_live_planning_prompt(
         self,
@@ -7107,11 +7531,7 @@ class MainController:
         merged.update({key: value for key, value in constraints.items() if value not in (None, "", [])})
         return merged
 
-    def _planning_design_handoff_readiness(self, *, goal: str | None, constraints: dict[str, Any]) -> dict[str, Any]:
-        """Collect current Live GUI design inputs and decide whether handoff can proceed."""
-        merged_constraints: dict[str, Any] = {}
-        detected_goal = "" if self._is_generic_planning_goal(goal) else str(goal or "").strip()
-
+    def _planning_design_history(self):
         history_page = self.planning_messages_page(limit=PLANNING_TRANSCRIPT_MAX_PAGE_LIMIT)
         history_entries = list(history_page.get("messages", []))
         seen_history_keys = {
@@ -7120,13 +7540,32 @@ class MainController:
             if isinstance(entry, dict)
         }
         for entry in self._planning_messages[-PLANNING_TRANSCRIPT_MAX_PAGE_LIMIT:]:
-            if not isinstance(entry, dict):
+            if not isinstance(entry, dict) or entry.get("attachment_scope"):
                 continue
             key = str(entry.get("message_id") or entry.get("transcript_index") or id(entry))
             if key in seen_history_keys:
                 continue
             history_entries.append(entry)
             seen_history_keys.add(key)
+        return session_context_window.reusable_rows(self, history_entries)
+
+    def _planning_start_readiness(self, *, goal, constraints, include_history):
+        readiness = self._planning_design_handoff_readiness(goal=goal, constraints=constraints,
+                                                            include_history=include_history)
+        admitted = readiness["constraints"]
+        if self._state.mode == Mode.LIVE and not self._is_planning_test_spec(admitted):
+            print_request = dict(admitted.get("print") or {})
+            print_request.setdefault("start_immediately", True)
+            admitted["print"] = print_request
+        return readiness
+
+    def _planning_design_handoff_readiness(self, *, goal: str | None, constraints: dict[str, Any],
+                                           include_history: bool = True) -> dict[str, Any]:
+        """Collect current Live GUI design inputs and decide whether handoff can proceed."""
+        merged_constraints: dict[str, Any] = {}
+        detected_goal = "" if self._is_generic_planning_goal(goal) else str(goal or "").strip()
+
+        history_entries = self._planning_design_history() if include_history else ()
         for entry in history_entries:
             if not isinstance(entry, dict) or entry.get("role") != "operator":
                 continue
@@ -7708,9 +8147,25 @@ class MainController:
     ) -> dict[str, Any]:
         """Publish the only authoritative active-variable request consumed by DesignAgent."""
         constraints = dict(base_constraints)
+        from orchestrator.setup_design_space import approved_bo_space, apply_reviewed_bounds, validate_setup_point
+        from utils.gyroid_contract import parameter_space, validate_candidate, validate_manufacturing_point
         from workspaces.design.agent_inputs import resolve_agent_inputs
+        approved, binding = approved_bo_space(self._state, self._planning_session_id, self._setup_store,
+                                              memory_root=self._paths.memory_root)
+        previous = self._state.run_metadata.get("orchestrator_design_contract") or {}
+        planning = self._state.run_metadata.get("orchestrator_planning_boundary") or {}
+        for record in (constraints, previous, planning):
+            if "bo_setup_binding" in record and record["bo_setup_binding"] != binding:
+                raise ValueError("BO candidate belongs to a different Setup revision")
+        if approved:
+            from workspaces.design.setup_domain import is_catalog_domain
+            if is_catalog_domain(approved):
+                raise ValueError("Select the first catalog BO proposal for explicit Design Workspace review")
+            apply_reviewed_bounds(constraints, approved)
         geometry = resolve_agent_inputs(constraints, memory_root=self._paths.memory_root)
         if geometry is not None:
+            if approved:
+                raise ValueError("Catalog request cannot consume an approved gyroid BO Setup")
             request = geometry["geometry_request"]
             self._state.run_metadata["orchestrator_design_contract"] = {
                 **geometry, "schema": "orchestrator_design_contract.v1",
@@ -7725,10 +8180,10 @@ class MainController:
                                specimen_size_mm=deepcopy(request["specimen_size_mm"]))
             return constraints
         is_test = self._is_planning_test_spec(constraints)
-        if is_test:
+        if is_test and not approved:
             constraints.setdefault("cell_size_bounds_mm", [5.0, 10.0])
             constraints.setdefault("wall_thickness_bounds_mm", [0.6, 1.2])
-        if is_test and total_cycles > 1:
+        if is_test and total_cycles > 1 and not approved:
             # The closed-loop design artifact must contain only the TPMS body.
             # Compression platens belong to CAE, not to the generated STL.
             constraints.update(
@@ -7746,9 +8201,8 @@ class MainController:
         next_parameters = next_request.get("constraints") if isinstance(next_request.get("constraints"), dict) else {}
         bo_settings = self._state.run_metadata.get("bo_settings")
         bo_settings = bo_settings if isinstance(bo_settings, dict) else {}
-        from utils.gyroid_contract import parameter_space, validate_candidate
-        agreed_space = parameter_space(constraints)
-        if agreed_space:
+        agreed_space = approved or parameter_space(constraints)
+        if agreed_space and not approved:
             agreed_space = parameter_space(constraints, required=True)
             bo_settings = {**bo_settings, "parameter_space": agreed_space}
             self._state.run_metadata["bo_settings"] = dict(bo_settings)
@@ -7770,6 +8224,7 @@ class MainController:
                 self._state,
                 seed=int(initial_design.get("seed", 7) or 7),
                 initial_design_size=initial_design.get("size", "auto"),
+                approved_space=approved,
             )
             requested = initial_request.get("constraints") if isinstance(initial_request.get("constraints"), dict) else {}
             request_parameter_space = (
@@ -7797,11 +8252,31 @@ class MainController:
             phase = "orchestrator_defined"
             source = "orchestrator_json"
 
+        if approved:
+            candidate_scope = initial_request or next_request
+            if (candidate_scope.get("parameter_space") != approved
+                    or (not initial_request and (next_request.get("status") != "ready"
+                        or next_request.get("run_id") != self._state.run_id
+                        or next_request.get("experiment_id") != self._state.experiment_id))):
+                raise ValueError("BO candidate domain or run differs from approved Setup")
+            validate_setup_point(requested, approved)
+            if initial_request:
+                selected = [point for point in initial_request.get("points", []) if point.get("status") == "next"]
+                if (len(selected) != 1 or selected[0].get("index") != initial_request.get("index")
+                        or selected[0].get("parameters") != requested):
+                    raise ValueError("BO candidate differs from the selected initial design point")
+            validate_manufacturing_point(requested["cell_size_mm"], requested["wall_thickness_mm"], constraints)
+            if "bo_setup_binding" in constraints and previous.get("cycle_index") == cycle_index:
+                if any(constraints.get(key) != value for key, value in requested.items()):
+                    raise ValueError("Resumed Design candidate differs from its approved BO request")
         active = {
             key: requested[key]
             for key in ("cell_size_mm", "wall_thickness_mm")
             if requested.get(key) not in (None, "", [])
         }
+        if approved:
+            active = dict(requested)
+            constraints["bo_setup_binding"] = binding
         if agreed_space:
             request_parameter_space = agreed_space
         validate_candidate({**constraints, **active}, request_parameter_space)
@@ -7821,8 +8296,10 @@ class MainController:
             "optimization": constraints.get("design_optimization")
             if isinstance(constraints.get("design_optimization"), dict)
             else {},
-            "status": "ready" if len(active) == 2 else "blocked",
+            "status": "ready" if {"cell_size_mm", "wall_thickness_mm"} <= active.keys() else "blocked",
         }
+        if approved:
+            contract["bo_setup_binding"] = binding
         if request_parameter_space:
             contract["parameter_space"] = request_parameter_space
         if initial_request:
@@ -8035,9 +8512,57 @@ class MainController:
             await loop.step()
         self._state = loop._state
         if self._state.is_paused:
+            if self._planning_module_approval():
+                raise PlanningModuleApprovalPending(f"Waiting for operator approval at {stage.value}.")
+            from utils.vision_cycle_runtime import RECEIPT, current_request
+            receipt = self._state.run_metadata.get(RECEIPT) or {}
+            if stage == Stage.DESIGN and receipt.get("status") == "held" and receipt.get("request") == current_request(self._state):
+                raise VisionPreparationHold(receipt["reason"])
             raise RuntimeError(f"Planning LangGraph stage={stage.value} paused for approval.")
         if self._state.stage == Stage.ERROR:
             raise RuntimeError(f"Planning LangGraph stage={stage.value} failed; see runtime events for details.")
+
+    async def _resume_design_publication(self, loop, *, recover_local=False) -> bool:
+        from app.design_publication import CURSOR, approved_gate, publish
+
+        state = loop._state
+        cursor = state.run_metadata.get(CURSOR)
+        if state.stage not in {Stage.DESIGN, Stage.SPECIMEN}:
+            return False
+        if not cursor:
+            records = state.run_metadata.get("runtime_approvals") or {}
+            if not records:
+                return False
+            module = loop._module_runtime_payload(Stage.DESIGN)
+            gate = records.get(loop._approval_gate_key(Stage.DESIGN, module)) or {}
+            if gate.get("status") != "approved" or not (gate.get("binding") or {}).get("planning_design"):
+                return False
+            if gate.get("published_design") and state.stage == Stage.SPECIMEN:
+                return False
+        if state.is_paused and not (recover_local and cursor and cursor.get("local_hold")):
+            return True
+        try:
+            if not cursor:
+                raise ValueError("Approved Design has no pending publication checkpoint")
+            if state.stage == Stage.DESIGN:
+                approved_gate(self, loop, cursor)
+                return False
+            publish(self, loop, cursor, recover_local=recover_local)
+        except (OSError, ValueError, KeyError, IndexError, TypeError, RuntimeError) as exc:
+            if cursor and state.stage == Stage.SPECIMEN:
+                cursor["local_hold"] = True
+            state.is_paused = True
+            await self.emit_runtime_event(run_id=state.run_id, event_type="design.publication.held", level="WARNING",
+                             message=f"Design publication requires reconciliation: {exc}",
+                             payload={"stage": state.stage.value, "approval_id": (cursor or {}).get("approval_id")})
+            return True
+        if recover_local:
+            state.is_paused = False
+        del state.run_metadata[CURSOR]
+        await self.emit_runtime_event(run_id=state.run_id, event_type="design.publication.completed", message="Approved planning design published",
+                         payload={"stage": "design", "specimen_id": state.current_experiment_spec["specimen_id"],
+                                  "approval_id": cursor["approval_id"]})
+        return True
 
     async def _run_planning_design_stage(
         self,
@@ -8079,6 +8604,15 @@ class MainController:
             cycle_index=cycle_index,
             total_cycles=total_cycles,
         )
+        if cycle_index == 1 and "bo_setup_binding" in design_constraints and not source_valid:
+            raise ValueError("Design requires a current handoff for the exact approved BO Setup")
+        if "bo_setup_binding" in design_constraints and self._is_planning_test_spec(design_constraints):
+            if (design_constraints["bottom_cap_enabled"] or design_constraints["top_cap_enabled"]
+                    or design_constraints["skin_thickness_mm"] != 0):
+                raise ValueError("Approved Setup conflicts with the cap-free test route; review Setup before Design")
+            if total_cycles > 1:
+                design_constraints.update(top_bottom_cap=False, require_flat_compression_faces=False,
+                                          test_loop_surface_caps_disabled=True)
         effective_constraints = self._design_constraints_for_cycle(design_constraints)
         previous_constraints = previous_spec.get("constraints") if isinstance(previous_spec, dict) and isinstance(previous_spec.get("constraints"), dict) else {}
         self._state.stage = Stage.DESIGN
@@ -8092,12 +8626,21 @@ class MainController:
                 "source": deepcopy(source_record["payload"]["authorization_scope"]),
                 "scope": authorization_scope(self._state)}
         design_status_times = {name: status.last_run_time for name, status in self._state.agent_status.items()}
-        from utils.vision_cycle_runtime import prepare_cycle_vision_runtime
-        await prepare_cycle_vision_runtime(self._state, self._deps.agent_context, cycle_index)
-        await self._run_planning_langgraph_stage(
-            Stage.DESIGN,
-            run_orchestrator_before_design=False,
-        )
+        from utils.vision_cycle_runtime import REQUEST, plan_cycle_vision_runtime
+        vision_request = plan_cycle_vision_runtime(self._state, self._deps.agent_context, cycle_index)
+        if vision_request:
+            self._state.run_metadata[REQUEST] = vision_request
+        else:
+            self._state.run_metadata.pop(REQUEST, None)
+        try:
+            await self._run_planning_langgraph_stage(
+                Stage.DESIGN,
+                run_orchestrator_before_design=False,
+            )
+        except PlanningModuleApprovalPending:
+            from app.design_publication import remember
+            remember(self._state, effective_constraints)
+            raise
         module_runtime = self._state.run_metadata.get("module_runtime", {}).get(Stage.DESIGN.value, {})
         design_agent_name = self._planning_stage_role(Stage.DESIGN, module_runtime)
         design_status = self._state.agent_status.get(design_agent_name)
@@ -8121,12 +8664,7 @@ class MainController:
         if not base_spec:
             raise RuntimeError("DesignAgent did not return experiment_spec.")
         design_model = base_spec.get("model_note", "design_agent")
-        experiment_spec = self._build_planning_spec(base_spec=base_spec, constraints=effective_constraints)
-        experiment_spec = self._apply_test_cycle_surface_cap_policy(
-            experiment_spec,
-            cycle_index=cycle_index,
-        )
-        experiment_spec = DesignAgent.reconcile_planning_evidence(base_spec, experiment_spec)
+        experiment_spec = self._planning_design_spec(base_spec, effective_constraints, cycle_index)
         self._state.current_experiment_spec = experiment_spec
         design_report = dict(design_stage_payload.get("design_report") or {}) if isinstance(design_stage_payload.get("design_report"), dict) else {}
         if design_report:
@@ -8227,6 +8765,15 @@ class MainController:
             event_type="planning_design_result",
             message="DesignAgent generated planning artifacts.",
         )
+        return experiment_spec
+
+    def _planning_design_spec(self, base_spec, effective_constraints, cycle_index):
+        experiment_spec = self._build_planning_spec(base_spec=base_spec, constraints=effective_constraints)
+        experiment_spec = self._apply_test_cycle_surface_cap_policy(
+            experiment_spec,
+            cycle_index=cycle_index,
+        )
+        experiment_spec = DesignAgent.reconcile_planning_evidence(base_spec, experiment_spec)
         return experiment_spec
 
     async def _run_planning_specimen_stage(self, experiment_spec: dict[str, Any], *, emit_handoff: bool = True) -> dict[str, Any]:
@@ -8474,6 +9021,10 @@ class MainController:
             old = self._state
             preferences = {key: deepcopy(old.run_metadata[key]) for key in
                 ("bo_settings", "test_mode_profile", "execution_policy", "runtime_graph") if key in old.run_metadata}
+            from workspaces.design.setup_domain import is_catalog_domain
+            if is_catalog_domain((preferences.get("bo_settings") or {}).get("parameter_space")):
+                # A confirmed catalog domain belongs only to the run that consumed its Setup receipt.
+                preferences["bo_settings"].pop("parameter_space")
             retained_profile = preferences.get("test_mode_profile")
             profile_id = self._specimen_printer_path(constraints) or (
                 str(retained_profile.get("profile_id") or "") if isinstance(retained_profile, dict) else "")
@@ -8500,6 +9051,12 @@ class MainController:
             boundary = {"task_id": task_id, "key": f"{self._state.run_id}:planning-design:{task_id}",
                         "goal": self._state.active_goal, "constraints": deepcopy(constraints),
                         "previous_spec": deepcopy(self._state.current_experiment_spec or {}), "status": "reviewing"}
+            if setup_proposals:
+                from orchestrator.setup_design_space import approved_bo_space
+                _, binding = approved_bo_space(self._state, self._planning_session_id, self._setup_store,
+                                               memory_root=self._paths.memory_root)
+                if binding:
+                    boundary["bo_setup_binding"] = binding
             self._state.run_metadata["orchestrator_planning_boundary"] = boundary
         total_cycles = self._bind_planning_cycle_contract(constraints)
         # Existing planning caller bypasses Design's module pre-step. Review here
@@ -8613,6 +9170,12 @@ class MainController:
             )
             ok = bool(tail.get("ok", False))
             message = str(tail.get("message", "Planning handoff chain completed."))
+        except VisionPreparationHold as hold:
+            return {"ok": False, "status": "blocked", "failure_code": "VISION_PREPARATION_HELD",
+                    "message": str(hold), "session": self.planning_snapshot()}
+        except PlanningModuleApprovalPending as wait:
+            return {"ok": True, "status": "awaiting_approval", "message": str(wait),
+                    "session": self.planning_snapshot()}
         except Exception as exc:
             await self._append_planning_message(
                 {
@@ -8895,8 +9458,8 @@ class MainController:
         spec = self._state.current_experiment_spec if isinstance(self._state.current_experiment_spec, dict) else {}
         if self._is_live_gui_test_handoff_spec(spec) and not self._specimen_printer_path(spec):
             return True
-        for entry in reversed(self._planning_messages[-8:]):
-            if not isinstance(entry, dict):
+        for entry in reversed(session_context_window.reusable_rows(self, self._planning_messages[-8:])):
+            if not isinstance(entry, dict) or entry.get("attachment_scope"):
                 continue
             if entry.get("pending_operator_input"):
                 request = entry.get("input_request")
@@ -9838,13 +10401,15 @@ class MainController:
 
     def _compact_planning_runtime_state(self) -> None:
         """Keep Live GUI handoff state bounded after agent payload merges."""
+        from app.sea_design_review import LATEST as sea_proposal
         metadata = self._state.run_metadata
         # UI summaries are not execution state. Preserve exact owner inputs and
         # durable authorization/once-only records; never rederive them from the
         # shortened presentation. Keep the root and authority objects stable for
         # a suspended handoff's captured scope/readback closures.
         authority_keys = (
-            "experimental_setup_snapshot", "experimental_setup_source", "bo_settings",
+            "vision_cycle_preparation", "vision_cycle_ros_reload", "runtime_approvals", "approval_blocked_stage",
+            "experimental_setup_snapshot", "experimental_setup_source", "bo_settings", sea_proposal,
             "test_mode_profile", "execution_policy", "availability_reports",
             "orchestrator_checkpoints", "orchestrator_planning_boundary",
             "orchestrator_observation_refresh", "orchestrator_observation_task",
@@ -10959,10 +11524,29 @@ class MainController:
         experiment_spec: dict[str, Any],
         *,
         specimen_result: dict[str, Any] | None = None,
+        publication: dict[str, Any] | None = None,
     ) -> dict[str, str]:
         """Create planning artifacts and prefer real specimen results when available."""
         specimen_id = self._safe_artifact_segment(str(experiment_spec["specimen_id"]))
         artifact_dir = self._deps.run_root / self._state.run_id / "planning" / specimen_id
+        from workspaces.design.planning_archive import write_archive
+        write_archive(artifact_dir, experiment_spec,
+                      lambda folder: self._write_planning_files(folder, experiment_spec, specimen_result),
+                      publication=publication)
+        spec_path = artifact_dir / "experiment_spec.json"
+        stl_path = artifact_dir / "specimen.stl"
+        preview_path = artifact_dir / ("specimen_preview.png" if "geometry_request" in experiment_spec else "specimen_preview.svg")
+        base = f"/api/planning/artifacts/{self._state.run_id}/{specimen_id}"
+        return {
+            "stl_path": str(stl_path),
+            "preview_image_path": str(preview_path),
+            "experiment_spec_path": str(spec_path),
+            "stl_url": f"{base}/specimen.stl",
+            "preview_url": f"{base}/{preview_path.name}",
+            "experiment_spec_url": f"{base}/experiment_spec.json",
+        }
+
+    def _write_planning_files(self, artifact_dir, experiment_spec, specimen_result):
         artifact_dir.mkdir(parents=True, exist_ok=True)
 
         stl_path = artifact_dir / "specimen.stl"
@@ -10999,16 +11583,6 @@ class MainController:
             shutil.copy2(source_preview, preview_path)
 
         spec_path.write_text(json.dumps(experiment_spec, ensure_ascii=True, indent=2), encoding="utf-8")
-
-        base = f"/api/planning/artifacts/{self._state.run_id}/{specimen_id}"
-        return {
-            "stl_path": str(stl_path),
-            "preview_image_path": str(preview_path),
-            "experiment_spec_path": str(spec_path),
-            "stl_url": f"{base}/specimen.stl",
-            "preview_url": f"{base}/{preview_path.name}",
-            "experiment_spec_url": f"{base}/experiment_spec.json",
-        }
 
     @staticmethod
     def _write_planning_stl(stl_path: Path, experiment_spec: dict[str, Any]) -> None:

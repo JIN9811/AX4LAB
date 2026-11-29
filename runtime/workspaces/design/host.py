@@ -4,7 +4,7 @@ import threading
 from .api import create_router
 
 
-def install_design_workspace(app, paths, templates):
+def install_design_workspace(app, paths, templates, *, select_sea_proposal=None):
     lock = threading.Lock()
     instance = None
 
@@ -23,5 +23,6 @@ def install_design_workspace(app, paths, templates):
             if instance is not None:
                 instance.shutdown()
 
-    app.include_router(create_router(service, templates))
+    app.state.design_workspace = service
+    app.include_router(create_router(service, templates, select_sea_proposal=select_sea_proposal))
     app.router.add_event_handler('shutdown', shutdown)

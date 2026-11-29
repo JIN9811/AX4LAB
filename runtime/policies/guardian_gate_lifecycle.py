@@ -199,7 +199,7 @@ def resolve_completed_retries(
 def resolve_image_rechecks(gates: list[dict[str, Any]], incidents: list[dict[str, Any]]) -> None:
     # Retain the existing caller surface; new checks remain independently scoped.
     resolve_preprint_rechecks(gates, incidents)
-    scope_fields = ("run_id", "experiment_id", "loop_id", "stage", "phase", "tool", "action")
+    scope_fields = ("run_id", "experiment_id", "loop_id", "stage", "phase", "agent", "tool", "action")
     wrappers = {"ROS_IMAGE_FRAME_UNAVAILABLE", "ROS_IMAGE_TIMEOUT", "MISSING_REQUIRED_INPUT",
                 "SYSTEM_SAFE_STOP_RECOMMENDED", "VISION_REVIEW_REQUIRED"}
     for index, failed in enumerate(gates):
@@ -236,7 +236,8 @@ def resolve_image_rechecks(gates: list[dict[str, Any]], incidents: list[dict[str
                 continue
             if any(passed.get(key) != failed.get(key) for key in scope_fields):
                 continue
-            if (passed.get("audit_log") or {}).get("check_scope") != check_scope:
+            if any((passed.get("audit_log") or {}).get(key) != (failed.get("audit_log") or {}).get(key)
+                   for key in ("check_scope", "specimen_id")):
                 continue
             if legacy:
                 new_audit = passed.get("audit_log") or {}

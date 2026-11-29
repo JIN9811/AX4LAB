@@ -32,6 +32,7 @@ test('native editor survives refresh and OMX returns to its original controls', 
   assert.equal($('lerobot-rebot-python').value, '/native/python');
   assert.equal($('fps').value, '30');
   assert.equal($('training-card').classList['rebot-hidden'], true);
+  assert.notEqual($('manipulation-agent-card').classList['rebot-hidden'], true);
   $('lerobot-rebot-config').value = 'operator edit';
   context.renderRebotSettings(data, {profile_id: 'rebot_b601_rs'});
   assert.equal($('lerobot-rebot-config').value, 'operator edit');

@@ -45,3 +45,4 @@ def install_serial_workspace(app, paths, templates):
 
     app.include_router(create_router(service, templates))
     app.router.add_event_handler('shutdown',shutdown)
+    return lambda: instance

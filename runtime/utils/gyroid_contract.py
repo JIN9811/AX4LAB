@@ -40,8 +40,25 @@ def validate_candidate(values, space=None):
         value = values[variable]
         if type(value) not in (int, float) or not math.isfinite(value) or value <= 0:
             raise ValueError(f"Invalid gyroid variable: {variable}")
-        if variable in space and not space[variable][0] <= value <= space[variable][1]:
+        if variable in space and not space[variable][0] <= value <= space[variable][-1]:
             raise ValueError(f"Gyroid variable outside user contract: {variable}")
     for key in ("fdm_min_wall_thickness_mm", "min_wall_thickness_mm"):
         if key in values and (type(values[key]) not in (int, float) or not math.isfinite(values[key]) or values[key] < 0.4):
             raise ValueError("Minimum actual mesh wall cannot be below 0.4 mm")
+
+
+def validate_manufacturing_point(requested_cell, requested_wall, constraints):
+    minimum_cell = max(3.0, 3.0 * float(constraints.get("fdm_min_wall_thickness_mm", 0.4)))
+    maximum_cell = float(constraints.get("fdm_max_bridge_distance_mm", 10.0))
+    if not minimum_cell <= requested_cell <= maximum_cell:
+        raise ValueError(
+            f"orchestrator design contract cell_size_mm={requested_cell} is outside "
+            f"manufacturing safety bounds [{minimum_cell}, {maximum_cell}]"
+        )
+    if requested_wall < float(constraints.get("fdm_min_wall_thickness_mm", 0.4)):
+        raise ValueError("Requested wall thickness violates physical bounds")
+    if not 0.0 < requested_wall < requested_cell / 2:
+        raise ValueError(
+            f"orchestrator design contract wall_thickness_mm={requested_wall} is outside "
+            "physical sheet thickness bounds (0, cell/2)"
+        )

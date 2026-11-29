@@ -1,0 +1,73 @@
+{
+  "history": {
+    "case": "Gyroid",
+    "evidence_id": "E-INSPECT-CAMPAIGN-001",
+    "completed_iterations": 15,
+    "specimen_dimensions_mm": [
+      30,
+      30,
+      30
+    ],
+    "parameter_bounds_mm": {
+      "cell_size_mm": [
+        6,
+        9
+      ],
+      "wall_thickness_mm": [
+        0.6,
+        0.9
+      ]
+    },
+    "relative_density": "derived",
+    "historical_observation": {
+      "metric_id": "specific_energy_absorption_J_per_g",
+      "summary_field": "sea_J_per_g",
+      "unit": "J/g",
+      "compression_window_mm": [
+        0,
+        15
+      ],
+      "end_fraction_of_initial_height": 0.5,
+      "mass_source": "slicer",
+      "normalization": "energy_absorption_50pct_mJ / 1000 / mass_g",
+      "curve_and_metric_hash_matches": 15,
+      "max_reported_observation": {
+        "iteration": 14,
+        "cell_size_mm": 6.065331492573023,
+        "wall_thickness_mm": 0.8730051040649414,
+        "sea_J_per_g": 6.516349274,
+        "curve_quality": "peak_at_curve_boundary"
+      }
+    },
+    "bo_objective_binding": "The public summary reports SEA and BO decisions but omits the original BO objective ID, direction, and acquisition configuration.",
+    "sources": [
+      {
+        "path": "system/runtime/evidence/2026-09-28-campaign-archive-audit.md",
+        "sha256": "128e3c77af07016b948bf38a85bd48f8a44a4017212111408e579068d6cabc1e"
+      },
+      {
+        "path": "system/runtime/evidence/2026-09-28-campaign-archive-summary.json",
+        "sha256": "bf1c396ab8326caacf07699fc697c57e82f7b1d379a035e87b58e17f4107030a"
+      }
+    ],
+    "not_reported": [
+      "material",
+      "compression_rate",
+      "replicates_per_condition",
+      "original_bo_objective_id",
+      "original_bo_direction",
+      "original_acquisition",
+      "original_seed"
+    ]
+  },
+  "replay_choice": {
+    "objective": "maximize the reported historical SEA within the recorded specimen domain",
+    "source_graph": {
+      "id": "atr_closed_loop",
+      "version": "0.2.0",
+      "path": "runtime/graphs/configs/atr_closed_loop.yaml",
+      "sha256": "6ceb2ec1a03a292789cdbf6aa6e4464e4bb2b3efd4eb5f682575dc59229af36e"
+    }
+  },
+  "title": "Gyroid unit-cell optimization"
+}

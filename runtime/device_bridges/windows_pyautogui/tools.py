@@ -48,6 +48,7 @@ def register_equipment_tools(
     config = WindowsPyAutoGUIBridgeConfig.from_devices_config(devices_config or {}, repo_root=repo_root, paths=paths)
     bridge = WindowsPyAutoGUIBridge(config)
     runtime = EquipmentRuntimeService((paths.memory_root if paths is not None else (repo_root or Path.cwd()) / "memory") / "equipment_runtime")
+    bridge.dispatch_store = runtime
     registry.register_resource("equipment.bridge", bridge)
     memory_root = paths.memory_root if paths is not None else (repo_root or Path(__file__).resolve().parents[2]) / "memory"
     bridges = {config.equipment_profile_id: bridge}
@@ -91,6 +92,7 @@ def register_equipment_tools(
             bridges[profile_id] = WindowsPyAutoGUIBridge(WindowsPyAutoGUIBridgeConfig.from_devices_config(
                 devices_config or {}, repo_root=repo_root, paths=paths, profile_id=profile_id))
         selected = bridges[profile_id]
+        selected.dispatch_store = runtime
         # Refresh saved coordinates after Apply without losing simulator observation state.
         if profile_id not in {"utm_windows_v1", "windows_desktop_v1"}:
             from device_bridges.windows_pyautogui.bridge import DEFAULT_REGISTERED_PROGRAMS

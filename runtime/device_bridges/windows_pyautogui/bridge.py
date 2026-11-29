@@ -441,8 +441,16 @@ class WindowsPyAutoGUIBridgeConfig:
 class WindowsPyAutoGUIBridge(BaseBridge):
     """Simulator/live client for Windows PyAutoGUI bridge commands."""
 
-    def __init__(self, config: WindowsPyAutoGUIBridgeConfig) -> None:
+    def __init__(
+        self,
+        config: WindowsPyAutoGUIBridgeConfig,
+        *,
+        simulated_utm_export: Callable[[str, str, float, float], Path] | None = None,
+    ) -> None:
         self.config = config
+        # The offline export source belongs to the host. Wire requests cannot select files.
+        self._simulated_utm_export = simulated_utm_export
+        self.dispatch_store = None
         self._simulator_observations: dict[tuple, dict[str, Any]] = {}
 
     def execute(self, command: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -1507,9 +1515,16 @@ class WindowsPyAutoGUIBridge(BaseBridge):
         validation = self._validate_sequence_payload(runtime_payload)
         if validation:
             return validation
-        result = self._live_post(
-            "equipment.pyautogui.run", "/execute", self._public_payload(runtime_payload), payload
-        )
+        command = self._public_payload(runtime_payload)
+        def send():
+            return self._live_post("equipment.pyautogui.run", "/execute", command, payload)
+
+        if self.dispatch_store is not None and command.get("program_id") == "utm_compression_start_v1":
+            from device_bridges.windows_pyautogui.dispatch import send_once
+            result = send_once(self.dispatch_store, "live", self.config.equipment_profile_id,
+                               self._bridge_url(payload), command, send)
+        else:
+            result = send()
         return self._attach_control_profile(result, runtime_payload)
 
     def collect_qm_raw_csv(self, payload: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -1695,6 +1710,25 @@ class WindowsPyAutoGUIBridge(BaseBridge):
             "failure_code": None,
         }
 
+    def _write_simulated_utm_export(self, run_id: str, specimen_id: str, height: float, target_strain: float) -> Path:
+        safe_specimen = "".join(ch if ch.isalnum() or ch in {"-", "_"} else "_" for ch in specimen_id)[:96]
+        artifact_dir = self.config.artifact_dir / run_id / "utm"
+        artifact_dir.mkdir(parents=True, exist_ok=True)
+        timestamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+        artifact_id = f"utm_csv_{safe_specimen}_{timestamp}"
+        local_path = artifact_dir / f"{artifact_id}.csv"
+        columns = ["time_s", "displacement_mm", "force_N"]
+        rows: list[str] = [",".join(columns)]
+        for idx in range(80):
+            t = idx * 0.25
+            displacement = height * target_strain * (idx / 79)
+            # Retain the synthetic sample shape; scaling extent is not a physical prediction.
+            sample_coordinate = idx * 0.05
+            force = max(0.0, 18.0 * sample_coordinate - 1.1 * sample_coordinate * sample_coordinate + (idx % 5) * 0.45)
+            rows.append(f"{t:.3f},{displacement:.17g},{force:.4f}")
+        local_path.write_text("\n".join(rows) + "\n", encoding="utf-8")
+        return local_path
+
     def _run_simulated_utm_protocol(
         self,
         *,
@@ -1743,24 +1777,12 @@ class WindowsPyAutoGUIBridge(BaseBridge):
                 ),
                 "simulated": True, "synthetic": True, "actuation_performed": False,
             }
-        safe_specimen = "".join(ch if ch.isalnum() or ch in {"-", "_"} else "_" for ch in specimen_id)[:96]
-        artifact_dir = self.config.artifact_dir / run_id / "utm"
-        artifact_dir.mkdir(parents=True, exist_ok=True)
-        timestamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
-        artifact_id = f"utm_csv_{safe_specimen}_{timestamp}"
-        local_path = artifact_dir / f"{artifact_id}.csv"
-        columns = ["time_s", "displacement_mm", "force_N"]
-        rows: list[str] = [",".join(columns)]
-        for idx in range(80):
-            t = idx * 0.25
-            displacement = height * target_strain * (idx / 79)
-            # Retain the synthetic sample shape; scaling extent is not a physical prediction.
-            sample_coordinate = idx * 0.05
-            force = max(0.0, 18.0 * sample_coordinate - 1.1 * sample_coordinate * sample_coordinate + (idx % 5) * 0.45)
-            rows.append(f"{t:.3f},{displacement:.17g},{force:.4f}")
-        local_path.write_text("\n".join(rows) + "\n", encoding="utf-8")
+        writer = self._simulated_utm_export or self._write_simulated_utm_export
+        local_path = writer(run_id, specimen_id, height, target_strain)
+        artifact_id = local_path.stem
         data = local_path.read_bytes()
         parse_probe = self._probe_utm_csv_bytes(data)
+        columns = parse_probe["columns_probe"]
         parse_ok = parse_probe.get("ok") is True
         digest = hashlib.sha256(data).hexdigest()
         size_bytes = len(data)
@@ -1824,8 +1846,9 @@ class WindowsPyAutoGUIBridge(BaseBridge):
             "columns_probe": columns,
         }
         scope: dict[str, Any] = {"run_id": run_id, "specimen_id": specimen_id}
-        if "loop_id" in payload:
-            scope["loop_id"] = payload["loop_id"]
+        for key in ("loop_id", "workflow_execution_id"):
+            if key in payload:
+                scope[key] = payload[key]
         readiness: dict[str, Any] | None = None
         program = self.config.registered_programs.get(program_id, {})
         if program.get("program_type") == "utm_protocol":

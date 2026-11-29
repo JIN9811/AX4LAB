@@ -23,6 +23,8 @@ Modification guide:
 
 from __future__ import annotations
 
+from experiments.disconnected_lab import verification_kit_enabled
+
 import asyncio
 import base64
 import copy
@@ -51,9 +53,9 @@ import yaml
 import httpx
 from dotenv import dotenv_values
 from json_repair import repair_json
-from typing import Any, AsyncIterator, Callable, Literal
+from typing import Annotated, Any, AsyncIterator, Callable, Literal
 
-from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import (
@@ -71,10 +73,13 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from mcp_tools.lerobot_schemas import IsaacLabSyntheticRequest
 
 from agents.manipulation.agent import ManipulationAgent
+from device_bridges.lerobot.task_console import CONSOLE_URL as B601_CONSOLE_URL, router as b601_console_router
 from agents.bo.agent import BOAgent
 from agents.equipment.agent import LabEquipmentAgent
+from app.planning_recovery import ResearchRecoveryConflict
 from app.bootstrap import load_runtime
 from graphs import ATRLangGraphCompiler, GraphConfig, GraphVersionStore, HandlerRegistry, ModuleConfig, ModuleConfigStore, load_graph_config
+from graphs import review_catalog
 from graphs.generated_adapter import GENERATED_MODULE_HANDLER_ID, generated_adapter_enabled, generated_adapter_path, validate_generated_adapter_file
 from knowledge.graph_backend import NullGraphBackend, graph_backend_from_env
 from knowledge.graph_importer import import_store_to_graph
@@ -185,6 +190,7 @@ if RUNTIME_PATHS is None:
 app = FastAPI(title="AX4LAB")
 
 
+
 @app.middleware("http")
 async def equipment_workspace_profile_scope(request: Request, call_next):
     """All existing workspace actions use the profile viewed by this tab."""
@@ -208,6 +214,19 @@ async def equipment_workspace_profile_scope(request: Request, call_next):
 
 app.state.specimen_pose_server_started_at_ms = int(time.time() * 1000)
 templates = Jinja2Templates(directory=str(resolve_runtime_path("web/templates", paths=RUNTIME_PATHS)))
+app.include_router(b601_console_router)
+DISCONNECTED_LAB_ENABLED = verification_kit_enabled()
+if DISCONNECTED_LAB_ENABLED:
+    from app.disconnected_lab import make_router as disconnected_lab_router
+    from experiments.disconnected_lab.cas_checkpoint import bind_service as bind_cas_equipment
+    def review_equipment():
+        return _equipment_runtime_service()
+    def verify_measurement_sources(owner, requirements):
+        from app.scientific_preflight import recheck
+        recheck(owner, requirements, existing_serial_owner, _equipment_profile_state)
+    app.include_router(disconnected_lab_router(lambda: controller, templates, review_equipment, verify_measurement_sources))
+    # Scientific readers re-open archived CAS records through the same host binding.
+    app.router.dependencies.append(Depends(bind_cas_equipment(review_equipment)))
 app.mount("/static", StaticFiles(directory=str(resolve_runtime_path("web/static", paths=RUNTIME_PATHS))), name="static")
 app.mount(
     "/assets/robotis-omx",
@@ -476,6 +495,11 @@ async def _gui_emergency_recovery(
     if result.get("ok") is True:
         return result
     return JSONResponse(status_code=409, content=result)
+
+
+@app.exception_handler(ResearchRecoveryConflict)
+async def handle_research_recovery_conflict(request: Request, exc: ResearchRecoveryConflict) -> Response:
+    return JSONResponse(status_code=409, content={"detail": str(exc)})
 
 
 @app.exception_handler(RequestValidationError)
@@ -749,10 +773,17 @@ from utils.run_review import RunReviewRecorder
 app.include_router(review_router(controller._deps.run_root, templates, paths=RUNTIME_PATHS))
 from app.live_fullscreen import router as live_fullscreen_router
 app.include_router(live_fullscreen_router)
+from app import session_context
+from app.chat_attachment import AttachmentInput
+from app.chat_attachment_routes import LiveMessageRoute, submit_attachment
+
+live_messages = APIRouter(route_class=LiveMessageRoute)
 from device_bridges.serial_communication.host import install_serial_workspace
-install_serial_workspace(app, RUNTIME_PATHS, templates)
+existing_serial_owner = install_serial_workspace(app, RUNTIME_PATHS, templates)
+from app.sea_design_review import select_draft
 from workspaces.design.host import install_design_workspace
-install_design_workspace(app, RUNTIME_PATHS, templates)
+install_design_workspace(app, RUNTIME_PATHS, templates,
+                         select_sea_proposal=(lambda workspace, key: select_draft(controller, workspace, key)) if DISCONNECTED_LAB_ENABLED else None)
 _RUN_REVIEW_RECORDER = None
 _ARTIFACT_PRESERVATION_SERVICE = None
 
@@ -900,15 +931,24 @@ class OperatorTeleopHandoffConfirmRequest(BaseModel):
     confirmed_by: str = Field(default="local_operator", min_length=1, max_length=120)
 
 
+class CampaignReviewAction(BaseModel):
+    model_config = {"extra": "forbid"}
+    action: Literal["confirm", "cancel"]
+    review_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
 class PlanningMessageRequest(BaseModel):
     """Request body for planning-workspace orchestrator messages."""
 
     message: str = Field(..., min_length=1)
+    attachment: AttachmentInput | None = None
     goal: str | None = None
     backend: Literal["openai", "vllm"] | None = None
     constraints: dict[str, object] = Field(default_factory=dict)
     session_id: str | None = None
     setup_context: dict | None = None
+    expected_pending_id: str | None = Field(default=None, min_length=1, max_length=256)
+    campaign_review_action: CampaignReviewAction | None = None
 
 
 class PlanningSetupActionRequest(BaseModel):
@@ -1109,11 +1149,21 @@ class BOAgentRequest(BaseModel):
     optimizer_timeout_s: float = 30.0
     parameter_space: dict[str, object] = Field(default_factory=dict)
     objective: dict[str, object] = Field(default_factory=dict)
+    multi_fidelity_study: dict[str, object] | None = None
     mode: Literal["test", "live", "virtual", "replay"] = "test"
 
     @model_validator(mode="after")
     def validate_continuous_domain(self) -> "BOAgentRequest":
         # Reject malformed bounds at the API boundary before save or execution.
+        if self.multi_fidelity_study:
+            from experiments.multi_fidelity_strategy import STRATEGY, is_sea_followup, is_sea_study
+            if (is_sea_study(self.multi_fidelity_study) or is_sea_followup(self.multi_fidelity_study)) and (self.strategy.strip().lower() != STRATEGY or self.mode != "test"):
+                raise ValueError("SEA proposals require explicit multi_fidelity_bo and test mode")
+        if self.strategy.strip().lower() == "multi_fidelity_bo":
+            if self.mode == "live" or self.bo_backend != "botorch":
+                raise ValueError("Select offline mode and BoTorch for this synthetic strategy")
+            if self.objective or self.parameter_space:
+                raise ValueError("The multi-fidelity study specifies the eligible geometries and objective")
         if self.parameter_space:
             BOAgent._two_variable_parameter_space(self.parameter_space)
         return self
@@ -1509,6 +1559,16 @@ class EquipmentProfileActionRequest(BaseModel):
     program_id: str = ""
     include_screenshot: bool = True
     vision_link_enabled: bool | None = None
+
+
+from app.research_branch_readiness import CandidateSelection
+from app.scientific_preflight import MeasurementScope
+from app.research_decision import DecisionRequest
+
+
+class EquipmentPreflightRequest(EquipmentProfileActionRequest):
+    measurement_scope: MeasurementScope | None = None
+    candidate_selection: CandidateSelection | None = None
 
 
 class EquipmentAgenticRunRequest(BaseModel):
@@ -2731,7 +2791,12 @@ async def lerobot_gui(request: Request) -> HTMLResponse:
     return templates.TemplateResponse(
         request=request,
         name="lerobot.html",
-        context={"title": "LeRobot ROBOTIS GUI", "isaac_resources": _lerobot_bridge().isaac_resource_defaults()},
+        context={
+            "title": "LeRobot ROBOTIS GUI",
+            "b601_console_url": B601_CONSOLE_URL,
+            "isaac_resources": _lerobot_bridge().isaac_resource_defaults(),
+            "trace_run": _current_run_id() if DISCONNECTED_LAB_ENABLED else None,
+        },
     )
 
 
@@ -2968,15 +3033,22 @@ async def planning(request: Request) -> HTMLResponse:
 @app.get("/live", response_class=HTMLResponse)
 async def live_gui(request: Request) -> HTMLResponse:
     """Serve the live-mode GUI conversation workspace."""
-    controller.prepare_live_gui(
-        goal=request.query_params.get("goal"),
-        backend=request.query_params.get("backend"),
-        reset=request.query_params.get("fresh") == "1",
-    )
+    from workspaces.design.agent_inputs import resolve_agent_inputs
+    from workspaces.design.profile_reference import FIELDS, planning_draft, profile_reference
+    selection = {key: request.query_params[key] for key in FIELDS if key in request.query_params}
+    if selection:
+        try:
+            selection["design_profile_revision"] = int(selection.get("design_profile_revision", ""))
+            selection = profile_reference(selection)
+            resolve_agent_inputs(selection, memory_root=controller._paths.memory_root, require_saved_final=True)
+        except (ValueError, TypeError) as exc:
+            raise HTTPException(409, "Saved Design Workspace revision unavailable. Reopen the profile.") from exc
     return templates.TemplateResponse(
         request=request,
         name="planning.html",
-        context={"title": "Live GUI"},
+        context={"title": "Live GUI", "virtual_review_enabled": DISCONNECTED_LAB_ENABLED, "virtual_review_run": _current_run_id(),
+                 "workspace_selection": selection,
+                 "workspace_draft": planning_draft(selection) if selection else ""},
     )
 
 
@@ -4139,15 +4211,7 @@ async def post_run_guardian_incident_note(run_id: str, incident_id: str, req: Gu
 
 
 def _graph_config_items() -> list[tuple[str, Path, GraphConfig]]:
-    """Return all discoverable graph configs, with the main closed-loop graph first."""
-    items: list[tuple[str, Path, GraphConfig]] = []
-    for path in sorted(RUNTIME_GRAPH_CONFIG_ROOT.glob("*.yaml")):
-        try:
-            config = load_graph_config(path)
-        except Exception:
-            continue
-        items.append((config.id, path, config))
-    return sorted(items, key=lambda item: (item[0] != PRIMARY_RUNTIME_GRAPH_ID, item[0]))
+    return review_catalog.config_items(RUNTIME_GRAPH_CONFIG_ROOT, PRIMARY_RUNTIME_GRAPH_ID)
 
 
 def _graph_config_path(graph_id: str) -> Path:
@@ -7122,6 +7186,11 @@ async def _attach_guardian_incident_note(incident_id: str, req: GuardianIncident
 
 def _approval_events_for_run(run_id: str) -> dict[str, list[dict[str, object]]]:
     """Build pending/resolved approval queues from buffered runtime events."""
+    if run_id == _current_run_id():
+        from orchestrator.approval_binding import approval_queue
+        metadata = controller._state.run_metadata
+        return {**approval_queue(metadata.get("runtime_approvals", {})),
+                "reviewed_route": metadata.get("module_approval_route")}
     events = [event for event in controller.recent_events() if event.get("run_id") == run_id]
     requested: list[dict[str, Any]] = []
     resolved: dict[str, dict[str, Any]] = {}
@@ -7168,34 +7237,11 @@ def _approval_events_for_run(run_id: str) -> dict[str, list[dict[str, object]]]:
 
 
 def _runtime_graph_handler_registry() -> HandlerRegistry:
-    """Build the Runtime IDE handler allowlist from registered runtime agents."""
-    registry = HandlerRegistry()
-
-    async def _noop(runtime_state: dict[str, object]) -> dict[str, object]:
-        return runtime_state
-
-    for handler_id in {"runtime.dispatch", "runtime.idle", "runtime.terminal", "runtime.step_complete", GENERATED_MODULE_HANDLER_ID}:
-        registry.register(handler_id, _noop)
-    for agent_name in controller._deps.agent_registry.names():
-        registry.register(f"agent.{agent_name}", _noop)
-    return registry
+    return review_catalog.review_handlers(controller._deps.agent_registry.names())
 
 
 def _runtime_module_ids() -> set[str]:
-    """Return module ids available to graph/module validation."""
-    ids: set[str] = set()
-    for path in RUNTIME_MODULE_ROOT.glob("*/module.yaml"):
-        try:
-            raw = read_yaml(path) or {}
-        except (OSError, yaml.YAMLError):
-            ids.add(path.parent.name)
-            continue
-        module = raw.get("module", raw) if isinstance(raw, dict) else {}
-        if isinstance(module, dict):
-            ids.add(str(module.get("id") or path.parent.name))
-        else:
-            ids.add(path.parent.name)
-    return ids
+    return review_catalog.module_ids(RUNTIME_MODULE_ROOT)
 
 
 def _runtime_graph_compiler(config: GraphConfig) -> ATRLangGraphCompiler:
@@ -8264,7 +8310,14 @@ async def post_objective_approve(req: ObjectiveApprovalRequest) -> dict[str, obj
 @app.post("/api/objectives/activate")
 async def post_objective_activate(req: ObjectiveActivationRequest) -> dict[str, object]:
     try:
-        binding = _objective_service().activate(
+        service = _objective_service()
+        if DISCONNECTED_LAB_ENABLED:
+            from app.campaign_revision import activate as activate_campaign_revision
+            revision = activate_campaign_revision(controller, service, req)
+            if revision is not None:
+                return {"ok": True, "campaign_revision": revision,
+                        "original_binding": service.store.load_binding(req.run_id).model_dump(mode="json")}
+        binding = service.activate(
             req.objective_id,
             req.version,
             run_id=req.run_id,
@@ -8303,7 +8356,14 @@ async def post_objective_compare(req: ObjectiveCompareRequest) -> dict[str, obje
 @app.get("/api/objectives/status")
 async def get_objective_status(run_id: str = "") -> dict[str, object]:
     try:
-        return _objective_service().status(run_id=run_id)
+        service = _objective_service()
+        status = service.status(run_id=run_id)
+        if DISCONNECTED_LAB_ENABLED:
+            from app.campaign_revision import current_revision
+            revision = current_revision(controller, service, run_id)
+            if revision is not None:
+                status["campaign_revision"] = revision
+        return status
     except Exception as exc:
         raise _objective_http_error(exc) from exc
 
@@ -8400,8 +8460,11 @@ async def get_bo_config(visualization_only: bool = False) -> dict[str, object]:
     lhs_visualization = dict(recent_lhs_visualization) if isinstance(recent_lhs_visualization, dict) else {}
     lhs_run_id = str(state.get("run_id") or lhs_visualization.get("run_id") or "")
     recent_lhs_visualization = _attach_lhs_artifact_urls(lhs_visualization, lhs_run_id)
+    from orchestrator.setup_design_space import catalog_review
+    review = catalog_review(controller)
     return {
         "ok": True,
+        **({"catalog_setup": review} if review is not None else {}),
         "defaults": BOAgent.defaults(),
         "saved": saved,
         "settings_path": str(BO_WORKSPACE_SETTINGS_PATH),
@@ -8432,55 +8495,97 @@ async def save_bo_config(req: BOAgentRequest) -> dict[str, object]:
     }
 
 
+if DISCONNECTED_LAB_ENABLED:
+    @app.post("/api/runs/{run_id}/research/decision")
+    async def research_decision(run_id: str, req: DecisionRequest, request: Request):
+        from app.sea_research_decision import propose
+        try:
+            return await propose(controller, request.app.state.design_workspace, run_id, req)
+        except (ValueError, KeyError, OSError, RuntimeError) as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
 @app.post("/api/bo/benchmark")
-async def post_bo_benchmark(req: BOAgentRequest) -> dict[str, object]:
+async def post_bo_benchmark(req: BOAgentRequest, request: Request) -> dict[str, object]:
     """Run experiment.benchmark from BO Workspace without changing hardware state."""
     settings, warnings = BOAgent.normalize_settings(req.model_dump())
-    objective = req.objective or {
-        "objective_id": "bo-workspace-objective",
-        "name": "Specimen printability and performance proxy",
-        "metric_name": "objective_score",
-        "direction": "maximize",
-        "tags": ["bo", "workspace"],
-    }
-    strategies = ["random", "grid", "bo"] if settings["strategy"] == "mbo" else [settings["benchmark_strategy"]]
-    result = controller._deps.agent_context.tools.call(
-        "experiment.benchmark",
-        {
-            "budget": settings["budget"],
-            "strategies": strategies,
-            "seed": settings["random_seed"],
-            "parameter_space": settings["parameter_space"],
-            "objective": objective,
-            "acquisition": settings["acquisition"],
-            "kappa": settings["kappa"],
-            "xi": settings["xi"],
-            "exploration_weight": settings["exploration_weight"],
-            "exploitation_weight": settings["exploitation_weight"],
-            "bo_backend": settings["bo_backend"],
-            "initial_sampler": settings["initial_sampler"],
-            "initial_design_size": settings["initial_design_size"],
-            "num_restarts": settings["num_restarts"],
-            "raw_samples": settings["raw_samples"],
-            "optimizer_timeout_s": settings["optimizer_timeout_s"],
-            "prior_evaluations": BOAgent._prior_evaluations_from_state(controller._state),
-            "request": {
-                "run_id": controller.snapshot()["state"]["run_id"],
-                "experiment_id": controller.snapshot()["state"]["experiment_id"],
+    if settings["strategy"] == "multi_fidelity_bo":
+        from experiments.multi_fidelity_strategy import is_sea_followup, is_sea_study
+        scope = {}
+        if (is_sea_study(req.multi_fidelity_study) or is_sea_followup(req.multi_fidelity_study)) and not DISCONNECTED_LAB_ENABLED:
+            raise HTTPException(409, "Recorded SEA studies require the disconnected verification environment.")
+        if is_sea_study(req.multi_fidelity_study):
+            scope["current_test_run"] = controller._state.run_id if controller._state.mode == Mode.TEST else None
+        if is_sea_followup(req.multi_fidelity_study):
+            from app.sea_followup import benchmark_followup
+            result = benchmark_followup(controller, request.app.state.design_workspace, req.multi_fidelity_study)
+            accepted = result["ok"]
+            trace = result["strategies"].get("multi_fidelity_bo", {})
+            # Classify the outcome at the evidence boundary so a missing approval remains reviewable.
+            recovered = accepted and trace.get("recovered")
+            event = "bo.sea_proposal.recovered" if recovered else (
+                "bo.sea_observation.admitted" if accepted else "bo.sea_observation.held")
+            message = "SEA proposal recovered from its receipt" if recovered else (
+                "SEA follow-up observation admitted" if accepted else result["failure"]["message"])
+            await controller.emit_runtime_event(
+                event_type=event, message=message,
+                level="INFO" if accepted else "WARNING",
+                payload={"proposal_sha256": trace.get("parent_proposal_sha256"),
+                         "route_digest": trace.get("additional_observation", {}).get("route_digest"),
+                         "remaining_budget": trace.get("remaining_budget")})
+            return {"ok": accepted, "warnings": warnings, "benchmark": result}
+        result = controller._deps.agent_context.tools.call("experiment.benchmark", {
+            "strategies": ["multi_fidelity_bo"], "bo_backend": req.bo_backend,
+            "multi_fidelity_study": req.multi_fidelity_study, **scope})
+        if scope.get("current_test_run"):
+            from app.sea_design_review import record_proposal
+            record_proposal(controller._state, req.multi_fidelity_study, result)
+    else:
+        objective = req.objective or {
+            "objective_id": "bo-workspace-objective",
+            "name": "Specimen printability and performance proxy",
+            "metric_name": "objective_score",
+            "direction": "maximize",
+            "tags": ["bo", "workspace"],
+        }
+        strategies = ["random", "grid", "bo"] if settings["strategy"] == "mbo" else [settings["benchmark_strategy"]]
+        result = controller._deps.agent_context.tools.call(
+            "experiment.benchmark",
+            {
+                "budget": settings["budget"],
+                "strategies": strategies,
+                "seed": settings["random_seed"],
+                "parameter_space": settings["parameter_space"],
                 "objective": objective,
-                "execution": {"mode": "virtual", "bridge": "virtual", "dry_run": True},
-                "metadata": {
-                    "source": "bo_workspace",
-                    "acquisition": settings["acquisition"],
-                    "kappa": settings["kappa"],
-                    "xi": settings["xi"],
-                    "exploration_weight": settings["exploration_weight"],
-                    "exploitation_weight": settings["exploitation_weight"],
-                    "bo_backend": settings["bo_backend"],
+                "acquisition": settings["acquisition"],
+                "kappa": settings["kappa"],
+                "xi": settings["xi"],
+                "exploration_weight": settings["exploration_weight"],
+                "exploitation_weight": settings["exploitation_weight"],
+                "bo_backend": settings["bo_backend"],
+                "initial_sampler": settings["initial_sampler"],
+                "initial_design_size": settings["initial_design_size"],
+                "num_restarts": settings["num_restarts"],
+                "raw_samples": settings["raw_samples"],
+                "optimizer_timeout_s": settings["optimizer_timeout_s"],
+                "prior_evaluations": BOAgent._prior_evaluations_from_state(controller._state),
+                "request": {
+                    "run_id": controller.snapshot()["state"]["run_id"],
+                    "experiment_id": controller.snapshot()["state"]["experiment_id"],
+                    "objective": objective,
+                    "execution": {"mode": "virtual", "bridge": "virtual", "dry_run": True},
+                    "metadata": {
+                        "source": "bo_workspace",
+                        "acquisition": settings["acquisition"],
+                        "kappa": settings["kappa"],
+                        "xi": settings["xi"],
+                        "exploration_weight": settings["exploration_weight"],
+                        "exploitation_weight": settings["exploitation_weight"],
+                        "bo_backend": settings["bo_backend"],
+                    },
                 },
             },
-        },
-    )
+        )
     strategies_payload = result.get("strategies") if isinstance(result.get("strategies"), dict) else {}
     for strategy_payload in strategies_payload.values():
         if not isinstance(strategy_payload, dict):
@@ -8506,7 +8611,7 @@ async def post_bo_benchmark(req: BOAgentRequest) -> dict[str, object]:
 async def post_bo_run(req: BOAgentRequest) -> dict[str, object]:
     """Run the registered BO decision path and store its governed proposal."""
     state = controller._state
-    if req.mode in {"test", "live", "replay"}:
+    if req.strategy.strip().lower() != "multi_fidelity_bo" and req.mode in {"test", "live", "replay"}:
         state.mode = Mode(req.mode)
     agent = controller._deps.agent_registry.get("bo_agent")
     result = await agent.run_with_settings(state, controller._deps.agent_context, req.model_dump())
@@ -13932,12 +14037,29 @@ def _equipment_vision_link_request(
 
 
 @app.post("/api/equipment/profiles/{profile_id}/preflight")
-async def post_equipment_profile_preflight(profile_id: str, req: EquipmentProfileActionRequest) -> dict[str, object]:
+async def post_equipment_profile_preflight(profile_id: str, req: EquipmentPreflightRequest) -> dict[str, object]:
     """Run non-actuating profile readiness checks only."""
     try:
         profile = _equipment_profile_registry().get(profile_id)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    if req.candidate_selection is not None:
+        from app.research_branch_readiness import publish_candidate
+        if not DISCONNECTED_LAB_ENABLED or req.measurement_scope is not None or req.confirm_execute:
+            raise HTTPException(409, "Select a single disconnected candidate preflight")
+        try:
+            return publish_candidate(controller, req.candidate_selection, profile_id)
+        except (ValueError, KeyError, TypeError, OSError, RuntimeError) as exc:
+            raise HTTPException(409, str(exc)) from exc
+    if req.measurement_scope is not None:
+        from app.scientific_preflight import publish
+        if not DISCONNECTED_LAB_ENABLED or req.confirm_execute:
+            raise HTTPException(409, "Measurement preflight is disconnected and non-actuating")
+        try:
+            result = publish(controller, req.measurement_scope, profile_id, existing_serial_owner, _equipment_profile_state)
+        except (ValueError, KeyError, OSError, RuntimeError) as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return {"action":"preflight", "non_actuating":True, **result}
     state = _equipment_profile_state(profile_id)
     workspace_settings = state["workspace_settings"] if isinstance(state.get("workspace_settings"), dict) else {}
     state["action"] = "preflight"
@@ -17376,6 +17498,8 @@ async def post_windows_equipment_run_program(req: WindowsBridgeRunProgramRequest
                     node_event=True,
                 )
                 return result
+    if is_utm_program and not is_utm_recovery_program:
+        bridge.dispatch_store = _equipment_runtime_service()
     result = bridge.run(payload)
     if is_utm_program:
         request_log_after_execute = _windows_bridge_request_log_from_bridge(bridge, runtime_mode="live", confirm_live=True)
@@ -19227,9 +19351,26 @@ async def stream_runtime_events_compat() -> StreamingResponse:
 
 
 @app.get("/api/planning/session")
-async def get_planning_session(session_id: str | None = None) -> dict[str, object]:
+async def get_planning_session(session_id: str | None = None, run_id: str | None = None, evidence_context: bool = False) -> dict[str, object]:
     """Return planning conversation state without starting hardware."""
+    if evidence_context:
+        return JSONResponse(session_context.inspect(controller, session_id, run_id), headers={"Cache-Control": "no-store"})
+    controller.restore_live_research(session_id)
     return controller.planning_snapshot(session_id=session_id)
+
+
+@app.get("/api/planning/route-design/ide")
+async def get_authored_editor_draft(session_id: str = Query(min_length=1, max_length=160),
+                                    route_review: str = Query(pattern=r"^(pending|[0-9a-f]{64})$")):
+    """Return the current detached edit program and the reproducible native IDE document."""
+    from app.route_editor import editor_view
+    status, result = editor_view(controller, session_id, route_review)
+    return JSONResponse(result, status_code=status, headers={"Cache-Control": "no-store"})
+
+
+@app.patch("/api/planning/session")
+async def change_live_evidence_context(req: session_context.EvidenceChange | session_context.ClearContext) -> dict:
+    return JSONResponse(session_context.change(controller, req), headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/planning/messages")
@@ -19253,14 +19394,22 @@ async def post_planning_bootstrap(req: PlanningBootstrapRequest) -> dict[str, ob
     )
 
 
-@app.post("/api/planning/message")
+@live_messages.post("/api/planning/message")
 async def post_planning_message(req: PlanningMessageRequest) -> dict[str, object]:
     """Ask the OrchestratorAgent model for live-planning guidance."""
+    if "attachment" in req.model_fields_set:
+        if req.campaign_review_action is not None:
+            raise HTTPException(409, "Submit attachments separately from campaign decisions.")
+        return await submit_attachment(controller, req)
     from orchestrator.experimental_setup import SetupConflict, SetupValidationError
     try:
         return await controller.planning_message(
             message=req.message, goal=req.goal, backend=req.backend,
-            constraints=dict(req.constraints), session_id=req.session_id, setup_context=req.setup_context)
+            constraints=dict(req.constraints), session_id=req.session_id, setup_context=req.setup_context,
+            expected_pending_id=req.expected_pending_id,
+            **({"campaign_action": req.campaign_review_action} if req.campaign_review_action else {}))
+    except ObjectiveConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail={"message": str(exc),
             "planning_session_id": controller._planning_session_id}) from exc
@@ -19268,6 +19417,9 @@ async def post_planning_message(req: PlanningMessageRequest) -> dict[str, object
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except (SetupValidationError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+app.include_router(live_messages)
 
 
 @app.post("/api/planning/setup/actions")
@@ -19425,7 +19577,10 @@ async def get_runtime_run(run_id: str) -> dict[str, object]:
         return {"ok": True, "run_id": run_id, "active": True, "snapshot": snapshot, "run_dir": str(run_dir)}
     if not run_dir.exists():
         raise HTTPException(status_code=404, detail=f"Unknown run_id={run_id}")
-    return {"ok": True, "run_id": run_id, "active": False, "snapshot": None, "run_dir": str(run_dir)}
+    from app.printer_wait_recovery import recorded_wait
+    checkpoint = await asyncio.to_thread(recorded_wait, controller._deps.run_root / run_dir.name, run_id)
+    return {"ok": True, "run_id": run_id, "active": False, "snapshot": None, "run_dir": str(run_dir),
+            "printer_wait_checkpoint": checkpoint}
 
 
 @app.post("/api/runs/{run_id}/pause")
@@ -19556,6 +19711,14 @@ async def request_runtime_approval(run_id: str, req: RuntimeApprovalCreateReques
         "requires_human_approval": True,
         "status": "waiting_approval",
     }
+    from orchestrator.approval_binding import reserve_operator_review
+    records = controller._state.run_metadata.setdefault("runtime_approvals", {})
+    if not reserve_operator_review(records, int(controller._deps.system_config.get("event_buffer_size", 300))):
+        raise HTTPException(status_code=429, detail="Resolve a pending operator review before requesting another")
+    records[approval_id] = {
+        **payload, "source": "operator_request", "status": "pending",
+        "requested_at": datetime.now(timezone.utc).isoformat(),
+    }
     event = await controller.emit_runtime_event(
         event_type="approval.requested",
         message=req.title,
@@ -19581,6 +19744,8 @@ async def resolve_runtime_approval(run_id: str, approval_id: str, req: RuntimeAp
         operator=req.operator,
         note=req.note,
     )
+    if not resolution_state["matched"]:
+        raise HTTPException(status_code=409, detail=resolution_state.get("reason", "No matching pending approval"))
     payload = {
         "approval_id": approval_id,
         "decision": req.decision,
@@ -19631,9 +19796,11 @@ async def revise_runtime_approval_compat(approval_id: str, req: RuntimeApprovalR
 
 
 @app.get("/api/runs/{run_id}/events")
-async def get_runtime_run_events(run_id: str) -> dict[str, object]:
-    """Return buffered events for one run id."""
-    events = [event for event in controller.recent_events() if event.get("run_id") == run_id]
+async def get_runtime_run_events(
+    run_id: str, limit: Annotated[int | None, Query(ge=1, le=10000)] = None,
+) -> dict[str, object]:
+    """Return the latest matching buffered events in chronological order."""
+    events = controller.recent_events(run_id=run_id, limit=limit)
     if not events and run_id != _current_run_id() and not _safe_run_dir(run_id).exists():
         raise HTTPException(status_code=404, detail=f"Unknown run_id={run_id}")
     return {"ok": True, "run_id": run_id, "events": events}

@@ -841,11 +841,9 @@ establish physical success, safety effectiveness, or scientific validity.
 
 ## Approvals, Safety, and Stop Controls
 
-An approval request is an `approval.requested` runtime event with an approval
-id, stage, requester, reason, safety class, and payload. The queue is derived for
-the addressed run. Resolution requires a currently pending id and records the
-operator, decision, note, time, runtime-gate state, and `approval.resolved`
-event. Unknown or already resolved ids return an error.
+For the active run, the approval queue reads the same `runtime_approvals` records that gate execution. A module request binds its approval ID to the graph version and route, module configuration, run, stage, loop, goal, specimen specification, objective and setup snapshot. When these inputs change, refresh the queue and review the replacement request. Resolution of a stale binding returns HTTP 409. A superseded or unknown ID returns HTTP 404.
+
+Execution checks the binding again before admitting the stage. An operator-created review item can record a decision while a separate execution gate remains paused. Operator-created reviews share the configured event-buffer count as their retention limit. A full queue of pending reviews returns HTTP 429. Resolved advisory items expire first. The event stream carries the audit trail. Historical queries retain the existing event-buffer view.
 
 Approval in the IDE does not bypass:
 
@@ -874,7 +872,8 @@ are reconciled.
 | Module version | `memory/module_versions/<module_id>/<version_id>.yaml` | File lifetime | Create, list, inspect |
 | Dry-run live gate | `_RUNTIME_GRAPH_DRY_RUN_RECORDS[graph_id]` in `app/main.py` | Process memory; lost on restart | Record/check exact active digest; never assume durability |
 | Current run/controller state | `MainController` snapshot and runtime state | Process/run lifetime | Read and issue bounded run controls |
-| Recent events and approval queue | Controller recent-event buffer | Process/buffer lifetime | Read/filter/resolve current pending items |
+| Recent events | Controller recent-event buffer | Process/buffer lifetime | Read and filter events |
+| Active approval queue | Run metadata `runtime_approvals` | Active run state | Review and resolve current pending items |
 | Durable event log | Run-directory JSONL | Run artifact lifetime | Produced by controller; current `/events` API does not promise full historical replay from file |
 | Run artifacts | `runs/<run_id>/...` | File lifetime | List, preview path-safely, download |
 | Bridge action descriptor | Active graph `metadata.device_bridges[].actions[]` plus graph version | Graph config/version lifetime | Author descriptor; actual endpoint remains bridge/workspace-owned |

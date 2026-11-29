@@ -1,0 +1,46 @@
+{
+  "condition_id": "TPU68D-straight-radial-20pct",
+  "widths_mm": [
+    1,
+    1.5,
+    2,
+    2.5,
+    3
+  ],
+  "remaining_budget": 5,
+  "costs": {
+    "fem": 1,
+    "utm": 2,
+    "fabrication": 3
+  },
+  "observations": [
+    {
+      "width_mm": 1,
+      "source": "utm",
+      "strength_mpa": 1,
+      "provenance": "synthetic_utm",
+      "condition_id": "TPU68D-straight-radial-20pct"
+    },
+    {
+      "width_mm": 1,
+      "source": "fem",
+      "strength_mpa": 1.6,
+      "provenance": "synthetic_fem",
+      "condition_id": "TPU68D-straight-radial-20pct"
+    },
+    {
+      "width_mm": 3,
+      "source": "utm",
+      "strength_mpa": 1.3,
+      "provenance": "synthetic_utm",
+      "condition_id": "TPU68D-straight-radial-20pct"
+    },
+    {
+      "width_mm": 3,
+      "source": "fem",
+      "strength_mpa": 1.9,
+      "provenance": "synthetic_fem",
+      "condition_id": "TPU68D-straight-radial-20pct"
+    }
+  ]
+}

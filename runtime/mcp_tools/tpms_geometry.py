@@ -19,6 +19,8 @@ from utils.source_identity import attest_module_source
 
 attest_module_source(__file__)
 
+SMOOTH_GYROID_MAX_RESOLUTION = 256
+
 
 def normalize_geometry_type(value: Any) -> str:
     """Normalize legacy and human-facing geometry names to runtime names."""
@@ -654,7 +656,7 @@ def write_smooth_gyroid_stl(
     max_dim = max(x_dim, y_dim, z_dim)
     requested = _safe_int(resolution, 0)
     n = requested or round(max_dim * 3.0)
-    n = max(48, min(256, max(n, math.ceil(max_dim * 3 / max(float(wall_thickness_mm), 0.05)) + 1)))
+    n = max(48, min(SMOOTH_GYROID_MAX_RESOLUTION, max(n, math.ceil(max_dim * 3 / max(float(wall_thickness_mm), 0.05)) + 1)))
     rel_density = _clamp(float(relative_density), 0.05, 0.85)
     wall = max(float(wall_thickness_mm), 0.05)
     cell = float(cell_size_mm)

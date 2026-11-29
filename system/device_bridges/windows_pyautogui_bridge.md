@@ -349,6 +349,17 @@ UTM readiness; current run identity and selected worker remain authoritative.
 
 ## Errors, Timeouts, and Recovery
 
+For `utm_compression_start_v1`, the Linux run-program endpoint and registered equipment tool claim the prepared command before the final worker POST. The equipment runtime store keys the claim by run, specimen, sequence and mode, and checks the profile, destination and prepared payload for conflicts. Concurrent callers share the claim.
+
+After a timeout, interrupted send or lost worker reply, inspect the execution ID and worker evidence. `effect_unknown` blocks automatic retransmission. `already_dispatched` identifies an acknowledged command on replay. Use the recorded worker status and specimen evidence to determine the physical outcome. The Windows worker protocol itself is unchanged.
+
+Run the CPU-only regression from the repository root with an existing Python 3.12 test environment:
+
+```bash
+python3 runtime/tools/verify_approval_dispatch.py --dependencies "$VIRTUAL_ENV"
+```
+
+
 A transport timeout after dispatch may have an unknown desktop/device effect.
 Inspect current worker execution and fresh evidence through Equipment's existing
 recovery route; do not infer no motion or repeat a command from an HTTP error.

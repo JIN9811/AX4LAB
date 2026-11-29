@@ -24,7 +24,7 @@ from __future__ import annotations
 import os
 import json
 from copy import deepcopy
-from typing import Any
+from typing import Any, Callable
 
 import httpx
 
@@ -114,6 +114,7 @@ class OpenAIBackend(BaseLLMBackend):
         user_prompt: str,
         metadata: dict[str, Any] | None = None,
         images: list[LLMImageInput] | None = None,
+        reference_check: Callable[[], Any] | None = None,
     ) -> LLMResponse:
         endpoint = resolve_endpoint(self, model)
         token = endpoint_token(self, endpoint)
@@ -157,6 +158,8 @@ class OpenAIBackend(BaseLLMBackend):
             headers["OpenAI-Project"] = self._project
 
         async with httpx.AsyncClient(timeout=self._timeout_s, follow_redirects=False) as client:
+            if reference_check is not None:
+                reference_check()
             response = await client.post(
                 f"{base_url}/chat/completions",
                 json=payload,

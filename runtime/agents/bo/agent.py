@@ -38,6 +38,7 @@ class BOAgent(BaseAgent):
     """Advisory BO/MBO agent that proposes next design constraints without touching hardware."""
 
     name = "bo_agent"
+    design_memory_root: Path | None = None
 
     def setup_descriptor(self) -> dict[str, Any]:
         return {"write_enabled": True, "fields": [
@@ -48,6 +49,9 @@ class BOAgent(BaseAgent):
 
     def read_setup(self, state: OrchestratorState) -> dict[str, Any]:
         current = state.run_metadata.get("bo_settings")
+        from workspaces.design.setup_domain import is_catalog_domain
+        if isinstance(current, dict) and is_catalog_domain(current.get("parameter_space")):
+            return {k: deepcopy(current[k]) for k in ("parameter_space", "acquisition")}
         normalized, _ = self.normalize_settings(current if isinstance(current, dict) else {})
         return {key: deepcopy(normalized[key]) for key in ("parameter_space", "acquisition")}
 
@@ -56,7 +60,12 @@ class BOAgent(BaseAgent):
             raise ValueError("Unsupported BO setup field")
         if "acquisition" in changes and changes["acquisition"] not in self.SUPPORTED_ACQUISITIONS:
             raise ValueError("Unsupported acquisition")
-        if "parameter_space" in changes:
+        from workspaces.design.setup_domain import is_catalog_domain, reviewed_domain
+        current = state.run_metadata.get("bo_settings")
+        current = current if isinstance(current, dict) else {}
+        domain = changes.get("parameter_space", current.get("parameter_space"))
+        catalog_space = reviewed_domain(domain, self.design_memory_root) if is_catalog_domain(domain) else None
+        if "parameter_space" in changes and catalog_space is None:
             space = changes["parameter_space"]
             if not isinstance(space, dict) or not space or set(space) - set(self.DEFAULT_PARAMETER_SPACE):
                 raise ValueError("Unsupported parameter or unit in parameter_space")
@@ -67,13 +76,21 @@ class BOAgent(BaseAgent):
                 if key == "geometry_type":
                     if any(not isinstance(v, str) or not v.strip() for v in values):
                         raise ValueError("geometry_type requires text")
+                elif key == "gyroid_parameterization":
+                    supported = self.DEFAULT_PARAMETER_SPACE[key][0]
+                    if len(values) != 1 or values[0] != supported:
+                        raise ValueError(f"{key} must select {supported}")
                 elif key.endswith("_enabled"):
                     if any(not isinstance(v, bool) for v in values):
                         raise ValueError(f"{key} requires booleans")
                 elif any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) for v in values):
                     raise ValueError(f"{key} requires finite numbers in declared units")
-        current = state.run_metadata.get("bo_settings")
-        normalized, warnings = self.normalize_settings({**(current if isinstance(current, dict) else {}), **deepcopy(changes)})
+        settings = {**current, **changes}
+        if catalog_space is not None:
+            settings.pop("parameter_space", None)
+        normalized, warnings = self.normalize_settings(settings)
+        if catalog_space is not None:
+            normalized["parameter_space"] = catalog_space
         return {"values": normalized, "warnings": warnings,
                 "requires_confirmation": any(normalized[key] != value for key, value in changes.items())}
 
@@ -102,7 +119,6 @@ class BOAgent(BaseAgent):
         "llm_preference_bo": "bo",
         "safe_constrained_bo": "bo",
         "multi_objective_pareto": "bo",
-        "multi_fidelity_bo": "bo",
     }
     SUPPORTED_ACQUISITIONS = (
         "expected_improvement",
@@ -251,6 +267,9 @@ class BOAgent(BaseAgent):
     @classmethod
     def _two_variable_parameter_space(cls, raw_space: dict[str, Any]) -> dict[str, Any]:
         """Canonicalize the first Gyroid BO problem to two active dimensions."""
+        from workspaces.design.setup_domain import is_catalog_domain
+        if is_catalog_domain(raw_space):
+            raise ValueError("A catalog Setup requires its reviewed catalog proposal path")
         canonical = dict(cls.DEFAULT_PARAMETER_SPACE)
         for key in set(cls.DEFAULT_PARAMETER_SPACE) - {"cell_size_mm", "wall_thickness_mm"}:
             if key not in raw_space:
@@ -368,11 +387,14 @@ class BOAgent(BaseAgent):
         *,
         seed: int = 7,
         initial_design_size: Any = "auto",
+        approved_space: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Return the next unobserved point from the configured canonical LHS."""
         metadata = state.run_metadata if isinstance(state.run_metadata, dict) else {}
         bo_settings = metadata.get("bo_settings") if isinstance(metadata.get("bo_settings"), dict) else {}
-        raw_space = bo_settings.get("parameter_space") if isinstance(bo_settings.get("parameter_space"), dict) else None
+        raw_space = approved_space
+        if raw_space is None and isinstance(bo_settings.get("parameter_space"), dict):
+            raw_space = bo_settings["parameter_space"]
         if raw_space is None:
             for key in ("next_design_request", "bo_agent"):
                 previous = metadata.get(key)
@@ -387,14 +409,20 @@ class BOAgent(BaseAgent):
             initial = metadata.get("bo_initial_design")
             initial = initial if isinstance(initial, dict) else {}
             raw_space = initial.get("parameter_space") if isinstance(initial.get("parameter_space"), dict) else None
-        parameter_space = cls._two_variable_parameter_space(raw_space) if raw_space is not None else dict(cls.DEFAULT_PARAMETER_SPACE)
-        parameter_space = cls._fixed_surface_space_for_state(parameter_space, state)
+        if approved_space is None:
+            parameter_space = cls._two_variable_parameter_space(raw_space) if raw_space is not None else dict(cls.DEFAULT_PARAMETER_SPACE)
+            parameter_space = cls._fixed_surface_space_for_state(parameter_space, state)
+        else:
+            # Keep canonical dimension order for deterministic sampling after a JSON round trip.
+            parameter_space = {key: approved_space[key] for key in cls.DEFAULT_PARAMETER_SPACE}
         space = BOParameterSpace.from_mapping(parameter_space)
         # An explicit incoming Design request is authoritative over retained
         # settings/previous contracts. Runtime BO uses the unchanged auto path.
         target = (max(2, int(initial_design_size)) if initial_design_size not in (None, "", "auto")
                   else cls._initial_design_size_for_run(initial_design_size, state))
-        candidates = space.lhs_points(target, seed=seed)
+        # A fully fixed, approved Setup has exactly one feasible point.
+        candidates = ([space.decode([])] if approved_space is not None and not space.active_dimensions
+                      else space.lhs_points(target, seed=seed))
         observed: set[str] = set()
         for prior in cls._prior_evaluations_from_state(state):
             score = prior.get("score")
@@ -1498,6 +1526,9 @@ class BOAgent(BaseAgent):
         settings: dict[str, Any] | None = None,
     ) -> AgentResult:
         """Run BO Agent with GUI/API-supplied settings."""
+        if str((settings or {}).get("strategy", "")).strip().lower() == "multi_fidelity_bo":
+            from agents.bo.multi_fidelity import propose_study
+            return propose_study(state, ctx, settings, self._active_binding_from_context(state, ctx))
         paths = getattr(ctx, "paths", None)
         selected_root = paths.run_root if paths is not None else getattr(ctx, "artifact_run_root", None)
         run_root = Path(selected_root) if selected_root is not None else None
@@ -2087,7 +2118,7 @@ class BOAgent(BaseAgent):
                     settings["parameter_space"] = deepcopy(parameter_space)
                     break
             previous = state.run_metadata.get("bo_agent")
-            if isinstance(previous, dict):
+            if isinstance(previous, dict) and previous.get("strategy") != "multi_fidelity_bo":
                 for key in ("strategy", "strategy_control", "acquisition", "budget", "bo_backend"):
                     if key in previous:
                         settings[key] = deepcopy(previous[key])

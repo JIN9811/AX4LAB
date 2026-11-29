@@ -26,14 +26,15 @@ Modification guide:
     <title>{{ title }}</title>
     <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
     <!-- Compatibility markers: /static/styles.css?v=20260715-camera-usb-link-1 /static/lerobot.js?v=20260903-background-train-1 -->
-    <link rel="stylesheet" href="/static/styles.css?v=20261028-rebot-native-1" />
+    <link rel="stylesheet" href="/static/styles.css?v=20261028-rebot-native-1&amp;device-gutter-20261122=1" />
+    {% if trace_run %}<link rel="stylesheet" href="/static/disconnected_run_trace.css">{% endif %}
     <link rel="preload" as="image" href="/static/ax4lab-logo-transparent.png">
     <link rel="stylesheet" href="/static/workspace_boot.css?v=1">
   </head>
   <body>
     {% set workspace_title = "Manipulation Workspace" %}
     {% include "workspace_boot.html" %}
-    <main class="page lerobot-page">
+    <main class="page lerobot-page device-workspace">
       <section class="hero panel lerobot-hero">
         <div class="hero-copy">
           <p class="eyebrow">LeRobot / ROBOTIS Workspace</p>
@@ -981,9 +982,33 @@ Modification guide:
             <h2>11. Manipulation Agent Bridge</h2>
             <span class="hint">robot execution supervisor</span>
           </div>
+          <section id="b601-task-console" class="lerobot-report-card" aria-label="B601 작업 콘솔">
+            <div class="lerobot-report-card-title"><strong>B601 작업 콘솔</strong></div>
+            <div class="button-row compact">
+              <span>현재 파지 대상 · <strong id="b601-grasp-target" role="status"
+                data-url="{{ request.url_for('b601_grasp_target').path }}">확인 중…</strong></span>
+              {% if request.url.hostname in ('localhost', '127.0.0.1', '::1') %}
+              <a class="btn" href="{{ b601_console_url }}/#grasp-stls" target="_blank" rel="noopener">STL 변경</a>
+              <a class="btn primary" href="{{ b601_console_url }}/" target="_blank" rel="noopener">B601 작업 콘솔 열기</a>
+              {% else %}
+              <span class="hint">작업 콘솔과 STL 관리는 B601 PC의 로컬 AX4LAB에서 열 수 있습니다.</span>
+              {% endif %}
+            </div>
+          </section>
           <p class="lerobot-card-note">
             This panel calls the actual Manipulation Agent. It uses the same policy rollout configuration pattern as Inference / Rollout, with one task selector and task-specific saved defaults.
           </p>
+          {% if trace_run %}
+          <details id="disconnected-run-trace" class="lerobot-details" data-run="{{ trace_run }}"
+                   data-trace-url="{{ request.url_for('disconnected_run_trace', run_id=trace_run).path }}">
+            <summary>Disconnected rehearsal trace</summary>
+            <button class="btn mini" type="button" data-trace-refresh>Refresh trace</button>
+            <span class="hint" role="status" data-trace-status></span>
+            <p class="hint" role="status" data-trace-feedback hidden></p>
+            <div data-trace-content></div>
+          </details>
+          <script src="/static/disconnected_run_trace.js" defer></script>
+          {% endif %}
           <div class="lerobot-agent-report-grid manipulation-bridge-runtime-grid" aria-label="Manipulation runtime supervisor summary">
             <article class="lerobot-report-card">
               <div class="lerobot-report-card-title"><strong>Bridge State</strong><span class="state-pill">idle</span></div>
@@ -1515,6 +1540,6 @@ val=48-59</textarea>
         </article>
       </section>
     </main>
-    <script src="/static/lerobot.js?v=20261028-rebot-native-1" defer></script>
+    <script src="/static/lerobot.js?v=20261028-rebot-native-1&amp;b601-console=1" defer></script>
   </body>
 </html>

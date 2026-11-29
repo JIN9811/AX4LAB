@@ -51,7 +51,7 @@ Modification guide:
       /static/planning.js?v=20260903-passive-vision-1
       /static/planning.js?v=20260904-bo-lhs-1
     -->
-    <link rel="stylesheet" href="/static/styles.css?v=20260919-generated-evidence-1" />
+    <link rel="stylesheet" href="/static/styles.css?v=20261128-file-status" />
     <link rel="stylesheet" href="/static/experimental_setup.css?v=20260916-grouped-1" />
     <link rel="stylesheet" href="/static/live_runtime_dock.css?v=20260914-6" />
     <link rel="stylesheet" href="/static/artifact_explorer.css?v=20260914-3" />
@@ -136,7 +136,14 @@ Modification guide:
         <div id="live-approval-panel" class="live-approval-panel" aria-label="runtime approvals" aria-hidden="true" hidden></div>
         <div id="live-report-panel" class="live-center-view active"></div>
         <div id="live-backend-panel" class="live-center-view"></div>
-        <div id="live-graph-panel" class="live-center-view"></div>
+        <div id="live-graph-panel" class="live-center-view">
+          <section id="live-route-planning" aria-labelledby="live-route-planning-heading">
+            <header><h3 id="live-route-planning-heading">Experimental route planning</h3><small data-route-phase></small></header>
+            <div data-route-trace></div>
+            <div data-route-map><p class="erp-note">Waiting for the planning session.</p></div>
+          </section>
+          <div id="live-runtime-graph-content"></div>
+        </div>
         <div id="live-artifact-panel" class="live-center-view"></div>
         <div id="live-timeline-detail-panel" class="live-center-view"></div>
       </section>
@@ -167,7 +174,16 @@ Modification guide:
 
         <div id="live-experiment-setup-panel" class="live-experiment-setup-panel" role="region" aria-label="Experimental Setup blocks" tabindex="0"></div>
 
-        <div id="live-chat-context-strip" class="live-chat-context-strip" title="Runtime chat context" aria-label="runtime chat context">CTX -</div>
+        <div class="live-chat-context-strip">
+          <button id="live-research-review-open" class="btn" type="button" aria-haspopup="dialog" aria-controls="live-research-review" hidden></button>
+          <span id="live-chat-context-strip" title="Runtime chat context" aria-label="runtime chat context">CTX -</span>
+        </div>
+        <dialog id="live-research-review" aria-labelledby="live-review-title">
+          <header><h2 id="live-review-title">Research review</h2>
+            <form method="dialog"><button class="btn" aria-label="Close review">Close</button></form>
+          </header>
+          <div id="live-review-content"></div>
+        </dialog>
 
         <div id="live-quick-actions" class="live-quick-actions" aria-label="runtime chat quick actions">
           <button class="btn live-quick-action" data-quick-action="approve_next_step" title="Approve next step" aria-label="Approve next step"><span class="live-quick-icon" aria-hidden="true">OK</span><span class="live-quick-label">Approve</span></button>
@@ -181,20 +197,54 @@ Modification guide:
 
         <div id="planning-chat-log" class="planning-chat-log planning-chat-window" role="log" aria-live="polite" aria-relevant="additions text" aria-label="Runtime Chat conversation stream"></div>
 
-        <footer class="planning-composer">
+        <footer class="planning-composer live-message-composer">
           <input id="planning-goal-input" type="hidden" />
+          <div id="live-chat-file-chip" class="composer-file-chip" hidden>
+            <span class="composer-file-icon" aria-hidden="true">
+              <img id="live-file-thumb" alt="" decoding="async" hidden>
+              <svg width="17" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M14 2.5H6a1.5 1.5 0 0 0-1.5 1.5v16A1.5 1.5 0 0 0 6 21.5h12a1.5 1.5 0 0 0 1.5-1.5V8zM14 2.5V8h5.5"/>
+                <path class="file-document-mark" d="M8 13h8m-8 3.5h6"/>
+                <path class="file-image-mark" d="m7 17 4-5 2.4 2.5 1.8-1.8L18 17z"/>
+              </svg>
+            </span>
+            <span class="composer-file-description">
+              <strong id="live-chat-file-name" dir="auto"></strong>
+              <small id="live-chat-file-meta"></small>
+              <small id="live-chat-file-feedback" hidden></small>
+            </span>
+            <button id="live-chat-file-remove" class="composer-file-remove" type="button" aria-label="Remove file" title="Remove file">
+              <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="m4 4 8 8M12 4l-8 8"/></svg>
+            </button>
+          </div>
           <label class="planning-message-label" for="planning-message-input" title="Runtime chat message input">
-            <span class="planning-message-label-text">Message</span>
+            <span class="planning-message-label-text composer-sr-only">Message</span>
             <textarea
               id="planning-message-input"
+              {% if workspace_selection %}data-profile-id="{{ workspace_selection.design_profile_id }}"
+              data-profile-revision="{{ workspace_selection.design_profile_revision }}"{% endif %}
               rows="2"
               placeholder="Message runtime..."
-            ></textarea>
+            >{{ workspace_draft }}</textarea>
           </label>
-          <div class="button-row planning-composer-actions">
-            <button id="btn-planning-refresh" class="btn" title="Refresh runtime state (Alt+Shift+U)" aria-label="Refresh runtime state" aria-keyshortcuts="Alt+Shift+U">RF</button>
-            <button id="btn-planning-generate" class="btn" title="Draft Plan" aria-label="Draft Plan">Draft</button>
-            <button id="btn-planning-send" class="btn primary" title="Send message" aria-label="Send message" aria-keyshortcuts="Control+Enter">Send</button>
+            {% if workspace_selection %}<p class="hint">Send the prepared message to select saved revision {{ workspace_selection.design_profile_revision }}. Add the experiment goal in the next message.</p>{% endif %}
+          <small id="live-chat-file-status" role="status">Waiting for the Live session.</small>
+          <div class="live-composer-tools">
+            <input id="live-chat-file" type="file" hidden disabled aria-label="Attach a file">
+            <button id="live-chat-file-pick" type="button" class="composer-attach" disabled aria-label="사진 및 파일 추가" aria-describedby="live-chat-file-status">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+              <span class="composer-attach-label">사진 및 파일 추가</span>
+            </button>
+            <details id="live-session-context">
+              <summary>Session context</summary>
+              <p id="live-context-status" role="status"></p>
+              <div id="live-context-sources"></div>
+            </details>
+            <div class="button-row planning-composer-actions">
+              <button id="btn-planning-refresh" class="btn" title="Refresh runtime state (Alt+Shift+U)" aria-label="Refresh runtime state" aria-keyshortcuts="Alt+Shift+U"><svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 5v5h-5M20 10a8 8 0 1 0 .2 4"/></svg></button>
+              <button id="btn-planning-generate" class="btn" title="Draft Plan" aria-label="Draft Plan">Draft</button>
+              <button id="btn-planning-send" class="btn primary" title="Send message" aria-label="Send message" aria-keyshortcuts="Control+Enter">Send</button>
+            </div>
           </div>
           <p class="hint planning-trigger-hint" title="Send a runtime command or approval note.">
             Send a runtime command or approval note.
@@ -271,6 +321,8 @@ Modification guide:
     <script src="/static/agent_module_host.js?v=20260914-loading-1" data-asset-revision="20260919-anl-history-bo-equation-3" defer></script>
     <script src="/static/artifact_explorer.js?v=20260918-replay-1" defer></script>
     <script src="/static/loop_chat_history.js?v=20260919-loop-history-1" defer></script>
-    <script src="/static/planning.js?v=20260923-print-contract-stage-1" defer></script>
+    <script src="/static/live_chat_attachment.js?v=20261128-file-status" defer></script>
+    <script src="/static/experimental_route_planning.js?v=20261125-native-graph-actions" defer></script>
+    <script src="/static/planning.js?v=20261128-file-status" defer></script>
   </body>
 </html>
