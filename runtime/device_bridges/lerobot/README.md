@@ -23,6 +23,39 @@ LeRobot CLI, Isaac, or W&B integrations. The requirements file only declares
 Python dependencies; live execution still requires the existing configuration,
 environment, approval, and safety gates.
 
+## B601 saved Tasks connector
+
+The adapter in `device_bridges/lerobot/task_console.py` reads the existing
+Tasks console at `127.0.0.1:8787`. Task documents, revisions, and run history
+belong to that console. The AX4LAB API retains the original task and run IDs.
+
+| AX4LAB API under `/api/lerobot/b601` | Operation |
+|---|---|
+| `GET /connector`, `GET /status` | Connector version, mode, and current run |
+| `GET /tasks`, `GET /tasks/{task_id}` | Saved task catalog and revisioned detail |
+| `POST /runs` | Start a saved task with `task_id`, `revision`, and explicit `mode` |
+| `GET /runs`, `GET /runs/{run_id}` | Run history, progress, and terminal result |
+| `POST /runs/{run_id}/cancel` | Request cancellation of the specified run |
+
+Set `archived=true` or `archived=all` to include archived tasks in catalog queries.
+An execution request such as `{"task_id":"workflow_demo","revision":1,"mode":"planning"}`
+passes through the console's mode, revision, readiness, and active-run checks.
+Commands require a local same-origin caller. Reconcile a lost acknowledgement
+using the run status before issuing another command.
+
+## D555 workcell alignment
+
+Open **D555 작업셀 정렬** in Module Management or the **정렬** tab in
+Virtual Lab. The panel shows current world-space positions, the last
+measurement, and each environment's acknowledgement of the saved revision.
+It uses the existing Virtual Lab registration and publishes through the
+same scene writer. Printer body and bed measurements can succeed separately.
+
+`GET /api/lerobot/b601/workcell-alignment` reads the saved scene and latest
+measurement. `POST` to the same endpoint accepts a saved `revision` and
+`targets` selected from `scale`, `printer_left`, and `printer_right`.
+The Virtual Lab job owns the D555 capture and accepted layout updates.
+
 ## Default Isaac environment
 
 The mirror receiver and synthetic-stage defaults load

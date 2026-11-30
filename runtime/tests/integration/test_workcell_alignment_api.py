@@ -1,0 +1,104 @@
+"""The standalone alignment panel uses the canonical Virtual Lab layout writer."""
+import json
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from device_bridges.lerobot import task_console, workcell_alignment
+
+PATH = "/api/lerobot/b601/workcell-alignment"
+
+
+@pytest.fixture
+def alignment(monkeypatch):
+    responses = {
+        ("GET", "/api/scene"): (200, {
+            "schema": "ax4lab.scene.v1", "revision": 39, "entities": [
+                {"id": "scale", "world_transform": [[1, 0, 0, 1], [0, 1, 0, 2], [0, 0, 1, 3], [0, 0, 0, 1]]},
+                {"id": "utm"},
+            ],
+        }),
+        ("GET", "/api/layout"): (200, {
+            "layout": {"revision": 39, "entities": [
+                {"id": "scale", "xyz_mm": [104, 291, 0]},
+                {"id": "utm", "xyz_mm": [0, 0, 0]},
+            ]},
+            "etag": "scene-etag",
+        }),
+        ("GET", "/api/position-update"): (200, {
+            "job": {"id": "old", "revision": 33, "status": "partial", "results": {
+                "printer_left": {"pose_accepted": False, "bed": {"accepted": True}},
+            }},
+        }),
+        ("GET", "/api/environments"): (200, {
+            "moveit": {"connected": True, "state": "connected", "revision": 39},
+            "isaac": {"connected": False, "state": "standby", "revision": 39},
+        }),
+        ("POST", "/api/position-update"): (202, {"job": {"id": "new", "status": "queued"}}),
+    }
+    requests = []
+
+    def owner(request):
+        requests.append(request)
+        code, data = responses[request.method, request.url.path]
+        if code is None:
+            raise httpx.ReadTimeout("ambiguous response")
+        return httpx.Response(code, json=data)
+
+    monkeypatch.setattr(workcell_alignment, "_client", lambda: httpx.AsyncClient(
+        base_url=workcell_alignment.SCENE_URL, transport=httpx.MockTransport(owner)))
+    app = FastAPI()
+    app.include_router(task_console.router)
+    with TestClient(app, base_url="http://127.0.0.1:7861", client=("127.0.0.1", 60000)) as client:
+        yield client, responses, requests
+
+
+def test_review_distinguishes_saved_measurement_and_environment_revisions(alignment):
+    client, _, requests = alignment
+    result = client.get(PATH)
+    assert result.status_code == 200
+    value = result.json()
+    assert value["revision"] == 39 and value["job"]["revision"] == 33
+    assert list(value["devices"]) == ["scale"]
+    assert value["devices"]["scale"]["world_transform"][0][3] == 1
+    assert value["environments"]["moveit"]["current"] is True
+    assert value["environments"]["isaac"]["current"] is False
+    assert all(request.method == "GET" for request in requests)
+
+
+def test_measure_uses_selected_targets_and_canonical_etag(alignment):
+    client, _, requests = alignment
+    result = client.post(PATH, json={"revision": 39, "targets": ["printer_right"]})
+    assert result.status_code == 202
+    assert result.json()["job"]["id"] == "new"
+    assert [(r.method, r.url.path) for r in requests] == [
+        ("GET", "/api/layout"), ("POST", "/api/position-update"),
+    ]
+    assert json.loads(requests[-1].content) == {"etag": "scene-etag", "targets": ["printer_right"]}
+
+
+@pytest.mark.parametrize(("changes", "code"), [
+    ({"revision": 38}, 409),
+    ({"targets": ["utm"]}, 422),
+    ({"targets": ["scale", "scale"]}, 422),
+])
+def test_invalid_or_stale_request_never_captures(alignment, changes, code):
+    client, _, requests = alignment
+    payload = {"revision": 39, "targets": ["scale"]}
+    assert client.post(PATH, json=payload | changes).status_code == code
+    assert all(request.method == "GET" for request in requests)
+
+
+def test_remote_caller_and_duplicate_capture_attempt_are_blocked(alignment):
+    client, responses, requests = alignment
+    payload = {"revision": 39, "targets": ["scale"]}
+    assert client.post(PATH, json=payload, headers={"origin": "http://outside"}).status_code == 403
+    assert not requests
+    responses["POST", "/api/position-update"] = 409, {"error": "이미 진행 중"}
+    assert client.post(PATH, json=payload).json()["detail"] == "이미 진행 중"
+    count = len(requests)
+    responses["POST", "/api/position-update"] = None, None
+    assert client.post(PATH, json=payload).status_code == 504
+    assert len(requests) - count == 2

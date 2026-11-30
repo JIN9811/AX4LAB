@@ -41,6 +41,8 @@ MODULE = BridgeModule("lerobot", "1.0.0", json.dumps({
     ],
     "providers": [
         {"id": "profiles_ports", "label": "Profiles and ports", "implementation": "device_bridges.lerobot.bridge.LeRobotBridge"},
+        {"id": "b601_tasks", "label": "B601 saved tasks", "implementation": "device_bridges.lerobot.task_console"},
+        {"id": "b601_workcell_alignment", "label": "D555 workcell alignment", "implementation": "device_bridges.lerobot.workcell_alignment"},
         {"id": "active_robot_cam", "label": "Active robot camera", "implementation": "device_bridges.lerobot.bridge.LeRobotBridge.active_robot_cam_capture"},
         {"id": "teleoperation", "label": "Teleoperation", "implementation": "device_bridges.lerobot.bridge.LeRobotBridge.teleoperate_start"},
         {"id": "recording", "label": "Recording", "implementation": "device_bridges.lerobot.bridge.LeRobotBridge.record_start"},
@@ -55,6 +57,11 @@ MODULE = BridgeModule("lerobot", "1.0.0", json.dumps({
            "assets": "web/static/lerobot.js"},
     "apis": [
         "/api/lerobot/b601/grasp-target",
+        "/api/lerobot/b601/workcell-alignment",
+        "/api/lerobot/b601/connector", "/api/lerobot/b601/status",
+        "/api/lerobot/b601/tasks", "/api/lerobot/b601/tasks/{task_id}",
+        "/api/lerobot/b601/runs", "/api/lerobot/b601/runs/{run_id}",
+        "/api/lerobot/b601/runs/{run_id}/cancel",
         "/api/lerobot/config", "/api/lerobot/sessions", "/api/lerobot/ports",
         "/api/lerobot/camera/test", "/api/lerobot/teleoperate/start",
         "/api/lerobot/record/start", "/api/lerobot/train/start",
@@ -73,6 +80,7 @@ MODULE = BridgeModule("lerobot", "1.0.0", json.dumps({
     },
     "owned_references": {
         "b601_task_console": "device_bridges/lerobot/task_console.py",
+        "b601_workcell_alignment": "device_bridges/lerobot/workcell_alignment.py",
         "schemas": "mcp_tools/lerobot_schemas.py",
         "workspace_template": "web/templates/lerobot.html",
         "workspace_asset": "web/static/lerobot.js",
