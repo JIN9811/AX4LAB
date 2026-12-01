@@ -43,12 +43,14 @@ function render(value) {
   const {job, devices, environments} = value;
   const sceneStatus = Object.entries(environments).map(([name, scene]) => {
     const label = name === 'moveit' ? 'MoveIt' : 'Isaac Sim';
-    const applied = scene.current ? '반영됨' : scene.state === 'pending' ? '반영 중' : '미반영';
+    if (scene.current) return `${label} 배치 반영 · 베드 ${scene.beds_current ? '반영' : '대기'}`;
+    const applied = scene.state === 'pending' ? '반영 중' : '미반영';
     return `${label} ${applied}`;
   });
-  revision.textContent = [`저장 리비전 ${value.revision}`, ...sceneStatus].join(' · ');
+  revision.textContent = [`배치 r${value.revision}`, `베드 b${value.bed_revision}`, ...sceneStatus].join(' · ');
   measurement.textContent = job
-    ? [job.revision ? `최근 측정 리비전 ${job.revision}` : '', job.message].filter(Boolean).join(' · ')
+    ? [job.revision ? `최근 측정 배치 r${job.revision}` : '',
+      Number.isInteger(job.bed_revision) ? `베드 b${job.bed_revision}` : '', job.message].filter(Boolean).join(' · ')
     : '저장된 측정 결과가 없습니다.';
   results.replaceChildren(...Object.entries(names).map(([id, label]) => {
     const row = document.createElement('tr');
@@ -68,7 +70,10 @@ function render(value) {
         position += ` · ${(fit.reason || fit.fit.issues[0]).split(';')[0]}`;
       }
     }
-    const bed = fit?.bed ? (fit.bed.accepted ? format(fit.bed.bed_down_mm, 'mm 하강') : '기존 높이 유지') : '—';
+    const tracking = entity?.bed_tracking;
+    const bed = id === 'scale' ? '—' : tracking?.state === 'tracking'
+      ? `관측 중 · ${format(tracking.observed_down_mm, 'mm 하강')}`
+      : '마지막 베드 높이 유지';
     for (const [index, text] of [label, saved, format(entity?.bed_down_mm, 'mm 하강'), position, bed].entries()) {
       const cell = document.createElement(index === 0 ? 'th' : 'td');
       if (index === 0) cell.scope = 'row';
@@ -99,7 +104,7 @@ form.addEventListener('change', updateButton);
 form.addEventListener('submit', async event => {
   event.preventDefault();
   if (submit.disabled) return;
-  const body = JSON.stringify({revision: status.revision, targets: selectedTargets()});
+  const body = JSON.stringify({revision: status.revision, bed_revision: status.bed_revision, targets: selectedTargets()});
   submitting = true;
   refreshVersion++;
   updateButton();

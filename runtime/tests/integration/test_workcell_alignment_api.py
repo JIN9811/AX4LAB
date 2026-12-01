@@ -88,6 +88,28 @@ def test_simulation_scene_preserves_full_world_snapshot_and_checks_revision(alig
     assert [request.url.path for request in requests] == ["/api/scene", "/api/scene"]
 
 
+def test_bed_revision_changes_independently_and_exposes_hold_state(alignment):
+    client, responses, requests = alignment
+    scene = responses["GET", "/api/scene"][1]
+    scene["bed_revision"] = 2
+    scene["entities"].append({"id": "printer_right", "asset": "printer", "world_transform": [],
+                              "bed_offset_m": .15, "state": {"bed_down_mm": 110}})
+    scene["bed_tracking"] = {"printer_right": {"state": "holding", "observed_down_mm": None}}
+    moveit = responses["GET", "/api/environments"][1]["moveit"]
+    moveit.update(connected=False, state="pending", message="Applying printer beds", bed_revision=1)
+    assert client.get(f"{PATH}/scene?revision=39&bed_revision=1").status_code == 409
+    assert client.get(f"{PATH}/beds").json() == {
+        "bed_revision": 2, "beds": {"printer_right": {
+            "bed_down_mm": 110, "bed_offset_m": .15, "state": "holding", "observed_down_mm": None,
+        }},
+    }
+    value = client.get(PATH).json()
+    assert value["environments"]["moveit"]["current"]
+    assert not value["environments"]["moveit"]["beds_current"]
+    assert client.post(PATH, json={"revision": 39, "bed_revision": 1, "targets": ["printer_right"]}).status_code == 409
+    assert all(request.method == "GET" for request in requests)
+
+
 @pytest.mark.parametrize(("changes", "code"), [
     ({"revision": 38}, 409),
     ({"targets": ["utm"]}, 422),

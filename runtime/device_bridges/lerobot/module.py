@@ -59,6 +59,7 @@ MODULE = BridgeModule("lerobot", "1.0.0", json.dumps({
         "/api/lerobot/b601/grasp-target",
         "/api/lerobot/b601/workcell-alignment",
         "/api/lerobot/b601/workcell-alignment/scene",
+        "/api/lerobot/b601/workcell-alignment/beds",
         "/api/lerobot/b601/connector", "/api/lerobot/b601/status",
         "/api/lerobot/b601/tasks", "/api/lerobot/b601/tasks/{task_id}",
         "/api/lerobot/b601/runs", "/api/lerobot/b601/runs/{run_id}",

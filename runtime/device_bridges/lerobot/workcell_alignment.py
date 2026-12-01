@@ -14,6 +14,7 @@ router = APIRouter(prefix="/workcell-alignment")
 class AlignmentRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     revision: int = Field(ge=0)
+    bed_revision: int | None = Field(default=None, ge=0)
     targets: list[Literal["scale", "printer_left", "printer_right"]] = Field(min_length=1, max_length=3)
 
     @field_validator("targets")
@@ -67,13 +68,45 @@ def _scene(value):
 
 
 @router.get("/scene")
-async def alignment_scene(revision: int | None = None):
+async def alignment_scene(revision: int | None = None, bed_revision: int | None = None):
     """Read the full world-space scene for an independent simulation run."""
     async with _client() as client:
         scene = _scene(await _request(client, "GET", "/api/scene"))
     if revision is not None and revision != scene["revision"]:
         raise HTTPException(409, f"Current workcell revision is {scene['revision']}.")
+    if bed_revision is not None and bed_revision != scene.get("bed_revision", 0):
+        raise HTTPException(409, f"Current printer-bed revision is {scene.get('bed_revision', 0)}.")
     return scene
+
+
+@router.get("/beds")
+async def alignment_beds():
+    async with _client() as client:
+        scene = _scene(await _request(client, "GET", "/api/scene"))
+    return {
+        "bed_revision": scene.get("bed_revision", 0),
+        "beds": {
+            entity["id"]: {
+                "bed_down_mm": entity.get("state", {}).get("bed_down_mm"),
+                "bed_offset_m": entity["bed_offset_m"],
+                **scene.get("bed_tracking", {}).get(entity["id"], {"state": "holding"}),
+            }
+            for entity in scene["entities"] if entity.get("asset") == "printer"
+        },
+    }
+
+
+def _environment_state(state, revision, bed_revision):
+    connected = state.get("connected") is True
+    applying_beds = state.get("state") == "pending" and state.get("message") == "Applying printer beds"
+    applied_beds = state.get("bed_revision", 0)
+    return {
+        "revision": state.get("revision"),
+        "bed_revision": applied_beds,
+        "current": (connected or applying_beds) and state.get("revision") == revision,
+        "beds_current": connected and state.get("revision") == revision and applied_beds == bed_revision,
+        "state": state.get("state"),
+    }
 
 
 @router.get("")
@@ -85,21 +118,22 @@ async def alignment_status():
             _request(client, "GET", "/api/environments"),
         )
     revision = _scene(scene)["revision"]
+    bed_revision = scene.get("bed_revision", 0)
     return {
         "revision": revision,
+        "bed_revision": bed_revision,
         "devices": {
-            e["id"]: {"world_transform": e["world_transform"], "bed_down_mm": e.get("state", {}).get("bed_down_mm")}
+            e["id"]: {
+                "world_transform": e["world_transform"],
+                "bed_down_mm": e.get("state", {}).get("bed_down_mm"),
+                "bed_tracking": scene.get("bed_tracking", {}).get(e["id"]),
+            }
             for e in scene["entities"] if e["id"] in TARGETS
         },
         "job": measurement.get("job"),
         "environments": {
-            name: {
-                "revision": state.get("revision"),
-                "current": state.get("connected") is True and state.get("revision") == revision,
-                "state": state.get("state"),
-            }
+            name: _environment_state(environments.get(name) or {}, revision, bed_revision)
             for name in ("moveit", "isaac")
-            for state in (environments.get(name) or {},)
         },
     }
 
@@ -108,7 +142,9 @@ async def alignment_status():
 async def start_alignment(payload: AlignmentRequest):
     async with _client() as client:
         stored = await _request(client, "GET", "/api/layout")
-        if _layout(stored)["revision"] != payload.revision:
-            raise HTTPException(409, "배치가 변경됐습니다. 최신 배치를 확인한 뒤 측정하세요.")
+        layout = _layout(stored)
+        if (layout["revision"] != payload.revision or payload.bed_revision is not None
+                and layout.get("bed_revision", 0) != payload.bed_revision):
+            raise HTTPException(409, "배치 또는 베드가 변경됐습니다. 최신 상태를 확인한 뒤 측정하세요.")
         return await _request(client, "POST", "/api/position-update",
                               json={"targets": payload.targets, "etag": stored["etag"]})

@@ -51,10 +51,14 @@ measurement, and each environment's acknowledgement of the saved revision.
 It uses the existing Virtual Lab registration and publishes through the
 same scene writer. Printer body and bed measurements can succeed separately.
 
-`GET /api/lerobot/b601/workcell-alignment` reads the saved scene and latest
-measurement. `POST` to the same endpoint accepts a saved `revision` and
+`GET /api/lerobot/b601/workcell-alignment` reads the saved layout, printer-bed
+revision, and latest measurement. `POST` accepts a saved `revision`, optional
+`bed_revision`, and
 `targets` selected from `scale`, `printer_left`, and `printer_right`.
 The Virtual Lab job owns the D555 capture and accepted layout updates.
+The `/beds` suffix reports each saved bed and its live observation status.
+The `/scene` suffix delivers the full world snapshot with optional `revision`
+and `bed_revision` pins.
 
 ## Default Isaac environment
 
