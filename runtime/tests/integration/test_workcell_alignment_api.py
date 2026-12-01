@@ -15,7 +15,7 @@ PATH = "/api/lerobot/b601/workcell-alignment"
 def alignment(monkeypatch):
     responses = {
         ("GET", "/api/scene"): (200, {
-            "schema": "ax4lab.scene.v1", "revision": 39, "entities": [
+            "schema": "ax4lab.scene.v1", "frame": "world", "revision": 39, "entities": [
                 {"id": "scale", "world_transform": [[1, 0, 0, 1], [0, 1, 0, 2], [0, 0, 1, 3], [0, 0, 0, 1]]},
                 {"id": "utm"},
             ],
@@ -77,6 +77,15 @@ def test_measure_uses_selected_targets_and_canonical_etag(alignment):
         ("GET", "/api/layout"), ("POST", "/api/position-update"),
     ]
     assert json.loads(requests[-1].content) == {"etag": "scene-etag", "targets": ["printer_right"]}
+
+
+def test_simulation_scene_preserves_full_world_snapshot_and_checks_revision(alignment):
+    client, responses, requests = alignment
+    result = client.get(f"{PATH}/scene?revision=39")
+    assert result.status_code == 200
+    assert result.json() == responses["GET", "/api/scene"][1]
+    assert client.get(f"{PATH}/scene?revision=38").status_code == 409
+    assert [request.url.path for request in requests] == ["/api/scene", "/api/scene"]
 
 
 @pytest.mark.parametrize(("changes", "code"), [

@@ -57,6 +57,25 @@ def _layout(value):
     return layout
 
 
+def _scene(value):
+    if (
+        value.get("schema") != "ax4lab.scene.v1" or value.get("frame") != "world"
+        or type(value.get("revision")) is not int or not isinstance(value.get("entities"), list)
+    ):
+        raise HTTPException(502, "Virtual Lab 월드 좌표를 확인할 수 없습니다.")
+    return value
+
+
+@router.get("/scene")
+async def alignment_scene(revision: int | None = None):
+    """Read the full world-space scene for an independent simulation run."""
+    async with _client() as client:
+        scene = _scene(await _request(client, "GET", "/api/scene"))
+    if revision is not None and revision != scene["revision"]:
+        raise HTTPException(409, f"Current workcell revision is {scene['revision']}.")
+    return scene
+
+
 @router.get("")
 async def alignment_status():
     async with _client() as client:
@@ -65,9 +84,7 @@ async def alignment_status():
             _request(client, "GET", "/api/position-update"),
             _request(client, "GET", "/api/environments"),
         )
-    revision = scene.get("revision")
-    if scene.get("schema") != "ax4lab.scene.v1" or type(revision) is not int or not isinstance(scene.get("entities"), list):
-        raise HTTPException(502, "Virtual Lab 월드 좌표를 확인할 수 없습니다.")
+    revision = _scene(scene)["revision"]
     return {
         "revision": revision,
         "devices": {
