@@ -89,8 +89,9 @@ def _equipment_packet(prompt):
         if set(v) == {"literal_object"}:
             return {k: rows(x) for k,x in v["literal_object"].items()}
         if set(v) == {"encoding", "shared", "columns", "rows", "missing_fields"}:
-            return [{**rows(v["shared"]), **{k: rows(x) for k,x in zip(v["columns"], row)
-                    if k not in v["missing_fields"].get(str(i), [])}} for i,row in enumerate(v["rows"])]
+            # Only complete encoded rows can be classified as tables, escapes or ordinary records.
+            return [rows({**v["shared"], **{k: x for k,x in zip(v["columns"], row)
+                    if k not in v["missing_fields"].get(str(i), [])}}) for i,row in enumerate(v["rows"])]
         return {k: rows(x) for k,x in v.items()}
     return {k: rows(refs(v)) for k,v in packet.items() if k not in {"shared_value_encoding", "shared_values"}}
 

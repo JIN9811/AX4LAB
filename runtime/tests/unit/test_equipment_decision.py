@@ -922,7 +922,8 @@ def test_native_large_object_uses_only_unquoted_identifier_keys():
 
 
 @pytest.mark.asyncio
-async def test_native_http_preserves_literal_table_alongside_generated_table(tmp_path, monkeypatch):
+@pytest.mark.parametrize("nested", [False, True], ids=["five-literal-rows", "nested-row-tables"])
+async def test_native_http_preserves_literal_table_alongside_generated_table(tmp_path, monkeypatch, nested):
     from agents.equipment.decision import decide_equipment
     from test_owner_native_decisions import route
     from tests.integration.native_loop_wire import _equipment_packet
@@ -936,7 +937,9 @@ async def test_native_http_preserves_literal_table_alongside_generated_table(tmp
     rows = [{"id": i, "state": False if i else None} for i in range(5)]
     literal = {"encoding": "Rows inherit shared; columns align; missing_fields marks absent, not null.",
         "shared": {}, "columns": ["id", "state"], "rows": [[r["id"], r["state"]] for r in rows], "missing_fields": {}}
-    context["diagnostics"] = {"literal": literal, "samples": rows, "nested": {"literal_object": literal},
+    series = ([[{"literal_object": 5 * j + i} for i in range(5)] for j in range(5)] if nested
+              else [{"literal_object": i} for i in range(5)])
+    context["diagnostics"] = {"literal": literal, "samples": rows, "series": series, "nested": {"literal_object": literal},
         "scoped": {f"example-{i}": {"minimum_required_physical_wall_mm": i + .125,
             "measured_wall_thickness": i + .1, "state_of_current_observation": i % 3} for i in range(180)}}
     result = await decide_equipment(s, ctx, phase="terminal_review", context=context, proposals=proposals)

@@ -61224,8 +61224,8 @@
       "runtime/tests/integration/native_loop_wire.py": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "cc395fad6b889763e9b373d87603c037ac57500b27b8edf7f71fc887e6d2b3ea",
-          "size": 15104,
+          "sha256": "5a8004047ee9f3416a399b47266aefc16052e3c5ccc6b305f9f510d34d3df3d3",
+          "size": 15197,
           "mode": "100644"
         }
       },
@@ -61268,8 +61268,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "8b1cf7df59d6193710872ec17fd67fc235a348c570337bebb7d97cb2a231ac34",
-          "size": 53381,
+          "sha256": "00ac96d77efcf31591448d55268e586147fc1977c111e2e248be6d8766afaa55",
+          "size": 53661,
           "mode": "100644"
         }
       },
