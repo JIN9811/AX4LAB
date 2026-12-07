@@ -121,7 +121,7 @@ async def test_task_events_are_redacted_before_log_archive_and_delivery(api):
     queue = controller.subscribe()
     try:
         await controller._emit_agent_execution_event(event)
-        await via_graph._emit_execution_event(event)
+        await via_graph._emit_execution_event({**event, "run_id": run})
         await controller.emit_runtime_event(event_type=event["type"], message="private-result",
                                             payload={**payload, "graph_id": "https://provider.invalid/v1"})
         buffered = client.get(f"/api/runs/{run}/events?limit=3").json()["events"]
@@ -136,6 +136,33 @@ async def test_task_events_are_redacted_before_log_archive_and_delivery(api):
         assert "task-3" in logs and "task-3" in archive
         for output in (json.dumps(buffered), json.dumps(review), logs, archive):
             assert all(secret not in output for secret in ("private-", "provider.invalid"))
+    finally:
+        controller.unsubscribe(queue)
+
+
+@pytest.mark.asyncio
+async def test_direct_task_bus_projects_only_safe_envelope_metadata(api):
+    client, controller = api
+    run = controller._state.run_id
+    event = {"type": "execution.task.running", "run_id": run, "payload": _task_metadata(run)}
+    review = []
+    controller.review_event_sink = review.append
+    queue = controller.subscribe()
+    valid = {"event_id": "evt-20261208T102030Z-a1b2", "experiment_id": controller._state.experiment_id,
+             "timestamp_stage": "design", "ts": "2026-12-08T10:20:30.123456+00:00",
+             "timestamp": "2026-12-08T10:20:30.123456Z"}
+    try:
+        await controller._broadcast_event({**event, **valid})
+        await controller._broadcast_event({**event, **{key: {"token": "private-outer-value"} for key in valid}})
+        await controller._broadcast_event({**event, **dict.fromkeys(valid, "private-scalar-value")})
+        url = f"/api/runs/{run}/events?limit=3"
+        buffered = client.get(url).json()["events"]
+        assert buffered == review == [queue.get_nowait(), queue.get_nowait(), queue.get_nowait()]
+        assert client.get(url).json()["events"] == buffered
+        assert {key: buffered[0][key] for key in valid} == valid
+        for delivered in buffered[1:]:
+            assert not valid.keys() & delivered.keys()
+            assert delivered["payload"]["task_id"] == "task-3"
     finally:
         controller.unsubscribe(queue)
 
@@ -165,20 +192,20 @@ async def test_late_task_events_do_not_reach_any_new_run_sink(api, seam):
         return {p: p.read_bytes() for p in controller._deps.run_root.glob("*/runtime/loops/*/events.jsonl")}
     original_archives = archives()
     try:
-        for payload in (_task_metadata(previous.run_id), {"task_id": "unscoped"}):
-            event = {"type": "execution.task.running", "payload": payload}
+        kind = {"type": "execution.task.running"}
+        for event in ({**kind, "payload": _task_metadata(previous.run_id)},
+                      {**kind, "payload": {"task_id": "unscoped"}},
+                      {**kind, "run_id": previous.run_id, "payload": _task_metadata("new-run")}):
             if seam == "agent":
                 await controller._emit_agent_execution_event(event)
             elif seam == "run-loop":
                 await current_loop._emit_execution_event(event)
                 await previous_loop._emit_execution_event(event)
             elif seam == "controller-log":
-                await controller.emit_runtime_event(event_type=event["type"], message="late", payload=payload)
+                await controller.emit_runtime_event(event_type=event["type"], message="late", payload=event["payload"],
+                                                    run_id=event.get("run_id"))
             else:
-                await controller._broadcast_event({**event, "run_id": "new-run", "message": "late"})
-        # A correct task payload in an incorrectly stamped envelope is also foreign.
-        await controller._broadcast_event({"type": "execution.task.running", "run_id": previous.run_id,
-                                           "payload": _task_metadata("new-run")})
+                await controller._broadcast_event({"run_id": "new-run", **event, "message": "late"})
         assert {p: p.read_bytes() if p.exists() else None for p in before} == before
         assert archives() == original_archives
         assert not review and queue.empty() and controller.recent_events() == baseline

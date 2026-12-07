@@ -54,6 +54,8 @@ def task_event_type(event: dict) -> str:
 
 
 def current_task_event_payload(event: dict, run_id: str) -> dict | None:
+    if event.get("run_id", run_id) != run_id:
+        return None  # Never overwrite an explicit, conflicting envelope identity.
     payload = project_task_metadata(event.get("payload"))
     if task_event_type(event) in _EVENTS and payload.get("run_id") == run_id:
         return payload
