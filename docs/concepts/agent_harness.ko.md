@@ -14,6 +14,8 @@ source_of_truth:
   - runtime/agents/design/execution.py
   - runtime/agents/harness/integration.py
   - runtime/agents/harness/owner_decision.py
+  - runtime/agents/harness/owner_lifecycle.py
+  - runtime/agents/harness/projection.py
   - runtime/deploy/nemoclaw-vllm.yaml
   - runtime/agents/harness/tasks.py
   - runtime/agents/core/knowledge/context.py
@@ -25,14 +27,15 @@ source_of_truth:
   - runtime/app/llm_connections.py
   - runtime/app/main.py
   - runtime/web/static/module_execution_editor.js
-last_verified: 2026-12-07
-verified_against: working-tree
+last_verified: 2026-12-08
+verified_against: 81c475537d68950ee81287aade9629dfbbad328a
 related_docs:
   - docs/concepts/agent_harness.en.md
   - system/runtime/agent_harness.md
   - docs/tutorials/user_manual.ko.md
   - system/modularity.md
   - system/runtime/evidence/agent_harness_validation.md
+  - system/runtime/evidence/owner_task_lifecycle_validation.md
   - system/runtime/evidence/native_design_tools_validation.md
   - system/runtime/llm_concurrency.md
   - system/runtime/runtime_ide.md
@@ -88,6 +91,11 @@ supersedes: []
 각 에이전트의 코드입니다. 모듈 내부의 판단이 그래프를 바꾸거나 다른 단계 또는
 장비에 대한 권한을 부여하지는 않습니다.
 
+설치된 그래프의 열 가지 담당 모듈(Orchestrator, Design, Specimen, Vision,
+Manipulation, Equipment, Analysis, Knowledge, BO, Guardian)은 추론 호출 여부와
+관계없이 연결된 그래프 호출 하나를 태스크 하나로 기록합니다. 독립 채팅·자료 정리,
+운영자 승인, 인라인 안전 검사는 이 그래프 태스크에 포함되지 않습니다.
+
 | 책임 | 현재 AX4LAB의 경계 |
 |---|---|
 | 태스크와 판단 | 그래프가 해당 에이전트를 호출하면 담당 코드가 입력을 구성하고, 필요한 경우 모델을 호출한 뒤 판단을 검증하고 결과를 반환합니다. [Design](../../runtime/agents/design/decision.py)은 텍스트 JSON 요청과 명시적으로 활성화한 네이티브 도구 호출에 같은 담당 모듈의 검증을 적용합니다. |
@@ -104,7 +112,7 @@ supersedes: []
 ## 현재 데이터 흐름
 
 Design은 그대로 `prepare → decide → finalize / owner_review` 순서로 실행됩니다.
-하네스를 켜면 기존 판단이 원본과 분리한 입력 스냅샷을 받아 태스크 하나에서
+판단 하네스를 켜면 기존 판단이 원본과 분리한 입력 스냅샷을 받아 Design 호출의 하위 태스크에서
 수행됩니다. 실제 실험 상태에 결과를 반영할 때까지 현재 Design 입력이 바뀌지
 않았는지 확인하므로, 이전 입력으로 만든 결과는 인계되지 않습니다.
 
@@ -128,7 +136,7 @@ BO의 실제 동작 선택은 공용 판단 어댑터를 사용합니다. 현재
 실행은 기존 담당 코드가 수행하며, 어댑터가 장비를 직접 움직이지 않습니다.
 
 이 경로들은 동시 추론 두 건, 엔드포인트 고정, 요청별 컨텍스트 검사를 공유합니다.
-다만 Design처럼 별도 태스크로 등록되거나 태스크 저널이 추가되는 것은 아닙니다.
+그래프 호출에서는 담당 모듈의 태스크 안에서 수행되며, 추론할 때마다 하위 태스크를 만들지는 않습니다.
 기존 조회 루프와 단일 승인 단계의 구분도 유지합니다. Guardian의 설명문과
 고정 스키마 집필 요청은 가짜 도구로 바꾸지 않고 원래 형식을 사용합니다.
 
@@ -154,7 +162,7 @@ AX4LAB 태스크·런 API는 자체 컨트롤러와 런 규약에 따라 수행�
 
 ## 호환성과 실행 경계
 
-하네스를 끄면 기존 담당 모듈의 판단과 라우팅 정책이 유지됩니다. 켜면 설정상 가장
+판단 하네스를 끄면 기존 담당 모듈의 판단과 라우팅 정책이 유지됩니다. 켜면 설정상 가장
 먼저 시도할 등록된 vLLM 또는 OpenAI 엔드포인트를 고정하며, 다른
 엔드포인트로 우회하지 않습니다.
 [`module.harness` 설정과 저널 조회](../../system/runtime/agent_harness.md)에서
@@ -162,10 +170,17 @@ YAML 예시와 연결 검증 방식을 확인할 수 있습니다.
 
 ## 현재 한계와 미지원 기능
 
-판단과 검증 경로는 여전히 역할별로 구현되어 있습니다. 공개 태스크 HTTP/SSE
-API나 모델 기반 자동 요약은 제공하지 않습니다. 네이티브 호출은 명시된 역할별
+판단과 검증은 역할별이며, 태스크 제어 API와 모델 기반 자동 요약은 제공하지 않습니다.
+새로고침 후 기존 `GET /api/runs/{run_id}`의 `task_snapshots`로 상태를 읽을 수 있습니다.
+재시작 뒤 끝나지 않은 저널 기록은 중단으로 표시되며 재개되지 않습니다.
+태스크 취소는 장비 정지 확인이 아닙니다. 네이티브 호출은 명시된 역할별
 선택에 적용되며, 임의의 ToolRegistry 동작이나 모든 설명·집필 요청에 적용되지는
 않습니다. 선택한 엔드포인트가 네이티브 도구 호출을 지원해야 합니다.
+
+Equipment는 현재 시험 조건과 시편·배치·정지 증거를 받습니다. 종료 검토에는
+실행 결과와 CSV 검사, 화면이 추가됩니다. 같은 실행에서 변하지 않은 제작
+이력은 참조할 수 있습니다. 원본 감사 기록은 남으며, 필요한 증거가 입력
+한도를 넘으면 전송하지 않고 검토를 요청합니다.
 
 ## 모델 메모리
 
@@ -178,7 +193,8 @@ API나 모델 기반 자동 요약은 제공하지 않습니다. 네이티브 �
 
 ## 검증 범위
 
-이 문서는 아직 커밋하지 않은 현재 작업 코드(`working-tree`)를 기준으로 합니다.
+[격리 검증 기록](../../system/runtime/evidence/owner_task_lifecycle_validation.md)은
+`81c4755`의 그래프 및 API 계약을 다룹니다. 운영 환경에서의 실행 증명은 아닙니다.
 [역할별 네이티브·캐시 검증 기록](../../system/runtime/evidence/all_agent_native_kv_validation.md)에
 검증 범위, 측정 결과와 운영 반영 상태를 구분해 기록합니다.
 

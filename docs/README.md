@@ -107,7 +107,7 @@ when documents disagree; do not treat a past successful run as current device re
 |---|---|
 | Execution, routes and modes | [Current snapshot](../system/runtime/current_code_snapshot.md), [closed loop and pages](../system/runtime/closed_loop_and_pages_reference.md), [experiment API](../system/runtime/autonomous_experiment_runtime.md) |
 | Graph and module lifecycle | [LangGraph](../system/runtime/langgraph_runtime.md), [Runtime IDE](../system/runtime/runtime_ide.md), [modularity](../system/modularity.md), [packages](../runtime/packages/README.md) |
-| Module-local decision tasks | [Agent harness](concepts/agent_harness.en.md) → [Design decision tasks](../system/runtime/agent_harness.md), the opt-in runtime reference |
+| Graph-owner tasks and inference | [Agent harness](concepts/agent_harness.en.md) → [Task and decision runtime](../system/runtime/agent_harness.md) |
 | Models and credentials | [Agent program baseline](../system/runtime/agent_program_baseline.md), [API keys](../system/runtime/api_keys.md) |
 | Safety and recovery evidence | [Guardian](../system/runtime/guardian_graphwide_safety.md), [hardware alerts](gui/hardware_alert_lifecycle.md) |
 | Run persistence and playback | [Loop artifacts](../system/runtime/loop_artifact_archiving.md), [read-only Replay](gui/run_replay.md) |

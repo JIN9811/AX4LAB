@@ -7,6 +7,7 @@ audience: [researcher, reviewer, operator, developer, safety_reviewer]
 scope: [agents, guardian, safety_control_plane]
 summary: Current contract for graph-wide risk review, incidents, approvals, safety budgets, and continue/stop/error routing.
 source_of_truth:
+  - runtime/agents/harness/owner_lifecycle.py
   - runtime/agents/core/guardian/agent.py
   - runtime/agents/core/guardian/decision.py
   - runtime/agents/core/guardian/execution.py
@@ -20,8 +21,8 @@ source_of_truth:
   - runtime/policies/guardian_gate.py
   - runtime/app/controller.py
   - runtime/app/main.py
-last_verified: 2026-09-29
-verified_against: dd0d772
+last_verified: 2026-12-08
+verified_against: 81c475537d68950ee81287aade9629dfbbad328a
 related_docs:
   - system/agents/README.md
   - system/agents/agent_api_connection_matrix.md
@@ -200,6 +201,10 @@ by Orchestrator.
 
 ## Internal Execution
 
+The scheduled Guardian graph tick has an invocation record. Inline interlocks,
+approval and emergency-stop paths are not queued as graph tasks; advisory
+model prose does not acquire their authority.
+
 | Step | Kind | Consumes | Produces/decides | Failure boundary |
 |---|---|---|---|---|
 | `01_check_safety_gates` | internal | stage/risk/evidence/health | pass/block/review facts | unknown or failed gate is not allow |
@@ -340,6 +345,10 @@ server-side requests. Incident-note APIs append operator context without
 rewriting the original incident.
 
 ## Current Verification
+
+The graph-task boundary was checked at `81c4755`; see the [isolated lifecycle
+record](../runtime/evidence/owner_task_lifecycle_validation.md). Other dated
+verification below retains its original scope.
 
 The 2026-09-14 core-owner plan regression passed 150 focused owner, declaration,
 package, and module-API tests with 10 existing warning messages; the Package

@@ -7,6 +7,7 @@ audience: [researcher, reviewer, developer, operator, maintainer]
 scope: [agents, knowledge, ontology, markdown_memory, scoped_rag, experiment_evidence, source_curation]
 summary: Ontology-guided Markdown knowledge, source-backed LLM curation, scoped retrieval and preserved research-memory contracts.
 source_of_truth:
+  - runtime/agents/harness/owner_lifecycle.py
   - runtime/agents/core/knowledge/agent.py
   - runtime/agents/core/knowledge/decision.py
   - runtime/agents/core/knowledge/execution.py
@@ -31,8 +32,8 @@ source_of_truth:
   - runtime/utils/agent_artifact_archive.py
   - runtime/graphs/modules/knowledge/module.yaml
   - runtime/graphs/modules/knowledge/ui.yaml
-last_verified: 2026-09-29
-verified_against: dd0d772
+last_verified: 2026-12-08
+verified_against: 81c475537d68950ee81287aade9629dfbbad328a
 related_docs:
   - system/knowledge/wiki_memory.md
   - system/knowledge/publication.md
@@ -163,6 +164,9 @@ deterministic preservation hook and cannot replay an agent.
 | Out | `knowledge_report.v1`, typed memory/pattern/performance records | Reports, workspace and local memory |
 
 ## Internal Workflow
+
+The [task journal](../runtime/agent_harness.md) tracks the bound graph tick,
+not standalone library intake, curation, queries or operator memory.
 
 1. Persist a copy of current Analysis intake before any LLM call.
 2. Freeze source identities and caller scope; expose only evidence inspection initially.
@@ -401,6 +405,10 @@ Markdown retrieval remain available.
   Legacy records remain available for historical reference under the old-version policy.
 
 ## Artifacts and Verification
+
+The graph-task boundary was checked at `81c4755`; see the [isolated lifecycle
+record](../runtime/evidence/owner_task_lifecycle_validation.md). Other dated
+verification below retains its original scope.
 
 The 2026-09-14 core-owner plan regression passed 150 focused owner, declaration,
 package, and module-API tests with 10 existing warning messages; the Package

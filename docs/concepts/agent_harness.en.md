@@ -14,6 +14,8 @@ source_of_truth:
   - runtime/agents/design/execution.py
   - runtime/agents/harness/integration.py
   - runtime/agents/harness/owner_decision.py
+  - runtime/agents/harness/owner_lifecycle.py
+  - runtime/agents/harness/projection.py
   - runtime/deploy/nemoclaw-vllm.yaml
   - runtime/agents/harness/tasks.py
   - runtime/agents/core/knowledge/context.py
@@ -25,14 +27,15 @@ source_of_truth:
   - runtime/app/llm_connections.py
   - runtime/app/main.py
   - runtime/web/static/module_execution_editor.js
-last_verified: 2026-12-07
-verified_against: working-tree
+last_verified: 2026-12-08
+verified_against: 81c475537d68950ee81287aade9629dfbbad328a
 related_docs:
   - docs/concepts/agent_harness.ko.md
   - system/runtime/agent_harness.md
   - docs/tutorials/user_manual.en.md
   - system/modularity.md
   - system/runtime/evidence/agent_harness_validation.md
+  - system/runtime/evidence/owner_task_lifecycle_validation.md
   - system/runtime/evidence/native_design_tools_validation.md
   - system/runtime/llm_concurrency.md
   - system/runtime/runtime_ide.md
@@ -89,6 +92,11 @@ experiment-stage order, transitions, and handoffs. Within an invoked stage,
 the agent's own code handles decisions and validation. A module-local decision
 does not change the graph or grant another stage or device authority.
 
+All ten installed graph owners (Orchestrator, Design, Specimen, Vision,
+Manipulation, Equipment, Analysis, Knowledge, BO and Guardian) track each bound
+invocation as one task, whether or not it calls a model. Standalone chat,
+curation, approvals and inline safety gates are not graph invocations.
+
 | Responsibility | Current AX4LAB boundary |
 |---|---|
 | Task and decision | The graph invokes the relevant agent contract. Owner-specific code prepares inputs, calls the model where applicable, validates the decision, and returns a result. [Design](../../runtime/agents/design/decision.py) accepts either text-JSON proposals or explicitly enabled native tool calls through the same owner checks. |
@@ -106,7 +114,7 @@ or advance a second experiment stage.
 
 Design still follows `prepare → decide → finalize / owner_review`. With the
 harness enabled, its existing decision processes a detached snapshot inside
-one scheduled task. The live Design inputs are checked through the actual
+one child task of the tracked Design invocation. The live Design inputs are checked through the actual
 experiment-state merge; an obsolete result cannot become a handoff.
 
 With `module.harness.tool_protocol: native`, the model may request candidate
@@ -130,9 +138,9 @@ response into the existing decision contract. Existing evidence checks and
 dispatch remain in charge; a proposed device action is not executed by the
 adapter.
 
-These checkpoints share the two-call inference limit, endpoint pinning and
-request-local context admission. They do **not** become Design-style scheduled
-tasks or acquire its task journals. Existing read loops remain loops; an
+These checkpoints run inside their graph owner's task; each inference call
+does not create a child task. They share the two-call inference limit,
+endpoint pinning and request-local context admission. Existing read loops remain loops; an
 approval checkpoint still makes one selection. Guardian advisory text and
 fixed-schema authoring keep their original formats rather than fake tools.
 
@@ -159,7 +167,7 @@ covers registration, routing, and credential boundaries.
 
 ## Compatibility Boundaries
 
-When the harness is off, the owner keeps its previous decision and routing policy.
+When the inference harness is off, the owner keeps its previous decision and routing policy.
 When enabled, it pins the first configured registered vLLM or OpenAI
 endpoint and does not fall back to another one. See
 [Agent decision runtime](../../system/runtime/agent_harness.md) for the exact
@@ -168,9 +176,17 @@ endpoint and does not fall back to another one. See
 ## Limitations and Known Gaps
 
 Decision and validation paths remain owner-specific. The scheduler does not
-implement public task HTTP/SSE or model-assisted summarization. Native calls
+provide task-control endpoints or model-assisted summarization. Read
+`task_snapshots` on the existing `GET /api/runs/{run_id}` after a refresh.
+After restart an unfinished durable record is interrupted, not resumed.
+Cancellation is not confirmation that equipment stopped. Native calls
 cover the documented owner choices, not arbitrary ToolRegistry operations or
 every prose/authoring call. The selected endpoint must support native tools.
+
+Equipment receives current test conditions, scoped specimen/placement and stop
+evidence; terminal review adds the actual execution, CSV checks and screen.
+Unchanged fabrication history can be referenced within the same live workflow.
+The original audit remains available, and oversized evidence is held for review.
 
 ## Model memory
 
@@ -184,7 +200,8 @@ separates cache reservation, measured usage and unified host memory.
 
 ## Verification
 
-This revision describes local uncommitted implementation (`working-tree`).
+The [isolated lifecycle validation](../../system/runtime/evidence/owner_task_lifecycle_validation.md)
+describes the graph and API contracts at `81c4755`, not a deployed run.
 See the [owner-native and cache validation record](../../system/runtime/evidence/all_agent_native_kv_validation.md)
 for current coverage, measured results and deployment status.
 

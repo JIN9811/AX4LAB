@@ -7,6 +7,7 @@ audience: [researcher, operator, developer, maintainer]
 scope: [agents, equipment, pyautogui, equipment_runtime, vision_link]
 summary: Equipment-owned bounded Flow selection and terminal multimodal review over the existing Linux Runtime and local or Windows workers.
 source_of_truth:
+  - runtime/agents/harness/owner_lifecycle.py
   - runtime/agents/equipment/agent.py
   - runtime/agents/equipment/workflow.py
   - runtime/agents/equipment/decision.py
@@ -24,8 +25,8 @@ source_of_truth:
   - runtime/packages/agents/equipment/package.yaml
   - runtime/graphs/modules/equipment/module.yaml
   - runtime/graphs/modules/equipment/ui.yaml
-last_verified: 2026-09-29
-verified_against: dd0d772
+last_verified: 2026-12-08
+verified_against: 81c475537d68950ee81287aade9629dfbbad328a
 related_docs:
   - system/device_bridges/windows_pyautogui_bridge.md
   - system/hardware/windows_pyautogui_equipment_agent_guideline.md
@@ -441,6 +442,18 @@ references, mock output, timeout, stop or changed scope invalidate the request.
 return `deterministic_test` with `llm_used: false`; it is neither model nor visual
 or physical validation.
 
+For a native checkpoint the offered function schema carries the exact proposal;
+the model is not sent a second JSON option list. The select view uses the
+published fabrication handoff, test conditions, configured Flow/Skills and
+current robot-stop/UTM evidence. Historic pickup observations are not current
+placement or stop proof. A terminal/recovery view may reference historical
+inputs only when they match the accepted selection of this same live workflow
+invocation. The current execution, image, CSV checks, constraints and scope
+remain decision inputs. A journal row or a recovered run cannot substitute for
+that live selection. The audit and domain validation retain their full inputs;
+an oversized protected request still stops before HTTP. See the
+[isolated validation record](../runtime/evidence/owner_task_lifecycle_validation.md).
+
 The resolved all-virtual `virtual_bridge` profile executes the existing decision
 and workflow path against the Windows simulator, including its generated CSV and
 readiness evidence. It does not replace the owner with successful preflight or
@@ -482,6 +495,10 @@ force recovery, or relax the exact-request validator. No equipment-specific erro
 string or experimental condition is embedded to make a probe pass.
 
 ### Duplicate prevention and recovery limits
+
+Only the bounded, non-effect `recover_wait` timer cooperatively releases a
+graph-task slot. It does not release a device claim or prove that a timed-out
+worker settled; workflow receipts and independent effect evidence still govern retry.
 
 Before any awaited decision, the existing Runtime creates a durable claim in its
 isolated `workflow_decisions` namespace for run/loop/specimen. Repeated invocation
@@ -631,6 +648,10 @@ Model output grants no arbitrary PyAutoGUI/shell authority. Existing bridge and
 Guardian/operator stop paths remain authoritative.
 
 ## Current Verification and Known Limits
+
+The graph-task boundary was checked at `81c4755`; see the [isolated lifecycle
+record](../runtime/evidence/owner_task_lifecycle_validation.md). Other dated
+verification below retains its original scope.
 
 ### Opt-in computer-use execution (2026-10-26)
 

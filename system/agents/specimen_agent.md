@@ -7,6 +7,7 @@ audience: [researcher, operator, developer, maintainer]
 scope: [agents, specimen, manufacturing, printer_connection]
 summary: Current contract for geometry, manufacturing QA, printer preparation, fabrication evidence, and specimen handoff.
 source_of_truth:
+  - runtime/agents/harness/owner_lifecycle.py
   - runtime/agents/specimen/agent.py
   - runtime/agents/specimen/decision.py
   - runtime/agents/specimen/execution.py
@@ -23,8 +24,8 @@ source_of_truth:
   - runtime/packages/agents/specimen/package.yaml
   - runtime/app/main.py
   - runtime/web/static/planning.js
-last_verified: 2026-09-29
-verified_against: dd0d772
+last_verified: 2026-12-08
+verified_against: 81c475537d68950ee81287aade9629dfbbad328a
 related_docs:
   - system/agents/README.md
   - system/agents/agent_api_connection_matrix.md
@@ -377,6 +378,11 @@ operator selection, not a silent fallback.
 
 ## Safety and Recovery
 
+The tracked graph invocation releases its runnable slot while awaiting its
+once-dispatched `experiment.evaluate` callback. It rechecks the admitted
+intent and stop state before consuming the result. Cancellation or a missing
+reply does not prove fabrication stopped or authorize another attempt.
+
 Physical start requires:
 
 - validated artifacts and safe printer state;
@@ -447,6 +453,10 @@ explicit `agent_status.specimen_agent.state = "done"` and `success = true`.
 Running, waiting, approval and error displays retain their existing precedence.
 
 ## Artifacts and Verification
+
+The graph-task boundary was checked at `81c4755`; see the [isolated lifecycle
+record](../runtime/evidence/owner_task_lifecycle_validation.md). Other dated
+verification below retains its original scope.
 
 Recorded non-actuating checks cover the virtual-bridge, installed-printer and
 physical-print preparation prefixes with device transports intercepted.
