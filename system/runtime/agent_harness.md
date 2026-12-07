@@ -9,6 +9,7 @@ summary: Opt-in Design decision tasks share two runnable slots without changing 
 source_of_truth:
   - runtime/agents/harness
   - runtime/graphs/schema.py
+  - runtime/agents/design/agent.py
   - runtime/agents/design/execution.py
   - runtime/agents/design/decision.py
   - runtime/orchestrator/langgraph_runtime.py
@@ -16,9 +17,10 @@ source_of_truth:
   - runtime/app/bootstrap.py
   - runtime/backends/vllm_client.py
   - runtime/backends/openai_client.py
+  - runtime/web/static/module_execution_editor.js
   - runtime/tests/unit/test_agent_harness_integration.py
 last_verified: 2026-12-07
-verified_against: 48ad3c7
+verified_against: 31a2183
 related_docs:
   - docs/concepts/agent_harness.en.md
   - docs/concepts/agent_harness.ko.md
@@ -92,7 +94,9 @@ and private binding again before sending; a managed vLLM target may resolve its
 address dynamically. The pin is reconciled again when the worker settles and
 before its result is returned. A superseded binding cannot authorize a handoff.
 Failed requests and binding changes do not retry on a different endpoint.
-Model names alone do not identify registrations.
+Model names alone do not identify registrations. If the initial registered
+route is missing or invalid, Design returns its normal invalid decision for
+owner review: no model call, no submitted task and no task receipt.
 
 The task receipt's `endpoint_revision` is an opaque stamp of selected routing
 coordinates (provider, registration, configured destination, wire model and
@@ -102,9 +106,13 @@ values are never included in this stamp; a credential rotation still invalidates
 a pending task through a separate, private comparison.
 
 Design also binds its authoritative experiment spec, run/cycle, goal, mode and
-owner inputs during preparation. It rechecks them when deciding, accepting the
-result and entering finalization. A same-run constraint change can therefore
-invalidate a pending selection even if its detached candidate data did not change.
+owner inputs during preparation. It rechecks them when a queued task starts,
+before request delivery and when a response arrives. A request already sent
+cannot be recalled; a superseded response cannot start another round or
+authorize a selection. After finalization and graph observers, the owner checks
+the same revision again. The outer LangGraph stage compares it synchronously at
+state merge **after** artifact registration, then publishes candidate readiness.
+A changed spec is not overwritten, and provisional artifacts are not a handoff.
 
 The fully rendered system and user prompts are measured in UTF-8 bytes. Input
 bytes plus overhead plus the output reservation must fit the configured window.
@@ -116,9 +124,11 @@ additional LLM pass, general shell or new task HTTP/SSE API.
 
 ## Inspect a decision
 
-The existing execution sink emits `execution.task.*` lifecycle records, tagged
-with the actual graph revision, node ID, run, cycle and invocation. These are
-not graph/node completions. For a returned Design decision, inspect
+The run event bus receives `execution.task.*` lifecycle records tagged with
+the actual graph revision, node ID, run, cycle and invocation. The Runtime IDE's
+scoped node event list filters for graph traces and does **not** display these
+task records. Its node statuses continue to come from real graph-node events.
+For a returned Design decision with an admitted task, inspect
 `result.data["design_report"]["design_decision"]["harness_task"]`.
 `status: completed` there means the **task returned**; consult the Design
 decision status and handoff report to distinguish acceptance, owner review
@@ -142,6 +152,11 @@ Journal reads and writes use a verified directory descriptor. Rotating or
 replacing an active journal directory invalidates its reference; later events
 are not redirected into the replacement.
 Detailed decision evidence stays in existing owner artifacts.
+
+When a run goes idle its journal writer closes. The next task scans the journal
+for its last sequence number before appending. Repeated idle periods in a long
+run increase cumulative read time. A directory-identity-aware checkpoint or
+bounded cache is deferred until measured run sizes or loop latency warrant it.
 
 ## Verification and limits
 
