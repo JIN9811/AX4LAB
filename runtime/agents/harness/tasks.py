@@ -9,6 +9,7 @@ import json
 import re
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
+from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -23,6 +24,7 @@ _INPUT_LIMIT = 1024 * 1024
 _MESSAGE_LIMIT = 64 * 1024
 _LIVE_LIMIT = 128
 _HISTORY_LIMIT = 256
+_UNCONFIRMED = "task completion could not be confirmed in journal"
 
 
 def _identifier(value: str, *, optional: bool = False) -> None:
@@ -147,42 +149,39 @@ class TaskContext:
         if len(specs) + len(pool._live) > _LIVE_LIMIT:
             raise RuntimeError("too many unfinished tasks")
         inputs = [(s, _encode(s.payload, _INPUT_LIMIT)) for s in specs]
-        pool._yield(owner, "waiting_for_children")
-        children = [asyncio.create_task(pool._execute(owner.scope, spec, raw, owner,
-                                                      owner.journal, owner.emit, None))
-                    for spec, raw in inputs]
-        group = asyncio.gather(*children)
-        try:
-            return await asyncio.shield(group)
-        finally:
-            # A failed sibling, cancelled join, or owner exit cannot orphan work.
-            for child in children:
-                if not child.done() and not child.cancelling():
-                    child.cancel()
-            settled = asyncio.gather(*children, return_exceptions=True)
-            interrupted = False
-            while not settled.done():
-                try:
-                    await asyncio.shield(settled)
-                except asyncio.CancelledError:
-                    # Subsequent cancellation of the owner must not inject a
-                    # second cancellation into a child's asynchronous finally.
-                    interrupted = True
-            if not group.cancelled():
-                group.exception()  # Retrieve a failed join even on owner cancel.
-            await pool._reenter(owner)
-            if interrupted:
-                raise asyncio.CancelledError
+        async with pool._suspend(owner, "waiting_for_children"):
+            children = []
+            group = None
+            try:
+                for spec, raw in inputs:
+                    children.append(asyncio.create_task(pool._execute(
+                        owner.scope, spec, raw, owner, owner.journal, owner.emit, None)))
+                group = asyncio.gather(*children)
+                return await asyncio.shield(group)
+            finally:
+                # A failed sibling, cancelled join, or owner exit cannot orphan work.
+                for child in children:
+                    if not child.done() and not child.cancelling():
+                        child.cancel()
+                settled = asyncio.gather(*children, return_exceptions=True)
+                interrupted = False
+                while not settled.done():
+                    try:
+                        await asyncio.shield(settled)
+                    except asyncio.CancelledError:
+                        # Do not inject a second cancellation into a child's finally.
+                        interrupted = True
+                if group is not None and not group.cancelled():
+                    group.exception()  # Retrieve a failed join even on owner cancel.
+                if interrupted:
+                    raise asyncio.CancelledError
 
     async def receive_message(self) -> dict:
         self._check_owner()
         pool, owner = self._coordinator, self._live
         if owner.mailbox.empty():
-            pool._yield(owner, "waiting_for_input")
-            try:
+            async with pool._suspend(owner, "waiting_for_input"):
                 message_id, raw = await owner.mailbox.get()
-            finally:
-                await pool._reenter(owner)
         else:
             message_id, raw = owner.mailbox.get_nowait()
         pool._event(owner, "message_received", message_ref=message_id)
@@ -222,13 +221,13 @@ class HarnessCoordinator:
             return dict(self._live[task_id].event)
         return dict(self._history[task_id][0])
 
-    def _event(self, task, kind, **fields):
+    def _event(self, task, kind, *, persist=True, **fields):
         self._seq += 1
         event = {**asdict(task.scope), "schema_version": 1, "task_id": task.task_id,
                  "parent_task_id": task.parent_task_id, "name": task.name, "depth": task.depth,
                  "status": task.status, "event_type": f"execution.task.{kind}",
-                 "sequence": self._seq, **fields}
-        if task.journal is not None:
+                 "sequence": self._seq if persist else None, **fields}
+        if task.journal is not None and persist:
             event = task.journal.append(event)
         task.event = event
         if task.emit is None:
@@ -260,13 +259,22 @@ class HarnessCoordinator:
             task.held = False
             self._slots.release()
 
-    def _yield(self, task, state):
-        self._release(task)
+    @asynccontextmanager
+    async def _suspend(self, task, state):
+        # A failed write before yield still belongs to the running handler.
         self._transition(task, state)
+        self._release(task)
+        try:
+            yield
+        finally:
+            try:
+                self._transition(task, "queued")
+            finally:
+                # Also reacquire on accounting/journal failure before exposing
+                # the exception to user code.
+                await self._reenter(task)
 
     async def _reenter(self, task):
-        # Even an exception caught by the handler resumes with its own permit.
-        self._transition(task, "queued")
         cancelled = False
         while not task.held:
             try:
@@ -327,6 +335,8 @@ class HarnessCoordinator:
                     raise asyncio.CancelledError
                 if state == "failed":
                     raise RuntimeError("original task failed")
+                if state == "unconfirmed":
+                    raise RuntimeError(_UNCONFIRMED)
                 return json.loads(data)
             # Retain digest-only tombstones. Exhaustion is a rejection, not
             # silent re-execution of an evicted command.
@@ -374,6 +384,17 @@ class HarnessCoordinator:
             self._release(task)
             try:
                 self._transition(task, state)
+            except Exception as exc:
+                # A completed handler is not a confirmed success if its
+                # required terminal record failed. Never retry the action or
+                # write a speculative replacement to the same broken journal.
+                # Existing handler exceptions and cancellation keep precedence.
+                if state == "completed":
+                    state, data = "unconfirmed", None
+                task.status = "cancelled" if state == "cancelled" else "failed"
+                self._event(task, task.status, persist=False, journal_status="unconfirmed")
+                if state == "unconfirmed":
+                    raise RuntimeError(_UNCONFIRMED) from exc
             finally:
                 _ACTIVE.reset(token)
                 del self._live[task.task_id]

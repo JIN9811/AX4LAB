@@ -442,3 +442,97 @@ async def test_parent_cancel_during_failed_child_cleanup_waits_for_cleanup(api, 
     with pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(job, 1)
     assert cleaned == ["child", "parent"]
+
+
+@pytest.mark.parametrize("operation", ["receive", "children"])
+@pytest.mark.parametrize("failure", ["yield", "reenter"])
+async def test_journal_failure_cannot_return_unpermitted_to_handler(
+        api, scope, tmp_path, monkeypatch, operation, failure):
+    pool = api.HarnessCoordinator(1)
+    real_append = api.Journal.append
+    waiting = asyncio.Event()
+    observed = []
+    ids = []
+
+    def append(journal, metadata):
+        if metadata["name"] == "parent":
+            if metadata["status"].startswith("waiting_for_"):
+                waiting.set()
+                if failure == "yield":
+                    raise OSError("fault injection on wait")
+            if waiting.is_set() and metadata["status"] == "queued" and failure == "reenter":
+                raise OSError("fault injection on reacquisition")
+        return real_append(journal, metadata)
+
+    monkeypatch.setattr(api.Journal, "append", append)
+    async def child(ctx):
+        return {}
+    async def parent(ctx):
+        ids.append(ctx.task_id)
+        try:
+            if operation == "receive":
+                await ctx.receive_message()
+            else:
+                await ctx.run_children([api.TaskSpec("child", {}, child)])
+        finally:
+            observed.append(pool.status()["active_count"])
+
+    job = asyncio.create_task(pool.run(scope, api.TaskSpec("parent", {}, parent),
+                                       journal_dir=tmp_path))
+    await asyncio.wait_for(waiting.wait(), 1)
+    if operation == "receive" and failure == "reenter":
+        assert pool.send_message(scope, ids[0], "wake", {})
+    with pytest.raises(OSError):
+        await asyncio.wait_for(job, 1)
+    assert observed == [1]
+    assert pool.status()["active_count"] == 0
+
+
+@pytest.mark.parametrize("worker_outcome", ["completed", "cancelled", "failed"])
+async def test_unconfirmed_terminal_record_fails_closed_and_does_not_rerun(
+        api, scope, tmp_path, monkeypatch, worker_outcome):
+    from agents.harness.journal import load_task_snapshots
+    pool = api.HarnessCoordinator()
+    real_append = api.Journal.append
+    def append(journal, metadata):
+        if metadata["status"] == worker_outcome:
+            raise OSError("private filesystem detail")
+        return real_append(journal, metadata)
+    monkeypatch.setattr(api.Journal, "append", append)
+    ids, events = [], []
+    release = asyncio.Event()
+    async def worker(ctx):
+        ids.append(ctx.task_id)
+        await release.wait()
+        if worker_outcome == "failed":
+            raise ValueError("worker error")
+        return {"result": "private data"}
+
+    spec = api.TaskSpec("work", {}, worker)
+    async def run():
+        return await pool.run(scope, spec, journal_dir=tmp_path, idempotency_key="only-once",
+                              emit=events.append)
+    first, duplicate = (asyncio.create_task(run()) for _ in range(2))
+    await spin_until(lambda: ids)
+    if worker_outcome == "cancelled":
+        assert pool.cancel(scope, ids[0])
+    release.set()
+    original, concurrent = await asyncio.gather(first, duplicate, return_exceptions=True)
+    if worker_outcome == "completed":
+        assert isinstance(original, RuntimeError) and "journal" in str(original)
+        assert type(original) is type(concurrent) and str(original) == str(concurrent)
+    elif worker_outcome == "cancelled":
+        assert isinstance(original, asyncio.CancelledError)
+        assert isinstance(concurrent, asyncio.CancelledError)
+    else:
+        assert isinstance(original, ValueError) and str(original) == "worker error"
+        assert isinstance(concurrent, RuntimeError) and "failed" in str(concurrent)
+    with pytest.raises(type(concurrent)):
+        await run()
+    assert len(ids) == 1 and pool.status()["active_count"] == 0
+    snapshot = pool.snapshot(ids[0])
+    assert snapshot["status"] == ("cancelled" if worker_outcome == "cancelled" else "failed")
+    assert snapshot["journal_status"] == "unconfirmed"
+    assert events[-1] == snapshot
+    assert not any(e["status"] == "completed" for e in events)
+    assert load_task_snapshots(tmp_path)[0]["status"] == "interrupted"
