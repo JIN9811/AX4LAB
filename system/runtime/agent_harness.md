@@ -18,7 +18,7 @@ source_of_truth:
   - runtime/backends/openai_client.py
   - runtime/tests/unit/test_agent_harness_integration.py
 last_verified: 2026-12-07
-verified_against: a046b53
+verified_against: 48ad3c7
 related_docs:
   - docs/concepts/agent_harness.en.md
   - docs/concepts/agent_harness.ko.md
@@ -89,8 +89,22 @@ otherwise the normal route's first destination can be the configured OpenAI
 backend. Enabled sessions require a registered `endpoint:<id>` with a vLLM or
 OpenAI text adapter. They check the selected backend, endpoint registration
 and private binding again before sending; a managed vLLM target may resolve its
-address dynamically. Failed requests and binding changes do not retry on a
-different endpoint. Model names alone do not identify registrations.
+address dynamically. The pin is reconciled again when the worker settles and
+before its result is returned. A superseded binding cannot authorize a handoff.
+Failed requests and binding changes do not retry on a different endpoint.
+Model names alone do not identify registrations.
+
+The task receipt's `endpoint_revision` is an opaque stamp of selected routing
+coordinates (provider, registration, configured destination, wire model and
+management target). Equivalent coordinates produce the same stamp **within
+one runtime process**. The key is not persisted across restarts. Credential
+values are never included in this stamp; a credential rotation still invalidates
+a pending task through a separate, private comparison.
+
+Design also binds its authoritative experiment spec, run/cycle, goal, mode and
+owner inputs during preparation. It rechecks them when deciding, accepting the
+result and entering finalization. A same-run constraint change can therefore
+invalidate a pending selection even if its detached candidate data did not change.
 
 The fully rendered system and user prompts are measured in UTF-8 bytes. Input
 bytes plus overhead plus the output reservation must fit the configured window.
@@ -124,6 +138,9 @@ as interrupted, never resumed. It contains metadata, not model prompts, response
 credentials or URLs. The Design report carries a run-root-relative journal
 reference, not access permission. A terminal journal failure is unconfirmed
 (`sequence=None` on its notification); it is not a persisted acknowledgement.
+Journal reads and writes use a verified directory descriptor. Rotating or
+replacing an active journal directory invalidates its reference; later events
+are not redirected into the replacement.
 Detailed decision evidence stays in existing owner artifacts.
 
 ## Verification and limits
