@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import hashlib
 import importlib.util
+import json
 from pathlib import Path
 from textwrap import dedent
 
+import pytest
 import yaml
 
 
@@ -235,7 +238,11 @@ TEST_DEVICE_BRIDGE_SOURCE_CONTRACTS = {
         ("runtime/app/main.py", '@app.post("/api/lerobot/rollout/start")'),
     ),
     "windows_pyautogui": (
-        ("runtime/device_bridges/windows_pyautogui/tools.py", 'registry.register("equipment.pyautogui.run"'),
+        (
+            "runtime/device_bridges/windows_pyautogui/tools.py",
+            'for name in ("health", "run"):\n'
+            '    registry.register(f"equipment.pyautogui.{name}", handler)',
+        ),
         ("runtime/app/main.py", '@app.post("/api/equipment/windows/run-program")'),
     ),
     "utm_vision": (
@@ -248,14 +255,6 @@ TEST_DEVICE_BRIDGE_SOURCE_CONTRACTS = {
     ),
 }
 
-
-def test_windows_pyautogui_source_contract_tracks_canonical_module() -> None:
-    module = _load_validator()
-
-    assert module.DEVICE_BRIDGE_SOURCE_CONTRACTS["windows_pyautogui"][0] == (
-        "runtime/device_bridges/windows_pyautogui/tools.py",
-        'registry.register("equipment.pyautogui.run"',
-    )
 
 TEST_RUNTIME_IDE_SECTIONS = (
     "Summary",
@@ -425,6 +424,127 @@ def _load_validator():
     return module
 
 
+def _receipt_identity(content: str) -> dict[str, str | int]:
+    data = content.encode("utf-8")
+    return {"sha256": hashlib.sha256(data).hexdigest(), "size": len(data), "mode": "100644"}
+
+
+def _write_layout_inventory(root: Path, inventory: dict) -> Path:
+    return _write(root, "system/maintenance/repository_layout_manifest.json", json.dumps(inventory))
+
+
+@pytest.mark.parametrize("earlier_phase", [
+    "public_release", "ax4lab_naming", "latest_main_integration", "historical_documents",
+])
+def test_source_maintenance_receipt_supersedes_earlier_document_receipts(
+    tmp_path: Path, earlier_phase: str,
+) -> None:
+    module = _load_validator()
+    path = "docs/current.md"
+    earlier = _receipt_identity(VALID_INDEX + "\nFrozen content.\n")
+    current = VALID_INDEX + "\nEdited content.\n"
+    document = _write(tmp_path, path, current)
+    inventory = {
+        "entries": {path: {"destination": path, "disposition": "keep"}},
+        "source_maintenance": {
+            "base_revision": "b" * 40,
+            "files": {path: {"previous_identity": earlier, "current_identity": _receipt_identity(current)}},
+        },
+    }
+    old_receipt = {"previous_identity": _receipt_identity(VALID_INDEX), "current_identity": earlier}
+    if earlier_phase == "latest_main_integration":
+        inventory[earlier_phase] = {
+            "source_base": "1" * 40, "source_revision": "2" * 40, "destination_base": "3" * 40,
+            "records": [dict(old_receipt, old_path=path, new_path=path,
+                             previous_destination=path, destination=path, status="M")],
+        }
+    elif earlier_phase == "historical_documents":
+        inventory["move_revision"] = "a" * 40
+        inventory[earlier_phase] = {path: {
+            "original_path": path, "revision": "a" * 40, "sha256": earlier["sha256"],
+            "reason": "Retain reviewed evidence bytes", "references": [],
+        }}
+    else:
+        inventory[earlier_phase] = {"base_revision": "a" * 40, "files": {path: old_receipt}}
+    proof = _write_layout_inventory(tmp_path, inventory)
+    original_proof = proof.read_bytes()
+
+    assert module.validate_document(document, tmp_path) == []
+    assert proof.read_bytes() == original_proof
+    assert document.read_text(encoding="utf-8") == current
+
+
+@pytest.mark.parametrize("omitted", [False, True], ids=["stale-bytes", "omitted-source"])
+def test_source_maintenance_receipt_rejects_older_document_on_disk(
+    tmp_path: Path, omitted: bool,
+) -> None:
+    module = _load_validator()
+    path = "docs/current.md"
+    previous = VALID_INDEX + "\nFrozen content.\n"
+    earlier = _receipt_identity(previous)
+    document = _write(tmp_path, path, previous)
+    _write_layout_inventory(tmp_path, {
+        "entries": {path: {"destination": path, "disposition": "keep"}},
+        "public_release": {
+            "base_revision": "a" * 40,
+            "files": {path: {"previous_identity": None, "current_identity": earlier}},
+        },
+        "source_maintenance": {
+            "base_revision": "b" * 40,
+            "files": {path: {"previous_identity": earlier, "current_identity": (
+                None if omitted else _receipt_identity(VALID_INDEX + "\nEdited content.\n")
+            )}},
+        },
+    })
+
+    errors = module.validate_document(document, tmp_path)
+
+    assert len(errors) == 1
+    expected = "omitted source still exists" if omitted else "bytes/mode differ"
+    assert errors[0].startswith(f"{path}: Source maintenance")
+    assert expected in errors[0]
+
+
+def test_unrelated_source_maintenance_preserves_historical_evidence_checks(tmp_path: Path) -> None:
+    module = _load_validator()
+    original = "old/report.md"
+    path = "docs/archive/report.md"
+    content = VALID_INDEX + "\n[Reviewed source](source.md)\n"
+    document = _write(tmp_path, path, content)
+    _write(tmp_path, "docs/source.md", VALID_INDEX)
+    _write(tmp_path, "docs/current.md", VALID_INDEX)
+    identity = _receipt_identity(content)
+    proof = _write_layout_inventory(tmp_path, {
+        "entries": {
+            original: {"destination": path, "disposition": "move", "sha256": identity["sha256"]},
+            "old/source.md": {"destination": "docs/source.md", "disposition": "move"},
+        },
+        "move_revision": "a" * 40,
+        "historical_documents": {original: {
+            "original_path": original,
+            "revision": "a" * 40,
+            "reason": "Retain reviewed evidence bytes",
+            "sha256": identity["sha256"],
+            "references": [{"reference": "source.md", "base": "document",
+                            "original_target": "old/source.md", "current_target": "docs/source.md"}],
+        }},
+        "source_maintenance": {
+            "base_revision": "b" * 40,
+            "files": {"docs/current.md": {"previous_identity": None, "current_identity": _receipt_identity(VALID_INDEX)}},
+        },
+    })
+    original_proof = proof.read_bytes()
+
+    assert module.validate_document(document, tmp_path) == []
+    assert document.read_text(encoding="utf-8") == content
+
+    document.write_text(content + "\nUnreviewed edit.\n", encoding="utf-8")
+
+    errors = module.validate_document(document, tmp_path)
+    assert any("Historical bytes/provenance" in error for error in errors)
+    assert proof.read_bytes() == original_proof
+
+
 def test_split_front_matter_returns_metadata_and_body() -> None:
     module = _load_validator()
 
@@ -448,14 +568,12 @@ def test_hidden_metadata_has_same_contract() -> None:
 
 def test_hidden_metadata_rejects_unclosed_comment() -> None:
     module = _load_validator()
-    import pytest
     with pytest.raises(ValueError, match="unterminated"):
         module.split_front_matter("<!-- atr-doc\ndoc_type: index\n# Index\n")
 
 
 def test_hidden_metadata_requires_mapping() -> None:
     module = _load_validator()
-    import pytest
     with pytest.raises(ValueError, match="mapping"):
         module.split_front_matter("<!-- atr-doc\n- index\n-->\n# Index\n")
 
@@ -648,6 +766,34 @@ def test_device_bridge_reference_requires_all_sections_in_order(tmp_path: Path) 
     errors = module.validate_document(document, tmp_path)
 
     assert any("missing device bridge section: Configuration and Secrets" in error for error in errors)
+
+
+@pytest.mark.parametrize(
+    "drift", [None, ('"run", "collect_qm_raw_csv"', '"collect_qm_raw_csv"'),
+              ('registry.register(f"equipment.pyautogui.{name}"',
+               'registry.register(f"equipment.other.{name}"')],
+    ids=["canonical-bridge", "run-not-registered", "wrong-namespace"],
+)
+def test_windows_pyautogui_source_contract_checks_run_from_registration_loop(
+    tmp_path: Path, drift: tuple[str, str] | None,
+) -> None:
+    module = _load_validator()
+    document = _write_device_bridge_reference(tmp_path, "windows_pyautogui")
+    source_path = "runtime/device_bridges/windows_pyautogui/tools.py"
+    source = (REPOSITORY_ROOT.parent / source_path).read_text(encoding="utf-8")
+    if drift is not None:
+        before, after = drift
+        assert before in source
+        source = source.replace(before, after, 1)
+    _write(tmp_path, source_path, source)
+
+    errors = module.validate_document(document, tmp_path)
+
+    if drift is None:
+        assert errors == []
+    else:
+        assert len(errors) == 1
+        assert f"missing device bridge source contract in {source_path}" in errors[0]
 
 
 def test_device_bridge_reference_requires_figure_source_and_rendering(tmp_path: Path) -> None:

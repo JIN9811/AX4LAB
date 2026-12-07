@@ -8,25 +8,32 @@ scope: [agent_execution, model_connections]
 summary: 에이전트 하네스의 개념과 현재 AX4LAB 런타임에서 그 책임을 맡는 구성 요소를 설명합니다.
 source_of_truth:
   - runtime/graphs/configs/atr_closed_loop.yaml
-  - runtime/graphs/modules
+  - runtime/graphs/modules/design/module.yaml
   - runtime/orchestrator/langgraph_runtime.py
-  - runtime/agents/base_agent.py
   - runtime/agents/design/decision.py
-  - runtime/agents/harness
   - runtime/agents/design/execution.py
+  - runtime/agents/harness/integration.py
+  - runtime/agents/harness/tasks.py
   - runtime/agents/core/knowledge/context.py
   - runtime/mcp_tools/tool_registry.py
+  - runtime/app/bootstrap.py
   - runtime/backends/llm_backend.py
   - runtime/backends/endpoint_routes.py
   - runtime/backends/llm_lease.py
   - runtime/app/llm_connections.py
   - runtime/app/main.py
+  - runtime/web/static/module_execution_editor.js
 last_verified: 2026-12-07
-verified_against: a046b53
+verified_against: 798a3190d8020e4920bd176557090b71c92bcca1
 related_docs:
   - docs/concepts/agent_harness.en.md
   - system/runtime/agent_harness.md
   - docs/tutorials/user_manual.ko.md
+  - system/modularity.md
+  - system/runtime/evidence/agent_harness_validation.md
+  - system/runtime/evidence/native_design_tools_validation.md
+  - system/runtime/llm_concurrency.md
+  - system/runtime/runtime_ide.md
   - system/runtime/three_level_control_model.md
   - system/runtime/api_keys.md
   - system/specs/2026-12-07-module-local-agent-harness.md
@@ -37,13 +44,11 @@ supersedes: []
 
 [English](agent_harness.en.md)
 
-## 요약과 범위
+## 요약
 
 에이전트 하네스란 모델의 응답을 실제 작업에 활용할 수 있도록 모델을 둘러싼
 소프트웨어를 말합니다. 현재 AX4LAB에서는 실험 런타임, 에이전트 모듈, 공용
-서비스가 이 역할을 나누어 맡습니다. 이번 소스에는 기존 Design 판단을 감싸는
-선택형 하네스가 있습니다. 설치된 모듈에서 자동으로 켜지거나 운영 서버에
-반영되었다는 뜻은 아닙니다.
+서비스가 이 역할을 나누어 맡습니다.
 
 | 용어 | 역할 |
 |---|---|
@@ -51,7 +56,30 @@ supersedes: []
 | **에이전트** | Design이나 Vision처럼 실험에서 맡은 역할을 수행합니다. 태스크를 받아 필요하면 모델을 호출하고, 역할 규약에 맞는 결과를 반환합니다. |
 | **하네스** | 태스크에 필요한 맥락을 구성하고 모델을 호출한 뒤 응답을 검사합니다. 허용된 동작을 요청하거나 근거를 반환하며, 여러 구성 요소가 이 책임을 나눠 맡을 수 있습니다. |
 
-## 현재 런타임의 책임 분담
+## 범위
+
+이 문서는 각 구성 요소의 책임과 사용자가 설정으로 켜는 Design 판단 하네스를
+설명합니다. 설치된 Design 모듈에서는 기본으로 꺼져 있습니다. 켜더라도 실험
+단계의 순서는 바뀌지 않으며 장비 동작 권한도 생기지 않습니다.
+
+## 구현 근거
+
+- [폐루프 그래프](../../runtime/graphs/configs/atr_closed_loop.yaml),
+  [Design 모듈 선언](../../runtime/graphs/modules/design/module.yaml),
+  [LangGraph 런타임](../../runtime/orchestrator/langgraph_runtime.py)은 실행 순서와
+  에이전트 결과가 인계되는 조건을 정의합니다.
+- [Design 실행 코드](../../runtime/agents/design/execution.py),
+  [하네스 연동 코드](../../runtime/agents/harness/integration.py),
+  [태스크 조정기](../../runtime/agents/harness/tasks.py)는 태스크 범위, 엔드포인트
+  고정, 태스크 상태 기록을 정의합니다.
+- [런타임 초기화](../../runtime/app/bootstrap.py),
+  [LLM 호출 조정기](../../runtime/backends/llm_lease.py),
+  [엔드포인트 라우팅](../../runtime/backends/endpoint_routes.py)은 공용 실행 한도와
+  모델 요청 경로를 정합니다. [API 핸들러](../../runtime/app/main.py)와
+  [IDE 이벤트 필터](../../runtime/web/static/module_execution_editor.js)에서
+  각 인터페이스가 어떤 기록을 보여주는지 확인할 수 있습니다.
+
+## 현재 런타임의 책임과 동작
 
 [Orchestration Plan](../../system/runtime/langgraph_runtime.md)은 실험 단계의
 순서, 전환, 인계를 정합니다. 호출된 단계 안에서 판단과 검증을 담당하는 것은
@@ -60,22 +88,34 @@ supersedes: []
 
 | 책임 | 현재 AX4LAB의 경계 |
 |---|---|
-| 태스크와 판단 | 그래프가 해당 에이전트를 호출하면 담당 코드가 입력을 구성하고, 필요한 경우 모델을 호출한 뒤 판단을 검증하고 결과를 반환합니다. 예를 들어 [Design](../../runtime/agents/design/decision.py)은 모델 응답 텍스트의 JSON 요청을 파싱하고 검증합니다. |
+| 태스크와 판단 | 그래프가 해당 에이전트를 호출하면 담당 코드가 입력을 구성하고, 필요한 경우 모델을 호출한 뒤 판단을 검증하고 결과를 반환합니다. [Design](../../runtime/agents/design/decision.py)은 텍스트 JSON 요청과 명시적으로 활성화한 네이티브 도구 호출에 같은 담당 모듈의 검증을 적용합니다. |
 | 모듈 도구와 실제 동작 | 모듈 설정과 담당 코드가 가능한 동작을 제한하고, [ToolRegistry](../../runtime/mcp_tools/tool_registry.py)가 등록된 도구에 요청을 전달합니다. 실제 장비 동작은 기존 [Device Bridge](../../system/device_bridges/README.md)와 그 실행 조건을 따릅니다. |
 | 맥락과 근거 | 현재 런의 입력과 담당 역할 범위에 맞는 [Knowledge 참조](../../system/knowledge/runtime_reference_safety.md)를 판단에 사용할 수 있습니다. 검색한 문서 구절은 현재 런의 관측 근거가 아니며, 수용 기준을 바꿀 권한도 없습니다. |
-| 모델 호출 | 공용 [백엔드 어댑터](../../runtime/backends/llm_backend.py)는 `text`, `model`, 제공자 원본 데이터인 `raw`를 담은 `LLMResponse`를 반환합니다. 제공자별 네이티브 `tool_calls`를 공통 필드로 제공하지 않으며, 역할별 JSON 판단과 등록 도구 호출은 별개입니다. |
+| 모델 호출 | 공용 [백엔드 어댑터](../../runtime/backends/llm_backend.py)는 `text`, `model`, 제공자 원본 데이터인 `raw`, 공통 형식의 `tool_calls`를 반환합니다. 네이티브 요청은 도구 스키마와 호출·결과 이력을 기존 API 또는 vLLM 경로로 전달합니다. 호출 제안은 담당 모듈의 검증을 거치며 장비에 바로 전달되지 않습니다. |
 
 두 가지 제한은 별개입니다. 공용 태스크 조정기는 모듈 전체에서 실행 가능한
 태스크 두 개를, [LLM 호출 조정기](../../system/runtime/llm_concurrency.md)는
 동시 추론 두 건을 허용합니다. 독립적으로 제출한 Design 세션 두 개는 겹쳐
-실행될 수 있고 세 번째는 대기합니다. 일반 Design 호출 하나가 모델을 하나 더
-띄우거나 실험 단계 두 개를 동시에 실행하지는 않습니다. 기존 그래프의
-`prepare → decide → finalize / owner_review` 순서도 그대로입니다.
+실행될 수 있고 세 번째는 대기합니다. Design 호출 하나가 모델 워커를 더
+만들거나 두 번째 실험 단계를 진행시키지는 않습니다.
 
-정확한 `module.harness` YAML, 지원하는 엔드포인트와 Python 조회 예시는
-[Design 판단 태스크 레퍼런스](../../system/runtime/agent_harness.md)에 있습니다.
-활성화한 판단의 보고서에서 태스크 저널을 찾을 수 있습니다. 태스크 완료는 판단
-결과를 반환했다는 뜻이며, 시편 후보가 승인됐다는 뜻은 아닙니다.
+## 현재 데이터 흐름
+
+Design은 그대로 `prepare → decide → finalize / owner_review` 순서로 실행됩니다.
+하네스를 켜면 기존 판단이 원본과 분리한 입력 스냅샷을 받아 태스크 하나에서
+수행됩니다. 실제 실험 상태에 결과를 반영할 때까지 현재 Design 입력이 바뀌지
+않았는지 확인하므로, 이전 입력으로 만든 결과는 인계되지 않습니다.
+
+`module.harness.tool_protocol: native`를 선택하면 후보 조회와 이력 조회를 한
+모델 응답에서 요청할 수 있습니다. 각 결과는 호출 ID와 연결해 돌려주고, 후보
+수용이나 담당 모듈로의 반환은 별도의 단일 제안으로 처리합니다. 독립적인 조회의
+모델 왕복 횟수를 줄일 수 있지만, 선후관계가 있는 단계를 병렬화하거나 추론 속도를
+보장하지는 않습니다. 기본 프로토콜은 여전히 `json`입니다.
+
+태스크 상태 기록은 런 이벤트 버스로 전달됩니다. 실행이 접수된 태스크의 저널
+참조는 Design 보고서에 남습니다. Runtime IDE의 노드별 목록에는 그래프 추적
+기록만 표시되고 태스크 기록은 표시되지 않습니다. 태스크 완료는 판단 결과를
+반환했다는 뜻이지, 후보를 선택했다는 뜻은 아닙니다.
 
 ## 모델 엔드포인트와 태스크 API
 
@@ -97,17 +137,38 @@ AX4LAB 태스크·런 API는 자체 컨트롤러와 런 규약에 따라 수행�
 등록·라우팅·인증 정보의 경계는 [엔드포인트 상세 문서](../../system/runtime/api_keys.md#connection-editor-and-endpoint-binding)를
 참고하세요.
 
-## 현재 한계와 다음 읽을거리
+## 호환성과 실행 경계
+
+하네스를 끄면 기존 Design 판단과 라우팅 정책이 유지됩니다. 켜면 설정상 가장
+먼저 시도할 등록된 vLLM 또는 OpenAI 엔드포인트를 고정하며, 다른
+엔드포인트로 우회하지 않습니다.
+[`module.harness` 설정과 저널 조회](../../system/runtime/agent_harness.md)에서
+YAML 예시와 연결 검증 방식을 확인할 수 있습니다.
+
+## 현재 한계와 미지원 기능
 
 위 구성 요소가 일부 서비스를 공유하지만 판단과 검증 경로는 여전히 역할별로
-구현되어 있습니다. 별도의 [모듈 내부 하네스 설계](../../system/specs/2026-12-07-module-local-agent-harness.md)는
-후속 단계도 포함합니다. 이번 스케줄러는 외부 태스크 HTTP/SSE API, 모델
-제공자의 네이티브 도구 호출이나 모델 기반 자동 요약을 추가하지 않습니다. 현재 책임 범위는
-[3계층 제어 모델](../../system/runtime/three_level_control_model.md)과
-[모듈화 문서](../../system/modularity.md)에서 확인할 수 있습니다.
+구현되어 있습니다. 이 스케줄러는 공개 태스크 HTTP/SSE API나 모델 기반 자동
+요약을 제공하지 않습니다. 네이티브 도구 호출은 현재 Design의 로컬 동작 네 개에
+연결되어 있으며, 모든 에이전트나 ToolRegistry 동작에 적용된 것은 아닙니다.
+사용하려면 호환되는 도구 호출을 지원하는 모델 서버가 필요합니다.
 
 ## 검증 범위
 
-2026-12-07에 AX4LAB `a046b53`의 실제 Design 그래프 경로를 네트워크와 장비가
-격리된 환경에서 가짜 모델 응답으로 검증했습니다. 서비스 재시작, 실모델 호출,
-운영 실험 시작이나 장비 구동은 하지 않았습니다.
+[기존 하네스 검증 기록](../../system/runtime/evidence/agent_harness_validation.md)은
+`fd4619f`에서 외부 서비스와 분리해 수행한 Design 그래프·엔드포인트 테스트의
+조건과 재현 명령을 담고 있습니다.
+이 테스트는 운영 반영, 실모델 접근, 실제 실험 실행이나 장비 구동의 근거가 아닙니다.
+
+[네이티브 도구 검증 기록](../../system/runtime/evidence/native_design_tools_validation.md)은
+`6766812`의 네이티브 구현과 실제 Gemma4 비교 시험, `2fc94c8`의 응답 검증 수정과
+기본 프롬프트 재시험을 구분합니다. 합성 입력에서 두 프로토콜 모두 같은
+후보를 수용했고, 네이티브 방식은 독립 조회 두 개를 한 응답으로 처리했습니다.
+소규모 읽기 전용 시험이며 운영 실험이나 일반적인 성능 벤치마크는 아닙니다.
+
+## 관련 문서
+
+- [Design 판단 태스크](../../system/runtime/agent_harness.md) — 설정, 실행 중 검증, 태스크 기록.
+- [Runtime IDE](../../system/runtime/runtime_ide.md) — 그래프 추적과 운영자에게 보이는 기록.
+- [3계층 제어 모델](../../system/runtime/three_level_control_model.md), [모듈화 문서](../../system/modularity.md) — 구성 요소별 책임의 경계.
+- [모듈 내부 하네스 설계](../../system/specs/2026-12-07-module-local-agent-harness.md) — 설계 결정과 후속 단계이며 현재 구현의 검증 근거는 아닙니다.

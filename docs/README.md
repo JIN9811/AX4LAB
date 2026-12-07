@@ -13,6 +13,7 @@ scope:
 summary: Audience-, type-, and domain-oriented index for AX4LAB documentation.
 related_docs:
   - README.md
+  - docs/concepts/agent_harness.en.md
   - system/standards/documentation_standard.md
   - system/templates/document_types.md
   - system/agents/README.md
@@ -21,6 +22,7 @@ related_docs:
   - system/device_bridges/bridge_api_connection_matrix.md
   - system/retained-history/README.md
   - system/runtime/current_code_snapshot.md
+  - system/runtime/agent_harness.md
   - system/runtime/runtime_ide.md
   - system/runtime/three_level_control_model.md
   - system/modularity.md
@@ -105,6 +107,7 @@ when documents disagree; do not treat a past successful run as current device re
 |---|---|
 | Execution, routes and modes | [Current snapshot](../system/runtime/current_code_snapshot.md), [closed loop and pages](../system/runtime/closed_loop_and_pages_reference.md), [experiment API](../system/runtime/autonomous_experiment_runtime.md) |
 | Graph and module lifecycle | [LangGraph](../system/runtime/langgraph_runtime.md), [Runtime IDE](../system/runtime/runtime_ide.md), [modularity](../system/modularity.md), [packages](../runtime/packages/README.md) |
+| Module-local decision tasks | [Agent harness](concepts/agent_harness.en.md) → [Design decision tasks](../system/runtime/agent_harness.md), the opt-in runtime reference |
 | Models and credentials | [Agent program baseline](../system/runtime/agent_program_baseline.md), [API keys](../system/runtime/api_keys.md) |
 | Safety and recovery evidence | [Guardian](../system/runtime/guardian_graphwide_safety.md), [hardware alerts](gui/hardware_alert_lifecycle.md) |
 | Run persistence and playback | [Loop artifacts](../system/runtime/loop_artifact_archiving.md), [read-only Replay](gui/run_replay.md) |

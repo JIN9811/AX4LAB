@@ -53408,8 +53408,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "99a6edb3d6d1b0d0457ec45e7a6c05d296c574e6989d42687b220abcd1b3c608",
-          "size": 143428,
+          "sha256": "4b339cce9eece694da890d07884580f4600178515d1486127f6af99dc326059a",
+          "size": 143582,
           "mode": "100644"
         }
       },
@@ -53488,8 +53488,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "d0fe11553e9a34f07925ca305772c7ac5f155445245bc9ee6a4161381ac68e4d",
-          "size": 196062,
+          "sha256": "93fda417c17cb3168256867c8a2518bc95b51913fb6553a57a3f580b001aae8c",
+          "size": 196579,
           "mode": "100644"
         }
       },
@@ -53656,8 +53656,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "47a3427c2be5e708501ae3ba2c8afcaf84d03434442626f7da5236ef92cb837a",
-          "size": 14905,
+          "sha256": "e73ef71dd5bd0dae3217ef1c595246f73c9e0b354c60208b519f6623232b6aac",
+          "size": 15626,
           "mode": "100644"
         }
       },
@@ -53712,8 +53712,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "f1155c38b13995ce68defb105c37b20823c25c1ce06e962f8b8f060af70f4a10",
-          "size": 7424,
+          "sha256": "33e45b4051f4a653bb9805a018ab7ce459923ffd23bf05fdf32d72183d44ada8",
+          "size": 8053,
           "mode": "100644"
         }
       },
@@ -54536,8 +54536,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "5dbcefe7523a2cc02565408e1af4e0d04a9d36c190e68927c9ede9743e9b4d5f",
-          "size": 17096,
+          "sha256": "b4abefd1022dca23ed523ff6a6cdb9b10f178fad67faeea347cc2a4bf2d1f8d4",
+          "size": 22638,
           "mode": "100644"
         }
       },
@@ -55008,8 +55008,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "6ae980e98163ee0071bc8da9004ca146075bb761a0fc371c84b09ef8d4a6c47f",
-          "size": 22115,
+          "sha256": "a943892f54609464c72e085c00e301322a04d4aacfc5c0156375b5568e1404c8",
+          "size": 22772,
           "mode": "100644"
         }
       },
@@ -55868,8 +55868,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "375d866a2b582a84a2ab32619685ab72d3eccb948db605a384e2e69d5cb1f510",
-          "size": 63199,
+          "sha256": "3bdf976287d719db23c421b98cd0d7d2b226dff0f90b173f0bee115180df2a0f",
+          "size": 65191,
           "mode": "100644"
         }
       },
@@ -56660,8 +56660,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "4195788b6ce485acb0871ea1ae91b7a46dddc307276a29748674d414f7c61421",
-          "size": 10242,
+          "sha256": "87a0928733517754a4269f754d2bed5b1b4599e705a3d401f1582a40f6adeef8",
+          "size": 10441,
           "mode": "100644"
         }
       },
@@ -57448,8 +57448,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "202cc06dcfb1ea705cafaeeadb21cb74471088bbadf766484e1205d29fdfda5c",
-          "size": 16929,
+          "sha256": "04f9f25a2a3e12b85b80315186a6261a4ac038de5659356c14a7a6a6ef647595",
+          "size": 16983,
           "mode": "100644"
         }
       },
@@ -60576,8 +60576,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "1462a715d66b15e44d3ebfb9198c9170f8bfa845847f2e4cce17f8b97717b8c8",
-          "size": 31507,
+          "sha256": "73c6e2590544253e68d8b0d246c8669ad2288d13830f69b6631eef6261fcca3f",
+          "size": 34340,
           "mode": "100644"
         }
       },
@@ -60736,8 +60736,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "e05e2fbf72396e8d5e4eec53cc77865841663730d568deb04404363eded43d58",
-          "size": 12074,
+          "sha256": "6f658aa8eabc3fca5e6074c7cd122f6601b27eee6d330303b63c374eb1d337ae",
+          "size": 12185,
           "mode": "100644"
         }
       },
@@ -60764,16 +60764,16 @@
       "runtime/agents/harness/context.py": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "a55bdd47bd3e61ac1a8d6bb5742329458e81e56ffd4a5f0215b6e7261cba838d",
-          "size": 3117,
+          "sha256": "234244057ee231c0ea3dceb9e4fdabbe66c0af7a22c236ef03b507827e604ed0",
+          "size": 3302,
           "mode": "100644"
         }
       },
       "runtime/agents/harness/integration.py": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "e24a7f086b6d1b71b88c3800b5abad029bf0bd24ddeaaf33dd0e7f97a9d85a2c",
-          "size": 9137,
+          "sha256": "6effc1cde69cec1349953146b96117efc2d74269fb2d2899f84e3969eff2af11",
+          "size": 9549,
           "mode": "100644"
         }
       },
@@ -60804,8 +60804,8 @@
       "runtime/tests/unit/test_agent_harness_integration.py": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "d6549cfe783f6e403ccb2167ddac57c93db1c12f153a1cc9fc9d288966cceb02",
-          "size": 35297,
+          "sha256": "fde99687ff8de845ef61ed99597714f5ad248a2ff8aca01425be430be5825425",
+          "size": 35423,
           "mode": "100644"
         }
       },
@@ -60832,8 +60832,212 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "fd5021f3cd2582458723c2e2cd2ef79abe2ab673e7414d7f5523e420e4f2c5ec",
-          "size": 3461,
+          "sha256": "d3bed4d40bb27a4cdcb6d5fa8a2eddf8cba11b0546045923ae44581c1a1afda6",
+          "size": 3734,
+          "mode": "100644"
+        }
+      },
+      "README.md": {
+        "previous_identity": {
+          "sha256": "f9723a97d2a71358fdb2428bb5092f8713b40150a49d0dc133f5383f42cfeb59",
+          "size": 16081,
+          "mode": "100644"
+        },
+        "current_identity": {
+          "sha256": "677c9175ff6a18331f03f656933652bb673555fca102420824484683429f9dd8",
+          "size": 16202,
+          "mode": "100644"
+        }
+      },
+      "docs/README.ko.md": {
+        "previous_identity": {
+          "sha256": "2d57f02bdab939b322c5e6b073e9fbf35161a8475615dffd8b50815d9cbd1779",
+          "size": 16533,
+          "mode": "100644"
+        },
+        "current_identity": {
+          "sha256": "be3d40efa5b63071a85078aca0e565c5b5303cfa5ce2747e0db15d2281872b22",
+          "size": 16796,
+          "mode": "100644"
+        }
+      },
+      "docs/README.md": {
+        "previous_identity": {
+          "sha256": "2ab5ec2370d024987d98a40fa0c264a4de13b87e5b7d9f3a1b5383fb8ebd165f",
+          "size": 15192,
+          "mode": "100644"
+        },
+        "current_identity": {
+          "sha256": "670a0caec7590a0651d9291079d2acf2b3d5d3ac857ceb874b211943c329328c",
+          "size": 15440,
+          "mode": "100644"
+        }
+      },
+      "docs/concepts/agent_harness.en.md": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "b0cdc2ce9db3cbd682a8776f596543f484aebf3f84458d42f318ca5704485a21",
+          "size": 9990,
+          "mode": "100644"
+        }
+      },
+      "docs/concepts/agent_harness.ko.md": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "2722f4e5f7ff28e012e0f5ffab00da60645a493a328b9abe648fe074de66ade8",
+          "size": 11717,
+          "mode": "100644"
+        }
+      },
+      "runtime/scripts/validate_documentation.py": {
+        "previous_identity": {
+          "sha256": "126e9f36e71866eb7ab07c62e4e52f88dab15316cfb628379de06cf30add73f6",
+          "size": 39213,
+          "mode": "100644"
+        },
+        "current_identity": {
+          "sha256": "1fdb753c19208d87531056efdf33e2f3ed9e43da813beb427f84a262eafc7bad",
+          "size": 39853,
+          "mode": "100644"
+        }
+      },
+      "runtime/tests/unit/test_documentation_validation.py": {
+        "previous_identity": {
+          "sha256": "0da592dcb0f077868d2533250393286ea0a8dfd7b5141cbc3cd1db26c5fb2a44",
+          "size": 34434,
+          "mode": "100644"
+        },
+        "current_identity": {
+          "sha256": "f6476b3d3c1c16de451eca3453f755439697fd522c9176c52e6c635ac20f0617",
+          "size": 40649,
+          "mode": "100644"
+        }
+      },
+      "system/plans/2026-12-07-agent-harness-runtime.md": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "b3abbd69bc7e1b3c7343514053b70f9f3b8c80d8828802095a2f464e5ad04952",
+          "size": 17178,
+          "mode": "100644"
+        }
+      },
+      "system/runtime/agent_harness.md": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "d952967182294ba2d3e62429fe01c7d418784e087bfccc0c72178be1ebf38a6b",
+          "size": 13373,
+          "mode": "100644"
+        }
+      },
+      "system/runtime/evidence/agent_harness_validation.md": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "03d676ca7f960dea4cc31e8b47c44468fda92087df5ba60d6728b7ee93b55ba5",
+          "size": 8850,
+          "mode": "100644"
+        }
+      },
+      "system/runtime/langgraph_runtime.md": {
+        "previous_identity": {
+          "sha256": "8eec61bba1953a6c46e82d5f9da0de1430a653326028efcf0f7a9a10c3422f77",
+          "size": 100531,
+          "mode": "100644"
+        },
+        "current_identity": {
+          "sha256": "bae284af08acab12485809cb886323ba1d2a97a7c371b63d7ab4a4887c6de704",
+          "size": 103083,
+          "mode": "100644"
+        }
+      },
+      "system/specs/2026-12-07-module-local-agent-harness.md": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "0a4fa194c60a4b5e3c9ea51d5344cbbcdeea30c2b65f2aa0d6f265a1f77c2786",
+          "size": 23305,
+          "mode": "100644"
+        }
+      },
+      "system/standards/documentation_standard.md": {
+        "previous_identity": {
+          "sha256": "1aa54508b8605e9474aacb65e5405c15b52e9579d5de4b35b0349e6786e46da5",
+          "size": 29202,
+          "mode": "100644"
+        },
+        "current_identity": {
+          "sha256": "060b3c11602064d92f27bdce9d931e88457dc66d824a5cac0b583961df242869",
+          "size": 29590,
+          "mode": "100644"
+        }
+      },
+      "system/templates/document_types.md": {
+        "previous_identity": {
+          "sha256": "7c7374641aa677d5af55e4c8f9fd295b5d84153cdb8f4732355aa65a678f3aa4",
+          "size": 11171,
+          "mode": "100644"
+        },
+        "current_identity": {
+          "sha256": "cd0027a1e218833dc29418d5da5118c318fe55a90e1440bb9e23c970f15833d9",
+          "size": 11327,
+          "mode": "100644"
+        }
+      },
+      "runtime/backends/llm_backend.py": {
+        "previous_identity": {
+          "sha256": "3bb9a9cd0f766e841b59988671094cd67a78e1afa6b409b46f3fcec7a8910b76",
+          "size": 3576,
+          "mode": "100644"
+        },
+        "current_identity": {
+          "sha256": "474aee2f51a43ac6460c2e16d2bbab2374c4c579afcce918b8ca0d933f7c454e",
+          "size": 3777,
+          "mode": "100644"
+        }
+      },
+      "runtime/backends/tool_calling.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "3b76d65c0416d30b2488de287e5981b7602d429e2dd7a0d8a74691a039566dad",
+          "size": 8187,
+          "mode": "100644"
+        }
+      },
+      "runtime/tests/unit/test_design_native_tools.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "a14d1191a4afdd640d1fd77690e3dfafe0dfe774dd4063878317463a6be27dd8",
+          "size": 11576,
+          "mode": "100644"
+        }
+      },
+      "runtime/tests/unit/test_native_tool_calls.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "eba31dd57e866b7c3a3b37eafb6ec8c542a046e7a868802ba511a7ef982ec25e",
+          "size": 7146,
+          "mode": "100644"
+        }
+      },
+      "system/plans/2026-12-07-native-design-tools.md": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "52c22809f1e07f42b1d3a2415ff4bd401bbfdb440d508d69618af9c58bd35566",
+          "size": 7789,
+          "mode": "100644"
+        }
+      },
+      "system/runtime/evidence/native_design_tools_validation.md": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "525d38b913b8b9b1d3471f7c240e12d4a4d5d141e078613be4a5ffb275dea8fb",
+          "size": 8009,
+          "mode": "100644"
+        }
+      },
+      "system/specs/2026-12-07-native-design-tools.md": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "06f75cf12bfbe26c035dd768e0eae644fa2d3e5bd4cfe3ee71c8a5ae6e652c1f",
+          "size": 5006,
           "mode": "100644"
         }
       }

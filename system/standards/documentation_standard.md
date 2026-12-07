@@ -31,7 +31,7 @@ The uppercase terms `MUST`, `MUST NOT`, `SHOULD`, and `MAY` are normative.
 ## Normative Scope
 
 This Standard applies to Markdown documents listed in
-`docs/document_manifest.yaml`. Markdown outside the manifest is migration debt:
+`system/document_manifest.yaml`. Markdown outside the manifest is migration debt:
 it remains readable, but MUST NOT be represented as compliant until it is
 classified and added to the manifest.
 
@@ -42,10 +42,10 @@ configuration remain the source of truth for current implemented behavior.
 
 - Current documentation rules: this Standard; earlier decisions are archived history.
 - Governed document set and snapshot expectations:
-  `docs/document_manifest.yaml`
-- Copy-ready structures: `docs/templates/document_types.md`
-- Automated checks: `scripts/validate_documentation.py`
-- Validator tests: `tests/unit/test_documentation_validation.py`
+  `system/document_manifest.yaml`
+- Copy-ready structures: `system/templates/document_types.md`
+- Automated checks: `runtime/scripts/validate_documentation.py`
+- Validator tests: `runtime/tests/unit/test_documentation_validation.py`
 
 ## Canonical Types and Subtypes
 
@@ -214,7 +214,7 @@ A document with `status: superseded` MUST name a valid replacement through
 Every governed document SHOULD begin its body with `Summary`, `Scope`, and
 `Source of Truth` or `Evidence Basis`. It SHOULD end with `Limitations and Known
 Gaps`, `Verification`, and `Related Documents`. Type-specific middle sections
-MUST follow `docs/templates/document_types.md` unless a concise document does
+MUST follow `system/templates/document_types.md` unless a concise document does
 not need a section; omitted sections MUST NOT hide safety, compatibility, or
 verification information.
 
@@ -294,7 +294,7 @@ changes. A stale date alone is a review signal; a contradicted fact is a defect.
 Current executable code and checked-in configuration are the implementation
 baseline. Active References explain that baseline; historical proposals,
 implementation plans, superseded instructions, development iterations and
-retired UI mockups MUST move to `docs/oldversion/` when their work is accepted
+retired UI mockups MUST move to `system/retained-history/` when their work is accepted
 or retired. Do not keep them active merely because an old test or document
 still points to them. New, explicitly pending work may use active Design/Plan
 paths until it is accepted or retired.
@@ -310,7 +310,7 @@ An archive change MUST:
 4. update inbound links and literal paths, separate historical provenance from
    current authority, and pass link checks;
 5. record the archive date, original and archived paths, reason and replacement
-   in `docs/oldversion/README.md`.
+   in `system/retained-history/README.md`.
 
 Missing links, old dates or unusual file names alone do not establish disuse.
 Private runtime outputs MUST stay in an ignored local archive, never in the
@@ -330,19 +330,19 @@ to conceal the later removal. The
 records the first owner-requested text-only retirement under this rule.
 
 An archived tree SHOULD retain its former repository-relative context beneath
-`docs/oldversion/`. Active References and Guides MUST NOT cite archived
+`system/retained-history/`. Active References and Guides MUST NOT cite archived
 material as current implementation authority. Internal manifests and relative
 assets in an archived package MUST continue to resolve from the new location.
 
 Restoration requires a named active consumer, an owning domain, and current
 verification. Restore with a path-preserving move into the active domain,
 update inbound references and the archive index in the same change, and add the
-document to `docs/document_manifest.yaml` only after its metadata and type
+document to `system/document_manifest.yaml` only after its metadata and type
 contract pass validation.
 
 ## Manifest and Migration Debt
 
-`docs/document_manifest.yaml` is the canonical governed set. A document MUST be
+`system/document_manifest.yaml` is the canonical governed set. A document MUST be
 added only when its metadata and type-specific requirements pass validation.
 
 Legacy documents remain available in existing domain folders. Indexes MUST
@@ -357,7 +357,7 @@ in both Runtime IDE and document figures. The call label means context is sent
 and a decision is returned; it does not describe file containment or prove a
 model ran. Preserve the existing responsibility areas and execution topology.
 
-The ten canonical `docs/agents/*_agent.md` References MUST include paired,
+The ten canonical `system/agents/*_agent.md` References MUST include paired,
 implementation-backed architecture figures. This requirement does not apply
 retroactively to legacy agent guidelines.
 
@@ -378,9 +378,9 @@ require rewriting the remaining agents before their own restructuring.
 
 All agent figure assets MUST:
 
-- live under `docs/agents/assets/figures/`;
+- live under `system/agents/assets/figures/`;
 - use the stable stems in `AGENT_REFERENCE_FIGURES` in
-  `scripts/validate_documentation.py` and the current Agent References;
+  `runtime/scripts/validate_documentation.py` and the current Agent References;
 - include an editable `.dot` source and same-stem checked-in `.svg` rendering;
 - be embedded through a repository-relative Markdown image link in the owning
   Reference;
@@ -402,7 +402,7 @@ into runtime, browser, simulation, live, safety-effectiveness, or scientific
 evidence.
 
 The root `README.md` MUST link all ten canonical agent References whenever the
-complete set is governed by `docs/document_manifest.yaml`. The agent index MUST
+complete set is governed by `system/document_manifest.yaml`. The agent index MUST
 also expose direct figure navigation. Moving or renaming a figure therefore
 requires updating the owning Reference, root README, agent index, inbound
 links, validator inventory, and this Standard's governing Design when the
@@ -411,7 +411,7 @@ semantic contract changes.
 Render changed sources from repository root:
 
 ```bash
-find docs/agents/assets/figures -name '*.dot' -print0 \
+find system/agents/assets/figures -name '*.dot' -print0 \
   | while IFS= read -r -d '' source; do
       dot -Tsvg "$source" -o "${source%.dot}.svg"
     done
@@ -424,7 +424,7 @@ embedding, missing caption, or stale rendering is a documentation defect.
 ## Device Bridge Reference Figures
 
 The seven canonical capability-oriented References under
-`docs/device_bridges/` MUST follow one common content and figure contract. The
+`system/device_bridges/` MUST follow one common content and figure contract. The
 canonical set is:
 
 - `printer_fleet_bridge.md`;
@@ -477,10 +477,10 @@ Every bridge Reference MUST contain three figures:
 3. API and connection architecture.
 
 The stable figure stems are defined and enforced by
-`scripts/validate_documentation.py` and documented in the current Bridge
+`runtime/scripts/validate_documentation.py` and documented in the current Bridge
 References. This produces exactly 21
 `.dot` sources and 21 same-stem `.svg` renderings under
-`docs/device_bridges/assets/figures/`; undeclared figure assets are defects.
+`system/device_bridges/assets/figures/`; undeclared figure assets are defects.
 
 All bridge figures MUST:
 
@@ -501,7 +501,7 @@ All bridge figures MUST:
 - avoid implying that a UI, model, graph descriptor, or bridge registry entry
   grants authority outside registered runtime and policy gates.
 
-`docs/device_bridges/README.md` MUST link all seven References and all 21
+`system/device_bridges/README.md` MUST link all seven References and all 21
 renderings. The root `README.md` MUST contain exactly seven canonical rows and
 direct links to each Reference whenever all References are governed. The bridge
 index is the canonical home for direct figure navigation; the root landing page
@@ -518,7 +518,7 @@ test-only simulator MUST be labeled as such rather than normalized away.
 Render changed bridge sources from repository root:
 
 ```bash
-find docs/device_bridges/assets/figures -name '*.dot' -print0 \
+find system/device_bridges/assets/figures -name '*.dot' -print0 \
   | while IFS= read -r -d '' source; do
       dot -Tsvg "$source" -o "${source%.dot}.svg"
     done
@@ -532,14 +532,14 @@ normative contract changes.
 
 ## Runtime IDE Reference Figures
 
-`docs/runtime/runtime_ide.md` is the canonical operator-facing Reference for
+`system/runtime/runtime_ide.md` is the canonical operator-facing Reference for
 the Runtime IDE. It MUST describe the current UI and backend contract without
 replacing the lower-level execution detail in `langgraph_runtime.md`. Its
 ordered section inventory, source tokens, navigation, and figure inventory are
-enforced by `scripts/validate_documentation.py`.
+enforced by `runtime/scripts/validate_documentation.py`.
 
 The Reference MUST contain exactly these three editable/rendered figure pairs
-under `docs/runtime/assets/figures/`:
+under `system/runtime/assets/figures/`:
 
 1. `runtime_ide_01_system_boundaries.dot` and `.svg` — system position,
    ownership, and authority boundaries;
@@ -578,7 +578,7 @@ to the Runtime IDE Reference.
 Render changed Runtime IDE sources from repository root:
 
 ```bash
-for source in docs/runtime/assets/figures/runtime_ide_*.dot; do
+for source in system/runtime/assets/figures/runtime_ide_*.dot; do
   dot -Tsvg "$source" -o "${source%.dot}.svg"
 done
 ```
@@ -594,15 +594,15 @@ documentation defect.
 Every change to a governed document MUST run:
 
 ```bash
-.venv/bin/python scripts/validate_documentation.py
+PYTHONPATH=runtime .venv/bin/python runtime/scripts/validate_documentation.py
 git diff --check
 ```
 
 Changes to the validator MUST also run:
 
 ```bash
-.venv/bin/pytest tests/unit/test_documentation_validation.py -q
-.venv/bin/python -m py_compile scripts/validate_documentation.py
+PYTHONPATH=runtime .venv/bin/pytest runtime/tests/unit/test_documentation_validation.py -q
+.venv/bin/python -m py_compile runtime/scripts/validate_documentation.py
 ```
 
 Current snapshot changes MUST reproduce the recorded route and graph counts
@@ -638,7 +638,7 @@ Compliant proposed claim in a Design:
 
 Compliant migration behavior:
 
-> The existing file remains under `docs/runtime/`, gains `reference/runtime`
+> The existing file remains under `system/runtime/`, gains `reference/runtime`
 > metadata, passes validation, and is then added to the manifest.
 
 ## Change Process
@@ -666,6 +666,10 @@ This Standard was checked on 2026-08-09 against the approved governance and
 device-bridge documentation Designs, manifest schema, validator implementation,
 and validator unit tests. Runtime behavior described by the bridge References
 uses implementation baseline `188a1d6`.
+
+On 2026-12-07, active paths and root-level validation commands were aligned
+with the current `system/` and `runtime/` layout. This path maintenance does
+not change the document types, authority rules, or figure requirements.
 
 ## Related Documents
 

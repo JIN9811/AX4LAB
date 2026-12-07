@@ -7,44 +7,141 @@ audience: [developer, operator, reviewer]
 scope: [module_execution, design_decision, inference]
 summary: Opt-in Design decision tasks share two runnable slots without changing experiment-stage or device authority.
 source_of_truth:
-  - runtime/agents/harness
+  - runtime/agents/harness/context.py
+  - runtime/agents/harness/integration.py
+  - runtime/agents/harness/journal.py
+  - runtime/agents/harness/session.py
+  - runtime/agents/harness/tasks.py
   - runtime/graphs/schema.py
+  - runtime/graphs/configs/atr_closed_loop.yaml
+  - runtime/graphs/modules/design/module.yaml
+  - runtime/agents/base_agent.py
   - runtime/agents/design/agent.py
   - runtime/agents/design/execution.py
   - runtime/agents/design/decision.py
   - runtime/orchestrator/langgraph_runtime.py
   - runtime/agents/execution_graph.py
   - runtime/app/bootstrap.py
+  - runtime/backends/endpoint_routes.py
+  - runtime/backends/llm_lease.py
   - runtime/backends/vllm_client.py
   - runtime/backends/openai_client.py
+  - runtime/backends/tool_calling.py
+  - runtime/backends/prompt_registry.py
   - runtime/web/static/module_execution_editor.js
-  - runtime/tests/unit/test_agent_harness_integration.py
 last_verified: 2026-12-07
-verified_against: 31a2183
+verified_against: 798a3190d8020e4920bd176557090b71c92bcca1
 related_docs:
   - docs/concepts/agent_harness.en.md
   - docs/concepts/agent_harness.ko.md
+  - system/runtime/evidence/agent_harness_validation.md
+  - system/runtime/evidence/native_design_tools_validation.md
+  - system/runtime/langgraph_runtime.md
   - system/runtime/llm_concurrency.md
+  - system/runtime/runtime_ide.md
   - system/specs/2026-12-07-module-local-agent-harness.md
 supersedes: []
 -->
 
 # Design decision tasks
 
-## Summary and scope
+## Summary
 
 Design is the first owner to use the common task scheduler. When enabled, its
 existing `design.decide` operation runs one decision session on a detached input
-snapshot. The existing graph still prepares candidates, then either finalizes an
-accepted decision or sends it for owner review. No new graph, model call, stage
-transition, equipment permission or background experiment is created by enabling
-the session. Deterministic test mode without forced inference still bypasses it.
+snapshot. The installed Design module does not enable it by default.
 
-## Opt in
+## Scope
 
-Merge the following fields into the existing Design module declaration; do not
-replace its graph, owner or other fields. The endpoint in this example must
-already be registered. No installed module enables the harness by default.
+The existing Design graph still prepares candidates, then either finalizes an
+accepted decision or sends it for owner review. The harness does not add an
+outer graph stage, a model call, equipment permissions, or a background
+experiment.
+
+## Source of Truth
+
+- [Design module declaration](../../runtime/graphs/modules/design/module.yaml)
+  and [configuration schema](../../runtime/graphs/schema.py) define the installed
+  execution graph and the `module.harness` fields.
+- [Design execution](../../runtime/agents/design/execution.py),
+  [decision validation](../../runtime/agents/design/decision.py), and the
+  [outer runtime](../../runtime/orchestrator/langgraph_runtime.py) own decision
+  acceptance, review, and handoff publication.
+- [Runtime bootstrap](../../runtime/app/bootstrap.py),
+  [task coordinator](../../runtime/agents/harness/tasks.py), and
+  [LLM lease](../../runtime/backends/llm_lease.py) define the separate task and
+  inference limits.
+- [Harness integration](../../runtime/agents/harness/integration.py) and the
+  [vLLM](../../runtime/backends/vllm_client.py) and
+  [OpenAI](../../runtime/backends/openai_client.py) adapters enforce the model
+  request boundary. The [journal](../../runtime/agents/harness/journal.py)
+  and [IDE trace filter](../../runtime/web/static/module_execution_editor.js)
+  define which records persist and which are visible.
+
+## Current Contracts
+
+### Concurrency and deadlines
+
+Bootstrap injects one coordinator shared across module contexts, with two runnable
+task slots. Two independently submitted Design sessions can overlap; a third
+waits. A trusted parent waiting for children relinquishes its slot. The existing
+[inference lease](llm_concurrency.md) separately limits simultaneous model calls:
+it admits two inference calls independently of the task slots. A running task
+need not be making a call. One ordinary Design invocation does not spawn an
+extra model worker, and the outer experiment graph remains sequential.
+
+Design's existing round count, per-round timeout and session timeout bound admission
+and result acceptance. The round timer starts inside an admitted task, not while
+it waits for its task slot. Cancellation is cooperative. The owner waits for its
+callback to settle and rejects a late result; cleanup may take longer than the
+deadline. The scheduler does not forcibly terminate processes.
+
+### Decision and prompt boundaries
+
+In enabled Design, an empty allowlist or an unknown proposal name fails before
+inference. A valid subset narrows both the model-visible choices and the
+validator. These are Design-owned proposals, **not** arbitrary ToolRegistry
+calls. The default `json` protocol reads proposals from response text; the
+opt-in `native` protocol reads normalized provider tool calls. Both use the
+same owner validation and dispatch. Hard candidate checks, locked inputs, reference-only
+Knowledge, mock rejection, and decision artifacts still belong to Design.
+
+The fully rendered system and user prompts, native schemas and assistant/tool
+history are measured in UTF-8 bytes. Input
+bytes plus overhead plus the output reservation must fit the configured window.
+This is conservative accounting, **not** a tokenizer measurement or provider
+guarantee. Images are rejected. The supported adapters send the output cap to
+the provider; an explicit smaller cap is preserved. Enabled calls can therefore
+differ from a provider's implicit default.
+
+## Current Data Flow
+
+### Design inputs and handoff
+
+Design binds its authoritative experiment spec, run/cycle, goal, mode and
+owner inputs during preparation. It rechecks them when a queued task starts,
+before request delivery and when a response arrives. A request already sent
+cannot be recalled; a superseded response cannot start another round or
+authorize a selection. After finalization and graph observers, the owner checks
+the same revision again. The outer LangGraph stage compares it synchronously at
+state merge **after** artifact registration. Candidate readiness is published
+only after that merge and when the post-stage gate does not block execution.
+A changed spec is not overwritten, and provisional artifacts are not a handoff.
+
+### Task records and graph traces
+
+The run event bus receives `execution.task.*` lifecycle records tagged with
+the actual graph revision, node ID, run, cycle and invocation. The Runtime IDE's
+scoped node event list filters for graph traces and does **not** display these
+task records. Its node statuses continue to come from real graph-node events.
+
+## Interfaces and Schemas
+
+### Module configuration
+
+Merge these fields into the existing Design module declaration; do not replace
+its graph, owner, or other fields. The example endpoint must already be
+registered.
 
 ```yaml
 module:
@@ -53,81 +150,45 @@ module:
     model: "endpoint:local-main"
   harness:
     enabled: true
+    tool_protocol: native  # optional; omitted means json
     allowed_tools: [inspect_candidate, inspect_history, accept_candidate, return_to_owner]
     context_window_tokens: 32768
     reserved_output_tokens: 2048
     overhead_tokens: 1024
 ```
 
-An omitted declaration or `enabled: false` retains the previous decision loop
-and routing policy. The nested declaration rejects unknown fields and coerced
-booleans or numbers. A positive input allowance must remain after the output
-and overhead reservations. In enabled Design, an empty list or an unknown
-proposal fails before inference. A valid subset narrows both the model-visible
-choices and the validator. These are Design's JSON proposals, **not** the module
-ToolRegistry or provider-native tool calls. Hard candidate checks, locked inputs,
-reference-only Knowledge, mock rejection and existing evidence artifacts still
-belong to Design.
+The schema rejects unknown fields and coerced booleans or numbers. A positive
+input allowance must remain after the output and overhead reservations.
+Set the window to the selected server's actual capacity; `32768` is an example,
+not the capacity of every endpoint. Conservative byte accounting may reject
+requests that would fit under a model's own tokenizer.
 
-## Concurrency and deadlines
+### Native tool protocol
 
-Bootstrap injects one coordinator shared across module contexts, with two runnable
-task slots. Two independently submitted Design sessions can overlap; a third
-waits. A trusted parent waiting for children relinquishes its slot. The existing
-[inference lease](llm_concurrency.md) separately limits simultaneous model calls:
-a running task need not be making a call. One ordinary Design invocation does
-not spawn an extra model worker, and the outer experiment graph remains sequential.
+`NativeToolRequest` carries OpenAI-compatible function schemas, an
+assistant/tool history suffix, `tool_choice: auto`, and `parallel_tool_calls`.
+Both context entry points preserve the existing inference lease, endpoint
+checks and request budget. `LLMResponse.tool_calls` contains each call's ID,
+name and JSON argument string. Null assistant content is valid with tool calls.
+Malformed or truncated native calls fail explicitly; they do not fall back to
+text parsing or another endpoint. Calls without a native request retain their
+previous payload and response behavior.
 
-Design's existing round count, per-round timeout and session timeout bound admission
-and result acceptance. The round timer starts inside an admitted task, not while
-it waits for its task slot. Cancellation is cooperative. The owner waits for its
-callback to settle and rejects a late result; cleanup may take longer than the
-deadline. The scheduler does not forcibly terminate processes.
+Design exposes only `inspect_candidate`, `inspect_history`, `accept_candidate`
+and `return_to_owner`. Arguments include a brief `reason`, supplied
+`evidence_refs`, and a `candidate_id` for candidate operations. The entire
+response is checked before any proposal is dispatched. Independent reads may
+share a response; a terminal proposal must be alone. Mixed read/terminal
+batches, duplicate IDs and invented evidence are rejected. Each read result
+is paired with its original call ID. The prompt stays stable rather than
+repeating the full trace, and the existing budget still counts model rounds.
 
-## Model boundary
+The serving endpoint must support the protocol. The tested Gemma4 parser
+supports `auto`, not forced `required` or named selection; host validation
+still requires a valid proposal. No strict-grammar guarantee is assumed.
 
-The first configured route is pinned at admission. An explicit module pin wins;
-otherwise the normal route's first destination can be the configured OpenAI
-backend. Enabled sessions require a registered `endpoint:<id>` with a vLLM or
-OpenAI text adapter. They check the selected backend, endpoint registration
-and private binding again before sending; a managed vLLM target may resolve its
-address dynamically. The pin is reconciled again when the worker settles and
-before its result is returned. A superseded binding cannot authorize a handoff.
-Failed requests and binding changes do not retry on a different endpoint.
-Model names alone do not identify registrations. If the initial registered
-route is missing or invalid, Design returns its normal invalid decision for
-owner review: no model call, no submitted task and no task receipt.
+### Python inspection and journal
 
-The task receipt's `endpoint_revision` is an opaque stamp of selected routing
-coordinates (provider, registration, configured destination, wire model and
-management target). Equivalent coordinates produce the same stamp **within
-one runtime process**. The key is not persisted across restarts. Credential
-values are never included in this stamp; a credential rotation still invalidates
-a pending task through a separate, private comparison.
-
-Design also binds its authoritative experiment spec, run/cycle, goal, mode and
-owner inputs during preparation. It rechecks them when a queued task starts,
-before request delivery and when a response arrives. A request already sent
-cannot be recalled; a superseded response cannot start another round or
-authorize a selection. After finalization and graph observers, the owner checks
-the same revision again. The outer LangGraph stage compares it synchronously at
-state merge **after** artifact registration, then publishes candidate readiness.
-A changed spec is not overwritten, and provisional artifacts are not a handoff.
-
-The fully rendered system and user prompts are measured in UTF-8 bytes. Input
-bytes plus overhead plus the output reservation must fit the configured window.
-This is conservative accounting, **not** a tokenizer measurement or provider
-guarantee. Images are rejected. The supported adapters send the output cap to
-the provider; an explicit smaller cap is preserved. Enabled calls can therefore
-differ from a provider's implicit default. There is no automatic summarization,
-additional LLM pass, general shell or new task HTTP/SSE API.
-
-## Inspect a decision
-
-The run event bus receives `execution.task.*` lifecycle records tagged with
-the actual graph revision, node ID, run, cycle and invocation. The Runtime IDE's
-scoped node event list filters for graph traces and does **not** display these
-task records. Its node statuses continue to come from real graph-node events.
 For a returned Design decision with an admitted task, inspect
 `result.data["design_report"]["design_decision"]["harness_task"]`.
 `status: completed` there means the **task returned**; consult the Design
@@ -153,17 +214,59 @@ replacing an active journal directory invalidates its reference; later events
 are not redirected into the replacement.
 Detailed decision evidence stays in existing owner artifacts.
 
+The task receipt's `endpoint_revision` is an opaque stamp of selected routing
+coordinates (provider, registration, configured destination, wire model and
+management target). Equivalent coordinates produce the same stamp **within
+one runtime process**. The key is not persisted across restarts. Credential
+values are never included in this stamp; a credential rotation still invalidates
+a pending task through a separate, private comparison.
+
+## Compatibility Boundaries
+
+An omitted declaration or `enabled: false` retains the previous decision loop
+and routing policy. Deterministic test mode without forced inference still
+bypasses the harness.
+
+The first configured route is pinned at admission. An explicit module pin wins;
+otherwise the normal route's first destination can be the configured OpenAI
+backend. Enabled sessions require a registered `endpoint:<id>` with a vLLM or
+OpenAI adapter. They check the selected backend, endpoint registration
+and private binding again before sending; a managed vLLM target may resolve its
+address dynamically. The pin is reconciled again when the worker settles and
+before its result is returned. A superseded binding cannot authorize a handoff.
+Failed requests and binding changes do not retry on a different endpoint.
+Model names alone do not identify registrations. If the initial registered
+route is missing or invalid, Design returns its normal invalid decision for
+owner review: no model call, no submitted task and no task receipt.
+
+## Limitations and Known Gaps
+
+The scheduler does not add public task HTTP/SSE, automatic summarization, an
+additional LLM pass, or a general shell. Native integration is Design-specific;
+other owners retain their existing decision protocols.
+
 When a run goes idle its journal writer closes. The next task scans the journal
 for its last sequence number before appending. Repeated idle periods in a long
 run increase cumulative read time. A directory-identity-aware checkpoint or
 bounded cache is deferred until measured run sizes or loop latency warrant it.
 
-## Verification and limits
+## Verification
 
-[Integration tests](../../runtime/tests/unit/test_agent_harness_integration.py)
-use the installed graph definition and a renamed decision node, independent
-experiment states, the real coordinator and inference lease, controlled model
-outputs, and intercepted HTTP for local/API adapters. They cover acceptance,
-review, cancellation, queueing, scoped Knowledge, budget rejection and changed
-destination guards. These are disconnected tests of the checkout, not evidence
-that an operating server was updated, a live model was reachable or a device moved.
+[Harness validation at `fd4619f`](evidence/agent_harness_validation.md) records
+the test conditions, commands, and results for the original Design graph and state-merge
+path with controlled model endpoints. These tests do not establish deployment,
+live model access, an operating experiment run, or device motion.
+
+[Native-tool evidence](evidence/native_design_tools_validation.md) separately
+records the implementation and real Gemma4 checks through both adapters and
+the Design decision loop at `6766812`. It also records the response-validation
+fixes and real default-prompt recheck at `2fc94c8`. It does not establish operating-server deployment or
+physical execution.
+
+## Related Documents
+
+- [Agent Harness in AX4LAB](../../docs/concepts/agent_harness.en.md) ([한국어](../../docs/concepts/agent_harness.ko.md)) — roles and interfaces.
+- [LangGraph Runtime](langgraph_runtime.md) — the outer graph and handoff contract.
+- [LLM Concurrency](llm_concurrency.md) — the shared inference lease.
+- [Runtime IDE](runtime_ide.md) — graph traces and operator-visible evidence.
+- [Module-local harness design](../specs/2026-12-07-module-local-agent-harness.md) — design decisions and later milestones, not implementation evidence.

@@ -15,6 +15,9 @@ summary: Proposed shared agent harness within AX4LAB module and experiment contr
 related_docs:
   - docs/concepts/agent_harness.en.md
   - docs/concepts/agent_harness.ko.md
+  - system/runtime/agent_harness.md
+  - system/runtime/evidence/agent_harness_validation.md
+  - system/plans/2026-12-07-agent-harness-runtime.md
   - system/modularity.md
   - system/runtime/langgraph_runtime.md
   - system/runtime/api_keys.md
@@ -37,6 +40,15 @@ The owner approved extension of the existing Python runtime on 2026-12-07 and
 explicitly requested implementation with two concurrent agent tasks. This is
 an approved target design, not an implemented API reference. Deployment and
 physical execution remain separate from implementation.
+
+The initial internal, opt-in milestone was implemented and reviewed at
+`fd4619f` on 2026-12-07. Current contracts belong to the
+[runtime reference](../runtime/agent_harness.md); completion and test scope are
+recorded in the [implementation plan](../plans/2026-12-07-agent-harness-runtime.md)
+and [verification evidence](../runtime/evidence/agent_harness_validation.md).
+The [native Design tools extension](2026-12-07-native-design-tools.md) specifies
+the next scoped milestone. Other later capabilities below remain proposals,
+not delivered interfaces; consult the current reference for implementation status.
 
 ## Problem
 
@@ -354,14 +366,16 @@ builder decisions within these contracts, not changes to experiment policy.
 
 ## Verification and limitations
 
-The source basis was inspected on 2026-12-07. This is not an inference benchmark,
-an implemented harness, or hardware validation. Endpoint reachability alone does
+The source basis was inspected on 2026-12-07. This document is not an inference
+benchmark, a current API reference, or hardware validation. Endpoint reachability alone does
 not prove reasoning quality, native tool-call support or safe recovery. The
 proposed harness can change model-visible context and therefore decisions;
 preserving control boundaries does not guarantee identical model answers.
 
 ## Related documents
 
+- [Current harness reference](../runtime/agent_harness.md) · [Verification evidence](../runtime/evidence/agent_harness_validation.md)
+- [Implementation record](../plans/2026-12-07-agent-harness-runtime.md)
 - [Harness explanation](../../docs/concepts/agent_harness.en.md) · [한국어](../../docs/concepts/agent_harness.ko.md)
 - [Modularity](../modularity.md) · [Runtime IDE](../runtime/runtime_ide.md)
 - [Model connections](../runtime/api_keys.md) · [Shared inference capacity](../runtime/llm_concurrency.md)

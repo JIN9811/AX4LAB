@@ -11,7 +11,12 @@ documents:
   - docs/concepts/agent_harness.en.md
   - docs/concepts/agent_harness.ko.md
   - system/runtime/agent_harness.md
+  - system/runtime/evidence/agent_harness_validation.md
+  - system/runtime/evidence/native_design_tools_validation.md
   - system/specs/2026-12-07-module-local-agent-harness.md
+  - system/plans/2026-12-07-agent-harness-runtime.md
+  - system/specs/2026-12-07-native-design-tools.md
+  - system/plans/2026-12-07-native-design-tools.md
   - system/runtime/gui/visual_structure.md
   - docs/tutorials/first_autonomous_run.en.md
   - docs/tutorials/first_autonomous_run.ko.md

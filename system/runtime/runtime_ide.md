@@ -23,7 +23,9 @@ source_of_truth:
   - runtime/web/static/runtime_ide.css
   - runtime/web/static/runtime_graph_geometry.js
   - runtime/web/static/module_control_view.js
+  - runtime/web/static/module_execution_editor.js
   - runtime/web/static/experimental_packages.js
+  - runtime/packages/service.py
   - runtime/agents/execution_graph.py
   - runtime/agents/core/plans.py
   - runtime/agents/core/knowledge/plan.py
@@ -48,10 +50,12 @@ source_of_truth:
   - runtime/graphs/configs/atr_closed_loop.yaml
   - runtime/graphs/modules
   - runtime/orchestrator/langgraph_runtime.py
-last_verified: 2026-09-29
-verified_against: dd0d772
+last_verified: 2026-12-07
+verified_against: fd4619f4c440f9023ccf4be6e7a8718b8e2b6166
 related_docs:
   - system/runtime/langgraph_runtime.md
+  - system/runtime/agent_harness.md
+  - system/runtime/evidence/agent_harness_validation.md
   - system/runtime/architecture.md
   - system/runtime/closed_loop_and_pages_reference.md
   - docs/gui/gui.md
@@ -264,6 +268,7 @@ It does not replace:
 | Layout, status, and effect styling | `web/static/runtime_ide.css` |
 | Shared graph layout geometry | `web/static/runtime_graph_geometry.js` |
 | Graph/module schemas | `graphs/schema.py` |
+| Module graph trace projection and package draft exchange | `web/static/module_execution_editor.js`, `web/static/experimental_packages.js`, `packages/service.py` |
 | Validation and executable compilation | `graphs/validator.py`, `graphs/compiler.py`, `graphs/registry.py` |
 | Active graph and module configuration | `graphs/configs/*.yaml`, `graphs/modules/*/module.yaml`, optional `ui.yaml` |
 | Versioned configuration | `graphs/version_store.py`, `graphs/module_store.py` |
@@ -568,6 +573,7 @@ through `ModuleConfigStore`. Supported configuration includes:
 - prompt paths and bounded overrides;
 - tool allowlists;
 - LLM backend, model, and fallback hints;
+- optional typed `module.harness` settings for the existing Design decision operation;
 - timeout and retry policy;
 - safety and human-approval flags.
 
@@ -576,6 +582,10 @@ module YAML. Activation updates configuration only. The module affects a run
 when an executable graph node references it, graph validation succeeds, and the
 graph itself passes the save/dry-run/run gates. The IDE does not edit arbitrary
 Python source or bypass generated-handler registration.
+
+The [Agent Harness](agent_harness.md) declaration is off by default. It is
+validated as part of the module payload, not a new editable operation, task
+launcher, or graph activation control.
 
 The main graph's Orchestrator registration defines the bounded
 `orchestrator_plan` decision and its graph-linked Setup-owner descriptors.
@@ -659,6 +669,11 @@ Bridges**. Membership selection does not rewrite the orchestration route or
 remove installed code. Failed or stale imports preserve newer local edits.
 Connection secrets and runtime artifacts are not package contents; see the
 [package contracts and API](../../runtime/packages/README.md).
+
+Import and export validate and preserve a typed `module.harness` declaration
+when it is included in a module draft. A successful package exchange does not
+write the active module, change a running snapshot, or enable decision tasks;
+the existing explicit module save/activation remains separate.
 
 Package Manager displays the existing Orchestration graph as reference-only and
 offers Default/Configured declarations for Knowledge and Guardian. Each card
@@ -807,8 +822,8 @@ to environment/config keys rather than values.
 
 For the newer loop/agent/attempt partitioning, saved-loop filters, and archive
 status semantics, see [Loop Artifact Archiving](loop_artifact_archiving.md).
-That Reference declares its own working-tree verification baseline; the
-remaining sections below retain this document's original baseline.
+That Reference declares its own working-tree verification baseline. The harness
+projection below has the separate inspection baseline recorded in Verification.
 
 Graph configuration operations emit `graph.compiled` on successful compile
 checks and `graph.validation_failed` on failure. Runs, nodes, tools, approvals,
@@ -825,6 +840,14 @@ The IDE uses event and run payloads to render:
 - pending and resolved approval items;
 - replay/dry-run comparison from a selected stage;
 - artifact lineage, safe inline preview, and explicit download.
+
+The module canvas still derives node status and its scoped node event list from
+`ax4lab.execution_trace.v1` graph traces for the current revision and invocation.
+An enabled Design decision adds `execution.task.*` records to the existing run
+event bus and, when it returns a decision, a task receipt to the Design report.
+Task records are filtered out of the scoped node event list; a task completion
+does not set graph-node status or indicate a ready handoff. See the
+[Agent Harness Reference](agent_harness.md) for receipt and journal locations.
 
 `/artifact-file/{artifact_path}` resolves beneath the selected run directory.
 An escaping or unknown path is rejected by the server. Artifact existence is
@@ -910,6 +933,11 @@ Verification covers source consistency, software contracts and selected browser
 interactions. The documentation review did not rerun models or devices; dated
 results remain in the linked records.
 
+The harness declaration round trip and scoped node-trace filter were inspected
+on 2026-12-07 against `fd4619f4c440f9023ccf4be6e7a8718b8e2b6166`.
+The [harness validation record](evidence/agent_harness_validation.md) covers
+isolated software checks; this is not a new browser, provider, or hardware run.
+
 Executable Design/Orchestrator graph checks use
 `tests/unit/test_agent_execution_graph.py` and
 `tests/integration/test_agent_execution_graph_api.py` for routing, branch
@@ -989,6 +1017,8 @@ viewport. It does not prove live device readiness or scientific outcomes.
 
 - [LangGraph Runtime](langgraph_runtime.md) — executable graph, compiler,
   routing, and module-runtime authority
+- [Module-local Agent Harness Reference](agent_harness.md) — opt-in task settings and evidence
+- [Agent Harness validation evidence](evidence/agent_harness_validation.md)
 - [Runtime Architecture](architecture.md) — wider server/runtime architecture
 - [Closed Loop and Pages Reference](closed_loop_and_pages_reference.md) — page
   and end-to-end loop mapping

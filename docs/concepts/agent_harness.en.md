@@ -8,25 +8,32 @@ scope: [agent_execution, model_connections]
 summary: Explains an agent harness and identifies where those responsibilities reside in the current AX4LAB runtime.
 source_of_truth:
   - runtime/graphs/configs/atr_closed_loop.yaml
-  - runtime/graphs/modules
+  - runtime/graphs/modules/design/module.yaml
   - runtime/orchestrator/langgraph_runtime.py
-  - runtime/agents/base_agent.py
   - runtime/agents/design/decision.py
-  - runtime/agents/harness
   - runtime/agents/design/execution.py
+  - runtime/agents/harness/integration.py
+  - runtime/agents/harness/tasks.py
   - runtime/agents/core/knowledge/context.py
   - runtime/mcp_tools/tool_registry.py
+  - runtime/app/bootstrap.py
   - runtime/backends/llm_backend.py
   - runtime/backends/endpoint_routes.py
   - runtime/backends/llm_lease.py
   - runtime/app/llm_connections.py
   - runtime/app/main.py
+  - runtime/web/static/module_execution_editor.js
 last_verified: 2026-12-07
-verified_against: a046b53
+verified_against: 798a3190d8020e4920bd176557090b71c92bcca1
 related_docs:
   - docs/concepts/agent_harness.ko.md
   - system/runtime/agent_harness.md
   - docs/tutorials/user_manual.en.md
+  - system/modularity.md
+  - system/runtime/evidence/agent_harness_validation.md
+  - system/runtime/evidence/native_design_tools_validation.md
+  - system/runtime/llm_concurrency.md
+  - system/runtime/runtime_ide.md
   - system/runtime/three_level_control_model.md
   - system/runtime/api_keys.md
   - system/specs/2026-12-07-module-local-agent-harness.md
@@ -37,13 +44,11 @@ supersedes: []
 
 [한국어](agent_harness.ko.md)
 
-## Summary and scope
+## Summary
 
 An agent harness is the software around a model that makes its output usable in
-a task. AX4LAB already distributes this work across the experiment runtime,
-agent modules, and shared services. This reference explains those existing
-responsibilities and the opt-in Design decision harness in this checkout. No
-installed module is silently enabled; this is not a deployment report.
+a task. AX4LAB distributes this work across the experiment runtime, agent
+modules, and shared services.
 
 | Term | What it does |
 |---|---|
@@ -51,7 +56,30 @@ installed module is silently enabled; this is not a deployment report.
 | **Agent** | Owns a role in the experiment, such as Design or Vision. It receives a task, may consult a model, and returns a result under its own contract. |
 | **Harness** | Prepares the task context, calls the model, checks the response, and dispatches permitted actions or returns evidence. It can be implemented across several components. |
 
-## Where the work happens today
+## Scope
+
+This reference explains those responsibilities and the opt-in Design decision
+harness. The installed Design module does not enable it by default. Enabling
+it does not change experiment-stage order or grant device authority.
+
+## Source of Truth
+
+- The [closed-loop graph](../../runtime/graphs/configs/atr_closed_loop.yaml),
+  [Design module declaration](../../runtime/graphs/modules/design/module.yaml),
+  and [LangGraph runtime](../../runtime/orchestrator/langgraph_runtime.py)
+  define what runs and when an agent result becomes a handoff.
+- [Design execution](../../runtime/agents/design/execution.py),
+  [harness integration](../../runtime/agents/harness/integration.py), and the
+  [task coordinator](../../runtime/agents/harness/tasks.py) define task scope,
+  endpoint pinning, and lifecycle records.
+- [Runtime bootstrap](../../runtime/app/bootstrap.py),
+  [LLM lease](../../runtime/backends/llm_lease.py), and
+  [endpoint routing](../../runtime/backends/endpoint_routes.py) define shared
+  capacity and model routing. [API handlers](../../runtime/app/main.py) and the
+  [IDE trace filter](../../runtime/web/static/module_execution_editor.js)
+  define which surfaces expose which records.
+
+## Current Contracts
 
 The [Orchestration Plan](../../system/runtime/langgraph_runtime.md) controls
 experiment-stage order, transitions, and handoffs. Within an invoked stage,
@@ -60,24 +88,36 @@ does not change the graph or grant another stage or device authority.
 
 | Responsibility | Current AX4LAB boundary |
 |---|---|
-| Task and decision | The graph invokes the relevant agent contract. Owner-specific code prepares inputs, calls the model where applicable, validates the decision, and returns a result. For example, [Design](../../runtime/agents/design/decision.py) parses and validates a JSON request from model response text. |
+| Task and decision | The graph invokes the relevant agent contract. Owner-specific code prepares inputs, calls the model where applicable, validates the decision, and returns a result. [Design](../../runtime/agents/design/decision.py) accepts either text-JSON proposals or explicitly enabled native tool calls through the same owner checks. |
 | Module tools and effects | Module configuration and owner code determine eligible actions; the registered [ToolRegistry](../../runtime/mcp_tools/tool_registry.py) dispatches tool requests. Device effects stay behind the existing [Device Bridges](../../system/device_bridges/README.md) and their gates. |
 | Context and evidence | Current run inputs and owner-scoped [Knowledge references](../../system/knowledge/runtime_reference_safety.md) can inform a decision. A retrieved passage is neither present-run evidence nor authority to change acceptance criteria. |
-| Model calls | Shared [backend adapters](../../runtime/backends/llm_backend.py) expose `LLMResponse` with `text`, `model`, and provider `raw` data. This interface does not expose a normalized provider-native `tool_calls` field; owner-specific JSON decisions and registered tool dispatch are separate. |
+| Model calls | Shared [backend adapters](../../runtime/backends/llm_backend.py) expose `text`, `model`, provider `raw` data and normalized `tool_calls`. Native requests carry schemas and assistant/tool history through the existing API or vLLM route. A proposed call is still subject to owner validation, not direct device dispatch. |
 
 There are two independent limits. The task coordinator admits two runnable agent
 tasks across module contexts; the shared [LLM lease](../../system/runtime/llm_concurrency.md)
 admits two inference calls. Two independently submitted Design sessions can
 overlap; a third queues. One Design run does not create an extra model worker
-or advance a second experiment stage. In the installed graph it is still
-`prepare → decide → finalize / owner_review`.
+or advance a second experiment stage.
 
-For the exact `module.harness` YAML, supported endpoint bindings and Python
-inspection calls, see [Design decision tasks](../../system/runtime/agent_harness.md).
-The Design report links an enabled decision to a task journal; a completed
-task is not necessarily an accepted specimen.
+## Current Data Flow
 
-## Model endpoints and task APIs
+Design still follows `prepare → decide → finalize / owner_review`. With the
+harness enabled, its existing decision processes a detached snapshot inside
+one scheduled task. The live Design inputs are checked through the actual
+experiment-state merge; an obsolete result cannot become a handoff.
+
+With `module.harness.tool_protocol: native`, the model may request candidate
+and history inspections together. Their results return with matching call IDs;
+acceptance or owner review must be a separate, single proposal. This can reduce
+model round trips for independent reads. It does not make dependent steps run
+in parallel or guarantee faster inference. The default protocol remains `json`.
+
+Task lifecycle records go to the run event bus. The Design report links the
+decision to its task journal when a task was admitted. The Runtime IDE's
+scoped node list shows graph traces, not task records. A completed task returned
+a decision; it did not necessarily select a candidate.
+
+## Interfaces and Schemas
 
 AX4LAB routes inference through registered local or external endpoints. The
 orchestrator and worker roles select endpoint IDs and may have configured
@@ -98,17 +138,39 @@ settings; they do not submit experiment tasks. The
 covers setup, and the [endpoint reference](../../system/runtime/api_keys.md#connection-editor-and-endpoint-binding)
 covers registration, routing, and credential boundaries.
 
-## Limits and further reading
+## Compatibility Boundaries
+
+When the harness is off, Design keeps its previous decision and routing policy.
+When enabled, it pins the first configured registered vLLM or OpenAI
+endpoint and does not fall back to another one. See
+[Design decision tasks](../../system/runtime/agent_harness.md) for the exact
+`module.harness` YAML, endpoint checks, and journal inspection calls.
+
+## Limitations and Known Gaps
 
 The components above share some services, but their decision and validation
-paths remain owner-specific. The separate [module-local harness design](../../system/specs/2026-12-07-module-local-agent-harness.md)
-includes later milestones: public task HTTP/SSE, native tool calls and
-model-assisted summarization are not implemented by this scheduler. For current
-responsibilities, see the [Three-Level Control Model](../../system/runtime/three_level_control_model.md)
-and [Modularity Reference](../../system/modularity.md).
+paths remain owner-specific. The scheduler does not implement public task
+HTTP/SSE or model-assisted summarization. Native tool calling is currently
+integrated with Design's four local operations, not every agent or ToolRegistry
+operation. It requires a serving endpoint with compatible tool-call support.
 
 ## Verification
 
-Verified against AX4LAB `a046b53` on 2026-12-07 with disconnected, controlled
-endpoint tests through the actual Design graph. No service restart, live model
-call, experiment launch or device motion was performed.
+[Harness validation at `fd4619f`](../../system/runtime/evidence/agent_harness_validation.md)
+records the original disconnected Design graph and endpoint tests, their conditions
+and reproduction commands. They do not establish deployment, live model access, an
+operating experiment run, or device motion.
+
+The [native-tool evidence](../../system/runtime/evidence/native_design_tools_validation.md)
+records the implementation and real Gemma4 comparison at `6766812`, then the
+response-validation fixes and default-prompt recheck at `2fc94c8`. Both protocols
+accepted the same candidate; native combined two independent reads into one
+response. This was a small read-only check, not a deployed experiment or a
+general performance benchmark.
+
+## Related Documents
+
+- [Design decision tasks](../../system/runtime/agent_harness.md) — configuration, runtime checks, and task receipts.
+- [Runtime IDE](../../system/runtime/runtime_ide.md) — graph traces and operator-visible evidence.
+- [Three-Level Control Model](../../system/runtime/three_level_control_model.md) and [Modularity Reference](../../system/modularity.md) — responsibility boundaries.
+- [Module-local harness design](../../system/specs/2026-12-07-module-local-agent-harness.md) — design decisions and later milestones, not implementation evidence.
