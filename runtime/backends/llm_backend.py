@@ -27,6 +27,8 @@ import base64
 from dataclasses import dataclass, field
 from typing import Any
 
+from backends.tool_calling import LLMToolCall, NativeToolRequest
+
 
 SUPPORTED_IMAGE_MIME_TYPES = frozenset({"image/png", "image/jpeg", "image/webp"})
 MAX_LLM_IMAGE_BYTES = 8 * 1024 * 1024
@@ -99,10 +101,13 @@ class LLMResponse:
     text: str
     model: str
     raw: dict[str, Any] = field(default_factory=dict)
+    tool_calls: tuple[LLMToolCall, ...] = ()
 
 
 class BaseLLMBackend(ABC):
     """Abstract base class for swappable model backends."""
+
+    supports_native_tools = False
 
     @abstractmethod
     async def complete(
@@ -113,6 +118,7 @@ class BaseLLMBackend(ABC):
         user_prompt: str,
         metadata: dict[str, Any] | None = None,
         images: list[LLMImageInput] | None = None,
+        tool_request: NativeToolRequest | None = None,
     ) -> LLMResponse:
         """Return one model completion."""
         raise NotImplementedError

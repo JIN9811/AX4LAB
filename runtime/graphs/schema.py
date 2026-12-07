@@ -196,6 +196,7 @@ class ModuleHarnessConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid", strict=True)
     enabled: StrictBool = False
+    tool_protocol: Literal["json", "native"] = "json"
     allowed_tools: list[str] = Field(default_factory=list)
     context_window_tokens: int | None = Field(default=None, gt=0)
     reserved_output_tokens: int = Field(default=2048, gt=0)

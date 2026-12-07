@@ -87,7 +87,7 @@ _BEFORE_SEND: ContextVar[Callable | None] = ContextVar("module_harness_before_se
 
 
 @contextmanager
-def before_harness_send(callback):
+def before_harness_send(callback, *, verify_response_endpoint=False):
     token = _BEFORE_SEND.set(callback)
     try:
         yield
@@ -95,7 +95,10 @@ def before_harness_send(callback):
         # Don't consume it as evidence or start another round in that case.
         pin = _PIN.get()
         if pin is not None:
-            pin.verify_scope()
+            if verify_response_endpoint:
+                pin.check()  # A native read batch must not dispatch against a stale binding.
+            else:
+                pin.verify_scope()
     finally:
         _BEFORE_SEND.reset(token)
 
@@ -106,8 +109,11 @@ def endpoint_pinned():
 
 def prepare_backend_call(provider, backend, kwargs):
     """Called on final rendered kwargs. No active policy preserves transport defaults."""
+    native = kwargs.get("tool_request")
+    if native is not None and not getattr(backend, "supports_native_tools", False):
+        raise ValueError("Selected backend does not support native tools")
     kwargs["metadata"] = prepare_harness_request(kwargs["system_prompt"], kwargs["user_prompt"],
-        images=kwargs.get("images"), metadata=kwargs.get("metadata"))
+        images=kwargs.get("images"), metadata=kwargs.get("metadata"), tool_request=native)
     pin = _PIN.get()
     if pin is None:
         return

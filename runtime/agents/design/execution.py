@@ -87,11 +87,13 @@ async def _harness_decision(agent, state, ctx, prepared):
     revision = hashlib.sha256((expected + ordered).encode()).hexdigest()
     scope = TaskScope(**identity, input_revision=revision)
     allowed = tuple(ctx.harness_settings.allowed_tools)
+    protocol = ctx.harness_settings.tool_protocol
     evidence = {}
 
     async def decide(task):
         state_inputs, candidates = json.loads(task.payload["ordered_inputs"])
-        result = await decide_design(agent, SimpleNamespace(**state_inputs), ctx, candidates, allowed_tools=allowed)
+        result = await decide_design(agent, SimpleNamespace(**state_inputs), ctx, candidates,
+                                     allowed_tools=allowed, tool_protocol=protocol)
         # Retain the owner's evidence on reconciliation failure, never the selection/handoff.
         evidence.update({k: result[k] for k in ("llm_used", "model", "trace", "knowledge_delivery") if k in result})
         return result

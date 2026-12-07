@@ -50,7 +50,7 @@ from agents.core.orchestrator.capabilities import OwnerCatalog
 from utils.runtime_paths import current_paths, _resolve_reference
 from orchestrator.handoff_boundary import review_handoff, authorization_scope, incoming_authorization_matches
 from orchestrator.orchestrator_checkpoint import handoff_checkpoint
-from backends.llm_backend import LLMImageInput
+from backends.llm_backend import LLMImageInput, NativeToolRequest
 from backends.prompt_registry import get_system_prompt
 from graphs import ATRLangGraphCompiler, GraphConfig, HandlerRegistry, load_graph_config
 from graphs.schema import ModuleHarnessConfig
@@ -596,9 +596,9 @@ class ModuleRuntimeContext:
             raise ValueError("Owner decision context is unavailable")
         return self._decision_context_factory(stage)
 
-    def _system_prompt(self, task_type: str) -> str:
+    def _system_prompt(self, task_type: str, *, native_tools: bool = False) -> str:
         configured = str(self._prompt.get("system") or "").strip()
-        return configured or get_system_prompt(task_type)
+        return configured or get_system_prompt(task_type, native_tools=native_tools)
 
     def _user_prompt(self, user_prompt: str) -> str:
         developer = str(self._prompt.get("developer") or "").strip()
@@ -641,17 +641,19 @@ class ModuleRuntimeContext:
         owner: str = "",
         lease_wait: bool = True,
         images: list[LLMImageInput] | None = None,
+        tool_request: NativeToolRequest | None = None,
     ):
         """Call the module-selected LLM route without changing Python agent code."""
+        native = {"tool_request": tool_request} if tool_request is not None else {}
         lease = getattr(self._base, "llm_lease", None)
         if lease is None:
-            return await self._complete_unleased(task_type, user_prompt, timeout_s=timeout_s, images=images)
+            return await self._complete_unleased(task_type, user_prompt, timeout_s=timeout_s, images=images, **native)
         resolved_priority = 0 if task_type.startswith("guardian") else 10
         if priority is not None:
             resolved_priority = int(priority)
         lease_owner = owner or f"module:{self._module.get('id', self._stage.value)}:{task_type}"
         async with lease.acquire(priority=resolved_priority, owner=lease_owner, wait=lease_wait):
-            return await self._complete_unleased(task_type, user_prompt, timeout_s=timeout_s, images=images)
+            return await self._complete_unleased(task_type, user_prompt, timeout_s=timeout_s, images=images, **native)
 
     async def _complete_unleased(
         self,
@@ -660,6 +662,7 @@ class ModuleRuntimeContext:
         *,
         timeout_s: float | None = None,
         images: list[LLMImageInput] | None = None,
+        tool_request: NativeToolRequest | None = None,
     ):
         effective_task = self._task_type or task_type
         effective_timeout = timeout_s
@@ -671,7 +674,7 @@ class ModuleRuntimeContext:
         selection = router.select(effective_task)
         primary_model = str(self._llm.get("model") or self._llm.get("primary") or selection.primary)
         fallback_model = str(self._llm.get("fallback") or selection.fallback or primary_model)
-        system_prompt = self._system_prompt(effective_task)
+        system_prompt = self._system_prompt(effective_task, native_tools=tool_request is not None)
         routed_prompt = self._user_prompt(user_prompt)
 
         async def _call_backend(provider, backend, model: str, role: str):
@@ -694,6 +697,8 @@ class ModuleRuntimeContext:
             }
             if images:
                 call_kwargs["images"] = images
+            if tool_request is not None:
+                call_kwargs["tool_request"] = tool_request
             prepare_backend_call(provider, backend, call_kwargs)
             coro = backend.complete(**call_kwargs)
             if effective_timeout is not None and effective_timeout > 0:
@@ -755,7 +760,7 @@ class ModuleRuntimeContext:
             seen.add(key)
             try:
                 response = await _call_backend(attempt_backend_name, backend, model, role)
-                if not str(response.text or "").strip():
+                if not str(response.text or "").strip() and not (tool_request is not None and response.tool_calls):
                     raise RuntimeError(
                         f"empty LLM response from backend={attempt_backend_name} model={model}"
                     )
@@ -771,7 +776,7 @@ class ModuleRuntimeContext:
             except ContextBudgetExceeded:
                 raise
             except Exception as exc:
-                if endpoint_pinned():
+                if tool_request is not None or endpoint_pinned():
                     raise
                 errors.append((attempt_backend_name, model, role, exc))
 

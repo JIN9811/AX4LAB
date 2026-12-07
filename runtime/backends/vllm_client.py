@@ -33,7 +33,7 @@ from copy import deepcopy
 
 import httpx
 
-from backends.llm_backend import BaseLLMBackend, LLMImageInput, LLMResponse, openai_user_content
+from backends.llm_backend import BaseLLMBackend, LLMImageInput, LLMResponse, NativeToolRequest, openai_user_content
 from backends.nemoclaw_vllm_runtime import NemoClawVLLMRuntime
 from backends.endpoint_routes import is_loopback_url, resolve_endpoint, endpoint_token, endpoint_ref
 
@@ -62,6 +62,8 @@ DEFAULT_MAX_TOKENS_BY_TASK = {
 
 class VLLMBackend(BaseLLMBackend):
     """LLM backend backed by a vLLM OpenAI-compatible server."""
+
+    supports_native_tools = True
 
     def __init__(
         self,
@@ -248,6 +250,7 @@ class VLLMBackend(BaseLLMBackend):
         images: list[LLMImageInput] | None = None,
         reference_check: Callable[[], Any] | None = None,
         harness_pre_send: Callable[[], None] | None = None,
+        tool_request: NativeToolRequest | None = None,
         response_timeout_s: float | None = None,
         inverse_route_schema: InverseRouteResponseSchema | None = None,
     ) -> LLMResponse:
@@ -283,6 +286,10 @@ class VLLMBackend(BaseLLMBackend):
             payload["max_tokens"] = max_tokens
         if response_format is not None:
             payload["response_format"] = response_format
+        if tool_request is not None:
+            if response_format is not None or reference_check is not None:
+                raise ValueError("Native calls cannot replace a fixed response contract")
+            tool_request.apply(payload)
         if metadata:
             payload["metadata"] = metadata
 
@@ -315,6 +322,9 @@ class VLLMBackend(BaseLLMBackend):
                  (metadata or {}).get("task_type", "unknown"), model,
                  usage.get("prompt_tokens"), usage.get("completion_tokens"), usage.get("total_tokens"))
 
+        if tool_request is not None:
+            text, calls = tool_request.parse_response(data)
+            return LLMResponse(text=text, model=model, raw=data, tool_calls=calls)
         content = ""
         choices = data.get("choices")
         if isinstance(choices, list) and choices:

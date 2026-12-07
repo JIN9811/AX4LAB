@@ -29,11 +29,12 @@ ENABLED = {"enabled": True, "context_window_tokens": 100000, "allowed_tools": TO
 MODULE = {"id": "design", "handler": "agent.design_agent"}
 
 
-def test_typed_harness_disabled_by_default_and_roundtrips():
+@pytest.mark.parametrize("settings", [ENABLED, {**ENABLED, "tool_protocol": "native"}])
+def test_typed_harness_disabled_by_default_and_roundtrips(settings):
     assert not getattr(ModuleConfig(**MODULE).harness, "enabled", False)
     assert ModuleConfig(**MODULE, harness={"enabled": False}).harness.enabled is False
     svc, draft = package_service(), package_payload()
-    draft["module_configurations"] = {"design": {"module": {**MODULE, "harness": ENABLED}}}
+    draft["module_configurations"] = {"design": {"module": {**MODULE, "harness": settings}}}
     exported = svc.export_experimental(draft)
     assert exported["ok"], exported
     imported = svc.import_experimental(exported["package"])
@@ -42,7 +43,7 @@ def test_typed_harness_disabled_by_default_and_roundtrips():
 
 @pytest.mark.parametrize("bad", [{"enabled": "false"}, {"enabled": True}, {"extra": True},
     {"context_window_tokens": True}, {"reserved_output_tokens": 0}, {"overhead_tokens": "3"},
-    {"enabled": True, "context_window_tokens": 3072}, {"allowed_tools": [1]}])
+    {"enabled": True, "context_window_tokens": 3072}, {"allowed_tools": [1]}, {"tool_protocol": "either"}])
 def test_invalid_harness_refused_by_both_config_entrypoints(bad):
     for validate in (lambda: ModuleConfig(**MODULE, harness=bad),
                      lambda: ModuleRuntimeContext(SimpleNamespace(active_backend="vllm"), {**MODULE, "harness": bad}, Stage.DESIGN)):

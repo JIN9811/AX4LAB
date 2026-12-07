@@ -37,7 +37,7 @@ from typing import TYPE_CHECKING, Any, Awaitable, Callable
 if TYPE_CHECKING:
     from agents.core.orchestrator.experiment_route import InverseRouteResponseSchema
 
-from backends.llm_backend import BaseLLMBackend, LLMImageInput, LLMResponse
+from backends.llm_backend import BaseLLMBackend, LLMImageInput, LLMResponse, NativeToolRequest
 from agents.harness.tasks import HarnessCoordinator
 from agents.harness.context import ContextBudgetExceeded
 from agents.harness.integration import endpoint_pinned, prepare_backend_call
@@ -163,6 +163,7 @@ class AgentContext:
         owner: str = "",
         lease_wait: bool = True,
         images: list[LLMImageInput] | None = None,
+        tool_request: NativeToolRequest | None = None,
         reference_check: Callable[[], Any] | None = None,
         planning_purpose: PlanningPurpose | None = None,
         inverse_route_schema: InverseRouteResponseSchema | None = None,
@@ -201,7 +202,8 @@ class AgentContext:
             return await self._complete_unleased(task_type, user_prompt, timeout_s=timeout_s, images=images,
                                                  reference_check=reference_check, planning_purpose=planning_purpose,
                                                  inverse_route_schema=inverse_route_schema,
-                                                 response_timeout_s=timeout_s if deadline is not None else None)
+                                                 response_timeout_s=timeout_s if deadline is not None else None,
+                                                 **({"tool_request": tool_request} if tool_request is not None else {}))
 
     async def _complete_unleased(
         self,
@@ -210,6 +212,7 @@ class AgentContext:
         *,
         timeout_s: float | None = None,
         images: list[LLMImageInput] | None = None,
+        tool_request: NativeToolRequest | None = None,
         reference_check: Callable[[], Any] | None = None,
         planning_purpose: PlanningPurpose | None = None,
         response_timeout_s: float | None = None,
@@ -218,6 +221,8 @@ class AgentContext:
         provider = _planning_backend.get() if task_type in {"orchestrator_plan", "bo_llambo"} and reference_check is None else None
         if task_type == "bo_llambo" and provider is None:
             raise ValueError("LLAMBO requires an explicitly selected provider.")
+        if tool_request is not None and (reference_check is not None or provider is not None):
+            raise ValueError("Native calls cannot replace a fixed response contract")
         if planning_purpose is not None and (
             planning_purpose not in _ROUTE_OUTPUT_TOKENS or provider is None or images
         ):
@@ -235,7 +240,7 @@ class AgentContext:
             "://" in selection.primary or not _receipt_id.fullmatch(selection.primary)
         ):
             raise RuntimeError(f"Planning provider {provider} has an invalid endpoint identity.")
-        system_prompt = get_system_prompt(task_type, planning_purpose=planning_purpose)
+        system_prompt = get_system_prompt(task_type, planning_purpose=planning_purpose, native_tools=tool_request is not None)
 
         if reference_check is not None:
             reference_check()
@@ -284,6 +289,8 @@ class AgentContext:
                 call_kwargs["response_timeout_s"] = response_timeout_s
             if images:
                 call_kwargs["images"] = images
+            if tool_request is not None:
+                call_kwargs["tool_request"] = tool_request
             prepare_backend_call(route_name, backend, call_kwargs)
             coro = backend.complete(**call_kwargs)
             if timeout_s is not None and timeout_s > 0:
@@ -371,7 +378,7 @@ class AgentContext:
             seen.add(key)
             try:
                 response = await _call_backend(backend_name, backend, model, role)
-                if not str(response.text or "").strip():
+                if not str(response.text or "").strip() and not (tool_request is not None and response.tool_calls):
                     raise RuntimeError(f"empty LLM response from backend={backend_name} model={model}")
                 await self._notify_model_call(
                     task_type=task_type,
@@ -381,7 +388,7 @@ class AgentContext:
                 )
                 return response
             except Exception as exc:
-                if endpoint_pinned() or isinstance(exc, ContextBudgetExceeded):
+                if tool_request is not None or endpoint_pinned() or isinstance(exc, ContextBudgetExceeded):
                     raise
                 errors.append(exc)
 

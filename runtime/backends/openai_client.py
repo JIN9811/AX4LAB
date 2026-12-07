@@ -28,7 +28,7 @@ from typing import Any, Callable
 
 import httpx
 
-from backends.llm_backend import BaseLLMBackend, LLMImageInput, LLMResponse, openai_user_content
+from backends.llm_backend import BaseLLMBackend, LLMImageInput, LLMResponse, NativeToolRequest, openai_user_content
 from backends.endpoint_routes import resolve_endpoint, endpoint_token
 OPENAI_MAX_COMPLETION_TOKENS_BY_TASK = {
     "orchestrator_plan": 1800,
@@ -46,6 +46,8 @@ OPENAI_MAX_COMPLETION_TOKENS_BY_TASK = {
 
 class OpenAIBackend(BaseLLMBackend):
     """LLM backend backed by OpenAI's API using an API key."""
+
+    supports_native_tools = True
 
     def __init__(
         self,
@@ -121,6 +123,7 @@ class OpenAIBackend(BaseLLMBackend):
         images: list[LLMImageInput] | None = None,
         reference_check: Callable[[], Any] | None = None,
         harness_pre_send: Callable[[], None] | None = None,
+        tool_request: NativeToolRequest | None = None,
     ) -> LLMResponse:
         endpoint = resolve_endpoint(self, model)
         token = endpoint_token(self, endpoint)
@@ -146,6 +149,10 @@ class OpenAIBackend(BaseLLMBackend):
         response_format = self._response_format_for_metadata(metadata)
         if response_format is not None:
             payload["response_format"] = response_format
+        if tool_request is not None:
+            if response_format is not None or reference_check is not None:
+                raise ValueError("Native calls cannot replace a fixed response contract")
+            tool_request.apply(payload)
         if self._reasoning_effort:
             payload["reasoning_effort"] = self._reasoning_effort
         if self._temperature:
@@ -176,6 +183,9 @@ class OpenAIBackend(BaseLLMBackend):
             response.raise_for_status()
             data = response.json()
 
+        if tool_request is not None:
+            text, calls = tool_request.parse_response(data)
+            return LLMResponse(text=text, model=model, raw=data, tool_calls=calls)
         content = ""
         choices = data.get("choices")
         if isinstance(choices, list) and choices:

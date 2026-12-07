@@ -5,6 +5,8 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 
+from backends.tool_calling import NativeToolRequest
+
 
 class ContextBudgetExceeded(ValueError):
     """The full request cannot be admitted under the active text budget."""
@@ -46,6 +48,7 @@ def prepare_harness_request(
     *,
     images: list | None,
     metadata: dict | None,
+    tool_request: NativeToolRequest | None = None,
 ) -> dict | None:
     """Check full text, reserve output, and return bounded request metadata.
 
@@ -59,6 +62,8 @@ def prepare_harness_request(
         raise ContextBudgetExceeded("Images are not supported by the harness text budget")
 
     text_bytes = len(system_prompt.encode("utf-8")) + len(user_prompt.encode("utf-8"))
+    if tool_request is not None:
+        text_bytes += tool_request.size_bytes()
     input_capacity = (
         budget.context_window_tokens - budget.overhead_tokens - budget.reserved_output_tokens
     )
