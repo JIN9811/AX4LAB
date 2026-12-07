@@ -26,7 +26,7 @@ source_of_truth:
   - runtime/graphs/modules/equipment/module.yaml
   - runtime/graphs/modules/equipment/ui.yaml
 last_verified: 2026-12-08
-verified_against: 81c475537d68950ee81287aade9629dfbbad328a
+verified_against: 6c99bd89a499d93fde2ec1926938449a0de9eb5c
 related_docs:
   - system/device_bridges/windows_pyautogui_bridge.md
   - system/hardware/windows_pyautogui_equipment_agent_guideline.md
@@ -448,8 +448,14 @@ published fabrication handoff, test conditions, configured Flow/Skills and
 current robot-stop/UTM evidence. Historic pickup observations are not current
 placement or stop proof. A terminal/recovery view may reference historical
 inputs only when they match the accepted selection of this same live workflow
-invocation. The current execution, image, CSV checks, constraints and scope
-remain decision inputs. A journal row or a recovered run cannot substitute for
+invocation. The request itself carries each block's Skill binding and Vision gate,
+independent geometry measurements and explicit unchecked results, and pickup
+observations with their supplied confidence, stability duration and experiment
+identity. Large native requests can include a local key/path legend with
+unquoted identifier keys; other keys and string values retain JSON escaping.
+Decoding requires only that request, never earlier model memory. The current
+execution, image, CSV checks, constraints and scope remain decision inputs.
+A journal row or a recovered run cannot substitute for
 that live selection. The audit and domain validation retain their full inputs;
 an oversized protected request still stops before HTTP. See the
 [isolated validation record](../runtime/evidence/owner_task_lifecycle_validation.md).
@@ -649,7 +655,8 @@ Guardian/operator stop paths remain authoritative.
 
 ## Current Verification and Known Limits
 
-The graph-task boundary was checked at `81c4755`; see the [isolated lifecycle
+The graph-task boundary was checked at `81c4755` and Equipment's native evidence
+presentation at `6c99bd8`; see the [isolated lifecycle
 record](../runtime/evidence/owner_task_lifecycle_validation.md). Other dated
 verification below retains its original scope.
 

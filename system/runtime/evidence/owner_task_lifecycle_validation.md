@@ -16,7 +16,7 @@ supersedes: []
 
 ## Summary
 
-The final tested source is `81c4755` on `codex/all-agent-native-kv`
+The initial completed campaign tested `81c4755` on `codex/all-agent-native-kv`
 (Task 1/2 baseline `f5d77a4`). No operating checkout,
 live API, model deployment, KV settings or hardware was changed or tested.
 
@@ -126,6 +126,60 @@ uses real OpenAI/vLLM code with HTTP replaced, not provider accounts.
   `runs/README.md`: the frozen runner intentionally masks all of
   `runtime/runs` with an empty private mount. It was not unmasked to
   satisfy a repository layout assertion.
+- In the older initial-LHS selector (`test_confirmed_setup_enters_original_initial_lhs_and_real_design`,
+  run with `-x`), virtual Design passed; the virtual Specimen case timed out
+  at its existing 40 s bound (1 passed, 1 failed in 63.70 s). The remaining
+  installed-printer/physical-print Specimen and virtual next-Design variants
+  did not run in that invocation. Neither baseline nor regression attribution
+  was established. The separately tested native virtual next-Design route is
+  not evidence for those legacy profiles.
+
+## Equipment review follow-up — 2026-12-08
+
+The reviewed fixes are at `6c99bd8`. Four failing regressions on `c72126c`
+exposed omitted passing mesh measurements
+and explicit unchecked fields; terminal references to absent Skill/Vision
+contracts; lost pickup confidence, stability duration and experiment identity;
+and ambiguous literal/generated row tables. The corrected stateless native
+request carries the independent mesh receipt's own facts, each block's deployed
+binding and Vision gate, and each supplied pickup measurement (including
+absent, null and differing scope). The historical label is not a robot-stop or
+current placement claim. A separate decoder recovered literal/escaped tables
+and generated records together, including on an actual registered adapter send.
+
+Restoring this evidence initially stopped the simulated terminal before HTTP:
+954 system + 23,051 user + 2,051 tool schema + 54 image-label bytes + 4,096
+image reserve = 30,206 against 29,696. No limit, gate or retry was changed.
+A large native request now includes a self-contained legend for repeated keys
+and directories. Ordinary identifier keys may omit quotation marks; literal
+strings, other keys and their escapes stay distinct. Both the source envelope
+and exact provider function schemas retain their original representation. This
+is a software admission/decoding result, not evidence that a live model will
+follow the legend. The smaller legacy formatter is unchanged.
+
+Using the isolated runner defined below:
+
+```bash
+bash "$I" -q --disable-warnings tests/unit/test_equipment_decision.py tests/unit/test_equipment_workflow_decision.py tests/unit/test_owner_native_decisions.py
+AX4LAB_TEST_TIMEOUT=380 bash "$I" -q -s --disable-warnings -x 'tests/integration/test_orchestrator_setup_loop.py::test_native_wire_confirmed_cycle[0-native_fake_wire]'
+```
+
+The focused gate passed 209 cases, with 2 optional archive skips and 5 warnings
+in 5.30 s. It includes missing/conflicting evidence, a supplied mandatory
+Vision gate, escaped strings and lookalike keys, oversized evidence rejected
+before HTTP, and zero/one/two-image native requests.
+
+The final complete virtual route passed on `6c99bd8`: 1 passed, 75 warnings
+in 96.97 s (95.39 s inside the cycle). The select used 23,228 units. The terminal
+used 25,299 text/schema/label bytes plus 4,096 for one image: 29,395/29,696,
+301 spare for this packet, not a universal guarantee. The independently
+decoded select and terminal contracts matched all eight configured bindings
+and Vision policies (two enabled, all nonblocking), independent quantitative
+and unchecked mesh facts, and supplied pickup confidence/stability/experiment
+fields. All ten owners made 32 requests, the journal and run API showed 27
+completed tasks, and the 18 named callbacks and 49,550 journal bytes matched
+the earlier campaign. The guard denied no call, the real CSV/Analysis and BO
+lineage reached next Design, and the task and inference queues drained.
 
 ## Reproduction and isolation
 

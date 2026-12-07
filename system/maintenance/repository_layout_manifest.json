@@ -54204,8 +54204,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "90393d429ccfa44199ecdd378b1e8976b3a33d368942c7e15a43c3ee6821e99a",
-          "size": 47817,
+          "sha256": "b4dee34369c8644c869d3f6fc03c31f78511f3a6a473e52d7e3e331150ca3542",
+          "size": 48317,
           "mode": "100644"
         }
       },
@@ -54360,8 +54360,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "d46906c5a82e0d9539aa25e1b938494e1775c443db5843b2884326cb8d388db8",
-          "size": 48501,
+          "sha256": "dea713bc9e76476571bb331f5415727b803e32d7b91a30f06c88b969659c5973",
+          "size": 51637,
           "mode": "100644"
         }
       },
@@ -61224,8 +61224,8 @@
       "runtime/tests/integration/native_loop_wire.py": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "c14572bc38cfa37ed309dbd27f83514f18f5e9b2951865cec47351ca2efe6065",
-          "size": 11010,
+          "sha256": "cc395fad6b889763e9b373d87603c037ac57500b27b8edf7f71fc887e6d2b3ea",
+          "size": 15104,
           "mode": "100644"
         }
       },
@@ -61268,8 +61268,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "022f0673036693bfe2389eb3c9ad152eaf683cf8771caf45fe066be643d18f09",
-          "size": 46520,
+          "sha256": "8b1cf7df59d6193710872ec17fd67fc235a348c570337bebb7d97cb2a231ac34",
+          "size": 53381,
           "mode": "100644"
         }
       },
@@ -61368,8 +61368,8 @@
       "system/runtime/evidence/owner_task_lifecycle_validation.md": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "80ca9e2a3dda9e969c490bdec0c2cfb46ce379c7e6ffb2e0f1d1feac7dce4c12",
-          "size": 14776,
+          "sha256": "fff83e36996d629b351e42d6847b350f34873f54ce4ee604f98e50d617d4cd55",
+          "size": 18288,
           "mode": "100644"
         }
       }
