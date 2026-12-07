@@ -108,3 +108,30 @@ async def test_full_history_budget_and_immutable_admitted_request(tmp_path, monk
 def test_history_cannot_inject_or_leave_unmatched_tool_results(history):
     with pytest.raises(ValueError):
         native(history)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("choice,parallel,calls", [
+    ("none", True, [call()]), ("required", True, []),
+    ({"type": "function", "function": {"name": "other"}}, True, []),
+    ({"type": "function", "function": {"name": "other"}}, True, [call()]),
+    ("auto", False, [call("first"), call("second")]),
+])
+async def test_native_response_cannot_contradict_requested_choice_or_parallelism(monkeypatch, choice, parallel, calls):
+    posts = serve(monkeypatch, calls, finish="tool_calls" if calls else "stop", content=None if calls else "prose")
+    other = {"type": "function", "function": {"name": "other", "parameters": {"type": "object"}}}
+    req = llm_backend.NativeToolRequest([TOOL, other], tool_choice=choice, parallel_tool_calls=parallel)
+    with pytest.raises(ValueError):
+        await OpenAIBackend(api_key="synthetic").complete(model="m", system_prompt="s", user_prompt="u", tool_request=req)
+    assert len(posts) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("choice,calls", [("none", []), ("required", [call()]),
+    ({"type": "function", "function": {"name": "inspect"}}, [call()])])
+async def test_native_response_accepts_matching_choice(monkeypatch, choice, calls):
+    serve(monkeypatch, calls, finish="tool_calls" if calls else "stop", content=None if calls else "prose")
+    req = llm_backend.NativeToolRequest([TOOL], tool_choice=choice, parallel_tool_calls=False)
+    result = await OpenAIBackend(api_key="synthetic").complete(model="m", system_prompt="s", user_prompt="u", tool_request=req)
+    assert [c.wire() for c in result.tool_calls] == calls
+    assert result.text == ("" if calls else "prose")

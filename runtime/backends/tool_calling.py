@@ -17,6 +17,18 @@ def _nonfinite(value):
     raise ValueError("nonfinite number in native tool JSON")
 
 
+class NativeResponseRejected(ValueError):
+    """A successful HTTP response failed native validation. Never expose its raw fields."""
+
+    def __init__(self, model, reason, finish=None, raw_calls=None):
+        super().__init__(reason)
+        safe_model = isinstance(model, str) and re.fullmatch(r"[\w:./-]{1,160}", model) and "://" not in model
+        self.model = model if safe_model else "unknown"
+        self.receipt = {"reason": reason,
+                        "finish_reason": finish if finish in ("tool_calls", "stop", "length", "content_filter") else "unknown",
+                        "call_count": len(raw_calls) if isinstance(raw_calls, list) else 0}
+
+
 @dataclass(frozen=True, slots=True)
 class LLMToolCall:
     id: str
@@ -124,20 +136,46 @@ class NativeToolRequest:
     def validate_calls(self, raw):
         return _parse_calls(raw, self._names, set(self._used_ids))
 
-    def parse_response(self, data):
+    @staticmethod
+    def decode_http_body(response, *, model):
+        """Called only after HTTP status acceptance; transport failures are not model receipts."""
+        try:
+            data = response.json()
+        except (ValueError, RecursionError):
+            raise NativeResponseRejected(model, "invalid_json") from None
+        if not isinstance(data, dict):
+            raise NativeResponseRejected(model, "invalid_envelope")
+        return data
+
+    def parse_response(self, data, *, model):
         choices = data.get("choices") if isinstance(data, dict) else None
         if not isinstance(choices, list) or len(choices) != 1 or not isinstance(choices[0], dict):
-            raise ValueError("expected one native assistant response")
+            raise NativeResponseRejected(model, "invalid_envelope")
         choice = choices[0]
         msg = choice.get("message")
-        if (choice.get("finish_reason") not in ("tool_calls", "stop") or not isinstance(msg, dict)
+        finish = choice.get("finish_reason")
+        raw_calls = msg.get("tool_calls") if isinstance(msg, dict) else None
+
+        def reject(reason):
+            return NativeResponseRejected(model, reason, finish, raw_calls)
+
+        if (finish not in ("tool_calls", "stop") or not isinstance(msg, dict)
                 or msg.get("role") != "assistant" or msg.get("refusal")):
-            raise ValueError("incomplete native assistant response")
+            raise reject("incomplete_response")
         content = msg.get("content")
         if content is not None and not isinstance(content, str):
-            raise ValueError("invalid native assistant content")
-        if not msg.get("tool_calls") and choice["finish_reason"] == "stop" and isinstance(content, str) and content.strip():
-            if "tool_calls" in msg and msg["tool_calls"] not in (None, []):
-                raise ValueError("invalid native tool calls")
-            return content, ()
-        return content or "", self.validate_calls(msg.get("tool_calls"))
+            raise reject("invalid_content")
+        if raw_calls in (None, []) and finish == "stop" and content and content.strip():
+            calls = ()
+        else:
+            try:
+                calls = self.validate_calls(raw_calls)
+            except (ValueError, RecursionError):
+                raise reject("invalid_tool_calls") from None
+
+        selection = self.tool_choice
+        if ((selection == "none" and calls) or (selection == "required" and not calls)
+                or (isinstance(selection, dict) and (not calls or any(c.name != selection["function"]["name"] for c in calls)))
+                or (len(calls) > 1 and not self.parallel_tool_calls)):
+            raise reject("tool_choice_mismatch")
+        return content or "", calls

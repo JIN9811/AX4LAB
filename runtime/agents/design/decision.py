@@ -15,6 +15,7 @@ from time import monotonic
 from agents.harness.integration import before_harness_send
 from agents.harness.session import DecisionBudgetExhausted, DecisionSession, StepResult
 from backends.llm_backend import NativeToolRequest
+from backends.tool_calling import NativeResponseRejected
 from utils.agent_artifact_archive import record_tool_artifact
 from agents.core.knowledge.context import append_reference_only, mark_reference_delivered, record_reference_use
 from agents.core.knowledge.runtime_reference import build_execution_reference as build_reference_context
@@ -256,8 +257,17 @@ async def decide_design(agent, state, ctx, prepared, *, allowed_tools=None, tool
                 delivered()
                 response = await asyncio.wait_for(ctx.complete("design_reasoning", prompt, timeout_s=remaining), timeout=remaining)
             else:
+                rejected = None
                 with before_harness_send(delivered, verify_response_endpoint=native):
-                    response = await ctx.complete("design_reasoning", prompt, timeout_s=remaining, **kwargs)
+                    try:
+                        response = await ctx.complete("design_reasoning", prompt, timeout_s=remaining, **kwargs)
+                    except NativeResponseRejected as exc:
+                        rejected = exc
+                # Record only after the same live response check as a valid proposal.
+                if rejected is not None:
+                    decision.update(llm_used=True, model=rejected.model)
+                    response_entry("Rejected native response", native_rejection=rejected.receipt)
+                    raise rejected
             if getattr(response, "raw", {}).get("mock"):
                 raise ValueError("mock fallback is not a normal LLM decision")
             decision["llm_used"] = True

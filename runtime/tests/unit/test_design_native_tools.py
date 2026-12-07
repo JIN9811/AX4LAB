@@ -128,3 +128,59 @@ async def test_native_deadline_and_cancellation_do_not_retry(tmp_path, monkeypat
     with pytest.raises(asyncio.CancelledError):
         await task
     assert len(posts) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["bad_args", "duplicate", "unknown", "length", "invalid_json", "invalid_envelope",
+                                 "stale", "inputs", "budget", "unsupported", "http_failure"])
+async def test_rejected_wire_response_has_only_a_current_sanitized_receipt(tmp_path, monkeypatch, case):
+    state, posts = state_named("receipt"), []
+    backend = Endpoint(None) if case == "unsupported" else VLLMBackend()
+    backend._endpoint_routes = Endpoint(None)._endpoint_routes
+    secret = "sensitive-provider-content-" * 200
+    async def post(self, url, **kwargs):
+        posts.append(url)
+        if case == "stale":
+            backend._endpoint_routes["alpha"]["model"] = "rotated"
+        if case == "inputs":
+            state.active_goal = "revised"
+        if case in ("invalid_json", "http_failure"):
+            return httpx.Response(200 if case == "invalid_json" else 503, request=httpx.Request("POST", url), text=secret)
+        if case == "invalid_envelope":
+            return httpx.Response(200, request=httpx.Request("POST", url), json=[secret])
+        call = frame("one", READ)
+        if case in ("bad_args", "stale", "inputs"):
+            call["function"]["arguments"] = secret
+        if case == "unknown":
+            call["function"]["name"] = secret
+        msg = {"role": "assistant", "content": secret, "tool_calls": [call] * (2 if case == "duplicate" else 1)}
+        return httpx.Response(200, request=httpx.Request("POST", url), json={"model": secret, "choices": [
+            {"finish_reason": "length" if case == "length" else "tool_calls", "message": msg}]})
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
+    settings = {**ENABLED, "tool_protocol": "native"}
+    if case == "budget":
+        settings["context_window_tokens"] = 3073
+    ctx = module_context(base_context(tmp_path, backend), state, [], settings=settings)
+    if case == "inputs":
+        with pytest.raises(ValueError, match="Design inputs changed"):
+            await DesignAgent().run(state, ctx)
+    else:
+        result = await DesignAgent().run(state, ctx)
+        decision = result.data["design_decision"]
+        assert not result.success and decision["failure_code"] == "DESIGN_DECISION_INVALID"
+    events = [json.loads(s) for path in tmp_path.rglob("events.jsonl") for s in path.read_text().splitlines()]
+    records = [e["payload"]["data"] for e in events if e.get("event") == "decision_response"]
+    assert not any(e.get("event") == "evidence_result" for e in events)
+    assert len(posts) == int(case not in ("budget", "unsupported"))
+    if case in ("stale", "inputs", "budget", "unsupported", "http_failure"):
+        assert records == []
+        if case != "inputs":
+            assert decision["llm_used"] is False and decision["trace"] == []
+    else:
+        assert decision["llm_used"] and decision["model"] == "endpoint:alpha"
+        assert len(records) == 1 and records == decision["trace"]
+        receipt = records[0]["native_rejection"]
+        assert receipt["call_count"] == {"duplicate": 2, "invalid_json": 0, "invalid_envelope": 0}.get(case, 1)
+        assert receipt["finish_reason"] == {"length": "length", "invalid_json": "unknown",
+                                             "invalid_envelope": "unknown"}.get(case, "tool_calls")
+        assert len(json.dumps(records)) < 500 and "sensitive-provider" not in json.dumps(records)

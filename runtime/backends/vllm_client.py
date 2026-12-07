@@ -315,15 +315,17 @@ class VLLMBackend(BaseLLMBackend):
                 headers=headers,
             )
             response.raise_for_status()
-            data = response.json()
+            data = tool_request.decode_http_body(response, model=model) if tool_request is not None else response.json()
 
         usage = data.get("usage") or {}
+        if tool_request is not None and not isinstance(usage, dict):
+            usage = {}
         LOG.info("LLM usage task=%s model=%s prompt_tokens=%s completion_tokens=%s total_tokens=%s",
                  (metadata or {}).get("task_type", "unknown"), model,
                  usage.get("prompt_tokens"), usage.get("completion_tokens"), usage.get("total_tokens"))
 
         if tool_request is not None:
-            text, calls = tool_request.parse_response(data)
+            text, calls = tool_request.parse_response(data, model=model)
             return LLMResponse(text=text, model=model, raw=data, tool_calls=calls)
         content = ""
         choices = data.get("choices")

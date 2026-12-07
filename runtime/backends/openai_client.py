@@ -181,10 +181,10 @@ class OpenAIBackend(BaseLLMBackend):
                 headers=headers,
             )
             response.raise_for_status()
-            data = response.json()
+            data = tool_request.decode_http_body(response, model=model) if tool_request is not None else response.json()
 
         if tool_request is not None:
-            text, calls = tool_request.parse_response(data)
+            text, calls = tool_request.parse_response(data, model=model)
             return LLMResponse(text=text, model=model, raw=data, tool_calls=calls)
         content = ""
         choices = data.get("choices")
