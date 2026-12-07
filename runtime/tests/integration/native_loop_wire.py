@@ -2,6 +2,7 @@
 from collections import Counter
 import hashlib
 import json
+import re
 from pathlib import Path
 from time import monotonic
 
@@ -46,6 +47,52 @@ def attach(controller, guard, monkeypatch, paths):
 
 def _packet(content, marker):
     return json.JSONDecoder().raw_decode(content[content.index(marker) + (0 if marker.startswith("{") else len(marker)):].lstrip())[0]
+
+
+def _equipment_packet(prompt):
+    """Read this stateless request alone, using exactly the legends the model sees."""
+    header, body = prompt.split("\nCONTEXT:\n", 1)
+    if "Object keys may be unquoted identifiers." in header:
+        # Match complete JSON strings first; identifier keys outside them are
+        # the sole extension. Never evaluate provider text as code.
+        body = re.sub(r'"(?:[^"\\]|\\.)*"|([A-Za-z_$][A-Za-z0-9_$]*):',
+            lambda m: json.dumps(m[1]) + ":" if m[1] else m[0], body)
+    packet = json.JSONDecoder().raw_decode(body.lstrip())[0]
+    legend = _packet(prompt, "\nWIRE MAP:\n") if "\nWIRE MAP:\n" in prompt.split("\nCONTEXT:\n", 1)[0] else {}
+    def names(v):
+        if legend and isinstance(v, str) and v.startswith("@"):
+            i, slash, suffix = v[1:].partition("/")
+            return legend["dirs"][int(i)] + suffix if slash else legend["names"][int(i)]
+        if isinstance(v, dict):
+            return {names(k): names(x) for k, x in v.items()}
+        if isinstance(v, list):
+            return [names(x) for x in v]
+        return v
+    packet = names(packet)
+    shared = packet.get("shared_values", [])
+    single = packet.get("shared_value_encoding", "").startswith("[n]")
+    def refs(v):
+        if shared and single and isinstance(v, list) and len(v) == 1 and type(v[0]) is int:
+            return refs(shared[v[0]])
+        if shared and not single and isinstance(v, dict) and set(v) == {"$"}:
+            return refs(shared[v["$"]])
+        if isinstance(v, list):
+            return [refs(x) for x in v]
+        if isinstance(v, dict):
+            return {k: refs(x) for k, x in v.items()}
+        return v
+    def rows(v):
+        if isinstance(v, list):
+            return [rows(x) for x in v]
+        if not isinstance(v, dict):
+            return v
+        if set(v) == {"literal_object"}:
+            return {k: rows(x) for k,x in v["literal_object"].items()}
+        if set(v) == {"encoding", "shared", "columns", "rows", "missing_fields"}:
+            return [{**rows(v["shared"]), **{k: rows(x) for k,x in zip(v["columns"], row)
+                    if k not in v["missing_fields"].get(str(i), [])}} for i,row in enumerate(v["rows"])]
+        return {k: rows(x) for k,x in v.items()}
+    return {k: rows(refs(v)) for k,v in packet.items() if k not in {"shared_value_encoding", "shared_values"}}
 
 
 class Wire:
@@ -123,8 +170,29 @@ class Wire:
                 assert len(images) == (2 if review else 0)
                 args["evidence_refs"] = ["frame:current" if review else "context:task"]
             else:
-                if name == "accept_workflow_result":
-                    assert _packet(prompt, "\nCONTEXT:\n")["success"] is True
+                if owner == "equipment":
+                    packet = _equipment_packet(prompt)
+                    blocks = {b["id"]: b for b in packet["flow"]["blocks"]}
+                    contracts = [(b["id"], b["skill"], b["vision"]) for b in blocks.values()]
+                    for s in packet["skills"]:
+                        assert s["binding_ref"] == "flow.blocks[id=block_id].skill"
+                        assert blocks[s["block_id"]]["skill"]["skill_id"]
+                    assert {i for i, _, v in contracts if v["enabled"] and v["task_id"]} == {
+                        "prepare_next_specimen", "restore_robot_clearance"}
+                    assert all(v["blocking"] is False for _, _, v in contracts)
+                    specimen = packet["incoming_handoff"]["records"]["specimen_result"]["evidence"]
+                    checks = specimen["design_workspace_receipt"]["checks"]
+                    assert checks["bounds_mm"] and checks["wall_thickness"] == checks["physical_printability"] == "unchecked"
+                    signal = specimen["vision_verification"]["vision_signal"]["signals"]
+                    if isinstance(signal, dict):
+                        signal = [{"signal": s, **signal["facts"][i]} for s,i in signal["observations"]]
+                    values = [{k: row[k] for k in ("signal", "experiment_id", "confidence", "stable_for_ms") if k in row}
+                              for row in signal]
+                    assert any("stable_for_ms" in row and "confidence" in row and "experiment_id" in row for row in values)
+                    if name == "execute_stacked_workflow":
+                        self.selection_contract = contracts, checks, values
+                    else:
+                        assert packet["success"] is True and (contracts, checks, values) == self.selection_contract
                 args["evidence_refs"] = props["evidence_refs"]["items"]["enum"]
         elif owner == "analysis":
             name, = (n for n in ("analyze", "accept") if n in offered)

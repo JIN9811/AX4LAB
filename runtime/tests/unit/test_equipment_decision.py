@@ -833,3 +833,114 @@ def test_large_native_shared_values_decode_without_literal_collision(literal):
             return [expand(item) for item in value]
         return value
     assert {key: expand(shown[key]) for key in packet} == packet
+
+
+@pytest.mark.parametrize("case", ["geometry", "flow", "vision", "literal"])
+def test_stateless_terminal_contract_is_self_contained(case):
+    from agents.equipment.decision import _prompt_context, _selection_inputs
+    checks = {"ok": True, "reject_reasons": [], "bounds_mm": [[-15.0, 0.0, 0.0], [14.9, 3, 4]],
+              "mechanical_properties": "unchecked", "wall_thickness": "unchecked", "physical_printability": "unchecked"}
+    observed = [{"signal": "pickup", "confidence": v, "experiment_id": "foreign", "stable_for_ms": i}
+                for i, v in ((300, 0.1), (1, 0.95))]
+    observed.extend([{"signal": "pickup", "confidence": None, "stable_for_ms": False}, {"signal": "pickup"}])
+    specimen = {"specimen_fabricated": {"schema": "specimen_fabricated.v1"},
+        "design_workspace_receipt": {"schema": "ax4lab.geometry_receipt.v1", "checks": checks},
+        "fabrication_report": {"quality_gates": [{"gate": "mesh", "status": "pass",
+            "evidence": {"checks": {"ok": True, "bounds_mm": [[0, 0, 0], [2, 2, 2]]}}}]},
+        "vision_verification": {"vision_signal": {"schema": "vision_signal.v1", "signals": observed}}}
+    binding = {"skill_id": "utm", "skill_version": "1"}
+    vision = {"enabled": True, "blocking": True, "task_id": "utm_pre_start"}
+    flow = [{"id": "a", "skill": binding, "vision": vision}, {"id": "b"}]
+    envelope = {"phase": "terminal_review", "incoming_handoff": {"records": {"specimen_result": {"evidence": specimen}}},
+        "flow": {"blocks": flow}, "skills": [{"block_id": "a", "binding": binding}, {"block_id": "b"}]}
+    rows = [{"id": i} for i in range(5)]
+    literal = {"encoding": "Rows inherit shared; columns align; missing_fields marks absent, not null.",
+        "shared": {}, "columns": ["id"], "rows": [[i] for i in range(5)], "missing_fields": {}}
+    if case == "literal":
+        envelope["diagnostics"] = {"literal": literal, "samples": rows, "nested": {"literal_object": literal}}
+    packet = _prompt_context(envelope, native=True, selected_checkpoint=(_selection_inputs(envelope), "selection"))
+    shown = packet["incoming_handoff"]["records"]["specimen_result"]["evidence"]
+    if case == "geometry":
+        assert shown["design_workspace_receipt"]["checks"] == checks
+    elif case == "flow":
+        assert packet["flow"]["blocks"] == flow
+        assert packet["skills"][0]["binding_ref"] == "flow.blocks[id=block_id].skill"
+        assert "binding_ref" not in packet["skills"][1]
+    elif case == "vision":
+        signals = shown["vision_verification"]["vision_signal"]["signals"]
+        rebuilt = [{"signal": name, **signals["facts"][i]} for name, i in signals["observations"]]
+        assert json.dumps(rebuilt, sort_keys=True) == json.dumps(observed, sort_keys=True)
+    else:
+        # Both literal and real list must coexist distinguishably after JSON I/O.
+        diag = json.loads(json.dumps(packet))["diagnostics"]
+        assert diag["literal"] != diag["samples"]
+        def decode(x):
+            if isinstance(x, list):
+                return [decode(i) for i in x]
+            if not isinstance(x, dict):
+                return x
+            if set(x) == {"literal_object"}:
+                return {k: decode(v) for k, v in x["literal_object"].items()}
+            if set(x) == set(literal):
+                return [{**decode(x["shared"]), **{k: decode(v) for k, v in zip(x["columns"], row)
+                    if k not in x["missing_fields"].get(str(i), [])}} for i, row in enumerate(x["rows"])]
+            return {k: decode(v) for k, v in x.items()}
+        assert decode(diag) == envelope["diagnostics"]
+
+
+def test_wire_aliases_are_lossless_and_do_not_reinterpret_literal_symbols():
+    from agents.equipment.decision import _wire_aliases
+    rows = {f"r{i}": {"current_evidence_measurement_mm": i + .0001, "quality_state_at_time_of_measurement": None,
+        "artifact_path": f"/synthetic/recording/current-scope/private-artifacts/checkpoints/file-{i}.csv"}
+        for i in range(180)}
+    legend, compact = _wire_aliases(rows)
+    assert legend and len(json.dumps([legend, compact])) < len(json.dumps(rows))
+    def expand(v):
+        if isinstance(v, str) and v.startswith("@"):
+            if "/" in v:
+                prefix, suffix = v[1:].split("/", 1)
+                return legend["dirs"][int(prefix)] + suffix
+            return legend["names"][int(v[1:])]
+        if isinstance(v, dict):
+            return {expand(k): expand(x) for k,x in v.items()}
+        if isinstance(v, list):
+            return [expand(x) for x in v]
+        return v
+    assert expand(compact) == rows
+    tricky = {**rows, "@1": ["@0/file.csv", "@0"]}
+    assert _wire_aliases(tricky) == ({}, tricky)
+
+
+def test_native_large_object_uses_only_unquoted_identifier_keys():
+    from agents.equipment.decision import _wire_object
+    from tests.integration.native_loop_wire import _equipment_packet
+    original = {"A": [None, False, {"b": 'literal ,b: and "A": escaped\\quote'}],
+        "sp ace": {"$value": "x", "@1": -2, "0": 4, "한글": "원문"}, "a.b": "a:b"}
+    text = _wire_object(original)
+    assert '{A:' in text and '"sp ace":' in text and '"@1":' in text
+    assert _equipment_packet("Object keys may be unquoted identifiers.\nCONTEXT:\n" + text) == original
+
+
+@pytest.mark.asyncio
+async def test_native_http_preserves_literal_table_alongside_generated_table(tmp_path, monkeypatch):
+    from agents.equipment.decision import decide_equipment
+    from test_owner_native_decisions import route
+    from tests.integration.native_loop_wire import _equipment_packet
+    s = state()
+    def choose(offered, _):
+        f = offered["request_operator"]["properties"]
+        return "request_operator", {"proposal_id": f["proposal_id"]["enum"][0], "reason": "Check source scope.",
+            "evidence_refs": ["task:configured"]}
+    ctx, posts = route("equipment", tmp_path, monkeypatch, choose, state=s)
+    context, proposals = inputs()
+    rows = [{"id": i, "state": False if i else None} for i in range(5)]
+    literal = {"encoding": "Rows inherit shared; columns align; missing_fields marks absent, not null.",
+        "shared": {}, "columns": ["id", "state"], "rows": [[r["id"], r["state"]] for r in rows], "missing_fields": {}}
+    context["diagnostics"] = {"literal": literal, "samples": rows, "nested": {"literal_object": literal},
+        "scoped": {f"example-{i}": {"minimum_required_physical_wall_mm": i + .125,
+            "measured_wall_thickness": i + .1, "state_of_current_observation": i % 3} for i in range(180)}}
+    result = await decide_equipment(s, ctx, phase="terminal_review", context=context, proposals=proposals)
+    assert result["status"] == "accepted" and len(posts) == 1
+    prompt = posts[0]["messages"][1]["content"]
+    assert "WIRE MAP:" in prompt
+    assert _equipment_packet(prompt)["diagnostics"] == context["diagnostics"]
