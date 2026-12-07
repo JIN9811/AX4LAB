@@ -36,6 +36,9 @@ def _admission_revision(owner, state):
         values.append(getattr(state, "latest_observations", None))
     if owner in {"knowledge", "bo", "guardian"}:
         values.append(getattr(state, "latest_analysis", None))
+    if owner == "equipment":
+        from agents.equipment.workflow import _incoming_evidence
+        values.append(_incoming_evidence(state))
     values.extend(metadata.get(field) for field in (*_OWNER_METADATA.get(owner, ()),
                                                     f"{owner}_decision_settings"))
     # Never export raw/private state or a guessable digest of it.

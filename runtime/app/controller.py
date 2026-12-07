@@ -2698,6 +2698,10 @@ class MainController:
             payload = current_task_event_payload(event, self._state.run_id)
             if payload is None:
                 return
+        elif payload.get("schema") == EXECUTION_TRACE_SCHEMA and any(
+            run and run != self._state.run_id for run in (event.get("run_id"), payload.get("run_id"))
+        ):
+            return  # A retired operation may still emit its final failure trace.
         if event.get("type") in {"agent.attention_requested", "design.candidate_ready"} and payload.get("run_id") != self._state.run_id:
             return
         status = str(payload.get("status") or "")

@@ -18805,6 +18805,17 @@ def _manipulation_spec_from_request(req: ManipulationAgentBridgeRequest) -> dict
     }
 
 
+class _ManualManipulationContext:
+    """Override only invocation ownership; provider resolution stays live on the shared context."""
+
+    def __init__(self, base, current_state):
+        self._base = base
+        self.owner_current_state = current_state
+
+    def __getattr__(self, name):
+        return getattr(self._base, name)
+
+
 async def _run_manipulation_agent_bridge(req: ManipulationAgentBridgeRequest, *, force_test: bool = False) -> dict[str, object]:
     """Run the actual Manipulation Agent bridge with optional forced test mode."""
     mode = Mode.TEST if force_test else Mode(req.runtime_mode or req.mode)
@@ -18834,11 +18845,10 @@ async def _run_manipulation_agent_bridge(req: ManipulationAgentBridgeRequest, *,
     # This bridge intentionally uses its own state and the base provider/tools.
     # Pin the owning controller epoch, not merely a reusable run-id string.
     from agents.base_agent import AgentContext
-    from dataclasses import replace
     ctx = controller._deps.agent_context
     if isinstance(ctx, AgentContext) and ctx.owner_current_state:
         original_state = controller._state
-        ctx = replace(ctx, owner_current_state=lambda: state if controller._state is original_state else None)
+        ctx = _ManualManipulationContext(ctx, lambda: state if controller._state is original_state else None)
     result = await ManipulationAgent().run(state, ctx)
     manipulation = result.data.get("manipulation") if isinstance(result.data.get("manipulation"), dict) else {}
     if manipulation:

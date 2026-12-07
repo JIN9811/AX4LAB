@@ -260,7 +260,8 @@ async def test_direct_installed_context_keeps_graph_and_prevents_overlapping_sta
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("superseded", [False, True, "before_finalize", "stop_before_finalize"])
+@pytest.mark.parametrize("superseded", [False, True, "before_finalize", "stop_before_finalize",
+                                        "after_prepare", "typed_after_dispatch"])
 async def test_specimen_evaluation_is_once_only_owner_wait(tmp_path, monkeypatch, superseded):
     from agents.specimen.agent import SpecimenMakingAgent
     from tests.unit.test_specimen_agent import _CtxStub, _valid_spec
@@ -271,9 +272,14 @@ async def test_specimen_evaluation_is_once_only_owner_wait(tmp_path, monkeypatch
     base.force_real_llm_in_test = False
     events = []
     state = OrchestratorState(run_id="specimen-wait", experiment_id="offline", stage=Stage.SPECIMEN,
-                             current_experiment_spec={**_valid_spec(), "tpms_resolution": 18})
+                             current_experiment_spec={**_valid_spec(), "tpms_resolution": 18, "defect_seed": 1})
+    evaluations = []
     def observe(event):
         events.append(event)
+        if (superseded == "after_prepare" and event["type"] == "execution.node.completed"
+                and event["payload"]["handler"] == "specimen.prepare"):
+            state.current_experiment_spec = {**state.current_experiment_spec,
+                                              "execution_policy": {"printer": "preflight_only"}}
         if event["type"] == "execution.node.started" and event["payload"]["node_id"] == "finalize":
             if superseded == "before_finalize":
                 state.current_experiment_spec["specimen_id"] = "replacement-before-finalize"
@@ -286,20 +292,72 @@ async def test_specimen_evaluation_is_once_only_owner_wait(tmp_path, monkeypatch
         original = base.tools.call
         def change_intent(name, payload):
             receipt = original(name, payload)
+            if name == "experiment.evaluate":
+                evaluations.append(payload["execution"]["allow_physical"])
+                if superseded == "typed_after_dispatch":
+                    state.current_experiment_spec["defect_seed"] = True
             if name == "experiment.evaluate" and superseded is True:
                 state.current_experiment_spec["specimen_id"] = "replacement-after-dispatch"
             return receipt
         monkeypatch.setattr(base.tools, "call", change_intent)
-        with pytest.raises(tasks.OwnerEffectNotReplayable):
+        with pytest.raises(ValueError if superseded == "after_prepare" else tasks.OwnerEffectNotReplayable):
             await SpecimenMakingAgent().run(state, ctx)
+        assert len(evaluations) == (0 if superseded == "after_prepare" else 1)
         assert not any(e["type"] == "execution.node.completed" and e["payload"]["node_id"] == "finalize"
                        for e in events)
     else:
         result = await SpecimenMakingAgent().run(state, ctx)
         assert result.success
     waits = [e["payload"] for e in events if e["type"] == "execution.task.waiting_for_tool"]
+    if superseded == "after_prepare":
+        assert not waits
+        return
     assert len(waits) == 1 and waits[0]["effect_state"] == "in_flight"
     assert base.harness_coordinator.snapshot(waits[0]["task_id"])["effect_state"] == "returned"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("record", ["specimen_result", "utm_verifications", "display_preview"])
+async def test_queued_equipment_binds_consumed_handoff(tmp_path, record):
+    from agents.equipment.agent import LabEquipmentAgent
+    from mcp_tools.tool_registry import ToolRegistry
+    state, base, events = state_named("queued-equipment"), base_context(tmp_path, None), []
+    base.tools = ToolRegistry()
+    state.stage = Stage.EQUIPMENT
+    state.current_experiment_spec["specimen_id"] = "s1"
+    ids = {"run_id": state.run_id, "loop_id": state.loop_count, "specimen_id": "s1"}
+    state.run_metadata.update(specimen_result={**ids, "ok": True, "observation_id": "image-a"},
+        robot_task_result={**ids, "rollout_session_id": "session"},
+        utm_verifications={**ids, "verification_1": {"confirmed": True, "evidence": {
+            "session_id": "session", "rollout_stopped": True, "rollout_stop_status": "STOPPED",
+            "observation_id": "image-a"}}})
+    pool, release = base.harness_coordinator, asyncio.Event()
+    ctx = ModuleRuntimeContext(base, {"id": "equipment", "owner_task_lifecycle": True},
+                               Stage.EQUIPMENT, state=state, execution_event_emitter=events.append)
+    held = [asyncio.create_task(pool.run_owner(replace(SCOPE, loop_index=i), lambda _: release.wait()))
+            for i in (0, 1)]
+    try:
+        await spin_until(lambda: pool.status()["active_count"] == 2)
+        job = asyncio.create_task(LabEquipmentAgent().run(state, ctx))
+        await spin_until(lambda: pool.status()["queued_count"] == 1)
+        if record == "display_preview":
+            state.run_metadata["utm_verifications"]["previews"] = ["new-display-locator"]
+        else:
+            evidence = state.run_metadata[record]
+            if record == "utm_verifications":
+                evidence = evidence["verification_1"]["evidence"]
+            evidence["observation_id"] = "image-b"
+        release.set()
+        if record == "display_preview":
+            # The real owner starts; an empty tool registry keeps it nonactuating.
+            assert (await job).data["equipment_result"]["failure_code"] == "EQUIPMENT_WORKER_UNAVAILABLE"
+            return
+        with pytest.raises(ValueError, match="before admission"):
+            await job
+        assert not any(e["type"].startswith(("execution.node.", "execution.graph.")) for e in events)
+    finally:
+        release.set()
+        await asyncio.gather(*held)
 
 
 @pytest.mark.asyncio

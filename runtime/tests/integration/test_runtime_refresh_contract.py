@@ -110,6 +110,100 @@ def _task_metadata(run, **extra):
 
 
 @pytest.mark.asyncio
+async def test_direct_retired_graph_never_logs_failure_into_replacement(api):
+    from agents.execution_graph import (ExecutionCatalog, ExecutionOperation, OperationResult,
+                                        compile_execution_graph, run_execution_graph)
+    from logging_system.logger_factory import build_logger_bundle
+    _, controller = api
+    previous = controller._state
+    arrived, release = asyncio.Event(), asyncio.Event()
+    async def operation(*_):
+        arrived.set()
+        await release.wait()
+        return OperationResult(outputs={"agent_result": "returned"})
+    graph = compile_execution_graph({"schema": "ax4lab.execution_graph.v1", "entry": "tick",
+        "nodes": [{"id": "tick", "area": "middle", "handler": "fixture.tick"}], "edges": [],
+        "terminals": ["tick"]}, ExecutionCatalog("equipment",
+        (ExecutionOperation("fixture.tick", operation, produces=("agent_result",)),)))
+    job = asyncio.create_task(run_execution_graph(graph, previous,
+        controller._deps.agent_context, emit=controller._emit_agent_execution_event))
+    await asyncio.wait_for(arrived.wait(), 2)
+    controller._state = previous.model_copy(update={"run_id": "replacement-run"})
+    controller._logger_bundle = build_logger_bundle(run_id="replacement-run", run_root=controller._deps.run_root,
+                                                   logging_config={})
+    log = controller._logger_bundle.json_log_path
+    before = log.read_bytes() if log.exists() else None
+    baseline = controller.recent_events()
+    queue = controller.subscribe()
+    try:
+        release.set()
+        with pytest.raises(ValueError, match="state or cycle changed"):
+            await job
+        assert queue.empty() and controller.recent_events() == baseline
+        assert (log.read_bytes() if log.exists() else None) == before
+    finally:
+        controller.unsubscribe(queue)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("actual_controller", ["native_fake_wire"], indirect=True)
+@pytest.mark.parametrize("boundary", ["queued", "inflight"])
+async def test_manual_manipulation_bridge_tracks_live_provider(api, monkeypatch, boundary):
+    from app import main
+    from agents.harness.tasks import TaskScope
+    _, controller = api
+    base = controller._deps.agent_context
+    pool = base.harness_coordinator
+    release, arrived = asyncio.Event(), asyncio.Event()
+    hosts, held = [], []
+    async def post(self, url, **kwargs):
+        hosts.append(httpx.URL(url).host)
+        arrived.set()
+        if boundary == "inflight":
+            await release.wait()
+        offered = {t["function"]["name"]: t["function"]["parameters"] for t in kwargs["json"]["tools"]}
+        fields = offered["return_to_owner"]["properties"]
+        args = {"proposal_id": fields["proposal_id"]["enum"][0], "reason": "Needs review.",
+                "evidence_refs": ["task:configured"]}
+        return httpx.Response(200, request=httpx.Request("POST", url), json={"choices": [{
+            "finish_reason": "tool_calls", "message": {"role": "assistant", "content": None,
+                "tool_calls": [{"id": "return", "type": "function", "function": {
+                    "name": "return_to_owner", "arguments": json.dumps(args)}}]}}]})
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
+    # Synthetic credential for the configured fake API transport.
+    for row in base.primary_backends["openai"]._endpoint_routes.values():
+        row["access_token"] = "offline"
+    if boundary == "queued":
+        held = [asyncio.create_task(pool.run_owner(TaskScope("holders", i, "vision", "held", "r"),
+                                                lambda _: release.wait())) for i in (0, 1)]
+    try:
+        async with asyncio.timeout(8):
+            if held:
+                while pool.status()["active_count"] != 2:
+                    await asyncio.sleep(0)
+            job = asyncio.create_task(main._run_manipulation_agent_bridge(main.ManipulationAgentBridgeRequest(
+                manipulation_strategy="fixed_kinematic"), force_test=True))
+            if held:
+                while pool.status()["queued_count"] != 1 and not job.done():
+                    await asyncio.sleep(0)
+            else:
+                while not arrived.is_set() and not job.done():
+                    await asyncio.sleep(0)
+            controller._apply_inference_backend("openai")
+            release.set()
+            response = await job
+        decision = response["data"]["manipulation_decision"]
+        if held:
+            assert hosts == ["unused.invalid"] and decision["request"]["tool"] == "return_to_owner"
+        else:
+            assert hosts == ["native-loop.invalid"] and decision.get("request") is None
+            assert "binding changed" in decision["error"]
+    finally:
+        release.set()
+        await asyncio.gather(*held)
+
+
+@pytest.mark.asyncio
 async def test_task_events_are_redacted_before_log_archive_and_delivery(api):
     client, controller = api
     run = controller._state.run_id

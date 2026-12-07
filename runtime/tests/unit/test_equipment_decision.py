@@ -911,6 +911,43 @@ def test_wire_aliases_are_lossless_and_do_not_reinterpret_literal_symbols():
     assert _wire_aliases(tricky) == ({}, tricky)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("check", ["camera", "phase_guidance"])
+async def test_native_wire_selection_and_terminal_observations(tmp_path, monkeypatch, check):
+    from agents.equipment.decision import _NativeReviewHistory, decide_equipment
+    from test_owner_native_decisions import route
+    from tests.integration.native_loop_wire import _equipment_packet
+    s, history = state(), _NativeReviewHistory()
+    def choose(offered, n):
+        name = "execute_stacked_workflow" if n == 1 else "request_operator"
+        fields = offered[name]["properties"]
+        return name, {**{k: f["enum"][0] for k, f in fields.items() if k in {"proposal_id", "revision"}},
+            "reason": "Check actual handoff.", "evidence_refs": fields["evidence_refs"]["items"]["enum"]}
+    ctx, posts = route("equipment", tmp_path, monkeypatch, choose, state=s)
+    context, proposals = inputs()
+    negative = {"schema": "active_cam_ejection_check.v1", "status": "not_detected",
+        "spc_autoejection_confirmed": False, "printer_execution_verified": False,
+        "execution_blocking_reason": "CURRENT_PRINTER_EXECUTION_REQUIRED", "specimen_detected": False,
+        "specimen_id": "s1", "placement_status": "not_detected", "confidence": 0.031,
+        "blocking_reason": "specimen_not_detected", "detection_failure_code": "NO_DETECTION"}
+    context["incoming_handoff"] = {"records": {"specimen_result": {"evidence": {
+        "specimen_fabricated": {"schema": "specimen_fabricated.v1", "status": "ready"},
+        "vision_completion_signal": {"confirmed": True}, "active_cam_ejection_check": negative}}}}
+    for phase in ("select", "terminal_review"):
+        result = await decide_equipment(s, ctx, phase=phase, context=context, proposals=proposals, review_history=history)
+        assert result["status"] == "accepted"
+        prompt = posts[-1]["messages"][1]["content"]
+        if check == "phase_guidance":
+            instructions = prompt.split("CONTEXT:\n")[0]
+            assert ("screen, execution and CSV" in instructions) == (phase == "terminal_review")
+        else:
+            packet = _equipment_packet(prompt)
+            assert ("reviewed_selection" in packet) == (phase == "terminal_review")
+            shown = packet["incoming_handoff"]["records"]["specimen_result"]["evidence"]
+            assert shown["vision_completion_signal"]["confirmed"] is True
+            assert shown["active_cam_ejection_check"] == negative
+
+
 def test_native_large_object_uses_only_unquoted_identifier_keys():
     from agents.equipment.decision import _wire_object
     from tests.integration.native_loop_wire import _equipment_packet
