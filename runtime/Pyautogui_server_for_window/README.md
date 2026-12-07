@@ -19,6 +19,9 @@ UTM is the first Equipment Profile, not a limitation of the Windows Bridge. Equi
 this package's launchers, remote update releases, and AX4LAB's local worker
 and bundled console. AX4LAB's `install/windows_pyautogui_bridge_server.py`
 forwards to it for legacy source-tree imports and CLI calls.
+Callers that patch worker state must use a normal canonical or legacy import;
+both return the same worker module. A retained `spec_from_file_location` shim
+object forwards reads only, not attribute assignments or monkeypatches.
 
 For a detached source or `--help` check, copy the canonical `bridge/` script
 itself. A detached file can be imported without the optional Computer Use
