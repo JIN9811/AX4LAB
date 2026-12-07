@@ -43,6 +43,8 @@ from urllib.parse import quote
 import yaml
 
 from agents.base_agent import AgentContext, AgentResult
+from agents.harness.context import ContextBudgetExceeded
+from agents.harness.integration import decision_endpoint, endpoint_pinned, prepare_backend_call
 from agents.registry import AgentRegistry
 from agents.core.orchestrator.capabilities import OwnerCatalog
 from utils.runtime_paths import current_paths, _resolve_reference
@@ -51,6 +53,7 @@ from orchestrator.orchestrator_checkpoint import handoff_checkpoint
 from backends.llm_backend import LLMImageInput
 from backends.prompt_registry import get_system_prompt
 from graphs import ATRLangGraphCompiler, GraphConfig, HandlerRegistry, load_graph_config
+from graphs.schema import ModuleHarnessConfig
 from graphs.generated_adapter import GENERATED_MODULE_HANDLER_ID, generated_adapter_enabled, load_generated_adapter_run
 from logging_system.error_logger import log_error
 from logging_system.event_logger import log_agent_event, log_system_event
@@ -480,6 +483,10 @@ class ModuleRuntimeContext:
         self._base = base
         self._decision_context_factory = decision_context_factory
         self._module = deepcopy(module_config)
+        declaration = self._module.get("harness")
+        self.harness_settings = ModuleHarnessConfig.model_validate({} if declaration is None else declaration)
+        if self.harness_settings.enabled:
+            module_config = self._module  # Session bindings cannot alias a caller's mutable draft.
         self._stage = stage
         self._state = state
         self._gate_recorder = gate_recorder
@@ -556,6 +563,14 @@ class ModuleRuntimeContext:
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._base, name)
+
+    def harness_decision_endpoint(self):
+        return decision_endpoint(self._base, self.active_backend, self._llm, self._task_type or "design_reasoning")
+
+    def verify_harness_scope(self, scope):
+        if (scope.module_id != self._module.get("id") or
+                self._state is not None and (self._state.run_id, self._state.loop_count) != (scope.run_id, scope.loop_index)):
+            raise ValueError("Harness invocation differs from its module or current experiment cycle")
 
     def runtime_module_config(self) -> dict[str, Any]:
         """Return the stage module config visible to agents that opt in."""
@@ -659,7 +674,7 @@ class ModuleRuntimeContext:
         system_prompt = self._system_prompt(effective_task)
         routed_prompt = self._user_prompt(user_prompt)
 
-        async def _call_backend(backend, model: str, role: str):
+        async def _call_backend(provider, backend, model: str, role: str):
             metadata = {
                 "task_type": effective_task,
                 "requested_task_type": task_type,
@@ -679,6 +694,7 @@ class ModuleRuntimeContext:
             }
             if images:
                 call_kwargs["images"] = images
+            prepare_backend_call(provider, backend, call_kwargs)
             coro = backend.complete(**call_kwargs)
             if effective_timeout is not None and effective_timeout > 0:
                 return await asyncio.wait_for(coro, timeout=effective_timeout)
@@ -738,7 +754,7 @@ class ModuleRuntimeContext:
                 continue
             seen.add(key)
             try:
-                response = await _call_backend(backend, model, role)
+                response = await _call_backend(attempt_backend_name, backend, model, role)
                 if not str(response.text or "").strip():
                     raise RuntimeError(
                         f"empty LLM response from backend={attempt_backend_name} model={model}"
@@ -752,7 +768,11 @@ class ModuleRuntimeContext:
                     backend_name=attempt_backend_name,
                 )
                 return response
+            except ContextBudgetExceeded:
+                raise
             except Exception as exc:
+                if endpoint_pinned():
+                    raise
                 errors.append((attempt_backend_name, model, role, exc))
 
         detail = "; ".join(

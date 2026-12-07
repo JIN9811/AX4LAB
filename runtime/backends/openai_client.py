@@ -120,6 +120,7 @@ class OpenAIBackend(BaseLLMBackend):
         metadata: dict[str, Any] | None = None,
         images: list[LLMImageInput] | None = None,
         reference_check: Callable[[], Any] | None = None,
+        harness_pre_send: Callable[[], None] | None = None,
     ) -> LLMResponse:
         endpoint = resolve_endpoint(self, model)
         token = endpoint_token(self, endpoint)
@@ -165,6 +166,8 @@ class OpenAIBackend(BaseLLMBackend):
         async with httpx.AsyncClient(timeout=self._timeout_s, follow_redirects=False) as client:
             if reference_check is not None:
                 reference_check()
+            if harness_pre_send is not None:
+                harness_pre_send()
             response = await client.post(
                 f"{base_url}/chat/completions",
                 json=payload,

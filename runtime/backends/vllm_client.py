@@ -247,6 +247,7 @@ class VLLMBackend(BaseLLMBackend):
         metadata: dict[str, Any] | None = None,
         images: list[LLMImageInput] | None = None,
         reference_check: Callable[[], Any] | None = None,
+        harness_pre_send: Callable[[], None] | None = None,
         response_timeout_s: float | None = None,
         inverse_route_schema: InverseRouteResponseSchema | None = None,
     ) -> LLMResponse:
@@ -299,6 +300,8 @@ class VLLMBackend(BaseLLMBackend):
         async with httpx.AsyncClient(timeout=timeout, follow_redirects=False, **local_transport) as client:
             if reference_check is not None:
                 reference_check()
+            if harness_pre_send is not None:
+                harness_pre_send()
             response = await client.post(
                 f"{base_url}/chat/completions",
                 json=payload,

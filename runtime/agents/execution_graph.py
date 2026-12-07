@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 from copy import deepcopy
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 import hashlib
 import inspect
@@ -24,6 +25,14 @@ EXECUTION_GRAPH_SCHEMA = "ax4lab.execution_graph.v1"
 EXECUTION_TRACE_SCHEMA = "ax4lab.execution_trace.v1"
 EXECUTION_EDGE_KINDS = frozenset({"execution", "validation", "evidence"})
 EXECUTION_AREAS = frozenset({"high", "middle", "low", "knowledge", "guardian"})
+
+_NODE_IDENTITY: ContextVar[dict | None] = ContextVar("execution_node_identity", default=None)
+
+
+def current_execution_identity() -> dict | None:
+    """Return a detached identity only during a registered operation."""
+    identity = _NODE_IDENTITY.get()
+    return dict(identity) if identity else None
 
 
 class ExecutionGraphError(ValueError):
@@ -503,7 +512,14 @@ async def run_execution_graph(
             try:
                 for key in operation.outcome_output_keys():
                     scope.pop(key, None)
-                operation_result = await operation.operation(state, ctx, scope, node.config)
+                node_identity = {**identity, "module_id": compiled.module_id,
+                                 "graph_revision": compiled.revision, "node_id": node.id}
+                token = _NODE_IDENTITY.set(node_identity)
+                try:
+                    operation_result = await operation.operation(state, ctx, scope, node.config)
+                finally:
+                    node_identity.clear()  # Invalidate inherited ContextVar copies as well.
+                    _NODE_IDENTITY.reset(token)
                 if not isinstance(operation_result, OperationResult):
                     raise TypeError(f"Registered operation {node.handler} returned invalid result")
                 if operation_result.outcome not in operation.outcomes:

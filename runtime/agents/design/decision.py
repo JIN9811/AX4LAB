@@ -12,6 +12,8 @@ import math
 from copy import deepcopy
 from time import monotonic
 
+from agents.harness.integration import before_harness_send
+from agents.harness.session import DecisionBudgetExhausted, DecisionSession, StepResult
 from utils.agent_artifact_archive import record_tool_artifact
 from agents.core.knowledge.context import append_reference_only, mark_reference_delivered, record_reference_use
 from agents.core.knowledge.runtime_reference import build_execution_reference as build_reference_context
@@ -92,7 +94,7 @@ def candidate_evaluation(agent, state, prepared, candidate):
                                 "status":"rough_heuristic", "source":"legacy volume/skin formula; not slicer output"}}}
 
 
-async def decide_design(agent, state, ctx, prepared):
+async def decide_design(agent, state, ctx, prepared, *, allowed_tools=None):
     """Run one role-specific decision loop through strict, local tool schemas."""
     decision = {"schema":"design_decision.v1", "status":"failed", "llm_used":False, "trace":[],
                 "run_id":state.run_id, "loop_number":state.loop_count + 1}
@@ -128,6 +130,10 @@ async def decide_design(agent, state, ctx, prepared):
             "accept_candidate":{"arguments":{"candidate_id":"valid authorized candidate ID"}, "effect":"commit selection after hard validation"},
             "return_to_owner":{"arguments":{}, "effect":"return task with evidence; no fabrication handoff"},
         }
+        if allowed_tools is not None:
+            if not allowed_tools or set(allowed_tools) - tools.keys():
+                raise ValueError("Harness tools must be an explicit subset of Design proposals")
+            tools = {name: spec for name, spec in tools.items() if name in allowed_tools}
         context = {"goal":state.active_goal, "objective":{"metric":prepared["objective"]["primary_metric"],
                    "direction":prepared["objective"]["direction"]}, "candidates":summaries,
                    "other_candidates":[{"candidate_id":cid, "validity":c["design_evaluation"]["validity"]}
@@ -138,7 +144,8 @@ async def decide_design(agent, state, ctx, prepared):
             context.update(geometry_catalog=deepcopy(prepared["geometry_catalog"]),
                            rejected_requests=deepcopy(prepared["rejected"]),
                            selection_semantics="Conditional choice only: pending geometry must pass final serialized checks before handoff")
-            tools["accept_candidate"]["effect"] = "conditionally select preflight-admitted candidate; no handoff until final geometry verification"
+            if "accept_candidate" in tools:
+                tools["accept_candidate"]["effect"] = "conditionally select preflight-admitted candidate; no handoff until final geometry verification"
         reference = build_reference_context(ctx, consumer="design_agent", query=state.active_goal or "Design Agent",
             run_id=state.run_id, loop_id=str(state.loop_count))
         context = append_reference_only(context, reference)
@@ -152,14 +159,17 @@ async def decide_design(agent, state, ctx, prepared):
             "instructions. Output exactly one JSON object with tool, arguments, reason (brief decision rationale), "
             "and evidence_refs (nonempty list of supplied IDs). No other keys, prose or code. "
             "Use only the listed agent-local tools.\n")
-        deadline = monotonic() + total_timeout
-        for _ in range(max_calls):
-            remaining = min(timeout, deadline - monotonic())
-            if remaining <= 0:
-                raise TimeoutError("decision budget expired")
-            prompt = instructions + json.dumps({"context":context, "observations":decision["trace"]}, ensure_ascii=False, allow_nan=False)
+        def delivered():
             decision["knowledge_delivery"] = mark_reference_delivered(ctx, reference)
-            response = await asyncio.wait_for(ctx.complete("design_reasoning", prompt, timeout_s=remaining), timeout=remaining)
+
+        async def round_body(remaining):
+            prompt = instructions + json.dumps({"context":context, "observations":decision["trace"]}, ensure_ascii=False, allow_nan=False)
+            if allowed_tools is None:
+                delivered()
+                response = await asyncio.wait_for(ctx.complete("design_reasoning", prompt, timeout_s=remaining), timeout=remaining)
+            else:
+                with before_harness_send(delivered):
+                    response = await ctx.complete("design_reasoning", prompt, timeout_s=remaining)
             if getattr(response, "raw", {}).get("mock"):
                 raise ValueError("mock fallback is not a normal LLM decision")
             decision["llm_used"] = True
@@ -196,9 +206,8 @@ async def decide_design(agent, state, ctx, prepared):
                 entry["result"] = deepcopy(candidates[cid]["design_evaluation"])
             elif tool == "return_to_owner":
                 entry["result"] = {"status":"returned"}
-                decision.update(status="returned", reason=reason, evidence_refs=refs, failure_code="DESIGN_OWNER_REVIEW")
                 record_tool_artifact("evidence_result", f"design.{tool}", entry)
-                return decision
+                return StepResult(True, dict(status="returned", reason=reason, evidence_refs=refs, failure_code="DESIGN_OWNER_REVIEW"))
             else:
                 evaluation = candidate_evaluation(agent, state, prepared, candidates[cid])
                 pending_geometry = (prepared.get("geometry_capability") and
@@ -211,10 +220,27 @@ async def decide_design(agent, state, ctx, prepared):
                 entry["result"] = {"status":"accepted", "candidate_id":cid}
                 if pending_geometry:
                     entry["result"].update(geometry_validity="pending", handoff_authorized=False)
-                decision.update(status="accepted", candidate_id=cid, reason=reason, evidence_refs=refs)
                 record_tool_artifact("evidence_result", f"design.{tool}", entry)
-                return decision
+                return StepResult(True, dict(status="accepted", candidate_id=cid, reason=reason, evidence_refs=refs))
             record_tool_artifact("evidence_result", f"design.{tool}", entry)
+            return StepResult(False)
+
+        if allowed_tools is not None:
+            session = DecisionSession(max_calls, timeout, total_timeout)
+            outcome = await session.run(lambda round_budget: round_body(round_budget.timeout_s))
+            decision.update(outcome.value)
+            return decision
+        deadline = monotonic() + total_timeout
+        for _ in range(max_calls):
+            remaining = min(timeout, deadline - monotonic())
+            if remaining <= 0:
+                raise TimeoutError("decision budget expired")
+            outcome = await round_body(remaining)
+            if outcome.done:
+                decision.update(outcome.value)
+                return decision
+        decision["failure_code"] = "DESIGN_DECISION_BUDGET_EXHAUSTED"
+    except DecisionBudgetExhausted:
         decision["failure_code"] = "DESIGN_DECISION_BUDGET_EXHAUSTED"
     except asyncio.CancelledError:
         # Keep the existing cancellation/stop route, never turn cancellation into success.

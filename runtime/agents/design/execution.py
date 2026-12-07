@@ -8,11 +8,16 @@ scientific or validation logic.
 from __future__ import annotations
 
 from copy import deepcopy
+import hashlib
+import json
+from types import SimpleNamespace
 from typing import Any, Mapping
 
 from agents.base_agent import AgentResult
 from agents.design.decision import decide_design
 from agents.design.structure import design_implementation_structure
+from agents.harness.integration import run_module_decision
+from agents.harness.tasks import TaskScope
 from agents.execution_graph import (
     ExecutionCatalog,
     ExecutionGraphError,
@@ -20,6 +25,7 @@ from agents.execution_graph import (
     ExecutionRunResult,
     OperationResult,
     compile_execution_graph,
+    current_execution_identity,
     installed_execution_graph,
     run_execution_graph,
 )
@@ -29,6 +35,32 @@ from orchestrator.state import Mode
 def default_design_execution_graph() -> dict[str, Any]:
     """Return the installed Design definition used when no module context exists."""
     return installed_execution_graph("design")
+
+
+async def _harness_decision(agent, state, ctx, prepared):
+    """Hand off only ordered JSON inputs. State, finalization and device authority stay with the owner."""
+    def snapshot():
+        fields = ("design_decision_settings", "orchestrator_design_contract", "bo_recommended_constraints")
+        state_inputs = dict(run_id=state.run_id, loop_count=state.loop_count, active_goal=state.active_goal,
+                            run_metadata={k: state.run_metadata[k] for k in fields if k in state.run_metadata})
+        # Preserve the owner's presentation order across the coordinator's canonical JSON boundary.
+        return json.dumps([state_inputs, prepared], ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+
+    identity = current_execution_identity()
+    if not identity or (state.run_id, state.loop_count) != (identity["run_id"], identity["loop_index"]):
+        raise ValueError("Design decision has no matching graph cycle")
+    ordered = snapshot()
+    scope = TaskScope(**identity, input_revision=hashlib.sha256(ordered.encode()).hexdigest())
+    allowed = tuple(ctx.harness_settings.allowed_tools)
+
+    async def decide(task):
+        state_inputs, candidates = json.loads(task.payload["ordered_inputs"])
+        return await decide_design(agent, SimpleNamespace(**state_inputs), ctx, candidates, allowed_tools=allowed)
+
+    decision = await run_module_decision(ctx, scope=scope, payload={"ordered_inputs": ordered}, worker=decide)
+    if snapshot() != ordered:
+        raise ValueError("Design inputs changed before result acceptance")
+    return decision
 
 
 def design_execution_catalog(agent: Any) -> ExecutionCatalog:
@@ -48,7 +80,10 @@ def design_execution_catalog(agent: Any) -> ExecutionCatalog:
                 "rationale": "Deterministic test-mode specimen candidate generated from docs algorithm.",
                 "accepted_decision": True,
             })
-        decision = await decide_design(agent, state, ctx, prepared)
+        if getattr(getattr(ctx, "harness_settings", None), "enabled", False):
+            decision = await _harness_decision(agent, state, ctx, prepared)
+        else:
+            decision = await decide_design(agent, state, ctx, prepared)
         if decision["status"] != "accepted":
             return OperationResult("blocked", {
                 "decision": decision,
