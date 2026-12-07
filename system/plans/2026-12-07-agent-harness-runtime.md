@@ -20,6 +20,7 @@
 - No native provider tool calls, public task HTTP API, auto-summary LLM calls, general shell, Qwen dependency or parallel outer experiment stages.
 - Allowlisted operations and approval authority are server-owned; empty allowlists grant no actions in enabled harness sessions.
 - Raw/private model context is not copied into task events or public status; artifacts remain on existing private paths.
+- Decision deadlines stop new rounds and reject late results. Trusted Python callbacks must settle cooperatively before their owner returns; cleanup may extend wall-clock time. Do not detach an unfinished callback or claim operating-system preemption.
 - Use `apply_patch` for edits, TDD for behavior, task-local commits, and keep unrelated changes intact.
 
 ## Review Focus
@@ -69,6 +70,7 @@ Desktop AX4LAB venv for focused tests). Prefix offline test commands with
 - `RoundBudget`: frozen dataclass `index: int`, `timeout_s: float`.
 - `StepResult`: frozen dataclass `done: bool`, `value: Any = None`.
 - `DecisionSession(max_rounds: int, timeout_s: float, total_timeout_s: float)`; `await run(step: Callable[[RoundBudget], Awaitable[StepResult]]) -> StepResult`. Raises `DecisionBudgetExhausted` after nonterminal max_rounds, propagates cancellation and TimeoutError. Domain validator/tool selection remains in the step.
+- Deadlines govern admission and result acceptance. On cancellation/timeout, await cooperative callback cleanup, including repeated supervisor cancellation, before releasing the owner. Delayed cleanup cannot produce success or start another round. Arbitrary non-cooperative Python is not forcibly terminated by this in-process runtime.
 - `ContextBudget(context_window_tokens: int, reserved_output_tokens: int = 2048, overhead_tokens: int = 1024)` immutable validated policy. Require positive integers and remaining input capacity.
 - `harness_request_budget(budget)` context manager using ContextVar; async siblings do not share it.
 - `prepare_harness_request(system_prompt: str, user_prompt: str, *, images: list | None, metadata: dict | None) -> dict | None`: no active policy returns original metadata unchanged; enabled returns copied metadata with output cap (`max_tokens`, and `max_completion_tokens` when present) and bounded non-sensitive budget receipt. Count complete rendered system+user text conservatively using UTF-8 byte length plus explicit overhead; name the accounting method, never describe it as an actual tokenizer count. Reject enabled image requests until calibrated image budgets are supplied; current Design integration is text-only. Do not truncate immutable input or mutate caller objects. No new model calls.

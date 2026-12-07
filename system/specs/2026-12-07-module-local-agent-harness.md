@@ -287,6 +287,11 @@ add `.qwen/agents` as a second module source of truth.
 
 - Cancelling reasoning releases its inference request, not a device lock whose
   physical operation is still unsettled. Late results cannot commit.
+- Decision deadlines prevent new rounds and acceptance of late results. Python
+  handlers and model adapters settle cooperatively before their owner returns;
+  cleanup can extend elapsed time beyond that deadline. Detaching unfinished
+  callbacks would break ownership. Hard wall-clock preemption requires a separate
+  process boundary and is not provided by this initial in-process runtime.
 - A transport failure after a possible effect is an unknown outcome. Reconcile
   the existing device receipt/state before considering another invocation.
 - After restart, interrupted tasks restore evidence and conversation state,
