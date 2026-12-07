@@ -408,31 +408,54 @@ async def test_journal_sequence_across_invocations_and_restart(api, scope, tmp_p
     assert [r["sequence"] for r in snapshots] == [3, 6, 9]
 
 
-async def test_journal_anchor_released_after_owner_or_failed_initial_scan(api, scope, tmp_path):
+def _held_descriptors(*paths):
     import os
     from pathlib import Path
-    def anchors():
-        target = tmp_path.stat()
-        held = []
-        for description in Path("/proc/self/fd").iterdir():
-            try:
-                if os.path.samestat(target, description.stat()):
-                    held.append(description.name)
-            except FileNotFoundError:
-                pass
-        return held
+    targets = [path.stat() for path in paths]
+    held = []
+    for description in Path("/proc/self/fd").iterdir():
+        try:
+            info = description.stat()
+        except FileNotFoundError:
+            continue
+        if any(os.path.samestat(target, info) for target in targets):
+            held.append(description.name)
+    return held
+
+
+@pytest.mark.parametrize("inspect", ["initial_scan", "snapshots"])
+@pytest.mark.parametrize("failure", ["directory", "stream_construction", "fstat"])
+def test_failed_journal_reader_releases_file_and_parent(tmp_path, monkeypatch, inspect, failure):
+    from agents.harness import journal
+    candidate = tmp_path / ("tasks-" + "0" * 64 + ".jsonl")
+    if failure == "directory":
+        candidate.mkdir()
+    else:
+        candidate.touch()
+    reader = journal.Journal if inspect == "initial_scan" else journal.load_task_snapshots
+    def unavailable(*args, **kwargs):
+        raise OSError("synthetic failure opening journal stream")
+    with monkeypatch.context() as patch:
+        if failure != "directory":
+            patch.setattr(journal.os, "fdopen" if failure == "stream_construction" else "fstat", unavailable)
+        with pytest.raises((OSError, ValueError)):
+            reader(tmp_path)
+    assert _held_descriptors(tmp_path, candidate) == []
+
+
+async def test_journal_anchor_released_after_owner_or_failed_initial_scan(api, scope, tmp_path):
     async def worker(ctx):
-        assert len(anchors()) == 1
+        assert len(_held_descriptors(tmp_path)) == 1
         return {}
     pool, spec = api.HarnessCoordinator(), api.TaskSpec("work", {}, worker)
     await pool.run(scope, spec, journal_dir=tmp_path)
-    assert not anchors()
+    assert not _held_descriptors(tmp_path)
     records, = tmp_path.glob("tasks-*.jsonl")
     with records.open("ab") as stream:
         stream.write(b"not-json\n")
     with pytest.raises(json.JSONDecodeError):
         await pool.run(scope, spec, journal_dir=tmp_path)
-    assert not anchors()
+    assert not _held_descriptors(tmp_path)
 
 
 async def test_parent_cancel_during_failed_child_cleanup_waits_for_cleanup(api, scope):

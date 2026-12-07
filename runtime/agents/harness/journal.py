@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import hashlib
 import errno
 import json
@@ -42,6 +43,19 @@ def _open_directory(directory: Path, *, create=False) -> int:
         raise
 
 
+@contextmanager
+def _journal_stream(fd: int, mode: str):
+    """Own fd even if validation or construction of its buffered stream fails."""
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or (mode == "r+b" and info.st_nlink != 1):
+            raise ValueError("Invalid task journal file")
+        with os.fdopen(fd, mode, closefd=False) as stream:
+            yield stream
+    finally:
+        os.close(fd)
+
+
 def _events(directory_fd: int):
     for name in sorted(os.listdir(directory_fd)):
         if not _FILE.fullmatch(name):
@@ -52,9 +66,7 @@ def _events(directory_fd: int):
             if exc.errno == errno.ELOOP:
                 continue
             raise
-        with os.fdopen(fd, "rb") as stream:
-            if not stat.S_ISREG(os.fstat(fd).st_mode):
-                raise ValueError("Invalid task journal file")
+        with _journal_stream(fd, "rb") as stream:
             for line in stream:
                 # Only newline-terminated records were committed. A new writer
                 # truncates any partial final record before it appends.
@@ -109,10 +121,7 @@ class Journal:
         event = {**metadata, "sequence": self.sequence}
         raw = json.dumps(event, separators=(",", ":"), allow_nan=False).encode() + b"\n"
         fd = os.open(name, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600, dir_fd=self._fd)
-        with os.fdopen(fd, "r+b") as stream:
-            info = os.fstat(fd)
-            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-                raise ValueError("Invalid task journal file")
+        with _journal_stream(fd, "r+b") as stream:
             end = stream.seek(0, os.SEEK_END)
             if end:
                 stream.seek(-1, os.SEEK_END)
