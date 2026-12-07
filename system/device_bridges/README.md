@@ -48,9 +48,9 @@ from physical equipment. Analysis consumes measurements without a computation-de
 The [Manipulation Agent Package](../../runtime/packages/agents/manipulation/README.md)
 and Vision package both pin `lerobot@1.0.0`. Its canonical implementation lives
 under `device_bridges/lerobot/`, with exact legacy import aliases and one runtime
-identity, `lerobot_bridge`. Device Bridges exposes ten internal capability groups
-under this shared bridge; the [LeRobot Reference](lerobot_bridge.md) documents
-their existing workspace, API, configuration and artifact boundaries.
+identity, `lerobot_bridge`. Device Bridges exposes its internal capability groups,
+including the B601 saved Tasks connector. The [LeRobot Reference](lerobot_bridge.md)
+documents their workspace, API, configuration and artifact boundaries.
 
 The installed [Vision Agent Package](../../runtime/packages/agents/vision/README.md)
 declares the observation-only `camera_vision@1.0.0` bridge. Package Manager lists

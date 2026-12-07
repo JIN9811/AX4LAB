@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ title }}</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/static/equipment_teaching.css">
+</head>
+<body>
+<main>
+  <header><div><span class="eyebrow">LAB EQUIPMENT · SKILL AUTHORING</span><h1>Expert Teaching</h1>
+    <p>Build a Progress draft from demonstrations, manuals, and your coaching.</p></div>
+    <a href="/equipment/windows">Skill workspace ↗</a></header>
+  <div class="notice">Draft workspace · Generated proposals stay separate from the active Progress.</div>
+  <section class="session-bar" aria-label="Teaching session">
+    <label>Session<select id="session"><option value="">Select a session</option></select></label>
+    <button id="refresh" type="button">Refresh</button>
+    <label class="file-button">Import scenario<input id="import" type="file" accept="application/json,.json"></label>
+  </section>
+  <p id="status" role="status" aria-live="polite">Loading sessions…</p>
+  <div class="columns">
+    <section class="panel"><span class="eyebrow">01 · EVIDENCE & COACHING</span>
+      <h2 id="title">Choose a teaching session</h2><p id="source-summary">Import a source scenario to begin.</p>
+      <details><summary>Source evidence</summary><div id="evidence"></div></details>
+      <h3>Coaching history</h3><div id="history" class="history"></div>
+      <form id="coach-form">
+        <label for="coaching">New instruction</label><textarea id="coaching" rows="4" maxlength="8000" placeholder="Describe the behavior you want to change. Korean and English are supported." required></textarea>
+        <label for="supersedes">Replaces an earlier instruction</label><select id="supersedes"><option value="">Add without replacing</option></select>
+        <button id="add-coaching" type="submit" disabled>Save coaching</button>
+      </form>
+    </section>
+    <section class="panel"><span class="eyebrow">02 · GENERATE & REVIEW</span><h2>Progress proposal</h2>
+      <div class="generate-row"><label>Authoring model<select id="target"></select></label><button id="generate" class="primary" type="button" disabled>Generate draft</button></div>
+      <label>Saved attempt<select id="attempt"><option value="">No attempts yet</option></select></label>
+      <p id="evaluation">Choose a session to review its drafts.</p>
+      <ol id="steps" class="steps"></ol><div id="branches"></div>
+      <details><summary>Policies & editable parameters</summary><div id="policies"></div></details>
+      <details open><summary>Evidence gaps</summary><ul id="unresolved"></ul></details>
+      <div class="actions"><button id="download" type="button" disabled>Download draft</button><button id="preview" type="button" disabled>Download Flow preview</button></div>
+      <small>Flow previews are disabled. Policy proposals require review before application.</small>
+    </section>
+  </div>
+</main>
+<script src="/static/equipment_teaching.js"></script>
+</body></html>

@@ -14,7 +14,7 @@ import time
 import urllib.request
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, NamedTuple
 
 import pytest
 
@@ -28,6 +28,11 @@ TINY_PNG_BYTES = (
 )
 
 
+@pytest.fixture(autouse=True)
+def _isolated_worker_artifacts(tmp_path, monkeypatch):
+    monkeypatch.setenv("WINDOWS_PYAUTOGUI_BRIDGE_ARTIFACT_ROOT", str(tmp_path / "worker-artifacts"))
+
+
 class _FakeImage:
     def save(self, path: Path) -> None:
         path.write_bytes(TINY_PNG_BYTES)
@@ -38,11 +43,11 @@ class _FakeInvalidImage:
         path.write_bytes(b"not-an-image")
 
 
-class _FakeBox:
-    left = 1
-    top = 1
-    width = 10
-    height = 10
+class _FakeBox(NamedTuple):
+    left: int = 1
+    top: int = 1
+    width: int = 10
+    height: int = 10
 
 
 class _FakeWindow:
@@ -114,6 +119,7 @@ class _FakePyAutoGUI:
     def __init__(self) -> None:
         self.FAILSAFE = True
         self.PAUSE = 0.1
+        self.pointer = (640, 360)
         self.clicks: list[tuple[int, int]] = []
         self.moves: list[tuple[int, int, float]] = []
         self.relative_moves: list[tuple[int, int, float]] = []
@@ -158,6 +164,7 @@ class _FakePyAutoGUI:
 
     def moveTo(self, x: int, y: int, duration: float = 0.0) -> None:  # noqa: N802 - mirrors PyAutoGUI API
         self.moves.append((x, y, duration))
+        self.pointer = (x, y)
 
     def moveRel(self, x: int, y: int, duration: float = 0.0) -> None:  # noqa: N802
         self.relative_moves.append((x, y, duration))
@@ -210,7 +217,7 @@ class _FakePyAutoGUI:
         return _FakeImage()
 
     def position(self) -> tuple[int, int]:
-        return (640, 360)
+        return self.pointer
 
     def pixel(self, x: int, y: int) -> tuple[int, int, int]:
         return (10, 20, 30)
@@ -245,23 +252,16 @@ class _FakeClipboard:
 
 
 def _load_helper_module():
-    helper_path = Path(__file__).resolve().parents[2] / "install" / "windows_pyautogui_bridge_server.py"
+    # Fresh worker globals are required because tests replace roots, managers,
+    # and desktop adapters on each instance.
+    helper_path = Path(__file__).resolve().parents[2] / "Pyautogui_server_for_window" / "bridge" / "windows_pyautogui_bridge_server.py"
     spec = importlib.util.spec_from_file_location("windows_pyautogui_bridge_server_under_test", helper_path)
     assert spec and spec.loader
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
-    return module
-
-
-
-def _load_packaged_helper_module():
-    helper_path = Path(__file__).resolve().parents[2] / "Pyautogui_server_for_window" / "bridge" / "windows_pyautogui_bridge_server.py"
-    spec = importlib.util.spec_from_file_location("packaged_windows_pyautogui_bridge_server_under_test", helper_path)
-    assert spec and spec.loader
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
+    # Keep verified pointer delivery exercised without calling Win32 SetCursorPos.
+    module._set_pointer_position = lambda gui, x, y: gui.moveTo(x, y)
     return module
 
 
@@ -277,13 +277,11 @@ def _valid_raw_csv_export_payload(mode: str = "live") -> dict[str, Any]:
     }
 
 
-@pytest.mark.parametrize("loader", [_load_helper_module, _load_packaged_helper_module])
 def test_raw_csv_plan_uses_package_artifacts_root_and_single_underscore_separators(
-    loader: Any,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    module = loader()
+    module = _load_helper_module()
     monkeypatch.setattr(module, "BRIDGE_PACKAGE_ROOT", tmp_path / "server")
     plan = module._raw_csv_export_plan(
         {
@@ -304,9 +302,8 @@ def test_raw_csv_plan_uses_package_artifacts_root_and_single_underscore_separato
     assert "__" not in plan["filename"]
 
 
-@pytest.mark.parametrize("loader", [_load_helper_module, _load_packaged_helper_module])
-def test_raw_csv_plan_rejects_invalid_context(loader: Any) -> None:
-    module = loader()
+def test_raw_csv_plan_rejects_invalid_context() -> None:
+    module = _load_helper_module()
     plan = module._raw_csv_export_plan(
         {
             "export_context": {
@@ -323,13 +320,11 @@ def test_raw_csv_plan_rejects_invalid_context(loader: Any) -> None:
     assert plan["failure_code"] == "UTM_RAW_CSV_CONTEXT_INVALID"
 
 
-@pytest.mark.parametrize("loader", [_load_helper_module, _load_packaged_helper_module])
 def test_raw_csv_plan_blocks_existing_file_before_reservation(
-    loader: Any,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    module = loader()
+    module = _load_helper_module()
     monkeypatch.setattr(module, "RAW_CSV_ROOT", tmp_path)
     first = module._raw_csv_export_plan(_valid_raw_csv_export_payload("test"))
     target = Path(first["windows_path"])
@@ -342,13 +337,11 @@ def test_raw_csv_plan_blocks_existing_file_before_reservation(
     assert blocked["failure_code"] == "UTM_RAW_CSV_ALREADY_EXISTS"
 
 
-@pytest.mark.parametrize("loader", [_load_helper_module, _load_packaged_helper_module])
 def test_raw_csv_reservation_is_atomic_and_second_attempt_is_blocked(
-    loader: Any,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    module = loader()
+    module = _load_helper_module()
     monkeypatch.setattr(module, "RAW_CSV_ROOT", tmp_path)
     plan = module._raw_csv_export_plan(_valid_raw_csv_export_payload("live"))
 
@@ -361,13 +354,11 @@ def test_raw_csv_reservation_is_atomic_and_second_attempt_is_blocked(
     assert not reservation.exists()
 
 
-@pytest.mark.parametrize("loader", [_load_helper_module, _load_packaged_helper_module])
 def test_save_raw_csv_dry_run_resolves_without_gui_or_reservation(
-    loader: Any,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    module = loader()
+    module = _load_helper_module()
     raw_csv_root = tmp_path / "raw_csv"
     monkeypatch.setattr(module, "RAW_CSV_ROOT", raw_csv_root)
     monkeypatch.setattr(
@@ -400,12 +391,10 @@ def test_save_raw_csv_dry_run_resolves_without_gui_or_reservation(
     assert not raw_csv_root.exists()
 
 
-@pytest.mark.parametrize("loader", [_load_helper_module, _load_packaged_helper_module])
 def test_paste_runtime_value_preserves_clipboard_and_never_types(
-    loader: Any,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    module = loader()
+    module = _load_helper_module()
     fake = _FakePyAutoGUI()
     clipboard = _FakeClipboard("operator value")
     monkeypatch.setattr(module, "_load_pyperclip", lambda: clipboard, raising=False)
@@ -428,12 +417,10 @@ def test_paste_runtime_value_preserves_clipboard_and_never_types(
     assert clipboard.value == "operator value"
 
 
-@pytest.mark.parametrize("loader", [_load_helper_module, _load_packaged_helper_module])
 def test_paste_robot_entry_clearance_uses_first_popup_focus(
-    loader: Any,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    module = loader()
+    module = _load_helper_module()
     fake = _FakePyAutoGUI()
     clipboard = _FakeClipboard("operator value")
     monkeypatch.setattr(module, "_load_pyperclip", lambda: clipboard, raising=False)
@@ -465,12 +452,10 @@ def test_paste_robot_entry_clearance_uses_first_popup_focus(
     assert clipboard.value == "operator value"
 
 
-@pytest.mark.parametrize("loader", [_load_helper_module, _load_packaged_helper_module])
 def test_paste_runtime_value_blocks_when_focused_field_round_trip_differs(
-    loader: Any,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    module = loader()
+    module = _load_helper_module()
     clipboard = _FakeClipboard("operator value")
 
     class _CorruptingFieldPyAutoGUI(_FakePyAutoGUI):
@@ -504,12 +489,10 @@ def test_paste_runtime_value_blocks_when_focused_field_round_trip_differs(
     assert clipboard.value == "operator value"
 
 
-@pytest.mark.parametrize("loader", [_load_helper_module, _load_packaged_helper_module])
 def test_clipboard_failure_has_no_write_fallback(
-    loader: Any,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    module = loader()
+    module = _load_helper_module()
     fake = _FakePyAutoGUI()
     monkeypatch.setattr(module, "_load_pyperclip", lambda: None, raising=False)
     result = module._execute_protocol_sequence(
@@ -530,13 +513,11 @@ def test_clipboard_failure_has_no_write_fallback(
     assert fake.writes == []
 
 
-@pytest.mark.parametrize("loader", [_load_helper_module, _load_packaged_helper_module])
 def test_raw_csv_reservation_is_released_when_save_execution_fails(
-    loader: Any,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    module = loader()
+    module = _load_helper_module()
     monkeypatch.setattr(module, "RAW_CSV_ROOT", tmp_path / "raw_csv")
     program_id = "utm_save_raw_data_1_0_7_segment_001"
     module.PROGRAMS[program_id] = {
@@ -571,13 +552,11 @@ def test_raw_csv_reservation_is_released_when_save_execution_fails(
     assert not list((tmp_path / "raw_csv" / ".reservations").glob("*.lock"))
 
 
-@pytest.mark.parametrize("loader", [_load_helper_module, _load_packaged_helper_module])
 def test_raw_csv_existing_file_blocks_before_save_execution(
-    loader: Any,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    module = loader()
+    module = _load_helper_module()
     monkeypatch.setattr(module, "RAW_CSV_ROOT", tmp_path / "raw_csv")
     program_id = "utm_save_raw_data_1_0_7_segment_001"
     module.PROGRAMS[program_id] = {
@@ -638,9 +617,8 @@ def _update_package(files: dict[str, bytes], *, version: str = "2026.08.28.2") -
     }
 
 
-@pytest.mark.parametrize("loader", [_load_helper_module, _load_packaged_helper_module])
-def test_update_routes_are_never_unauthenticated_local_setup_routes(loader) -> None:
-    module = loader()
+def test_update_routes_are_never_unauthenticated_local_setup_routes() -> None:
+    module = _load_helper_module()
 
     assert module.Handler._is_local_setup_path("/update/status", "GET") is False
     assert module.Handler._is_local_setup_path("/update/stage", "POST") is False
@@ -648,9 +626,8 @@ def test_update_routes_are_never_unauthenticated_local_setup_routes(loader) -> N
     assert module.Handler._is_local_setup_path("/update/rollback", "POST") is False
 
 
-@pytest.mark.parametrize("loader", [_load_helper_module, _load_packaged_helper_module])
-def test_update_package_root_prefers_active_package_environment(loader, monkeypatch, tmp_path: Path) -> None:
-    module = loader()
+def test_update_package_root_prefers_active_package_environment(monkeypatch, tmp_path: Path) -> None:
+    module = _load_helper_module()
     package_root = tmp_path / "active-package"
     monkeypatch.setenv("ATR_WINDOWS_BRIDGE_INSTALL_ROOT", str(tmp_path / "stale-installed-worker"))
     monkeypatch.setenv("ATR_WINDOWS_BRIDGE_PACKAGE_ROOT", str(package_root))
@@ -658,9 +635,8 @@ def test_update_package_root_prefers_active_package_environment(loader, monkeypa
     assert module._bridge_package_root() == package_root
 
 
-@pytest.mark.parametrize("loader", [_load_helper_module, _load_packaged_helper_module])
-def test_update_restart_command_uses_active_package_server(loader, monkeypatch, tmp_path: Path) -> None:
-    module = loader()
+def test_update_restart_command_uses_active_package_server(monkeypatch, tmp_path: Path) -> None:
+    module = _load_helper_module()
     package_root = tmp_path / "active-package"
     monkeypatch.setenv("ATR_WINDOWS_BRIDGE_INSTALL_ROOT", str(tmp_path / "stale-installed-worker"))
     monkeypatch.setenv("ATR_WINDOWS_BRIDGE_PACKAGE_ROOT", str(package_root))
@@ -672,9 +648,8 @@ def test_update_restart_command_uses_active_package_server(loader, monkeypatch, 
     assert command[2:] == ["--port", "8765"]
 
 
-@pytest.mark.parametrize("loader", [_load_helper_module, _load_packaged_helper_module])
-def test_update_helper_detaches_standard_handles(loader, monkeypatch, tmp_path: Path) -> None:
-    module = loader()
+def test_update_helper_detaches_standard_handles(monkeypatch, tmp_path: Path) -> None:
+    module = _load_helper_module()
     installed_updater = tmp_path / "scripts" / "bridge_self_updater.py"
     installed_updater.parent.mkdir(parents=True)
     installed_updater.write_text("# installed helper\n", encoding="utf-8")
@@ -707,7 +682,7 @@ def test_update_helper_detaches_standard_handles(loader, monkeypatch, tmp_path: 
 
 
 def test_packaged_worker_update_allowlist_matches_repository_release_manifest() -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     manifest_path = Path(__file__).resolve().parents[2] / "Pyautogui_server_for_window" / "release_manifest.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
 
@@ -715,7 +690,7 @@ def test_packaged_worker_update_allowlist_matches_repository_release_manifest() 
 
 
 def test_update_allowlist_bootstraps_release_manifest_for_future_updates(tmp_path: Path) -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     (tmp_path / "release_manifest.json").write_text(
         json.dumps({"version": "2026.08.29.15", "files": ["bridge/windows_pyautogui_bridge_server.py"]}),
         encoding="utf-8",
@@ -725,9 +700,8 @@ def test_update_allowlist_bootstraps_release_manifest_for_future_updates(tmp_pat
     assert module._bridge_release_version(tmp_path) == "2026.08.29.17"
 
 
-@pytest.mark.parametrize("loader", [_load_helper_module, _load_packaged_helper_module])
-def test_update_manager_stages_only_allowlisted_verified_files(loader, tmp_path: Path) -> None:
-    module = loader()
+def test_update_manager_stages_only_allowlisted_verified_files(tmp_path: Path) -> None:
+    module = _load_helper_module()
     package_root = tmp_path / "package"
     update_root = tmp_path / "updates"
     package_root.mkdir()
@@ -748,9 +722,8 @@ def test_update_manager_stages_only_allowlisted_verified_files(loader, tmp_path:
     assert manager.status()["staged_version"] == "2026.08.28.2"
 
 
-@pytest.mark.parametrize("loader", [_load_helper_module, _load_packaged_helper_module])
-def test_update_manager_rejects_traversal_and_digest_mismatch(loader, tmp_path: Path) -> None:
-    module = loader()
+def test_update_manager_rejects_traversal_and_digest_mismatch(tmp_path: Path) -> None:
+    module = _load_helper_module()
     manager = module.UpdateManager(
         package_root=tmp_path / "package",
         update_root=tmp_path / "updates",
@@ -768,9 +741,8 @@ def test_update_manager_rejects_traversal_and_digest_mismatch(loader, tmp_path: 
     assert mismatch_result["failure_code"] == "PYAUTOGUI_UPDATE_FILE_SIZE_MISMATCH"
 
 
-@pytest.mark.parametrize("loader", [_load_helper_module, _load_packaged_helper_module])
-def test_update_manager_blocks_apply_and_rollback_while_recording(loader, tmp_path: Path) -> None:
-    module = loader()
+def test_update_manager_blocks_apply_and_rollback_while_recording(tmp_path: Path) -> None:
+    module = _load_helper_module()
     manager = module.UpdateManager(
         package_root=tmp_path / "package",
         update_root=tmp_path / "updates",
@@ -814,14 +786,14 @@ def test_update_manager_blocks_apply_and_rollback_while_recording(loader, tmp_pa
 
 
 def test_bridge_platform_auto_resolves_linux() -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
 
     assert module._normalize_bridge_platform("auto", system_name="linux") == "linux"
     assert module._normalize_bridge_platform("windows", system_name="linux") == "windows"
 
 
 def test_linux_platform_health_requires_x11(monkeypatch) -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     monkeypatch.setattr(module, "BRIDGE_PLATFORM", "linux")
     monkeypatch.setenv("XDG_SESSION_TYPE", "wayland")
     monkeypatch.setenv("DISPLAY", "")
@@ -834,7 +806,7 @@ def test_linux_platform_health_requires_x11(monkeypatch) -> None:
 
 
 def test_linux_platform_health_accepts_x11(monkeypatch) -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     monkeypatch.setattr(module, "BRIDGE_PLATFORM", "linux")
     monkeypatch.setenv("XDG_SESSION_TYPE", "x11")
     monkeypatch.setenv("DISPLAY", ":1")
@@ -847,7 +819,7 @@ def test_linux_platform_health_accepts_x11(monkeypatch) -> None:
 
 
 def test_token_file_is_loaded_without_exposing_value(tmp_path: Path) -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     token_file = tmp_path / "local.token"
     token_file.write_text("local-secret\n", encoding="utf-8")
 
@@ -857,7 +829,7 @@ def test_token_file_is_loaded_without_exposing_value(tmp_path: Path) -> None:
 
 
 def test_linux_validation_marks_windows_specific_locators_for_recalibration(monkeypatch) -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     monkeypatch.setattr(module, "BRIDGE_PLATFORM", "linux")
 
     result = module._validate_program_definition(
@@ -886,7 +858,7 @@ def test_linux_validation_marks_windows_specific_locators_for_recalibration(monk
 
 
 def test_linux_focus_window_uses_wmctrl(monkeypatch) -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     calls: list[list[str]] = []
 
     class _RunResult:
@@ -946,54 +918,52 @@ def test_required_screen_assertion_blocks_without_locator() -> None:
 
 
 def test_bridge_save_dialog_wait_timeout_has_specific_failure_code() -> None:
-    for loader in (_load_helper_module, _load_packaged_helper_module):
-        module = loader()
-        module.REQUIRE_UTM_SCREEN_ASSERTIONS = True
-        trace: list[dict[str, object]] = []
+    module = _load_helper_module()
+    module.REQUIRE_UTM_SCREEN_ASSERTIONS = True
+    trace: list[dict[str, object]] = []
 
-        result = module._execute_protocol_sequence(
-            _FakePyAutoGUI(),
-            program_id="utm_manual_save_csv_v1",
-            payload={
-                "locators": {"save_dialog": {"image_path": "save_dialog.png"}},
-                "sequence": [{"action": "wait_until", "target": "save_dialog", "timeout_s": 0.1, "required": True}],
-            },
-            run_id="run-save-dialog-timeout",
-            specimen_id="specimen-save-dialog-timeout",
-            trace=trace,
-        )
+    result = module._execute_protocol_sequence(
+        _FakePyAutoGUI(),
+        program_id="utm_manual_save_csv_v1",
+        payload={
+            "locators": {"save_dialog": {"image_path": "save_dialog.png"}},
+            "sequence": [{"action": "wait_until", "target": "save_dialog", "timeout_s": 0.1, "required": True}],
+        },
+        run_id="run-save-dialog-timeout",
+        specimen_id="specimen-save-dialog-timeout",
+        trace=trace,
+    )
 
-        assert result["ok"] is False
-        assert result["failure_code"] == "UTM_SAVE_DIALOG_TIMEOUT"
-        assert trace[-1]["status"] == "blocked"
-        assert "UTM_SAVE_DIALOG_TIMEOUT" in trace[-1]["detail"]
+    assert result["ok"] is False
+    assert result["failure_code"] == "UTM_SAVE_DIALOG_TIMEOUT"
+    assert trace[-1]["status"] == "blocked"
+    assert "UTM_SAVE_DIALOG_TIMEOUT" in trace[-1]["detail"]
 
 
 def test_bridge_text_assertion_uses_optional_ocr_primitive() -> None:
-    for loader in (_load_helper_module, _load_packaged_helper_module):
-        module = loader()
-        fake = _FakePyAutoGUI()
-        fake.ocr_text = "Status: Running - force curve active"
-        trace: list[dict[str, object]] = []
+    module = _load_helper_module()
+    fake = _FakePyAutoGUI()
+    fake.ocr_text = "Status: Running - force curve active"
+    trace: list[dict[str, object]] = []
 
-        result = module._execute_protocol_sequence(
-            fake,
-            program_id="utm_compression_start_v1",
-            payload={
-                "locators": {"status_text": {"contains": "running"}},
-                "sequence": [{"action": "assert_text", "target": "status_text", "required": True}],
-            },
-            run_id="run-ocr-status",
-            specimen_id="specimen-ocr-status",
-            trace=trace,
-        )
+    result = module._execute_protocol_sequence(
+        fake,
+        program_id="utm_compression_start_v1",
+        payload={
+            "locators": {"status_text": {"contains": "running"}},
+            "sequence": [{"action": "assert_text", "target": "status_text", "required": True}],
+        },
+        run_id="run-ocr-status",
+        specimen_id="specimen-ocr-status",
+        trace=trace,
+    )
 
-        assert result["ok"] is True
-        assert trace[-1]["status"] == "ok"
-        assert "status_text via ocr" in trace[-1]["detail"]
+    assert result["ok"] is True
+    assert trace[-1]["status"] == "ok"
+    assert "status_text via ocr" in trace[-1]["detail"]
 
 
-def test_install_bridge_click_without_running_state_returns_transition_failure() -> None:
+def test_windows_worker_click_without_running_state_returns_transition_failure() -> None:
     module = _load_helper_module()
     module.REQUIRE_UTM_SCREEN_ASSERTIONS = True
     fake = _FakePyAutoGUI()
@@ -1029,7 +999,7 @@ def test_install_bridge_click_without_running_state_returns_transition_failure()
 
 
 def test_packaged_bridge_detects_configured_error_popup_after_click() -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     fake = _FakePyAutoGUI()
     fake.locate_match_paths = {"start.png"}
     fake.locate_match_after_click_paths = {"error.png"}
@@ -1095,7 +1065,7 @@ def test_capture_locator_requires_region() -> None:
 
 
 def test_packaged_bridge_utm_simulation_creates_pullable_csv_artifact(tmp_path: Path) -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     fake = _FakePyAutoGUI()
     module.ARTIFACT_ROOT = tmp_path / "artifacts"
     module.LOCATOR_ROOT = tmp_path / "locators"
@@ -1163,12 +1133,8 @@ def _assert_existing_artifacts_are_reindexed(module, tmp_path: Path) -> None:
     assert pulled["sha256"] == by_kind["utm_csv"]["sha256"]
 
 
-def test_install_bridge_reindexes_existing_artifacts_after_restart(tmp_path: Path) -> None:
+def test_worker_reindexes_existing_artifacts_after_restart(tmp_path: Path) -> None:
     _assert_existing_artifacts_are_reindexed(_load_helper_module(), tmp_path)
-
-
-def test_packaged_bridge_reindexes_existing_artifacts_after_restart(tmp_path: Path) -> None:
-    _assert_existing_artifacts_are_reindexed(_load_packaged_helper_module(), tmp_path)
 
 
 def _assert_registered_utm_program_contract(programs: list[dict[str, object]]) -> None:
@@ -1213,15 +1179,14 @@ def _assert_registered_utm_program_contract(programs: list[dict[str, object]]) -
     assert abort["safe_abort"]["action"] == "press"
 
 
-def test_install_and_packaged_bridge_list_full_utm_program_contract() -> None:
-    install_module = _load_helper_module()
-    packaged_module = _load_packaged_helper_module()
+def test_worker_lists_full_utm_program_contract() -> None:
+    module = _load_helper_module()
 
-    _assert_registered_utm_program_contract(install_module._programs()["programs"])
-    _assert_registered_utm_program_contract(packaged_module.public_programs())
+    _assert_registered_utm_program_contract(module._programs()["programs"])
+    _assert_registered_utm_program_contract(module.public_programs())
 
 
-def test_install_bridge_utm_readiness_blocks_when_required_locators_missing(tmp_path: Path) -> None:
+def test_windows_worker_utm_readiness_blocks_when_required_locators_missing(tmp_path: Path) -> None:
     module = _load_helper_module()
     module.LOCATOR_ROOT = tmp_path / "locators"
     module.UTM_EXPORT_ROOT = tmp_path / "utm_exports"
@@ -1241,7 +1206,7 @@ def test_install_bridge_utm_readiness_blocks_when_required_locators_missing(tmp_
 
 
 def test_packaged_bridge_utm_readiness_ready_with_required_locators(tmp_path: Path) -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     module.LOCATOR_ROOT = tmp_path / "locators"
     module.UTM_EXPORT_ROOT = tmp_path / "utm_exports"
     module.UTM_EXPORT_ROOT.mkdir(parents=True)
@@ -1261,7 +1226,7 @@ def test_packaged_bridge_utm_readiness_ready_with_required_locators(tmp_path: Pa
     assert result["gates"]["required_locators_complete"] is True
 
 
-def test_install_bridge_readiness_endpoint_is_token_protected_and_reports_missing_locators(tmp_path: Path) -> None:
+def test_windows_worker_readiness_endpoint_is_token_protected_and_reports_missing_locators(tmp_path: Path) -> None:
     module = _load_helper_module()
     module.TOKEN = "readiness-token"
     module.LOCATOR_ROOT = tmp_path / "locators"
@@ -1306,7 +1271,7 @@ def _utm_locator_payload() -> dict[str, object]:
     }
 
 
-def test_install_bridge_required_screen_assertions_execute_locator_sequence(tmp_path: Path) -> None:
+def test_windows_worker_required_screen_assertions_execute_locator_sequence(tmp_path: Path) -> None:
     module = _load_helper_module()
     fake = _FakePyAutoGUI()
     fake.locate_matches = True
@@ -1349,7 +1314,7 @@ def test_install_bridge_required_screen_assertions_execute_locator_sequence(tmp_
 
 
 def test_packaged_bridge_required_screen_assertions_execute_locator_sequence(tmp_path: Path) -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     fake = _FakePyAutoGUI()
     fake.locate_matches = True
     fake.save_csv_on_write = True
@@ -1415,7 +1380,7 @@ def _assert_failure_screen_evidence(result: dict[str, object], *, expect_running
         assert checks["after_complete"]["screenshot_artifact"] in screen_artifact_ids
 
 
-def test_install_bridge_sequence_failure_preserves_screen_evidence(tmp_path: Path) -> None:
+def test_windows_worker_sequence_failure_preserves_screen_evidence(tmp_path: Path) -> None:
     module = _load_helper_module()
     fake = _FakePyAutoGUI()
     fake.locate_matches = False
@@ -1441,7 +1406,7 @@ def test_install_bridge_sequence_failure_preserves_screen_evidence(tmp_path: Pat
 
 
 def test_packaged_bridge_raw_csv_export_failure_preserves_failure_evidence(tmp_path: Path) -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     fake = _FakePyAutoGUI()
     fake.locate_matches = True
     module.REQUIRE_UTM_SCREEN_ASSERTIONS = True
@@ -1480,7 +1445,7 @@ def test_packaged_bridge_raw_csv_export_failure_preserves_failure_evidence(tmp_p
     _assert_failure_screen_evidence(result)
 
 
-def test_install_bridge_compression_never_falls_back_to_test_save(tmp_path: Path) -> None:
+def test_windows_worker_compression_never_falls_back_to_test_save(tmp_path: Path) -> None:
     module = _load_helper_module()
     fake = _FakePyAutoGUI()
     fake.save_csv_on_write = True
@@ -1514,13 +1479,13 @@ def test_install_bridge_compression_never_falls_back_to_test_save(tmp_path: Path
     assert "MANUAL_SAVE_EXPORT" not in steps
 
 
-@pytest.mark.parametrize("loader", [_load_helper_module, _load_packaged_helper_module])
+@pytest.mark.parametrize("public_api", [False, True], ids=["protocol", "public_api"])
 def test_managed_equipment_skill_without_file_contract_never_triggers_manual_save(
-    loader: Any,
+    public_api: bool,
     tmp_path: Path,
 ) -> None:
     """Catch hidden Ctrl+S/export side effects after non-export Equipment Skills."""
-    module = loader()
+    module = _load_helper_module()
     fake = _FakePyAutoGUI()
     fake.save_csv_on_write = True
     module.UTM_EXPORT_ROOT = tmp_path / "utm_exports"
@@ -1542,7 +1507,7 @@ def test_managed_equipment_skill_without_file_contract_never_triggers_manual_sav
         "artifact_timeout_s": 0.01,
         "stable_for_sec": 0.01,
     }
-    if loader is _load_packaged_helper_module:
+    if public_api:
         module.get_pyautogui = lambda: (fake, None)
         config = module.BridgeConfig(
             host="127.0.0.1",
@@ -1568,13 +1533,11 @@ def test_managed_equipment_skill_without_file_contract_never_triggers_manual_sav
     assert "MANUAL_SAVE_EXPORT" not in steps
 
 
-@pytest.mark.parametrize("loader", [_load_helper_module, _load_packaged_helper_module])
 def test_dynamically_registered_managed_save_skill_is_classified_as_export(
-    loader: Any,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    module = loader()
+    module = _load_helper_module()
     fake = _FakePyAutoGUI()
     module.ARTIFACT_ROOT = tmp_path / "artifacts"
     module.ARTIFACT_INDEX.clear()
@@ -1615,13 +1578,11 @@ def test_dynamically_registered_managed_save_skill_is_classified_as_export(
     assert any(item.get("kind") == "utm_csv" for item in result["output_artifacts"])
 
 
-@pytest.mark.parametrize("loader", [_load_helper_module, _load_packaged_helper_module])
 def test_managed_raw_csv_validation_does_not_require_test_start_screen_evidence(
-    loader: Any,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    module = loader()
+    module = _load_helper_module()
     fake = _FakePyAutoGUI()
     module.ARTIFACT_ROOT = tmp_path / "artifacts"
     module.ARTIFACT_INDEX.clear()
@@ -1666,9 +1627,8 @@ def test_managed_raw_csv_validation_does_not_require_test_start_screen_evidence(
     assert "EXECUTE_START_MACRO" not in steps
 
 
-@pytest.mark.parametrize("loader", [_load_helper_module, _load_packaged_helper_module])
-def test_trapezium_vendor_raw_csv_probe_accepts_multiline_equipment_export(loader: Any, tmp_path: Path) -> None:
-    module = loader()
+def test_trapezium_vendor_raw_csv_probe_accepts_multiline_equipment_export(tmp_path: Path) -> None:
+    module = _load_helper_module()
     path = tmp_path / "trapezium-raw.csv"
     path.write_text(
         '"1 _ 1",,,,,,,,\n'
@@ -1687,9 +1647,8 @@ def test_trapezium_vendor_raw_csv_probe_accepts_multiline_equipment_export(loade
     assert result["row_count_probe"] == 5
 
 
-@pytest.mark.parametrize("loader", [_load_helper_module, _load_packaged_helper_module])
-def test_trapezium_artifact_metadata_uses_parsed_rows_and_canonical_columns(loader: Any, tmp_path: Path) -> None:
-    module = loader()
+def test_trapezium_artifact_metadata_uses_parsed_rows_and_canonical_columns(tmp_path: Path) -> None:
+    module = _load_helper_module()
     module.ARTIFACT_INDEX.clear()
     path = tmp_path / "trapezium-raw.csv"
     path.write_bytes(
@@ -1717,7 +1676,7 @@ def test_trapezium_artifact_metadata_uses_parsed_rows_and_canonical_columns(load
 
 
 def test_packaged_bridge_compression_never_falls_back_to_test_save(tmp_path: Path) -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     fake = _FakePyAutoGUI()
     fake.save_csv_on_write = True
     module.UTM_EXPORT_ROOT = tmp_path / "utm_exports"
@@ -1756,48 +1715,50 @@ def test_packaged_bridge_compression_never_falls_back_to_test_save(tmp_path: Pat
     assert fake.writes == []
 
 
-def test_windows_bridge_invalid_screenshot_is_not_reported_as_raw_csv_or_screen_evidence(tmp_path: Path) -> None:
-    for loader, packaged in ((_load_helper_module, False), (_load_packaged_helper_module, True)):
-        module = loader()
-        fake = _FakeInvalidScreenshotPyAutoGUI()
-        fake.save_csv_on_write = True
-        module.UTM_EXPORT_ROOT = tmp_path / ("packaged_utm_exports" if packaged else "install_utm_exports")
-        module.ARTIFACT_ROOT = tmp_path / ("packaged_artifacts" if packaged else "install_artifacts")
-        module.ARTIFACT_INDEX.clear()
-        payload = {
-            "sequence_id": "seq-invalid-screen-packaged" if packaged else "seq-invalid-screen-install",
-            "program_id": "utm_compression_start_v1",
-            "run_id": "run-invalid-screen-packaged" if packaged else "run-invalid-screen-install",
-            "specimen_id": "specimen-invalid-screen-packaged" if packaged else "specimen-invalid-screen-install",
-            "sequence": [{"action": "health"}, {"action": "screenshot", "checkpoint": "after_start"}],
-            "artifact_timeout_s": 1.0,
-            "stable_for_sec": 0.01,
-        }
-        if packaged:
-            module.get_pyautogui = lambda: (fake, None)
-            config = module.BridgeConfig(
-                host="127.0.0.1",
-                port=0,
-                token="",
-                token_header="X-Bridge-Token",
-                artifact_dir=module.ARTIFACT_ROOT,
-                reference_dir=tmp_path / "reference_images",
-            )
-            result = module.execute_payload(payload, config)
-        else:
-            module._load_pyautogui = lambda: (fake, "")
-            result = module._run_utm_protocol(payload["sequence_id"], payload["program_id"], payload)
+@pytest.mark.parametrize("public_api", [False, True], ids=["protocol", "public_api"])
+def test_windows_bridge_invalid_screenshot_is_not_reported_as_raw_csv_or_screen_evidence(
+    tmp_path: Path, public_api: bool,
+) -> None:
+    module = _load_helper_module()
+    fake = _FakeInvalidScreenshotPyAutoGUI()
+    fake.save_csv_on_write = True
+    module.UTM_EXPORT_ROOT = tmp_path / "utm_exports"
+    module.ARTIFACT_ROOT = tmp_path / "artifacts"
+    module.ARTIFACT_INDEX.clear()
+    payload = {
+        "sequence_id": "seq-invalid-screen",
+        "program_id": "utm_compression_start_v1",
+        "run_id": "run-invalid-screen",
+        "specimen_id": "specimen-invalid-screen",
+        "sequence": [{"action": "health"}, {"action": "screenshot", "checkpoint": "after_start"}],
+        "artifact_timeout_s": 1.0,
+        "stable_for_sec": 0.01,
+    }
+    if public_api:
+        module.get_pyautogui = lambda: (fake, None)
+        config = module.BridgeConfig(
+            host="127.0.0.1",
+            port=0,
+            token="",
+            token_header="X-Bridge-Token",
+            artifact_dir=module.ARTIFACT_ROOT,
+            reference_dir=tmp_path / "reference_images",
+        )
+        result = module.execute_payload(payload, config)
+    else:
+        module._load_pyautogui = lambda: (fake, "")
+        result = module._run_utm_protocol(payload["sequence_id"], payload["program_id"], payload)
 
-        assert result["ok"] is True
-        assert result["status"] == "completed"
-        assert result["data_acquisition"]["status"] == "not_applicable"
-        assert result["output_artifacts"] == []
-        assert result["screen_checks"]
-        assert all(not item["ok"] and not item["screenshot_artifact"] for item in result["screen_checks"])
-        assert any("invalid image signature" in str(item.get("detail", "")) for item in result["step_trace"])
+    assert result["ok"] is True
+    assert result["status"] == "completed"
+    assert result["data_acquisition"]["status"] == "not_applicable"
+    assert result["output_artifacts"] == []
+    assert result["screen_checks"]
+    assert all(not item["ok"] and not item["screenshot_artifact"] for item in result["screen_checks"])
+    assert any("invalid image signature" in str(item.get("detail", "")) for item in result["step_trace"])
 
 
-def test_install_bridge_export_program_uses_raw_csv_button(tmp_path: Path) -> None:
+def test_windows_worker_export_program_uses_raw_csv_button(tmp_path: Path) -> None:
     module = _load_helper_module()
     fake = _FakePyAutoGUI()
     fake.locate_matches = True
@@ -1830,7 +1791,7 @@ def test_install_bridge_export_program_uses_raw_csv_button(tmp_path: Path) -> No
     assert fake.writes and fake.writes[0].endswith("specimen-export.csv")
 
 
-def test_install_bridge_abort_program_does_not_wait_for_export(tmp_path: Path) -> None:
+def test_windows_worker_abort_program_does_not_wait_for_export(tmp_path: Path) -> None:
     module = _load_helper_module()
     fake = _FakePyAutoGUI()
     module.UTM_EXPORT_ROOT = tmp_path / "utm_exports"
@@ -1855,7 +1816,7 @@ def test_install_bridge_abort_program_does_not_wait_for_export(tmp_path: Path) -
 
 
 def test_packaged_bridge_abort_program_does_not_wait_for_export(tmp_path: Path) -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     fake = _FakePyAutoGUI()
     module.UTM_EXPORT_ROOT = tmp_path / "utm_exports"
     module.ARTIFACT_ROOT = tmp_path / "artifacts"
@@ -1889,7 +1850,7 @@ def test_packaged_bridge_abort_program_does_not_wait_for_export(tmp_path: Path) 
     assert not any(item["step"] == "WAIT_FOR_EXPORT" for item in result["step_trace"])
 
 
-def test_install_bridge_focus_window_activates_configured_title() -> None:
+def test_windows_worker_focus_window_activates_configured_title() -> None:
     module = _load_helper_module()
     fake = _FakePyAutoGUI()
     window = _FakeWindow("Instron UTM Software - Compression")
@@ -1915,7 +1876,7 @@ def test_install_bridge_focus_window_activates_configured_title() -> None:
 
 
 def test_packaged_bridge_focus_window_activates_regex_title() -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     fake = _FakePyAutoGUI()
     window = _FakeWindow("Vendor UTM Controller - Running")
     fake.all_windows = [window]
@@ -1939,7 +1900,7 @@ def test_packaged_bridge_focus_window_activates_regex_title() -> None:
     assert "regex=UTM Controller" in trace[-1]["detail"]
 
 
-def test_install_bridge_required_focus_blocks_when_window_missing() -> None:
+def test_windows_worker_required_focus_blocks_when_window_missing() -> None:
     module = _load_helper_module()
     trace: list[dict[str, object]] = []
 
@@ -1961,7 +1922,7 @@ def test_install_bridge_required_focus_blocks_when_window_missing() -> None:
 
 
 
-def test_install_bridge_uia_locator_is_preferred_for_assert_and_click(monkeypatch) -> None:
+def test_windows_worker_uia_locator_is_preferred_for_assert_and_click(monkeypatch) -> None:
     module = _load_helper_module()
     fake = _FakePyAutoGUI()
     fake.locate_matches = False
@@ -1999,7 +1960,7 @@ def test_install_bridge_uia_locator_is_preferred_for_assert_and_click(monkeypatc
 
 
 def test_packaged_bridge_uia_locator_blocks_when_required_and_missing(monkeypatch) -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     trace: list[dict[str, object]] = []
 
     def fake_find(locator, payload, program):
@@ -2244,31 +2205,31 @@ def test_windows_bridge_console_matches_the_four_section_worker_scope() -> None:
         'id="token"',
     )
 
-    for module in (_load_helper_module(), _load_packaged_helper_module()):
-        html = module.INDEX_HTML
-        for marker in required_sections:
-            assert marker in html
-        for marker in forbidden_ownership:
-            assert marker not in html
-        assert "Bridge Status" in html
-        assert "Program Manager" in html
-        assert "Recording" in html
-        assert "Latest Local Result" in html
-        assert "program1" in html
-        assert '<details id="diagnosticsPanel"' in html
+    module = _load_helper_module()
+    html = module.INDEX_HTML
+    for marker in required_sections:
+        assert marker in html
+    for marker in forbidden_ownership:
+        assert marker not in html
+    assert "Bridge Status" in html
+    assert "Program Manager" in html
+    assert "Recording" in html
+    assert "Latest Local Result" in html
+    assert "program1" in html
+    assert '<details id="diagnosticsPanel"' in html
 
 
 def test_windows_bridge_server_does_not_proxy_linux_skill_or_controller_ownership() -> None:
-    for module in (_load_helper_module(), _load_packaged_helper_module()):
-        source = Path(module.__file__).read_text(encoding="utf-8")
-        assert 'path == "/skills"' not in source
-        assert 'path.startswith("/skills/")' not in source
-        assert '"/controller/discover"' not in source
-        assert '"/controller/select"' not in source
-        assert "class ATRControllerResolver" not in source
-        assert "CONTROLLER_RESOLVER" not in source
-        assert "_atr_api_request" not in source
-        assert '"atr_controller"' not in source
+    module = _load_helper_module()
+    source = Path(module.__file__).read_text(encoding="utf-8")
+    assert 'path == "/skills"' not in source
+    assert 'path.startswith("/skills/")' not in source
+    assert '"/controller/discover"' not in source
+    assert '"/controller/select"' not in source
+    assert "class ATRControllerResolver" not in source
+    assert "CONTROLLER_RESOLVER" not in source
+    assert "_atr_api_request" not in source
+    assert '"atr_controller"' not in source
 
 
 def test_windows_bridge_recording_delete_removes_only_the_saved_local_recording(tmp_path: Path) -> None:
@@ -2519,30 +2480,30 @@ def test_windows_bridge_public_health_reports_pairing_state_without_exposing_cod
 
 
 def test_windows_bridge_main_starts_unpaired_without_legacy_token(monkeypatch, tmp_path: Path, capsys) -> None:
-    for module in (_load_helper_module(), _load_packaged_helper_module()):
-        module.TOKEN = ""
-        module.ARTIFACT_ROOT = tmp_path / module.__name__ / "artifacts"
-        module.LOCATOR_ROOT = tmp_path / module.__name__ / "locators"
-        module.RECORDING_ROOT = tmp_path / module.__name__ / "recordings"
-        module.PAIRING_MANAGER = module.PairingManager(module.ARTIFACT_ROOT / "pairing.json", code_factory=lambda: "2718")
-        module.PAIRING_MANAGER.issue_code()
+    module = _load_helper_module()
+    module.TOKEN = ""
+    module.ARTIFACT_ROOT = tmp_path / module.__name__ / "artifacts"
+    module.LOCATOR_ROOT = tmp_path / module.__name__ / "locators"
+    module.RECORDING_ROOT = tmp_path / module.__name__ / "recordings"
+    module.PAIRING_MANAGER = module.PairingManager(module.ARTIFACT_ROOT / "pairing.json", code_factory=lambda: "2718")
+    module.PAIRING_MANAGER.issue_code()
 
-        class _Server:
-            def __init__(self, *_args, **_kwargs) -> None:
-                pass
+    class _Server:
+        def __init__(self, *_args, **_kwargs) -> None:
+            pass
 
-            def serve_forever(self) -> None:
-                return
+        def serve_forever(self) -> None:
+            return
 
-            def server_close(self) -> None:
-                return
+        def server_close(self) -> None:
+            return
 
-        monkeypatch.setattr(module, "_parse_cli_args", lambda: module.argparse.Namespace(allow_no_token=False, open_browser=False))
-        monkeypatch.setattr(module, "ThreadingHTTPServer", _Server)
-        monkeypatch.setattr(module, "_load_pyautogui", lambda: (None, "not installed"))
-        monkeypatch.setattr(module.RECORDING_MANAGER, "shutdown", lambda: None)
+    monkeypatch.setattr(module, "_parse_cli_args", lambda: module.argparse.Namespace(allow_no_token=False, open_browser=False))
+    monkeypatch.setattr(module, "ThreadingHTTPServer", _Server)
+    monkeypatch.setattr(module, "_load_pyautogui", lambda: (None, "not installed"))
+    monkeypatch.setattr(module.RECORDING_MANAGER, "shutdown", lambda: None)
 
-        module.main()
+    module.main()
 
     output = capsys.readouterr().out
     assert "Pairing: required" in output
@@ -2552,12 +2513,12 @@ def test_windows_bridge_main_starts_unpaired_without_legacy_token(monkeypatch, t
 
 
 def test_windows_bridge_program_editor_opens_only_for_add_or_edit() -> None:
-    for module in (_load_helper_module(), _load_packaged_helper_module()):
-        html = module.INDEX_HTML
-        assert 'id="programEditor" class="editor" hidden' in html
-        assert "openEditor(" in html
-        assert '$("programEditor").hidden = false' in html
-        assert '$("programEditor").hidden=true' in html
+    module = _load_helper_module()
+    html = module.INDEX_HTML
+    assert 'id="programEditor" class="editor" hidden' in html
+    assert "openEditor(" in html
+    assert '$("programEditor").hidden = false' in html
+    assert '$("programEditor").hidden=true' in html
 
 
 def test_windows_bridge_custom_macro_registry_persists_and_executes(tmp_path: Path) -> None:
@@ -2703,53 +2664,46 @@ def test_windows_bridge_custom_macro_registry_rejects_unsafe_or_builtin_definiti
 
 
 def test_windows_bridge_setup_surface_separates_browse_template_and_registration() -> None:
-    for module in (_load_helper_module(), _load_packaged_helper_module()):
-        html = module.INDEX_HTML
-        assert 'id="newProgram"' in html
-        assert 'id="browseProgram"' in html
-        assert 'id="downloadProgramTemplate"' in html
-        assert 'id="validateProgram"' in html
-        assert 'id="registerProgram"' in html
-        assert 'Browse JSON' in html
-        assert '>Template<' in html
-        assert '>Save<' in html
-        assert 'call("/programs/validate"' in html
-        assert 'call("/programs/register"' in html
-        assert 'atr.windowsBridge.programShortcuts.v1' not in html
-        assert 'data-proxy-click="program1"' not in html
-        assert 'data-proxy-click="utmSim"' not in html
-        assert 'data-proxy-click="utmLive"' not in html
-        assert 'data-proxy-click="utmAbort"' not in html
-        assert 'id="program1"' not in html
+    module = _load_helper_module()
+    html = module.INDEX_HTML
+    assert 'id="newProgram"' in html
+    assert 'id="browseProgram"' in html
+    assert 'id="downloadProgramTemplate"' in html
+    assert 'id="validateProgram"' in html
+    assert 'id="registerProgram"' in html
+    assert 'Browse JSON' in html
+    assert '>Template<' in html
+    assert '>Save<' in html
+    assert 'call("/programs/validate"' in html
+    assert 'call("/programs/register"' in html
+    assert 'atr.windowsBridge.programShortcuts.v1' not in html
+    assert 'data-proxy-click="program1"' not in html
+    assert 'data-proxy-click="utmSim"' not in html
+    assert 'data-proxy-click="utmLive"' not in html
+    assert 'data-proxy-click="utmAbort"' not in html
+    assert 'id="program1"' not in html
 
 
 def test_windows_bridge_locator_defaults_to_point_nine() -> None:
     import inspect
 
-    for module in (_load_helper_module(), _load_packaged_helper_module()):
-        matcher_source = inspect.getsource(module._best_inline_image_match)
-        capture_source = inspect.getsource(module._capture_locator)
-        recording_source = inspect.getsource(module.RecordingManager.capture_visual_locator)
+    module = _load_helper_module()
+    matcher_source = inspect.getsource(module._best_inline_image_match)
+    capture_source = inspect.getsource(module._capture_locator)
+    recording_source = inspect.getsource(module.RecordingManager.capture_visual_locator)
 
-        assert 'candidate.get("confidence", 0.9)' in matcher_source
-        assert 'payload.get("confidence", 0.9)' in capture_source
-        assert '("tight", 64, 64, 0.9)' in recording_source
-        assert '("context", 192, 128, 0.9)' in recording_source
-
-
+    assert 'candidate.get("confidence", 0.9)' in matcher_source
+    assert 'payload.get("confidence", 0.9)' in capture_source
+    assert '("tight", 64, 64, 0.9)' in recording_source
+    assert '("context", 192, 128, 0.9)' in recording_source
 
 
-def test_source_and_install_helpers_load_the_same_example_catalog() -> None:
-    source_module = _load_packaged_helper_module()
-    install_module = _load_helper_module()
 
-    source_examples = source_module._load_example_catalog()
-    install_examples = install_module._load_example_catalog()
 
-    assert len(source_examples) == 8
-    assert [item["example_id"] for item in install_examples] == [
-        item["example_id"] for item in source_examples
-    ]
+def test_worker_loads_bundled_example_catalog() -> None:
+    module = _load_helper_module()
+
+    assert len(module._load_example_catalog()) == 8
 
 
 def test_windows_bridge_program_registry_http_lifecycle(tmp_path: Path) -> None:
@@ -2834,7 +2788,7 @@ def test_windows_bridge_mutating_routes_require_json_content_type(tmp_path: Path
 
 
 
-def test_install_bridge_request_audit_allows_local_health_without_secret_leak(tmp_path: Path) -> None:
+def test_windows_worker_request_audit_allows_local_health_without_secret_leak(tmp_path: Path) -> None:
     module = _load_helper_module()
     module.TOKEN = "audit-token"
     module.ARTIFACT_ROOT = tmp_path / "artifacts"
@@ -2904,7 +2858,7 @@ def test_install_bridge_request_audit_allows_local_health_without_secret_leak(tm
     assert "wrong-token" not in log_path.read_text(encoding="utf-8")
 
 
-def test_install_bridge_execute_returns_structured_failure_when_worker_raises(
+def test_windows_worker_execute_returns_structured_failure_when_worker_raises(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -2966,7 +2920,7 @@ def test_install_bridge_execute_returns_structured_failure_when_worker_raises(
     assert events[-1]["failure_code"] == "PYAUTOGUI_EXECUTION_EXCEPTION"
 
 
-def test_install_bridge_execution_exception_identifies_pyautogui_failsafe() -> None:
+def test_windows_worker_execution_exception_identifies_pyautogui_failsafe() -> None:
     module = _load_helper_module()
 
     class FailSafeException(Exception):
@@ -2991,7 +2945,7 @@ def test_install_bridge_execution_exception_identifies_pyautogui_failsafe() -> N
 
 
 def test_packaged_bridge_request_log_allows_local_health_without_secret_leak(tmp_path: Path) -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     config = module.BridgeConfig(
         host="127.0.0.1",
         port=0,
@@ -3051,7 +3005,7 @@ def test_packaged_bridge_request_log_allows_local_health_without_secret_leak(tmp
     assert "wrong-token" not in log_text
 
 
-def test_install_bridge_execute_sequence_supports_screenshot_action(tmp_path: Path) -> None:
+def test_windows_worker_execute_sequence_supports_screenshot_action(tmp_path: Path) -> None:
     module = _load_helper_module()
     fake = _FakePyAutoGUI()
     module.ARTIFACT_ROOT = tmp_path / "artifacts"
@@ -3078,7 +3032,7 @@ def test_install_bridge_execute_sequence_supports_screenshot_action(tmp_path: Pa
 
 
 def test_packaged_bridge_execute_sequence_supports_locate_image_aliases() -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     fake = _FakePyAutoGUI()
     fake.locate_match_paths = {"ready.png", "running.png"}
     trace: list[dict[str, object]] = []
@@ -3107,7 +3061,7 @@ def test_packaged_bridge_execute_sequence_supports_locate_image_aliases() -> Non
     assert any(item["step"] == "SEQ_2_WAIT_UNTIL_IMAGE" and item["status"] == "ok" for item in trace)
 
 
-def test_install_bridge_required_locator_names_include_image_action_aliases() -> None:
+def test_windows_worker_required_locator_names_include_image_action_aliases() -> None:
     module = _load_helper_module()
 
     names = module._required_utm_locator_names(
@@ -3124,7 +3078,7 @@ def test_install_bridge_required_locator_names_include_image_action_aliases() ->
     assert names == ["ready_state", "running_state"]
 
 
-def test_install_bridge_execute_runs_custom_sequence_from_gui_json(tmp_path: Path) -> None:
+def test_windows_worker_execute_runs_custom_sequence_from_gui_json(tmp_path: Path) -> None:
     module = _load_helper_module()
     fake = _FakePyAutoGUI()
     module.ARTIFACT_ROOT = tmp_path / "artifacts"
@@ -3149,7 +3103,7 @@ def test_install_bridge_execute_runs_custom_sequence_from_gui_json(tmp_path: Pat
     assert result["step_trace"][-1] == {"step": "DONE", "status": "ok", "detail": "custom sequence completed"}
 
 
-def test_install_bridge_rejects_unsupported_custom_sequence_action(tmp_path: Path) -> None:
+def test_windows_worker_rejects_unsupported_custom_sequence_action(tmp_path: Path) -> None:
     module = _load_helper_module()
     fake = _FakePyAutoGUI()
     module.ARTIFACT_ROOT = tmp_path / "artifacts"
@@ -3172,7 +3126,7 @@ def test_install_bridge_rejects_unsupported_custom_sequence_action(tmp_path: Pat
 
 
 def test_packaged_bridge_execute_runs_custom_sequence_without_program_id() -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     fake = _FakePyAutoGUI()
     fake.locate_match_paths = {"ready.png"}
     module._load_pyautogui = lambda: (fake, "")
@@ -3198,7 +3152,7 @@ def test_packaged_bridge_execute_runs_custom_sequence_without_program_id() -> No
 
 
 def test_packaged_bridge_rejects_unsupported_custom_sequence_action() -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     fake = _FakePyAutoGUI()
     module._load_pyautogui = lambda: (fake, "")
 
@@ -3217,7 +3171,7 @@ def test_packaged_bridge_rejects_unsupported_custom_sequence_action() -> None:
     assert "unsupported action: shell" in result["step_trace"][-1]["detail"]
 
 
-def test_install_bridge_click_retry_captures_screenshot_before_second_locator_attempt(tmp_path: Path) -> None:
+def test_windows_worker_click_retry_captures_screenshot_before_second_locator_attempt(tmp_path: Path) -> None:
     module = _load_helper_module()
     module.REQUIRE_UTM_SCREEN_ASSERTIONS = True
     module.ARTIFACT_ROOT = tmp_path / "artifacts"
@@ -3257,7 +3211,7 @@ def test_install_bridge_click_retry_captures_screenshot_before_second_locator_at
 
 
 def test_packaged_bridge_click_retry_remains_single_retry_on_required_missing_locator(tmp_path: Path) -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     module.REQUIRE_UTM_SCREEN_ASSERTIONS = True
     module.ARTIFACT_ROOT = tmp_path / "artifacts"
     module.ARTIFACT_INDEX.clear()
@@ -3287,7 +3241,7 @@ def test_packaged_bridge_click_retry_remains_single_retry_on_required_missing_lo
     assert any(item["step"] == "SEQ_1_CLICK_RETRY_LOCATE" and item["status"] == "blocked" for item in trace)
 
 
-def test_install_bridge_coordinate_click_records_screen_dpi_window_and_hash_evidence(tmp_path: Path) -> None:
+def test_windows_worker_coordinate_click_records_screen_dpi_window_and_hash_evidence(tmp_path: Path) -> None:
     module = _load_helper_module()
     module.ARTIFACT_ROOT = tmp_path / "artifacts"
     module.ARTIFACT_INDEX.clear()
@@ -3332,7 +3286,7 @@ def test_install_bridge_coordinate_click_records_screen_dpi_window_and_hash_evid
 
 
 def test_packaged_bridge_coordinate_click_records_unknown_window_rect_when_unavailable(tmp_path: Path) -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     module.ARTIFACT_ROOT = tmp_path / "artifacts"
     module.ARTIFACT_INDEX.clear()
     fake = _FakePyAutoGUI()
@@ -3356,7 +3310,7 @@ def test_packaged_bridge_coordinate_click_records_unknown_window_rect_when_unava
     assert "target_window_rect=unknown" in detail
 
 
-def test_install_bridge_wait_for_file_action_checks_stable_file(tmp_path: Path) -> None:
+def test_windows_worker_wait_for_file_action_checks_stable_file(tmp_path: Path) -> None:
     module = _load_helper_module()
     export_path = tmp_path / "run-wait" / "specimen-wait.csv"
     export_path.parent.mkdir(parents=True)
@@ -3390,7 +3344,7 @@ def test_install_bridge_wait_for_file_action_checks_stable_file(tmp_path: Path) 
 
 
 def test_packaged_bridge_wait_for_file_required_blocks_when_missing(tmp_path: Path) -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     missing_path = tmp_path / "missing" / "specimen.csv"
     trace: list[dict[str, object]] = []
 
@@ -3420,7 +3374,7 @@ def test_packaged_bridge_wait_for_file_required_blocks_when_missing(tmp_path: Pa
     assert str(missing_path) in str(trace[-1]["detail"])
 
 
-def test_install_bridge_wait_for_file_optional_warns_and_allows_manual_fallback(tmp_path: Path) -> None:
+def test_windows_worker_wait_for_file_optional_warns_and_allows_manual_fallback(tmp_path: Path) -> None:
     module = _load_helper_module()
     missing_path = tmp_path / "missing" / "optional.csv"
     trace: list[dict[str, object]] = []
@@ -3449,46 +3403,46 @@ def test_install_bridge_wait_for_file_optional_warns_and_allows_manual_fallback(
 
 
 def test_windows_bridge_probe_rejects_no_force_signal(tmp_path: Path) -> None:
-    for module in (_load_helper_module(), _load_packaged_helper_module()):
-        path = tmp_path / f"{module.__name__}_zero_force.csv"
-        path.write_text("time_s,displacement_mm,force_N\n0,0.0,0.0\n1,0.1,0.0\n2,0.2,0.0\n", encoding="utf-8")
+    module = _load_helper_module()
+    path = tmp_path / f"{module.__name__}_zero_force.csv"
+    path.write_text("time_s,displacement_mm,force_N\n0,0.0,0.0\n1,0.1,0.0\n2,0.2,0.0\n", encoding="utf-8")
 
-        result = module._probe_utm_csv(path)
+    result = module._probe_utm_csv(path)
 
-        assert result["ok"] is False
-        assert result["failure_code"] == "UTM_DATA_NO_FORCE_SIGNAL"
-        assert result["data_quality"]["force_nonzero"] is False
-        assert result["data_quality"]["displacement_changes"] is True
+    assert result["ok"] is False
+    assert result["failure_code"] == "UTM_DATA_NO_FORCE_SIGNAL"
+    assert result["data_quality"]["force_nonzero"] is False
+    assert result["data_quality"]["displacement_changes"] is True
 
 
 def test_windows_bridge_probe_rejects_flat_displacement_signal(tmp_path: Path) -> None:
-    for module in (_load_helper_module(), _load_packaged_helper_module()):
-        path = tmp_path / f"{module.__name__}_flat_displacement.csv"
-        path.write_text("time_s,displacement_mm,force_N\n0,0.0,0.0\n1,0.0,1.2\n2,0.0,2.4\n", encoding="utf-8")
+    module = _load_helper_module()
+    path = tmp_path / f"{module.__name__}_flat_displacement.csv"
+    path.write_text("time_s,displacement_mm,force_N\n0,0.0,0.0\n1,0.0,1.2\n2,0.0,2.4\n", encoding="utf-8")
 
-        result = module._probe_utm_csv(path)
+    result = module._probe_utm_csv(path)
 
-        assert result["ok"] is False
-        assert result["failure_code"] == "UTM_DATA_NO_DISPLACEMENT_SIGNAL"
-        assert result["data_quality"]["force_nonzero"] is True
-        assert result["data_quality"]["displacement_changes"] is False
+    assert result["ok"] is False
+    assert result["failure_code"] == "UTM_DATA_NO_DISPLACEMENT_SIGNAL"
+    assert result["data_quality"]["force_nonzero"] is True
+    assert result["data_quality"]["displacement_changes"] is False
 
 
 def test_windows_bridge_probe_accepts_monotonic_negative_displacement(tmp_path: Path) -> None:
-    for module in (_load_helper_module(), _load_packaged_helper_module()):
-        path = tmp_path / f"{module.__name__}_negative_displacement.csv"
-        path.write_text("time_s,displacement_mm,force_N\n0,0.0,0.0\n1,-0.1,1.2\n2,-0.2,2.4\n", encoding="utf-8")
+    module = _load_helper_module()
+    path = tmp_path / f"{module.__name__}_negative_displacement.csv"
+    path.write_text("time_s,displacement_mm,force_N\n0,0.0,0.0\n1,-0.1,1.2\n2,-0.2,2.4\n", encoding="utf-8")
 
-        result = module._probe_utm_csv(path)
+    result = module._probe_utm_csv(path)
 
-        assert result["ok"] is True
-        assert result["data_quality"]["displacement_monotonic"] is True
-        assert result["data_quality"]["displacement_direction"] == "decreasing"
-        assert result["data_quality"]["force_changes"] is True
+    assert result["ok"] is True
+    assert result["data_quality"]["displacement_monotonic"] is True
+    assert result["data_quality"]["displacement_direction"] == "decreasing"
+    assert result["data_quality"]["force_changes"] is True
 
 
 def test_recording_manager_persists_redacted_events_and_checkpoint(tmp_path: Path) -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     manager = module.RecordingManager(tmp_path, listener_factory=lambda _manager: [])
     fake = _FakePyAutoGUI()
 
@@ -3511,7 +3465,7 @@ def test_recording_manager_persists_redacted_events_and_checkpoint(tmp_path: Pat
 
 
 def test_recording_manager_masks_sensitive_screen_regions_in_all_evidence(tmp_path: Path) -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     pillow = pytest.importorskip("PIL.Image")
     manager = module.RecordingManager(
         tmp_path,
@@ -3540,7 +3494,7 @@ def test_recording_manager_masks_sensitive_screen_regions_in_all_evidence(tmp_pa
 
 
 def test_recording_manager_persists_bounded_event_keyframes(tmp_path: Path) -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     pillow = pytest.importorskip("PIL.Image")
     frame_number = 0
 
@@ -3575,7 +3529,7 @@ def test_recording_manager_persists_bounded_event_keyframes(tmp_path: Path) -> N
 
 
 def test_recording_default_captures_at_15fps_while_encoder_is_busy(tmp_path: Path) -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     pillow = pytest.importorskip("PIL.Image")
     encoding = threading.Event()
     release = threading.Event()
@@ -3611,7 +3565,7 @@ def test_recording_default_captures_at_15fps_while_encoder_is_busy(tmp_path: Pat
 
 
 def test_recording_input_returns_while_png_writer_is_busy_and_stop_drains(tmp_path: Path) -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     pillow = pytest.importorskip("PIL.Image")
     manager = module.RecordingManager(
         tmp_path, listener_factory=lambda _manager: [], overlay_controller=_FakeRecordingOverlay(),
@@ -3655,7 +3609,7 @@ def test_recording_input_returns_while_png_writer_is_busy_and_stop_drains(tmp_pa
 
 
 def test_recording_bounded_queue_reports_overload_and_drains_accepted_frames(tmp_path: Path) -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     pillow = pytest.importorskip("PIL.Image")
     encoding = threading.Event()
     release = threading.Event()
@@ -3689,7 +3643,7 @@ def test_recording_bounded_queue_reports_overload_and_drains_accepted_frames(tmp
 
 
 def test_recording_capture_and_writer_errors_never_claim_complete(tmp_path: Path) -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
 
     def unavailable():
         raise RuntimeError("screen unavailable")
@@ -3703,7 +3657,7 @@ def test_recording_capture_and_writer_errors_never_claim_complete(tmp_path: Path
 
 
 def test_recording_click_locator_encoding_does_not_block_input(tmp_path: Path, monkeypatch) -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     pillow = pytest.importorskip("PIL.Image")
     manager = module.RecordingManager(
         tmp_path, listener_factory=lambda _manager: [], overlay_controller=_FakeRecordingOverlay(),
@@ -3747,7 +3701,7 @@ def test_recording_click_locator_encoding_does_not_block_input(tmp_path: Path, m
 
 
 def test_recording_required_locator_limit_marks_evidence_incomplete(tmp_path: Path) -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     pillow = pytest.importorskip("PIL.Image")
     manager = module.RecordingManager(
         tmp_path, listener_factory=lambda _manager: [], overlay_controller=_FakeRecordingOverlay(),
@@ -3763,7 +3717,7 @@ def test_recording_required_locator_limit_marks_evidence_incomplete(tmp_path: Pa
 
 
 def test_recording_writer_failure_survives_stop_and_memory_budget_is_enforced(tmp_path: Path) -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     pillow = pytest.importorskip("PIL.Image")
     buffer = module.RecordingFrameBuffer(
         screenshot_provider=lambda: pillow.new("RGB", (40, 30)), queue_max_bytes=100,
@@ -3793,11 +3747,13 @@ def test_recording_manager_persists_complete_two_fps_fullscreen_timeline(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     pillow = pytest.importorskip("PIL.Image")
     clock = {"value": 100.0}
     frame_number = {"value": 0}
     monkeypatch.setattr(module.time, "monotonic", lambda: clock["value"])
+    # This storage test drives every sample; the capture loop has its own tests.
+    monkeypatch.setattr(module.RecordingFrameBuffer, "_capture_loop", lambda _buffer: None)
 
     def screenshot() -> object:
         frame_number["value"] += 1
@@ -3815,6 +3771,8 @@ def test_recording_manager_persists_complete_two_fps_fullscreen_timeline(
         clock["value"] = 100.0 + frame_index * 0.5
         assert manager._frame_buffer.capture_once() is True
 
+    # Stop deliberately persists a final periodic sample.
+    clock["value"] = 133.0
     completed = manager.stop()
     timeline = completed["time_series_evidence"]
     periodic = [item for item in timeline["frames"] if item["reason"] == "periodic"]
@@ -3835,9 +3793,8 @@ def test_recording_manager_persists_complete_two_fps_fullscreen_timeline(
     assert started["time_series_evidence"]["fps"] == 2.0
 
 
-@pytest.mark.parametrize("loader", [_load_helper_module, _load_packaged_helper_module])
-def test_recording_frame_loop_compensates_for_capture_processing_time(loader) -> None:
-    module = loader()
+def test_recording_frame_loop_compensates_for_capture_processing_time() -> None:
+    module = _load_helper_module()
     clock = {"value": 0.0}
     capture_times: list[float] = []
 
@@ -3871,7 +3828,7 @@ def test_recording_timeline_marks_incomplete_when_disk_is_critically_low(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     pillow = pytest.importorskip("PIL.Image")
     usage = type("Usage", (), {"total": 2_000_000_000, "used": 1_950_000_000, "free": 50_000_000})()
     monkeypatch.setattr(module.shutil, "disk_usage", lambda _path: usage)
@@ -3895,7 +3852,7 @@ def test_recording_stop_captures_final_state_after_last_action(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     pillow = pytest.importorskip("PIL.Image")
     clock = {"value": 100.0}
     frame_number = {"value": 0}
@@ -3929,7 +3886,7 @@ def test_recording_event_keyframe_survives_rolling_buffer_eviction(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     pillow = pytest.importorskip("PIL.Image")
     clock = {"value": 100.0}
     monkeypatch.setattr(module.time, "monotonic", lambda: clock["value"])
@@ -3961,7 +3918,7 @@ def test_recording_event_links_pre_exact_and_post_frames_with_png_boundaries(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     pillow = pytest.importorskip("PIL.Image")
     clock = {"value": 100.0}
     frame_number = {"value": 0}
@@ -4004,7 +3961,7 @@ def test_recording_event_links_pre_exact_and_post_frames_with_png_boundaries(
 
 
 def test_recording_package_contains_bounded_hash_verified_artifacts(tmp_path: Path) -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     pillow = pytest.importorskip("PIL.Image")
     manager = module.RecordingManager(
         tmp_path,
@@ -4028,7 +3985,7 @@ def test_recording_package_contains_bounded_hash_verified_artifacts(tmp_path: Pa
 
 
 def test_recording_package_has_no_default_completed_evidence_byte_cap() -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
 
     parameter = inspect.signature(module.RecordingManager.package).parameters["max_total_bytes"]
 
@@ -4036,7 +3993,7 @@ def test_recording_package_has_no_default_completed_evidence_byte_cap() -> None:
 
 
 def test_recording_preview_returns_bounded_browser_ready_keyframes(tmp_path: Path) -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     pillow = pytest.importorskip("PIL.Image")
     manager = module.RecordingManager(
         tmp_path,
@@ -4060,7 +4017,7 @@ def test_recording_preview_returns_bounded_browser_ready_keyframes(tmp_path: Pat
 
 
 def test_recording_preview_paginates_without_loading_complete_timeline(tmp_path: Path) -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     pillow = pytest.importorskip("PIL.Image")
     manager = module.RecordingManager(
         tmp_path,
@@ -4097,7 +4054,7 @@ def test_embedded_recording_preview_fetches_paginated_pages() -> None:
 
 
 def test_recording_package_route_is_not_an_unauthenticated_local_setup_route() -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
 
     assert module.Handler._is_local_setup_path("/recordings/rec-20260827T010203-12345678", "GET") is True
     assert module.Handler._is_local_setup_path("/recordings/rec-20260827T010203-12345678/package", "GET") is False
@@ -4124,9 +4081,8 @@ def test_recording_console_routes_do_not_require_pairing_from_a_saved_worker_con
     assert handler._has_route_access("/update/status", "GET") is False
 
 
-@pytest.mark.parametrize("loader", [_load_helper_module, _load_packaged_helper_module])
-def test_public_discovery_route_does_not_expose_protected_health(loader, tmp_path: Path) -> None:
-    module = loader()
+def test_public_discovery_route_does_not_expose_protected_health(tmp_path: Path) -> None:
+    module = _load_helper_module()
     module.TOKEN = "saved-connection-secret"
     module.PAIRING_MANAGER = module.PairingManager(tmp_path / "pairing.json")
     handler = object.__new__(module.Handler)
@@ -4138,9 +4094,8 @@ def test_public_discovery_route_does_not_expose_protected_health(loader, tmp_pat
     assert handler._has_route_access("/update/status", "GET") is False
 
 
-@pytest.mark.parametrize("loader", [_load_helper_module, _load_packaged_helper_module])
-def test_compact_ping_is_plaintext_public_and_not_written_to_request_audit(loader, tmp_path: Path) -> None:
-    module = loader()
+def test_compact_ping_is_plaintext_public_and_not_written_to_request_audit(tmp_path: Path) -> None:
+    module = _load_helper_module()
     module.TOKEN = "saved-connection-secret"
     module.ARTIFACT_ROOT = tmp_path / "artifacts"
     server = module.ThreadingHTTPServer(("127.0.0.1", 0), module.Handler)
@@ -4161,9 +4116,8 @@ def test_compact_ping_is_plaintext_public_and_not_written_to_request_audit(loade
     assert not (module.ARTIFACT_ROOT / "bridge_requests.jsonl").exists()
 
 
-@pytest.mark.parametrize("loader", [_load_helper_module, _load_packaged_helper_module])
-def test_local_legacy_discovery_is_compact_and_not_written_to_request_audit(loader, tmp_path: Path) -> None:
-    module = loader()
+def test_local_legacy_discovery_is_compact_and_not_written_to_request_audit(tmp_path: Path) -> None:
+    module = _load_helper_module()
     module.TOKEN = "saved-connection-secret"
     module.ARTIFACT_ROOT = tmp_path / "artifacts"
     server = module.ThreadingHTTPServer(("127.0.0.1", 0), module.Handler)
@@ -4190,7 +4144,7 @@ def test_recording_manager_persists_bounded_exception_window_on_same_timeline(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     pillow = pytest.importorskip("PIL.Image")
     clock = {"value": 100.0}
     monkeypatch.setattr(module.time, "monotonic", lambda: clock["value"])
@@ -4238,7 +4192,7 @@ def test_recording_manager_pins_exception_window_before_rolling_history_eviction
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     pillow = pytest.importorskip("PIL.Image")
     clock = {"value": 100.0}
     monkeypatch.setattr(module.time, "monotonic", lambda: clock["value"])
@@ -4276,7 +4230,7 @@ def test_recording_manager_pins_exception_window_before_rolling_history_eviction
 
 
 def test_recording_exception_marker_is_redacted_and_requires_active_recording(tmp_path: Path) -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     manager = module.RecordingManager(tmp_path, listener_factory=lambda _manager: [])
 
     idle = manager.record_exception(failure_code="TOKEN_secret-value", detail="api_token=do-not-save")
@@ -4295,7 +4249,7 @@ def test_recording_exception_marker_is_redacted_and_requires_active_recording(tm
 
 
 def test_recording_manager_fails_closed_when_listener_dependency_is_missing(tmp_path: Path) -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
 
     def missing_listener_dependency(_manager: object) -> list[object]:
         raise ModuleNotFoundError("No module named 'pynput'")
@@ -4311,7 +4265,7 @@ def test_recording_manager_fails_closed_when_listener_dependency_is_missing(tmp_
 
 
 def test_recording_overlay_controller_shows_updates_and_hides_banner() -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     windows: list[Any] = []
 
     stop_requests: list[str] = []
@@ -4367,7 +4321,7 @@ def test_recording_overlay_controller_shows_updates_and_hides_banner() -> None:
 
 
 def test_recording_overlay_stop_returns_without_waiting_for_recording_finalization() -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     windows: list[Any] = []
     stop_started = threading.Event()
     release_stop = threading.Event()
@@ -4423,7 +4377,7 @@ def test_recording_overlay_stop_returns_without_waiting_for_recording_finalizati
 
 
 def test_recording_manager_owns_overlay_lifecycle(tmp_path: Path) -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     overlay = _FakeRecordingOverlay()
     manager = module.RecordingManager(
         tmp_path,
@@ -4445,7 +4399,7 @@ def test_recording_manager_owns_overlay_lifecycle(tmp_path: Path) -> None:
 
 
 def test_recording_manager_marks_overlay_stop_click_as_recording_control(tmp_path: Path) -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
 
     class OverlayWithStopEvidence(_FakeRecordingOverlay):
         def consume_stop_request(self) -> dict[str, Any]:
@@ -4466,7 +4420,7 @@ def test_recording_manager_marks_overlay_stop_click_as_recording_control(tmp_pat
 
 
 def test_recording_manager_keeps_overlay_hidden_when_listener_start_fails(tmp_path: Path) -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     overlay = _FakeRecordingOverlay()
 
     def fail_listener(_manager: object) -> list[object]:
@@ -4486,7 +4440,7 @@ def test_recording_manager_keeps_overlay_hidden_when_listener_start_fails(tmp_pa
 
 
 def test_recording_manager_shutdown_stops_active_recording_and_overlay(tmp_path: Path) -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     overlay = _FakeRecordingOverlay()
     manager = module.RecordingManager(
         tmp_path,
@@ -4503,7 +4457,7 @@ def test_recording_manager_shutdown_stops_active_recording_and_overlay(tmp_path:
 
 
 def test_recording_manager_hides_overlay_when_listener_stop_raises(tmp_path: Path) -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     overlay = _FakeRecordingOverlay()
 
     class BadStopListener:
@@ -4528,7 +4482,7 @@ def test_recording_manager_hides_overlay_when_listener_stop_raises(tmp_path: Pat
 
 
 def test_runtime_dependency_status_distinguishes_required_and_optional_packages() -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     installed = {"pyautogui", "PIL", "cv2", "pynput"}
 
     result = module._runtime_dependency_status(lambda name: name in installed)
@@ -4540,7 +4494,7 @@ def test_runtime_dependency_status_distinguishes_required_and_optional_packages(
 
 
 def test_frozen_runtime_dependency_probe_imports_bundled_lazy_module(monkeypatch: pytest.MonkeyPatch) -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     imported: list[str] = []
     monkeypatch.setattr(module.sys, "frozen", True, raising=False)
     monkeypatch.setattr(module.importlib.util, "find_spec", lambda _name: None)
@@ -4551,14 +4505,14 @@ def test_frozen_runtime_dependency_probe_imports_bundled_lazy_module(monkeypatch
 
 
 def test_self_updater_verifies_restart_through_compact_ping_route() -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     source = Path(module.__file__).read_text(encoding="utf-8")
 
     assert 'f"http://127.0.0.1:{PORT}/ping"' in source
 
 
 def test_default_demo_root_supports_pyinstaller_bundle(monkeypatch, tmp_path: Path) -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     bundled_demo = tmp_path / "demo"
     bundled_demo.mkdir()
     monkeypatch.setattr(module.sys, "_MEIPASS", str(tmp_path), raising=False)
@@ -4567,7 +4521,7 @@ def test_default_demo_root_supports_pyinstaller_bundle(monkeypatch, tmp_path: Pa
 
 
 def test_recording_manager_persists_mouse_move_coordinates(tmp_path: Path) -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     manager = module.RecordingManager(tmp_path, listener_factory=lambda _manager: [])
     started = manager.start(name="Mouse square", target_app="Desktop", target_window="Desktop")
 
@@ -4583,7 +4537,7 @@ def test_recording_manager_persists_mouse_move_coordinates(tmp_path: Path) -> No
 
 def test_image_first_recording_captures_click_locator_crops(tmp_path: Path) -> None:
     image_module = pytest.importorskip("PIL.Image")
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     screenshot = image_module.new("RGB", (320, 240), color=(20, 80, 120))
     manager = module.RecordingManager(
         tmp_path,
@@ -4612,7 +4566,7 @@ def test_image_first_recording_uses_pointer_frame_from_before_click(tmp_path: Pa
     from io import BytesIO
 
     image_module = pytest.importorskip("PIL.Image")
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     before_click = image_module.new("RGB", (320, 240), color=(20, 180, 90))
     after_press = image_module.new("RGB", (320, 240), color=(210, 40, 60))
     state = {"pressed": False}
@@ -4639,7 +4593,7 @@ def test_image_first_recording_uses_recent_frame_before_pointer_hover(tmp_path: 
     import time
 
     image_module = pytest.importorskip("PIL.Image")
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     stable = image_module.new("RGB", (320, 240), color=(20, 180, 90))
     hovered = image_module.new("RGB", (320, 240), color=(240, 240, 240))
     frames = iter((stable, hovered))
@@ -4664,7 +4618,7 @@ def test_image_first_recording_uses_recent_frame_before_pointer_hover(tmp_path: 
 
 def test_image_first_recording_captures_drag_source_and_target(tmp_path: Path) -> None:
     image_module = pytest.importorskip("PIL.Image")
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     screenshot = image_module.new("RGB", (320, 240), color=(100, 40, 20))
     manager = module.RecordingManager(
         tmp_path,
@@ -4685,7 +4639,7 @@ def test_image_first_recording_captures_drag_source_and_target(tmp_path: Path) -
 
 
 def test_image_first_recording_marks_capture_failure_without_fake_locator(tmp_path: Path) -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
 
     def fail_capture() -> object:
         raise RuntimeError("screen unavailable")
@@ -4738,10 +4692,9 @@ def test_recording_keyboard_capture_keeps_plain_key_press(tmp_path: Path) -> Non
     assert stopped["events"][0]["key"] == "a"
 
 
-@pytest.mark.parametrize("loader", [_load_helper_module, _load_packaged_helper_module])
 @pytest.mark.parametrize("letter", ["a", "f", "i", "j", "m", "s", "z"])
-def test_recording_windows_ctrl_control_characters(loader, letter):
-    module = loader()
+def test_recording_windows_ctrl_control_characters(letter):
+    module = _load_helper_module()
     events = []
     capture = module._RecordingKeyboardCapture(SimpleNamespace(record_keyboard_event=events.append))
     capture.on_press("Key.ctrl_l")
@@ -4749,9 +4702,8 @@ def test_recording_windows_ctrl_control_characters(loader, letter):
     assert events == [{"kind": "hotkey", "keys": ["ctrl", letter]}]
 
 
-@pytest.mark.parametrize("loader", [_load_helper_module, _load_packaged_helper_module])
-def test_recording_schedule_lag_does_not_claim_writer_failure(loader, monkeypatch):
-    module = loader()
+def test_recording_schedule_lag_does_not_claim_writer_failure(monkeypatch):
+    module = _load_helper_module()
     clock = {"value": 0.0}
     captures = []
     class Stop:
@@ -4894,28 +4846,27 @@ def test_protocol_sequence_replays_recorded_input_language(monkeypatch) -> None:
         "ime_mode": "alphanumeric",
         "typing_mode": "latin",
     }
-    for loader in (_load_helper_module, _load_packaged_helper_module):
-        module = loader()
-        calls: list[dict[str, str]] = []
-        monkeypatch.setattr(
-            module,
-            "_set_windows_input_language",
-            lambda value, calls=calls: calls.append(dict(value)) or {"ok": True, "observed": dict(value)},
-        )
-        trace: list[dict[str, object]] = []
+    module = _load_helper_module()
+    calls: list[dict[str, str]] = []
+    monkeypatch.setattr(
+        module,
+        "_set_windows_input_language",
+        lambda value, calls=calls: calls.append(dict(value)) or {"ok": True, "observed": dict(value)},
+    )
+    trace: list[dict[str, object]] = []
 
-        result = module._execute_protocol_sequence(
-            _FakePyAutoGUI(),
-            program_id="input_language_replay",
-            payload={"sequence": [{"action": "set_input_language", **target}]},
-            run_id="run-input-language",
-            specimen_id="specimen-input-language",
-            trace=trace,
-        )
+    result = module._execute_protocol_sequence(
+        _FakePyAutoGUI(),
+        program_id="input_language_replay",
+        payload={"sequence": [{"action": "set_input_language", **target}]},
+        run_id="run-input-language",
+        specimen_id="specimen-input-language",
+        trace=trace,
+    )
 
-        assert result["ok"] is True
-        assert calls == [target]
-        assert trace[-1]["status"] == "ok"
+    assert result["ok"] is True
+    assert calls == [target]
+    assert trace[-1]["status"] == "ok"
 
 
 def test_set_windows_input_language_restores_layout_and_ime_mode() -> None:
@@ -5062,22 +5013,22 @@ def test_recording_keyboard_capture_preserves_unused_modifier(tmp_path: Path) ->
 
 
 def test_windows_bridge_executes_move_to_program_action() -> None:
-    for module in (_load_helper_module(), _load_packaged_helper_module()):
-        fake = _FakePyAutoGUI()
-        trace: list[dict[str, object]] = []
+    module = _load_helper_module()
+    fake = _FakePyAutoGUI()
+    trace: list[dict[str, object]] = []
 
-        result = module._execute_protocol_sequence(
-            fake,
-            program_id="mouse_square_demo",
-            payload={"sequence": [{"action": "move_to", "x": 900, "y": 520, "duration_sec": 0.25}]},
-            run_id="run-mouse-square",
-            specimen_id="specimen-mouse-square",
-            trace=trace,
-        )
+    result = module._execute_protocol_sequence(
+        fake,
+        program_id="mouse_square_demo",
+        payload={"sequence": [{"action": "move_to", "x": 900, "y": 520, "duration_sec": 0.25}]},
+        run_id="run-mouse-square",
+        specimen_id="specimen-mouse-square",
+        trace=trace,
+    )
 
-        assert result["ok"] is True
-        assert fake.moves == [(900, 520, 0.25)]
-        assert any(item["step"] == "SEQ_1_MOVE_TO" and item["status"] == "ok" for item in trace)
+    assert result["ok"] is True
+    assert fake.moves == [(900, 520, 0.25)]
+    assert any(item["step"] == "SEQ_1_MOVE_TO" and item["status"] == "ok" for item in trace)
 
 
 def _recorded_image_candidate(kind: str = "tight") -> dict[str, object]:
@@ -5119,47 +5070,48 @@ def _information_test_candidate(kind: str, *, informative: bool) -> dict[str, ob
 
 
 def test_windows_bridge_prefers_informative_context_over_uniform_tight(tmp_path: Path, monkeypatch) -> None:
-    for index, module in enumerate((_load_helper_module(), _load_packaged_helper_module())):
-        locator_root = tmp_path / f"locators-{index}"
-        monkeypatch.setattr(module, "LOCATOR_ROOT", locator_root)
-        tight = _information_test_candidate("tight", informative=False)
-        context = _information_test_candidate("context", informative=True)
-        context_path = locator_root / "inline" / f"{context['sha256']}.png"
-        fake = _FakePyAutoGUI()
-        fake.locate_match_paths.add(str(context_path))
+    module = _load_helper_module()
+    locator_root = tmp_path / "locators"
+    monkeypatch.setattr(module, "LOCATOR_ROOT", locator_root)
+    tight = _information_test_candidate("tight", informative=False)
+    context = _information_test_candidate("context", informative=True)
+    context_path = locator_root / "inline" / f"{context['sha256']}.png"
+    fake = _FakePyAutoGUI()
+    fake.locate_match_paths.add(str(context_path))
 
-        match = module._locate_on_screen(
-            fake,
-            {"image_candidates": [tight, context]},
-            run_id="run-context-priority",
-            specimen_id="specimen-context-priority",
-        )
+    match = module._locate_on_screen(
+        fake,
+        {"image_candidates": [tight, context]},
+        run_id="run-context-priority",
+        specimen_id="specimen-context-priority",
+    )
 
-        assert match is not None
-        assert fake.locate_calls[0][0] == str(context_path)
+    assert match is not None
+    assert fake.locate_calls[0][0] == str(context_path)
 
 
 def test_windows_bridge_resolves_normalized_search_roi_against_current_screen(tmp_path: Path, monkeypatch) -> None:
-    for index, module in enumerate((_load_helper_module(), _load_packaged_helper_module())):
-        monkeypatch.setattr(module, "LOCATOR_ROOT", tmp_path / f"normalized-roi-{index}")
-        fake = _FakePyAutoGUI()
+    module = _load_helper_module()
+    monkeypatch.setattr(module, "LOCATOR_ROOT", tmp_path / "normalized-roi")
+    fake = _FakePyAutoGUI()
 
-        module._locate_on_screen(
-            fake,
-            {
-                "image_candidates": [_recorded_image_candidate("tight")],
-                "region_normalized": [0.1, 0.2, 0.5, 0.4],
-            },
-            run_id="run-normalized-roi",
-            specimen_id="specimen-normalized-roi",
-        )
+    module._locate_on_screen(
+        fake,
+        {
+            "image_candidates": [_recorded_image_candidate("tight")],
+            "region_normalized": [0.1, 0.2, 0.5, 0.4],
+        },
+        run_id="run-normalized-roi",
+        specimen_id="specimen-normalized-roi",
+    )
 
-        assert fake.locate_calls[-1][1]["region"] == (192, 216, 960, 432)
+    assert fake.locate_calls[-1][1]["region"] == (192, 216, 960, 432)
 
 
 def test_windows_bridge_inline_locator_selects_best_match_not_first_threshold_match(
     tmp_path: Path, monkeypatch
 ) -> None:
+    pytest.importorskip("cv2")
     import hashlib
     from io import BytesIO
 
@@ -5199,19 +5151,20 @@ def test_windows_bridge_inline_locator_selects_best_match_not_first_threshold_ma
             self.locate_calls.append((image_path, dict(kwargs)))
             return (20, 46, 80, 48)
 
-    for index, module in enumerate((_load_helper_module(), _load_packaged_helper_module())):
-        monkeypatch.setattr(module, "LOCATOR_ROOT", tmp_path / f"best-match-{index}")
-        match = module._locate_on_screen(
-            _ScanOrderPyAutoGUI(),
-            {"image_candidates": [candidate]},
-            run_id="run-best-match",
-            specimen_id="specimen-best-match",
-        )
+    module = _load_helper_module()
+    monkeypatch.setattr(module, "LOCATOR_ROOT", tmp_path / "best-match")
+    match = module._locate_on_screen(
+        _ScanOrderPyAutoGUI(),
+        {"image_candidates": [candidate]},
+        run_id="run-best-match",
+        specimen_id="specimen-best-match",
+    )
 
-        assert match == (240, 46, 80, 48)
+    assert match == (240, 46, 80, 48)
 
 
 def test_windows_bridge_inline_locator_selects_global_best_candidate(tmp_path: Path) -> None:
+    pytest.importorskip("cv2")
     from PIL import Image, ImageDraw
 
     screen = Image.new("RGB", (420, 160), "#0f1828")
@@ -5232,26 +5185,27 @@ def test_windows_bridge_inline_locator_selects_global_best_candidate(tmp_path: P
         def screenshot(self, region: tuple[int, int, int, int] | None = None) -> Image.Image:
             return screen.copy()
 
-    for index, module in enumerate((_load_helper_module(), _load_packaged_helper_module())):
-        paths = []
-        for name, image in (("weaker", weaker), ("stronger", stronger)):
-            path = tmp_path / f"{index}-{name}.png"
-            image.save(path)
-            paths.append(path)
-        attempted, match = module._best_inline_image_match(
-            _ScreenPyAutoGUI(),
-            [
-                (str(paths[0]), {"confidence": 0.75}, 100.0),
-                (str(paths[1]), {"confidence": 0.75}, 100.0),
-            ],
-        )
+    module = _load_helper_module()
+    paths = []
+    for name, image in (("weaker", weaker), ("stronger", stronger)):
+        path = tmp_path / f"{name}.png"
+        image.save(path)
+        paths.append(path)
+    attempted, match = module._best_inline_image_match(
+        _ScreenPyAutoGUI(),
+        [
+            (str(paths[0]), {"confidence": 0.75}, 100.0),
+            (str(paths[1]), {"confidence": 0.75}, 100.0),
+        ],
+    )
 
-        assert attempted is True
-        assert match == (280, 50, 100, 60)
+    assert attempted is True
+    assert match == (280, 50, 100, 60)
 
 
 def test_windows_bridge_inline_locator_tolerates_hover_state_at_recorded_origin(tmp_path: Path) -> None:
     """A recorded hover background must not hide an otherwise unchanged control."""
+    pytest.importorskip("cv2")
     from PIL import Image, ImageDraw
 
     candidate = Image.new("RGB", (64, 64), "#f4f4f4")
@@ -5270,26 +5224,26 @@ def test_windows_bridge_inline_locator_tolerates_hover_state_at_recorded_origin(
         def screenshot(self, region: tuple[int, int, int, int] | None = None) -> Image.Image:
             return screen.copy()
 
-    for index, module in enumerate((_load_helper_module(), _load_packaged_helper_module())):
-        path = tmp_path / f"hover-candidate-{index}.png"
-        candidate.save(path)
-        attempted, match = module._best_inline_image_match(
-            _ScreenPyAutoGUI(),
-            [
-                (
-                    str(path),
-                    {"confidence": 0.99, "crop_origin": [120, 20]},
-                    100.0,
-                )
-            ],
-        )
+    module = _load_helper_module()
+    path = tmp_path / "hover-candidate.png"
+    candidate.save(path)
+    attempted, match = module._best_inline_image_match(
+        _ScreenPyAutoGUI(),
+        [
+            (
+                str(path),
+                {"confidence": 0.99, "crop_origin": [120, 20]},
+                100.0,
+            )
+        ],
+    )
 
-        assert attempted is True
-        assert match == (120, 20, 64, 64)
+    assert attempted is True
+    assert match == (120, 20, 64, 64)
 
 
 def test_windows_bridge_executes_image_resolved_move_and_drag(tmp_path: Path, monkeypatch) -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     monkeypatch.setattr(module, "LOCATOR_ROOT", tmp_path / "locators")
     fake = _FakePyAutoGUI()
     fake.locate_matches = True
@@ -5329,7 +5283,7 @@ def test_windows_bridge_executes_image_resolved_move_and_drag(tmp_path: Path, mo
 
 
 def test_required_recorded_image_miss_never_uses_recorded_coordinate(tmp_path: Path, monkeypatch) -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     monkeypatch.setattr(module, "LOCATOR_ROOT", tmp_path / "locators")
     monkeypatch.setattr(module, "ARTIFACT_ROOT", tmp_path / "artifacts")
     fake = _FakePyAutoGUI()
@@ -5361,7 +5315,7 @@ def test_required_recorded_image_miss_never_uses_recorded_coordinate(tmp_path: P
 
 
 def test_program_contract_rejects_tampered_inline_locator() -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     candidate = _recorded_image_candidate()
     candidate["sha256"] = "0" * 64
 
@@ -5387,7 +5341,7 @@ def test_program_contract_rejects_tampered_inline_locator() -> None:
 
 
 def test_extended_pyautogui_actions_are_accepted_by_program_contract() -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     actions = [
         {"action": "query_pointer"},
         {"action": "move_rel", "x": 5, "y": -5},
@@ -5429,7 +5383,7 @@ def test_extended_pyautogui_actions_are_accepted_by_program_contract() -> None:
 
 
 def test_input_language_action_is_advertised_and_accepted_by_program_contract() -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     action = {
         "action": "set_input_language",
         "layout_id": "00000412",
@@ -5454,7 +5408,7 @@ def test_input_language_action_is_advertised_and_accepted_by_program_contract() 
 
 
 def test_extended_action_validation_rejects_unbounded_parameters() -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     invalid_sequences = [
         [{"action": "click", "x": 10, "y": 10, "clicks": 20}],
         [{"action": "scroll", "clicks": 1000}],
@@ -5477,7 +5431,7 @@ def test_extended_action_validation_rejects_unbounded_parameters() -> None:
 
 
 def test_extended_pyautogui_actions_execute_and_emit_runtime_evidence(monkeypatch, tmp_path: Path) -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     monkeypatch.setattr(module, "ARTIFACT_ROOT", tmp_path / "artifacts")
     fake = _FakePyAutoGUI()
     window = _FakeWindow("Capability Lab")
@@ -5532,7 +5486,7 @@ def test_extended_pyautogui_actions_execute_and_emit_runtime_evidence(monkeypatc
 
 
 def test_blocking_dialog_requires_explicit_manual_confirmation() -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     fake = _FakePyAutoGUI()
     trace: list[dict[str, object]] = []
 
@@ -5551,7 +5505,7 @@ def test_blocking_dialog_requires_explicit_manual_confirmation() -> None:
 
 
 def test_executor_rejects_absolute_coordinate_outside_screen() -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     result = module._execute_protocol_sequence(
         _FakePyAutoGUI(),
         program_id="bad_coordinate_demo",
@@ -5566,7 +5520,7 @@ def test_executor_rejects_absolute_coordinate_outside_screen() -> None:
 
 
 def test_executor_releases_held_mouse_and_keyboard_inputs_after_failure() -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     fake = _FakePyAutoGUI()
 
     result = module._execute_protocol_sequence(
@@ -5590,7 +5544,7 @@ def test_executor_releases_held_mouse_and_keyboard_inputs_after_failure() -> Non
 
 
 def test_recording_mouse_capture_classifies_click_drag_and_scroll(tmp_path: Path) -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     manager = module.RecordingManager(tmp_path, listener_factory=lambda _manager: [])
     manager.start(name="mouse", target_app="lab", target_window="lab")
     capture = module._RecordingMouseCapture(manager, drag_threshold_px=5)
@@ -5613,7 +5567,7 @@ def test_recording_mouse_capture_classifies_click_drag_and_scroll(tmp_path: Path
 
 
 def test_capability_and_example_catalog_endpoints_are_read_only() -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     module.TOKEN = "catalog-token"
     server = module.ThreadingHTTPServer(("127.0.0.1", 0), module.Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -5643,7 +5597,7 @@ def test_capability_and_example_catalog_endpoints_are_read_only() -> None:
 
 
 def test_recording_manager_allows_only_one_active_session(tmp_path: Path) -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     manager = module.RecordingManager(tmp_path, listener_factory=lambda _manager: [])
     first = manager.start(name="one", target_app="Program 1", target_window="Program 1")
 
@@ -5655,7 +5609,7 @@ def test_recording_manager_allows_only_one_active_session(tmp_path: Path) -> Non
 
 
 def test_recording_manager_stop_is_idempotent_and_reloads(tmp_path: Path) -> None:
-    module = _load_packaged_helper_module()
+    module = _load_helper_module()
     manager = module.RecordingManager(tmp_path, listener_factory=lambda _manager: [])
     started = manager.start(name="Program 1 demo", target_app="Program 1", target_window="Program 1")
     manager.record_event({"kind": "key_press", "key": "enter"})
@@ -5718,28 +5672,28 @@ def test_recording_http_routes_cover_start_status_stop_save_and_list(tmp_path: P
 
 
 def test_recording_console_uses_start_control_and_native_overlay_stop_only() -> None:
-    for module in (_load_helper_module(), _load_packaged_helper_module()):
-        html = module.INDEX_HTML
+    module = _load_helper_module()
+    html = module.INDEX_HTML
 
-        assert 'id="recordToggle"' in html
-        assert 'id="recordStart"' not in html
-        assert 'id="recordStop"' not in html
-        assert "const RECORDING_COUNTDOWN_SECONDS = 5;" in html
-        assert "function beginRecordingCountdown()" in html
-        assert "function syncRecordingToggle()" in html
-        assert "STOP RECORDING" not in html
-        assert "stopActiveRecording" not in html
-        assert '$(' + '"recordToggle").hidden=active' in html
-        assert "async function refreshRecordingStatus()" in html
-        assert "function startRecordingStatusWatch()" in html
-        assert 'call("/recordings/status")' in html
-        assert 'id="recordingCountdown"' in html
-        assert '$("recordingCountdown").textContent=remaining' in html
-        assert 'id="recordingPreview"' in html
-        assert '/preview?cursor=${recordingPreviewCursor}&limit=${recordingPreviewLimit}`' in html
-        assert 'id="recordingPreviewPrevious"' in html
-        assert 'id="recordingPreviewNext"' in html
-        assert 'id="managerSkillsView"' not in html
-        assert 'id="recordSkill"' not in html
-        assert 'id="recordingOverlay"' not in html
-        assert 'class="record-banner"' not in html
+    assert 'id="recordToggle"' in html
+    assert 'id="recordStart"' not in html
+    assert 'id="recordStop"' not in html
+    assert "const RECORDING_COUNTDOWN_SECONDS = 5;" in html
+    assert "function beginRecordingCountdown()" in html
+    assert "function syncRecordingToggle()" in html
+    assert "STOP RECORDING" not in html
+    assert "stopActiveRecording" not in html
+    assert '$(' + '"recordToggle").hidden=active' in html
+    assert "async function refreshRecordingStatus()" in html
+    assert "function startRecordingStatusWatch()" in html
+    assert 'call("/recordings/status")' in html
+    assert 'id="recordingCountdown"' in html
+    assert '$("recordingCountdown").textContent=remaining' in html
+    assert 'id="recordingPreview"' in html
+    assert '/preview?cursor=${recordingPreviewCursor}&limit=${recordingPreviewLimit}`' in html
+    assert 'id="recordingPreviewPrevious"' in html
+    assert 'id="recordingPreviewNext"' in html
+    assert 'id="managerSkillsView"' not in html
+    assert 'id="recordSkill"' not in html
+    assert 'id="recordingOverlay"' not in html
+    assert 'class="record-banner"' not in html

@@ -65,8 +65,8 @@ def test_shared_parser_returns_canonical_rows_without_bloating_probe_payload() -
     assert "canonical_rows" not in probe_utm_csv_bytes(data)
 
 
-def test_standalone_worker_matches_trapezium_probe_contract(tmp_path: Path) -> None:
-    helper_path = Path(__file__).resolve().parents[2] / "install" / "windows_pyautogui_bridge_server.py"
+def test_windows_worker_matches_trapezium_probe_contract(tmp_path: Path) -> None:
+    helper_path = Path(__file__).resolve().parents[2] / "Pyautogui_server_for_window/bridge/windows_pyautogui_bridge_server.py"
     spec = importlib.util.spec_from_file_location("trapezium_worker_probe_test", helper_path)
     assert spec and spec.loader
     module = importlib.util.module_from_spec(spec)

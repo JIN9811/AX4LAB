@@ -205,6 +205,11 @@ let equipmentSkillFlowCatalog = [];
 let equipmentSkillFlowExecution = {};
 let equipmentVisionTasks = [];
 let equipmentSkillFlowReadiness = {};
+let equipmentBranchModules = [];
+let equipmentBranchTargets = {};
+let equipmentFlowDigest = "";
+let equipmentBranchDraft = null;
+let equipmentBranchDraftDigest = "";
 let agenticLiveRunActive = false;
 let agenticLiveResetRequested = false;
 
@@ -222,20 +227,41 @@ function escapeHtml(value) {
   })[character]);
 }
 
+function equipmentFlowAvailability(flow, readiness) {
+  const blocks = Array.isArray(flow?.blocks) ? flow.blocks : [];
+  const rows = Array.isArray(readiness?.blocks) ? readiness.blocks : [];
+  const matched = blocks.length > 0 && rows.length === blocks.length &&
+    blocks.every((block, i) => rows[i]?.block_id === block.id);
+  if (!matched) return { ready: false, label: "Readiness unavailable", rows: [], detail: "Refresh the registered Skill Flow to check its steps." };
+  const count = rows.filter(row => row.ready === true).length;
+  const ready = readiness.ready === true && count === blocks.length && flow.enabled === true;
+  const status = flow.enabled !== true ? "Flow disabled" : ready ? "Flow ready" : "Flow blocked";
+  const label = `${status} · ${count}/${blocks.length} steps ready`;
+  const first = rows.findIndex(row => row.ready !== true);
+  const detail = first < 0 ? label :
+    `${label}. Step ${first + 1} · ${rows[first].task || blocks[first].label || blocks[first].id} · ${rows[first].reason || "Unavailable"}`;
+  return {ready, label, rows, detail};
+}
+
 function renderEquipmentSkillFlow() {
   if (!equipmentSkillFlow) return;
+  const qmTrial = document.getElementById("qm100t-trial-settings");
+  if (qmTrial) qmTrial.hidden = selectedEquipmentProfileId !== "utm_6db4e847e56c439a";
   const blocks = Array.isArray(equipmentSkillFlow.blocks) ? equipmentSkillFlow.blocks : [];
   const transitions = Array.isArray(equipmentSkillFlowExecution.transitions) ? equipmentSkillFlowExecution.transitions : [];
   const transitionByNode = new Map(transitions.map((item) => [String(item.node_id || ""), item]));
   const visionTaskById = new Map(equipmentVisionTasks.map((item) => [String(item.task_id || ""), item]));
-  const completed = new Set(transitions.map((item) => String(item.node_id || "")));
+  const completed = new Set(transitions.filter(item => item.outcome !== "skipped" && item.success !== false).map((item) => String(item.node_id || "")));
   const activeNode = String(equipmentSkillFlowExecution.active_node || "");
+  const availability = equipmentFlowAvailability(equipmentSkillFlow, equipmentSkillFlowReadiness);
   if (equipmentSkillFlowProgress) {
     const progressNodes = [`<span class="equipment-flow-node ${blocks.length ? "done" : ""}"><strong>High</strong><small>Supervisor</small></span>`];
-    blocks.forEach((block) => {
+    blocks.forEach((block, index) => {
       const skillNode = `${block.id}.skill`;
       const visionNode = `${block.id}.vision`;
-      progressNodes.push(`<span class="equipment-flow-node ${completed.has(skillNode) ? "done" : ""} ${activeNode === skillNode ? "active" : ""}"><strong>${escapeHtml(block.agentic?.task || block.label || block.id)}</strong><small>Middle · Agentic Task</small></span>`);
+      const row = availability.rows[index];
+      const detail = row && row.ready !== true ? row.reason || "Step unavailable" : "Middle · Agentic Task";
+      progressNodes.push(`<span class="equipment-flow-node ${completed.has(skillNode) ? "done" : ""} ${activeNode === skillNode ? "active" : ""}"><strong>${escapeHtml(block.agentic?.task || block.label || block.id)}</strong><small>${escapeHtml(detail)}</small></span>`);
       if (block.vision?.enabled) {
         const transition = transitionByNode.get(visionNode) || {};
         const taskId = String(transition.vision_task_id || block.vision?.task_id || "");
@@ -244,17 +270,22 @@ function renderEquipmentSkillFlow() {
         progressNodes.push(`<span class="equipment-flow-node vision ${completed.has(visionNode) ? "done" : ""} ${activeNode === visionNode ? "active" : ""}"><strong>${escapeHtml(taskLabel)}</strong><small>Middle · ${escapeHtml(transition.outcome || "Vision Gate")}</small></span>`);
       }
     });
-    equipmentSkillFlowProgress.innerHTML = `<div class="equipment-flow-node-row">${progressNodes.join("")}</div>`;
+    equipmentSkillFlowProgress.innerHTML = `<div class="equipment-flow-node-row">${progressNodes.join("")}</div>`
+      + window.ATREquipmentBranchModules.renderProgress(equipmentSkillFlow, equipmentBranchModules, equipmentSkillFlowExecution);
   }
   if (equipmentFlowReadiness) {
-    const ready = Boolean(equipmentSkillFlowReadiness.ready);
-    equipmentFlowReadiness.textContent = ready ? "ready" : "draft";
-    equipmentFlowReadiness.className = `badge ${ready ? "ready" : "idle"}`;
+    equipmentFlowReadiness.textContent = availability.label;
+    equipmentFlowReadiness.className = `badge ${availability.ready ? "ready" : "idle"}`;
   }
+  if (selectedEquipmentProfileId === "utm_6db4e847e56c439a") updateProofDashboard();
 }
 
 async function loadEquipmentSkillFlow() {
   const payload = await apiJson(`/api/equipment/profiles/${encodeURIComponent(selectedEquipmentProfileId)}/skill-flow`);
+  equipmentBranchModules = payload.branch_modules || payload.branch_conditions || [];
+  equipmentBranchTargets = payload.branch_targets || {};
+  equipmentFlowDigest = payload.flow_digest;
+  equipmentBranchDraft = null;
   equipmentSkillFlow = payload.flow || window.ATREquipmentSkillFlow.empty(selectedEquipmentProfileId);
   equipmentSkillFlowCatalog = Array.isArray(payload.skills) ? payload.skills : [];
   equipmentVisionTasks = Array.isArray(payload.vision_tasks) ? payload.vision_tasks : [];
@@ -265,11 +296,15 @@ async function loadEquipmentSkillFlow() {
       ? payload.execution
       : {};
   renderEquipmentSkillFlow();
+  if (document.getElementById("equipment-branch-builder")?.open) renderEquipmentBranchBuilder(true);
   return payload;
 }
 
 async function refreshEquipmentSkillFlowRuntime() {
   const payload = await apiJson(`/api/equipment/profiles/${encodeURIComponent(selectedEquipmentProfileId)}/skill-flow`);
+  equipmentBranchModules = payload.branch_modules || payload.branch_conditions || [];
+  equipmentBranchTargets = payload.branch_targets || {};
+  equipmentFlowDigest = payload.flow_digest;
   equipmentSkillFlowCatalog = Array.isArray(payload.skills) ? payload.skills : equipmentSkillFlowCatalog;
   equipmentVisionTasks = Array.isArray(payload.vision_tasks) ? payload.vision_tasks : equipmentVisionTasks;
   equipmentSkillFlowReadiness = payload.readiness && typeof payload.readiness === "object" ? payload.readiness : equipmentSkillFlowReadiness;
@@ -290,17 +325,97 @@ async function refreshEquipmentSkillFlowRuntime() {
 }
 
 function setAgenticLiveRunStatus(state, detail = "") {
-  const normalized = ["running", "completed", "blocked", "cancelled"].includes(state) ? state : "idle";
+  const normalized = ["running", "completed", "blocked", "cancelled", "stopped"].includes(state) ? state : "idle";
   if (agenticRunStatus) {
     agenticRunStatus.textContent = detail ? `${normalized} · ${detail}` : normalized;
     agenticRunStatus.className = `badge ${normalized === "completed" ? "ready" : normalized === "running" ? "running" : normalized === "blocked" ? "warning" : "idle"}`;
   }
 }
 
+const equipmentBranchBuilder = document.getElementById("equipment-branch-builder");
+const equipmentBranchSlots = document.getElementById("equipment-branch-builder-slots");
+const equipmentBranchStatus = document.getElementById("equipment-branch-builder-status");
+
+function renderEquipmentBranchBuilder(reload = false) {
+  if (!equipmentSkillFlow || !equipmentBranchSlots) return;
+  if (reload || !equipmentBranchDraft || equipmentBranchDraft.profile_id !== selectedEquipmentProfileId) {
+    equipmentBranchDraft = structuredClone(equipmentSkillFlow);
+    equipmentBranchDraftDigest = equipmentFlowDigest;
+    equipmentBranchStatus.textContent = "Changes apply to the next trial.";
+  }
+  equipmentBranchSlots.innerHTML = window.ATREquipmentBranchModules.renderEditor(
+    equipmentBranchDraft, equipmentBranchModules, equipmentBranchTargets);
+}
+equipmentBranchBuilder?.addEventListener("toggle", () => {
+  if (equipmentBranchBuilder.open) renderEquipmentBranchBuilder();
+});
+equipmentSkillFlowProgress?.addEventListener("click", event => {
+  const button = event.target.closest("[data-open-branch-builder]");
+  if (!button || !equipmentBranchBuilder) return;
+  equipmentBranchBuilder.open = true;
+  renderEquipmentBranchBuilder();
+  const source = [...equipmentBranchSlots.querySelectorAll("[data-block-id]")]
+    .find(item => item.dataset.blockId === button.dataset.openBranchBuilder);
+  (source || equipmentBranchBuilder).scrollIntoView({block: "nearest", behavior: "smooth"});
+});
+equipmentBranchSlots?.addEventListener("click", event => {
+  const source = event.target.closest("[data-block-id]");
+  if (!source || !equipmentBranchDraft) return;
+  const block = equipmentBranchDraft.blocks.find(b => b.id === source.dataset.blockId);
+  if (event.target.closest("[data-add-branch]")) {
+    const module = window.ATREquipmentBranchModules.nextModule(block, equipmentBranchModules);
+    const target = module?.targets?.[block.id]?.[0] || equipmentBranchTargets[block.id]?.[0]?.target;
+    if (!module || !target) return;
+    equipmentBranchDraft = window.ATREquipmentSkillFlow.addBranch(equipmentBranchDraft, block.id, module.condition, target);
+  } else {
+    const remove = event.target.closest("[data-remove-branch]");
+    if (!remove) return;
+    equipmentBranchDraft = window.ATREquipmentSkillFlow.removeBranch(equipmentBranchDraft, block.id, Number(remove.dataset.removeBranch));
+  }
+  renderEquipmentBranchBuilder();
+  equipmentBranchStatus.textContent = "Unsaved branch changes.";
+});
+equipmentBranchSlots?.addEventListener("change", event => {
+  const source = event.target.closest("[data-block-id]");
+  const row = event.target.closest("[data-branch-index]");
+  if (!source || !row || !event.target.dataset.branchField || !equipmentBranchDraft) return;
+  equipmentBranchDraft = window.ATREquipmentSkillFlow.updateBranch(equipmentBranchDraft,
+    source.dataset.blockId, Number(row.dataset.branchIndex), event.target.dataset.branchField,
+    event.target.type === "checkbox" ? event.target.checked : event.target.value);
+  renderEquipmentBranchBuilder();
+  equipmentBranchStatus.textContent = "Unsaved branch changes.";
+});
+document.getElementById("equipment-branch-builder-discard")?.addEventListener("click", async () => {
+  await refreshEquipmentSkillFlowRuntime();
+  renderEquipmentBranchBuilder(true);
+});
+document.getElementById("equipment-branch-builder-save")?.addEventListener("click", async event => {
+  if (!equipmentBranchDraft) return;
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    const profile = equipmentBranchDraft.profile_id;
+    await apiJson(`/api/equipment/profiles/${encodeURIComponent(profile)}/skill-flow`, {
+      method: "PUT", body: JSON.stringify({flow: equipmentBranchDraft, expected_flow_digest: equipmentBranchDraftDigest}),
+    });
+    if (profile !== selectedEquipmentProfileId) return;
+    await refreshEquipmentSkillFlowRuntime();
+    renderEquipmentBranchBuilder(true);
+    equipmentBranchStatus.textContent = "Branches saved. Ready for the next trial.";
+  } catch (error) {
+    equipmentBranchStatus.textContent = `Save blocked: ${error.message}`;
+  } finally { button.disabled = false; }
+});
+
+const equipmentAgenticBridgeApis = new Map();
+
 async function refreshAgenticRunCapability() {
   if (!btnAgenticRun) return false;
+  const profileId = selectedEquipmentProfileId;
   try {
-    const capability = await apiJson(`/api/equipment/profiles/${encodeURIComponent(selectedEquipmentProfileId)}/agentic-run`);
+    const capability = await apiJson(`/api/equipment/profiles/${encodeURIComponent(profileId)}/agentic-run`);
+    equipmentAgenticBridgeApis.set(profileId, capability.bridge_api || "");
+    if (profileId !== selectedEquipmentProfileId) return false;
     const available = capability.available === true;
     btnAgenticRun.disabled = !available;
     if (!available) setAgenticLiveRunStatus("blocked", "backend unavailable");
@@ -1003,8 +1118,8 @@ async function runEquipmentProfileAction(action, button) {
       const flowPayload = await loadEquipmentSkillFlow();
       const flow = flowPayload.flow || equipmentSkillFlow;
       const readiness = flowPayload.readiness || {};
-      if (!readiness.ready) throw new Error("Agentic Skill Flow is not ready; bind every deployed Skill first.");
-      if (flow?.enabled === false) throw new Error("Registered Agentic Skill Flow is disabled.");
+      const availability = equipmentFlowAvailability(flow, readiness);
+      if (!availability.ready) throw new Error(availability.detail);
       const blocks = Array.isArray(flow?.blocks) ? flow.blocks : [];
       if (!blocks.length) throw new Error("Agentic Skill Flow has no executable blocks.");
 
@@ -1016,7 +1131,14 @@ async function runEquipmentProfileAction(action, button) {
       if (blockers.length) throw new Error(`Profile preflight blocked: ${blockers.join(", ")}`);
 
       setAgenticLiveRunStatus("idle", "confirming");
+      const qmParameters = selectedEquipmentProfileId === "utm_6db4e847e56c439a"
+        ? Object.fromEntries(["x_mm", "y_mm", "z_mm", "end_displacement_mm", "speed_mm_min", "load_range_kgf"]
+            .map(key => [key, Number(document.getElementById("qm-trial-" + key).value)])) : null;
       const warning = [
+        ...(qmParameters ? [
+          `QM100T · ${qmParameters.x_mm} × ${qmParameters.y_mm} × ${qmParameters.z_mm} mm`,
+          `Compression ${qmParameters.end_displacement_mm} mm · ${qmParameters.speed_mm_min} mm/min · ${qmParameters.load_range_kgf} kgf range · Sample 0`
+        ] : []),
         "경고: Lab Equipment Agentic Progress를 LIVE로 실행합니다.",
         `현재 등록된 프로세스의 ${blocks.length}개 Skill이 정식 Lab Equipment Agent와 실제 Windows Worker를 통해 실행되며 장비가 움직일 수 있습니다.`,
         `Profile: ${selectedEquipmentProfileId}`,
@@ -1028,12 +1150,23 @@ async function runEquipmentProfileAction(action, button) {
       }
 
       setAgenticLiveRunStatus("running", `0/${blocks.length}`);
-      const result = await apiJson(`/api/equipment/profiles/${encodeURIComponent(selectedEquipmentProfileId)}/agentic-run`, {
+      const bridgeApi = equipmentAgenticBridgeApis.get(selectedEquipmentProfileId);
+      const result = await apiJson(bridgeApi ? `${bridgeApi}/run`
+        : `/api/equipment/profiles/${encodeURIComponent(selectedEquipmentProfileId)}/agentic-run`, {
         method: "POST",
-        body: JSON.stringify({ runtime_mode: "live", confirm_execute: true }),
+        body: JSON.stringify(bridgeApi
+          ? {confirm_execute: true, parameters: qmParameters || {}, flow_digest: flowPayload.flow_digest}
+          : {runtime_mode: "live", confirm_execute: true,
+              ...(qmParameters ? {qm100t_trial: qmParameters, flow_digest: flowPayload.flow_digest} : {})}),
       });
       if (agenticLiveResetRequested) return;
       await refreshEquipmentSkillFlowRuntime();
+      if (result.data?.equipment_handoff?.status === "stopped") {
+        setAgenticLiveRunStatus("stopped", result.summary);
+        setActionStatus("미접촉 종료", result.summary, "warning");
+        writeLog(result);
+        return;
+      }
       if (!result.ok) throw new Error(result.summary || result.message || "Registered Agentic Skill Flow blocked.");
       const terminalBadge = agenticRunTerminalBadgeView(result);
       setAgenticLiveRunStatus(terminalBadge.state, terminalBadge.detail);
@@ -1072,9 +1205,11 @@ async function stopAgenticProgress() {
   agenticLiveResetRequested = true;
   setBusy(btnAgenticStop, true);
   try {
-    const result = await apiJson(`/api/equipment/profiles/${encodeURIComponent(selectedEquipmentProfileId)}/agentic-run/cancel`, {
+    const bridgeApi = equipmentAgenticBridgeApis.get(selectedEquipmentProfileId);
+    const result = await apiJson(bridgeApi ? `${bridgeApi}/stop`
+      : `/api/equipment/profiles/${encodeURIComponent(selectedEquipmentProfileId)}/agentic-run/cancel`, {
       method: "POST",
-      body: "{}",
+      body: JSON.stringify({confirm_execute: true}),
     });
     if (result?.ok !== true) {
       const physicalStop = result?.physical_stop || {};
@@ -1159,12 +1294,19 @@ function updateProofDashboard() {
   const locatorOk = readinessGates.require_screen_assertions ? Boolean(readinessGates.required_locators_complete) : Boolean(readinessGates.locator_count || !readinessGates.require_screen_assertions);
   const setupOk = Boolean(programOk && locatorOk);
   const missingLocators = Array.isArray(readinessGates.missing_required_locators) ? readinessGates.missing_required_locators.filter(Boolean) : [];
+  if (selectedEquipmentProfileId === "utm_6db4e847e56c439a") {
+    const availability = equipmentFlowAvailability(equipmentSkillFlow, equipmentSkillFlowReadiness);
+    setProofGate("utmProgram", availability.ready ? "registered" : "blocked",
+      `${availability.detail} · QM automatic CSV · live Run preflight required`,
+      availability.ready ? "ready" : "blocked");
+  } else {
   setProofGate(
     "utmProgram",
     setupOk ? "ready" : readinessKnown ? "blocked" : "not checked",
     `program=${readinessGates.utm_program_registered ? "registered" : "missing"} · export_glob=${readinessGates.export_glob_configured ? "set" : "missing"} · locators=${missingLocators.length ? missingLocators.join(", ") : "ready/optional"}`,
     setupOk ? "ready" : readinessKnown ? "blocked" : "idle"
   );
+  }
 
   const visionOk = Boolean(evidenceGates.vision_evidence_complete || checklistOk(evidence, "vision_evidence_frames"));
   setProofGate(

@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>{{ title }}</title>
   <link rel="stylesheet" href="/static/equipment_agent_manager.css" />
+  <link rel="stylesheet" href="/static/equipment_branch_modules.css?v=1" />
 </head>
 <body>
   <main class="equipment-manager-shell">
@@ -17,6 +18,7 @@
       <div class="equipment-manager-header-actions">
         <label>Equipment Profile<select id="equipment-manager-profile"></select></label>
         <button id="equipment-manager-add-skill" class="manager-btn" type="button">+ Block</button>
+        <a class="manager-btn" href="/equipment/teaching" target="_blank" rel="noopener">Expert Teaching</a>
         <button id="equipment-manager-save" class="manager-btn primary" type="button">Save Flow</button>
         <button id="equipment-manager-close" class="manager-btn" type="button">Close</button>
       </div>
@@ -85,6 +87,7 @@
     </section>
   </main>
   <script src="/static/equipment_skill_flow_model.js"></script>
+  <script src="/static/equipment_branch_modules.js"></script>
   <script src="/static/equipment_agent_manager.js"></script>
 </body>
 </html>

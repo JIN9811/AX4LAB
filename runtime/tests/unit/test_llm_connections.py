@@ -257,6 +257,23 @@ async def test_probe_reserves_capacity_and_releases_on_cancellation(tmp_path, mo
         assert not ctx.llm_lease.status()['active']
 
 
+async def test_model_lifecycle_reserves_both_inference_slots(tmp_path):
+    from backends.llm_lease import LLMLeaseCoordinator, LLMLeaseBusy
+    service, ctx = make_service(tmp_path)
+    ctx.llm_lease = LLMLeaseCoordinator()
+    async with service.lifecycle('load'):
+        assert service.public()['busy']
+        with pytest.raises(LLMLeaseBusy):
+            async with ctx.llm_lease.acquire(10, 'inference', wait=False):
+                pytest.fail('model lifecycle must exclude inference')
+    async with ctx.llm_lease.acquire(10, 'inference'):
+        with pytest.raises(LLMLeaseBusy):
+            async with service.lifecycle('unload'):
+                pytest.fail('unload must reject an active inference slot')
+        assert not service.is_busy()
+    assert not ctx.llm_lease.status()['active']
+
+
 async def test_manual_registration_and_removal_never_discover_or_provision(tmp_path, monkeypatch):
     service, ctx = make_service(tmp_path, managed=True)
     requests = []

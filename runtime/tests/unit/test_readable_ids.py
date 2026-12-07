@@ -23,7 +23,7 @@ def clock(monkeypatch):
 
 def test_new_identifiers_show_korean_date_rollover_and_purpose(clock):
     assert re.fullmatch(r"20260913_083025_KST_planning_[0-9a-f]{8}", ids.make_run_id())
-    assert re.fullmatch(r"20260913_083025_KST_Experiment_[0-9a-f]{8}", ids.make_experiment_id())
+    assert re.fullmatch(r"E-[0-9a-f]{16}", ids.make_experiment_id())
     assert re.fullmatch(r"20260913_083025_KST_planning_[0-9a-f]{8}", ids.make_planning_session_id())
 
 

@@ -1,4 +1,4 @@
-"""Host-independent serial service; all effects are explicit lifecycle calls."""
+"""Shared QM/CAS serial sessions with identity-pinned connection restoration."""
 from copy import deepcopy
 import json
 import math
@@ -17,7 +17,8 @@ from .transport import enumerate_ports, open_transport
 
 
 class SerialService:
-    def __init__(self, config_path, log_root, *, catalog_root=None, port_provider=None, transport_factory=None):
+    def __init__(self, config_path, log_root, *, catalog_root=None, port_provider=None, transport_factory=None,
+                 restore_interval_s=1.):
         self.catalog = ModuleCatalog(catalog_root)
         self.store = ProfileStore(config_path)
         self.log_root = Path(log_root)
@@ -25,6 +26,76 @@ class SerialService:
         self.transport_factory = transport_factory or open_transport
         self.sessions = {}
         self.lock = threading.RLock()
+        self.restore_state = {}
+        self.restore_stop = threading.Event()
+        self.restore_thread = None
+        if restore_interval_s is not None:
+            self.restore_thread = threading.Thread(target=self._restore_loop,
+                args=(restore_interval_s,), name='serial-restore', daemon=True)
+            self.restore_thread.start()
+
+    @staticmethod
+    def _restorable(profile):
+        # Reopen known measurement devices only after an explicit connection,
+        # using the saved USB identity and settings revision, never just ttyUSBn.
+        return (profile['module_id'] in {'qm_indicator', 'cas_mwii_plus'}
+                and str(profile['settings'].get('device_id', '')).startswith('usb:'))
+
+    def _restore_loop(self, interval):
+        while not self.restore_stop.wait(interval):
+            try:
+                self.restore_once()
+            except Exception:
+                # A corrupt config or failed OS enumeration must not kill the
+                # recovery loop, mutate the original settings, or affect tests.
+                continue
+
+    def restore_once(self, *, now=None):
+        now = time.monotonic() if now is None else now
+        with self.lock:
+            if self.restore_stop.is_set():
+                return
+            for p in self.store.list():
+                intent = p.get('auto_restore') or {}
+                if not intent.get('enabled') or not self._restorable(p):
+                    continue
+                identity = p['id']
+                state = self.restore_state.setdefault(identity, {'attempts': 0})
+                if (intent.get('revision') != p['revision']
+                        or intent.get('device_id') != p['settings'].get('device_id')):
+                    state['state'] = 'settings_changed'
+                    continue
+                session = self.sessions.get(identity)
+                if session and session.state == 'connected':
+                    # CAS sends weight only after P. An old (or absent) sample
+                    # is normal between requests, not evidence of a dead port.
+                    # Reader I/O errors still enter the recovery path below.
+                    if p['module_id'] == 'cas_mwii_plus':
+                        state.update(state='connected', failures=0)
+                        continue
+                    snapshot = session.snapshot()
+                    age = snapshot.get('age_s')
+                    grace = max(5., 2*float(p['settings']['stale_after_s']))
+                    if ((age is not None and age <= grace)
+                            or (age is None and now-state.get('connected_at', now) <= grace)):
+                        state.update(state='connected', failures=0)
+                        continue
+                if now < state.get('next_attempt', 0):
+                    continue
+                state['attempts'] = state.get('attempts', 0)+1
+                try:
+                    if session is not None:
+                        if session.state == 'connected':
+                            state['failures'] = state.get('failures', 0)+1
+                        session.close()
+                    self.connect(identity, _restoring=True)
+                    state.update(state='connected', last_restored_at=time.time(), last_error=None)
+                except Exception as exc:
+                    failures = state.get('failures', 0)+1
+                    state.update(state='waiting_for_device', failures=failures,
+                        last_error=getattr(exc, 'code', type(exc).__name__))
+                delay = min(30., 2. ** min(state.get('failures', 0)+1, 5))
+                state['next_attempt'] = now+delay
 
     def cached_planning_connections(self):
         """Inspect only host-owned open sessions and never request another measurement."""
@@ -133,9 +204,15 @@ class SerialService:
             if identity in self.sessions:
                 self.sessions.pop(identity).close()
 
-    def connect(self,identity):
+    def connect(self,identity, *, _restoring=False):
         with self.lock:
+            if self.restore_stop.is_set():
+                raise SerialError('disconnected', 'Serial service is shut down')
             p = self.store.get(identity)
+            if not _restoring and self._restorable(p):
+                self.store.connection_intent(identity, {'enabled': True, 'revision': p['revision'],
+                                                       'device_id': p['settings']['device_id']})
+                self.restore_state.setdefault(identity, {'attempts': 0}).update(next_attempt=0, failures=0)
             if identity in self.sessions:
                 if self.sessions[identity].state=='connected':
                     return self.status(identity)
@@ -160,6 +237,9 @@ class SerialService:
             transport = self.transport_factory(active['settings'])
             try:
                 self.sessions[identity] = Session(active,d,transport,parser,self.log_root)
+                if self._restorable(p):
+                    self.restore_state.setdefault(identity, {'attempts': 0}).update(
+                        connected_at=time.monotonic(), state='connected')
             except Exception:
                 transport.close()
                 raise
@@ -168,6 +248,8 @@ class SerialService:
     def disconnect(self,identity):
         with self.lock:
             self.store.get(identity)
+            self.store.connection_intent(identity, {'enabled': False})
+            self.restore_state.pop(identity, None)
             if identity in self.sessions:
                 self.sessions[identity].close()
             return self.status(identity)
@@ -188,7 +270,14 @@ class SerialService:
             else:
                 result = {'state':'disconnected','receive_state':'no_data','needs_reconnect':False,
                           'recording':None,'polling':False,'rx_bytes':0,'tx_bytes':0,'parse_errors':0}
-            return {'schema':'ax4lab.serial_status.v1','profile_id':identity,'saved_revision':p['revision'],**result}
+            restore = deepcopy(self.restore_state.get(identity, {}))
+            restore.update(enabled=bool((p.get('auto_restore') or {}).get('enabled')),
+                           device_id=p['settings'].get('device_id'))
+            restore.setdefault('state', 'pending' if restore['enabled'] else 'disabled')
+            restore.pop('connected_at', None)
+            restore.pop('next_attempt', None)
+            return {'schema':'ax4lab.serial_status.v1','profile_id':identity,'saved_revision':p['revision'],
+                    **result, 'auto_restore': restore}
 
     def latest(self,identity):
         status = self.status(identity)
@@ -252,6 +341,9 @@ class SerialService:
         return path
 
     def shutdown(self):
+        self.restore_stop.set()
+        if self.restore_thread:
+            self.restore_thread.join(timeout=3)
         with self.lock:
             for s in self.sessions.values():
                 s.close()

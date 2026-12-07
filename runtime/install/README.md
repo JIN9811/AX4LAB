@@ -634,11 +634,13 @@ allowlisted handler. If the generated handler is not registered yet, the module
 remains `pending_handler_registration` and uses `runtime.step_complete` until
 explicit `ax4lab module register-generated <module-id>` approval.
 
-Windows PyAutoGUI bridge standalone deployment:
+Windows PyAutoGUI bridge deployment:
 
-Do not copy only `install/windows_pyautogui_bridge_server.py`; recording,
-image matching, the capability lab, and examples require the complete
-`Pyautogui_server_for_window` package. On Windows, run:
+Copy the complete `Pyautogui_server_for_window` package. The worker implementation
+is `Pyautogui_server_for_window/bridge/windows_pyautogui_bridge_server.py`.
+`install/windows_pyautogui_bridge_server.py` is a compatibility entry point for
+checkout imports and commands; it requires the sibling package and is not a
+standalone installer. On Windows, run:
 
 ```text
 Double-click: Pyautogui_server_for_window\INSTALL_WINDOWS_BRIDGE.cmd

@@ -27,6 +27,7 @@ Modification guide:
     <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
     <link rel="stylesheet" href="/static/styles.css?v=20261130-equipment-authoring" />
     <link rel="stylesheet" href="/static/knowledge_source_upload.css?v=2" />
+    <link rel="stylesheet" href="/static/equipment_branch_modules.css?v=1" />
     <style>
       .equipment-candidate-card.selected {
         border-color: var(--ok);
@@ -150,6 +151,19 @@ Modification guide:
             <span id="equipment-command-pill" class="badge idle">idle</span>
           </div>
         </div>
+        <div id="qm100t-trial-settings" class="panel-body" hidden>
+          <details>
+            <summary>QM100T trial parameters</summary>
+            <div class="form-grid">
+              <label>Width · mm<input id="qm-trial-x_mm" type="number" min="0.001" value="50"></label>
+              <label>Length · mm<input id="qm-trial-y_mm" type="number" min="0.001" value="50"></label>
+              <label>Height · mm<input id="qm-trial-z_mm" type="number" min="0.001" value="50"></label>
+              <label>End displacement · mm<input id="qm-trial-end_displacement_mm" type="number" min="0.001" value="35"></label>
+              <label>Speed · mm/min<input id="qm-trial-speed_mm_min" type="number" min="0.1" max="600" value="50"></label>
+              <label>Load range · kgf<select id="qm-trial-load_range_kgf"><option>2000</option><option>5000</option><option>10000</option></select></label>
+            </div>
+          </details>
+        </div>
         <div class="equipment-flow-workbench">
           <article class="equipment-flow-progress-card">
             <div class="equipment-section-heading compact">
@@ -160,6 +174,15 @@ Modification guide:
               <div><strong id="equipment-command-title">Ready for equipment setup</strong><p id="equipment-command-detail">Configure an exact Skill flow, then execute it through the Lab Equipment Agent.</p></div>
             </div>
             <div id="equipment-skill-flow-progress" class="equipment-skill-flow-progress">No bound Skill Flow.</div>
+            <details id="equipment-branch-builder">
+              <summary>Branch module editor</summary>
+              <div id="equipment-branch-builder-slots"></div>
+              <div class="equipment-branch-builder-actions">
+                <button id="equipment-branch-builder-save" type="button">Save branches</button>
+                <button id="equipment-branch-builder-discard" type="button">Reload saved branches</button>
+                <span id="equipment-branch-builder-status">Changes apply to the next trial.</span>
+              </div>
+            </details>
           </article>
         </div>
         <div id="equipment-agentic-progress-stages" class="equipment-agentic-progress-stages">
@@ -185,6 +208,7 @@ Modification guide:
         <article id="equipment-skill-recording" class="panel equipment-work-card" aria-labelledby="equipment-skill-recording-title" tabindex="-1">
           <div class="equipment-section-heading">
             <h2 id="equipment-skill-recording-title">Skill Recording</h2>
+            <a class="btn mini" href="/equipment/teaching" target="_blank" rel="noopener">Expert Teaching</a>
             <button id="btn-equipment-refresh-recordings" class="btn mini" type="button" data-original-text="Refresh">Refresh</button>
           </div>
           {% include "knowledge_source_upload.html" %}
@@ -447,6 +471,7 @@ Modification guide:
     </main>
 
     <script src="/static/equipment_skill_flow_model.js" defer></script>
+    <script src="/static/equipment_branch_modules.js" defer></script>
     <script src="/static/knowledge_source_upload.js?v=2" defer></script>
     <script src="/static/windows_equipment_selection.js?v=20261027-profile-name" defer></script>
     <script src="/static/equipment_computer_use_settings.js?v=20261026-shared-1" defer></script>

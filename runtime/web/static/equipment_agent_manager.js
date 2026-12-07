@@ -24,8 +24,11 @@
   const rawCsvPath = document.getElementById("equipment-raw-csv-path");
   const rawCsvMetadata = document.getElementById("equipment-raw-csv-metadata");
   let flow = null;
+  let flowDigest = "";
   let skills = [];
   let visionTasks = [];
+  let branchConditions = [];
+  let branchTargets = {};
   let agenticTasks = [];
   let flowTemplates = [];
   let flowReadiness = { ready: false, blocks: [] };
@@ -214,6 +217,10 @@
     </div>`;
   }
 
+  function renderBranches(block) {
+    return window.ATREquipmentBranchModules.renderSlot(block, branchConditions, branchTargets);
+  }
+
   function render() {
     const blocks = Array.isArray(flow?.blocks) ? flow.blocks : [];
     const selectedTask = agenticTasks.find((item) => item.task_id === flow?.agentic_task_id);
@@ -250,6 +257,7 @@
               </div>
             </section>
           </div>
+          ${renderBranches(block)}
           <section class="equipment-manager-vision-slot">
             <div class="equipment-manager-slot-title"><span>Vision Slot</span><small>OPTIONAL VERIFICATION</small></div>
             <div class="equipment-manager-form-grid">
@@ -287,8 +295,11 @@
   async function loadFlow() {
     const payload = await requestJson(`/api/equipment/profiles/${encodeURIComponent(profileId())}/skill-flow`);
     flow = payload.flow || window.ATREquipmentSkillFlow.empty(profileId());
+    flowDigest = payload.flow_digest;
     skills = Array.isArray(payload.skills) ? payload.skills : [];
     visionTasks = Array.isArray(payload.vision_tasks) ? payload.vision_tasks : [];
+    branchConditions = payload.branch_conditions || [];
+    branchTargets = payload.branch_targets || {};
     agenticTasks = Array.isArray(payload.agentic_tasks) ? payload.agentic_tasks : [];
     flowTemplates = Array.isArray(payload.flow_templates) ? payload.flow_templates : [];
     flowReadiness = payload.readiness || { ready: false, blocks: [] };
@@ -302,10 +313,13 @@
     saveButton.disabled = true;
     status.textContent = "Validating exact Skill versions and saving the Profile flow.";
     try {
-      const payload = await requestJson(`/api/equipment/profiles/${encodeURIComponent(profileId())}/skill-flow`, { method: "PUT", body: JSON.stringify({ flow }) });
+      const payload = await requestJson(`/api/equipment/profiles/${encodeURIComponent(profileId())}/skill-flow`, { method: "PUT", body: JSON.stringify({ flow, expected_flow_digest: flowDigest }) });
       flow = payload.flow;
+      flowDigest = payload.flow_digest;
       skills = payload.skills || skills;
       visionTasks = payload.vision_tasks || visionTasks;
+      branchConditions = payload.branch_conditions || branchConditions;
+      branchTargets = payload.branch_targets || branchTargets;
       agenticTasks = payload.agentic_tasks || agenticTasks;
       flowTemplates = payload.flow_templates || flowTemplates;
       flowReadiness = payload.readiness || { ready: false, blocks: [] };
@@ -345,6 +359,19 @@
     const blockElement = event.target.closest("[data-block-id]");
     if (!blockElement) return;
     const blockId = blockElement.dataset.blockId;
+    if (event.target.closest("[data-add-branch]")) {
+      const block = flow.blocks.find(item => item.id === blockId);
+      const module = window.ATREquipmentBranchModules.nextModule(block, branchConditions);
+      const condition = module?.condition;
+      const target = module?.targets?.[blockId]?.[0] || branchTargets[blockId]?.[0]?.target;
+      if (condition && target) mutate(window.ATREquipmentSkillFlow.addBranch(flow, blockId, condition, target));
+      return;
+    }
+    const removeBranch = event.target.closest("[data-remove-branch]");
+    if (removeBranch) {
+      mutate(window.ATREquipmentSkillFlow.removeBranch(flow, blockId, Number(removeBranch.dataset.removeBranch)));
+      return;
+    }
     if (event.target.closest("[data-remove]")) mutate(window.ATREquipmentSkillFlow.removeBlock(flow, blockId));
     const move = event.target.closest("[data-move]");
     if (move) mutate(window.ATREquipmentSkillFlow.moveBlock(flow, blockId, Number(move.dataset.move)));
@@ -352,6 +379,13 @@
   blocksHost.addEventListener("change", (event) => {
     const blockElement = event.target.closest("[data-block-id]");
     const field = event.target.dataset.field;
+    const branchField = event.target.dataset.branchField;
+    if (blockElement && branchField) {
+      const index = Number(event.target.closest("[data-branch-index]").dataset.branchIndex);
+      const value = event.target.type === "checkbox" ? event.target.checked : event.target.value;
+      mutate(window.ATREquipmentSkillFlow.updateBranch(flow, blockElement.dataset.blockId, index, branchField, value));
+      return;
+    }
     if (!blockElement || !field) return;
     let value = event.target.type === "checkbox" ? event.target.checked : event.target.value;
     if (field === "skill") {

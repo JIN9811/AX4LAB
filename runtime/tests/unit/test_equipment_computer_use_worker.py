@@ -310,7 +310,7 @@ def test_evidence_program_cannot_disguise_mutating_steps():
     assert not effects
 
 
-def test_worker_http_auth_ownership_and_legacy_standalone(tmp_path, monkeypatch):
+def test_worker_http_auth_ownership_and_legacy_routes(tmp_path, monkeypatch):
     import importlib.util
     import sys
     from pathlib import Path
@@ -354,15 +354,15 @@ def test_worker_http_auth_ownership_and_legacy_standalone(tmp_path, monkeypatch)
         thread.join(3)
 
 
-def test_optional_helpers_absent_standalone_import_and_package_inclusion(tmp_path):
+def test_canonical_source_runs_detached_without_optional_helpers(tmp_path):
     import os
     from pathlib import Path
     import subprocess
     import sys
-    from utils.windows_bridge_release import build_release_package, load_release_manifest
     root = Path(__file__).resolve().parents[2]
+    package_root = root / "Pyautogui_server_for_window"
     standalone = tmp_path / "worker.py"
-    standalone.write_bytes((root / "install/windows_pyautogui_bridge_server.py").read_bytes())
+    standalone.write_bytes((package_root / "bridge/windows_pyautogui_bridge_server.py").read_bytes())
     script = "import runpy; m=runpy.run_path('worker.py',run_name='standalone'); assert m['COMPUTER_USE'] is None; assert m['_capability_catalog']()['computer_use_v1'] is False; assert m['_validate_program_definition']({})['ok'] is False"
     env = {**os.environ, "WINDOWS_PYAUTOGUI_BRIDGE_ARTIFACT_ROOT": str(tmp_path / "artifacts")}
     result = subprocess.run([sys.executable, "-I", "-B", "-c", script], cwd=tmp_path, env=env, capture_output=True, text=True)
@@ -371,11 +371,11 @@ def test_optional_helpers_absent_standalone_import_and_package_inclusion(tmp_pat
     result = subprocess.run([sys.executable, "-I", "-B", "-c", "import sys; sys.path.insert(0, '.'); " + script],
                             cwd=tmp_path, env=env, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
-    package_root = root / "Pyautogui_server_for_window"
-    package = build_release_package(load_release_manifest(package_root=package_root), package_root=package_root)
-    files = {item["path"]: base64.b64decode(item["data_base64"]) for item in package["files"]}
-    for name in ("computer_use_contract.py", "computer_use_runtime.py"):
-        assert files[f"bridge/{name}"] == (package_root / "bridge" / name).read_bytes()
+    result = subprocess.run([sys.executable, "-I", "-B", str(standalone), "--help"],
+                            cwd=tmp_path, env=env, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert "--token-file" in result.stdout
+    assert not (tmp_path / "artifacts").exists()
 
 
 def test_native_unavailable_context_and_registered_program_dispatch():
@@ -412,11 +412,10 @@ def test_program_policy_requires_exact_hash_binding_before_lease(tmp_path, evide
     assert c.state["lease"] is None
 
 
-@pytest.mark.parametrize("packaged", [False, True])
 @pytest.mark.parametrize("evidence", [False, True])
-def test_native_program_hash_check_and_execution_share_immutable_registry(tmp_path, monkeypatch, packaged, evidence):
-    from tests.unit.test_windows_pyautogui_bridge_server_helper import _load_helper_module, _load_packaged_helper_module
-    server = _load_packaged_helper_module() if packaged else _load_helper_module()
+def test_native_program_hash_check_and_execution_share_immutable_registry(tmp_path, monkeypatch, evidence):
+    from tests.unit.test_windows_pyautogui_bridge_server_helper import _load_helper_module
+    server = _load_helper_module()
     assert hasattr(server, "_computer_use_program_scope"), "worker has no hash-bound execution scope"
     sequence = [{"action": "wait_for_file", "pattern": "synthetic.csv", "timeout_s": 1}] if evidence else [{"action": "press", "key": "enter"}]
     definition = {"schema": server.PROGRAM_SCHEMA, "program_id": "bound", "name": "Bound", "sequence": sequence}

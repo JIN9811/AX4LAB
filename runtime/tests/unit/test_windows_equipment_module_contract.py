@@ -6,6 +6,15 @@ from pathlib import Path
 
 
 TOOL_IDS = {
+    "equipment.pyautogui.qm100t_stop",
+    "equipment.pyautogui.collect_qm_raw_csv",
+    "equipment.pyautogui.qm100t_measurement",
+    "equipment.pyautogui.computer_use_acquire",
+    "equipment.pyautogui.computer_use_observe",
+    "equipment.pyautogui.computer_use_act",
+    "equipment.pyautogui.computer_use_status",
+    "equipment.pyautogui.computer_use_verify",
+    "equipment.pyautogui.computer_use_release",
     "equipment.pyautogui.health",
     "equipment.pyautogui.list_programs",
     "equipment.pyautogui.register_program",

@@ -134,7 +134,7 @@ class LLMConnections:
         lease = getattr(self.ctx, 'llm_lease', None)
         try:
             async with (lease.acquire(RECONCILIATION_PRIORITY,
-                                     f'connection-{operation}', wait=False) if lease else nullcontext()):
+                                     f'connection-{operation}', wait=False, exclusive=True) if lease else nullcontext()):
                 yield
         finally:
             self._managing = False
@@ -356,7 +356,7 @@ class LLMConnections:
         lease = getattr(self.ctx, 'llm_lease', None)
         self._probing = True
         try:
-            async with (lease.acquire(RECONCILIATION_PRIORITY, 'connection-check', wait=False) if lease else nullcontext()):
+            async with (lease.acquire(RECONCILIATION_PRIORITY, 'connection-check', wait=False, exclusive=True) if lease else nullcontext()):
                 return await self._probe(provider, raw, role, api_key=api_key)
         finally:
             self._probing = False

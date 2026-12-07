@@ -29,9 +29,13 @@ EDITABLE_ACTIONS = frozenset(
         "wait_until",
         "wait_until_image",
         "wait_until_text",
+        "qm100t_trial_input",
+        "assert_exact_field",
         "wait_for_file",
         "screenshot",
         "set_input_language",
+        "focus_window",
+        "window_move",
     }
 )
 UNTIL_ACTIONS = frozenset({"wait_until", "wait_until_image", "wait_until_text", "wait_for_file"})
@@ -110,6 +114,28 @@ def _validate_action(step_id: str, action: dict[str, Any]) -> list[dict[str, str
         return [_issue(step_id, "action.action", "ACTION_UNSUPPORTED", f"Unsupported action: {name or '(empty)'}")]
 
     issues: list[dict[str, str]] = []
+    if name == "hotkey" and "verify_selection" in action:
+        region = action.get("region")
+        if (action.get("verify_selection") is not True or action.get("keys") != ["ctrl", "a"]
+                or not isinstance(action.get("title"), str) or not action["title"].strip()
+                or not isinstance(region, list) or len(region) != 4
+                or any(type(n) is not int for n in region) or min(region[:2]) < 0 or min(region[2:]) < 1):
+            issues.append(_issue(step_id, "action", "FIELD_SELECTION_INVALID", "Verified selection requires Ctrl+A and a bounded foreground field."))
+    if name == "focus_window":
+        title = action.get("title")
+        if not isinstance(title, str) or not title.strip() or len(title) > 256 or action.get("required") is not True:
+            issues.append(_issue(step_id, "action", "WINDOW_FOCUS_INVALID", "Window focus requires an explicit title and required=true."))
+    if name == "window_move":
+        title = action.get("title")
+        if (not isinstance(title, str) or not title.strip() or len(title) > 256
+                or action.get("required") is not True
+                or any(type(action.get(axis)) is not int or not 0 <= action[axis] <= 32767 for axis in ("x", "y"))):
+            issues.append(_issue(step_id, "action", "WINDOW_MOVE_INVALID", "Window move requires a title, bounded integer coordinates and required=true."))
+    if name == "qm100t_trial_input":
+        from Pyautogui_server_for_window.bridge.qm100t_inputs import definition_error
+        error = definition_error(action, lambda control: _validate_image_candidates(step_id, control))
+        if error:
+            issues.append(_issue(step_id, "action", "QM100T_INPUT_INVALID", error))
     if name == "wait":
         seconds = _finite_number(action.get("seconds", action.get("duration_sec")))
         if seconds is None or not 0 <= seconds <= 30:

@@ -884,6 +884,62 @@ async def test_raw_csv_skill_payload_gets_context_from_agentic_state(tmp_path: P
     }
 
 
+@pytest.fixture
+def qm_registered_profile(tmp_path, monkeypatch):
+    from agents.equipment.qm100t_cycle import PROFILE
+    from utils.equipment_profiles import EquipmentProfileRegistry
+
+    memory = tmp_path / "profile-memory"
+    memory.mkdir()
+    (memory / "equipment_profile_catalog.json").write_text(json.dumps({
+        "profiles": [{"profile_id": PROFILE, "label": "QM100T fixture"}],
+        "selected_profile_id": PROFILE,
+    }), encoding="utf-8")
+    default_registry = EquipmentProfileRegistry.default
+
+    def isolated_registry(_cls, *, memory_root=None):
+        return default_registry(memory_root=memory if memory_root is None else memory_root)
+
+    monkeypatch.setattr(EquipmentProfileRegistry, "default", classmethod(isolated_registry))
+    monkeypatch.setattr(LabEquipmentAgent, "_WORKSPACE_SETTINGS_PATH", memory / "equipment_workspace_settings.json")
+    return PROFILE
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("skill_id,version", [
+    ("qm100t_set_speed_range", "0.5.0"),
+    ("qm100t_set_speed_range", "0.5.2"),
+    ("qm100t_prepare_specimen", "0.5.8"),
+])
+async def test_qm_trial_values_survive_reviewed_skill_version_updates(tmp_path, qm_registered_profile, skill_id, version):
+    tools = ToolRegistry()
+    calls = []
+    tools.register("equipment.pyautogui.run", lambda payload:
+                   calls.append(dict(payload)) or {"ok": True, "status": "completed"})
+    registry = EquipmentSkillRegistry(tmp_path / "skills")
+    registry.create_draft(recording=_saved_recording(), skill_id=skill_id, version=version,
+                          target_profile=qm_registered_profile,
+                          model_snapshot={"provider": "vllm", "model": "test"})
+    package = registry.compile(skill_id, version)
+    registry.validate(skill_id, version)
+    registry.mark_deployed(skill_id, version, bridge_id="equipment-worker",
+                           deployment_sha256=canonical_sha256(package["programs"]))
+    state = _state(mode=Mode.LIVE, experiment_spec={
+        "equipment_agentic_confirm_execute": True,
+        "qm100t_trial": {"test_no": "E-trial", "parameters": {
+            "x_mm": 50.0, "y_mm": 50.0, "z_mm": 50.0,
+            "end_displacement_mm": 35.0, "speed_mm_min": 50.0, "load_range_kgf": 2000}},
+    })
+    result = await LabEquipmentAgent()._run_equipment_skill(state, _CtxStub(tools, "unused"), {
+        "skill_id": skill_id, "version": version, "target_profile": qm_registered_profile,
+        "registry_root": str(tmp_path / "skills"), "skip_profile_vision_preflight": True,
+        "completion_scope": "skill_step"})
+    assert len(calls) == 1, (result.summary, result.data.get("equipment_handoff"))
+    assert calls[0]["runtime_values"]["load_range_kgf"] == "2000"
+    assert calls[0]["runtime_values"]["speed"] == "50"
+    assert calls[0]["runtime_values"]["test_no"] == "E-trial"
+
+
 @pytest.mark.asyncio
 async def test_equipment_flow_passes_saved_windows_csv_path_to_validation_skill(
     tmp_path: Path,
@@ -3417,3 +3473,110 @@ def test_replay_pyautogui_step_trace_enriches_live_visual_and_data_events() -> N
     assert parse["artifact_id"] == "utm-csv-live"
     assert parse["row_count_probe"] == 80
     assert parse["sha256"] == "abc123"
+
+
+@pytest.mark.asyncio
+async def test_qm_priority_stop_keeps_worker_completion_receipt(tmp_path, qm_registered_profile):
+    tools = ToolRegistry()
+    calls = []
+    def queued_run(payload):
+        raise AssertionError('STOP must not enter the monitor queue')
+    tools.register('equipment.pyautogui.run', queued_run)
+    tools.register('equipment.pyautogui.qm100t_stop', lambda payload:
+        calls.append(payload) or {'ok':True, 'status':'completed', 'program_id':payload['program_id']})
+    root = tmp_path / 'skills'
+    registry = EquipmentSkillRegistry(root)
+    registry.create_draft(recording=_saved_recording(), skill_id='qm100t_stop', version='0.5.1',
+        target_profile=qm_registered_profile, model_snapshot={'provider':'vllm','model':'test'})
+    package = registry.compile('qm100t_stop','0.5.1')
+    registry.validate('qm100t_stop','0.5.1')
+    registry.mark_deployed('qm100t_stop','0.5.1',bridge_id='equipment-worker',
+                           deployment_sha256=canonical_sha256(package['programs']))
+    result = await LabEquipmentAgent()._run_equipment_skill(
+        _state(mode=Mode.LIVE, experiment_spec={'equipment_agentic_confirm_execute':True}),
+        _CtxStub(tools,'unused'), {'skill_id':'qm100t_stop','version':'0.5.1',
+        'target_profile':qm_registered_profile, 'registry_root':str(root),
+        'skip_profile_vision_preflight':True,'completion_scope':'skill_step'})
+    assert len(calls) == 1, (result.summary, result.data.get("equipment_handoff"))
+    assert result.success
+    assert result.data['equipment_skill_execution']['state'] == 'COMPLETED'
+
+
+@pytest.mark.asyncio
+async def test_qm_flow_exposes_interlock_reason_and_verified_stop(tmp_path, monkeypatch):
+    from agents.equipment import qm100t_cycle as qm
+    class FailedCycle:
+        def __init__(self, *args): pass
+        async def run(self, *args):
+            error = qm.QMInterlock('QM_SPECIMEN_NO_CONTACT', '시편 미접촉: 10 mm 자동 정지')
+            error.recovery = {'automatic_stop': {'command_ok':True, 'position_stable':True}}
+            raise error
+    monkeypatch.setattr(qm, 'Cycle', FailedCycle)
+    tools = _tools(tmp_path)
+    tools.register_resource('equipment.qm100t_measurement_reader', lambda payload: lambda: None)
+    agent = LabEquipmentAgent()
+    monkeypatch.setattr(agent, '_preflight_skill_flow_resources', lambda **kw: {'ok':True})
+    flow = build_utm_compression_flow_template(qm.PROFILE)
+    flow['agentic_task_id'] = ''
+    for block in flow['blocks']:
+        block['skill'] = {'skill_id': block['id'], 'skill_version':'1.0.0'}
+        block['vision']['enabled'] = False
+    result = await agent._run_equipment_skill_flow(
+        _state(mode=Mode.LIVE, experiment_spec={'equipment_profile_id':qm.PROFILE}),
+        _CtxStub(tools,'unused'), flow, require_entry_handoff=False)
+    assert not result.success
+    assert result.data['equipment_handoff']['failure_code'] == 'QM_SPECIMEN_NO_CONTACT'
+    assert '시편 미접촉' in result.summary
+    assert result.data['recovery']['automatic_stop']['position_stable']
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('outcome', ['normal', 'no_contact', 'measurement_lost', 'stop_unverified', 'return_failed'])
+async def test_qm_edited_branch_skips_to_return2_and_ends_without_csv(tmp_path, monkeypatch, outcome):
+    from agents.equipment import qm100t_cycle as qm
+    calls = []
+    class Cycle:
+        def __init__(self, *args): pass
+        async def run(self, agent, ctx, request):
+            key=request['skill_id'];calls.append(key)
+            if key=='qm100t_monitor' and outcome!='normal':
+                error=qm.QMInterlock('QM_MEASUREMENT_UNAVAILABLE' if outcome=='measurement_lost' else 'QM_SPECIMEN_NO_CONTACT', outcome)
+                error.recovery={'automatic_stop':{'command_ok':True,'position_stable':True},
+                                'no_contact_return_allowed':outcome in {'no_contact', 'return_failed'}}
+                raise error
+            if key=='qm100t_return_2' and outcome=='return_failed':
+                raise qm.QMInterlock('QM_RETURN_FAILED', 'return failed')
+            return AgentResult(success=True,summary='done',data={})
+    monkeypatch.setattr(qm,'Cycle',Cycle)
+    tools = _tools(tmp_path)
+    tools.register_resource('equipment.qm100t_measurement_reader', lambda payload: lambda: None)
+    agent=LabEquipmentAgent()
+    monkeypatch.setattr(agent,'_preflight_skill_flow_resources',lambda **kw:{'ok':True})
+    flow={'profile_id':qm.PROFILE,'flow_id':'branch-test','blocks':[]}
+    for index,key in enumerate(qm.ORDER):
+        flow['blocks'].append({'id':key,'label':key,'skill':{'skill_id':key,'skill_version':'0.5.0'},
+            'agentic':{'completed':'next' if index<len(qm.ORDER)-1 else '__complete__','failed':'__blocked__'},
+            'vision':{'enabled':False}})
+    flow['blocks'][7]['branches']=[{'condition':'qm_no_contact','target':'qm100t_select_return_2','enabled':True}]
+    flow['blocks'][10]['branches']=[{'condition':'qm_no_contact','target':'__stopped__','enabled':True}]
+    result=await agent._run_equipment_skill_flow(_state(mode=Mode.LIVE),_CtxStub(tools,'unused'),flow,require_entry_handoff=False)
+    if outcome=='no_contact':
+        assert calls == list(qm.ORDER[:8])+list(qm.ORDER[9:11])
+        assert result.data['equipment_handoff']['status']=='stopped'
+        assert result.data['trial_outcome']=='aborted_no_contact'
+        assert result.data['equipment_skill_flow_execution']['terminal']=='__stopped__'
+        assert not result.success
+    elif outcome=='measurement_lost':
+        assert calls==list(qm.ORDER[:8])
+        assert result.data['equipment_handoff']['failure_code']=='QM_MEASUREMENT_UNAVAILABLE'
+    elif outcome=='stop_unverified':
+        assert calls==list(qm.ORDER[:8])
+        assert result.data['equipment_handoff']['status']=='blocked'
+    elif outcome=='return_failed':
+        assert calls==list(qm.ORDER[:8])+list(qm.ORDER[9:11])
+        assert result.data['equipment_handoff']['status']=='blocked'
+        assert result.data['equipment_handoff']['failure_code']=='QM_RETURN_FAILED'
+        assert result.data['equipment_skill_flow_execution']['terminal']=='__blocked__'
+    else:
+        assert calls==list(qm.ORDER)
+        assert result.success

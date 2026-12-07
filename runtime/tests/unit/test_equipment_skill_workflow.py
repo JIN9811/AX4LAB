@@ -71,6 +71,33 @@ def test_validate_editable_workflow_rejects_unknown_actions() -> None:
     assert result["issues"][0]["code"] == "ACTION_UNSUPPORTED"
 
 
+def test_validate_editable_workflow_accepts_required_window_focus() -> None:
+    result = validate_editable_workflow(_workflow(_step("focus-main", {
+        "action": "focus_window", "title": "압축시험 시험화면", "required": True,
+    })))
+    assert result["ok"] is True
+    assert result["workflow"]["steps"][0]["action"]["title"] == "압축시험 시험화면"
+
+
+def test_validate_editable_workflow_rejects_unbounded_or_optional_focus() -> None:
+    for action in (
+        {"action": "focus_window", "required": True},
+        {"action": "focus_window", "title": "  ", "required": True},
+        {"action": "focus_window", "title": "압축시험 시험화면"},
+    ):
+        result = validate_editable_workflow(_workflow(_step("focus-main", action)))
+        assert result["ok"] is False
+        assert any(issue["code"] == "WINDOW_FOCUS_INVALID" for issue in result["issues"])
+
+
+def test_validate_editable_workflow_can_position_a_named_dialog() -> None:
+    action = {"action": "window_move", "title": "Input Area", "x": 775, "y": 331, "required": True}
+    assert validate_editable_workflow(_workflow(_step("place-dialog", action)))["ok"]
+    for overrides in ({"title": ""}, {"x": -1}, {"y": "331"}, {"required": False}):
+        result = validate_editable_workflow(_workflow(_step("place-dialog", {**action, **overrides})))
+        assert not result["ok"]
+
+
 def test_validate_editable_workflow_accepts_input_language_action() -> None:
     result = validate_editable_workflow(
         _workflow(

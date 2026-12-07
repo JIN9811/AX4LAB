@@ -1,9 +1,9 @@
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 from pathlib import Path
-import re
 
 import pytest
 
@@ -79,26 +79,22 @@ def test_release_package_rejects_file_larger_than_limit(tmp_path: Path) -> None:
         build_release_package(manifest, package_root=package_root, max_file_bytes=4)
 
 
-def test_repository_release_updates_canonical_launch_files() -> None:
+def test_repository_update_delta_contains_canonical_bytes_for_its_manifest() -> None:
     package_root = Path(__file__).resolve().parents[2] / "Pyautogui_server_for_window"
     manifest = load_release_manifest(package_root=package_root)
+    package = build_release_package(manifest, package_root=package_root)
 
-    assert "release_manifest.json" in manifest["files"]
-    assert "START_WINDOWS_BRIDGE.cmd" in manifest["files"]
-    assert "scripts/install_bridge.ps1" in manifest["files"]
-    assert "scripts/bridge_supervisor.py" in manifest["files"]
-    assert "scripts/start_supervisor.ps1" in manifest["files"]
-    assert "scripts/run_bridge.ps1" in manifest["files"]
+    assert [item["path"] for item in package["files"]] == manifest["files"]
+    assert {"release_manifest.json", "bridge/windows_pyautogui_bridge_server.py"} <= set(manifest["files"])
+    assert package["version"] == manifest["version"]
+    for item in package["files"]:
+        assert base64.b64decode(item["data_base64"], validate=True) == (package_root / item["path"]).read_bytes()
 
 
-def test_worker_release_version_is_loaded_from_manifest_instead_of_source_literal() -> None:
-    root = Path(__file__).resolve().parents[2]
-    package_root = root / "Pyautogui_server_for_window"
+def test_worker_release_version_is_loaded_from_active_package_manifest(tmp_path, monkeypatch) -> None:
+    from tests.unit.test_windows_pyautogui_bridge_server_helper import _load_helper_module
 
-    for path in (
-        package_root / "bridge" / "windows_pyautogui_bridge_server.py",
-        root / "install" / "windows_pyautogui_bridge_server.py",
-    ):
-        source = path.read_text(encoding="utf-8")
-        assert re.search(r'^BRIDGE_RELEASE_VERSION = "[^"]+"$', source, re.MULTILINE) is None
-        assert "release_manifest.json" in source
+    (tmp_path / "release_manifest.json").write_text(json.dumps({"version": "2099.01.02.3"}), encoding="utf-8")
+    monkeypatch.setenv("ATR_WINDOWS_BRIDGE_PACKAGE_ROOT", str(tmp_path))
+
+    assert _load_helper_module().BRIDGE_RELEASE_VERSION == "2099.01.02.3"

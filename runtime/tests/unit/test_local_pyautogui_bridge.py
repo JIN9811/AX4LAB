@@ -12,13 +12,10 @@ import pytest
 from utils.local_pyautogui_bridge import LocalPyAutoGUIBridgeSupervisor
 
 
-@pytest.mark.parametrize('server_relative', [
-    'Pyautogui_server_for_window/bridge/windows_pyautogui_bridge_server.py',
-    'install/windows_pyautogui_bridge_server.py',
-])
-def test_managed_raw_csv_plan_and_reservation_stay_outside_source(tmp_path, monkeypatch, server_relative):
+def test_managed_raw_csv_plan_and_reservation_stay_outside_source(tmp_path, monkeypatch):
     from tests.unit.test_runtime_worker_origins import bound_layout
     paths, _, _ = bound_layout(tmp_path)
+    server_relative = 'Pyautogui_server_for_window/bridge/windows_pyautogui_bridge_server.py'
     source = paths.runtime_root / server_relative
     source.parent.mkdir(parents=True, exist_ok=True)
     source.write_bytes((Path(__file__).resolve().parents[2] / server_relative).read_bytes())
@@ -31,9 +28,12 @@ def test_managed_raw_csv_plan_and_reservation_stay_outside_source(tmp_path, monk
               for p in paths.runtime_root.rglob('*')}
     exercised = []
     def inspect_launch(command, **options):
-        # Exercise the actual standalone callee with only the supervisor's child
+        # Exercise the actual canonical callee with only the supervisor's child
         # environment. Never enter main(), HTTP serving, GUI or device execution.
+        assert Path(command[1]) == source
         with monkeypatch.context() as child:
+            # We are loading a temporary source as an import, not a script.
+            child.setattr(sys, 'dont_write_bytecode', True)
             for key in tuple(os.environ):
                 child.delenv(key)
             for key, value in options['env'].items():

@@ -107,6 +107,22 @@ def register_equipment_tools(
         return str(payload.get("equipment_profile_id") or scoped_equipment_profile_id()
                    or EquipmentProfileStore(memory_root).selected_id())
 
+    def qm100t_measurement_reader(payload):
+        if runtime_profile(payload) != 'utm_6db4e847e56c439a':
+            raise ValueError('QM measurement requires its reviewed equipment profile')
+        # Pin the worker for the whole cycle, so changing the GUI selection cannot
+        # silently replace the measurement source during a test.
+        selected = selected_bridge(payload).pin_computer_use_transport(payload)
+        from .qm100t_measurement import QMMeasurementReader
+        def optional_serial_owner():
+            owner = registry.resource('serial.equipment_owner')
+            return owner() if callable(owner) else owner
+        return QMMeasurementReader(lambda: selected.qm100t_measurement(payload), optional_serial_owner)
+
+    registry.register_resource('equipment.qm100t_measurement_reader', qm100t_measurement_reader)
+    registry.register('equipment.pyautogui.qm100t_measurement',
+                      lambda payload: qm100t_measurement_reader(payload or {})())
+
     def computer_use_call(operation, payload):
         payload = dict(payload or {})
         profile_id = runtime_profile(payload)
@@ -184,6 +200,20 @@ def register_equipment_tools(
         registry.register(f"equipment.pyautogui.{name}",
                           lambda payload, method=name: getattr(selected_bridge(payload or {}), method)(dict(payload or {})),
                           device="equipment:windows_pyautogui" if name in {"run", "capture_locator"} else None)
+
+    def qm100t_stop(payload):
+        # A long read-only GUI monitor owns the normal device queue. STOP must
+        # reach the worker immediately, using only the deployed stop program.
+        if (runtime_profile(payload) != "utm_6db4e847e56c439a"
+                or payload.get("program_id") not in {"qm100t_stop_0_5_1_segment_001",
+                    "qm100t_stop_0_5_2_segment_001", "qm100t_stop_0_5_3_segment_001"}
+                or payload.get("runtime_mode") != "live"
+                or payload.get("confirm_execute") is not True
+                or "sequence" in payload):
+            return {"ok": False, "failure_code": "QM_STOP_SCOPE_INVALID"}
+        return selected_bridge(payload).run(dict(payload))
+
+    registry.register("equipment.pyautogui.qm100t_stop", qm100t_stop)
     registry.register("equipment.pyautogui.utm_profile", lambda payload: selected_bridge(payload or {}).utm_profile_status())
     for operation in ("acquire", "observe", "act", "status", "verify", "release"):
         registry.register(f"equipment.pyautogui.computer_use_{operation}",

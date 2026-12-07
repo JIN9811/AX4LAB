@@ -66,8 +66,8 @@ def make_run_id(purpose: str = "planning") -> str:
 
 
 def make_experiment_id() -> str:
-    """Create a unique experiment identifier."""
-    return _readable_id("Experiment")
+    """Create a compact test number shared by records, instruments, and exports."""
+    return f"E-{token_hex(8)}"
 
 
 def make_planning_session_id() -> str:

@@ -2903,10 +2903,13 @@ def _new_update_manager() -> UpdateManager:
 
 
 def _restart_command() -> list[str]:
+    # Opening the status page is an initial-launch choice. An unattended update
+    # must not steal focus from the equipment application or create another tab.
+    arguments = [argument for argument in sys.argv[1:] if argument != "--open-browser"]
     if bool(getattr(sys, "frozen", False)):
-        return [sys.executable, *sys.argv[1:]]
+        return [sys.executable, *arguments]
     server_path = _bridge_package_root() / "bridge" / "windows_pyautogui_bridge_server.py"
-    return [sys.executable, str(server_path), *sys.argv[1:]]
+    return [sys.executable, str(server_path), *arguments]
 
 
 def _launch_self_updater(mode: str, prepared: dict[str, Any]) -> dict[str, Any]:
@@ -3289,6 +3292,8 @@ ALLOWED_SEQUENCE_ACTIONS = frozenset({
     "locate_image",
     "wait_until_image",
     "assert_text",
+    "qm100t_trial_input",
+    "assert_exact_field",
     "wait_until_text",
     "click",
     "double_click",
@@ -3360,9 +3365,386 @@ def _inline_image_candidates_error(step: dict[str, Any]) -> str:
     return ""
 
 
+
+# BEGIN GENERATED QM INPUT CONTRACT c7fb95971bbf68f6cad3f11bba5f65a84e4b36ecfb3068f9bf8a7154ebfe2b33
+"""Resolve bounded QM settings using only controls in the registered worker program."""
+from decimal import Decimal
+import re
+_qm_ACTION = 'qm100t_trial_input'
+_qm_RANGES = (2000, 5000, 10000)
+_qm_MIN_SPEED, _qm_MAX_SPEED = (Decimal('0.1'), Decimal('600'))
+_qm_SPEED_PATTERN = '[0-9]{1,3}(?:\\.[0-9]{1,8})?'
+
+def _qm_field_matches(actual, expected, kind='text'):
+    """Compare complete field values, accepting numeric display formatting only."""
+    if not isinstance(actual, str) or not isinstance(expected, str):
+        return False
+    actual, expected = (actual.strip(), expected.strip())
+    if kind == 'text':
+        return bool(expected) and actual == expected
+    pattern = '[0-9]+(?:\\.[0-9]+)?'
+    if kind == 'decimal':
+        return bool(re.fullmatch(pattern, actual) and re.fullmatch(pattern, expected) and (Decimal(actual) == Decimal(expected)))
+    if kind == 'dimensions':
+        pattern = '(' + pattern + ')\\s*[xX×*]\\s*(' + pattern + ')'
+        a, e = (re.fullmatch(pattern, actual), re.fullmatch(pattern, expected))
+        return bool(a and e and all((Decimal(x) == Decimal(y) for x, y in zip(a.groups(), e.groups()))))
+    return False
+
+def _qm_definition_error(action, validate_crop):
+    field = action.get('field')
+    if field in {'speed', 'test_no', 'sample_no', 'x', 'y', 'z', 'end_disp'} and set(action) == {'action', 'field'}:
+        return ''
+    choices = action.get('controls')
+    if field != 'load_range_kgf' or set(action) != {'action', 'field', 'controls'} or (not isinstance(choices, dict)) or (set(choices) != {str(r) for r in _qm_RANGES}):
+        return 'QM100T requires a speed or recorded load range field'
+    for label, control in choices.items():
+        if not isinstance(control, dict) or control.get('action') != 'click' or control.get('target') != 'range_' + label or (control.get('required') is not True) or (control.get('coordinate_fallback') is not False) or (not control.get('image_candidates')) or (set(control) != {'action', 'target', 'required', 'coordinate_fallback', 'image_candidates', 'region'}):
+            return 'Invalid recorded QM100T range control'
+        region = control['region']
+        if not isinstance(region, list) or len(region) != 4 or any((type(n) is not int for n in region)) or (min(region[:2]) < 0) or (min(region[2:]) < 1) or validate_crop(control):
+            return 'Invalid QM100T range reference or screen region'
+    return ''
+
+def _qm_materialize(sequence, values, *, validate_crop):
+    resolved = []
+    for action in sequence:
+        if action.get('action') != _qm_ACTION:
+            resolved.append(action)
+            continue
+        issue = _qm_definition_error(action, validate_crop)
+        if issue:
+            raise ValueError(issue)
+        field = action['field']
+        value = values.get(field)
+        if field in {'test_no', 'sample_no', 'x', 'y', 'z', 'end_disp'}:
+            pattern = '[A-Za-z0-9_-]{1,80}' if field == 'test_no' else '[0-9]+(?:\\.[0-9]{1,8})?'
+            if not isinstance(value, str) or not re.fullmatch(pattern, value):
+                raise ValueError('Invalid QM trial field')
+            if field == 'sample_no' and value != '0':
+                raise ValueError('A new QM trial uses sample number 0')
+            if field in {'x', 'y', 'z', 'end_disp'} and (not 0 < Decimal(value) <= 10000):
+                raise ValueError('QM dimension is out of bounds')
+            resolved.append({'action': 'write', 'text': value})
+        elif field == 'speed':
+            if not isinstance(value, str) or not re.fullmatch(_qm_SPEED_PATTERN, value) or (not _qm_MIN_SPEED <= Decimal(value) <= _qm_MAX_SPEED):
+                raise ValueError('Missing or invalid reviewed speed in mm/min')
+            resolved.append({'action': 'write', 'text': value})
+        else:
+            if not isinstance(value, str) or value not in action['controls']:
+                raise ValueError('Missing or unsupported reviewed range in kgf')
+            resolved.append(action['controls'][value])
+    return resolved
+# END GENERATED QM INPUT CONTRACT
+
+def _selection_covers_field(start, end, text):
+    # Numeric masked edits can select empty mask positions beyond WM_GETTEXT.
+    return start == 0 and len(text.encode("utf-16-le")) // 2 <= end < 511
+
+
+def _win_focused_text(window_id, *, select_all=False):
+    """WM_GETTEXT reads the focused edit, including horizontally hidden text."""
+    import ctypes
+    from ctypes import wintypes
+    user = ctypes.WinDLL('user32', use_last_error=True)
+    class GUIInfo(ctypes.Structure):
+        _fields_ = [('cbSize', wintypes.DWORD), ('flags', wintypes.DWORD)] + [
+            (name, wintypes.HWND) for name in ('hwndActive', 'hwndFocus', 'hwndCapture',
+                'hwndMenuOwner', 'hwndMoveSize', 'hwndCaret')] + [('rcCaret', wintypes.RECT)]
+    user.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user.GetGUIThreadInfo.argtypes = [wintypes.DWORD, ctypes.POINTER(GUIInfo)]
+    user.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+    user.GetAncestor.restype = wintypes.HWND
+    user.SendMessageTimeoutW.argtypes = [wintypes.HWND, wintypes.UINT, ctypes.c_size_t,
+        ctypes.c_void_p, wintypes.UINT, wintypes.UINT, ctypes.POINTER(ctypes.c_size_t)]
+    user.SendMessageTimeoutW.restype = ctypes.c_ssize_t
+    info = GUIInfo(); info.cbSize = ctypes.sizeof(info)
+    hwnd = int(window_id)
+    thread = user.GetWindowThreadProcessId(hwnd, None)
+    if not thread or not user.GetGUIThreadInfo(thread, ctypes.byref(info)) or not info.hwndFocus:
+        raise ValueError('Focused field unavailable')
+    if user.GetAncestor(info.hwndFocus, 2) != hwnd:
+        raise ValueError('Focused control belongs to another window')
+    text = ctypes.create_unicode_buffer(512)
+    copied = ctypes.c_size_t()
+    if not user.SendMessageTimeoutW(info.hwndFocus, 0x000D, len(text), ctypes.cast(text, ctypes.c_void_p),
+                                   2, 250, ctypes.byref(copied)) or copied.value >= 511:
+        raise ValueError('Field text unavailable or exceeds read limit')
+    if select_all:
+        result = ctypes.c_size_t()
+        # Standard edit selection avoids application-specific Ctrl+A handlers.
+        if not user.SendMessageTimeoutW(info.hwndFocus, 0x00B1, 0, ctypes.c_void_p(-1),
+                                       2, 250, ctypes.byref(result)):
+            raise ValueError('Field selection unavailable')
+        start, end = wintypes.DWORD(0xFFFFFFFF), wintypes.DWORD(0xFFFFFFFF)
+        if not user.SendMessageTimeoutW(info.hwndFocus, 0x00B0, ctypes.addressof(start), ctypes.cast(ctypes.byref(end), ctypes.c_void_p),
+                                       2, 250, ctypes.byref(result)):
+            raise ValueError('Field selection readback unavailable')
+        if not _selection_covers_field(start.value, end.value, text.value):
+            raise ValueError(f'Complete field selection was not confirmed: start={start.value}, end={end.value}, length={len(text.value)}')
+    return text.value
+
+
+def _read_focused_field(title, region, *, select_all=False):
+    """Only read a native edit wholly inside the declared field and foreground window."""
+    try:
+        with COMPUTER_USE.native_dpi_context():
+            before = COMPUTER_USE._windows_context()
+            focus = before.get('focus_rect')
+            x,y,w,h = region
+            if (before['window_title'] != title or not focus or
+                    not (x <= focus[0] and y <= focus[1] and focus[2] > 0 and focus[3] > 0
+                         and focus[0]+focus[2] <= x+w and focus[1]+focus[3] <= y+h)):
+                return {'ok':False, 'reason':'focus_outside_declared_field'}
+            text = (_win_focused_text(before['window_id'], select_all=True) if select_all
+                    else _win_focused_text(before['window_id']))
+            after = COMPUTER_USE._windows_context()
+            if any(before[k] != after[k] for k in ('window_id','window_title','focus_rect','window_rect','dpi')):
+                return {'ok':False, 'reason':'focus_changed'}
+            return {'ok':True, 'text':text}
+    except ValueError as exc:
+        return {'ok':False, 'reason':str(exc)}
+    except Exception:
+        return {'ok':False, 'reason':'native_field_read_unavailable'}
+
+
+def _native_field_rect_matches(rect, region):
+    x, y, w, h = rect
+    rx, ry, rw, rh = region
+    return all(abs(a-b) <= 8 for a, b in zip((x, y, x+w, y+h), (rx, ry, rx+rw, ry+rh)))
+
+
+def _win_region_text(window_id, region):
+    """Read a visible native control at the declared field; never focus or edit it."""
+    import ctypes
+    from ctypes import wintypes
+    user = ctypes.WinDLL('user32', use_last_error=True)
+    callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    user.EnumChildWindows.argtypes = [wintypes.HWND, callback_type, wintypes.LPARAM]
+    user.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+    user.IsWindowVisible.argtypes = [wintypes.HWND]
+    user.SendMessageTimeoutW.argtypes = [wintypes.HWND, wintypes.UINT, ctypes.c_size_t,
+        ctypes.c_void_p, wintypes.UINT, wintypes.UINT, ctypes.POINTER(ctypes.c_size_t)]
+    user.SendMessageTimeoutW.restype = ctypes.c_ssize_t
+    found = []
+    @callback_type
+    def visit(hwnd, _):
+        rect = wintypes.RECT()
+        if user.IsWindowVisible(hwnd) and user.GetWindowRect(hwnd, ctypes.byref(rect)):
+            bounds = [rect.left, rect.top, rect.right-rect.left, rect.bottom-rect.top]
+            if _native_field_rect_matches(bounds, region):
+                text = ctypes.create_unicode_buffer(512)
+                copied = ctypes.c_size_t()
+                if user.SendMessageTimeoutW(hwnd, 0x000D, len(text), ctypes.cast(text, ctypes.c_void_p),
+                                            2, 250, ctypes.byref(copied)) and len(text.value) < 511:
+                    found.append(text.value)
+        return True
+    user.EnumChildWindows(int(window_id), visit, 0)
+    if len(found) != 1:
+        raise ValueError('A unique native field was not found')
+    return found[0]
+
+
+def _read_native_field(title, region):
+    try:
+        with COMPUTER_USE.native_dpi_context():
+            before = COMPUTER_USE._windows_context()
+            if before['window_title'] != title:
+                return {'ok': False, 'reason': 'wrong_foreground_window'}
+            text = _win_region_text(before['window_id'], region)
+            after = COMPUTER_USE._windows_context()
+            if any(before[k] != after[k] for k in ('window_id', 'window_title', 'window_rect', 'dpi')):
+                return {'ok': False, 'reason': 'window_changed'}
+            return {'ok': True, 'text': text}
+    except Exception:
+        return {'ok': False, 'reason': 'native_field_unavailable'}
+
+
+_QM_NATIVE_SESSION = uuid4().hex
+_QM_METER_REGIONS = {'load': [200, 797, 191, 28], 'disp1': [665, 797, 207, 28],
+                     'disp2': [1723, 517, 177, 22]}
+_QM_IDENTITY_REGIONS = {'test_no': [1194, 250, 218, 22], 'sample_no': [1194, 307, 218, 22]}
+_QM_RANGE_REGIONS = {1000: [1493, 644, 168, 35], 2000: [1676, 644, 168, 35],
+                     5000: [1493, 678, 168, 35], 10000: [1676, 678, 168, 35]}
+
+
+def _qm100t_radio_state(screen, cx, cy):
+    """Read the reviewed ActiveX radio glyph; unknown/covered is never checked."""
+    def brightness(dx, dy):
+        rgb = screen.getpixel((cx+dx, cy+dy))
+        return sum(rgb[:3])/3
+    ring = [brightness(dx, dy) for dx, dy in [(-6, 0), (5, 0), (0, -6), (0, 5)]]
+    if not all(80 <= value < 220 for value in ring):
+        return None
+    center = [brightness(dx, dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1)]
+    if all(value < 80 for value in center):
+        return True
+    if all(value >= 220 for value in center):
+        return False
+    return None
+
+
+def _qm100t_visual_range(controls):
+    # These legacy ActiveX radios expose native captions but no BM_GETCHECK.
+    # Optional readback: an obscured range panel cannot interrupt a running test.
+    try:
+        from PIL import ImageGrab
+        with COMPUTER_USE.native_dpi_context():
+            before = COMPUTER_USE._windows_context()
+            if before['window_title'] != '압축시험 시험화면':
+                return None
+            screen = ImageGrab.grab().convert('RGB')
+            selected = []
+            for value, region in _QM_RANGE_REGIONS.items():
+                matches = [c for c in controls if c.get('visible') and c['text'].strip() == f'{value}kgf'
+                           and _native_field_rect_matches(c['rect'], region)]
+                if len(matches) != 1:
+                    return None
+                x, y, _, _ = matches[0]['rect']
+                state = _qm100t_radio_state(screen, x+6, y+17)
+                if state is None:
+                    return None
+                if state:
+                    selected.append(value)
+            after = COMPUTER_USE._windows_context()
+            if (len(selected) != 1 or any(before[k] != after[k] for k in
+                    ('window_id', 'window_title', 'window_rect', 'dpi'))):
+                return None
+            return selected[0]
+    except Exception:
+        return None
+
+
+def _qm100t_native_snapshot():
+    """Read the reviewed QM window without activating, clicking or selecting it."""
+    import ctypes
+    from ctypes import wintypes
+    user = ctypes.WinDLL('user32', use_last_error=True)
+    callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    user.EnumWindows.argtypes = [callback_type, wintypes.LPARAM]
+    user.EnumChildWindows.argtypes = [wintypes.HWND, callback_type, wintypes.LPARAM]
+    user.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+    user.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user.IsWindowVisible.argtypes = [wintypes.HWND]
+    user.IsHungAppWindow.argtypes = [wintypes.HWND]
+    user.SendMessageTimeoutW.argtypes = [wintypes.HWND, wintypes.UINT, ctypes.c_size_t,
+        ctypes.c_void_p, wintypes.UINT, wintypes.UINT, ctypes.POINTER(ctypes.c_size_t)]
+    user.SendMessageTimeoutW.restype = ctypes.c_ssize_t
+    windows = []
+    @callback_type
+    def visit_window(hwnd, _):
+        title = ctypes.create_unicode_buffer(512)
+        user.GetWindowTextW(hwnd, title, len(title))
+        if title.value == '압축시험 시험화면' and user.IsWindowVisible(hwnd):
+            windows.append(hwnd)
+        return True
+    with COMPUTER_USE.native_dpi_context():
+        user.EnumWindows(visit_window, 0)
+        if len(windows) != 1:
+            raise ValueError('qm_window_missing_or_ambiguous')
+        hwnd = windows[0]
+        def context():
+            rect, pid = wintypes.RECT(), wintypes.DWORD()
+            if (not user.GetWindowRect(hwnd, ctypes.byref(rect))
+                    or not user.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                    or user.IsHungAppWindow(hwnd)):
+                raise ValueError('qm_window_unresponsive')
+            return [pid.value, rect.left, rect.top, rect.right, rect.bottom]
+        before = context()
+        controls, failed = [], []
+        started = time.monotonic()
+        @callback_type
+        def visit_control(child, _):
+            if time.monotonic()-started > .75:
+                failed.append('native_read_timeout')
+                return False
+            rect = wintypes.RECT()
+            if not user.GetWindowRect(child, ctypes.byref(rect)):
+                return True
+            text, cls, copied = ctypes.create_unicode_buffer(512), ctypes.create_unicode_buffer(128), ctypes.c_size_t()
+            if not user.SendMessageTimeoutW(child, 0x000D, len(text), ctypes.cast(text, ctypes.c_void_p),
+                                           2, 100, ctypes.byref(copied)) or copied.value >= 511:
+                return True
+            user.GetClassNameW(child, cls, len(cls))
+            item = {'rect': [rect.left, rect.top, rect.right-rect.left, rect.bottom-rect.top],
+                    'text': text.value, 'class': cls.value, 'visible': bool(user.IsWindowVisible(child))}
+            # BM_GETCHECK is a read-only message. Never send BM_CLICK or focus messages.
+            if 'radio' in cls.value.lower() or cls.value.lower() == 'button':
+                checked = ctypes.c_size_t()
+                if user.SendMessageTimeoutW(child, 0x00F0, 0, None, 2, 100, ctypes.byref(checked)):
+                    item['checked'] = checked.value == 1
+            controls.append(item)
+            return True
+        user.EnumChildWindows(hwnd, visit_control, 0)
+        if failed or context() != before:
+            raise ValueError(failed[0] if failed else 'qm_window_changed')
+        return {'session_id': f'{_QM_NATIVE_SESSION}:{hwnd}:{before[0]}', 'controls': controls}
+
+
+def _qm100t_measurement():
+    """A fresh native display sample; auxiliary serial is not involved."""
+    snapshot = {}
+    try:
+        snapshot = _qm100t_native_snapshot()
+        controls = snapshot['controls']
+        def field(region):
+            found = [c['text'].strip() for c in controls if c.get('visible')
+                     and _native_field_rect_matches(c['rect'], region)]
+            if len(found) != 1:
+                raise ValueError('qm_numeric_field_missing_or_ambiguous')
+            return found[0]
+        values = {}
+        if field([407, 796, 32, 35]) != 'kgf' or field([891, 796, 38, 35]) != 'mm':
+            raise ValueError('qm_meter_units_unconfirmed')
+        for name, region in _QM_METER_REGIONS.items():
+            raw = field(region)
+            if not re.fullmatch(r'[+-]?\d+(?:\.\d+)?', raw):
+                raise ValueError('qm_numeric_field_invalid')
+            value = float(raw)
+            if not (-1e9 < value < 1e9):
+                raise ValueError('qm_numeric_field_out_of_bounds')
+            values[name] = value
+        ranges = [int(c['text'].strip().removesuffix('kgf')) for c in controls
+                  if c.get('checked') and re.fullmatch(r'(1000|2000|5000|10000)kgf', c['text'].strip())]
+        values['load_range'] = ranges[0] if len(ranges) == 1 else _qm100t_visual_range(controls)
+        return {'ok': True, 'status': 'ready', 'measurement': {
+            'source': 'windows_native', 'valid': True, 'session_id': snapshot['session_id'],
+            'received_at': time.time(), 'values': values,
+            'units': {'load': 'kgf', 'load_range': 'kgf', 'disp1': 'mm', 'disp2': 'mm'},
+            'identity': {name: field(region) for name, region in _QM_IDENTITY_REGIONS.items()}}}
+    except Exception as exc:
+        return {'ok': False, 'status': 'blocked', 'failure_code': 'QM_MEASUREMENT_UNAVAILABLE',
+                'message': str(exc) if isinstance(exc, ValueError) else 'qm_native_read_unavailable',
+                'readback': [c for c in snapshot.get('controls', []) if
+                    ('kgf' in c.get('text', '') or 'mm' in c.get('text', '')
+                     or (c['rect'][0] >= 1450 and 550 <= c['rect'][1] <= 750))]}
+
+
 def _action_parameter_error(step: dict[str, Any]) -> str:
     """Return a stable validation message for one bounded bridge action."""
     action = str(step.get("action") or "").strip()
+    if action == "hotkey" and "verify_selection" in step:
+        region = step.get("region")
+        if (step.get("verify_selection") is not True or step.get("keys") != ["ctrl", "a"]
+                or not isinstance(step.get("title"), str) or not step["title"].strip()
+                or not isinstance(region, list) or len(region) != 4
+                or any(type(n) is not int for n in region) or min(region[:2]) < 0 or min(region[2:]) < 1):
+            return "Verified selection requires Ctrl+A and a bounded foreground field"
+    if action == "qm100t_trial_input":
+        return _qm_definition_error(step, _inline_image_candidates_error)
+    if action == "assert_exact_field":
+        if type(step.get("timeout_s", 0)) not in (int, float) or not 0 <= step.get("timeout_s", 0) <= 10:
+            return "Exact field timeout must be within 0..10 seconds"
+        if step.get("match_type", "text") not in {"text", "decimal", "dimensions"}:
+            return "Invalid exact field comparison type"
+        region = step.get("region")
+        if (not isinstance(region, list) or len(region) != 4 or
+                any(type(n) is not int for n in region) or min(region[:2]) < 0 or min(region[2:]) < 1):
+            return "assert_exact_field requires a bounded field region"
+        if not all(isinstance(step.get(k), str) and step[k].strip() for k in ("title", "expected_text")):
+            return "assert_exact_field requires a foreground window title and an expected value"
     try:
         image_error = _inline_image_candidates_error(step)
         if image_error:
@@ -3785,6 +4167,201 @@ def _public_pairing_status() -> dict[str, Any]:
     return {"paired": bool(status.get("paired")), "status": str(status.get("status") or "unpaired")}
 
 
+def _process_input_integrity(pid: int) -> dict[str, Any]:
+    """Read process integrity metadata; never expose or modify its token."""
+    import ctypes
+    from ctypes import wintypes
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    security = ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    security.OpenProcessToken.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)]
+    security.GetTokenInformation.argtypes = [wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID,
+        wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
+    security.GetSidSubAuthorityCount.argtypes = [wintypes.LPVOID]
+    security.GetSidSubAuthorityCount.restype = ctypes.POINTER(ctypes.c_ubyte)
+    security.GetSidSubAuthority.argtypes = [wintypes.LPVOID, wintypes.DWORD]
+    security.GetSidSubAuthority.restype = ctypes.POINTER(wintypes.DWORD)
+    process = kernel.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION.
+    if not process:
+        return {"available":False, "error":ctypes.get_last_error()}
+    token = wintypes.HANDLE()
+    try:
+        if not security.OpenProcessToken(process, 8, ctypes.byref(token)):  # TOKEN_QUERY.
+            return {"available":False, "error":ctypes.get_last_error()}
+        result = {"available":True, "pid":pid}
+        needed = wintypes.DWORD()
+        for field, category in (("elevated",20), ("ui_access",26)):
+            value = wintypes.DWORD()
+            if security.GetTokenInformation(token, category, ctypes.byref(value), ctypes.sizeof(value), ctypes.byref(needed)):
+                result[field] = bool(value.value)
+        security.GetTokenInformation(token, 25, None, 0, ctypes.byref(needed))
+        if 0 < needed.value <= 4096:
+            buffer = ctypes.create_string_buffer(needed.value)
+            if security.GetTokenInformation(token, 25, buffer, len(buffer), ctypes.byref(needed)):
+                sid = ctypes.cast(buffer, ctypes.POINTER(ctypes.c_void_p)).contents.value
+                count = security.GetSidSubAuthorityCount(sid).contents.value
+                if count:
+                    result["integrity_rid"] = security.GetSidSubAuthority(sid, count - 1).contents.value
+        return result
+    finally:
+        if token: kernel.CloseHandle(token)
+        kernel.CloseHandle(process)
+
+
+def _desktop_input_diagnostics() -> dict[str, Any]:
+    """Read Windows input-desktop availability without switching desktops or access rights."""
+    if sys.platform != "win32":
+        return {"available": False, "reason": "not_windows"}
+    try:
+        import ctypes
+        from ctypes import wintypes
+        user = ctypes.WinDLL("user32", use_last_error=True)
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        user.OpenInputDesktop.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        user.OpenInputDesktop.restype = wintypes.HANDLE
+        user.GetThreadDesktop.argtypes = [wintypes.DWORD]
+        user.GetThreadDesktop.restype = wintypes.HANDLE
+        user.CloseDesktop.argtypes = [wintypes.HANDLE]
+        user.GetUserObjectInformationW.argtypes = [wintypes.HANDLE, ctypes.c_int,
+            wintypes.LPVOID, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
+        kernel.GetCurrentThreadId.restype = wintypes.DWORD
+        user.GetProcessWindowStation.restype = wintypes.HANDLE
+        def name(handle):
+            text = ctypes.create_unicode_buffer(256)
+            needed = wintypes.DWORD()
+            if not user.GetUserObjectInformationW(handle, 2, text, ctypes.sizeof(text), ctypes.byref(needed)):
+                return None
+            return text.value
+        result = {"worker_desktop": name(user.GetThreadDesktop(kernel.GetCurrentThreadId()))}
+        result["worker_integrity"] = _process_input_integrity(os.getpid())
+        user.GetForegroundWindow.restype = wintypes.HWND
+        user.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+        user.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+        foreground = user.GetForegroundWindow()
+        if foreground:
+            pid = wintypes.DWORD()
+            user.GetWindowThreadProcessId(foreground, ctypes.byref(pid))
+            title = ctypes.create_unicode_buffer(256)
+            user.GetWindowTextW(foreground, title, len(title))
+            result["foreground_title"] = title.value
+            result["foreground_integrity"] = _process_input_integrity(pid.value)
+        result["window_station"] = name(user.GetProcessWindowStation())
+        session = wintypes.DWORD()
+        kernel.ProcessIdToSessionId.argtypes = [wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
+        if kernel.ProcessIdToSessionId(os.getpid(), ctypes.byref(session)):
+            result["process_session_id"] = session.value
+            wts = ctypes.WinDLL("wtsapi32", use_last_error=True)
+            buffer = ctypes.c_void_p()
+            size = wintypes.DWORD()
+            wts.WTSQuerySessionInformationW.argtypes = [wintypes.HANDLE, wintypes.DWORD,
+                ctypes.c_int, ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(wintypes.DWORD)]
+            wts.WTSFreeMemory.argtypes = [ctypes.c_void_p]
+            if wts.WTSQuerySessionInformationW(None, session.value, 8, ctypes.byref(buffer), ctypes.byref(size)):
+                try:
+                    if size.value >= ctypes.sizeof(ctypes.c_int):
+                        state = ctypes.cast(buffer, ctypes.POINTER(ctypes.c_int)).contents.value
+                        result["session_connection_state"] = {
+                            0:"active", 1:"connected", 2:"connect_query", 3:"shadow",
+                            4:"disconnected", 5:"idle", 6:"listen", 7:"reset", 8:"down", 9:"init"
+                        }.get(state, "unknown")
+                finally:
+                    wts.WTSFreeMemory(buffer)
+        desktop = user.OpenInputDesktop(0, False, 1)  # DESKTOP_READOBJECTS only.
+        result["open_input_error"] = 0 if desktop else ctypes.get_last_error()
+        if desktop:
+            try:
+                result["input_desktop"] = name(desktop)
+            finally:
+                user.CloseDesktop(desktop)
+        result["available"] = bool(result.get("input_desktop") and
+            result["input_desktop"] == result["worker_desktop"])
+        clip = wintypes.RECT()
+        if user.GetClipCursor(ctypes.byref(clip)):
+            result["cursor_clip"] = [clip.left, clip.top, clip.right, clip.bottom]
+        return result
+    except Exception as exc:
+        return {"available": False, "reason": exc.__class__.__name__}
+
+
+def _set_pointer_position(pyautogui: Any, x: int, y: int) -> int | None:
+    if sys.platform != "win32":
+        pyautogui.moveTo(x, y)
+        return None
+    import ctypes
+    pyautogui.failSafeCheck()
+    user = ctypes.WinDLL("user32", use_last_error=True)
+    user.SetCursorPos.argtypes = [ctypes.c_int, ctypes.c_int]
+    user.SetCursorPos.restype = ctypes.c_int
+    ctypes.set_last_error(0)
+    # PyAutoGUI's Windows wrapper discards this BOOL; retain the OS refusal.
+    return None if user.SetCursorPos(x, y) else ctypes.get_last_error()
+
+
+def _send_pointer_move(x: int, y: int) -> dict[str, int]:
+    """Queue one mouse move, without any button, keyboard or privilege change."""
+    import ctypes
+    from ctypes import wintypes
+    user = ctypes.WinDLL("user32", use_last_error=True)
+    left, top, width, height = (user.GetSystemMetrics(i) for i in (76, 77, 78, 79))
+    if width <= 0 or height <= 0 or not (left <= x < left + width and top <= y < top + height):
+        raise ValueError("Pointer target is outside the virtual desktop")
+    class MouseInput(ctypes.Structure):
+        _fields_ = [('dx', wintypes.LONG), ('dy', wintypes.LONG),
+                    ('mouseData', wintypes.DWORD), ('dwFlags', wintypes.DWORD),
+                    ('time', wintypes.DWORD), ('dwExtraInfo', ctypes.c_size_t)]
+    class Input(ctypes.Structure):
+        _fields_ = [('type', wintypes.DWORD), ('mi', MouseInput)]
+    event = Input(0, MouseInput(int((x - left + .5) * 65536 / width),
+        int((y - top + .5) * 65536 / height), 0, 0xC001, 0, 0))  # MOVE | ABSOLUTE | VIRTUALDESK.
+    user.SendInput.argtypes = [wintypes.UINT, ctypes.POINTER(Input), ctypes.c_int]
+    user.SendInput.restype = wintypes.UINT
+    ctypes.set_last_error(0)
+    sent = int(user.SendInput(1, ctypes.byref(event), ctypes.sizeof(event)))
+    return {"sent": sent, "error": 0 if sent == 1 else ctypes.get_last_error()}
+
+
+def _move_pointer_verified(pyautogui: Any, x: int, y: int, *, trace: list | None = None) -> dict[str, Any] | None:
+    """Do not click at an old location when the native OS silently rejects movement."""
+    expected = [int(x), int(y)]
+    observed = None
+    error = None
+    recovery = None
+    diagnostic = None
+    try:
+        native_error = _set_pointer_position(pyautogui, *expected)
+        error = None if native_error is None else "SetCursorPos:" + str(native_error)
+        observed = [int(value) for value in pyautogui.position()]
+        if observed == expected and native_error in (None, 0):
+            return None
+        if native_error == 0:
+            diagnostic = _desktop_input_diagnostics()
+            if (diagnostic.get("available") is True and diagnostic.get("window_station") == "WinSta0"
+                    and diagnostic.get("session_connection_state") == "active"):
+                pyautogui.failSafeCheck()
+                recovery = _send_pointer_move(*expected)
+                if recovery["sent"] == 1:
+                    for _ in range(3):
+                        time.sleep(.03)
+                        observed = [int(value) for value in pyautogui.position()]
+                        if observed == expected:
+                            error = None
+                            break
+                if trace is not None:
+                    trace.append({"step":"POINTER_MOVE_RECOVERY", "status":"ok" if error is None else "blocked",
+                        "detail":f"one move-only SendInput; sent={recovery['sent']}; target={expected}; observed={observed}"})
+    except Exception as exc:
+        error = exc.__class__.__name__
+    if observed == expected and error is None:
+        return None
+    return {"ok": False, "failure_code": "PYAUTOGUI_POINTER_DELIVERY_FAILED",
+            "message": "Pointer did not reach the resolved target; no click was sent.",
+            "target_coordinate": expected, "observed_coordinate": observed,
+            "input_error": error, "desktop_input": diagnostic or _desktop_input_diagnostics(),
+            "pointer_recovery": recovery}
+
+
 def _health() -> dict[str, Any]:
     pyautogui, error = _load_pyautogui()
     platform_status = _desktop_platform_status()
@@ -3819,6 +4396,7 @@ def _health() -> dict[str, Any]:
         "bridge": "windows_pyautogui",
         "auth": {"token_required": True, "authenticated": True},
         "screen": {"width": int(width), "height": int(height)},
+        "desktop_input": _desktop_input_diagnostics(),
         "pyautogui": {"available": True, "failsafe": bool(pyautogui.FAILSAFE), "pause": float(pyautogui.PAUSE)},
         "dependencies": dependencies,
         "demo_assets": demo_assets,
@@ -4366,7 +4944,8 @@ def _best_inline_image_match(
 
         screenshot = pyautogui.screenshot()
         screen_rgb = np.asarray(screenshot.convert("RGB"))
-        screen = cv2.cvtColor(screen_rgb, cv2.COLOR_RGB2GRAY)
+        screen_gray = cv2.cvtColor(screen_rgb, cv2.COLOR_RGB2GRAY)
+        screen_bgr = cv2.cvtColor(screen_rgb, cv2.COLOR_RGB2BGR)
     except Exception:
         return False, None
 
@@ -4375,7 +4954,9 @@ def _best_inline_image_match(
     anchored_best_score = float("-inf")
     global_best_score = float("-inf")
     for candidate_path, candidate, information_score in candidates:
-        template = cv2.imread(candidate_path, cv2.IMREAD_GRAYSCALE)
+        color_sensitive = candidate.get("grayscale") is False
+        screen = screen_bgr if color_sensitive else screen_gray
+        template = cv2.imread(candidate_path, cv2.IMREAD_COLOR if color_sensitive else cv2.IMREAD_GRAYSCALE)
         if template is None:
             continue
         region = candidate.get("region")
@@ -4393,7 +4974,7 @@ def _best_inline_image_match(
         confidence = float(candidate.get("confidence", 0.9))
         crop_origin = candidate.get("crop_origin")
         if (
-            float(information_score) >= 12.0
+            not color_sensitive and float(information_score) >= 12.0
             and isinstance(crop_origin, (list, tuple))
             and len(crop_origin) == 2
         ):
@@ -4403,6 +4984,10 @@ def _best_inline_image_match(
                 and origin_y >= 0
                 and origin_x + template_width <= screen.shape[1]
                 and origin_y + template_height <= screen.shape[0]
+                and (not isinstance(region, (list, tuple)) or len(region) != 4
+                     or (origin_x >= offset_x and origin_y >= offset_y
+                         and origin_x + template_width <= offset_x + width
+                         and origin_y + template_height <= offset_y + height))
             ):
                 recorded_region = screen[
                     origin_y : origin_y + template_height,
@@ -4464,8 +5049,18 @@ def _locate_on_screen(pyautogui: Any, locator: dict[str, Any], *, run_id: str, s
         if not isinstance(raw_candidate, dict):
             continue
         candidate = dict(raw_candidate)
-        if search_region is not None and "region" not in candidate:
-            candidate["region"] = list(search_region)
+        if search_region is not None:
+            region = candidate.get("region")
+            if isinstance(region, (list, tuple)) and len(region) == 4:
+                rx, ry, rw, rh = search_region
+                cx, cy, cw, ch = (int(value) for value in region)
+                x, y = max(rx, cx), max(ry, cy)
+                width, height = min(rx+rw, cx+cw)-x, min(ry+rh, cy+ch)-y
+                if width <= 0 or height <= 0:
+                    continue
+                candidate["region"] = [x, y, width, height]
+            else:
+                candidate["region"] = list(search_region)
         encoded = str(candidate.get("png_base64") or "")
         expected_sha = str(candidate.get("sha256") or "").lower()
         if not encoded or not re.fullmatch(r"[0-9a-f]{64}", expected_sha):
@@ -4979,6 +5574,32 @@ def _execute_protocol_sequence_impl(
 ) -> dict[str, Any]:
     sequence = _program_sequence(program_id, payload)
     program = _all_programs().get(program_id, {})
+    if any(s.get("action") == "qm100t_trial_input" for s in sequence):
+        reviewed = program_id in {
+            "qm100t_prepare_specimen_0_5_0_segment_001", "qm100t_prepare_specimen_0_5_1_segment_001",
+            "qm100t_prepare_specimen_0_5_2_segment_001",
+            "qm100t_prepare_specimen_0_5_3_segment_001",
+            "qm100t_prepare_specimen_0_5_4_segment_001",
+            "qm100t_prepare_specimen_0_5_5_segment_001",
+            "qm100t_prepare_specimen_0_5_6_segment_001",
+            "qm100t_prepare_specimen_0_5_7_segment_001",
+            "qm100t_prepare_specimen_0_5_8_segment_001",
+            "qm100t_set_speed_range_0_5_0_segment_001", "qm100t_set_speed_range_0_5_1_segment_001",
+            "qm100t_set_speed_range_0_5_2_segment_001",
+            "qm100t_set_speed_range_0_5_3_segment_001"}
+        legacy_test = program_id == "qm100t_set_speed_range_0_3_0_segment_001" and payload.get("runtime_mode") == "test"
+        if (not (reviewed or legacy_test) or program.get("managed_by") != "atr_equipment_skill"
+                or program.get("integrity_ok") is not True
+                or sequence != program.get("sequence")
+                or (payload.get("runtime_mode") == "live" and payload.get("confirm_execute") is not True)):
+            return {"ok": False, "failure_code": "QM100T_TRIAL_SCOPE_INVALID"}
+        try:
+            values = payload.get("runtime_values")
+            if not isinstance(values, dict):
+                raise ValueError("Missing confirmed trial values")
+            sequence = _qm_materialize(sequence, values, validate_crop=_inline_image_candidates_error)
+        except (ValueError, TypeError, ImportError):
+            return {"ok": False, "failure_code": "QM100T_TRIAL_INPUT_INVALID"}
     require_assertions = bool(REQUIRE_UTM_SCREEN_ASSERTIONS or payload.get("require_screen_assertions"))
     last_successful_click = False
     held_buttons = held_buttons if held_buttons is not None else set()
@@ -5036,6 +5657,43 @@ def _execute_protocol_sequence_impl(
                 return failure
         if action_name in {"", "health"}:
             add(step_name, "ok")
+            continue
+        if action_name == "assert_exact_field":
+            target = (action.get("target") or "field")
+            expected = action.get("expected_text")
+            required_key = re.fullmatch(r"\{([A-Za-z][A-Za-z0-9_]*)\}", expected or "") if isinstance(expected,str) else None
+            if required_key:
+                values = payload.get("runtime_values")
+                expected = values.get(required_key.group(1)) if isinstance(values,dict) else None
+            ok = False
+            actual, read_backend = None, "unavailable"
+            if not _action_parameter_error(action) and isinstance(expected,str) and expected.strip():
+                deadline = time.monotonic() + float(action.get("timeout_s", 0))
+                while True:
+                    try:
+                        x,y,w,h = action["region"]
+                        width,height = pyautogui.size()
+                        if (x+w <= width and y+h <= height and pyautogui.getActiveWindowTitle() == action["title"]):
+                            native = _read_focused_field(action["title"], action["region"])
+                            if native["ok"]:
+                                available, actual, read_backend = True, native["text"], "native_focused_field"
+                            else:
+                                native = _read_native_field(action["title"], action["region"])
+                                if native["ok"]:
+                                    available, actual, read_backend = True, native["text"], "native_field"
+                                else:
+                                    available, actual, read_backend = _ocr_text_from_screen(pyautogui, {"region":action["region"]})
+                            ok = available and _qm_field_matches(actual, expected, action.get("match_type", "text")) and pyautogui.getActiveWindowTitle() == action["title"]
+                    except Exception:
+                        ok = False
+                    if ok or time.monotonic() >= deadline:
+                        break
+                    time.sleep(0.05)
+            detail = (json.dumps({"field":target,"actual":actual,"backend":read_backend}, ensure_ascii=False)
+                      if action.get("include_readback") is True else str(target))
+            add(step_name, "ok" if ok else "blocked", detail)
+            if not ok:
+                return {"ok":False,"failure_code":"UI_EXACT_FIELD_UNCONFIRMED","message":f"Field unconfirmed: {target}"}
             continue
         if action_name == "focus_window":
             focused, detail = _focus_window(pyautogui, action, payload, program)
@@ -5208,8 +5866,14 @@ def _execute_protocol_sequence_impl(
             elif resolved and resolved.get("kind") == "image":
                 center = pyautogui.center(resolved["box"])
                 clicks = int(action.get("clicks", 2 if action_name == "double_click" else 3 if action_name == "triple_click" else 1))
+                delivery_failure = _move_pointer_verified(pyautogui, center.x, center.y, trace=trace)
+                if delivery_failure:
+                    add(step_name, "blocked", delivery_failure["message"])
+                    return delivery_failure
                 pyautogui.click(center.x, center.y, clicks=clicks, interval=float(action.get("interval_sec", 0.0)), button=str(action.get("button") or "left"))
                 add(step_name, "ok", str(locator.get("target") or locator.get("image_path") or "image"))
+                trace[-1].update(target_coordinate=[int(center.x), int(center.y)],
+                    matched_box=[int(value) for value in resolved["box"]], sent_at_unix=time.time())
                 last_successful_click = True
                 failure = popup_failure(f"{step_name}_POPUP_AFTER")
                 if failure:
@@ -5228,6 +5892,10 @@ def _execute_protocol_sequence_impl(
                     str((before_artifact or {}).get("artifact_id") or "coordinate_before"),
                 )
                 clicks = int(action.get("clicks", 2 if action_name == "double_click" else 3 if action_name == "triple_click" else 1))
+                delivery_failure = _move_pointer_verified(pyautogui, int(locator["x"]), int(locator["y"]), trace=trace)
+                if delivery_failure:
+                    add(step_name, "blocked", delivery_failure["message"])
+                    return delivery_failure
                 pyautogui.click(
                     int(locator["x"]),
                     int(locator["y"]),
@@ -5414,6 +6082,15 @@ def _execute_protocol_sequence_impl(
             add(step_name, "ok", f"layout={target['layout_id']}; typing_mode={target['typing_mode']}")
             continue
         if action_name == "hotkey":
+            if action.get("verify_selection") is True:
+                selection = (_read_focused_field(action["title"], action["region"], select_all=True)
+                             if not _action_parameter_error(action) else {"ok": False, "reason": "invalid_field_scope"})
+                add(step_name, "ok" if selection["ok"] else "blocked",
+                    "native field selection verified" if selection["ok"] else selection.get("reason", "selection unavailable"))
+                if not selection["ok"]:
+                    return {"ok": False, "failure_code": "UI_FIELD_SELECTION_UNCONFIRMED",
+                            "message": "The entire focused field must be selected before typing"}
+                continue
             keys = action.get("keys") if isinstance(action.get("keys"), list) else []
             if not keys:
                 add(step_name, "warning", "hotkey keys missing")
@@ -6667,19 +7344,26 @@ def _summarize_execute_audit_events(events: list[dict[str, Any]]) -> dict[str, A
         },
     }
 
-def _request_log_payload() -> dict[str, Any]:
+def _request_log_payload(sequence_id: str = "") -> dict[str, Any]:
+    from collections import deque
+    if sequence_id and not re.fullmatch(r"[A-Za-z0-9_.:-]{1,192}", sequence_id):
+        return {"ok": False, "failure_code": "INVALID_AUDIT_SEQUENCE", "events": []}
     log_path = ARTIFACT_ROOT / "bridge_requests.jsonl"
-    events: list[dict[str, Any]] = []
+    recent = deque(maxlen=100)
     if log_path.exists():
-        for line in log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-100:]:
-            if not line.strip():
-                continue
-            try:
-                item = json.loads(line)
-            except json.JSONDecodeError:
-                item = {"raw": line}
-            if isinstance(item, dict):
-                events.append(item)
+        # Status polling must not hide an immutable dispatch receipt. Stream the
+        # durable audit and retain only the requested sequence's bounded window.
+        with log_path.open(encoding="utf-8", errors="replace") as stream:
+            for line in stream:
+                if not line.strip():
+                    continue
+                try:
+                    item = json.loads(line)
+                except json.JSONDecodeError:
+                    item = {"raw": line}
+                if isinstance(item, dict) and (not sequence_id or item.get("sequence_id") == sequence_id):
+                    recent.append(item)
+    events = list(recent)
     recent_paths = [str(event.get("path") or "") for event in events if isinstance(event, dict) and str(event.get("path") or "").strip()]
     execute_summary = _summarize_execute_audit_events(events)
     last_execute_at = ""
@@ -6777,6 +7461,7 @@ def _run_program1(sequence_id: str) -> dict[str, Any]:
 
 def _run_custom_sequence(sequence_id: str, payload: dict[str, Any], *, program_id: str = "custom_sequence") -> dict[str, Any]:
     """Execute an operator-supplied JSON sequence without promoting it to UTM handoff evidence."""
+    started_at = time.time()
     trace: list[dict[str, Any]] = []
 
     def step(name: str, status: str, detail: str = "") -> None:
@@ -6796,6 +7481,7 @@ def _run_custom_sequence(sequence_id: str, payload: dict[str, Any], *, program_i
             "sequence_id": sequence_id,
             "program_id": program_id,
             "program_type": "operator_sequence",
+            "worker_started_at_unix": started_at,
             "failure_code": "PYAUTOGUI_NOT_INSTALLED",
             "requires_install": True,
             "message": "PyAutoGUI is not installed. Install with: py -m pip install pyautogui",
@@ -6807,7 +7493,7 @@ def _run_custom_sequence(sequence_id: str, payload: dict[str, Any], *, program_i
     screen_artifacts: list[dict[str, Any]] = []
     result = _execute_protocol_sequence(
         pyautogui,
-        program_id="custom_sequence",
+        program_id=program_id,
         payload=payload,
         run_id=run_id,
         specimen_id=specimen_id,
@@ -6825,10 +7511,14 @@ def _run_custom_sequence(sequence_id: str, payload: dict[str, Any], *, program_i
         "sequence_id": sequence_id,
         "program_id": program_id,
         "program_type": "operator_sequence",
+        "worker_started_at_unix": started_at,
         "output_artifacts": screen_artifacts,
         "step_trace": trace,
         "failure_code": None if ok else str(result.get("failure_code") or "CUSTOM_SEQUENCE_FAILED"),
         "message": result.get("message", "") if isinstance(result, dict) else "",
+        **({key: result.get(key) for key in (
+            "target_coordinate", "observed_coordinate", "input_error", "desktop_input", "pointer_recovery")}
+           if result.get("failure_code") == "PYAUTOGUI_POINTER_DELIVERY_FAILED" else {}),
     }
 
 
@@ -7490,6 +8180,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/health":
             self._send(200, _health())
             return
+        if path == "/qm100t/measurement":
+            self._send(200, _qm100t_measurement())
+            return
         if path == "/update/status":
             self._send(200, UPDATE_MANAGER.status())
             return
@@ -7517,7 +8210,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, _utm_readiness())
             return
         if path == "/request-log":
-            self._send(200, _request_log_payload())
+            self._send(200, _request_log_payload(str((query.get("sequence_id") or [""])[0])))
             return
         if path == "/recordings":
             self._send(200, {"ok": True, "recordings": RECORDING_MANAGER.list()})

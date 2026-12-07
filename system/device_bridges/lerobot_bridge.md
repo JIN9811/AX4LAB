@@ -67,10 +67,11 @@ own scientific intent and Guardian/operator policy remains authoritative.
 
 The installed `lerobot@1.0.0` Bridge Module has one runtime bridge identity,
 `lerobot_bridge`. Manipulation and Vision Agent Packages pin this same dependency;
-opening it in Device Bridges shows ten internal capability groups: profiles/ports,
-ActiveCam, teleoperation, recording, training, rollout, replay, datasets/policies,
-Isaac sidecars, and visualization. These are components of one bridge, not separate
-devices or an agent execution pipeline.
+opening it in Device Bridges shows capability groups for profiles/ports, B601
+saved tasks, ActiveCam, teleoperation, recording, training, rollout, replay,
+datasets/policies, Isaac sidecars, and visualization. The [B601 saved Tasks
+connector](../../runtime/device_bridges/lerobot/README.md#b601-saved-tasks-connector)
+uses the existing task documents and run history owned by the Tasks console.
 
 Canonical implementation and registration are
 [`device_bridges/lerobot/bridge.py`](../../runtime/device_bridges/lerobot/bridge.py) and

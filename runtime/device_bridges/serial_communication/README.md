@@ -34,6 +34,18 @@ unique serial number cannot provide the same physical-identity guarantee.
 If different hardware reuses an unchanged port name, Set rejects rebinding;
 create a new profile for the replacement device.
 
+For QM and CAS adapters with a saved USB identity, **Connect** also remembers
+the connection intent. Server restart or transport failure reconnects that same
+adapter, even if its `/dev/ttyUSBn` number changes. Retries use bounded backoff
+(up to 30 seconds). **Disconnect** disables automatic restoration, including
+after a server restart. Changing saved settings requires an explicit reconnect;
+recovery does not silently apply a different settings revision.
+
+CAS sends a measurement only in response to **Read once** or explicit polling.
+An idle or stale CAS sample does not close a healthy connection. Reconnection
+itself sends no print, zero, tare or setup command and does not restart polling
+or recording. A fresh read is still required to obtain a current weight.
+
 ## Modules
 
 `modules/<name>/module.yaml`, `protocol.py`, and an optional local icon constitute

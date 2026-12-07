@@ -7,6 +7,21 @@ import re
 from pathlib import Path, PureWindowsPath
 
 
+def preflight_qm_raw_csv(bridge, payload=None):
+    """Inspect the existing worker's auto-save contract without collecting data."""
+    payload = dict(payload or {})
+    failure = bridge._live_precheck(require_execute=True, payload=payload)
+    if failure:
+        return failure
+    if not bridge.config.enabled:
+        return {"ok":False,"failure_code":"QM_BRIDGE_DISABLED"}
+    result = bridge._live_get("equipment.pyautogui.raw_preflight", "/raw-data/settings", payload)
+    saved = result.get("settings") or {}
+    ok = (result.get("ok") is True and bool(saved.get("directory"))
+          and saved.get("filename_template") == "Compression_{test_no}_{sample_no}.csv")
+    return {"ok":ok,"non_actuating":True,"failure_code":"" if ok else "QM_RAW_SETTINGS_UNAVAILABLE"}
+
+
 def collect_qm_raw_csv(bridge, payload: dict) -> dict:
     tool = "equipment.pyautogui.collect_qm_raw_csv"
 

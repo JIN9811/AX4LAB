@@ -15,8 +15,9 @@ from utils.equipment_vision_tasks import EQUIPMENT_VISION_TASK_IDS, get_equipmen
 
 FLOW_SCHEMA = "atr.equipment_skill_flow.v1"
 STORE_SCHEMA = "atr.equipment_skill_flows.v1"
-TERMINALS = frozenset({"__complete__", "__blocked__"})
-ROUTE_TARGETS = frozenset({"next", *TERMINALS})
+TERMINALS = frozenset({"__complete__", "__blocked__", "__stopped__"})
+ROUTE_TARGETS = frozenset({"next", "__complete__", "__blocked__"})
+from device_bridges.lab_equipment.branches import BRANCH_CONDITIONS
 BLOCK_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$")
 VISION_OUTCOMES = ("detected", "not_detected", "timeout", "error")
 
@@ -244,7 +245,36 @@ def normalize_equipment_skill_flow(
             raise EquipmentSkillFlowError(f"{block_id}.vision.detected cannot complete before the final block")
         if is_last and (block["agentic"]["completed"] == "next" or block["vision"]["detected"] == "next"):
             raise EquipmentSkillFlowError(f"{block_id} cannot route next after the final block")
+        branches = item.get("branches", [])
+        if not isinstance(branches, list) or len(branches) > len(BRANCH_CONDITIONS):
+            raise EquipmentSkillFlowError(f"{block_id}.branches must contain unique supported conditions")
+        normalized_branches, conditions = [], set()
+        for branch in branches:
+            if (not isinstance(branch, dict) or set(branch)-{"condition", "target", "enabled", "label"}
+                    or branch.get("condition") not in BRANCH_CONDITIONS
+                    or branch["condition"] in conditions or type(branch.get("enabled", True)) is not bool):
+                raise EquipmentSkillFlowError(f"{block_id} has an invalid or duplicate branch condition")
+            conditions.add(branch["condition"])
+            normalized_branches.append({"condition": branch["condition"],
+                "target": _clean_id(branch.get("target"), field=f"{block_id}.branch.target")
+                    if branch.get("target") not in TERMINALS else branch["target"],
+                "enabled": branch.get("enabled", True)})
+            if 'label' in branch:
+                label = branch['label']
+                if not isinstance(label, str) or len(label) > 160 or any(ord(c) < 32 for c in label):
+                    raise EquipmentSkillFlowError(f"{block_id}.branch.label must be printable text up to 160 characters")
+                if label.strip():
+                    normalized_branches[-1]['label'] = label.strip()
+        if normalized_branches:
+            block["branches"] = normalized_branches
         blocks.append(block)
+
+    positions = {block["id"]: index for index, block in enumerate(blocks)}
+    for index, block in enumerate(blocks):
+        for branch in block.get("branches", []):
+            target = branch["target"]
+            if target == "__complete__" or (target not in TERMINALS and positions.get(target, -1) <= index):
+                raise EquipmentSkillFlowError(f"{block['id']} branch must target a later block or a non-result terminal")
 
     try:
         version = max(1, int(raw.get("version") or 1))
@@ -327,6 +357,11 @@ class EquipmentSkillFlowStore:
         return {"ok": True, "flow": deepcopy(flow), "path": str(self.path), "migration_notes": notes}
 
     @staticmethod
+    def branch_target(block: dict[str, Any], conditions: dict[str, bool]) -> str | None:
+        return next((branch["target"] for branch in block.get("branches", [])
+                     if branch.get("enabled", True) and conditions.get(branch["condition"]) is True), None)
+
+    @staticmethod
     def phase_target(flow: dict[str, Any], block_id: str, phase: str, outcome: str) -> str:
         """Resolve one bounded target for an execution phase."""
         blocks = flow.get("blocks") if isinstance(flow.get("blocks"), list) else []
@@ -375,6 +410,17 @@ class EquipmentSkillFlowStore:
             if index == 0:
                 edges.append({"source": "flow_supervisor", "target": skill_node, "condition": "dispatch"})
             edges.append({"source": skill_node, "target": "__blocked__", "condition": "failed"})
+            branches = [b for b in block.get("branches", []) if b.get("enabled", True)]
+            if branches:
+                branch_node = f"{block['id']}.branch"
+                nodes.append({"id": branch_node, "label": "Conditional branch", "kind": "decision",
+                    "position": {"x": 280+index*260, "y": 500},
+                    "metadata": {"block_id": block["id"], "branches": deepcopy(branches)}})
+                edges.append({"source": skill_node, "target": branch_node, "condition": "branch"})
+                for branch in branches:
+                    target = branch["target"]
+                    edges.append({"source": branch_node, "target": target if target in TERMINALS else f"{target}.skill",
+                                  "condition": branch.get('label') or BRANCH_CONDITIONS[branch["condition"]]["label"]})
             if block["vision"]["enabled"]:
                 vision_node = f"{block['id']}.vision"
                 vision_task = get_equipment_vision_task(block["vision"]["task_id"])
@@ -408,6 +454,9 @@ class EquipmentSkillFlowStore:
                 {"id": "__blocked__", "label": "Blocked", "kind": "terminal", "position": {"x": terminal_x, "y": 390}, "metadata": {"control_level": "middle"}},
             ]
         )
+        if any(block.get("branches") for block in flow["blocks"]):
+            nodes.append({"id": "__stopped__", "label": "결과 없이 종료", "kind": "terminal",
+                          "position": {"x": terminal_x, "y": 560}, "metadata": {"control_level": "middle"}})
         return {
             "id": f"equipment_skill_flow:{profile_id}",
             "name": f"Equipment Skill Flow · {profile_id}",

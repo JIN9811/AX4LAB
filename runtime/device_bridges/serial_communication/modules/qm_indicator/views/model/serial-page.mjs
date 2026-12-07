@@ -1,5 +1,5 @@
 import {readSerialSnapshot, calibratedGapMm} from './serial-bridge.mjs';
-import {measurementToGapMm} from './calibration.mjs';
+import {calibration, measurementToGapMm} from './calibration.mjs';
 
 const $=id=>document.getElementById(id);
 const profileId=new URLSearchParams(window.location.search).get('profile_id') || '';
@@ -26,7 +26,7 @@ function render(snapshot) {
     $(id).textContent=value==null ? '—' : String(value)+(unit?' '+unit:'');
   }
   $('serialSourceNote').textContent=snapshot.error || (profileId
-    ? '실측 기준: |DISP2| 677.8mm → 간격 30mm. 변위가 증가하면 간격이 줄어듭니다.'
+    ? `실측 기준 |DISP2| ${calibration.referenceAbsMm} mm에서 간격 ${calibration.referenceGapMm} mm. 변위 절댓값이 증가하면 간격이 줄어듭니다.`
     : 'QM100T 통신 화면에서 프로필을 선택하면 수신값을 연결할 수 있습니다.');
   applyCalibration(snapshot);
 }

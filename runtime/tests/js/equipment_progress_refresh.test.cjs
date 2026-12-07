@@ -127,7 +127,7 @@ test('authoritative session updates refresh equipment while another agent page i
     planningHistorySessionId: '', planningMessagesCache: [], queryGoal: '',
     resetLiveRunScopedStateForAuthoritativeSession: () => false,
     liveRunningFlag: () => true, formatPlanningCycleLabel: () => '1', liveRunTopbarLabel: () => '',
-    mergePlanningMessages: () => [],
+    mergePlanningMessages: () => [], renderResearchReview: () => {},
   });
   for (const name of ['persistPlanningSessionId', 'syncLiveSetupSession', 'openPendingOperatorTeleopHandoff', 'syncLiveBoVisualizationFromState', 'setLiveBackendPlanningBusy', 'setPlanningDot', 'setCompactTextWithTitle', 'scheduleLiveMissionMarquee', 'renderSpecSummary', 'resetPlanningMessageDisplayState', 'renderPlanningMessages', 'persistLivePlanningCache']) c[name] = () => {};
   load(c, ['liveContractStageLabel', 'applyPlanningSession']);
