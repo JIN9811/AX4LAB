@@ -1,9 +1,6 @@
 """Only synthetic observations and a recording publisher are available in this workcell."""
-import hashlib
-import json
 from pathlib import Path
 from types import SimpleNamespace
-from xml.etree import ElementTree as ET
 
 from experiments.schemas import UTMRecord
 from utils.utm_csv import parse_utm_csv_bytes
@@ -27,18 +24,9 @@ def transfer_fixture(run, specimen, commands):
     from trajectory_msgs.msg import JointTrajectoryPoint
     from planning_execution import PhysicalExecution
     from rebot_vr_mock.local_trajectory import Trajectory
-    from rebot_vr_mock.model import build_model
-    urdf, srdf = build_model(PACKAGE/"vendor", hardware="mock")
-    robot, semantic = ET.fromstring(urdf), ET.fromstring(srdf)
-    mesh_hashes={}
-    for mesh in robot.iter("mesh"):
-        uri=mesh.attrib["filename"]
-        relative=uri.removeprefix("package://rebot_vr_mock/")
-        if relative==uri or not (PACKAGE/relative).resolve().is_relative_to(PACKAGE):
-            raise ValueError("Unresolved B601 mesh")
-        if uri not in mesh_hashes:
-            with (PACKAGE/relative).open("rb") as stream:
-                mesh_hashes[uri]=hashlib.file_digest(stream, "sha256").hexdigest()
+    from experiments.disconnected_lab.b601_model import planning_model
+
+    robot, semantic, identity = planning_model(PACKAGE)
     captured={}
     for side in ("left","right"):
         group=semantic.find(f"group_state[@group='{side}_arm'][@name='home']")
@@ -71,10 +59,7 @@ def transfer_fixture(run, specimen, commands):
         captured[side]={"job_id":commands.jobs[-1]["job_id"], "action_type":"control_msgs/action/FollowJointTrajectory",
                         "controller":f"/physical_{side}_arm_controller/follow_joint_trajectory",
                         "owner_topic":"/planning/trajectory_command", "serialized_owner_json":messages[0]}
-    return {"recorded_goals":captured,"mesh_hashes":mesh_hashes,
-            "urdf_sha256":hashlib.sha256(urdf.encode()).hexdigest(), "srdf_sha256":hashlib.sha256(srdf.encode()).hexdigest(),
-            "model_source_sha256":hashlib.sha256((PACKAGE/"rebot_vr_mock/model.py").read_bytes()).hexdigest(),
-            "workcell_sha256":hashlib.sha256((PACKAGE/"config/workcell.json").read_bytes()).hexdigest(),
+    return {"recorded_goals":captured, **identity,
             "frame": "world","placement":"synthetic_fixture_on_scale","transmitted":False,
             "collision_checked":False,"physical_seating_verified":False}
 

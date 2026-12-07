@@ -37,7 +37,10 @@
     {% if stage.after %}<div class="hint">Input from {{ stage.after[0] }}</div>{% endif %}
     {% if stage.receipt %}
     <div>{{ stage.summary }} · <a href="/api/runs/{{ run_id }}/artifact-file/disconnected_lab/{{ stage.id }}.json">Stage receipt</a>
-    {% if stage.action == 'qm100te.compression' %} · <a href="/api/runs/{{ run_id }}/artifact-file/disconnected_lab/compression.csv">Synthetic curve CSV</a>{% endif %}</div>
+    {% if stage.action == 'qm100te.compression' %} · <a href="/api/runs/{{ run_id }}/artifact-file/disconnected_lab/compression.csv">Synthetic curve CSV</a>{% endif %}
+    {% if trace.approved and not trace.inflight and stage.action == 'b601.transfer' and stage.status == 'Completed' %}
+    · <a href="{{ request.url_for('b601_workcell_observations', run_id=run_id).path }}?stage={{ stage.id }}&amp;route_digest={{ trace.digest }}&amp;receipt_sha256={{ stage.receipt }}">Inspect synchronized workcell observations</a>
+    {% endif %}</div>
     <details data-trace-detail="receipt-{{ stage.id }}"><summary>Receipt SHA-256</summary><code>{{ stage.receipt }}</code></details>
     {% endif %}
   </li>

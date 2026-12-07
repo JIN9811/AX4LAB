@@ -1,8 +1,13 @@
 """Private namespace-only virtual laboratory API. No live dispatch implementation."""
-from typing import Literal
+import os
+from pathlib import Path
+from subprocess import TimeoutExpired
+from threading import BoundedSemaphore
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import HTMLResponse
+from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.responses import HTMLResponse, JSONResponse
+from pydantic import ValidationError
 
 from app.live_lab_review import active_design_context, current_request, verify_selection
 from app.run_recovery import run_directory
@@ -16,6 +21,7 @@ from tools.repository_layout.sandbox import require_boundary
 
 def make_router(current, templates):
     router=APIRouter(prefix="/api/runs/{run_id}/disconnected-lab")
+    capture_reader = BoundedSemaphore(1)
 
     def directory(run_id):
         try: require_boundary()
@@ -131,6 +137,64 @@ def make_router(current, templates):
             context={"trace": snapshot, "run_id": run_id},
             headers={"Cache-Control": "no-store"},
         )
+
+    @router.get("/workcell-observations", name="b601_workcell_observations")
+    def observations(
+        run_id: str,
+        request: Request,
+        stage: Annotated[str, Query(pattern=r"^[A-Za-z][A-Za-z0-9_-]{0,59}$")],
+        route_digest: Annotated[str, Query(pattern=r"^[a-f0-9]{64}$")],
+        receipt_sha256: Annotated[str, Query(pattern=r"^[a-f0-9]{64}$")],
+    ):
+        root = directory(run_id)
+        checkpoint = root / "checkpoint.json"
+        if not checkpoint.is_file():
+            raise HTTPException(409, "Select a reviewed B601 transfer first")
+        if not capture_reader.acquire(blocking=False):
+            raise HTTPException(409, "An observation inspection is already in progress")
+        try:
+            from experiments.disconnected_lab.observation_handoff import inspect_capture
+            from experiments.disconnected_lab.observation_media import generation
+
+            checkpoint_version = generation(checkpoint.stat())
+            reference = Reference(digest=route_digest)
+            load(root, reference)
+            state = current()._state
+            snapshot = read_trace(root, run_id, current()._logger_bundle.json_log_path)
+            scene_path = os.environ.get("AX4LAB_B601_SCENE")
+            scene_sha = os.environ.get("AX4LAB_B601_SCENE_SHA256")
+            gripper_config = os.environ.get("AX4LAB_B601_GRIPPER_CONFIG")
+            if not all((scene_path, scene_sha, gripper_config)):
+                raise HTTPException(503, "Configure the reviewed USDZ, its SHA-256 and the gripper selection")
+            scene, grippers = Path(scene_path), Path(gripper_config)
+            if not scene.is_file() or not grippers.is_file():
+                raise HTTPException(503, "Reviewed USDZ or gripper selection unavailable")
+            result = inspect_capture(root, snapshot, node=stage, route_digest=route_digest,
+                                     receipt_sha256=receipt_sha256, scene=scene, scene_sha=scene_sha,
+                                     grippers=grippers)
+            if (current()._state is not state or directory(run_id) != root
+                    or generation(checkpoint.stat()) != checkpoint_version):
+                raise HTTPException(409, "Run state changed during inspection; reopen the trace")
+            load(root, reference)
+
+            def artifact(path):
+                return request.url_for("get_runtime_run_artifact_file", run_id=run_id, artifact_path=path).path
+
+            result["source_receipt_url"] = artifact(f"disconnected_lab/{stage}.json")
+            for track in result["media"].values():
+                track["url"] = artifact("disconnected_lab/b601_capture/" + track["file"])
+            return JSONResponse(result, headers={"Cache-Control": "no-store"})
+        except FileNotFoundError as exc:
+            raise HTTPException(404, "A required local capture or input is absent") from exc
+        except ImportError as exc:
+            raise HTTPException(503, "Offline workcell reader dependency unavailable") from exc
+        except ValidationError as exc:
+            field = ".".join(map(str, exc.errors(include_input=False)[0]["loc"]))
+            raise HTTPException(409, f"Invalid observation manifest field: {field}") from exc
+        except (ValueError, KeyError, IndexError, TypeError, RuntimeError, OSError, TimeoutExpired) as exc:
+            raise HTTPException(409, "The B601 stage or synchronized observation evidence could not be verified") from exc
+        finally:
+            capture_reader.release()
 
     @router.get("/provenance")
     def provenance(run_id: str, fem_result: str | None = None):
