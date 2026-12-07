@@ -26,6 +26,28 @@ def test_computer_use_distribution_contains_host_imports_and_browser_helper():
     assert 'web/static/equipment_computer_use_settings.js' in contract['sdist']
 
 
+def test_distribution_delivers_equipment_and_planning_without_opt_in_routes():
+    contract = json.loads((RUNTIME / 'distribution-files.json').read_text())
+    installed_modules = {
+        'Pyautogui_server_for_window/bridge/qm100t_inputs.py',
+        'app/equipment_teaching_api.py', 'app/gyroid_unit_cell_50pct.json',
+        'app/route_authoring.py', 'app/viewer_shutdown.py',
+        'device_bridges/lab_equipment/host.py',
+        'device_bridges/windows_pyautogui/program_request.py',
+        'device_bridges/windows_pyautogui/qm100t_measurement.py',
+    }
+    ui = {'web/static/equipment_branch_modules.js', 'web/static/equipment_teaching.js',
+          'web/static/experimental_route_planning.js', 'web/templates/equipment_teaching.html'}
+    assert installed_modules <= set(contract['wheel'])
+    assert ui <= set(contract['bound_resources'])
+    assert installed_modules | ui <= set(contract['sdist'])
+    assert {'app/disconnected_lab.py', 'experiments/disconnected_lab/observation_handoff.py',
+            'tests/unit/test_b601_workcell_replay.py'} <= set(contract['sdist'])
+    assert {'app/disconnected_lab.py', 'app/offline_airless_api.py'}.isdisjoint(contract['wheel'])
+    assert 'web/static/offline_airless.js' in contract['sdist']
+    assert 'web/static/offline_airless.js' not in contract['bound_resources']
+
+
 def test_source_maintenance_receipts_are_separate_and_validated():
     from copy import deepcopy
     from tools.repository_layout.checks import public_release_records, source_maintenance_records
@@ -58,6 +80,7 @@ def test_distribution_uses_positive_per_file_selection():
         'memory/__init__.py', 'memory/experiment_db.py', 'memory/failure_memory.py',
         'memory/retrieval.py', 'memory/schemas.py'}
     assert not any(p.startswith('models/') for p in contract['bound_resources'])
+    assert set(contract['wheel']) | set(contract['bound_resources']) <= set(contract['sdist'])
     for role in ('wheel', 'bound_resources', 'sdist'):
         assert len(contract[role]) == len(set(contract[role]))
         assert all(not any(c in p for c in ('*', '\\', ':')) and '..' not in Path(p).parts
@@ -192,6 +215,9 @@ def test_built_archives_match_positive_manifest_and_reject_injected_files(tmp_pa
             assert not mode & 0o170000 == 0o120000
         extracted = tmp_path / 'installed-wheel'
         archive.extractall(extracted)
+    # Materialize only the wheel's own explicitly bound resources as the
+    # installed runtime expects, without borrowing anything from the checkout.
+    shutil.copytree(extracted / '_autonomous_researcher_resources', extracted, dirs_exist_ok=True)
     # -I removes cwd/PYTHONPATH: these must really import from the wheel, never
     # the source checkout or an editable-install fallback. Dependencies remain
     # the existing interpreter's public site-packages.
@@ -201,10 +227,16 @@ root = pathlib.Path(sys.argv[1]).resolve()
 sys.path.insert(0, str(root))
 for name in ('Pyautogui_server_for_window.bridge.computer_use_contract',
              'Pyautogui_server_for_window.bridge.computer_use_runtime',
+             'Pyautogui_server_for_window.bridge.qm100t_inputs',
+             'app.bootstrap', 'app.equipment_teaching_api', 'app.route_authoring',
+             'app.research_branch_readiness', 'app.scientific_preflight', 'app.viewer_shutdown',
+             'device_bridges.lab_equipment.host', 'device_bridges.windows_pyautogui.program_request',
              'utils.equipment_computer_use_settings', 'agents.equipment.computer_use',
              'device_bridges.serial_communication.host'):
     module = importlib.import_module(name)
     assert pathlib.Path(module.__file__).resolve().is_relative_to(root), module.__file__
+assert importlib.util.find_spec('app.disconnected_lab') is None
+assert importlib.util.find_spec('app.offline_airless_api') is None
 from utils.equipment_computer_use_settings import normalize_settings
 assert normalize_settings(None)['execution_mode'] == 'skill_flow'
 from device_bridges.serial_communication.catalog import ModuleCatalog
