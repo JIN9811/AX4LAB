@@ -1512,8 +1512,17 @@ class SpecimenMakingAgent(BaseAgent):
         printer_test_path = prepared["printer_test_path"]
 
         async def execute_fabrication():
+            from agents.harness.tasks import current_task_context
+            owner = current_task_context()
+            admitted_spec = deepcopy(state.current_experiment_spec) if owner else None
+            def verify_receipt():
+                if owner and (state.current_experiment_spec != admitted_spec or state.stop_requested
+                              or state.safe_stop_requested or state.emergency_stop_requested):
+                    raise ValueError("Specimen intent changed after fabrication dispatch")
             try:
-                result = await asyncio.to_thread(ctx.tools.call, "experiment.evaluate", evaluation_payload)
+                call = asyncio.to_thread(ctx.tools.call, "experiment.evaluate", evaluation_payload)
+                result = await owner.wait_for_tool(call, effectful=True) if owner else await call
+                verify_receipt()
                 bridge = result.get("bridge_result") or result
                 started = bridge.get("print_result") or {}
                 if (result.get("ok") and bridge.get("status") == "PRINT_STARTED"
@@ -1521,6 +1530,7 @@ class SpecimenMakingAgent(BaseAgent):
                     await self.request_attention(state, ctx, "print_started")
                 return result
             except OSError as exc:
+                verify_receipt()
                 if not (live_gui_test_spec and printer_test_path == "virtual_bridge"):
                     raise
                 return self._degraded_virtual_bridge_experiment_response(

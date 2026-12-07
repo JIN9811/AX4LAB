@@ -9,22 +9,29 @@ import json
 import re
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from typing import TypeVar
 from uuid import uuid4
 
 from .journal import Journal, TERMINAL
 
 
 _ACTIVE = ContextVar("active_harness_task", default=None)
+_CONTEXT = ContextVar("owned_harness_context", default=None)
 _ID = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.:@-]{0,191}")
 _INPUT_LIMIT = 1024 * 1024
 _MESSAGE_LIMIT = 64 * 1024
 _LIVE_LIMIT = 128
 _HISTORY_LIMIT = 256
 _UNCONFIRMED = "task completion could not be confirmed in journal"
+_OwnerResult = TypeVar("_OwnerResult")
+
+
+class OwnerEffectNotReplayable(RuntimeError):
+    """An owner failed after dispatch. The outer stage must not start it again."""
 
 
 def _identifier(value: str, *, optional: bool = False) -> None:
@@ -110,6 +117,11 @@ class _Live:
     message_ids: set[str] = field(default_factory=set)
     observers: set = field(default_factory=set)
     event: dict = field(default_factory=dict)
+    owner: bool = False
+    admitted: bool = False
+    journal_unconfirmed: bool = False
+    effect_state: str = "not_started"
+    initial_cancels: int = 0
 
 
 @dataclass
@@ -124,6 +136,7 @@ class TaskContext:
         self._coordinator = coordinator
         self._live = live
         self.payload = payload
+        self._scope_checkpoint = None
 
     @property
     def scope(self) -> TaskScope:
@@ -136,10 +149,22 @@ class TaskContext:
     def _check_owner(self):
         if self._live.worker is not asyncio.current_task() or not self._live.held:
             raise RuntimeError("only the running task may use its context")
-        if self._live.cancel_requested:
+        if self._live.cancel_requested or self._live.worker.cancelling() > self._live.initial_cancels:
             raise asyncio.CancelledError
 
     async def run_children(self, specs: list[TaskSpec]) -> list[dict]:
+        return await self._run_children(specs, self.scope, self._live.emit)
+
+    async def run_node_child(self, scope: TaskScope, spec: TaskSpec, emit) -> dict:
+        """Only a decision of this graph invocation may inherit its owner journal."""
+        fields = ("run_id", "module_id", "loop_index", "invocation_id", "graph_revision")
+        if not self._live.owner or not scope.node_id or any(
+                getattr(self.scope, key) != getattr(scope, key) for key in fields):
+            raise ValueError("child scope differs from its graph invocation")
+        result, = await self._run_children([spec], scope, emit)
+        return result
+
+    async def _run_children(self, specs, scope, emit):
         self._check_owner()
         if not specs:
             return []
@@ -155,7 +180,7 @@ class TaskContext:
             try:
                 for spec, raw in inputs:
                     children.append(asyncio.create_task(pool._execute(
-                        owner.scope, spec, raw, owner, owner.journal, owner.emit, None)))
+                        scope, spec, raw, owner, owner.journal, emit, None)))
                 group = asyncio.gather(*children)
                 return await asyncio.shield(group)
             finally:
@@ -176,6 +201,41 @@ class TaskContext:
                 if interrupted:
                     raise asyncio.CancelledError
 
+    async def wait_for_tool(self, awaitable, *, effectful=False):
+        """Yield only at a code-owned boundary. A return is not physical completion."""
+        started = False
+        try:
+            self._check_owner()
+            if self._scope_checkpoint:
+                self._scope_checkpoint()
+            task = self._live
+            if not task.owner:
+                raise RuntimeError("only an owner invocation may declare a tool wait")
+            if effectful:
+                if task.effect_state == "unknown":
+                    raise OwnerEffectNotReplayable("previous owner effect has no confirmed response")
+                task.effect_state = "in_flight"
+            async with self._coordinator._suspend(task, "waiting_for_tool"):
+                started = True
+                try:
+                    result = await awaitable
+                    if task.cancel_requested or task.worker.cancelling() > task.initial_cancels:
+                        raise asyncio.CancelledError
+                except BaseException:
+                    if effectful:
+                        task.effect_state = "unknown"
+                    raise
+                else:
+                    if effectful:
+                        task.effect_state = "returned"
+            self._check_owner()
+            if self._scope_checkpoint:
+                self._scope_checkpoint()
+            return result
+        finally:
+            if not started and inspect.iscoroutine(awaitable):
+                awaitable.close()
+
     async def receive_message(self) -> dict:
         self._check_owner()
         pool, owner = self._coordinator, self._live
@@ -186,6 +246,19 @@ class TaskContext:
             message_id, raw = owner.mailbox.get_nowait()
         pool._event(owner, "message_received", message_ref=message_id)
         return json.loads(raw)
+
+
+def current_task_context() -> TaskContext | None:
+    """An inherited ContextVar does not make a callback the owner."""
+    holder = _CONTEXT.get()
+    if holder:
+        ctx = holder[0]
+        try:
+            ctx._check_owner()
+        except RuntimeError:
+            return None
+        return ctx
+    return None
 
 
 class HarnessCoordinator:
@@ -202,6 +275,19 @@ class HarnessCoordinator:
         self._replays: dict[bytes, _Replay] = {}
         self._journals: dict[Path, Journal] = {}
         self._seq = 0
+        self._state_writers = set()
+
+    @contextmanager
+    def claim_owner_state(self, state):
+        """Never turn concurrent API/stage invocations into two state writers."""
+        key = id(state)
+        if key in self._state_writers:
+            raise ValueError("experiment state already has an owner invocation")
+        self._state_writers.add(key)
+        try:
+            yield
+        finally:
+            self._state_writers.remove(key)
 
     def _bind(self):
         loop = asyncio.get_running_loop()
@@ -221,17 +307,35 @@ class HarnessCoordinator:
             return dict(self._live[task_id].event)
         return dict(self._history[task_id][0])
 
+    def task_snapshots_for_run(self, run_id: str) -> list[dict]:
+        _identifier(run_id)
+        return [dict(event) for event in (
+            *(value[0] for value in self._history.values()), *(task.event for task in self._live.values())
+        ) if event.get("run_id") == run_id]
+
     def _event(self, task, kind, *, persist=True, **fields):
         self._seq += 1
         event = {**asdict(task.scope), "schema_version": 1, "task_id": task.task_id,
                  "parent_task_id": task.parent_task_id, "name": task.name, "depth": task.depth,
                  "status": task.status, "event_type": f"execution.task.{kind}",
                  "sequence": self._seq if persist else None, **fields}
-        if task.journal is not None and persist:
-            event = task.journal.append(event)
+        if task.owner:
+            event["effect_state"] = task.effect_state
+        if task.journal is not None and persist and not task.journal_unconfirmed:
+            try:
+                event = task.journal.append(event)
+            except Exception:
+                if not task.owner or not task.admitted:
+                    raise
+                # From admission on the handler may already have dispatched a
+                # device command. A projection fault cannot replace its outcome.
+                task.journal_unconfirmed = True
+        if task.journal_unconfirmed:
+            event.update(journal_status="unconfirmed", sequence=None)
         task.event = event
         if task.emit is None:
             return
+        token = _CONTEXT.set(None)
         try:
             observer = task.emit(dict(event))
             if inspect.isawaitable(observer):
@@ -244,6 +348,8 @@ class HarnessCoordinator:
                 f.add_done_callback(done)
         except (Exception, asyncio.CancelledError):
             pass
+        finally:
+            _CONTEXT.reset(token)
 
     def _transition(self, task, state):
         task.status = state
@@ -344,41 +450,67 @@ class HarnessCoordinator:
                 raise RuntimeError("idempotency registry full")
         if len(self._live) >= _LIVE_LIMIT:
             raise RuntimeError("too many unfinished tasks")
-        journal = None
-        if journal_dir is not None:
-            directory = Path(journal_dir).absolute()  # Journal opens each component without following links.
-            journal = self._journals.get(directory)
-            if journal is None:
-                journal = self._journals[directory] = Journal(directory)
+        journal = self._open_journal(journal_dir)
         replay_info = (key, fingerprint) if key is not None else None
         return await self._execute(scope, spec, raw, None, journal, emit, replay_info)
 
-    async def _execute(self, scope, spec, raw, parent, journal, emit, replay_info):
+    def _open_journal(self, directory):
+        if directory is None:
+            return None
+        directory = Path(directory).absolute()
+        if directory not in self._journals:
+            self._journals[directory] = Journal(directory)
+        return self._journals[directory]
+
+    async def run_owner(self, scope: TaskScope, handler: Callable[[TaskContext], Awaitable[_OwnerResult]],
+                        *, journal: Path | None = None, emit=None) -> _OwnerResult:
+        """Await a trusted owner in the caller's task. No serialization, replay or pin."""
+        if _ACTIVE.get() is not None:
+            raise RuntimeError("nested harness run: use run_children")
+        self._bind()
         if len(self._live) >= _LIVE_LIMIT:
             raise RuntimeError("too many unfinished tasks")
-        task = _Live(scope, spec.name, parent.task_id if parent else None,
-                     parent.depth + 1 if parent else 0, asyncio.current_task(), journal, emit)
+        return await self._execute(scope, None, None, None, self._open_journal(journal),
+                                   emit, None, owner_handler=handler)
+
+    async def _execute(self, scope, spec, raw, parent, journal, emit, replay_info, *, owner_handler=None):
+        if len(self._live) >= _LIVE_LIMIT:
+            raise RuntimeError("too many unfinished tasks")
+        task = _Live(scope, "module.invocation" if owner_handler is not None else spec.name,
+                     parent.task_id if parent else None, parent.depth + 1 if parent else 0,
+                     asyncio.current_task(), journal, emit, owner=owner_handler is not None)
         self._live[task.task_id] = task
         key = None
         if replay_info is not None:
             key, fingerprint = replay_info
             self._replays[key] = _Replay(fingerprint, task.task_id, self._loop.create_future())
         token = _ACTIVE.set(task.task_id)
-        initial_cancels = task.worker.cancelling()
+        task.initial_cancels = task.worker.cancelling()
+        holder = []
+        context_token = _CONTEXT.set(holder)
         state, data = "failed", None
         try:
             self._transition(task, "queued")
             await self._acquire(task)
             if task.cancel_requested:
                 raise asyncio.CancelledError
-            result = await spec.handler(TaskContext(self, task, json.loads(raw)))
-            if task.cancel_requested or task.worker.cancelling() > initial_cancels:
-                raise asyncio.CancelledError
+            ctx = TaskContext(self, task, {} if task.owner else json.loads(raw))
+            holder.append(ctx)
+            task.admitted = True
+            result = await (owner_handler if task.owner else spec.handler)(ctx)
+            ctx._check_owner()
+            if task.owner:
+                state = "completed"
+                return result
             data = _encode(result, _INPUT_LIMIT)
             state = "completed"
             return json.loads(data)
         except asyncio.CancelledError:
             state = "cancelled"
+            raise
+        except Exception as exc:
+            if task.owner and task.effect_state in {"unknown", "returned"}:
+                raise OwnerEffectNotReplayable("Owner failed after tool dispatch; require reconciliation") from exc
             raise
         finally:
             self._release(task)
@@ -396,6 +528,8 @@ class HarnessCoordinator:
                 if state == "unconfirmed":
                     raise RuntimeError(_UNCONFIRMED) from exc
             finally:
+                holder.clear()
+                _CONTEXT.reset(context_token)
                 _ACTIVE.reset(token)
                 del self._live[task.task_id]
                 self._history[task.task_id] = (task.event, key)

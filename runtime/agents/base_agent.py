@@ -118,6 +118,21 @@ class AgentContext:
     knowledge_principal: Any | None = None
     paths: RuntimePaths | None = None
     harness_coordinator: HarnessCoordinator | None = None
+    owner_current_state: Callable | None = None
+
+    def owner_task_binding(self, owner):
+        """Base-context direct graph calls keep their normal tool and model routes."""
+        if self.paths is None or owner not in {"design", "specimen", "vision", "manipulation",
+                "equipment", "analysis", "knowledge", "bo", "orchestrator", "guardian"}:
+            return None
+        from graphs import load_module_config
+        modules = self.paths.runtime_root / "graphs/modules"
+        if not modules.is_dir():
+            return None
+        module = load_module_config(modules / owner / "module.yaml")
+        if module.id != owner:
+            raise ValueError("Owner lifecycle module binding changed")
+        return module if module.owner_task_lifecycle else None
 
     def owner_decision_settings(self, owner):
         """Standalone setup, recovery and source jobs have no graph-module binding."""

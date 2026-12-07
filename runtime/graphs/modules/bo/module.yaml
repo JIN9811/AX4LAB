@@ -1,4 +1,5 @@
 module:
+  owner_task_lifecycle: true
   harness:
     enabled: true
     tool_protocol: native

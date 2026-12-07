@@ -1,4 +1,5 @@
 module:
+  owner_task_lifecycle: true
   orchestration_contract:
     version: orchestration_contract.v1
     admission:

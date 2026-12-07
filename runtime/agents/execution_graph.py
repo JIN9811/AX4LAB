@@ -489,6 +489,15 @@ async def run_execution_graph(
     identity.setdefault("loop_index", int(getattr(state, "loop_count", 0) or 0))
     identity.setdefault("invocation_id", uuid4().hex)
     identity = {key: identity.get(key) for key in ("run_id", "loop_index", "invocation_id")}
+    from agents.harness.owner_lifecycle import run_owner_invocation
+
+    async def runner(checkpoint):
+        return await _run_compiled(compiled, state, ctx, scope, emit, identity, checkpoint)
+
+    return await run_owner_invocation(compiled, state, ctx, runner, invocation=identity, emit=emit)
+
+
+async def _run_compiled(compiled, state, ctx, scope, emit, identity, checkpoint):
     base = {
         "schema": EXECUTION_TRACE_SCHEMA,
         "module_id": compiled.module_id,
@@ -516,7 +525,9 @@ async def run_execution_graph(
                                  "graph_revision": compiled.revision, "node_id": node.id}
                 token = _NODE_IDENTITY.set(node_identity)
                 try:
+                    checkpoint()
                     operation_result = await operation.operation(state, ctx, scope, node.config)
+                    checkpoint()
                 finally:
                     node_identity.clear()  # Invalidate inherited ContextVar copies as well.
                     _NODE_IDENTITY.reset(token)

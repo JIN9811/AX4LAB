@@ -231,6 +231,7 @@ class ModuleConfig(BaseModel):
     internal_graph: list[ModuleStep] = Field(default_factory=list)
     execution_graph: ExecutionGraphDefinition | None = None
     harness: ModuleHarnessConfig | None = None
+    owner_task_lifecycle: StrictBool = False
     owner_plan: OwnerPlanDeclaration | None = None
     llm: ModuleLLMConfig | None = None
     prompt: ModulePromptConfig | str | None = None

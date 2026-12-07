@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 
 from agents.execution_graph import current_execution_identity
 from agents.harness.context import harness_request_budget, prepare_harness_request
-from agents.harness.tasks import TaskContext, TaskScope, TaskSpec
+from agents.harness.tasks import TaskContext, TaskScope, TaskSpec, current_task_context
 from backends.endpoint_routes import resolve_endpoint
 
 
@@ -217,8 +217,12 @@ async def run_module_decision(ctx, *, scope: TaskScope, payload: dict,
                 "endpoint_ref": pin.reference, "endpoint_revision": pin.public_revision}
 
     try:
-        result = await coordinator.run(scope, TaskSpec("module.decision", payload, execute),
-                                       journal_dir=directory, emit=emit)
+        spec = TaskSpec("module.decision", payload, execute)
+        parent = current_task_context()
+        if parent is not None:
+            result = await parent.run_node_child(scope, spec, emit)
+        else:
+            result = await coordinator.run(scope, spec, journal_dir=directory, emit=emit)
         pin.check()  # A terminal event observer can yield before run() returns.
     except EndpointBindingChanged as exc:
         exc.receipt = receipt()

@@ -18831,7 +18831,15 @@ async def _run_manipulation_agent_bridge(req: ManipulationAgentBridgeRequest, *,
         run_metadata={"specimen_result": specimen_result, "source": "lerobot_gui_manipulation_bridge"},
         device_health={"printer": "ready", "camera": "ready", "robot": "ready", "utm": "ready"},
     )
-    result = await ManipulationAgent().run(state, controller._deps.agent_context)
+    # This bridge intentionally uses its own state and the base provider/tools.
+    # Pin the owning controller epoch, not merely a reusable run-id string.
+    from agents.base_agent import AgentContext
+    from dataclasses import replace
+    ctx = controller._deps.agent_context
+    if isinstance(ctx, AgentContext) and ctx.owner_current_state:
+        original_state = controller._state
+        ctx = replace(ctx, owner_current_state=lambda: state if controller._state is original_state else None)
+    result = await ManipulationAgent().run(state, ctx)
     manipulation = result.data.get("manipulation") if isinstance(result.data.get("manipulation"), dict) else {}
     if manipulation:
         await controller.emit_lerobot_result(manipulation)

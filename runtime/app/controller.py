@@ -225,6 +225,8 @@ class MainController:
         self._deps.agent_context.on_model_call = self._on_model_call
         self._deps.agent_context.on_tool_event = self._on_tool_event
         self._deps.agent_context.emit_execution_event = self._emit_agent_execution_event
+        if isinstance(self._deps.agent_context, AgentContext):
+            self._deps.agent_context.owner_current_state = lambda: self._state
         self._lhs_publication_lock = asyncio.Lock()
         # Optional presentation-only sink. It must never await or execute controls.
         self.review_event_sink = None
@@ -2655,6 +2657,8 @@ class MainController:
             stage,
             state=self._state,
             execution_event_emitter=self._emit_agent_execution_event,
+            is_current_state=lambda s: s is self._state,
+            current_module=lambda: self._execution_owner_modules.get(agent_name),
         )
 
     async def _activate_captured_setup(self, store: SetupStore | None, proposal_ids: list[str]) -> dict | None:

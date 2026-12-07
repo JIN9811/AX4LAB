@@ -509,7 +509,13 @@ async def run_decided_workflow(agent, state, ctx, flow):
                     transition("RECOVERING", checkpoint=checkpoint,
                         recovery={"attempts": attempts, "operation": operation, "promotion_status": "candidate_only"})
                     if choice == "recover_wait":
-                        await asyncio.sleep(0 if agent._effective_runtime_mode(state) == "test" else 1)
+                        from agents.harness.tasks import current_task_context
+                        owner = current_task_context()
+                        timer = asyncio.sleep(0 if agent._effective_runtime_mode(state) == "test" else 1)
+                        if owner:
+                            await owner.wait_for_tool(timer)
+                        else:
+                            await timer
                         recovery_result = {"ok": True, "operation": "wait", "actuation_performed": False}
                     else:
                         action = ({"action": "press", "key": "esc", "presses": 1} if choice == "recover_dismiss"
