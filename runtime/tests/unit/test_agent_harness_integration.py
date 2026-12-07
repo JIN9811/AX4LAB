@@ -411,3 +411,99 @@ async def test_base_completion_keeps_smaller_cap_and_copied_operation_context_ex
     assert endpoint.calls[0]["metadata"]["max_tokens"] == 640
     assert current_execution_identity() is None
     assert identities[0].run(current_execution_identity) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("boundary", ["after_prepare", "inference", "before_finalize"])
+async def test_superseded_experiment_spec_cannot_reach_finalization(tmp_path, boundary):
+    from agents.design.execution import execute_design_graph
+    state = state_named("superseded")
+    entered, release, events = asyncio.Event(), asyncio.Event(), []
+    def revise():
+        state.current_experiment_spec = {"constraints": {"max_specimen_size_mm": [1, 1, 1]}}
+    async def serve(call):
+        if boundary == "inference":
+            entered.set()
+            await release.wait()
+        return request("accept_candidate", "cand-1-01")
+    def emit(event):
+        events.append(event)
+        if event["type"] == "execution.node.completed":
+            if (boundary, event["payload"]["handler"]) in {
+                    ("after_prepare", "design.prepare"), ("before_finalize", "design.decide")}:
+                revise()
+    ctx = module_context(base_context(tmp_path, Endpoint(serve)), state, [])
+    task = asyncio.create_task(execute_design_graph(DesignAgent(), state, ctx, emit=emit))
+    if boundary == "inference":
+        await asyncio.wait_for(entered.wait(), 2)
+        revise()
+        release.set()
+    with pytest.raises(ValueError, match="Design inputs changed"):
+        await task
+    assert not any(e["type"] == "execution.node.completed" and e["payload"]["handler"] == "design.finalize"
+                   for e in events)
+
+
+@pytest.mark.asyncio
+async def test_last_model_response_is_not_an_authorization_after_route_change(tmp_path):
+    entered, release = asyncio.Event(), asyncio.Event()
+    state, events = state_named("last-response"), []
+    async def serve(call):
+        entered.set()
+        await release.wait()
+        return request("accept_candidate", "cand-1-01")
+    endpoint = Endpoint(serve)
+    task = asyncio.create_task(DesignAgent().run(state, module_context(base_context(tmp_path, endpoint), state, events)))
+    await asyncio.wait_for(entered.wait(), 2)
+    endpoint._endpoint_routes["alpha"]["model"] = "replacement-model"
+    release.set()
+    result = await task
+    assert not result.success and "experiment_spec" not in result.data
+    assert result.data["design_decision"]["failure_code"] == "DESIGN_DECISION_INVALID"
+    assert result.data["design_decision"]["harness_task"]["status"] == "failed"
+    assert len(endpoint.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_public_binding_revision_tracks_destination_without_tracking_credentials(tmp_path):
+    async def serve(call):
+        return request("return_to_owner")
+    endpoint = Endpoint(serve)
+    base = base_context(tmp_path, endpoint)
+    row = endpoint._endpoint_routes["alpha"]
+    async def revision():
+        state = state_named("revision")
+        result = await DesignAgent().run(state, module_context(base, state, []))
+        return result.data["design_decision"]["harness_task"]["endpoint_revision"]
+    first = await revision()
+    assert first and await revision() == first
+    row["access_token"] = "different-secret"
+    assert await revision() == first
+    row["base_url"] = "https://beta.invalid/v1"
+    moved = await revision()
+    assert moved != first and "invalid" not in moved and "secret" not in moved
+
+
+@pytest.mark.asyncio
+async def test_rotated_journal_directory_never_receives_old_session_records(tmp_path):
+    from agents.design.execution import execute_design_graph
+    state, events = state_named("rotation"), []
+    entered, release = asyncio.Event(), asyncio.Event()
+    async def serve(_):
+        entered.set()
+        await release.wait()
+        return request("return_to_owner")
+    base = base_context(tmp_path, Endpoint(serve))
+    ctx = module_context(base, state, events)
+    task = asyncio.create_task(execute_design_graph(DesignAgent(), state, ctx))
+    await asyncio.wait_for(entered.wait(), 2)
+    directory = tmp_path / state.run_id / "harness"
+    retained = directory.with_name("previous")
+    directory.rename(retained)
+    directory.mkdir()
+    release.set()
+    with pytest.raises(RuntimeError, match="journal"):
+        await task
+    assert list(directory.iterdir()) == []
+    assert load_task_snapshots(retained)[0]["status"] == "interrupted"
+    assert events[-1]["payload"]["journal_status"] == "unconfirmed"

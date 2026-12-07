@@ -408,6 +408,33 @@ async def test_journal_sequence_across_invocations_and_restart(api, scope, tmp_p
     assert [r["sequence"] for r in snapshots] == [3, 6, 9]
 
 
+async def test_journal_anchor_released_after_owner_or_failed_initial_scan(api, scope, tmp_path):
+    import os
+    from pathlib import Path
+    def anchors():
+        target = tmp_path.stat()
+        held = []
+        for description in Path("/proc/self/fd").iterdir():
+            try:
+                if os.path.samestat(target, description.stat()):
+                    held.append(description.name)
+            except FileNotFoundError:
+                pass
+        return held
+    async def worker(ctx):
+        assert len(anchors()) == 1
+        return {}
+    pool, spec = api.HarnessCoordinator(), api.TaskSpec("work", {}, worker)
+    await pool.run(scope, spec, journal_dir=tmp_path)
+    assert not anchors()
+    records, = tmp_path.glob("tasks-*.jsonl")
+    with records.open("ab") as stream:
+        stream.write(b"not-json\n")
+    with pytest.raises(json.JSONDecodeError):
+        await pool.run(scope, spec, journal_dir=tmp_path)
+    assert not anchors()
+
+
 async def test_parent_cancel_during_failed_child_cleanup_waits_for_cleanup(api, scope):
     pool = api.HarnessCoordinator()
     ready, cleaning, release = (asyncio.Event() for _ in range(3))

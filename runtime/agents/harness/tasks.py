@@ -346,7 +346,7 @@ class HarnessCoordinator:
             raise RuntimeError("too many unfinished tasks")
         journal = None
         if journal_dir is not None:
-            directory = Path(journal_dir).resolve()
+            directory = Path(journal_dir).absolute()  # Journal opens each component without following links.
             journal = self._journals.get(directory)
             if journal is None:
                 journal = self._journals[directory] = Journal(directory)
@@ -407,5 +407,6 @@ class HarnessCoordinator:
                         self._replays[expired_key].outcome = None
                 if journal and not any(t.journal is journal for t in self._live.values()):
                     self._journals.pop(journal.directory, None)
+                    journal.close()
                 if task.observers:
                     await asyncio.gather(*task.observers, return_exceptions=True)

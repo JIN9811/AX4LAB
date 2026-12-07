@@ -6,13 +6,25 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from copy import deepcopy
 from dataclasses import asdict
+import hmac
+import json
 from pathlib import Path
 import re
+import secrets
+from urllib.parse import urlsplit
 
 from agents.execution_graph import current_execution_identity
 from agents.harness.context import harness_request_budget, prepare_harness_request
 from agents.harness.tasks import TaskContext, TaskScope, TaskSpec
 from backends.endpoint_routes import resolve_endpoint
+
+
+_REVISION_KEY = secrets.token_bytes(32)
+
+
+class EndpointBindingChanged(ValueError):
+    """Admitted destination is no longer current; never return its worker value."""
+    receipt: dict | None = None
 
 
 class _EndpointPin:
@@ -25,6 +37,19 @@ class _EndpointPin:
                 not re.fullmatch(r"endpoint:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}", self.reference)):
             raise ValueError("Harness requires a registered text endpoint")
         self.revision = self._revision()
+        row = self.revision[0]
+        url = urlsplit(row["base_url"])
+        if url.scheme not in {"http", "https"} or not url.hostname or url.username is not None or url.password is not None or url.query or url.fragment:
+            raise ValueError("Invalid registered endpoint URL")
+        manager = getattr(self.backend, "_nemoclaw_runtime", None) if row.get("management_id") else None
+        target = getattr(manager, "_models", {}).get(row.get("management_id"))
+        # Allowlist delivery coordinates only. The keyed stamp is stable in this process,
+        # not a public dictionary oracle for private addresses or model/manager names.
+        public_fields = [self.provider, self.reference, url.scheme, url.hostname, url.port, url.path.rstrip("/"),
+                         row["model"], row.get("management_id"), getattr(target, "deployment", None),
+                         getattr(target, "node_port", None), getattr(manager, "_node_host", None),
+                         getattr(manager, "_cluster_container", None), getattr(manager, "_namespace", None)]
+        self.public_revision = hmac.digest(_REVISION_KEY, json.dumps(public_fields).encode(), "sha256").hex()
 
     def _revision(self):
         row = resolve_endpoint(self.backend, self.reference)
@@ -41,10 +66,14 @@ class _EndpointPin:
 
     def check(self):
         self.verify_scope()
-        provider, backend, reference = self.resolve()
-        if (provider != self.provider or backend is not self.backend or reference != self.reference
-                or self._revision() != self.revision):
-            raise ValueError("Harness endpoint binding changed")
+        try:
+            provider, backend, reference = self.resolve()
+            unchanged = (provider == self.provider and backend is self.backend and reference == self.reference
+                         and self._revision() == self.revision)
+        except (ValueError, KeyError):
+            unchanged = False
+        if not unchanged:
+            raise EndpointBindingChanged("Harness endpoint binding changed")
 
 
 _PIN: ContextVar[_EndpointPin | None] = ContextVar("module_harness_endpoint", default=None)
@@ -131,14 +160,21 @@ async def run_module_decision(ctx, *, scope: TaskScope, payload: dict,
         try:
             with harness_request_budget(budget):
                 result = await worker(task)
-            _verify_identity(scope, ctx)
+            pin.check()
             return result
         finally:
             _PIN.reset(token)
 
-    result = await coordinator.run(scope, TaskSpec("module.decision", payload, execute),
-                                   journal_dir=directory, emit=emit)
-    _verify_identity(scope, ctx)
-    result["harness_task"] = {**last, "journal_ref": f"{scope.run_id}/harness",
-                              "provider": pin.provider, "endpoint_ref": pin.reference}
+    def receipt():
+        return {**last, "journal_ref": f"{scope.run_id}/harness", "provider": pin.provider,
+                "endpoint_ref": pin.reference, "endpoint_revision": pin.public_revision}
+
+    try:
+        result = await coordinator.run(scope, TaskSpec("module.decision", payload, execute),
+                                       journal_dir=directory, emit=emit)
+        pin.check()  # A terminal event observer can yield before run() returns.
+    except EndpointBindingChanged as exc:
+        exc.receipt = receipt()
+        raise
+    result["harness_task"] = receipt()
     return result

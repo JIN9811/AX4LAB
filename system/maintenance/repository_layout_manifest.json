@@ -60736,8 +60736,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "0956d9a0b745222cd7134bd5beb8db42b57a1d7ea5beccdbc22be15592e0b369",
-          "size": 8743,
+          "sha256": "c5609f80b569162cacf505389bd194528ec25ea77250f70666a8b7342c4a2fd7",
+          "size": 10974,
           "mode": "100644"
         }
       },
@@ -60772,16 +60772,16 @@
       "runtime/agents/harness/integration.py": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "51b98d8fab591458fcef48cb6e16007f7b7b2ab0cb2a42521b11ff09b394997d",
-          "size": 6519,
+          "sha256": "ab1891ec02e61e85fc5676a8df103b1ba9f5e70d496c7b1c00d5854c94172827",
+          "size": 8330,
           "mode": "100644"
         }
       },
       "runtime/agents/harness/journal.py": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "41463e524b497065d2c6356475b33451608e1d319de42e3e9761233e27a96a96",
-          "size": 2695,
+          "sha256": "51d07009f2d2a593c4e320a0b5ce5976d5bda3bfc30b208b54aa0b2295fb663a",
+          "size": 4755,
           "mode": "100644"
         }
       },
@@ -60796,16 +60796,16 @@
       "runtime/agents/harness/tasks.py": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "31b893b2fb1368977bc661358fde9e3e45a76a67fd989d6c40518a8b0dd1fac1",
-          "size": 16598,
+          "sha256": "2c4b881bc668f31646091557cc4b1fab92be6d2bc544f3f7bf4d6d13ac46ad83",
+          "size": 16692,
           "mode": "100644"
         }
       },
       "runtime/tests/unit/test_agent_harness_integration.py": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "fba07a40173d8756e1d6de27a17bc0c4918e1ed6c6f33979ed122e891eca62e7",
-          "size": 21522,
+          "sha256": "fe2c6a393629432cbffc041bbfd3afa8afbf227d645d3e54ca11ec6c69a9937e",
+          "size": 25819,
           "mode": "100644"
         }
       },
@@ -60820,8 +60820,8 @@
       "runtime/tests/unit/test_agent_harness_tasks.py": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "2d9d0e3f018aef81103d93d3c3670cce64fe9ff5fe53bc86b7c443f13d8e527f",
-          "size": 20366,
+          "sha256": "79a404097b6b951765fe3effdd7eef779ad3ab29ca5ba7fd2a566d1b410f67b4",
+          "size": 21334,
           "mode": "100644"
         }
       },
