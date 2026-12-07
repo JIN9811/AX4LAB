@@ -204,6 +204,14 @@ async def test_original_persistent_fault_retries_before_owner_and_model(actual_c
 
 @pytest.fixture
 def actual_controller(tmp_path, monkeypatch, request):
+    native = getattr(request, "param", None) == "native_fake_wire"
+    if native:
+        from tools.repository_layout.sandbox import require_boundary
+        require_boundary()
+        monkeypatch.setenv("AUTONOMOUS_BACKEND", "vllm")
+        monkeypatch.setenv("AUTONOMOUS_USE_REAL_LLM_IN_TEST", "1")
+        monkeypatch.setenv("AUTONOMOUS_ALLOW_MOCK_FALLBACK", "0")
+        monkeypatch.setenv("NEMOCLAW_AUTO_START_PROXY", "0")
     if getattr(request, "param", None) == "registered_models":
         # Override conftest's intentionally offline defaults in this isolated
         # fixture only. Model IDs still come from the registered API router.
@@ -216,7 +224,10 @@ def actual_controller(tmp_path, monkeypatch, request):
         from knowledge.stores import JsonlKnowledgeStore
         memory = JsonlKnowledgeStore(memory_root=tmp_path / "memory/knowledge", run_root=tmp_path / "runs")
         monkeypatch.setattr(JsonlKnowledgeStore, "default", classmethod(lambda cls, project_root=None: memory))
-        configurations = bootstrap._load_configs()
+        configurations = deepcopy(bootstrap._load_configs())
+        if native:
+            from native_loop_wire import configure, attach
+            configure(configurations)
         monkeypatch.setattr(bootstrap, "_load_configs", lambda *args, **kwargs: deepcopy(configurations))
         from utils.paths import resolve_path as original_resolve
         def resolve(path):
@@ -238,6 +249,8 @@ def actual_controller(tmp_path, monkeypatch, request):
             source_inbox_root=tmp_path / "source_inbox", user_file_root=tmp_path / "user_files",
             log_root=tmp_path / "logs")
         controller = bootstrap.load_runtime(paths=paths)
+        if native:
+            attach(controller, guard, monkeypatch, paths)
         controller._state.active_session_id = "controlled-session"
         controller._state.run_id = "controlled-run"
         controller._state.experiment_id = "controlled-experiment"
@@ -271,11 +284,12 @@ def actual_controller(tmp_path, monkeypatch, request):
             return await MockLLMBackend().complete(model="controlled-tail", system_prompt=get_system_prompt(task_type),
                 user_prompt=prompt, metadata={"task_type": task_type})
         from orchestrator.langgraph_runtime import ModuleRuntimeContext
-        if getattr(request, "param", None) != "registered_models":
+        if not native and getattr(request, "param", None) != "registered_models":
             monkeypatch.setattr(AgentContext, "complete", complete)
             monkeypatch.setattr(ModuleRuntimeContext, "complete", complete)
         yield controller, guard
-        (tmp_path / "controlled-decision-prompts.json").write_text(json.dumps(decision_prompts, ensure_ascii=False, indent=2))
+        if not native:
+            (tmp_path / "controlled-decision-prompts.json").write_text(json.dumps(decision_prompts, ensure_ascii=False, indent=2))
         assert not guard.denied, guard.denied
 
 
@@ -283,6 +297,25 @@ def actual_controller(tmp_path, monkeypatch, request):
 @pytest.mark.parametrize("stop_stage,profile", [("design", "virtual_bridge"), ("specimen", "virtual_bridge"),
     ("specimen", "installed_printer"), ("specimen", "physical_print"), ("next_design", "virtual_bridge")])
 async def test_confirmed_setup_enters_original_initial_lhs_and_real_design(actual_controller, monkeypatch, tmp_path, stop_stage, profile, cycle_timeout_s=None):
+    await _confirmed_cycle(actual_controller, monkeypatch, tmp_path, stop_stage, profile, cycle_timeout_s)
+
+
+def test_virtual_worker_curve_reaches_approved_30mm_specimen_half_strain():
+    from agents.analysis.agent import AnalysisAgent
+    from orchestrator_setup_fixtures import controlled_curve_points
+    metrics = AnalysisAgent()._metrics(controlled_curve_points(), {"gauge_length_mm": 30, "cross_section_area_mm2": 900})
+    assert metrics["full_curve_peak_force_N"] == 520
+    assert metrics["energy_absorption_limit_reached"] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("actual_controller", ["native_fake_wire"], indirect=True)
+@pytest.mark.parametrize("repeat", range(3))
+async def test_native_wire_confirmed_cycle(actual_controller, monkeypatch, tmp_path, repeat):
+    await _confirmed_cycle(actual_controller, monkeypatch, tmp_path, "next_design", "virtual_bridge", 120)
+
+
+async def _confirmed_cycle(actual_controller, monkeypatch, tmp_path, stop_stage, profile, cycle_timeout_s):
     """The genuine new-series entry must apply captured setup before owner sampling."""
     from agents.bo.agent import BOAgent
     from agents.design.agent import DesignAgent
@@ -293,7 +326,8 @@ async def test_confirmed_setup_enters_original_initial_lhs_and_real_design(actua
     snapshot = controller.planning_snapshot()["state"]["setup"]
     block = next(b for b in snapshot["blocks"] if b["topic_key"] == "bo.parameter_space")
     values = deepcopy(block["draft_values"]["bo.parameter_space"])
-    values.update(cell_size_mm=[7, 8], relative_density=[.30, .40])
+    values.update(cell_size_mm=[7.0, 8.0], wall_thickness_mm=[.85, 1.05],
+                  skin_thickness_mm=[0.0], top_cap_enabled=[False], bottom_cap_enabled=[False])
     store = controller._setup_store()
     proposal = store.propose(block["block_id"], block["revision"], {"bo.parameter_space": values}, "propose-bounds")
     old_state = controller._state
@@ -313,10 +347,18 @@ async def test_confirmed_setup_enters_original_initial_lhs_and_real_design(actua
     original_bo = BOAgent.run
     async def observed_bo(self, state, ctx):
         entry_settings = deepcopy(state.run_metadata["bo_settings"])
-        entry_spec = deepcopy(state.current_experiment_spec)
         result = await original_bo(self, state, ctx)
+        if not result.success and hasattr(guard, "native_wire"):
+            b = result.data.get("bo_result") or {}
+            i = b.get("observation_integrity") or {}
+            a = state.latest_analysis or {}
+            print("NATIVE_BO_HOLD", {"code": b.get("failure_code"), "decision_code": (b.get("decision") or {}).get("failure_code"),
+                  "rejections": [r.get("reason") for r in i.get("rejected", [])],
+                  "bo_quality": (a.get("quality_gate") or {}).get("ok_for_bo"),
+                  "target_reached": (a.get("utm_metrics") or {}).get("energy_absorption_limit_reached"),
+                  "wire_units": guard.native_wire.equipment_budgets}, flush=True)
         bo_runs.append({"result": result, "next": deepcopy(result.data.get("next_design_request")),
-            "entry_settings": entry_settings, "entry_spec": entry_spec})
+            "entry_settings": entry_settings})
         return result
     monkeypatch.setattr(BOAgent, "run", observed_bo)
     initial = BOAgent.initial_design_request
@@ -339,13 +381,45 @@ async def test_confirmed_setup_enters_original_initial_lhs_and_real_design(actua
     reached = asyncio.Event()
     async def stop_after_design(*args, **kwargs):
         await append(*args, **kwargs)
+        if (hasattr(guard, "native_wire") and args[0].get("ok") is False
+                and (kwargs.get("event_type") == "planning_design_result"
+                     or kwargs.get("message", "").startswith("Planning LangGraph node failed"))):
+            # The controller converts failures to chat messages. Report only the
+            # exception class and source frames, never prompt/state/credentials.
+            import sys
+            import traceback
+            exc = sys.exception()
+            frames = traceback.extract_tb(exc.__traceback__) if exc is not None else []
+            guard.native_wire.errors.append((type(exc).__name__, [(f.name, f.lineno) for f in frames[-8:]]))
+            reached.set()
+            await asyncio.Event().wait()
         if (kwargs.get("event_type") == f"planning_{stop_stage}_result" or
                 (stop_stage == "next_design" and kwargs.get("event_type") == "planning_design_result" and len(designs) == 2)):
             reached.set()
             await asyncio.Event().wait()
     monkeypatch.setattr(controller, "_append_planning_message", stop_after_design)
+    if hasattr(guard, "native_wire"):
+        original_tail = controller._run_planning_loop_tail
+        async def observe_tail(*args, **kwargs):
+            result = await original_tail(*args, **kwargs)
+            if not result.get("ok") or result.get("decision") != "continue":
+                guard.native_wire.errors.append(("tail hold", result.get("decision"), guard.native_wire.rows[-3:]))
+                reached.set()
+                await asyncio.Event().wait()
+            return result
+        monkeypatch.setattr(controller, "_run_planning_loop_tail", observe_tail)
     constraints = controller._apply_specimen_printer_choice_to_spec(
         controller._default_test_constraints({"test_mode_autofill": True, "test_mode_llm_generated": True}), profile)
+    constraints.update(cell_size_bounds_mm=values["cell_size_mm"],
+                       wall_thickness_bounds_mm=values["wall_thickness_mm"])
+    # The GUI autofill example is not an approved point: pin the reviewed
+    # fixed surface and leave the two variable coordinates to the real LHS.
+    for key, domain in values.items():
+        if len(domain) == 1:
+            constraints[key] = deepcopy(domain[0])
+        else:
+            constraints.pop(key, None)
+    constraints.pop("relative_density", None)
     if stop_stage == "next_design":
         from orchestrator_setup_fixtures import equipment_io, virtual_device_io
         from utils.utm_reference_calibration import build_reference_calibration
@@ -368,9 +442,14 @@ async def test_confirmed_setup_enters_original_initial_lhs_and_real_design(actua
     task = asyncio.create_task(controller._handoff_planning_to_design(goal="controlled bounds verification", constraints=constraints))
     event_task = asyncio.create_task(reached.wait())
     try:
-        done, _ = await asyncio.wait({task, event_task}, timeout=cycle_timeout_s or (120 if stop_stage == "next_design" else 40),
+        await asyncio.wait({task, event_task}, timeout=cycle_timeout_s or (120 if stop_stage == "next_design" else 40),
             return_when=asyncio.FIRST_COMPLETED)
-        assert reached.is_set(), (task.result() if task.done() else "No Design result within bound", designs)
+        if hasattr(guard, "native_wire"):
+            assert not guard.native_wire.errors, guard.native_wire.errors
+            assert reached.is_set(), ("cycle cutoff not reached", guard.native_wire.rows[-3:],
+                                      controller._state.stage.value, type(task.exception()).__name__ if task.done() else "waiting")
+        else:
+            assert reached.is_set(), (task.result() if task.done() else "No Design result within bound", designs)
         # Admission and stage publication read the same pure deterministic seed;
         # they must not perform a second Design or select different coordinates.
         assert len(seeds) == 2 and len(designs) == (2 if stop_stage == "next_design" else 1)
@@ -385,7 +464,7 @@ async def test_confirmed_setup_enters_original_initial_lhs_and_real_design(actua
         for key in ("experimental_setup_snapshot", "bo_settings", "test_mode_profile", "execution_policy"):
             assert old_state.run_metadata.get(key) == before["run_metadata"].get(key)
         assert designs[0]["contract"]["requested_parameters"] == {
-            key: seeds[0]["result"]["constraints"][key] for key in ("cell_size_mm", "relative_density")}
+            key: seeds[0]["result"]["constraints"][key] for key in values}
         if stop_stage == "next_design":
             assert len(bo_runs) == 1 and bo_runs[0]["result"].success
             assert designs[1]["result"].success
@@ -408,23 +487,15 @@ async def test_confirmed_setup_enters_original_initial_lhs_and_real_design(actua
             assert len({entry["execution_id"] for entry in archived}) == len(archived)
             assert guard.physical_call_count == 0 and not guard.denied
             assert designs[1]["contract"]["requested_parameters"] == {
-                key: bo_runs[0]["next"]["constraints"][key] for key in ("cell_size_mm", "relative_density")}
+                key: bo_runs[0]["next"]["constraints"][key] for key in values}
             assert designs[1]["snapshot"] == designs[0]["snapshot"]
             assert bo_runs[0]["entry_settings"]["parameter_space"] == values
-            # Baseline BO._fixed_surface_space_for_state deliberately carries
-            # non-optimized manufacturing geometry from the completed specimen.
-            expected = deepcopy(values)
-            entry_spec = bo_runs[0]["entry_spec"]
-            for key in set(values) - {"cell_size_mm", "relative_density"}:
-                for source in (entry_spec, entry_spec.get("constraints", {})):
-                    if key in source and source[key] not in (None, "", []):
-                        expected[key] = [source[key]]
-                        break
-            assert {k for k in values if values[k] != expected[k]} == {"tpms_thickness", "skin_thickness_mm", "bottom_cap_enabled"}
-            expected_settings = {**bo_runs[0]["entry_settings"], "parameter_space": expected}
-            assert controller._state.run_metadata["bo_settings"] == expected_settings
-            assert {key: bo_runs[0]["next"]["parameter_space"][key] for key in ("cell_size_mm", "relative_density")} == {
-                key: values[key] for key in ("cell_size_mm", "relative_density")}
+            # BO uses the approved run's cycle count rather than its standalone
+            # workspace default. All other settings and the reviewed bounds stay exact.
+            count = controller._state.run_metadata["planning_cycle_contract"]["total_cycles"]
+            assert controller._state.run_metadata["bo_settings"] == {**bo_runs[0]["entry_settings"], "budget": count}
+            assert bo_runs[0]["next"]["parameter_space"] == values
+            assert designs[1]["contract"]["bo_setup_binding"] == designs[0]["contract"]["bo_setup_binding"]
             assert len(equipment["calls"]) == len(equipment["programs"])
             assert len({call["sequence_id"] for call in equipment["calls"]}) == len(equipment["calls"])
             assert all(call["runtime_mode"] == "test" and call["virtual_bridge_simulation"] is True
@@ -432,6 +503,9 @@ async def test_confirmed_setup_enters_original_initial_lhs_and_real_design(actua
             ready = controller._state.run_metadata["utm_data_ready"]
             assert ready["status"] == "ready" and Path(ready["result_file"]).is_file()
             assert controller._state.run_metadata["equipment_handoff"]["status"] == "ready_for_analysis"
+            if hasattr(guard, "native_wire"):
+                from native_loop_wire import verify_cycle
+                await verify_cycle(controller, guard, printer, equipment, monkeypatch)
         else:
             assert bo_runs == []
         if stop_stage == "specimen":
@@ -458,11 +532,12 @@ async def test_confirmed_setup_enters_original_initial_lhs_and_real_design(actua
         task.cancel()
         event_task.cancel()
         await asyncio.gather(task, event_task, return_exceptions=True)
-        (tmp_path / "prefix-evidence.json").write_text(json.dumps({"state": controller._state.model_dump(),
-            "events": controller.recent_events(), "seeds": seeds, "designs": designs, "bo_runs": bo_runs,
-            "simulated_boundary_requests": guard.simulated_boundary_requests,
-            "old_metadata_changed_keys": sorted(key for key in old_state.run_metadata.keys() | before["run_metadata"].keys()
-                if old_state.run_metadata.get(key) != before["run_metadata"].get(key))}, default=str, indent=2))
+        if not hasattr(guard, "native_wire"):
+            (tmp_path / "prefix-evidence.json").write_text(json.dumps({"state": controller._state.model_dump(),
+                "events": controller.recent_events(), "seeds": seeds, "designs": designs, "bo_runs": bo_runs,
+                "simulated_boundary_requests": guard.simulated_boundary_requests,
+                "old_metadata_changed_keys": sorted(key for key in old_state.run_metadata.keys() | before["run_metadata"].keys()
+                    if old_state.run_metadata.get(key) != before["run_metadata"].get(key))}, default=str, indent=2))
 
 
 @pytest.mark.asyncio

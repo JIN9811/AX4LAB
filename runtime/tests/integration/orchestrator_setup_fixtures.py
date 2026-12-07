@@ -8,6 +8,14 @@ from types import SimpleNamespace
 import pytest
 
 
+def controlled_curve_points():
+    """Synthetic readings from the recording worker, never hardware data."""
+    forces = [0, 80, 180, 310, 430, 520, 500, 455, 390, 340, 300]
+    # Include the reference specimen's 15 mm (50% of 30 mm) measurement
+    # window. A short curve is intentionally not an eligible BO observation.
+    return [{"time_s": i / 2, "force_N": force, "displacement_mm": i * 1.6} for i, force in enumerate(forces)]
+
+
 def virtual_device_io(controller, tmp_path, guard):
     """Use the deployed simulator implementations, with native effects guarded."""
     from mcp_tools.camera_tools import register_camera_tools
@@ -186,7 +194,11 @@ def equipment_io(controller, monkeypatch, tmp_path, guard):
     root.mkdir(parents=True)
     (root / "profile.json").write_text(json.dumps({"robot_entry_clearance_mm": 150.0}))
     flow = root / "flows.json"
-    skills = root / "skills"
+    # Design materializes a new experiment spec. Its public handoff does not
+    # propagate a private filesystem override; stage the actual simulator
+    # packages where Equipment resolves them in this controller's private store.
+    skills = controller._deps.agent_context.paths.memory_root / "equipment_skills"
+    assert skills.is_relative_to(tmp_path)
     monkeypatch.setattr(LabEquipmentAgent, "_RUNTIME_ROOT", root / "runtime")
     monkeypatch.setattr(LabEquipmentAgent, "_SKILL_FLOW_PATH", flow)
     monkeypatch.setattr(LabEquipmentAgent, "_WORKSPACE_SETTINGS_PATH", root / "settings.json")
@@ -242,10 +254,10 @@ def equipment_io(controller, monkeypatch, tmp_path, guard):
             if payload.get("virtual_bridge_simulation") is True:
                 assert result["mode"] == "simulator" and result["program_type"] == "macro"
                 assert not result.get("result_file")
-            values = [0, 80, 180, 310, 430, 520, 500, 455, 390, 340, 300]
-            data = "time_s,force_N,displacement_mm\n" + "".join(f"{i / 2},{force},{i / 2}\n" for i, force in enumerate(values))
+            points = controlled_curve_points()
+            data = "time_s,force_N,displacement_mm\n" + "".join("{time_s},{force_N},{displacement_mm}\n".format(**row) for row in points)
             csv.write_text(data)
-            saved.update(row_count=len(values), columns=["time_s", "force_N", "displacement_mm"])
+            saved.update(row_count=len(points), columns=["time_s", "force_N", "displacement_mm"])
             saved.update(path=str(csv), sha=hashlib.sha256(csv.read_bytes()).hexdigest(), windows="C:/exports/" + filename)
         if block in {"save_raw_data", "validate_raw_data"}:
             artifact = {"kind": "utm_csv", "artifact_id": "controlled-export", "windows_path": saved["windows"],

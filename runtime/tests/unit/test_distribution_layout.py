@@ -29,10 +29,14 @@ def test_computer_use_distribution_contains_host_imports_and_browser_helper():
 def test_harness_package_import_closure_has_positive_distribution_selection():
     contract = json.loads((RUNTIME / 'distribution-files.json').read_text())
     modules = {'agents/harness/' + name + '.py' for name in
-               ('__init__', 'tasks', 'journal', 'context', 'session', 'integration', 'owner_decision')}
+               ('__init__', 'tasks', 'journal', 'context', 'session', 'integration', 'owner_decision',
+                'owner_lifecycle', 'projection')}
     assert 'agents.harness' in contract['packages']
     assert modules <= set(contract['wheel']) and modules <= set(contract['sdist'])
     checks = {'tests/unit/test_agent_harness_' + name + '.py' for name in ('tasks', 'session', 'integration')}
+    checks.update({'tests/unit/test_owner_task_lifecycle.py', 'tests/unit/test_owner_task_projection.py',
+                   'tests/unit/test_owner_adapter_contract.py', 'tests/integration/native_loop_wire.py',
+                   'tests/integration/test_owner_lifecycle_pressure.py'})
     assert checks <= set(contract['sdist']) and not checks.intersection(contract['wheel'])
 
 
@@ -240,6 +244,7 @@ for name in ('Pyautogui_server_for_window.bridge.computer_use_contract',
              'Pyautogui_server_for_window.bridge.qm100t_inputs',
              'app.bootstrap', 'app.equipment_teaching_api', 'app.route_authoring',
              'agents.harness.integration', 'agents.harness.tasks', 'agents.harness.session',
+             'agents.harness.owner_lifecycle', 'agents.harness.projection',
              'app.research_branch_readiness', 'app.scientific_preflight', 'app.viewer_shutdown',
              'device_bridges.lab_equipment.host', 'device_bridges.windows_pyautogui.program_request',
              'utils.equipment_computer_use_settings', 'agents.equipment.computer_use',
