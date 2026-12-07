@@ -184,3 +184,26 @@ async def test_rejected_wire_response_has_only_a_current_sanitized_receipt(tmp_p
         assert receipt["finish_reason"] == {"length": "length", "invalid_json": "unknown",
                                              "invalid_envelope": "unknown"}.get(case, "tool_calls")
         assert len(json.dumps(records)) < 500 and "sensitive-provider" not in json.dumps(records)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("calls", [False, True], ids=["oversized_prose", "oversized_call"])
+async def test_oversized_native_response_archives_one_bounded_receipt(tmp_path, monkeypatch, calls):
+    marker = "private-oversized-content"
+    if calls:
+        proposal = frame("one", {**READ, "reason": marker})
+        # Valid JSON and owner arguments; padding alone exceeds the output limit.
+        proposal["function"]["arguments"] = " " * 16001 + proposal["function"]["arguments"]
+        reply = [proposal]
+    else:
+        reply = marker * 1000
+    posts = []
+    result = await graph(tmp_path, monkeypatch, iter([reply]), posts)
+    decision = result.data["design_decision"]
+    assert len(posts) == 1 and decision["llm_used"] and decision["failure_code"] == "DESIGN_DECISION_INVALID"
+    events = [json.loads(s) for path in tmp_path.rglob("events.jsonl") for s in path.read_text().splitlines()]
+    records = [e["payload"]["data"] for e in events if e.get("event") == "decision_response"]
+    assert not any(e.get("event") == "evidence_result" for e in events)
+    assert len(records) == 1 and records == decision["trace"]
+    assert records[0]["native_rejection"] == {"reason": "output_too_large", "call_count": int(calls)}
+    assert len(json.dumps(records)) < 500 and marker not in json.dumps(records)

@@ -284,7 +284,12 @@ async def decide_design(agent, state, ctx, prepared, *, allowed_tools=None, tool
                 return dispatch(req, entry)
 
             wire = [c.wire() for c in response.tool_calls]
-            if len(response.text) + sum(len(json.dumps(c, ensure_ascii=False)) for c in wire) > 16000:
+            remaining_chars = 16000 - len(response.text)
+            # Reject oversized argument strings before copying them into serialized call records.
+            if (sum(len(c.arguments) for c in response.tool_calls) > remaining_chars or
+                    sum(len(json.dumps(c, ensure_ascii=False)) for c in wire) > remaining_chars):
+                response_entry("Rejected native response",
+                               native_rejection={"reason": "output_too_large", "call_count": len(wire)})
                 raise ValueError("decision output too large")
             if not wire:
                 response_entry(response.text)
