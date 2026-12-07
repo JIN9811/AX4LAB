@@ -24,6 +24,7 @@ from test_package_contracts import payload as package_payload, service as packag
 
 
 TOOLS = ["inspect_candidate", "inspect_history", "accept_candidate", "return_to_owner"]
+NEW_SPEC = {"constraints": {"max_specimen_size_mm": [1, 1, 1]}}
 ENABLED = {"enabled": True, "context_window_tokens": 100000, "allowed_tools": TOOLS}
 MODULE = {"id": "design", "handler": "agent.design_agent"}
 
@@ -104,6 +105,184 @@ def state_named(name):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("boundary", ["finalizer", "observer"])
+async def test_finalized_graph_observer_cannot_publish_superseded_ready(tmp_path, monkeypatch, boundary):
+    state, events = state_named("publication"), []
+    async def serve(_):
+        return request("accept_candidate", "cand-1-01")
+    ctx = module_context(base_context(tmp_path, Endpoint(serve)), state, events)
+    agent = DesignAgent()
+    if boundary == "finalizer":
+        from utils import compute_pool
+        monkeypatch.setattr(compute_pool, "compute_enabled", lambda: True)
+        finalize = agent._finalize_design_payload_async
+        async def yielding_finalize(*args):
+            payload = await finalize(*args)
+            await asyncio.sleep(0)
+            state.current_experiment_spec = deepcopy(NEW_SPEC)
+            return payload
+        monkeypatch.setattr(agent, "_finalize_design_payload_async", yielding_finalize)
+    def emit(event):
+        events.append(event)
+        if (boundary == "observer" and event["type"] == "execution.node.completed"
+                and event["payload"]["handler"] == "design.finalize"):
+            state.current_experiment_spec = deepcopy(NEW_SPEC)
+    ctx._execution_event_emitter = emit
+    with pytest.raises(ValueError, match="Design inputs changed"):
+        await agent.run(state, ctx)
+    assert state.current_experiment_spec == NEW_SPEC
+    assert not state.run_metadata.get("lhs_designed_candidates")
+    assert "design.candidate_ready" not in [e["type"] for e in events]
+    completions = [e["payload"]["handler"] for e in events if e["type"] == "execution.node.completed"]
+    assert ("design.finalize" in completions) == (boundary == "observer")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("supersede", [True, False])
+async def test_design_owner_commits_and_publishes_only_current_artifact_result(tmp_path, supersede):
+    from agents.registry import AgentRegistry
+    from logging_system.structured_logger import StructuredLogger
+    from orchestrator.langgraph_runtime import LangGraphRunLoop
+    state = state_named("owner-merge")
+    async def serve(_):
+        return request("accept_candidate", "cand-1-01")
+    endpoint, registry = Endpoint(serve), AgentRegistry()
+    registry.register(DesignAgent())
+    base = base_context(tmp_path, endpoint)
+    module = module_context(base, state, []).runtime_module_config()
+    loop = LangGraphRunLoop(state=state, agent_registry=registry, orchestrator_agent_name="orchestrator_agent",
+        ctx=base, logger=StructuredLogger(tmp_path / "events.jsonl", tmp_path / "summary.log"),
+        run_orchestrator_before_design=False, max_retry_per_stage=0)
+    loop._module_configs["design"] = module
+    loop._supervision_declared = False  # No separate supervisor/model in this owner-merge fixture.
+    original = loop._register_runtime_artifacts_async
+    at_registration = []
+    observed_statuses = []
+    record_gate = loop._record_guardian_gate_result
+    async def observe_gate(gate):
+        if at_registration:
+            observed_statuses.append(state.agent_status["design_agent"].success)
+        await record_gate(gate)
+    loop._record_guardian_gate_result = observe_gate
+    published = []
+    emit = loop._emit_execution_event
+    async def observe(event):
+        if event["type"] == "design.candidate_ready":
+            published.append(state.current_experiment_spec.get("candidate_id"))
+        await emit(event)
+    loop._emit_execution_event = observe
+    async def register(stage, name, data):
+        out = await original(stage, name, data)
+        at_registration.append((data["experiment_spec"]["candidate_id"],
+                                bool(state.run_metadata.get("lhs_designed_candidates"))))
+        if supersede:
+            state.current_experiment_spec = deepcopy(NEW_SPEC)
+        return out
+    loop._register_runtime_artifacts_async = register
+    await loop._execute_agent_stage(Stage.DESIGN)
+    assert at_registration == [("cand-1-01", False)]
+    assert len(endpoint.calls) == 1
+    if supersede:
+        assert state.current_experiment_spec == NEW_SPEC
+        assert not state.run_metadata.get("lhs_designed_candidates")
+        assert not state.run_metadata.get("design_handoff_packet")
+        assert state.agent_status["design_agent"].success is not True
+        assert True not in observed_statuses
+        assert published == []
+    else:
+        assert state.current_experiment_spec["candidate_id"] == "cand-1-01"
+        assert [row["candidate_id"] for row in state.run_metadata["lhs_designed_candidates"]] == ["cand-1-01"]
+        assert published == ["cand-1-01"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("boundary,expected", [("queued", 0), ("wire", 0), ("inspect", 1)])
+async def test_obsolete_session_stops_at_next_admission_or_wire(tmp_path, monkeypatch, boundary, expected):
+    from agents.design import decision
+    state, delivered, uses = state_named("obsolete-session"), [], []
+    mark = decision.mark_reference_delivered
+    def record(ctx, ref):
+        delivered.append(True)
+        return mark(ctx, ref)
+    monkeypatch.setattr(decision, "mark_reference_delivered", record)
+    use = decision.record_reference_use
+    def record_use(ctx, reference, reason):
+        uses.append(True)
+        return use(ctx, reference, reason)
+    monkeypatch.setattr(decision, "record_reference_use", record_use)
+    entered, release = asyncio.Event(), asyncio.Event()
+    async def serve(call):
+        if call["model"] == "endpoint:beta":
+            entered.set()
+            await release.wait()
+            return request("return_to_owner")
+        if boundary == "inspect" and len(endpoint.calls) == 1:
+            state.current_experiment_spec = deepcopy(NEW_SPEC)
+            return request("inspect_history")
+        return request("accept_candidate", "cand-1-01")
+    class DelayedEndpoint(Endpoint):
+        async def complete(self, **kwargs):
+            if boundary == "wire":
+                state.current_experiment_spec = deepcopy(NEW_SPEC)
+            return await super().complete(**kwargs)
+    endpoint = DelayedEndpoint(serve)
+    base = base_context(tmp_path, endpoint)
+    base.harness_coordinator = HarnessCoordinator(max_tasks=1)
+    ctx = module_context(base, state, [])
+    queued = asyncio.Event()
+    def emit(event):
+        if event["type"] == "execution.task.queued":
+            queued.set()
+    ctx._execution_event_emitter = emit
+    if boundary == "queued":
+        holder_state = state_named("holder")
+        holder = asyncio.create_task(DesignAgent().run(holder_state, module_context(base, holder_state, [], name="beta")))
+        await asyncio.wait_for(entered.wait(), 2)
+    task = asyncio.create_task(DesignAgent().run(state, ctx))
+    if boundary == "queued":
+        try:
+            await asyncio.wait_for(queued.wait(), 2)
+            state.current_experiment_spec = deepcopy(NEW_SPEC)
+        finally:
+            release.set()
+            await holder
+    with pytest.raises(ValueError, match="Design inputs changed"):
+        await task
+    assert len([c for c in endpoint.calls if c["model"] == "endpoint:alpha"]) == expected
+    assert len(delivered) == expected + int(boundary == "queued")
+    assert len(uses) == int(boundary == "queued")  # Only the non-superseded holder may use a response.
+
+
+@pytest.mark.asyncio
+async def test_initial_missing_route_reaches_real_owner_review_without_task(tmp_path):
+    state, endpoint, events = state_named("no-route"), Endpoint(None), []
+    del endpoint._endpoint_routes["alpha"]
+    result = await DesignAgent().run(state, module_context(base_context(tmp_path, endpoint), state, events))
+    assert result.success is False and "experiment_spec" not in result.data
+    decision = result.data["design_decision"]
+    assert decision["failure_code"] == "DESIGN_DECISION_INVALID" and decision["llm_used"] is False
+    assert decision["trace"] == [] and "harness_task" not in decision and not endpoint.calls
+    assert [e["payload"]["handler"] for e in events if e["type"] == "execution.node.completed"] == [
+        "design.prepare", "design.decide", "design.review_result"]
+    assert not any(e["type"].startswith("execution.task.") for e in events)
+    assert "private-test-token" not in json.dumps(result.data)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fault", [OSError, asyncio.CancelledError])
+async def test_initial_system_fault_is_not_a_model_review(tmp_path, fault):
+    state, endpoint, events = state_named("pin-fault"), Endpoint(None), []
+    ctx = module_context(base_context(tmp_path, endpoint), state, events)
+    def unavailable():
+        raise fault("injected resolver system fault")
+    ctx.harness_decision_endpoint = unavailable
+    with pytest.raises(fault):
+        await DesignAgent().run(state, ctx)
+    assert not endpoint.calls
+    assert not any(e["type"].startswith("execution.task.") for e in events)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("terminal", ["accept_candidate", "return_to_owner"])
 async def test_real_owner_graph_preserves_rounds_and_publishes_only_decision_tasks(tmp_path, terminal):
     async def run(enabled):
@@ -119,6 +298,13 @@ async def test_real_owner_graph_preserves_rounds_and_publishes_only_decision_tas
     legacy, old_events, old_calls = await run(False)
     enabled, events, calls = await run(True)
     assert enabled.success == legacy.success == (terminal == "accept_candidate")
+    archive = legacy.data["artifact_execution"]
+    assert archive["agent"] == "design_agent" and archive["stage"] == "design"
+    assert archive["run_id"] == "owner-run" and archive["loop_number"] == 1
+    assert archive["status"] == ("completed" if legacy.success else "failed")
+    assert {k: v for k, v in archive.items() if k != "execution_id"} == {
+        k: v for k, v in enabled.data["artifact_execution"].items() if k != "execution_id"}
+    assert "_owner_input_revision" not in json.dumps(enabled.data)
     if enabled.success:
         assert enabled.data["experiment_spec"]["wall_thickness_mm"] == 0.8
     else:

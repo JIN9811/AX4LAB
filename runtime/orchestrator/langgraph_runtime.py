@@ -1509,6 +1509,10 @@ class LangGraphRunLoop:
         return self._state.agent_status[name]
 
     def _merge_agent_data(self, stage: Stage, data: dict[str, Any]) -> None:
+        if stage == Stage.DESIGN:
+            from agents.design.execution import BoundDesignHandoff
+            if isinstance(data, BoundDesignHandoff):
+                data.verify(self._state)  # No await before committing this spec and its handoff evidence.
         compact_data = compact_runtime_payload(data) if isinstance(data, dict) else data
         if isinstance(data, dict):
             self._state.run_metadata[f"{stage.value}_agent_payload"] = compact_data
@@ -3452,6 +3456,8 @@ class LangGraphRunLoop:
                     await self._hold_vision_preparation(request, request["cycle"], status, str(exc))
                     return
             ctx = self._context_for_stage(stage)
+            if stage == Stage.DESIGN and isinstance(ctx, ModuleRuntimeContext) and ctx.harness_settings.enabled:
+                ctx._defer_harness_design_ready = True
             result = await agent.run(self._state, ctx)
             result_data = result.data if isinstance(result.data, dict) else {}
             gate_payload = compact_runtime_payload(result_data)
@@ -3499,11 +3505,21 @@ class LangGraphRunLoop:
             if post_gate.get("corrective_actions"):
                 result_data.setdefault("corrective_actions", []).extend(post_gate.get("corrective_actions", []))
             runtime_artifacts = await self._register_runtime_artifacts_async(stage, agent_name, result_data)
+            bound_design = False
+            if stage == Stage.DESIGN and getattr(ctx, "_defer_harness_design_ready", False):
+                from agents.design.execution import BoundDesignHandoff
+                bound_design = isinstance(result_data, BoundDesignHandoff)
+            if bound_design:
+                self._merge_agent_data(stage, result_data)  # Before exposing a successful status, even to error observers.
             status.state = "idle"
             status.last_result = result.summary
             status.last_run_time = self._agent_now_iso(agent)
             status.success = result.success
-            self._merge_agent_data(stage, result_data)
+            if not bound_design:
+                self._merge_agent_data(stage, result_data)
+            elif not gate_blocks_execution(post_gate):
+                from experiments.lhs_progress import record_design_ready
+                await record_design_ready(self._state, ctx, result_data["experiment_spec"])
             if stage == Stage.MANIPULATION and (not result.success or gate_blocks_execution(post_gate)):
                 sync_manipulation_execution_status(self._state, stage, failed=True)
                 status.state, status.success = "error", False

@@ -27,13 +27,17 @@ class EndpointBindingChanged(ValueError):
     receipt: dict | None = None
 
 
+class InitialEndpointUnavailable(ValueError):
+    """No initial registered route; no task has been submitted."""
+
+
 class _EndpointPin:
     """Private comparison state; never publish rows, URLs, tokens or their hashes."""
     def __init__(self, resolve, verify_scope):
         self.resolve = resolve
         self.verify_scope = verify_scope
         self.provider, self.backend, self.reference = resolve()
-        if (self.provider not in {"vllm", "openai"} or
+        if (self.provider not in {"vllm", "openai"} or not isinstance(self.reference, str) or
                 not re.fullmatch(r"endpoint:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}", self.reference)):
             raise ValueError("Harness requires a registered text endpoint")
         self.revision = self._revision()
@@ -53,7 +57,9 @@ class _EndpointPin:
 
     def _revision(self):
         row = resolve_endpoint(self.backend, self.reference)
-        if not row or row.get("provider") != self.provider or not row.get("base_url") or not row.get("model"):
+        if (not isinstance(row, dict) or row.get("provider") != self.provider or
+                not isinstance(row.get("base_url"), str) or not row["base_url"] or
+                not isinstance(row.get("model"), str) or not row["model"]):
             raise ValueError("Missing or inconsistent registered endpoint")
         manager = getattr(self.backend, "_nemoclaw_runtime", None) if row.get("management_id") else None
         target = getattr(manager, "_models", {}).get(row.get("management_id"))
@@ -85,6 +91,11 @@ def before_harness_send(callback):
     token = _BEFORE_SEND.set(callback)
     try:
         yield
+        # A response to an authorized send may arrive after its owner inputs changed.
+        # Don't consume it as evidence or start another round in that case.
+        pin = _PIN.get()
+        if pin is not None:
+            pin.verify_scope()
     finally:
         _BEFORE_SEND.reset(token)
 
@@ -133,8 +144,14 @@ def _verify_identity(scope, ctx):
 
 
 async def run_module_decision(ctx, *, scope: TaskScope, payload: dict,
+                              verify_inputs: Callable[[], None] | None = None,
                               worker: Callable[[TaskContext], Awaitable[dict]]) -> dict:
-    _verify_identity(scope, ctx)
+    def verify_scope():
+        _verify_identity(scope, ctx)
+        if verify_inputs is not None:
+            verify_inputs()
+
+    verify_scope()
     settings = ctx.harness_settings
     coordinator = ctx.harness_coordinator
     if not settings.enabled or coordinator is None or not ctx.artifact_run_root:
@@ -145,7 +162,10 @@ async def run_module_decision(ctx, *, scope: TaskScope, payload: dict,
     directory = run_dir / "harness"
     if run_dir.is_symlink() or directory.is_symlink() or directory.resolve().parent.parent != root:
         raise ValueError("Unsafe harness journal location")
-    pin = _EndpointPin(ctx.harness_decision_endpoint, lambda: _verify_identity(scope, ctx))
+    try:
+        pin = _EndpointPin(ctx.harness_decision_endpoint, verify_scope)
+    except (ValueError, KeyError) as exc:
+        raise InitialEndpointUnavailable("No valid registered decision endpoint") from exc
     last = {}
 
     def emit(event):
@@ -154,7 +174,6 @@ async def run_module_decision(ctx, *, scope: TaskScope, payload: dict,
         return ctx.emit_execution_event({"type": event["event_type"], "payload": event})
 
     async def execute(task):
-        _verify_identity(scope, ctx)
         pin.check()
         token = _PIN.set(pin)
         try:

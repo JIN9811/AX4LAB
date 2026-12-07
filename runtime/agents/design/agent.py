@@ -31,7 +31,7 @@ from urllib.parse import quote
 
 from agents.base_agent import AgentContext, AgentResult, BaseAgent
 from agents.design.decision import PARAMETERS, candidate_evaluation
-from agents.design.execution import default_design_execution_graph, execute_design_graph
+from agents.design.execution import BoundDesignHandoff, default_design_execution_graph, execute_design_graph
 from agents.execution_graph import execution_event_emitter, execution_graph_from_context
 from learning.bo_parameter_space import BOParameterSpace
 from utils.agent_artifact_archive import archive_agent_run
@@ -1811,8 +1811,18 @@ class DesignAgent(BaseAgent):
             "next_action": "handoff_to_specimen_agent" if handoff.get("required_fields_present", False) else "complete_missing_design_fields",
         }
 
-    @archive_agent_run
     async def run(self, state: OrchestratorState, ctx: AgentContext) -> AgentResult:
+        result = await self._run_archived(state, ctx)
+        if isinstance(result.data, BoundDesignHandoff):
+            result.data.verify(state)  # Archiving can yield after graph completion.
+            if not getattr(ctx, "_defer_harness_design_ready", False):
+                from experiments.lhs_progress import record_design_ready
+                await record_design_ready(state, ctx, result.data["experiment_spec"])
+                result.data.verify(state)
+        return result
+
+    @archive_agent_run
+    async def _run_archived(self, state: OrchestratorState, ctx: AgentContext) -> AgentResult:
         await self.request_attention(state, ctx, "handoff")
         execution = await execute_design_graph(
             self,
@@ -1823,7 +1833,7 @@ class DesignAgent(BaseAgent):
         )
         if not isinstance(execution.result, AgentResult):
             raise RuntimeError("Design execution graph completed without AgentResult")
-        if execution.result.success:
+        if execution.result.success and not isinstance(execution.result.data, BoundDesignHandoff):
             from experiments.lhs_progress import record_design_ready
             await record_design_ready(state, ctx, execution.result.data.get("experiment_spec") or {})
         return execution.result

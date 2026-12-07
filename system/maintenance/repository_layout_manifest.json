@@ -53488,8 +53488,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "781e8ce33963078d98ad8cbb116ab1a327701e8f7cc2996ddb3cdf1c2f4badeb",
-          "size": 194951,
+          "sha256": "d0fe11553e9a34f07925ca305772c7ac5f155445245bc9ee6a4161381ac68e4d",
+          "size": 196062,
           "mode": "100644"
         }
       },
@@ -54524,8 +54524,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "size": 97730,
-          "sha256": "62bb3aed6ab6c805defc0ccde40c40bbd9c5d0083750ac5be340656d9fd3a33a",
+          "size": 98397,
+          "sha256": "d3335d9c14d6c60d0ae63637663d13e826aa314040bbae8effe65873be2564b4",
           "mode": "100644"
         }
       },
@@ -60736,8 +60736,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "c5609f80b569162cacf505389bd194528ec25ea77250f70666a8b7342c4a2fd7",
-          "size": 10974,
+          "sha256": "e05e2fbf72396e8d5e4eec53cc77865841663730d568deb04404363eded43d58",
+          "size": 12074,
           "mode": "100644"
         }
       },
@@ -60772,8 +60772,8 @@
       "runtime/agents/harness/integration.py": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "ab1891ec02e61e85fc5676a8df103b1ba9f5e70d496c7b1c00d5854c94172827",
-          "size": 8330,
+          "sha256": "e24a7f086b6d1b71b88c3800b5abad029bf0bd24ddeaaf33dd0e7f97a9d85a2c",
+          "size": 9137,
           "mode": "100644"
         }
       },
@@ -60804,8 +60804,8 @@
       "runtime/tests/unit/test_agent_harness_integration.py": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "fe2c6a393629432cbffc041bbfd3afa8afbf227d645d3e54ca11ec6c69a9937e",
-          "size": 25819,
+          "sha256": "d6549cfe783f6e403ccb2167ddac57c93db1c12f153a1cc9fc9d288966cceb02",
+          "size": 35297,
           "mode": "100644"
         }
       },
