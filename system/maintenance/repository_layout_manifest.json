@@ -61360,16 +61360,16 @@
       "system/plans/2026-12-08-owner-task-lifecycle.md": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "5ddb0afda517f1e12a9211a28a00a4d6335c588f884379dc7e0a985dbdbf8290",
-          "size": 15009,
+          "sha256": "3fa3489989e33be01a7dd6ec17352df66d745f4130e1b35b82a0fcc17e877cdf",
+          "size": 15264,
           "mode": "100644"
         }
       },
       "system/runtime/evidence/owner_task_lifecycle_validation.md": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "3bdaf537ac2b66a24fc86900fd2fac4d5b52424da33e6d99d869921645a9b159",
-          "size": 20162,
+          "sha256": "b17376912208be1389fc559e251a7c4e00e2b3a5a6ed57ba16e30fc49570d348",
+          "size": 21401,
           "mode": "100644"
         }
       }

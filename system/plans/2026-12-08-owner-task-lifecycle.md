@@ -6,7 +6,7 @@ authority: execution
 audience: [developer, maintainer]
 scope: [task_lifecycle, model_api_compatibility, experiment_verification]
 summary: Extend the approved harness to owner invocation lifecycle, safe inspection, provider compatibility and isolated experiment validation.
-execution_status: in_progress
+execution_status: completed
 governing_design: system/specs/2026-12-07-module-local-agent-harness.md
 related_docs: [system/runtime/agent_harness.md, docs/concepts/agent_harness.en.md, docs/concepts/agent_harness.ko.md]
 supersedes: []
@@ -96,9 +96,13 @@ and isolated verification, not operating deployment or physical actions.
 - [ ] Optional actual local/external model checks require current scope/authorization and synthetic inputs only. Reuse the existing model, do not start another or change KV settings. Record real-provider checks separately from mocked compatibility. Physical one-cycle validation is a separate supervised follow-up, not included by implication.
 - [x] Update public and system docs from observed code/results: ten graph owners, standalone exclusions, two task slots versus two inference slots, cooperative waits, cancellation versus device settlement, refresh/restart, existing read API and provider limits. Remove obsolete claims that only Design has task lifecycle, but preserve historical evidence as historical.
 - [x] Run documentation validation, named receipt/distribution checks, focused regression union and one bounded full-suite attempt. Record all failed/skipped/unrun areas. Complete the plan only after review and a truthful evidence summary; do not mark operating rollout or physical stability verified.
-- [ ] Commit only reviewed scoped work locally; root handles any later requested integration/deployment.
+- [x] Commit only reviewed scoped work locally; root handles any later requested integration/deployment.
 
-Implementation and bounded offline validation are complete at `81c4755`.
-Independent final review is pending; optional real-model and supervised
-physical checks were not run. Recorded failures, skips and reproducible
-commands are in the [validation evidence](../runtime/evidence/owner_task_lifecycle_validation.md).
+Implementation and bounded offline validation are complete. The final runtime
+source is `f2abea5`; independent whole-increment review and its scoped fix review
+were completed at `93743a8`, with no remaining Critical or Important findings
+in the reviewed changes. Optional real-model and supervised physical checks
+were not run. This is source acceptance, not operating rollout or a green
+repository-wide suite. Recorded failures, skips, deferred boundaries and
+reproducible commands are in the
+[validation evidence](../runtime/evidence/owner_task_lifecycle_validation.md).

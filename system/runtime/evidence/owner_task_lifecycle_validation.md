@@ -17,7 +17,8 @@ supersedes: []
 ## Summary
 
 The initial completed campaign tested `81c4755` on `codex/all-agent-native-kv`
-(Task 1/2 baseline `f5d77a4`). No operating checkout,
+(Task 1/2 baseline `f5d77a4`); final boundary fixes were tested at `f2abea5`.
+Independent review accepted those fixes at `93743a8`. No operating checkout,
 live API, model deployment, KV settings or hardware was changed or tested.
 
 ## Evidence basis
@@ -306,3 +307,23 @@ not tested.
 Affected lifecycle, Equipment, Specimen, Manipulation, native adapter and
 graph/API regression union: 410 passed, two optional historical archive
 checks skipped (112.23 s). No repository-wide campaign was repeated.
+
+## Review acceptance and remaining boundaries
+
+The task reviews and final whole-increment review, followed by one scoped
+final fix review, found no remaining Critical or Important issue in the
+reviewed changes. This does not turn the recorded baseline failures, optional
+skips, or unrun model/hardware checks into passes. The source branch remains
+separate from operating deployment.
+
+The Specimen regression establishes typed intent protection **from completed
+preparation onward**. Earlier asynchronous geometry preparation still writes
+its local spec back to state in the pre-existing preparation path. Whether an
+operator route can replace that spec concurrently was not established. The
+tests do not prove that such a hypothetical edit survives the writeback;
+investigating this earlier boundary is separate from the reviewed fix.
+
+Repeated synchronous journal scans and the older Equipment preflight error
+being obscured by `CONTRACT_SCHEMA_INVALID` remain recorded follow-ups. The
+latter was not normalized because changing its result type can change
+existing retry versus Guardian routing. No new recovery policy was introduced.
