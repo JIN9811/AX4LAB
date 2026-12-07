@@ -173,6 +173,16 @@ Modification guide:
         </header>
 
         <div id="live-experiment-setup-panel" class="live-experiment-setup-panel" role="region" aria-label="Experimental Setup blocks" tabindex="0"></div>
+        {% if virtual_review_enabled and not replay %}
+        <details id="offline-airless">
+          <summary>Airless tire rehearsal</summary>
+          <p class="hint">Synthetic compression study. No equipment commands are sent.</p>
+          <button type="button" class="btn" data-step="review">Review multi-fidelity BO rehearsal</button>
+          <button type="button" class="btn" data-step="approve" disabled>Approve reviewed plan</button>
+          <button type="button" class="btn" data-step="run" disabled>Run rehearsal</button>
+          <pre aria-live="polite" style="max-height:20rem;overflow:auto;white-space:pre-wrap"></pre>
+        </details>
+        {% endif %}
 
         <div class="live-chat-context-strip">
           <button id="live-research-review-open" class="btn" type="button" aria-haspopup="dialog" aria-controls="live-research-review" hidden></button>
@@ -324,5 +334,6 @@ Modification guide:
     <script src="/static/live_chat_attachment.js?v=20261128-file-status" defer></script>
     <script src="/static/experimental_route_planning.js?v=20261129-unit-cell" defer></script>
     <script src="/static/planning.js?v=20261128-file-status" defer></script>
+    {% if virtual_review_enabled and not replay %}<script src="/static/offline_airless.js" defer></script>{% endif %}
   </body>
 </html>

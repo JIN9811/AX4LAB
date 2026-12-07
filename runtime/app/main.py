@@ -223,9 +223,11 @@ app.include_router(b601_console_router)
 DISCONNECTED_LAB_ENABLED = verification_kit_enabled()
 if DISCONNECTED_LAB_ENABLED:
     from app.disconnected_lab import make_router as disconnected_lab_router
+    from app.offline_airless_api import make_router as offline_airless_router
     # This rehearsal uses synthetic measurements and a recording-only simulator.
     # It must not acquire a live transport or alter application-wide dependencies.
     app.include_router(disconnected_lab_router(lambda: controller, templates))
+    app.include_router(offline_airless_router(lambda: controller))
 app.mount("/static", StaticFiles(directory=str(resolve_runtime_path("web/static", paths=RUNTIME_PATHS))), name="static")
 app.mount(
     "/assets/robotis-omx",
@@ -17630,6 +17632,8 @@ async def post_windows_equipment_utm_profile(req: WindowsBridgeUtmProfileRequest
 @app.post("/api/equipment/windows/run-program")
 async def post_windows_equipment_run_program(req: WindowsBridgeRunProgramRequest) -> dict[str, object]:
     """Run an explicit setup-GUI macro test such as program1."""
+    from device_bridges.windows_pyautogui.program_request import program_payload
+
     if not req.confirm_execute:
         raise HTTPException(status_code=400, detail="confirm_execute=true is required for setup GUI macro tests")
     bridge = _equipment_bridge()
@@ -17639,36 +17643,7 @@ async def post_windows_equipment_run_program(req: WindowsBridgeRunProgramRequest
         or controller._state.current_experiment_spec.get("specimen_id")
         or "specimen-test"
     )
-    payload: dict[str, object] = {
-        "runtime_mode": "live",
-        "force_live_bridge": True,
-        "confirm_setup_gui_execute": True,
-        "sequence_id": f"setup-{req.program_id}",
-        "run_id": controller._state.run_id,
-        "specimen_id": setup_specimen_id,
-        "program_id": req.program_id,
-        "command": req.command or f"{req.program_id} 실행",
-        "require_screen_assertions": req.require_screen_assertions,
-        "simulate_utm_protocol": req.simulate_utm_protocol,
-    }
-    if req.export_glob.strip():
-        payload["export_glob"] = req.export_glob.strip()
-    if req.artifact_timeout_s is not None:
-        payload["artifact_timeout_s"] = req.artifact_timeout_s
-    if req.stable_for_sec is not None:
-        payload["stable_for_sec"] = req.stable_for_sec
-    if req.expected_export_path.strip():
-        payload["expected_export_path"] = req.expected_export_path.strip()
-    if req.target_window.strip():
-        payload["target_window"] = req.target_window.strip()
-    if req.target_window_regex.strip():
-        payload["target_window_regex"] = req.target_window_regex.strip()
-    payload["require_window_focus"] = req.require_window_focus
-    payload["manual_save_required_if_no_artifact"] = req.manual_save_required_if_no_artifact
-    if req.locators:
-        payload["locators"] = req.locators
-    if req.sequence:
-        payload["sequence"] = req.sequence
+    payload = program_payload(req, controller._state.run_id, setup_specimen_id)
     is_utm_program = str(req.program_id or "").startswith("utm_")
     is_utm_recovery_program = str(req.program_id or "") == "utm_stop_or_abort_v1"
     if is_utm_program and not is_utm_recovery_program:
