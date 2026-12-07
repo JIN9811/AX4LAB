@@ -31,7 +31,7 @@ window.AX4LABModelCards = {
       const statusDot = document.createElement('span'); statusDot.className = `model-load-dot ${state}`;
       actions.append(statusDot);
       if (item.managed) {
-        for (const [operation, caption] of [['load','Loading'],['unload','Unloading']]) {
+        for (const [operation, caption] of [['load','Load'],['unload','Unload']]) {
           const button = document.createElement('button');
           button.type = 'button'; button.className = `btn mini model-${operation}-btn`;
           button.dataset.model = reference; button.dataset.endpointId = item.id; button.dataset.modelAction = operation;

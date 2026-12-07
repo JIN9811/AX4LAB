@@ -7,7 +7,7 @@ audience: [developer, maintainer, reviewer]
 scope: [native_tool_calling, design_decision]
 summary: Native Design verification with isolated fixtures and real Gemma4 inference, without finalization or device operation.
 evidence_date: 2026-12-07
-method: Disconnected protocol and owner tests, then actual API/vLLM adapters and Design decisions against a dedicated cached Gemma4 instance.
+method: Disconnected tests and historical isolated probes, followed by paired JSON/native measurements and a read-only harness check on the existing operating Gemma4 instance.
 related_docs:
   - system/runtime/agent_harness.md
   - system/specs/2026-12-07-native-design-tools.md
@@ -30,10 +30,11 @@ printer, robot or UTM action was invoked.
 Can the existing Design owner use provider-native calls, batch independent
 reads, preserve domain validation, and continue through matching tool results?
 
-The installed Design declaration remains unchanged and disabled. Tests used
-the isolated development checkout, not the operating AX4LAB service. The
-external API adapter was tested against the local compatible endpoint, not a
-paid external provider.
+The installed Design declaration remains unchanged and disabled by default.
+The initial sections below document the isolated development probe. The later
+existing-instance section separately records operating-checkout code and
+model verification. The external API adapter was tested against a local
+compatible endpoint, not a paid external provider.
 
 ## Evidence basis and environment
 
@@ -117,7 +118,71 @@ launcher and machine-specific cached-model paths are verification aids, not
 deployment defaults. Do not use the operating experiment controller to run
 this read-only test.
 
-## Uncertainty and limitations
+## Existing AX4LAB instance: deployment and memory check
+
+A second verification used the operating checkout on 2026-12-07 (KST), after
+porting the native/harness runtime without unrelated branch changes. This
+supersedes the earlier non-deployment limitation only for this scoped check.
+
+- Reused the existing one-replica Gemma Deployment, with Recreate strategy.
+  Added only `--enable-auto-tool-choice --tool-call-parser gemma4`; no duplicate
+  server, new weights, endpoint-registration change or device operation.
+- vLLM 0.21.0, NVIDIA Gemma-4-31B-IT-NVFP4, 32768 context, GPU utilization
+  0.55 and four-token MTP remained unchanged. The same post-restart EngineCore
+  served every trial. The new KV reservation was 28.44 GiB; pre-restart
+  allocation is not used as a protocol comparison.
+- Warmed JSON and native once each, then measured JSON/native/native/JSON
+  serially using the same synthetic candidate, guidance and 256-token per-call
+  output cap. Runtime imports completed before sampling.
+- Sampled process GPU-context memory every 200 ms and vLLM cache occupancy,
+  request counters and host MemAvailable every 250 ms. The counter deltas
+  matched all probe requests; no extra request or PID/config change was seen.
+
+| Protocol | Measured times (s) | Mean time (s) | Model responses | Mean total tokens | Sampled GPU-context peak |
+|---|---|---:|---:|---:|---:|
+| JSON | 14.62, 12.34 | 13.48 | 3 | 4649 | 65580 MiB |
+| Native | 8.40, 8.83 | 8.62 | 2 | 3278 | 65580 MiB |
+
+Both protocols read the candidate and history, then accepted `cand-1-01`.
+Native reduced mean elapsed time by 36.1% and aggregate tokens by 29.5% in
+this small warm-cache comparison. The two independent reads shared one native
+response; this was not two parallel model requests.
+
+No additional process-memory allocation was detectable at this sampling
+resolution: idle and sampled peaks were 65580 MiB (64.04 GiB). This is GB10
+shared-memory GPU-context allocation, **not separate dedicated VRAM**, and it
+already includes reserved KV capacity. Native does not shrink model weights or
+the preallocated cache. Measured cache-occupancy peaks were 1.71–2.74% for JSON
+and 2.69–2.73% for native; prefix caching and request lengths prevent interpreting
+these as a general cache-memory saving. Native's largest request was
+2019–2021 tokens versus JSON's 1940 despite fewer aggregate tokens.
+Host MemAvailable stayed above 8.15 GiB during the warmups and comparison;
+host memory is not added to the GPU-context figure.
+
+A separate real-model, enabled-harness check used the existing
+`design.prepare` and `design.decide` handlers, shared two-slot coordinator,
+32768 conservative context budget, registered endpoint binding and task
+journal. It accepted the same candidate in two responses (8.73 s, 3277 tokens)
+and produced an `execution.task.completed` receipt. Its graph ended at
+`design.decide`: finalization, specimen publication and all device handlers
+were excluded. The installed default remains JSON/harness-disabled; the
+explicit native module configuration was exercised in the read-only fixture,
+without changing the operator's API/local-model priority.
+
+The first sampler attempt was invalid before any LLM request because cold
+Python imports blocked its freshness timer. It is excluded, not counted as
+model failure. The fixed sampler's five offline checks passed. Production
+focused regressions passed 348 tests, with a separate 204-test rerun; source
+identity/load checks passed 52 tests. Full-suite verification remains incomplete:
+it stopped after 28 passes at the existing airless integration dependency
+failure `No module named 'mapbox_earcut'`. This is not a full experiment or
+repository-wide reliability result.
+
+Local raw samples, summaries and the reproducible probe are preserved under
+the ignored `runtime/runs/native-toolcall-verification-20261207/` directory
+of the operating checkout. They are not packaged or published with this report.
+
+## Historical probe limitations
 
 - Live tests exercised Design decision code and context forwarding, not owner
   finalization, publication, concurrent live agents or device operation.

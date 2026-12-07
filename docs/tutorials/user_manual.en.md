@@ -51,9 +51,15 @@ and mark vision capability where supported. **Save Endpoint** stores the registr
 The same served model ID may appear on different endpoints with separate addresses.
 
 For a local endpoint, choose a **Server management target** only when AX4LAB should
-control that configured server. **Current Mode** retains its **Loading / Unloading**
+control that configured server. **Current Mode** provides **Load / Unload**
 buttons. Without a target, the card shows **Registered** and you start/stop the
 external service on its own host. Registration does not load or download a model.
+
+**Load** reuses the configured model deployment. If its existing cluster is stopped,
+it starts that cluster first; it does not create a replacement server. A successful
+load requires the serving endpoint to report the selected model, not just a saved
+deployment status. Failed requests show an error. Opening the page or refreshing
+status does not start the cluster.
 
 Assign the orchestrator and worker roles to endpoint IDs, replace or clear obsolete
 fallback endpoint assignments, then **Save & Apply** and test each role.

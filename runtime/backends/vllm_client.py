@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, Any, Callable
 if TYPE_CHECKING:
     from agents.core.orchestrator.experiment_route import InverseRouteResponseSchema
 import logging
+import asyncio
 import json
 import math
 import os
@@ -210,10 +211,43 @@ class VLLMBackend(BaseLLMBackend):
         if endpoint is not None:
             if not endpoint.get('management_id') or self._nemoclaw_runtime is None:
                 raise ValueError('This endpoint has no startup/shutdown management target.')
-            return await self._nemoclaw_runtime.load_model(endpoint['management_id'])
-        if self._nemoclaw_runtime is None:
+            result = await self._nemoclaw_runtime.load_model(endpoint['management_id'])
+        elif self._nemoclaw_runtime is None:
             return {"enabled": False, "model": model, "loaded": False}
-        return await self._nemoclaw_runtime.load_model(model)
+        else:
+            result = await self._nemoclaw_runtime.load_model(model)
+        if not result.get('loaded'):
+            raise RuntimeError('Model is not ready; deployment availability was not confirmed.')
+        # A restarted Kubernetes API can return persisted availability from
+        # before shutdown. Confirm the actual configured serving route too.
+        await self._wait_for_loaded_endpoint(model, endpoint)
+        return result
+
+    async def _wait_for_loaded_endpoint(self, model: str, endpoint: dict[str, Any] | None) -> None:
+        expected = endpoint['model'] if endpoint is not None else model
+        token = endpoint_token(self, endpoint) if endpoint is not None else self._api_key
+        headers = {'Authorization': f'Bearer {token}'} if token else {}
+        loop = asyncio.get_running_loop()
+        startup_budget = getattr(self._nemoclaw_runtime, 'startup_timeout_s', self._timeout_s)
+        deadline = loop.time() + max(0.01, startup_budget)
+        async with httpx.AsyncClient(follow_redirects=False, trust_env=False) as client:
+            while loop.time() < deadline:
+                try:
+                    url = await self._base_url_for_model(model)
+                    remaining = deadline - loop.time()
+                    if remaining <= 0:
+                        break
+                    async with asyncio.timeout(remaining):
+                        response = await client.get(f'{url}/models', headers=headers, timeout=min(10.0, remaining))
+                    response.raise_for_status()
+                    payload = response.json()
+                    rows = payload.get('data', []) if isinstance(payload, dict) else []
+                    if isinstance(rows, list) and any(isinstance(row, dict) and row.get('id') == expected for row in rows):
+                        return
+                except (httpx.HTTPError, ValueError, TimeoutError):
+                    pass
+                await asyncio.sleep(min(1.0, max(0.0, deadline - loop.time())))
+        raise RuntimeError('Model is not ready; its serving endpoint did not report the configured model.')
 
     async def unload_model(self, model: str) -> dict[str, Any]:
         """Manually unload a NemoClaw-hosted vLLM model."""

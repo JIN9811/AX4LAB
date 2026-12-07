@@ -62,6 +62,7 @@ class NemoClawVLLMRuntime:
         self._models = models or {}
         self._locks: dict[str, asyncio.Lock] = {model: asyncio.Lock() for model in self._models}
         self._scale_lock = asyncio.Lock()
+        self._cluster_start_lock = asyncio.Lock()
         self._ready_until: dict[str, float] = {}
 
     @classmethod
@@ -100,6 +101,10 @@ class NemoClawVLLMRuntime:
             models=models,
         )
 
+    @property
+    def startup_timeout_s(self) -> float:
+        return self._startup_timeout_s
+
     async def base_url_for_model(self, model: str) -> str | None:
         """Return the OpenAI-compatible base URL for a managed model alias."""
         managed = self._models.get(model)
@@ -124,10 +129,44 @@ class NemoClawVLLMRuntime:
             return {"enabled": False, "model": model, "loaded": False}
         if model not in self._models:
             raise ValueError(f"Unknown NemoClaw vLLM model: {model}")
+        # Only an explicit Load may recover the existing hosting container.
+        # Polling, inference preparation and Unload must never bootstrap it.
+        await self._ensure_existing_cluster()
         await self.ensure_model(model)
         statuses = await self.model_statuses()
         item = next((entry for entry in statuses.get("models", []) if entry.get("model") == model), {})
+        if not item.get("loaded"):
+            self._ready_until.pop(model, None)
+            raise RuntimeError("The model is not ready; final deployment status did not confirm availability.")
         return {"enabled": True, "model": model, "loaded": bool(item.get("loaded")), "status": item}
+
+    async def _ensure_existing_cluster(self) -> None:
+        """Start an existing stopped host, never create or replace a deployment."""
+        async with self._cluster_start_lock:
+            raw = await self._run(
+                ["docker", "inspect", "--type", "container", "--format", "{{json .State}}", self._cluster_container],
+                timeout_s=20,
+            )
+            state = json.loads(raw)
+            if not isinstance(state, dict) or state.get("Status") not in {"running", "exited", "created"}:
+                raise RuntimeError("The existing model cluster is not in a startable state.")
+            if not state.get("Running"):
+                await self._run(["docker", "start", "--", self._cluster_container], timeout_s=60)
+                self._ready_until.clear()
+
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + min(120.0, max(0.01, self._startup_timeout_s))
+            while True:
+                remaining = deadline - loop.time()
+                if remaining <= 0:
+                    raise RuntimeError("The existing model cluster did not become ready before the timeout.")
+                try:
+                    ready = await self._kubectl("get", "--raw=/readyz", timeout_s=min(10.0, remaining))
+                    if ready.strip() == "ok":
+                        return
+                except (RuntimeError, subprocess.TimeoutExpired):
+                    pass
+                await asyncio.sleep(min(1.0, max(0.0, deadline - loop.time())))
 
     async def unload_model(self, model: str) -> dict[str, Any]:
         """Manually scale one managed model down, even if the config marks it persistent."""
