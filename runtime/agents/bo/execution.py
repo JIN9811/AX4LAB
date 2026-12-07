@@ -60,7 +60,7 @@ def bo_execution_catalog(agent):
 
 
 async def execute_bo_graph(
-    agent, state, ctx, *, settings, graph=None, emit=None, invocation=None,
+    agent, state, ctx, *, settings, graph=None, emit=None, invocation=None, verify_admission=None,
 ):
     compiled = compile_execution_graph(
         deepcopy(dict(graph)) if graph is not None else default_bo_execution_graph(),
@@ -73,4 +73,5 @@ async def execute_bo_graph(
         inputs={"settings": deepcopy(dict(settings))},
         emit=emit,
         invocation=invocation,
+        verify_admission=verify_admission,
     )

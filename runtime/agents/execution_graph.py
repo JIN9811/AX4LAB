@@ -468,9 +468,11 @@ def compile_execution_graph(graph: Mapping[str, Any], catalog: ExecutionCatalog)
 async def _emit(callback: Callable[[dict[str, Any]], Any] | None, event: dict[str, Any]) -> None:
     if callback is None:
         return
-    result = callback(event)
-    if inspect.isawaitable(result):
-        await result
+    from agents.harness.tasks import without_task_context
+    with without_task_context():
+        result = callback(event)
+        if inspect.isawaitable(result):
+            await result
 
 
 async def run_execution_graph(
@@ -481,6 +483,7 @@ async def run_execution_graph(
     inputs: Mapping[str, Any] | None = None,
     emit: Callable[[dict[str, Any]], Any] | None = None,
     invocation: Mapping[str, Any] | None = None,
+    verify_admission: Callable[[], None] | None = None,
 ) -> ExecutionRunResult:
     """Run only compiled edges and registered callables in one private scope."""
     scope = deepcopy(dict(inputs or {}))
@@ -494,7 +497,8 @@ async def run_execution_graph(
     async def runner(checkpoint):
         return await _run_compiled(compiled, state, ctx, scope, emit, identity, checkpoint)
 
-    return await run_owner_invocation(compiled, state, ctx, runner, invocation=identity, emit=emit)
+    return await run_owner_invocation(compiled, state, ctx, runner, invocation=identity, emit=emit,
+                                      verify_admission=verify_admission)
 
 
 async def _run_compiled(compiled, state, ctx, scope, emit, identity, checkpoint):

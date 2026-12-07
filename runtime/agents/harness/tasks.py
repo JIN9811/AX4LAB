@@ -137,6 +137,7 @@ class TaskContext:
         self._live = live
         self.payload = payload
         self._scope_checkpoint = None
+        self._effect_intent = None
 
     @property
     def scope(self) -> TaskScope:
@@ -147,10 +148,26 @@ class TaskContext:
         return self._live.task_id
 
     def _check_owner(self):
-        if self._live.worker is not asyncio.current_task() or not self._live.held:
+        holder = _CONTEXT.get()
+        if (not holder or holder[0] is not self or self._live.worker is not asyncio.current_task()
+                or not self._live.held):
             raise RuntimeError("only the running task may use its context")
         if self._live.cancel_requested or self._live.worker.cancelling() > self._live.initial_cancels:
             raise asyncio.CancelledError
+
+    def bind_effect_intent(self, verify: Callable[[], None]) -> None:
+        """Retain the owner's original intent guard until its result is handed back."""
+        self._check_owner()
+        if not self._live.owner or self._effect_intent is not None:
+            raise RuntimeError("owner effect intent cannot be rebound")
+        verify()
+        self._effect_intent = verify
+
+    def _verify_inputs(self):
+        if self._scope_checkpoint is not None:
+            self._scope_checkpoint()
+        if self._effect_intent is not None:
+            self._effect_intent()
 
     async def run_children(self, specs: list[TaskSpec]) -> list[dict]:
         return await self._run_children(specs, self.scope, self._live.emit)
@@ -206,8 +223,7 @@ class TaskContext:
         started = False
         try:
             self._check_owner()
-            if self._scope_checkpoint:
-                self._scope_checkpoint()
+            self._verify_inputs()
             task = self._live
             if not task.owner:
                 raise RuntimeError("only an owner invocation may declare a tool wait")
@@ -229,8 +245,7 @@ class TaskContext:
                     if effectful:
                         task.effect_state = "returned"
             self._check_owner()
-            if self._scope_checkpoint:
-                self._scope_checkpoint()
+            self._verify_inputs()
             return result
         finally:
             if not started and inspect.iscoroutine(awaitable):
@@ -246,6 +261,16 @@ class TaskContext:
             message_id, raw = owner.mailbox.get_nowait()
         pool._event(owner, "message_received", message_ref=message_id)
         return json.loads(raw)
+
+
+@contextmanager
+def without_task_context():
+    """Projection callbacks, even inline ones, must not exercise owner authority."""
+    token = _CONTEXT.set(None)
+    try:
+        yield
+    finally:
+        _CONTEXT.reset(token)
 
 
 def current_task_context() -> TaskContext | None:
@@ -544,3 +569,13 @@ class HarnessCoordinator:
                     journal.close()
                 if task.observers:
                     await asyncio.gather(*task.observers, return_exceptions=True)
+                if task.owner and state == "completed":
+                    # Terminal observers can yield. Recheck before handing the
+                    # typed result back, while its effect settlement is known.
+                    try:
+                        ctx._verify_inputs()
+                    except Exception as exc:
+                        if task.effect_state in {"returned", "unknown"}:
+                            raise OwnerEffectNotReplayable(
+                                "Owner changed after tool dispatch; require reconciliation") from exc
+                        raise

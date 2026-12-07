@@ -43,7 +43,7 @@ def _admission_revision(owner, state):
     return hmac.digest(_KEY, raw, hashlib.sha256).hex()
 
 
-async def run_owner_invocation(compiled, state, ctx, runner, *, invocation, emit):
+async def run_owner_invocation(compiled, state, ctx, runner, *, invocation, emit, verify_admission=None):
     pool = getattr(ctx, "harness_coordinator", None)
     root = getattr(ctx, "artifact_run_root", None)
     binding_for = getattr(ctx, "owner_task_binding", None)
@@ -74,11 +74,13 @@ async def run_owner_invocation(compiled, state, ctx, runner, *, invocation, emit
     async def execute(task):
         def checkpoint():
             task._check_owner()
-            verify()
+            task._verify_inputs()
         task._scope_checkpoint = verify
         checkpoint()
         if binding_for(owner) != expected_binding or _admission_revision(owner, state) != revision:
             raise ValueError("Owner invocation inputs or module binding changed before admission")
+        if verify_admission is not None:
+            verify_admission()
         outcome = await runner(checkpoint)
         checkpoint()
         return outcome
@@ -88,6 +90,4 @@ async def run_owner_invocation(compiled, state, ctx, runner, *, invocation, emit
 
     verify()
     with pool.claim_owner_state(state):
-        result = await pool.run_owner(scope, execute, journal=journal, emit=project if emit else None)
-        verify()  # terminal observers can yield before the owner receives the result
-        return result
+        return await pool.run_owner(scope, execute, journal=journal, emit=project if emit else None)

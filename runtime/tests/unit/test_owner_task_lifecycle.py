@@ -72,6 +72,60 @@ async def test_design_decision_has_own_node_scope_receipt_and_one_slot_parent(tm
     assert child["endpoint_ref"] == "endpoint:alpha" and "endpoint_ref" not in parent
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["configured", "fallback", "typed", "explicit"])
+async def test_queued_bo_settings_are_bound_to_the_entry_point(tmp_path, source):
+    from agents.bo.agent import BOAgent
+    state, base, events = state_named("queued-bo"), base_context(tmp_path, None), []
+    pool = base.harness_coordinator = tasks.HarnessCoordinator(1)
+    ctx = ModuleRuntimeContext(base, {"id": "bo", "owner_task_lifecycle": True},
+                               Stage.BO, state=state, execution_event_emitter=events.append)
+    key = "bo_agent" if source == "fallback" else "bo_settings"
+    state.run_metadata[key] = {"strategy": "llambo", "budget": 1}
+    release = asyncio.Event()
+    held = asyncio.create_task(pool.run_owner(SCOPE, lambda _: release.wait()))
+    try:
+        await spin_until(lambda: pool.status()["active_count"] == 1)
+        agent = BOAgent()
+        call = (agent.run_with_settings(state, ctx, {"strategy": "llambo"}) if source == "explicit"
+                else agent.run(state, ctx))
+        job = asyncio.create_task(call)
+        await spin_until(lambda: pool.status()["queued_count"] == 1)
+        state.run_metadata[key]["budget"] = True if source == "typed" else 7
+        release.set()
+        if source == "explicit":
+            assert (await job).data["bo_result"]["failure_code"] == "LLAMBO_WORKSPACE_REQUIRED"
+        else:
+            with pytest.raises(ValueError):
+                await job
+            assert not any(e["type"] == "execution.node.started" for e in events)
+    finally:
+        release.set()
+        await held
+
+
+@pytest.mark.asyncio
+async def test_graph_observers_have_no_owner_capability_inline_or_after_await(tmp_path):
+    state, base = state_named("observer-boundary"), base_context(tmp_path, None)
+    ctx = ModuleRuntimeContext(base, {"id": "analysis", "owner_task_lifecycle": True}, Stage.ANALYSIS, state=state)
+    seen, retained = [], []
+    async def tick(*_):
+        retained.append(tasks.current_task_context())
+        return OperationResult(outputs={"agent_result": "done"})
+    def observer(event):
+        if event["type"] != "execution.node.completed":
+            return
+        seen.append(tasks.current_task_context())
+        async def later():
+            await asyncio.sleep(0)
+            seen.append(tasks.current_task_context())
+            with pytest.raises(RuntimeError):
+                await retained[0].run_children([])
+        return later()
+    result = await run_execution_graph(graph("analysis", tick), state, ctx, emit=observer)
+    assert result.result == "done" and retained[0] is not None and seen == [None, None]
+
+
 SCOPE = tasks.TaskScope("run", 0, "specimen", "invoke", "inputs")
 
 
@@ -206,7 +260,7 @@ async def test_direct_installed_context_keeps_graph_and_prevents_overlapping_sta
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("superseded", [False, True])
+@pytest.mark.parametrize("superseded", [False, True, "before_finalize", "stop_before_finalize"])
 async def test_specimen_evaluation_is_once_only_owner_wait(tmp_path, monkeypatch, superseded):
     from agents.specimen.agent import SpecimenMakingAgent
     from tests.unit.test_specimen_agent import _CtxStub, _valid_spec
@@ -218,20 +272,27 @@ async def test_specimen_evaluation_is_once_only_owner_wait(tmp_path, monkeypatch
     events = []
     state = OrchestratorState(run_id="specimen-wait", experiment_id="offline", stage=Stage.SPECIMEN,
                              current_experiment_spec={**_valid_spec(), "tpms_resolution": 18})
+    def observe(event):
+        events.append(event)
+        if event["type"] == "execution.node.started" and event["payload"]["node_id"] == "finalize":
+            if superseded == "before_finalize":
+                state.current_experiment_spec["specimen_id"] = "replacement-before-finalize"
+            if superseded == "stop_before_finalize":
+                state.safe_stop_requested = True
     ctx = ModuleRuntimeContext(base, {"id": "specimen", "owner_task_lifecycle": True}, Stage.SPECIMEN,
-                               state=state, execution_event_emitter=events.append)
+                               state=state, execution_event_emitter=observe)
     monkeypatch.setattr(SpecimenMakingAgent, "_artifact_dir", lambda *a, **k: tmp_path / "geometry")
     if superseded:
         original = base.tools.call
         def change_intent(name, payload):
             receipt = original(name, payload)
-            if name == "experiment.evaluate":
+            if name == "experiment.evaluate" and superseded is True:
                 state.current_experiment_spec["specimen_id"] = "replacement-after-dispatch"
             return receipt
         monkeypatch.setattr(base.tools, "call", change_intent)
         with pytest.raises(tasks.OwnerEffectNotReplayable):
             await SpecimenMakingAgent().run(state, ctx)
-        assert not any(e["type"] == "execution.node.started" and e["payload"]["node_id"] == "finalize"
+        assert not any(e["type"] == "execution.node.completed" and e["payload"]["node_id"] == "finalize"
                        for e in events)
     else:
         result = await SpecimenMakingAgent().run(state, ctx)
@@ -242,7 +303,8 @@ async def test_specimen_evaluation_is_once_only_owner_wait(tmp_path, monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_outer_stage_does_not_retry_effect_with_lost_response(tmp_path):
+@pytest.mark.parametrize("fault", ["lost_response", "terminal_session_change"])
+async def test_outer_stage_does_not_retry_effect_with_lost_response(tmp_path, fault):
     from agents.registry import AgentRegistry
     from logging_system.structured_logger import StructuredLogger
     from orchestrator.langgraph_runtime import LangGraphRunLoop
@@ -250,12 +312,18 @@ async def test_outer_stage_does_not_retry_effect_with_lost_response(tmp_path):
     calls = []
     async def lost_response():
         calls.append("issued")
-        raise OSError("receipt lost")
+        if fault == "lost_response":
+            raise OSError("receipt lost")
     async def tick(*_):
         await tasks.current_task_context().wait_for_tool(lost_response(), effectful=True)
+        return OperationResult(outputs={"agent_result": AgentResult(True, "returned")})
+    async def observer(event):
+        if fault == "terminal_session_change" and event["type"] == "execution.task.completed":
+            await asyncio.sleep(0)
+            state.active_session_id = "replacement"
     class Owner(DesignAgent):
         async def run(self, state, ctx):
-            return (await run_execution_graph(graph("design", tick), state, ctx)).result
+            return (await run_execution_graph(graph("design", tick), state, ctx, emit=observer)).result
     registry = AgentRegistry()
     registry.register(Owner())
     loop = LangGraphRunLoop(state=state, agent_registry=registry, orchestrator_agent_name="orchestrator_agent",
