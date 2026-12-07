@@ -60,6 +60,22 @@ def test_command_rejects_cwd_escape(tmp_path):
         sandbox_command(tmp_path, tmp_path, ["python", "-V"], cwd="/home/operator")
 
 
+def test_command_uses_supported_backend_without_an_external_model_endpoint(tmp_path):
+    from tools.repository_layout.sandbox import sandbox_command
+    snapshot = tmp_path / 'snapshot'
+    snapshot.mkdir()
+    deps = tmp_path / 'deps'
+    (deps / 'lib/python3.12/site-packages').mkdir(parents=True)
+    (deps / 'bin').mkdir()
+    (deps / 'bin/python3').write_text('fixture')
+    command = sandbox_command(snapshot, deps, ['python', '-V'], cwd='/snapshot')
+    env = {command[i + 1]: command[i + 2] for i, arg in enumerate(command) if arg == '--setenv'}
+    assert env['AUTONOMOUS_BACKEND'] == 'vllm'
+    assert env['VLLM_BASE_URL'] == 'http://127.0.0.1:9/v1'
+    assert env['AUTONOMOUS_USE_REAL_LLM_IN_TEST'] == '0'
+    assert '--unshare-all' in command and '--clearenv' in command
+
+
 def test_native_identity_profile_mounts_only_four_synthetic_readonly_files(tmp_path):
     from tools.repository_layout.sandbox import sandbox_command
     snapshot = tmp_path / 'snapshot'

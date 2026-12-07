@@ -74,7 +74,8 @@ def sandbox_command(snapshot: Path, dependencies: Path, argv: list[str], *, cwd:
            "ATR_SANDBOX_HOST_PID": str(os.getpid()),
            "ATR_SANDBOX_HOST_PATH": str(Path.cwd()), "ATR_LAYOUT_SANDBOX": "1",
            "AUTONOMOUS_USE_REAL_LLM_IN_TEST": "0", "AUTONOMOUS_ALLOW_MOCK_FALLBACK": "1",
-           "AUTONOMOUS_BACKEND": "ollama", "OLLAMA_BASE_URL": "http://127.0.0.1:9",
+           "AUTONOMOUS_BACKEND": "vllm", "VLLM_BASE_URL": "http://127.0.0.1:9/v1",
+           "OLLAMA_BASE_URL": "http://127.0.0.1:9",
            "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1", "OMP_NUM_THREADS": "1",
            "OPENBLAS_NUM_THREADS": "1", "MKL_NUM_THREADS": "1", "NUMEXPR_NUM_THREADS": "1",
            "ATR_CPU_WORKERS": "1", "MPLBACKEND": "Agg"}
