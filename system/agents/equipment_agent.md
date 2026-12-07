@@ -26,7 +26,7 @@ source_of_truth:
   - runtime/graphs/modules/equipment/module.yaml
   - runtime/graphs/modules/equipment/ui.yaml
 last_verified: 2026-12-08
-verified_against: 6c99bd89a499d93fde2ec1926938449a0de9eb5c
+verified_against: f2abea52e2e7dafc4352e6926ec09b382606eeb0
 related_docs:
   - system/device_bridges/windows_pyautogui_bridge.md
   - system/hardware/windows_pyautogui_equipment_agent_guideline.md
@@ -446,7 +446,10 @@ For a native checkpoint the offered function schema carries the exact proposal;
 the model is not sent a second JSON option list. The select view uses the
 published fabrication handoff, test conditions, configured Flow/Skills and
 current robot-stop/UTM evidence. Historic pickup observations are not current
-placement or stop proof. A terminal/recovery view may reference historical
+placement or stop proof. A separate active-camera check remains visible even
+if it contradicts the completion signal. Selection checks prerequisites;
+terminal review checks the resulting screen, execution and CSV evidence.
+A terminal/recovery view may reference historical
 inputs only when they match the accepted selection of this same live workflow
 invocation. The request itself carries each block's Skill binding and Vision gate,
 independent geometry measurements and explicit unchecked results, and pickup
@@ -655,8 +658,8 @@ Guardian/operator stop paths remain authoritative.
 
 ## Current Verification and Known Limits
 
-The graph-task boundary was checked at `81c4755` and Equipment's native evidence
-presentation at `6c99bd8`; see the [isolated lifecycle
+The final queue and Equipment evidence regressions were checked at
+`f2abea5`; see the [isolated lifecycle
 record](../runtime/evidence/owner_task_lifecycle_validation.md). Other dated
 verification below retains its original scope.
 

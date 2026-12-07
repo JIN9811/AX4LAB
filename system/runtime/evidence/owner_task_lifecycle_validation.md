@@ -274,3 +274,35 @@ Mock HTTP compatibility is not proof of model judgment, native support on an
 arbitrary server, rate limits, throughput or deployment. Live-model and
 supervised physical validation were not authorized. Hardware settlement,
 physical stability and scientific validity cannot be inferred from this suite.
+
+## 2026-12-08 — final review boundary checks
+
+On `bd02fbc`, controlled regressions first
+reproduced the prepare-observer intent swap, integer-to-Boolean mutation
+after evaluation, changed queued specimen/UTM records, stale queued and
+in-flight manual bridge routes, lost camera contradiction, premature terminal
+instructions and retired graph failures entering a replacement run.
+
+At `f2abea5`, replacing the prepared spec dispatched no evaluation; changing
+the seed type after one simulated callback did not finalize or replay it.
+Changing a consumed Equipment handoff prevented graph admission, while a
+preview-only update did not. With the controller idle, switching providers
+before bridge admission selected the new fake HTTP route; switching during
+HTTP rejected the old response without another send. The independent negative
+camera record and positive completion signal were decoded from both Equipment
+requests. Screen/execution/CSV result review was required at terminal review,
+not before selecting the configured workflow. Retired direct graph failures
+were absent from the replacement logger, recent events and subscriber.
+
+One isolated native virtual cycle reached next Design: **32 native HTTP
+sends, 27 tasks, 18 simulated device-boundary callbacks**, 49,550 journal
+bytes (92.74 s internally). Equipment select used 23,098 input units;
+terminal used 25,297 plus a 4,096 image reserve, or **29,393/29,696**.
+No provider/model/device service was contacted. This packet fit does not
+establish universal fit or real model quality. Sequential journal reopens
+still scan prior rows; production latency and unbounded run length were
+not tested.
+
+Affected lifecycle, Equipment, Specimen, Manipulation, native adapter and
+graph/API regression union: 410 passed, two optional historical archive
+checks skipped (112.23 s). No repository-wide campaign was repeated.

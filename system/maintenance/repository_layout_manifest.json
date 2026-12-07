@@ -53384,8 +53384,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "6adb7f826fef0440a446894463a32ea69ea13befc10ad74e887d500ec195fcdd",
-          "size": 666570,
+          "sha256": "c3f9d91116287937a53ac6c86b7c7a5c8ef3ad2dcf8a31432bb7fea0b25a22b5",
+          "size": 666835,
           "mode": "100644"
         }
       },
@@ -53532,8 +53532,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "1eb9d7563e9d7f81d1625f8510e367c2e04febf04b33421db1b32ac8dcd46385",
-          "size": 948292,
+          "sha256": "ddc36352062761afa28b401f11007c4166841d67eac1f49c3554661018afd722",
+          "size": 948587,
           "mode": "100644"
         }
       },
@@ -54204,8 +54204,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "b4dee34369c8644c869d3f6fc03c31f78511f3a6a473e52d7e3e331150ca3542",
-          "size": 48317,
+          "sha256": "bd3f0aa3a8aaccb5f763b48feaeb3b85b921e875c8f4006e63d784dc5d646361",
+          "size": 48485,
           "mode": "100644"
         }
       },
@@ -54360,8 +54360,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "dea713bc9e76476571bb331f5415727b803e32d7b91a30f06c88b969659c5973",
-          "size": 51637,
+          "sha256": "97f1ab82c7ce39059778b7683d43ebe0ef6c1f6c592f4a5f72b8826978b69156",
+          "size": 51826,
           "mode": "100644"
         }
       },
@@ -54584,8 +54584,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "623dbb11917e8340efe68cba94711e712f8bd4b04f24f7fbc9b36a801f7f5226",
-          "size": 96410,
+          "sha256": "1b17f1f24730493ae1426214f5d3487444d9a6511d60682b9c65c650a2b013a2",
+          "size": 96470,
           "mode": "100644"
         }
       },
@@ -60700,8 +60700,8 @@
       "runtime/tests/integration/test_runtime_refresh_contract.py": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "8618f00cc342f58c9a149695ebb5c4c483d99ab81c5a3f20b13a2a68f70cc066",
-          "size": 21932,
+          "sha256": "22293833e5a05a267cc467c94f3fc69667d0e5c4ddaf07525edaf39a917565fd",
+          "size": 26794,
           "mode": "100644"
         }
       },
@@ -60932,8 +60932,8 @@
       "system/runtime/agent_harness.md": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "81b327ca41db1b3765b5eb4f18b86231a29a434390d044294ab75123d284b181",
-          "size": 19180,
+          "sha256": "90e25b761999ad3877b1295cb88be9665bda27104bbc7ae8a264f5cf97a7fc6e",
+          "size": 19989,
           "mode": "100644"
         }
       },
@@ -61208,8 +61208,8 @@
       "runtime/agents/harness/owner_lifecycle.py": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "d9cd3c33dc75cc3815227016efa4a22250d7b55b994f7146eacaef8a0c01c6c8",
-          "size": 4255,
+          "sha256": "a842ddbd1718af9d10225ab79031984155fac502f074393c6ba26ab95915b977",
+          "size": 4398,
           "mode": "100644"
         }
       },
@@ -61268,8 +61268,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "00ac96d77efcf31591448d55268e586147fc1977c111e2e248be6d8766afaa55",
-          "size": 53661,
+          "sha256": "556469fdaf151110195130cc93c8598e0ca82c2c00ee52034bdce02169d00514",
+          "size": 56115,
           "mode": "100644"
         }
       },
@@ -61296,8 +61296,8 @@
       "runtime/tests/unit/test_owner_task_lifecycle.py": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "230d1d82c5accbda0cd4e143397633230d0042196b0f0f50eed04050c15d285a",
-          "size": 18896,
+          "sha256": "2c1e1f54dcf4a55d2b65c507f7c1f54e1375d11b677e78eb93f224c59deb2982",
+          "size": 22290,
           "mode": "100644"
         }
       },
@@ -61368,8 +61368,8 @@
       "system/runtime/evidence/owner_task_lifecycle_validation.md": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "fff83e36996d629b351e42d6847b350f34873f54ce4ee604f98e50d617d4cd55",
-          "size": 18288,
+          "sha256": "3bdaf537ac2b66a24fc86900fd2fac4d5b52424da33e6d99d869921645a9b159",
+          "size": 20162,
           "mode": "100644"
         }
       }

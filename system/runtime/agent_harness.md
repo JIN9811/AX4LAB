@@ -23,9 +23,13 @@ source_of_truth:
   - runtime/agents/design/agent.py
   - runtime/agents/design/execution.py
   - runtime/agents/design/decision.py
+  - runtime/agents/specimen/agent.py
+  - runtime/agents/equipment/workflow.py
   - runtime/orchestrator/langgraph_runtime.py
   - runtime/agents/execution_graph.py
   - runtime/app/bootstrap.py
+  - runtime/app/controller.py
+  - runtime/app/main.py
   - runtime/backends/endpoint_routes.py
   - runtime/backends/llm_lease.py
   - runtime/backends/vllm_client.py
@@ -34,7 +38,7 @@ source_of_truth:
   - runtime/backends/prompt_registry.py
   - runtime/web/static/module_execution_editor.js
 last_verified: 2026-12-08
-verified_against: 81c475537d68950ee81287aade9629dfbbad328a
+verified_against: f2abea52e2e7dafc4352e6926ec09b382606eeb0
 related_docs:
   - docs/concepts/agent_harness.en.md
   - docs/concepts/agent_harness.ko.md
@@ -109,6 +113,15 @@ Equipment releases its slot for a non-effect recovery timer. A normal
 `await` is not a slot release. Cancellation is not a device stop receipt:
 a late callback or unknown effect requires reconciliation, not automatic replay.
 The single-writer guard protects the same mutable state in this process only.
+
+Specimen binds the typed spec that produced the evaluation command before it
+notifies preparation observers. It checks that intent through callback return
+and owner handoff. Equipment also binds the incoming specimen and UTM
+verification evidence while queued; display-only verification previews are
+not decision inputs. The manual Manipulation bridge owns its local state but
+uses the controller's live provider selection: a later checkpoint resolves
+the current route, and a changed in-flight native pin cannot accept a reply.
+Direct graph traces bearing a retired run ID do not enter the replacement run.
 
 ### Decision and prompt boundaries
 
@@ -338,7 +351,8 @@ bounded cache is deferred until measured run sizes or loop latency warrant it.
 ## Verification
 
 See the [isolated lifecycle validation](evidence/owner_task_lifecycle_validation.md)
-for the software boundary at `81c4755`. The
+for the initial software boundary at `81c4755` and the final intent, input
+and routing checks at `f2abea5`. The
 [owner-native and cache record](evidence/all_agent_native_kv_validation.md)
 distinguishes offline regressions, real-model probes and operating application.
 
