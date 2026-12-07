@@ -36,8 +36,24 @@ def _positive_timeout(name: str, value: float) -> float:
     return seconds
 
 
+async def _cancel_and_settle(work: asyncio.Task[StepResult]) -> None:
+    work.cancel()
+    settled = asyncio.gather(work, return_exceptions=True)
+    while not settled.done():
+        try:
+            await asyncio.shield(settled)
+        except asyncio.CancelledError:
+            # Keep ownership without interrupting cleanup or replacing its trigger.
+            continue
+
+
 class DecisionSession:
-    """Run one callback per permitted round until it returns a terminal result."""
+    """Run one callback per permitted round until it returns a terminal result.
+
+    Deadlines bound round admission and result acceptance. Callback cancellation
+    is cooperative: cleanup can exceed a deadline, and the session retains its
+    callback until it settles before propagating the original timeout or cancellation.
+    """
 
     def __init__(self, max_rounds: int, timeout_s: float, total_timeout_s: float):
         if type(max_rounds) is not int or max_rounds <= 0:
@@ -69,8 +85,7 @@ class DecisionSession:
                 async with asyncio.timeout_at(round_deadline):
                     result = await asyncio.shield(work)
             except (asyncio.CancelledError, TimeoutError):
-                work.cancel()
-                await asyncio.gather(work, return_exceptions=True)
+                await _cancel_and_settle(work)
                 raise
             if loop.time() >= round_deadline:
                 raise TimeoutError("Decision round deadline expired")

@@ -123,6 +123,50 @@ async def test_cancellation_settles_step_without_returning_success(swallow_cance
     assert finished.is_set()
 
 
+@pytest.mark.parametrize("expire", [False, True])
+async def test_repeated_cancellation_preserves_stop_reason_until_step_settles(expire):
+    started = asyncio.Event()
+    cleaning = asyncio.Event()
+    release = asyncio.Event()
+    calls = []
+    cleanup_interruptions = []
+
+    async def step(round_budget):
+        calls.append(round_budget.index)
+        started.set()
+        try:
+            await asyncio.Future()
+        except asyncio.CancelledError:
+            cleaning.set()
+            while not release.is_set():
+                try:
+                    await release.wait()
+                except asyncio.CancelledError:
+                    cleanup_interruptions.append(round_budget.index)
+            return StepResult(done=True, value="late")
+
+    job = asyncio.create_task(DecisionSession(4, 0.05 if expire else 2, 3).run(step))
+    expected = TimeoutError if expire else asyncio.CancelledError
+    async with asyncio.timeout(2):
+        try:
+            await started.wait()
+            if not expire:
+                job.cancel("original cancellation")
+            await cleaning.wait()
+            for _ in range(2):
+                job.cancel("repeated cancellation")
+                await asyncio.sleep(0)
+                assert not job.done(), "the owner must retain the step until cleanup finishes"
+        finally:
+            release.set()
+            with pytest.raises(expected) as error:
+                await job
+    if not expire:
+        assert error.value.args == ("original cancellation",)
+    assert cleanup_interruptions == []
+    assert calls == [1]
+
+
 async def test_independent_sessions_keep_observations_and_results_separate():
     both_started = asyncio.Barrier(2)
 
