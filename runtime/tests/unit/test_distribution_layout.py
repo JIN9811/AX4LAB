@@ -26,6 +26,16 @@ def test_computer_use_distribution_contains_host_imports_and_browser_helper():
     assert 'web/static/equipment_computer_use_settings.js' in contract['sdist']
 
 
+def test_harness_package_import_closure_has_positive_distribution_selection():
+    contract = json.loads((RUNTIME / 'distribution-files.json').read_text())
+    modules = {'agents/harness/' + name + '.py' for name in
+               ('__init__', 'tasks', 'journal', 'context', 'session', 'integration')}
+    assert 'agents.harness' in contract['packages']
+    assert modules <= set(contract['wheel']) and modules <= set(contract['sdist'])
+    checks = {'tests/unit/test_agent_harness_' + name + '.py' for name in ('tasks', 'session', 'integration')}
+    assert checks <= set(contract['sdist']) and not checks.intersection(contract['wheel'])
+
+
 def test_distribution_delivers_equipment_and_planning_without_opt_in_routes():
     contract = json.loads((RUNTIME / 'distribution-files.json').read_text())
     installed_modules = {
@@ -71,7 +81,7 @@ def test_distribution_uses_positive_per_file_selection():
     selection = RUNTIME / 'distribution-files.json'
     assert selection.is_file(), 'positive code/resource selection is missing'
     contract = json.loads(selection.read_text())
-    assert len(contract['packages']) == 47
+    assert len(contract['packages']) == 48
     assert {'objectives', 'integrations.isaac_lab_robotis_omx',
             'device_bridges.serial_communication',
             'integrations.isaac_lab_robotis_omx.mdp',
@@ -229,6 +239,7 @@ for name in ('Pyautogui_server_for_window.bridge.computer_use_contract',
              'Pyautogui_server_for_window.bridge.computer_use_runtime',
              'Pyautogui_server_for_window.bridge.qm100t_inputs',
              'app.bootstrap', 'app.equipment_teaching_api', 'app.route_authoring',
+             'agents.harness.integration', 'agents.harness.tasks', 'agents.harness.session',
              'app.research_branch_readiness', 'app.scientific_preflight', 'app.viewer_shutdown',
              'device_bridges.lab_equipment.host', 'device_bridges.windows_pyautogui.program_request',
              'utils.equipment_computer_use_settings', 'agents.equipment.computer_use',
