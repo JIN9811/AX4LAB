@@ -564,8 +564,17 @@ class ModuleRuntimeContext:
     def __getattr__(self, name: str) -> Any:
         return getattr(self._base, name)
 
-    def harness_decision_endpoint(self):
-        return decision_endpoint(self._base, self.active_backend, self._llm, self._task_type or "design_reasoning")
+    def harness_decision_endpoint(self, requested_task="design_reasoning"):
+        return decision_endpoint(self._base, self.active_backend, self._llm, self._task_type or requested_task)
+
+    def owner_decision_settings(self, owner):
+        if self._module.get("id") != owner:
+            raise ValueError("Decision owner differs from its module binding")
+        return self.harness_settings
+
+    def owner_decision_state(self):
+        """Observe the live run even for reasoning APIs that only receive evidence."""
+        return self._state
 
     def verify_harness_scope(self, scope):
         if (scope.module_id != self._module.get("id") or
@@ -605,6 +614,9 @@ class ModuleRuntimeContext:
         if not developer:
             return user_prompt
         return f"[Module developer guidance: {developer}]\n\n{user_prompt}"
+
+    def owner_native_prompt_frame(self, task_type, user_prompt):
+        return self._system_prompt(self._task_type or task_type, native_tools=True), self._user_prompt(user_prompt)
 
     async def _notify_model_call(
         self,
@@ -674,8 +686,11 @@ class ModuleRuntimeContext:
         selection = router.select(effective_task)
         primary_model = str(self._llm.get("model") or self._llm.get("primary") or selection.primary)
         fallback_model = str(self._llm.get("fallback") or selection.fallback or primary_model)
-        system_prompt = self._system_prompt(effective_task, native_tools=tool_request is not None)
-        routed_prompt = self._user_prompt(user_prompt)
+        if tool_request is not None:
+            system_prompt, routed_prompt = self.owner_native_prompt_frame(task_type, user_prompt)
+        else:
+            system_prompt = self._system_prompt(effective_task)
+            routed_prompt = self._user_prompt(user_prompt)
 
         async def _call_backend(provider, backend, model: str, role: str):
             metadata = {

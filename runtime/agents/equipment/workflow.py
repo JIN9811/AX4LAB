@@ -423,7 +423,7 @@ async def run_decided_workflow(agent, state, ctx, flow):
         # inference without invalidating an otherwise identical proposal.
         decision = await decide_equipment(deepcopy(state), ctx, phase=phase, context=context,
             proposals={name: {"proposal_id": _digest([execution_id, phase, len(decisions), context]), **args}
-                       for name, args in proposals.items()}, images=images)
+                       for name, args in proposals.items()}, images=images, valid=valid)
         decisions.append(decision)
         if not valid() or decision.get("status") not in {"accepted", "deterministic_test"} or decision.get("scope_valid") is False:
             return "request_operator"

@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import inspect
 import json
+from agents.harness.owner_decision import NATIVE_INSTRUCTION, OwnerDecision
 import math
 import re
 from typing import Any
@@ -111,6 +112,7 @@ async def curate_source(
     publication_committed = False
     model = {"provider": "", "model": "", "mock": False, "real": True}
     try:
+        transport = OwnerDecision(ctx, "knowledge", "knowledge_query")
         await asyncio.to_thread(library.extract, source_id)
         overview = await asyncio.to_thread(library.inspect, source_id, offset=0, limit=1)
         total_blocks = overview["total_blocks"]
@@ -258,7 +260,7 @@ async def curate_source(
                     },
                     "tools": tools,
                     "rules": [
-                        "Return exactly one JSON object with tool and arguments keys.",
+                        NATIVE_INSTRUCTION if transport.native else "Return exactly one JSON object with tool and arguments keys.",
                         "Schema examples show structure only; never copy their factual content.",
                         "Process pages and their subchunks in the supplied order; never skip ahead.",
                         "Update one concise page draft from the prior draft plus the currently visible blocks.",
@@ -283,9 +285,9 @@ async def curate_source(
                     f"bounded curation prompt exceeds {_MAX_PROMPT_BYTES} UTF-8 bytes"
                 )
             response = await asyncio.wait_for(
-                ctx.complete(
-                    "knowledge_query",
+                transport.complete(
                     prompt,
+                    tools,
                     timeout_s=float(timeout_s),
                     priority=RECONCILIATION_PRIORITY,
                     owner=f"source-curation:{source_id}",

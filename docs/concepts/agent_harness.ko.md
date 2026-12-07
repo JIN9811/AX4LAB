@@ -13,6 +13,8 @@ source_of_truth:
   - runtime/agents/design/decision.py
   - runtime/agents/design/execution.py
   - runtime/agents/harness/integration.py
+  - runtime/agents/harness/owner_decision.py
+  - runtime/deploy/nemoclaw-vllm.yaml
   - runtime/agents/harness/tasks.py
   - runtime/agents/core/knowledge/context.py
   - runtime/mcp_tools/tool_registry.py
@@ -24,7 +26,7 @@ source_of_truth:
   - runtime/app/main.py
   - runtime/web/static/module_execution_editor.js
 last_verified: 2026-12-07
-verified_against: 798a3190d8020e4920bd176557090b71c92bcca1
+verified_against: working-tree
 related_docs:
   - docs/concepts/agent_harness.en.md
   - system/runtime/agent_harness.md
@@ -58,9 +60,9 @@ supersedes: []
 
 ## 범위
 
-이 문서는 각 구성 요소의 책임과 사용자가 설정으로 켜는 Design 판단 하네스를
-설명합니다. 설치된 Design 모듈에서는 기본으로 꺼져 있습니다. 켜더라도 실험
-단계의 순서는 바뀌지 않으며 장비 동작 권한도 생기지 않습니다.
+이 문서는 공용 런타임과 역할별 네이티브 판단 경로를 설명합니다. 설치된 모듈은
+설정에서 프로토콜을 명시적으로 선택합니다. 활성화 선언이 없는 기존 설정은
+텍스트 JSON 방식을 유지합니다. 네이티브 호출은 실험 순서나 장비 권한을 바꾸지 않습니다.
 
 ## 구현 근거
 
@@ -110,12 +112,25 @@ Design은 그대로 `prepare → decide → finalize / owner_review` 순서로 �
 모델 응답에서 요청할 수 있습니다. 각 결과는 호출 ID와 연결해 돌려주고, 후보
 수용이나 담당 모듈로의 반환은 별도의 단일 제안으로 처리합니다. 독립적인 조회의
 모델 왕복 횟수를 줄일 수 있지만, 선후관계가 있는 단계를 병렬화하거나 추론 속도를
-보장하지는 않습니다. 기본 프로토콜은 여전히 `json`입니다.
+보장하지는 않습니다. 설정 스키마의 기본값은 `json`이며, 설치된 네이티브 모듈은
+이를 명시적으로 선택합니다.
 
 태스크 상태 기록은 런 이벤트 버스로 전달됩니다. 실행이 접수된 태스크의 저널
 참조는 Design 보고서에 남습니다. Runtime IDE의 노드별 목록에는 그래프 추적
 기록만 표시되고 태스크 기록은 표시되지 않습니다. 태스크 완료는 판단 결과를
 반환했다는 뜻이지, 후보를 선택했다는 뜻은 아닙니다.
+
+### 나머지 역할의 판단
+
+Orchestrator, Specimen, Vision, Manipulation, Equipment, Analysis, Knowledge,
+BO의 실제 동작 선택은 공용 판단 어댑터를 사용합니다. 현재 역할이 허용한 도구만
+모델에 전달하고, 정상 네이티브 응답을 기존 판단 형식으로 바꿉니다. 근거 검증과
+실행은 기존 담당 코드가 수행하며, 어댑터가 장비를 직접 움직이지 않습니다.
+
+이 경로들은 동시 추론 두 건, 엔드포인트 고정, 요청별 컨텍스트 검사를 공유합니다.
+다만 Design처럼 별도 태스크로 등록되거나 태스크 저널이 추가되는 것은 아닙니다.
+기존 조회 루프와 단일 승인 단계의 구분도 유지합니다. Guardian의 설명문과
+고정 스키마 집필 요청은 가짜 도구로 바꾸지 않고 원래 형식을 사용합니다.
 
 ## 모델 엔드포인트와 태스크 API
 
@@ -139,7 +154,7 @@ AX4LAB 태스크·런 API는 자체 컨트롤러와 런 규약에 따라 수행�
 
 ## 호환성과 실행 경계
 
-하네스를 끄면 기존 Design 판단과 라우팅 정책이 유지됩니다. 켜면 설정상 가장
+하네스를 끄면 기존 담당 모듈의 판단과 라우팅 정책이 유지됩니다. 켜면 설정상 가장
 먼저 시도할 등록된 vLLM 또는 OpenAI 엔드포인트를 고정하며, 다른
 엔드포인트로 우회하지 않습니다.
 [`module.harness` 설정과 저널 조회](../../system/runtime/agent_harness.md)에서
@@ -147,13 +162,25 @@ YAML 예시와 연결 검증 방식을 확인할 수 있습니다.
 
 ## 현재 한계와 미지원 기능
 
-위 구성 요소가 일부 서비스를 공유하지만 판단과 검증 경로는 여전히 역할별로
-구현되어 있습니다. 이 스케줄러는 공개 태스크 HTTP/SSE API나 모델 기반 자동
-요약을 제공하지 않습니다. 네이티브 도구 호출은 현재 Design의 로컬 동작 네 개에
-연결되어 있으며, 모든 에이전트나 ToolRegistry 동작에 적용된 것은 아닙니다.
-사용하려면 호환되는 도구 호출을 지원하는 모델 서버가 필요합니다.
+판단과 검증 경로는 여전히 역할별로 구현되어 있습니다. 공개 태스크 HTTP/SSE
+API나 모델 기반 자동 요약은 제공하지 않습니다. 네이티브 호출은 명시된 역할별
+선택에 적용되며, 임의의 ToolRegistry 동작이나 모든 설명·집필 요청에 적용되지는
+않습니다. 선택한 엔드포인트가 네이티브 도구 호출을 지원해야 합니다.
+
+## 모델 메모리
+
+동시 호출 두 건은 모델 가중치 한 벌을 공유합니다. 각 요청의 토큰 캐시는 따로
+필요하지만 모델이 두 개 뜨는 것은 아닙니다. 로컬 배포 설정은 요청당 32K
+컨텍스트를 유지하면서 KV 캐시 예약량을 8GiB로 지정합니다. GUI 품질 단계가
+아닌 배포 설정이며, 다른 모델이나 장비에서는 별도 용량 검증이 필요합니다.
+[검증 기록](../../system/runtime/evidence/all_agent_native_kv_validation.md)에서
+예약량·실사용량·통합 시스템 메모리를 구분해 확인할 수 있습니다.
 
 ## 검증 범위
+
+이 문서는 아직 커밋하지 않은 현재 작업 코드(`working-tree`)를 기준으로 합니다.
+[역할별 네이티브·캐시 검증 기록](../../system/runtime/evidence/all_agent_native_kv_validation.md)에
+검증 범위, 측정 결과와 운영 반영 상태를 구분해 기록합니다.
 
 [기존 하네스 검증 기록](../../system/runtime/evidence/agent_harness_validation.md)은
 `fd4619f`에서 외부 서비스와 분리해 수행한 Design 그래프·엔드포인트 테스트의
@@ -168,7 +195,7 @@ YAML 예시와 연결 검증 방식을 확인할 수 있습니다.
 
 ## 관련 문서
 
-- [Design 판단 태스크](../../system/runtime/agent_harness.md) — 설정, 실행 중 검증, 태스크 기록.
+- [에이전트 판단 런타임](../../system/runtime/agent_harness.md) — 설정, 역할별 검증, Design 태스크 기록.
 - [Runtime IDE](../../system/runtime/runtime_ide.md) — 그래프 추적과 운영자에게 보이는 기록.
 - [3계층 제어 모델](../../system/runtime/three_level_control_model.md), [모듈화 문서](../../system/modularity.md) — 구성 요소별 책임의 경계.
 - [모듈 내부 하네스 설계](../../system/specs/2026-12-07-module-local-agent-harness.md) — 설계 결정과 후속 단계이며 현재 구현의 검증 근거는 아닙니다.

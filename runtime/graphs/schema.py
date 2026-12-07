@@ -201,6 +201,7 @@ class ModuleHarnessConfig(BaseModel):
     context_window_tokens: int | None = Field(default=None, gt=0)
     reserved_output_tokens: int = Field(default=2048, gt=0)
     overhead_tokens: int = Field(default=1024, gt=0)
+    image_reserve_tokens: int = Field(default=0, ge=0)
 
     @model_validator(mode="after")
     def validate_budget(self):
@@ -210,7 +211,8 @@ class ModuleHarnessConfig(BaseModel):
 
     def budget(self):
         from agents.harness.context import ContextBudget
-        return ContextBudget(self.context_window_tokens, self.reserved_output_tokens, self.overhead_tokens)
+        return ContextBudget(self.context_window_tokens, self.reserved_output_tokens, self.overhead_tokens,
+                             self.image_reserve_tokens)
 
 
 class ModuleConfig(BaseModel):

@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 import json
+from agents.harness.owner_decision import NATIVE_INSTRUCTION, OwnerDecision
 import math
 from uuid import uuid4
 from agents.core.knowledge.context import mark_reference_delivered, mark_reference_excluded, record_reference_use
@@ -131,10 +132,14 @@ async def decide_orchestration(state, ctx, *, context: dict, handlers: dict) -> 
     result["knowledge_delivery"] = reference["delivery"]
     for _ in range(max_steps):
         try:
+            if not result["trace"]:
+                model = OwnerDecision(ctx, "orchestrator", "orchestrator_plan", state=state,
+                                      active=getattr(state, "mode", None) != "test" or getattr(ctx, "force_real_llm_in_test", True),
+                                      valid=lambda: _scope(state, context) == scope)
             prompt_packet = {
                 'operation': 'decide_orchestration', 'scope': scope, 'context': public_context,
                 'evidence': evidence, 'trace': result['trace'],
-                'policy': 'Return only the decision JSON schema, never intake intent/classification fields. '
+                'policy': (NATIVE_INSTRUCTION if model.native else 'Return only the decision JSON schema, never intake intent/classification fields. ') +
                           'For prepare_handoff, copy an exact stage ID from context.handoff_candidates. '
                           'candidate means the dispatcher stage, not a specimen candidate ID or agent name. '
                           'Cite only enumerated top-level evidence keys; nested provenance references are not registered IDs.',
@@ -143,8 +148,12 @@ async def decide_orchestration(state, ctx, *, context: dict, handlers: dict) -> 
                                     'reason': 'short explanation',
                                     'evidence_refs': {'type': 'array', 'items': {'enum': sorted(evidence)}}},
             }
-            if context.get('prompt_projection'):
-                prompt_packet = context['prompt_projection'](prompt_packet)
+            offered = prompt_packet["tools"]
+            if projection := context.get('prompt_projection'):
+                if model.native:
+                    prompt_packet = projection(prompt_packet, user_byte_limit=model.user_prompt_budget(offered, refs=evidence))
+                else:
+                    prompt_packet = projection(prompt_packet)
             projected_reference = prompt_packet.get("context", {}).get("reference_only")
             original_citations = {str(item.get("citation_id") or item.get("record_id") or "")
                                   for item in reference["pack"].get("items", []) if isinstance(item, dict)}
@@ -153,13 +162,17 @@ async def decide_orchestration(state, ctx, *, context: dict, handlers: dict) -> 
             excluded = bool(original_citations) and (not isinstance(projected_reference, dict)
                         or projected_reference.get("presentation", {}).get("status") == "excluded"
                         or not presented_citations)
+            def delivered():
+                result['knowledge_delivery'] = mark_reference_delivered(ctx, reference,
+                    citation_ids=presented_citations if original_citations else None)
+
             if excluded:
                 result["knowledge_delivery"] = mark_reference_excluded(ctx, reference,
                     reason="presentation_budget_exhausted")
-            else:
-                result['knowledge_delivery'] = mark_reference_delivered(ctx, reference,
-                    citation_ids=presented_citations if original_citations else None)
-            response = await ctx.complete('orchestrator_plan', json.dumps(prompt_packet, ensure_ascii=False),
+            elif not model.native:
+                delivered()
+            response = await model.complete(json.dumps(prompt_packet, ensure_ascii=False),
+                offered, refs=evidence, on_send=None if excluded else delivered,
                 timeout_s=settings.get('timeout_s'))
             result['model'] = response.model
             selected = validate_choice(_json_response(response.text), set(handlers), set(evidence))

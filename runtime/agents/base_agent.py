@@ -119,6 +119,26 @@ class AgentContext:
     paths: RuntimePaths | None = None
     harness_coordinator: HarnessCoordinator | None = None
 
+    def owner_decision_settings(self, owner):
+        """Standalone setup, recovery and source jobs have no graph-module binding."""
+        from graphs import load_module_config
+        if self.paths is None:
+            return None  # No installation was bound to this standalone context.
+        if owner not in {"orchestrator", "knowledge", "specimen", "vision", "manipulation",
+                         "equipment", "analysis", "bo"}:
+            raise ValueError("Unknown standalone decision owner")
+        config = load_module_config(self.paths.runtime_root / "graphs/modules" / owner / "module.yaml")
+        if config.id != owner:
+            raise ValueError("Standalone decision configuration owner mismatch")
+        return config.harness
+
+    def harness_decision_endpoint(self, requested_task):
+        from agents.harness.integration import decision_endpoint
+        return decision_endpoint(self, self.active_backend, {}, requested_task)
+
+    def owner_native_prompt_frame(self, task_type, user_prompt):
+        return get_system_prompt(task_type, native_tools=True), user_prompt
+
     def set_active_backend(self, backend_name: str) -> dict[str, Any]:
         """Switch the shared inference backend for all agents."""
         normalized = backend_name.strip().lower()
@@ -240,7 +260,10 @@ class AgentContext:
             "://" in selection.primary or not _receipt_id.fullmatch(selection.primary)
         ):
             raise RuntimeError(f"Planning provider {provider} has an invalid endpoint identity.")
-        system_prompt = get_system_prompt(task_type, planning_purpose=planning_purpose, native_tools=tool_request is not None)
+        if tool_request is not None:
+            system_prompt, user_prompt = self.owner_native_prompt_frame(task_type, user_prompt)
+        else:
+            system_prompt = get_system_prompt(task_type, planning_purpose=planning_purpose)
 
         if reference_check is not None:
             reference_check()
@@ -255,7 +278,7 @@ class AgentContext:
                 "user_prompt": user_prompt,
                 "metadata": {"task_type": task_type, "role": role},
             }
-            if task_type == "equipment_workflow_decision":
+            if task_type == "equipment_workflow_decision" and tool_request is None:
                 # Exact server-owned proposals require machine-readable output
                 # on primary and fallback providers, not just a prose request.
                 call_kwargs["metadata"]["response_format"] = "json_object"

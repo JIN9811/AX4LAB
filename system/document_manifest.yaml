@@ -13,6 +13,10 @@ documents:
   - system/runtime/agent_harness.md
   - system/runtime/evidence/agent_harness_validation.md
   - system/runtime/evidence/native_design_tools_validation.md
+  - system/runtime/evidence/all_agent_native_kv_validation.md
+  - system/specs/2026-12-07-all-agent-native-decisions.md
+  - system/plans/2026-12-07-all-agent-native-kv.md
+  - system/plans/2026-12-08-owner-task-lifecycle.md
   - system/specs/2026-12-07-module-local-agent-harness.md
   - system/plans/2026-12-07-agent-harness-runtime.md
   - system/specs/2026-12-07-native-design-tools.md

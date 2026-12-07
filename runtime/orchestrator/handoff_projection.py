@@ -168,7 +168,7 @@ def evidence_summary(value):
     return result
 
 
-def project_handoff_prompt(packet):
+def project_handoff_prompt(packet, *, user_byte_limit=None):
     """Project presentation only; hashes never replace server equality checks."""
     public = deepcopy({key: value for key, value in packet.items() if key not in {"scope", "evidence", "trace"}})
     scope = packet["scope"]
@@ -202,13 +202,14 @@ def project_handoff_prompt(packet):
         public["trace"].append(item)
     public["presentation"] = {"schema": "handoff_prompt_projection.v1", "complete_current_contract_summary": True,
         "raw_records": "Retained server-side; hashes are references, not approvals. Owner admission remains authoritative."}
-    _fit_optional_reference_only(public)
-    if len(json.dumps(public, ensure_ascii=False).encode("utf-8")) > MAX_PROMPT_BYTES:
+    limit = MAX_PROMPT_BYTES if user_byte_limit is None else min(user_byte_limit, MAX_PROMPT_BYTES)
+    _fit_optional_reference_only(public, limit)
+    if len(json.dumps(public, ensure_ascii=False).encode("utf-8")) > limit:
         raise ValueError("Handoff current-contract prompt exceeds presentation budget; owner review required")
     return public
 
 
-def _fit_optional_reference_only(public):
+def _fit_optional_reference_only(public, limit):
     """Use only spare handoff-prompt capacity for non-authoritative Wiki text.
 
     The model's owner contract is assembled before this runs and remains the
@@ -228,7 +229,7 @@ def _fit_optional_reference_only(public):
 
     def fits(candidate):
         context["reference_only"] = candidate
-        within_budget = len(json.dumps(public, ensure_ascii=False).encode("utf-8")) <= MAX_PROMPT_BYTES
+        within_budget = len(json.dumps(public, ensure_ascii=False).encode("utf-8")) <= limit
         context.pop("reference_only", None)
         return within_budget
 

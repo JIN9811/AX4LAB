@@ -4,11 +4,13 @@ subtype: runtime
 status: active
 authority: descriptive
 audience: [developer, operator, reviewer]
-scope: [module_execution, design_decision, inference]
-summary: Opt-in Design decision tasks share two runnable slots without changing experiment-stage or device authority.
+scope: [module_execution, owner_decisions, inference]
+summary: Owner-native decision boundaries and two-slot Design tasks preserve experiment-stage and device authority.
 source_of_truth:
   - runtime/agents/harness/context.py
   - runtime/agents/harness/integration.py
+  - runtime/agents/harness/owner_decision.py
+  - runtime/deploy/nemoclaw-vllm.yaml
   - runtime/agents/harness/journal.py
   - runtime/agents/harness/session.py
   - runtime/agents/harness/tasks.py
@@ -30,7 +32,7 @@ source_of_truth:
   - runtime/backends/prompt_registry.py
   - runtime/web/static/module_execution_editor.js
 last_verified: 2026-12-07
-verified_against: 798a3190d8020e4920bd176557090b71c92bcca1
+verified_against: working-tree
 related_docs:
   - docs/concepts/agent_harness.en.md
   - docs/concepts/agent_harness.ko.md
@@ -43,13 +45,15 @@ related_docs:
 supersedes: []
 -->
 
-# Design decision tasks
+# Agent decision runtime
 
 ## Summary
 
-Design is the first owner to use the common task scheduler. When enabled, its
-existing `design.decide` operation runs one decision session on a detached input
-snapshot. The installed Design module does not enable it by default.
+Design uses the common task scheduler: its `design.decide` operation runs one
+decision session on a detached input snapshot. Other owners use a smaller
+native-inference checkpoint without moving their effects into a scheduled
+task. Installed module declarations explicitly enable native choices; absent
+or disabled declarations preserve legacy text behavior.
 
 ## Scope
 
@@ -110,7 +114,10 @@ The fully rendered system and user prompts, native schemas and assistant/tool
 history are measured in UTF-8 bytes. Input
 bytes plus overhead plus the output reservation must fit the configured window.
 This is conservative accounting, **not** a tokenizer measurement or provider
-guarantee. Images are rejected. The supported adapters send the output cap to
+guarantee. Design's text-only budget rejects images. Image-capable owners must
+declare a positive per-image reservation; at most two bounded images retain
+their original order. The reservation is an admission allowance, not measured
+image tokenization. The supported adapters send the output cap to
 the provider; an explicit smaller cap is preserved. Enabled calls can therefore
 differ from a provider's implicit default.
 
@@ -187,6 +194,59 @@ The serving endpoint must support the protocol. The tested Gemma4 parser
 supports `auto`, not forced `required` or named selection; host validation
 still requires a valid proposal. No strict-grammar guarantee is assumed.
 
+### Owner-native checkpoints
+
+`OwnerDecision` centralizes schema construction, native-name aliases, endpoint
+pinning, context admission and translation back to the owner's existing JSON
+contract. It accepts one call from the intersection of currently offered tools
+and the module allowlist. Existing owner validation still checks exact proposal
+values, evidence, scope and acceptance before dispatch.
+
+| Owner | Native decision boundary |
+|---|---|
+| Orchestrator | Context/availability inspection, setup proposals, owner review, handoff or defer |
+| Specimen | Inspect fabrication evidence, execute the existing fabrication path, or return |
+| Vision | Select verification; separately accept current visual evidence or return |
+| Manipulation | Select the configured rollout/replay/pick-place proposal; separately review results |
+| Equipment | Select a frozen workflow, terminal outcome or eligible recovery proposal |
+| Analysis | Choose existing processing, acceptance or hold options; no model-authored metrics |
+| Knowledge | Scoped evidence/retrieval/note/context choices; separately scoped source curation |
+| BO | Inspect diagnostics, retrieve context, run the configured optimizer, accept or return |
+
+These owners use the existing two-call inference lease, not the Design task
+scheduler or its journals. The pin/budget boundary covers inference only:
+fabrication, robot and equipment execution stay outside it. Existing owner
+artifacts retain their decision records. Manipulation's dotted execution IDs
+use explicit native aliases; the aliases do not expose arbitrary drivers.
+
+Module contexts require matching owner configuration. Standalone setup,
+source-curation and recovery contexts load the installed owner's declaration
+from the bound runtime path. Cross-owner reviews bind the destination module;
+they do not inherit the caller's allowlist. No new public task endpoint exists.
+
+Knowledge binds live analysis/applicability before intake and checks them
+before note publication; BO binds live objective, settings and observations
+before optimizer dispatch; Analysis binds equipment/source, geometry and
+objective inputs across both decisions and rechecks an original file's hash
+before metric acceptance. Progress messages do not invalidate these scopes.
+Orchestrator admits optional Wiki references only after reserving the rendered
+system prompt, module prefix and native tool schemas. Mandatory evidence is
+never shortened to make an optional reference fit.
+
+Guardian advisory prose, pinned fixed-schema planning/authoring, legacy
+Equipment text plans, numerical calculations and report rendering remain
+unchanged. A native adapter is not a replacement for those contracts.
+
+### Local KV reservation
+
+The checked-in local deployment keeps 32768 tokens per request and sets
+`--kv-cache-memory-bytes 8589934592` (8 GiB). Model weights, MTP and parser flags
+are unchanged. This bounds KV reservation independently of automatic sizing;
+the utilization flag remains a startup free-memory guard. The app's two-call
+lease and the server's cache capacity are separate controls. See the
+[measured evidence](evidence/all_agent_native_kv_validation.md) before reusing
+the size on different models or hardware.
+
 ### Python inspection and journal
 
 For a returned Design decision with an admitted task, inspect
@@ -242,8 +302,9 @@ owner review: no model call, no submitted task and no task receipt.
 ## Limitations and Known Gaps
 
 The scheduler does not add public task HTTP/SSE, automatic summarization, an
-additional LLM pass, or a general shell. Native integration is Design-specific;
-other owners retain their existing decision protocols.
+additional LLM pass, or a general shell. Native integration does not cover
+every text response or ToolRegistry operation, and only Design uses the full
+scheduled-task/journal boundary. Provider support for native tools is required.
 
 When a run goes idle its journal writer closes. The next task scans the journal
 for its last sequence number before appending. Repeated idle periods in a long
@@ -251,6 +312,10 @@ run increase cumulative read time. A directory-identity-aware checkpoint or
 bounded cache is deferred until measured run sizes or loop latency warrant it.
 
 ## Verification
+
+This reference covers the local uncommitted working tree. The
+[owner-native and cache record](evidence/all_agent_native_kv_validation.md)
+distinguishes offline regressions, real-model probes and operating application.
 
 [Harness validation at `fd4619f`](evidence/agent_harness_validation.md) records
 the test conditions, commands, and results for the original Design graph and state-merge

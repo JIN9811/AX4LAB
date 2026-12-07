@@ -13,6 +13,8 @@ source_of_truth:
   - runtime/agents/design/decision.py
   - runtime/agents/design/execution.py
   - runtime/agents/harness/integration.py
+  - runtime/agents/harness/owner_decision.py
+  - runtime/deploy/nemoclaw-vllm.yaml
   - runtime/agents/harness/tasks.py
   - runtime/agents/core/knowledge/context.py
   - runtime/mcp_tools/tool_registry.py
@@ -24,7 +26,7 @@ source_of_truth:
   - runtime/app/main.py
   - runtime/web/static/module_execution_editor.js
 last_verified: 2026-12-07
-verified_against: 798a3190d8020e4920bd176557090b71c92bcca1
+verified_against: working-tree
 related_docs:
   - docs/concepts/agent_harness.ko.md
   - system/runtime/agent_harness.md
@@ -58,9 +60,10 @@ modules, and shared services.
 
 ## Scope
 
-This reference explains those responsibilities and the opt-in Design decision
-harness. The installed Design module does not enable it by default. Enabling
-it does not change experiment-stage order or grant device authority.
+This reference explains the shared runtime and owner-native decisions.
+The installed modules explicitly select their protocol; older configurations
+without an enabled declaration retain text-JSON behavior. Native calls do not
+change experiment-stage order or grant device authority.
 
 ## Source of Truth
 
@@ -110,12 +113,28 @@ With `module.harness.tool_protocol: native`, the model may request candidate
 and history inspections together. Their results return with matching call IDs;
 acceptance or owner review must be a separate, single proposal. This can reduce
 model round trips for independent reads. It does not make dependent steps run
-in parallel or guarantee faster inference. The default protocol remains `json`.
+in parallel or guarantee faster inference. The schema default remains `json`;
+installed native declarations select it explicitly.
 
 Task lifecycle records go to the run event bus. The Design report links the
 decision to its task journal when a task was admitted. The Runtime IDE's
 scoped node list shows graph traces, not task records. A completed task returned
 a decision; it did not necessarily select a candidate.
+
+### Other owners
+
+Orchestrator, Specimen, Vision, Manipulation, Equipment, Analysis, Knowledge
+and BO use the shared owner-decision adapter for their actual action choices.
+It sends only the current owner-approved tools and converts a valid native
+response into the existing decision contract. Existing evidence checks and
+dispatch remain in charge; a proposed device action is not executed by the
+adapter.
+
+These checkpoints share the two-call inference limit, endpoint pinning and
+request-local context admission. They do **not** become Design-style scheduled
+tasks or acquire its task journals. Existing read loops remain loops; an
+approval checkpoint still makes one selection. Guardian advisory text and
+fixed-schema authoring keep their original formats rather than fake tools.
 
 ## Interfaces and Schemas
 
@@ -140,21 +159,34 @@ covers registration, routing, and credential boundaries.
 
 ## Compatibility Boundaries
 
-When the harness is off, Design keeps its previous decision and routing policy.
+When the harness is off, the owner keeps its previous decision and routing policy.
 When enabled, it pins the first configured registered vLLM or OpenAI
 endpoint and does not fall back to another one. See
-[Design decision tasks](../../system/runtime/agent_harness.md) for the exact
+[Agent decision runtime](../../system/runtime/agent_harness.md) for the exact
 `module.harness` YAML, endpoint checks, and journal inspection calls.
 
 ## Limitations and Known Gaps
 
-The components above share some services, but their decision and validation
-paths remain owner-specific. The scheduler does not implement public task
-HTTP/SSE or model-assisted summarization. Native tool calling is currently
-integrated with Design's four local operations, not every agent or ToolRegistry
-operation. It requires a serving endpoint with compatible tool-call support.
+Decision and validation paths remain owner-specific. The scheduler does not
+implement public task HTTP/SSE or model-assisted summarization. Native calls
+cover the documented owner choices, not arbitrary ToolRegistry operations or
+every prose/authoring call. The selected endpoint must support native tools.
+
+## Model memory
+
+Two calls share one model's weights. Each active request needs its own token
+cache; two calls therefore do not mean two model copies. The local deployment
+sets an explicit 8 GiB KV reservation while retaining the 32K request window.
+This is deployment configuration, not a GUI quality level. Other models and
+hardware require their own capacity check. The
+[validation record](../../system/runtime/evidence/all_agent_native_kv_validation.md)
+separates cache reservation, measured usage and unified host memory.
 
 ## Verification
+
+This revision describes local uncommitted implementation (`working-tree`).
+See the [owner-native and cache validation record](../../system/runtime/evidence/all_agent_native_kv_validation.md)
+for current coverage, measured results and deployment status.
 
 [Harness validation at `fd4619f`](../../system/runtime/evidence/agent_harness_validation.md)
 records the original disconnected Design graph and endpoint tests, their conditions
@@ -170,7 +202,7 @@ general performance benchmark.
 
 ## Related Documents
 
-- [Design decision tasks](../../system/runtime/agent_harness.md) — configuration, runtime checks, and task receipts.
+- [Agent decision runtime](../../system/runtime/agent_harness.md) — configuration, owner checkpoints, and Design task receipts.
 - [Runtime IDE](../../system/runtime/runtime_ide.md) — graph traces and operator-visible evidence.
 - [Three-Level Control Model](../../system/runtime/three_level_control_model.md) and [Modularity Reference](../../system/modularity.md) — responsibility boundaries.
 - [Module-local harness design](../../system/specs/2026-12-07-module-local-agent-harness.md) — design decisions and later milestones, not implementation evidence.

@@ -148,6 +148,11 @@ def get_system_prompt(task_type: str, *, planning_purpose: PlanningPurpose | Non
         )
     elif native_tools and task_type == "design_reasoning":
         prompt = _DESIGN_GUIDANCE + "Use the supplied function calls for your proposals."
+    elif native_tools:
+        prompt = ("Use exactly one supplied native function for the bounded owner decision. "
+                  "The function name selects the proposal; pass only its declared parameters. "
+                  "Legacy JSON examples describe proposal contents, never the response format. "
+                  "Do not write a text decision. A proposal alone authorizes no effect.")
     else:
         prompt = PROMPTS.get(task_type, "You are a concise autonomous research assistant.")
     if task_type in PROMPTS or task_type in {'vision_observation', 'manipulation_plan', 'equipment_workflow_decision'}:

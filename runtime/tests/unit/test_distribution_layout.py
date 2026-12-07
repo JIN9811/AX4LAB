@@ -29,7 +29,7 @@ def test_computer_use_distribution_contains_host_imports_and_browser_helper():
 def test_harness_package_import_closure_has_positive_distribution_selection():
     contract = json.loads((RUNTIME / 'distribution-files.json').read_text())
     modules = {'agents/harness/' + name + '.py' for name in
-               ('__init__', 'tasks', 'journal', 'context', 'session', 'integration')}
+               ('__init__', 'tasks', 'journal', 'context', 'session', 'integration', 'owner_decision')}
     assert 'agents.harness' in contract['packages']
     assert modules <= set(contract['wheel']) and modules <= set(contract['sdist'])
     checks = {'tests/unit/test_agent_harness_' + name + '.py' for name in ('tasks', 'session', 'integration')}

@@ -10,6 +10,7 @@ import asyncio
 from copy import deepcopy
 import inspect
 import json
+from agents.harness.owner_decision import NATIVE_INSTRUCTION, OwnerDecision, OwnerInputsChanged
 import math
 from time import monotonic
 from typing import Any, Awaitable, Callable, Mapping, Sequence
@@ -208,16 +209,20 @@ def _parse_request(text: Any, evidence: set[str], tools: set[str]) -> dict[str, 
     return request
 
 
-async def _invoke_bounded(callback: Callable[..., Any], *args: Any, timeout_s: float) -> Any:
+async def _invoke_bounded(callback: Callable[..., Any], *args: Any, timeout_s: float, verify=None) -> Any:
     """Invoke async callbacks directly and sync callbacks off the event loop."""
     started = monotonic()
+    def checked():
+        if verify is not None:
+            verify()
+        return callback(*args)
     if inspect.iscoroutinefunction(callback):
-        value = callback(*args)
+        value = checked()
     else:
         # The orchestration callback stays in a thread; CPU-worker cancellation
         # reaches its numerical subprocess. Existing optimizer timeouts remain.
         from utils.compute_pool import offload_wait
-        value = await asyncio.wait_for(offload_wait(callback, *args), timeout=timeout_s)
+        value = await asyncio.wait_for(offload_wait(checked), timeout=timeout_s)
     if inspect.isawaitable(value):
         remaining = timeout_s - (monotonic() - started)
         if remaining <= 0:
@@ -254,6 +259,7 @@ async def run_bo_decision(
     run_optimizer: Callable[[Mapping[str, Any]], Awaitable[Mapping[str, Any]] | Mapping[str, Any]],
     retrieve_knowledge: Callable[[str, int], Awaitable[Sequence[Mapping[str, Any]]] | Sequence[Mapping[str, Any]]] | None = None,
     virtual_test: bool = False,
+    live_inputs=None,
 ) -> dict[str, Any]:
     """Run the finite BO-local tool protocol and return its trace/result."""
     frozen = deepcopy(dict(context))
@@ -268,6 +274,8 @@ async def run_bo_decision(
     }
     try:
         control = settings.get("strategy_control", "configured")
+        model = OwnerDecision(ctx, "bo", "bo_policy",
+            inputs=lambda: (context, settings, live_inputs() if live_inputs is not None else None), active=not virtual_test)
         if control not in {"configured", "adaptive"}:
             raise ValueError("strategy_control must be configured or adaptive")
         max_calls = settings.get("decision_max_calls", 6)
@@ -294,8 +302,9 @@ async def run_bo_decision(
             "You own a bounded BO strategy/evidence/result-review decision. Use only the supplied agent-local tools. "
             "On the normal path inspect diagnostics, optionally retrieve relevant local knowledge, run the optimizer once, "
             "then accept the exact solver candidate or return to the owner. Never create or edit coordinates, objective, "
-            "bounds, budget, initial LHS size/seed/phase, or device actions. Output exactly one JSON object containing only "
-            "tool, arguments, reason, evidence_refs. Cite only supplied evidence IDs. "
+            "bounds, budget, initial LHS size/seed/phase, or device actions. " +
+            (NATIVE_INSTRUCTION if model.native else "Output exactly one JSON object containing only tool, arguments, reason, evidence_refs. ") +
+            "Cite only supplied evidence IDs. "
             "To accept_recommendation, evidence_refs MUST include candidate:<candidate_id> for the exact solver "
             "candidate being accepted; context or diagnostic citations alone are insufficient."
         )
@@ -347,7 +356,9 @@ async def run_bo_decision(
                         raise ValueError("registered bo_policy inference is unavailable")
                     result["knowledge_delivery"] = mark_reference_delivered(ctx, reference)
                     response = await asyncio.wait_for(
-                        ctx.complete("bo_policy", prompt, timeout_s=remaining), timeout=remaining,
+                        model.complete(prompt, {name: tool_schemas[name]["arguments"] for name in available_tools
+                            if not model.native or name != "run_optimizer" or inspected}, refs=evidence,
+                            timeout_s=remaining), timeout=remaining,
                     )
                     if getattr(response, "raw", {}).get("mock"):
                         raise ValueError("mock fallback is not a BO decision")
@@ -417,8 +428,9 @@ async def run_bo_decision(
                     if remaining_callback <= 0:
                         raise TimeoutError("BO decision budget expired")
                     raw_result = await _invoke_bounded(
-                        run_optimizer, strategy, timeout_s=remaining_callback,
+                        run_optimizer, strategy, timeout_s=remaining_callback, verify=model.verify,
                     )
+                    model.verify()
                     if not isinstance(raw_result, Mapping):
                         raise ValueError("invalid optimizer result")
                     optimizer_result = deepcopy(dict(raw_result))
@@ -484,5 +496,7 @@ async def run_bo_decision(
         result["failure_code"] = "BO_DECISION_TIMEOUT"
     except Exception as exc:
         result["failure_code"] = "BO_DECISION_INVALID"
+        if isinstance(exc, OwnerInputsChanged):
+            result["scope_valid"] = False
         result["error_type"] = type(exc).__name__
     return result
