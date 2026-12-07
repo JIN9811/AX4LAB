@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>D555 작업셀 정렬</title>
+  <link rel="stylesheet" href="/static/styles.css">
+  <style>
+    #measure fieldset { display: flex; flex-wrap: wrap; gap: .75rem 1.25rem; padding: .75rem; margin-bottom: .75rem; }
+    #measure label { display: inline-flex; align-items: center; gap: .45rem; font-size: 1rem; }
+    #measure input { inline-size: 1rem; block-size: 1rem; margin: 0; }
+    .table-scroll { overflow: auto; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { text-align: start; padding: .65rem; border-bottom: 1px solid #d8e2da; }
+    h1 { font-size: clamp(1.65rem, 4vw, 2.5rem); }
+  </style>
+  <script type="module" src="/static/workcell-alignment.js"></script>
+</head>
+<body>
+  <main class="page">
+    <section class="panel">
+      <div class="panel-title-row">
+        <h1>D555 작업셀 정렬</h1>
+        <a class="btn" href="/module-management" target="_top">모듈 관리</a>
+      </div>
+      <p id="revision" class="hint">저장된 배치를 읽는 중입니다.</p>
+      <form id="measure">
+        <fieldset>
+          <legend>정렬할 장비</legend>
+          <label><input type="checkbox" value="scale" checked> 저울</label>
+          <label><input type="checkbox" value="printer_left" checked> 왼쪽 프린터</label>
+          <label><input type="checkbox" value="printer_right" checked> 오른쪽 프린터</label>
+        </fieldset>
+        <div class="button-row">
+          <button type="submit" class="btn primary" disabled>측정 후 반영</button>
+        </div>
+      </form>
+      <p id="error" role="alert" hidden></p>
+      <p id="measurement" role="status"></p>
+      <div class="table-scroll">
+        <table>
+          <thead>
+            <tr><th scope="col">장비</th><th scope="col">저장 위치 X / Y / yaw (월드)</th><th scope="col">반영된 베드</th><th scope="col">최근 위치 측정</th><th scope="col">베드 실시간 상태</th></tr>
+          </thead>
+          <tbody id="results"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+</body>
+</html>
