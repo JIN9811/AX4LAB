@@ -48,6 +48,10 @@ def action_payload_sha256(payload):
         separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode()).hexdigest()
 
 
+class InputNotDispatched(ComputerUseError):
+    """The native adapter rejected a keyboard target before emitting any input."""
+
+
 class ComputerUseController:
     def __init__(self, root: Path, adapter, worker_id: str):
         self.root, self.adapter, self.worker_id = Path(root), adapter, _id(worker_id)
@@ -96,6 +100,13 @@ class ComputerUseController:
                          "ledger_invalid", "Unresolved action has no owner")
                 if record["status"] == "in_progress":
                     record["status"] = "ambiguous"
+                    record["recovery_required"] = "interrupted_action"
+                elif (record["status"] == "ambiguous" and record.get("failure_code") == "focus_outside_target"
+                      and not record.get("recovery_required")
+                      and isinstance(self.adapter, NativeDesktopAdapter)):
+                    # This historical native error is raised strictly before the first GUI call.
+                    record.update(status="failed", effect="not_dispatched", reconciliation={
+                        "previous_status":"ambiguous", "reason":"native_focus_precheck_before_input"})
             self._persist()
 
     def _persist(self):
@@ -262,6 +273,8 @@ class ComputerUseController:
                     receipt = self.adapter.execute(validated, context)
                     record["status"] = "completed" if receipt.get("ok") is True else "failed"
                     record["result"] = receipt
+                except InputNotDispatched as error:
+                    record.update(status="failed", failure_code=error.code, effect="not_dispatched")
                 except ComputerUseError as error:
                     record["status"] = "ambiguous"
                     record["failure_code"] = error.code
@@ -429,9 +442,9 @@ class NativeDesktopAdapter:
             focus = current.get("focus_rect")
             wx, wy, _, _ = current["window_rect"]
             x, y, w, h = target["region"]
-            _require(focus and focus[2] > 0 and focus[3] > 0 and wx + x <= focus[0] and wy + y <= focus[1] and
-                     focus[0] + focus[2] <= wx + x + w and focus[1] + focus[3] <= wy + y + h,
-                     "focus_outside_target", "Native focused control is outside declared target")
+            if not (focus and focus[2] > 0 and focus[3] > 0 and wx + x <= focus[0] and wy + y <= focus[1]
+                    and focus[0] + focus[2] <= wx + x + w and focus[1] + focus[3] <= wy + y + h):
+                raise InputNotDispatched("focus_outside_target", "Native focused control is outside declared target")
         if kind == "click":
             gui.click(action["x"], action["y"])
         elif kind == "double_click":

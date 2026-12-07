@@ -13,6 +13,7 @@ function setup(value, api) {
     window: {prompt: () => null, confirm: () => false},
     profileItems: {selectedOptions: [{textContent: "Second UTM"}]},
     profileNameInput: {value, focus() {this.focused = true;}},
+    profileManufacturerInput: {value: ""}, profileModelInput: {value: ""},
     profileApplyStatus: {textContent: ""},
     btnNewProfile: {disabled: false}, btnApplyProfile: {disabled: false}, btnDeleteProfile: {disabled: false},
     selectedEquipmentProfileId: "utm_second", selectedBridgeId: "paired-worker",
@@ -42,6 +43,17 @@ test("blank name keeps focus in the input without creating a profile", async () 
   assert.equal(navigations.length, 0);
   assert.equal(ctx.profileNameInput.focused, true);
   assert.ok(ctx.profileApplyStatus.textContent);
+});
+
+test("creating an instrument profile passes the entered identity without applying it", async () => {
+  const {ctx, calls, navigations} = setup("Compression bench");
+  ctx.profileManufacturerInput.value = " Qmesys ";
+  ctx.profileModelInput.value = " QM100T ";
+  await ctx.createEquipmentProfile();
+  assert.deepEqual(calls, [{url: "/api/equipment/profiles", body: {
+    label: "Compression bench", manufacturer: "Qmesys", model: "QM100T",
+  }}]);
+  assert.deepEqual(navigations, ["utm_created"]);
 });
 
 test("failed creation keeps the typed name and allows retry", async () => {

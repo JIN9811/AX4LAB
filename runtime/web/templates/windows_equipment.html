@@ -25,7 +25,7 @@ Modification guide:
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>{{ title }}</title>
     <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
-    <link rel="stylesheet" href="/static/styles.css?v=20261027-recording-clean&amp;device-gutter-20261122=1" />
+    <link rel="stylesheet" href="/static/styles.css?v=20261130-equipment-authoring" />
     <link rel="stylesheet" href="/static/knowledge_source_upload.css?v=2" />
     <style>
       .equipment-candidate-card.selected {
@@ -51,10 +51,11 @@ Modification guide:
           <p id="equipment-current-profile" class="equipment-current-profile" aria-live="polite">Loading profile…</p>
         </div>
         <div class="equipment-header-actions">
+          <a class="btn" href="#equipment-skill-recording">Skills</a>
+          <button id="btn-open-equipment-agent-manager" class="btn primary" type="button">Open Agent Manager</button>
           <button id="btn-equipment-refresh" class="btn equipment-connect-btn" type="button" title="Refresh saved connection">
             Connect <span id="equipment-connection-dot" class="status-dot idle" role="img" aria-label="No worker selected"></span>
           </button>
-          <button id="btn-equipment-open-bridge-gui" class="btn" type="button">Remote GUI</button>
         </div>
       </section>
 
@@ -66,23 +67,32 @@ Modification guide:
               <option value="utm_windows_v1" selected>UTM</option>
             </select>
           </label>
-          <label class="planning-message-label" for="equipment-profile-name">Profile name
-            <input id="equipment-profile-name" class="text-input" type="text" maxlength="80" autocomplete="off" placeholder="e.g. UTM 2">
-          </label>
           <div class="button-row">
-            <button id="btn-equipment-new-profile" type="button" class="btn">New Profile</button>
             <button id="btn-equipment-apply-profile" type="button" class="btn primary">Apply</button>
             <button id="btn-equipment-delete-profile" type="button" class="btn danger" disabled>Delete Profile</button>
           </div>
+          <details class="equipment-detail-drawer equipment-profile-create">
+            <summary>New equipment profile</summary>
+            <div class="equipment-profile-create-fields">
+              <label class="planning-message-label">Profile name
+                <input id="equipment-profile-name" class="text-input" type="text" maxlength="80" autocomplete="off">
+              </label>
+              <label class="planning-message-label">Manufacturer (optional)
+                <input id="equipment-profile-manufacturer" class="text-input" type="text" maxlength="80" autocomplete="off">
+              </label>
+              <label class="planning-message-label">Model (optional)
+                <input id="equipment-profile-model" class="text-input" type="text" maxlength="80" autocomplete="off">
+              </label>
+              <button id="btn-equipment-new-profile" type="button" class="btn">New Profile</button>
+            </div>
+          </details>
           <p id="equipment-profile-apply-status" class="equipment-profile-feedback" role="status" aria-live="polite"></p>
         </article>
       </section>
 
       <div id="equipment-inline-controls" class="equipment-inline-controls">
-      <section id="equipment-connection-workspace" class="panel equipment-connection-workspace" aria-label="Equipment worker connection workspace">
-        <div class="equipment-section-heading">
-          <h2>Connection &amp; Profile</h2>
-        </div>
+      <details id="equipment-connection-workspace" class="panel equipment-detail-drawer equipment-connection-workspace">
+        <summary>Worker connection</summary>
         <div class="equipment-connection-grid">
         <article>
           <h3>Discover Worker</h3>
@@ -105,6 +115,7 @@ Modification guide:
         <article>
           <h3>Saved Workers</h3>
           <div id="equipment-saved-candidates" class="equipment-candidates equipment-saved-candidates-scroll">No saved candidate.</div>
+          <button id="btn-equipment-open-bridge-gui" class="btn" type="button">Remote GUI</button>
         </article>
         <article id="equipment-local-bridge-panel" class="equipment-local-bridge-panel" aria-label="Local development PyAutoGUI bridge">
           <div class="equipment-local-bridge-copy">
@@ -122,7 +133,7 @@ Modification guide:
           </div>
         </article>
         </div>
-      </section>
+      </details>
 
       <section id="equipment-agentic-progress" class="panel equipment-agentic-progress-panel" aria-label="Lab Equipment agentic progress">
         <div class="equipment-section-heading">
@@ -137,7 +148,6 @@ Modification guide:
           </div>
           <div class="button-row compact">
             <span id="equipment-command-pill" class="badge idle">idle</span>
-            <button id="btn-open-equipment-agent-manager" class="btn mini primary" type="button">Open Agent Manager</button>
           </div>
         </div>
         <div class="equipment-flow-workbench">
@@ -172,9 +182,9 @@ Modification guide:
       </section>
 
       <section class="equipment-authoring-grid">
-        <article id="equipment-skill-recording" class="panel equipment-work-card">
+        <article id="equipment-skill-recording" class="panel equipment-work-card" aria-labelledby="equipment-skill-recording-title" tabindex="-1">
           <div class="equipment-section-heading">
-            <h2>Skill Recording</h2>
+            <h2 id="equipment-skill-recording-title">Skill Recording</h2>
             <button id="btn-equipment-refresh-recordings" class="btn mini" type="button" data-original-text="Refresh">Refresh</button>
           </div>
           {% include "knowledge_source_upload.html" %}
@@ -215,8 +225,9 @@ Modification guide:
           <div id="equipment-selected-skill" class="equipment-selected-skill">Select an exact Skill version.</div>
           <div class="button-row equipment-skill-actions">
             <button id="btn-equipment-skill-refresh" class="btn">Refresh</button>
-            <button id="btn-equipment-skill-workflow-editor" class="btn icon-only" type="button" title="Edit selected Skill workflow" aria-label="Edit selected Skill workflow" disabled>
+            <button id="btn-equipment-skill-workflow-editor" class="btn" type="button" title="Edit selected Skill workflow" aria-label="Edit selected Skill workflow" disabled>
               <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M4 5.5h10M4 12h7M4 18.5h10M17.2 9.2l2.6 2.6M15.7 16.7l-1.2.3.3-1.2 4.7-4.7 1 1-4.8 4.6Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              Edit workflow
             </button>
             <button id="btn-equipment-skill-deploy" class="btn primary">Deploy</button>
           </div>
@@ -439,6 +450,6 @@ Modification guide:
     <script src="/static/knowledge_source_upload.js?v=2" defer></script>
     <script src="/static/windows_equipment_selection.js?v=20261027-profile-name" defer></script>
     <script src="/static/equipment_computer_use_settings.js?v=20261026-shared-1" defer></script>
-    <script src="/static/windows_equipment.js?v=20261027-recording-clean" defer></script>
+    <script src="/static/windows_equipment.js?v=20261130-equipment-authoring" defer></script>
   </body>
 </html>

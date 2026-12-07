@@ -84,6 +84,8 @@ const completionAuditDetail = document.getElementById("equipment-completion-audi
 const requestAuditCard = document.getElementById("equipment-request-audit-card");
 const profileItems = document.getElementById("equipment-profile-items");
 const profileNameInput = document.getElementById("equipment-profile-name");
+const profileManufacturerInput = document.getElementById("equipment-profile-manufacturer");
+const profileModelInput = document.getElementById("equipment-profile-model");
 const btnNewProfile = document.getElementById("btn-equipment-new-profile");
 const btnApplyProfile = document.getElementById("btn-equipment-apply-profile");
 const btnDeleteProfile = document.getElementById("btn-equipment-delete-profile");
@@ -865,7 +867,12 @@ async function createEquipmentProfile() {
   setBusy(btnNewProfile, true);
   if (profileApplyStatus) profileApplyStatus.textContent = "Creating profile…";
   try {
-    const result = await apiJson("/api/equipment/profiles", {method: "POST", body: JSON.stringify({label})});
+    const manufacturer = profileManufacturerInput.value.trim();
+    const model = profileModelInput.value.trim();
+    const body = {label};
+    if (manufacturer) body.manufacturer = manufacturer;
+    if (model) body.model = model;
+    const result = await apiJson("/api/equipment/profiles", {method: "POST", body: JSON.stringify(body)});
     openEquipmentProfile(result.profile.profile_id);
   } catch (err) {
     if (profileApplyStatus) profileApplyStatus.textContent = err.message;
