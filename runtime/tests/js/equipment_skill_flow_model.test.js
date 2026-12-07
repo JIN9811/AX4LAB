@@ -84,3 +84,24 @@ test("applying the UTM cycle template preserves the selected Profile identity", 
   assert.equal(next.blocks[0].id, "prepare_next_specimen");
   assert.notEqual(next.blocks, template.blocks);
 });
+
+test('conditional branches can be added, edited, removed and survive other edits', () => {
+  let flow=model.addBlock(model.addBlock(model.empty('qm')));
+  flow=model.addBranch(flow,'block_01','qm_no_contact','block_02');
+  flow=model.updateBlock(flow,'block_01','agentic.task','Monitor');
+  assert.equal(flow.blocks[0].branches[0].target,'block_02');
+  flow=model.updateBranch(flow,'block_01',0,'target','__stopped__');
+  flow=model.updateBranch(flow,'block_01',0,'enabled',false);
+  assert.deepEqual(flow.blocks[0].branches,[{condition:'qm_no_contact',target:'__stopped__',enabled:false}]);
+  flow=model.removeBranch(flow,'block_01',0);
+  assert.equal(flow.blocks[0].branches.length,0);
+});
+
+test('branch module names are editable without changing routing or the source', () => {
+  const original = model.addBranch(model.addBlock(model.empty('qm')), 'block_01', 'qm_no_contact', '__stopped__');
+  const changed = model.updateBranch(original, 'block_01', 0, 'label', 'No specimen detected');
+  assert.equal(changed.blocks[0].branches[0].label, 'No specimen detected');
+  assert.equal(changed.blocks[0].branches[0].condition, 'qm_no_contact');
+  assert.equal(changed.blocks[0].branches[0].target, '__stopped__');
+  assert.equal(original.blocks[0].branches[0].label, undefined);
+});

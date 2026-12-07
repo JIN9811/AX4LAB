@@ -44,5 +44,8 @@ def install_serial_workspace(app, paths, templates):
                 instance.shutdown()
 
     app.include_router(create_router(service, templates))
+    # Startup restores explicitly connected QM/CAS adapters by saved USB identity.
+    # Registering/importing this host still has no device side effects.
+    app.router.add_event_handler('startup', service)
     app.router.add_event_handler('shutdown',shutdown)
     return lambda: instance

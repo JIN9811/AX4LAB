@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from './vendor/OrbitControls.js';
 import { RoomEnvironment } from './vendor/RoomEnvironment.js';
+import { calibration } from './calibration.mjs';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('scene');
@@ -43,7 +44,7 @@ async function init() {
   const response = await fetch('./scene.json.gz');
   if (!response.ok) throw new Error(`모델 파일 로드 실패 (${response.status})`);
   const decoded=response.body.pipeThrough(new DecompressionStream('gzip'));
-  model = await new Response(decoded).json();k=model.kinematics;gap=k.default_gap;
+  model = await new Response(decoded).json();k=model.kinematics;gap=calibration.referenceGapMm/1000;
   const dims=model.provenance.dimensions;
   $('bodyDimensions').textContent=['body_width','body_depth','body_height'].map(name=>dims[name].value.toLocaleString('en-US')).join(' × ');
   $('deckSurfaceHeight').textContent=dims.deck_height.value;
@@ -137,6 +138,7 @@ async function init() {
   $('gapInput').addEventListener('change',e=>setGap(e.target.value.trim()===''?NaN:Number(e.target.value),true));
   $('gapInput').addEventListener('blur',e=>setGap(e.target.value.trim()===''?NaN:Number(e.target.value),true));
   document.querySelectorAll('[data-gap]').forEach(b=>b.addEventListener('click',()=>setGap(Number(b.dataset.gap),true)));
+  $('referenceGapPreset').addEventListener('click',()=>setGap(calibration.referenceGapMm,true));
   document.querySelectorAll('[data-view]').forEach(b=>b.addEventListener('click',()=>cameraView(b.dataset.view)));
   const period=model.provenance.preview.animation_seconds;
   $('play').addEventListener('click',()=>{if(playing){stop();return;}animationHigh=Math.min(k.max_gap,Math.max(model.provenance.preview.animation_max_gap_mm/1000,gap));clock=Math.acos(THREE.MathUtils.clamp(1-2*(gap-k.min_gap)/(animationHigh-k.min_gap),-1,1))*period/(2*Math.PI);playing=true;$('play').setAttribute('aria-pressed','true');$('playText').textContent='일시정지';$('playIcon').textContent='Ⅱ';});

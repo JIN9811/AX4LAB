@@ -553,7 +553,7 @@ Equipment report browser audit:
 
 Windows Bridge GUI browser audit:
 - Repeatable browser audit script: `tests/ui/windows_bridge_gui_browser_audit.py`.
-- Bridge implementations: `install/windows_pyautogui_bridge_server.py` and `Pyautogui_server_for_window/bridge/windows_pyautogui_bridge_server.py`.
+- Bridge implementation: `Pyautogui_server_for_window/bridge/windows_pyautogui_bridge_server.py`. The legacy `install/windows_pyautogui_bridge_server.py` entry point forwards to it.
 - The script opens the standalone Windows PyAutoGUI bridge root page and checks the compact Console, four-digit pairing display, idle recording controls, collapsed Diagnostics, and layout. Its Program Manager check imports, validates, saves, and deletes a bounded log-only draft without executing it. Use a disposable unpaired test worker: this audit writes local program state and may issue a new pairing code; it is not read-only.
 - Required sections are Bridge Status, Program Manager, Recording, Latest Local Result, and Diagnostics. The audit rejects removed token-entry and UTM/proxy controls; it also checks that built-in `program1` is read-only and the 1920px layout has no horizontal overflow.
 - Audit evidence screenshot path: `artifacts/ui/windows_bridge_gui_browser_audit.png`.

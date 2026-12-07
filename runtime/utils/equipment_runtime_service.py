@@ -242,6 +242,88 @@ class EquipmentRuntimeService:
             _atomic_write(path, state)
             return state, True
 
+    def reclaim_pre_action_rejection(self, execution_id, *, expected_updated_at, command_digest, receipt):
+        return self._reclaim_qm_preparation(execution_id, expected_updated_at=expected_updated_at,
+            command_digest=command_digest, receipt=receipt)
+
+    def reclaim_preparation_form_failure(self, execution_id, *, expected_updated_at, command_digest, receipt):
+        """Reconcile only the first form wait, before data entry or physical actions."""
+        return self._reclaim_qm_preparation(execution_id, expected_updated_at=expected_updated_at,
+            command_digest=command_digest, receipt=receipt, form_open=True)
+
+    def _reclaim_qm_preparation(self, execution_id, *, expected_updated_at, command_digest, receipt, form_open=False):
+        """Consume one explicit retry backed by the worker's exact no-action receipt.
+
+        Normal EFFECT_UNKNOWN transitions stay closed. This narrow exception is
+        for the QM input guard, which returns before any GUI sequence action.
+        Callers must fetch receipts from the pinned worker, never from user input.
+        """
+        with self._lock, self._process_lock():
+            current = self.get(execution_id)
+            previous = current.get('recovery') or {}
+            prior_ok = (previous.get('kind') == 'operator_retry_after_verified_no_action'
+                        and not current.get('recovery_history')) if form_open else not previous
+            if (current['lifecycle'] != 'EFFECT_UNKNOWN' or not prior_ok
+                    or current['updated_at'] != expected_updated_at
+                    or current.get('command_digest') != command_digest
+                    or current['profile_id'] != 'utm_6db4e847e56c439a'
+                    or current['execution_ref'] != {'type': 'program', 'program_id': 'qm100t_prepare_specimen'}):
+                raise EquipmentRuntimeContractError('Dispatch is not the unchanged rejected first QM step')
+            if not isinstance(receipt, dict) or set(receipt) != {'skill_execution_id', 'worker_id', 'events'}:
+                raise EquipmentRuntimeContractError('A pinned worker rejection receipt is required')
+            inner = self.get(receipt['skill_execution_id'])
+            skill = inner.get('metadata', {}).get('skill_execution', {})
+            exception = skill.get('exception', {})
+            identity = current['identity']
+            checkpoint = 'SEQ_3_WAIT_UNTIL_IMAGE' if form_open else 'HEALTH'
+            failure = 'UI_LOCATOR_NOT_FOUND' if form_open else 'QM100T_TRIAL_SCOPE_INVALID'
+            if (inner['profile_id'] != current['profile_id'] or inner['mode'] != current['mode']
+                    or inner['lifecycle'] != 'BLOCKED'
+                    or inner['worker'].get('worker_id') != receipt['worker_id']
+                    or inner['execution_ref'] != {'type': 'skill', 'skill_id': 'qm100t_prepare_specimen', 'version': '0.5.0'}
+                    or any(inner['identity'].get(k) != identity[k] for k in ('run_id', 'specimen_id'))
+                    or not current['created_at'] <= inner['created_at'] <= inner['updated_at'] <= current['updated_at']
+                    or skill.get('state') != 'EXCEPTION' or skill.get('completed_segments')
+                    or skill.get('attempt') != 0 or exception.get('checkpoint_id') != checkpoint
+                    or exception.get('failure_code') != failure
+                    or (form_open and (inner['created_at'] <= previous.get('at', '')
+                        or inner['execution_id'] == previous.get('receipt', {}).get('skill_execution_id')))):
+                raise EquipmentRuntimeContractError('Skill evidence does not prove a pre-action rejection')
+            events = receipt['events']
+            if not isinstance(events, list) or len(events) != 2:
+                raise EquipmentRuntimeContractError('Exactly one request and one negative receipt are required')
+            requests = [e for e in events if e.get('audit_kind') == 'execute_payload']
+            results = [e for e in events if e.get('audit_kind') == 'execute_result']
+            if len(requests) != 1 or len(results) != 1:
+                raise EquipmentRuntimeContractError('Ambiguous worker receipt')
+            request, result = requests[0], results[0]
+            expected = {'method': 'POST', 'path': '/execute',
+                'sequence_id': inner['execution_id'] + '-segment-001',
+                'program_id': 'qm100t_prepare_specimen_0_5_0_segment_001',
+                'run_id': identity['run_id'], 'specimen_id': identity['specimen_id']}
+            if (any(e.get(k) != v for e in events for k, v in expected.items())
+                    or request.get('auth_ok') is not True
+                    or not re.fullmatch(r'[0-9a-f]{64}', str(request.get('payload_sha256', '')))
+                    or result.get('result_ok') is not False or result.get('result_status') != 'blocked'
+                    or result.get('auth_ok') is not True
+                    or result.get('failure_code') != failure
+                    or exception.get('segment_id') != expected['program_id']):
+                raise EquipmentRuntimeContractError('Worker outcome is absent, foreign, or not a no-action rejection')
+            now = _now_iso()
+            if form_open:
+                current['recovery_history'] = [deepcopy(previous)]
+            kind = ('operator_retry_after_verified_form_open_failure' if form_open
+                    else 'operator_retry_after_verified_no_action')
+            current['recovery'] = {'kind': kind,
+                'previous_updated_at': expected_updated_at, 'receipt': deepcopy(receipt), 'at': now}
+            current.update(lifecycle='EXECUTING', status='effect_unknown', updated_at=now,
+                detail=('Explicit retry claimed after verified form-opening failure' if form_open
+                        else 'Explicit retry claimed after verified pre-action rejection'), idempotent=False)
+            current['events'].append({k: current[k] for k in ('lifecycle', 'status', 'detail')})
+            current['events'][-1]['at'] = now
+            _atomic_write(self._state_path(execution_id), current)
+            return deepcopy(current)
+
     def begin(
         self,
         *,

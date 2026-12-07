@@ -122,5 +122,26 @@
     });
   }
 
-  return { empty, addBlock, removeBlock, moveBlock, updateBlock, applyTemplate };
+  function editBranches(input, blockId, edit) {
+    const flow = clone(input);
+    const block = (flow.blocks || []).find(item => item.id === blockId);
+    if (!block) return flow;
+    block.branches = edit(Array.isArray(block.branches) ? block.branches : []);
+    flow.version = Number(flow.version || 0) + 1;
+    return flow;
+  }
+  function addBranch(input, blockId, condition, target) {
+    return editBranches(input, blockId, branches => branches.some(b => b.condition === condition)
+      ? branches : [...branches, {condition, target, enabled: true}]);
+  }
+  function updateBranch(input, blockId, index, field, value) {
+    if (!["condition", "target", "enabled", "label"].includes(field)) return clone(input);
+    return editBranches(input, blockId, branches => branches.map((branch, i) =>
+      i === index ? {...branch, [field]: value} : branch));
+  }
+  function removeBranch(input, blockId, index) {
+    return editBranches(input, blockId, branches => branches.filter((_, i) => i !== index));
+  }
+
+  return { empty, addBlock, removeBlock, moveBlock, updateBlock, applyTemplate, addBranch, updateBranch, removeBranch };
 });

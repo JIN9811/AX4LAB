@@ -117,7 +117,7 @@ def test_windows_updater_skips_pip_for_frozen_bridge_executable(tmp_path: Path) 
     assert result == {"ok": True, "status": "bundled_runtime", "requirements": "requirements-windows.txt"}
 
 
-def test_apply_failure_restores_backup_and_restarts_previous_worker(
+def test_dependency_install_failure_restores_backup_and_restarts_previous_worker(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
@@ -125,25 +125,31 @@ def test_apply_failure_restores_backup_and_restarts_previous_worker(
     package_root = tmp_path / "package"
     stage_root = tmp_path / "stage"
     update_root = tmp_path / "updates"
-    backup_dir = update_root / "backups" / "backup-1"
     package_root.mkdir()
     stage_root.mkdir()
-    backup_dir.mkdir(parents=True)
-    (stage_root / "manifest.json").write_text(json.dumps({"version": "2026.08.29.10", "files": []}))
+    requirements = package_root / "requirements-windows.txt"
+    requirements.write_text("pynput==1.7.7\n", encoding="utf-8")
+    (stage_root / requirements.name).write_text("pynput==1.8.0\n", encoding="utf-8")
+    (stage_root / "manifest.json").write_text(
+        json.dumps({"version": "2026.08.29.10", "files": [{"path": requirements.name}]}),
+        encoding="utf-8",
+    )
     calls: list[str] = []
-    monkeypatch.setattr(module, "_wait_for_exit", lambda _pid: None)
-    monkeypatch.setattr(
-        module,
-        "apply_staged_release",
-        lambda **_kwargs: {"ok": True, "backup_dir": str(backup_dir), "backup_id": "backup-1"},
-    )
-    monkeypatch.setattr(
-        module,
-        "sync_python_dependencies",
-        lambda **_kwargs: (_ for _ in ()).throw(RuntimeError("pip unavailable")),
-    )
-    monkeypatch.setattr(module, "restore_backup", lambda **_kwargs: calls.append("restore") or {"ok": True})
-    monkeypatch.setattr(module, "_launch", lambda _command, _cwd: calls.append("launch") or SimpleNamespace(pid=42))
+
+    def fail_install(command, **_kwargs):
+        assert command[-2:] == ["-r", str(requirements.resolve())]
+        assert requirements.read_text(encoding="utf-8") == "pynput==1.8.0\n"
+        calls.append("pip")
+        raise RuntimeError("pip unavailable")
+
+    def restart_previous_worker(_command, _cwd):
+        assert requirements.read_text(encoding="utf-8") == "pynput==1.7.7\n"
+        calls.append("launch")
+        return SimpleNamespace(pid=42)
+
+    monkeypatch.setattr(module, "_ensure_process_exit", lambda _pid: None)
+    monkeypatch.setattr(module.subprocess, "run", fail_install)
+    monkeypatch.setattr(module, "_launch", restart_previous_worker)
     monkeypatch.setattr(module, "_wait_for_health", lambda *_args, **_kwargs: True)
     args = SimpleNamespace(
         mode="apply",
@@ -161,8 +167,47 @@ def test_apply_failure_restores_backup_and_restarts_previous_worker(
     status = json.loads((update_root / "status.json").read_text(encoding="utf-8"))
 
     assert returncode == 1
-    assert calls == ["restore", "launch"]
+    assert calls == ["pip", "launch"]
+    assert status["message"] == "pip unavailable"
     assert status["recovery_status"] == "previous_worker_restarted"
+
+
+def test_code_only_update_replaces_worker_without_pip(monkeypatch, tmp_path: Path) -> None:
+    module = _load_updater_module()
+    package_root = tmp_path / "package"
+    stage_root = tmp_path / "stage"
+    update_root = tmp_path / "updates"
+    worker = Path("bridge/windows_pyautogui_bridge_server.py")
+    for root, script in ((package_root, "old\n"), (stage_root, "new\n")):
+        (root / worker).parent.mkdir(parents=True)
+        (root / worker).write_text(script, encoding="utf-8")
+    requirements = package_root / "requirements-windows.txt"
+    requirements.write_text("pynput==1.7.7\n", encoding="utf-8")
+    (stage_root / "manifest.json").write_text(
+        json.dumps({"version": "2026.12.04.30", "files": [{"path": worker.as_posix()}]}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(module, "_ensure_process_exit", lambda _pid: None)
+    monkeypatch.setattr(module.subprocess, "run", lambda *_args, **_kwargs: pytest.fail("code-only update invoked pip"))
+    monkeypatch.setattr(module, "_launch", lambda _command, _cwd: SimpleNamespace(pid=42))
+    monkeypatch.setattr(module, "_wait_for_health", lambda *_args, **_kwargs: True)
+    args = SimpleNamespace(
+        mode="apply",
+        pid=123,
+        package_root=str(package_root),
+        update_root=str(update_root),
+        stage_root=str(stage_root),
+        backup_dir="",
+        command_json=json.dumps(["python", worker.as_posix()]),
+        health_url="http://127.0.0.1:8765/ping",
+        health_timeout_s=30.0,
+    )
+
+    assert module._run(args) == 0
+    status = json.loads((update_root / "status.json").read_text(encoding="utf-8"))
+    assert status["dependency_sync"] == {"ok": True, "status": "not_requested"}
+    assert (package_root / worker).read_text(encoding="utf-8") == "new\n"
+    assert requirements.read_text(encoding="utf-8") == "pynput==1.7.7\n"
 
 
 def test_run_force_terminates_worker_that_does_not_finish_graceful_shutdown(

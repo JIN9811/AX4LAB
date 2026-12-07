@@ -1,5 +1,329 @@
 {
   "flows": {
+    "utm_6db4e847e56c439a": {
+      "agentic_task_id": "",
+      "blocks": [
+        {
+          "agentic": {
+            "completed": "next",
+            "failed": "__blocked__",
+            "task": "Configure Specimen and Test Parameters"
+          },
+          "id": "qm100t_prepare_specimen",
+          "label": "Configure Specimen and Test Parameters",
+          "skill": {
+            "skill_id": "qm100t_prepare_specimen",
+            "skill_version": "0.5.8"
+          },
+          "vision": {
+            "blocking": true,
+            "detected": "next",
+            "enabled": false,
+            "error": "__blocked__",
+            "not_detected": "__blocked__",
+            "result_label": "",
+            "task_id": "",
+            "timeout": "__blocked__"
+          }
+        },
+        {
+          "agentic": {
+            "completed": "next",
+            "failed": "__blocked__",
+            "task": "Select Return Preset 3"
+          },
+          "id": "qm100t_select_return_3",
+          "label": "Select Return Preset 3",
+          "skill": {
+            "skill_id": "qm100t_select_return_3",
+            "skill_version": "0.5.1"
+          },
+          "vision": {
+            "blocking": true,
+            "detected": "next",
+            "enabled": false,
+            "error": "__blocked__",
+            "not_detected": "__blocked__",
+            "result_label": "",
+            "task_id": "",
+            "timeout": "__blocked__"
+          }
+        },
+        {
+          "agentic": {
+            "completed": "next",
+            "failed": "__blocked__",
+            "task": "Return to Specimen Approach Position (Preset 3)"
+          },
+          "id": "qm100t_return_3",
+          "label": "Return to Specimen Approach Position (Preset 3)",
+          "skill": {
+            "skill_id": "qm100t_return_3",
+            "skill_version": "0.5.1"
+          },
+          "vision": {
+            "blocking": true,
+            "detected": "next",
+            "enabled": false,
+            "error": "__blocked__",
+            "not_detected": "__blocked__",
+            "result_label": "",
+            "task_id": "",
+            "timeout": "__blocked__"
+          }
+        },
+        {
+          "agentic": {
+            "completed": "next",
+            "failed": "__blocked__",
+            "task": "Verify START Indicator"
+          },
+          "id": "qm100t_observe_start_flash",
+          "label": "Verify START Indicator",
+          "skill": {
+            "skill_id": "qm100t_observe_start_flash",
+            "skill_version": "0.5.3"
+          },
+          "vision": {
+            "blocking": true,
+            "detected": "next",
+            "enabled": false,
+            "error": "__blocked__",
+            "not_detected": "__blocked__",
+            "result_label": "",
+            "task_id": "",
+            "timeout": "__blocked__"
+          }
+        },
+        {
+          "agentic": {
+            "completed": "next",
+            "failed": "__blocked__",
+            "task": "Set Test Speed and Load Range"
+          },
+          "id": "qm100t_set_speed_range",
+          "label": "Set Test Speed and Load Range",
+          "skill": {
+            "skill_id": "qm100t_set_speed_range",
+            "skill_version": "0.5.3"
+          },
+          "vision": {
+            "blocking": true,
+            "detected": "next",
+            "enabled": false,
+            "error": "__blocked__",
+            "not_detected": "__blocked__",
+            "result_label": "",
+            "task_id": "",
+            "timeout": "__blocked__"
+          }
+        },
+        {
+          "agentic": {
+            "completed": "next",
+            "failed": "__blocked__",
+            "task": "Zero the Instrument Before Testing"
+          },
+          "id": "qm100t_zero_before_start",
+          "label": "Zero the Instrument Before Testing",
+          "skill": {
+            "skill_id": "qm100t_zero_before_start",
+            "skill_version": "0.5.0"
+          },
+          "vision": {
+            "blocking": true,
+            "detected": "next",
+            "enabled": false,
+            "error": "__blocked__",
+            "not_detected": "__blocked__",
+            "result_label": "",
+            "task_id": "",
+            "timeout": "__blocked__"
+          }
+        },
+        {
+          "agentic": {
+            "completed": "next",
+            "failed": "__blocked__",
+            "task": "Start the Compression Test"
+          },
+          "id": "qm100t_start",
+          "label": "Start the Compression Test",
+          "skill": {
+            "skill_id": "qm100t_start",
+            "skill_version": "0.5.1"
+          },
+          "vision": {
+            "blocking": true,
+            "detected": "next",
+            "enabled": false,
+            "error": "__blocked__",
+            "not_detected": "__blocked__",
+            "result_label": "",
+            "task_id": "",
+            "timeout": "__blocked__"
+          }
+        },
+        {
+          "agentic": {
+            "completed": "next",
+            "failed": "__blocked__",
+            "task": "Monitor the Test and Verify Termination"
+          },
+          "branches": [
+            {
+              "condition": "qm_no_contact",
+              "enabled": true,
+              "target": "qm100t_select_return_2"
+            }
+          ],
+          "id": "qm100t_monitor",
+          "label": "Monitor the Test and Verify Termination",
+          "skill": {
+            "skill_id": "qm100t_monitor",
+            "skill_version": "0.5.1"
+          },
+          "vision": {
+            "blocking": true,
+            "detected": "next",
+            "enabled": false,
+            "error": "__blocked__",
+            "not_detected": "__blocked__",
+            "result_label": "",
+            "task_id": "",
+            "timeout": "__blocked__"
+          }
+        },
+        {
+          "agentic": {
+            "completed": "next",
+            "failed": "__blocked__",
+            "task": "Wait for Automatic Return"
+          },
+          "id": "qm100t_await_auto_return",
+          "label": "Wait for Automatic Return",
+          "skill": {
+            "skill_id": "qm100t_await_auto_return",
+            "skill_version": "0.5.0"
+          },
+          "vision": {
+            "blocking": true,
+            "detected": "next",
+            "enabled": false,
+            "error": "__blocked__",
+            "not_detected": "__blocked__",
+            "result_label": "",
+            "task_id": "",
+            "timeout": "__blocked__"
+          }
+        },
+        {
+          "agentic": {
+            "completed": "next",
+            "failed": "__blocked__",
+            "task": "Select Return Preset 2"
+          },
+          "id": "qm100t_select_return_2",
+          "label": "Select Return Preset 2",
+          "skill": {
+            "skill_id": "qm100t_select_return_2",
+            "skill_version": "0.5.2"
+          },
+          "vision": {
+            "blocking": true,
+            "detected": "next",
+            "enabled": false,
+            "error": "__blocked__",
+            "not_detected": "__blocked__",
+            "result_label": "",
+            "task_id": "",
+            "timeout": "__blocked__"
+          }
+        },
+        {
+          "agentic": {
+            "completed": "next",
+            "failed": "__blocked__",
+            "task": "Return to Robot Clearance Position (Preset 2)"
+          },
+          "branches": [
+            {
+              "condition": "qm_no_contact",
+              "enabled": true,
+              "target": "__stopped__"
+            }
+          ],
+          "id": "qm100t_return_2",
+          "label": "Return to Robot Clearance Position (Preset 2)",
+          "skill": {
+            "skill_id": "qm100t_return_2",
+            "skill_version": "0.5.1"
+          },
+          "vision": {
+            "blocking": true,
+            "detected": "next",
+            "enabled": false,
+            "error": "__blocked__",
+            "not_detected": "__blocked__",
+            "result_label": "",
+            "task_id": "",
+            "timeout": "__blocked__"
+          }
+        },
+        {
+          "agentic": {
+            "completed": "next",
+            "failed": "__blocked__",
+            "task": "Verify and Transfer Raw Test Data"
+          },
+          "id": "qm100t_collect_raw",
+          "label": "Verify and Transfer Raw Test Data",
+          "skill": {
+            "skill_id": "qm100t_collect_raw",
+            "skill_version": "0.5.0"
+          },
+          "vision": {
+            "blocking": true,
+            "detected": "next",
+            "enabled": false,
+            "error": "__blocked__",
+            "not_detected": "__blocked__",
+            "result_label": "",
+            "task_id": "",
+            "timeout": "__blocked__"
+          }
+        },
+        {
+          "agentic": {
+            "completed": "__complete__",
+            "failed": "__blocked__",
+            "task": "Prepare the Next Test"
+          },
+          "id": "qm100t_next_specimen",
+          "label": "Prepare the Next Test",
+          "skill": {
+            "skill_id": "qm100t_next_specimen",
+            "skill_version": "0.5.0"
+          },
+          "vision": {
+            "blocking": true,
+            "detected": "__complete__",
+            "enabled": false,
+            "error": "__blocked__",
+            "not_detected": "__blocked__",
+            "result_label": "",
+            "task_id": "",
+            "timeout": "__blocked__"
+          }
+        }
+      ],
+      "enabled": true,
+      "flow_id": "utm_6db4e847e56c439a",
+      "profile_id": "utm_6db4e847e56c439a",
+      "schema": "atr.equipment_skill_flow.v1",
+      "updated_at": "2026-11-30T01:06:01.658476+00:00",
+      "version": 22
+    },
     "utm_windows_v1": {
       "agentic_task_id": "run_utm_compression_cycle",
       "blocks": [
@@ -193,5 +517,5 @@
     }
   },
   "schema": "atr.equipment_skill_flows.v1",
-  "updated_at": "2026-09-03T12:15:08+00:00"
+  "updated_at": "2026-11-30T01:06:01.658476+00:00"
 }

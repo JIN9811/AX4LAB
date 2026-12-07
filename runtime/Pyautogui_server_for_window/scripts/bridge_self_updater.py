@@ -246,12 +246,18 @@ def _run(args: argparse.Namespace) -> int:
             backup_dir = Path(args.backup_dir).resolve()
             restore_backup(package_root=package_root, backup_dir=backup_dir)
             target_version = "rollback"
+            manifest = json.loads((backup_dir / "backup_manifest.json").read_text(encoding="utf-8"))
         previous_requirements = backup_dir / "requirements-windows.txt" if args.mode == "apply" and backup_dir else None
-        dependency_sync = sync_python_dependencies(
+        # Code-only updates must not run pip against unrelated installed requirements.
+        requirements_changed = any(
+            (item.get("path") if isinstance(item, dict) else item) == "requirements-windows.txt"
+            for item in manifest.get("files", [])
+        )
+        dependency_sync = (sync_python_dependencies(
             command=command,
             package_root=package_root,
             previous_requirements=previous_requirements,
-        )
+        ) if requirements_changed else {"ok": True, "status": "not_requested"})
         process = _launch(command, package_root)
         expected_version = target_version if args.mode == "apply" else ""
         if not _wait_for_health(

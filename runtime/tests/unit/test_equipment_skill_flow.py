@@ -305,3 +305,49 @@ def test_runtime_graph_exposes_composite_control_lanes(tmp_path: Path) -> None:
         for source, target, _condition in identities
     )
     assert ("prepare.vision", "test.skill", "next") not in identities
+
+
+def test_forward_condition_branch_roundtrips_and_projects_below_flow(tmp_path):
+    flow = _flow()
+    flow['blocks'][0]['branches'] = [{'condition':'qm_no_contact','target':'test','enabled':True}]
+    flow['blocks'][1]['branches'] = [{'condition':'qm_no_contact','target':'__stopped__','enabled':True}]
+    store = EquipmentSkillFlowStore(tmp_path/'flow.json')
+    store.save(flow['profile_id'], flow)
+    loaded = store.get(flow['profile_id'])
+    assert loaded['blocks'][0]['branches'] == flow['blocks'][0]['branches']
+    assert store.branch_target(loaded['blocks'][0], {'qm_no_contact':True}) == 'test'
+    assert store.branch_target(loaded['blocks'][0], {}) is None
+    graph = store.as_runtime_graph(flow['profile_id'])
+    assert any(n['id']=='prepare.branch' and n['position']['y']>310 for n in graph['nodes'])
+    assert any(e['source']=='prepare.branch' and e['target']=='test.skill' for e in graph['edges'])
+    assert any(n['id']=='__stopped__' for n in graph['nodes'])
+
+
+def test_named_branch_module_roundtrips_without_changing_its_condition(tmp_path):
+    flow = _flow()
+    flow['blocks'][0]['branches'] = [{'condition': 'qm_no_contact', 'target': 'test',
+                                    'enabled': True, 'label': 'No specimen detected'}]
+    store = EquipmentSkillFlowStore(tmp_path / 'flow.json')
+    store.save(flow['profile_id'], flow)
+    block = store.get(flow['profile_id'])['blocks'][0]
+    assert block['branches'][0]['label'] == 'No specimen detected'
+    assert store.branch_target(block, {'qm_no_contact': True}) == 'test'
+    graph = store.as_runtime_graph(flow['profile_id'])
+    assert any(e.get('condition') == 'No specimen detected' for e in graph['edges'])
+
+
+def test_branch_module_catalog_does_not_offer_qm_conditions_on_shimadzu():
+    from device_bridges.lab_equipment.branches import branch_catalog
+    qm = branch_catalog('utm_6db4e847e56c439a')
+    assert qm[0]['module_id'] == 'qm_no_contact'
+    assert qm[0]['label'] == 'No specimen contact'
+    assert qm[0]['targets']['qm100t_monitor'][0] == 'qm100t_select_return_2'
+    assert branch_catalog('utm_windows_v1') == []
+
+
+@pytest.mark.parametrize('condition,target', [('unknown','test'),('qm_no_contact','missing'),('qm_no_contact','prepare')])
+def test_invalid_or_backward_condition_branch_is_rejected(condition,target):
+    flow = _flow()
+    flow['blocks'][0]['branches']=[{'condition':condition,'target':target,'enabled':True}]
+    with pytest.raises(EquipmentSkillFlowError):
+        normalize_equipment_skill_flow(flow['profile_id'], flow)

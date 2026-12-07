@@ -16,8 +16,9 @@ from utils.equipment_skill_runtime import EquipmentSkillRegistry
 
 
 @pytest.mark.parametrize("availability", ["ready", "empty", "unavailable"])
+@pytest.mark.parametrize("with_coaching", [False, True])
 def test_authoring_delivers_cited_reference_or_explicit_absence_without_changing_actions(
-    tmp_path, monkeypatch, availability,
+    tmp_path, monkeypatch, availability, with_coaching,
 ):
     inbox = tmp_path / "inbox"
     inbox.mkdir()
@@ -80,7 +81,15 @@ def test_authoring_delivers_cited_reference_or_explicit_absence_without_changing
         target_profile="qm-test", model_snapshot={})
     package["recording"] = recording
     original = deepcopy(package["workflow"])
-    annotations, snapshot = asyncio.run(main_module._annotate_equipment_skill_with_selected_model(package))
+    coaching = {'active_coaching': [{'id': 'single-click', 'text': 'Click once, not twice.'}],
+                'scenario_sha256': 'c' * 64, 'revision': 2, 'session_id': 'teaching-fixture'}
+    annotations, snapshot = asyncio.run(main_module._annotate_equipment_skill_with_selected_model(
+        package, **({'expert_context': coaching} if with_coaching else {})))
+    if with_coaching:
+        assert json.loads(calls[-1]['user_prompt'])['expert_teaching_context'] == coaching
+        assert snapshot['expert_teaching_context'] == coaching
+    else:
+        assert 'expert_teaching_context' not in json.loads(calls[-1]['user_prompt'])
     evidence = json.loads(calls[-1]["user_prompt"])["source_knowledge"]
     expected_status = {"ready": "ready", "empty": "no_match", "unavailable": "unavailable"}[availability]
     assert evidence["status"] == expected_status

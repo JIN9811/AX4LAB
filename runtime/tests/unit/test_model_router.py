@@ -46,6 +46,7 @@ def test_backend_fallback_defaults_to_openai() -> None:
     assert endpoints["api-main"]["provider"] == "openai" and endpoints["api-main"]["model"]
 
 import pytest
+import asyncio
 
 from agents.base_agent import AgentContext
 from backends.llm_backend import BaseLLMBackend, LLMResponse
@@ -221,6 +222,53 @@ async def test_agent_context_uses_shared_lease_without_changing_existing_complet
 
     assert response.text == "ok:vllm:local-primary"
     assert lease.status()["last_owner"] == "workflow:test"
+
+
+@pytest.mark.asyncio
+async def test_agent_and_module_calls_share_two_slots_and_keep_prompts_separate():
+    from orchestrator.langgraph_runtime import ModuleRuntimeContext
+    from orchestrator.state import Stage
+
+    entered = {name: asyncio.Event() for name in ('agent', 'module', 'queued')}
+    release = {name: asyncio.Event() for name in entered}
+    models = []
+
+    class ControlledBackend(BaseLLMBackend):
+        async def complete(self, *, model, system_prompt, user_prompt, metadata=None):
+            models.append(model)
+            entered[user_prompt].set()
+            await release[user_prompt].wait()
+            return LLMResponse(text=user_prompt, model=model, raw={})
+
+    backend = ControlledBackend()
+    router = ModelRouter({'models': {'worker': {'primary': 'one-shared-model'}},
+                         'task_routes': {'design_reasoning': 'worker'}})
+    lease = LLMLeaseCoordinator()
+    ctx = AgentContext(model_router=router, primary_backend=backend, fallback_backend=backend,
+        rag=HybridRAG(local_index=None, web_retriever=None), experiment_db=ExperimentDB(),
+        failure_memory=FailureMemory(), tools=ToolRegistry(), llm_lease=lease)
+    module = ModuleRuntimeContext(ctx, {'id': 'design', 'llm': {'backend': 'vllm',
+                                  'model': 'one-shared-model'}}, Stage.DESIGN)
+    tasks = [asyncio.create_task(ctx.complete('design_reasoning', 'agent')),
+             asyncio.create_task(module.complete('design_reasoning', 'module')),
+             asyncio.create_task(ctx.complete('design_reasoning', 'queued'))]
+    try:
+        await asyncio.wait_for(asyncio.gather(entered['agent'].wait(), entered['module'].wait()), 1)
+        assert not entered['queued'].is_set()
+        assert lease.status()['active_count'] == 2
+        release['module'].set()
+        assert (await tasks[1]).text == 'module'
+        await asyncio.wait_for(entered['queued'].wait(), 1)
+        release['queued'].set()
+        release['agent'].set()
+        replies = await asyncio.wait_for(asyncio.gather(*tasks), 1)
+        assert [reply.text for reply in replies] == ['agent', 'module', 'queued']
+        assert models == ['one-shared-model'] * 3
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+    assert not lease.status()['active']
 
 
 @pytest.mark.asyncio

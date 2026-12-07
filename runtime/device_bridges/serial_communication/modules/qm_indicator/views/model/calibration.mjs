@@ -6,14 +6,14 @@
  * valid, checksum_valid, quality, session_id). snapshot: connection/freshness.
  * User confirmed: use absolute displacement; it increases when moving down.
  * Instrument datum is associated with the upper tensile fixture, not the
- * compression contact gap. The operator's 30 mm gap corresponds to |DISP2|
- * 677.8 mm, confirmed against the received frame on 2026-11-09.
+ * compression contact gap. The 2026-11-30 workcell calibration sets a
+ * 367 mm compression gap at |DISP2| = 314.46 mm.
  * This is the installed workcell reference, not a QM100T factory calibration.
  */
 export const calibration = Object.freeze({
   channel: 'disp2',
-  referenceAbsMm: 677.8,
-  referenceGapMm: 30,
+  referenceAbsMm: 314.46,
+  referenceGapMm: 367,
 });
 
 export function gapFromDownwardDisplacementMm(displacementMm, referenceAbsMm, referenceGapMm) {

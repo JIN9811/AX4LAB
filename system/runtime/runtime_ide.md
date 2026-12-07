@@ -87,8 +87,8 @@ The [Manipulation figure](../agents/assets/figures/manipulation_control_areas.sv
 uses the same source-bound graph with the light document theme.
 
 Package Manager links `manipulation@1.0.0` to `lerobot@1.0.0`; Vision references that
-same bridge alongside `camera_vision@1.0.0`. Device Bridges shows one LeRobot with
-ten internal capability groups. The canvas, ports, legend and Inspector are shared.
+same bridge alongside `camera_vision@1.0.0`. Device Bridges shows one LeRobot and
+its internal capability groups. The canvas, ports, legend and Inspector are shared.
 Manipulation's owner frontend supplies eight cards through the module host;
 telemetry, polling and the 3D viewer are host-owned. Absent or deactivated owner
 modules supply no current Manipulation card. The `/lerobot` workspace is available through its

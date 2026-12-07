@@ -17,7 +17,7 @@ Modification guide:
 - Safe places to edit: allowed actions, simulator defaults, program metadata.
 - Risky places to edit: live execution gates and action validation.
 - Related files: device_bridges/windows_pyautogui/tools.py, agents/equipment/agent.py,
-  install/windows_pyautogui_bridge_server.py.
+  Pyautogui_server_for_window/bridge/windows_pyautogui_bridge_server.py.
 """
 
 from __future__ import annotations
@@ -60,6 +60,8 @@ DEFAULT_ALLOWED_ACTIONS = {
     "wait_until_image",
     "assert_visible",
     "assert_text",
+    "assert_exact_field",
+    "qm100t_trial_input",
     "wait_until_text",
     "focus_window",
     "wait",
@@ -909,6 +911,11 @@ class WindowsPyAutoGUIBridge(BaseBridge):
                 failure_code="PYAUTOGUI_ACTION_NOT_ALLOWED",
                 message=f"Compiled Skill contains unsupported actions: {', '.join(invalid_actions[:5])}",
             )
+        for item in sequence:
+            if item.get("action") == "assert_exact_field" and not self._valid_exact_field(item):
+                return self._failure(tool="equipment.pyautogui.register_program", status="invalid",
+                    failure_code="UI_EXACT_FIELD_INVALID",
+                    message="An exact field check requires a foreground title, bounded region and expected value.")
         public_program = {**program, "built_in": False}
         digest = hashlib.sha256(
             json.dumps(program, ensure_ascii=True, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -1094,7 +1101,9 @@ class WindowsPyAutoGUIBridge(BaseBridge):
         if precheck:
             precheck["tool"] = "equipment.pyautogui.request_log"
             return precheck
-        return self._live_get("equipment.pyautogui.request_log", "/request-log", payload)
+        sequence_id = str(payload.get("sequence_id") or "")
+        path = "/request-log" + ("?sequence_id=" + quote(sequence_id, safe="") if sequence_id else "")
+        return self._live_get("equipment.pyautogui.request_log", path, payload)
 
     def screenshot(self, payload: dict[str, Any] | None = None) -> dict[str, Any]:
         """Capture a Windows bridge screenshot for UTM UI calibration."""
@@ -1532,6 +1541,22 @@ class WindowsPyAutoGUIBridge(BaseBridge):
         from device_bridges.windows_pyautogui.qm_collection import collect_qm_raw_csv
         return collect_qm_raw_csv(self, dict(payload or {}))
 
+    def qm100t_measurement(self, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Read-only, bounded native telemetry, independent of the motion queue."""
+        payload = dict(payload or {})
+        precheck = self._live_precheck(require_execute=False, payload=payload)
+        if precheck is not None:
+            return precheck
+        requested_at = time.time()
+        result = self._live_get('equipment.pyautogui.qm100t_measurement', '/qm100t/measurement',
+                                payload, timeout_sec=1.)
+        if result.get('ok') and isinstance(result.get('measurement'), dict):
+            m = result['measurement']
+            # Age uses the host clock and request start, never a remote clock skew.
+            m['worker_received_at'] = m.get('received_at')
+            m['received_at'] = requested_at
+        return result
+
     def _should_use_live(self, payload: dict[str, Any], *, for_execution: bool) -> bool:
         # Host-owned virtual selection vetoes saved promotion and conflicting live flags.
         if payload.get("virtual_bridge_simulation") is True:
@@ -1677,6 +1702,11 @@ class WindowsPyAutoGUIBridge(BaseBridge):
             action_name = str(action.get("action", "")).strip()
             if action_name == "health":
                 step("HEALTH", "ok")
+            elif action_name in {"assert_exact_field", "qm100t_trial_input"}:
+                # This simulator has no foreground window or field observation.
+                return self._failure(tool="equipment.pyautogui.run", mode="simulator", status="blocked",
+                    failure_code="UI_EXACT_FIELD_UNCONFIRMED", message="Exact field requires a screen observation.",
+                    sequence_id=sequence_id, step_trace=trace)
             elif action_name == "screenshot":
                 if not self.config.allow_screenshot:
                     step("SCREENSHOT", "blocked", "screenshot disabled")
@@ -2013,6 +2043,14 @@ class WindowsPyAutoGUIBridge(BaseBridge):
             "failure_code": None,
         }
 
+    @staticmethod
+    def _valid_exact_field(action: dict[str, Any]) -> bool:
+        region = action.get("region")
+        return (isinstance(region, list) and len(region) == 4
+                and all(type(n) is int for n in region)
+                and min(region[:2]) >= 0 and min(region[2:]) > 0
+                and all(isinstance(action.get(k), str) and action[k].strip() for k in ("title", "expected_text")))
+
     def _validate_sequence_payload(self, payload: dict[str, Any]) -> dict[str, Any] | None:
         return self._validate_actions(self._sequence_from_payload(payload))
 
@@ -2036,6 +2074,9 @@ class WindowsPyAutoGUIBridge(BaseBridge):
                     message=f"PyAutoGUI action is not allowed: {action_name}",
                     step_trace=[{"step": "VALIDATE_SEQUENCE", "status": "blocked", "detail": action_name}],
                 )
+            if action_name == "assert_exact_field" and not self._valid_exact_field(action):
+                return self._failure(tool="equipment.pyautogui.run", status="invalid",
+                    failure_code="UI_EXACT_FIELD_INVALID", message="Malformed exact field check.")
             if action_name == "wait":
                 seconds = float(action.get("seconds", action.get("duration_sec", 0)))
                 max_wait = float(self.config.limits.get("max_wait_sec", 30))
@@ -2071,11 +2112,12 @@ class WindowsPyAutoGUIBridge(BaseBridge):
         return [dict(item) for item in self.config.default_sequence]
 
     def _live_get(
-        self, tool: str, path: str, connection_payload: dict[str, Any] | None = None
+        self, tool: str, path: str, connection_payload: dict[str, Any] | None = None,
+        *, timeout_sec: float | None = None
     ) -> dict[str, Any]:
         started = time.perf_counter()
         try:
-            with httpx.Client(timeout=self.config.request_timeout_sec) as client:
+            with httpx.Client(timeout=self.config.request_timeout_sec if timeout_sec is None else timeout_sec) as client:
                 response = client.get(
                     self._url(path, connection_payload), headers=self._headers(connection_payload)
                 )

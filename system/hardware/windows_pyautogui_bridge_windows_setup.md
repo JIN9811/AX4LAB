@@ -18,6 +18,10 @@ For standard installation, copy the complete package to its permanent folder, th
 it creates `.venv` there and registers supervisor startup through a logon task and shortcuts.
 To choose an interpreter explicitly, run `scripts\install_bridge.ps1 -PythonLauncher <path-to-python.exe>`.
 
+Both installations use the package's `bridge/windows_pyautogui_bridge_server.py`.
+The AX4LAB repository's `runtime/install/windows_pyautogui_bridge_server.py`
+is only a compatibility entry point; do not deploy it by itself.
+
 No separate installation is created under `%LOCALAPPDATA%\Programs`. The default data path is
 `%LOCALAPPDATA%\ATR\PyAutoGUIBridge`. Because PyAutoGUI needs desktop access, run it in
 a logged-in user's interactive session, not as a Windows service.

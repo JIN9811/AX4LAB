@@ -2939,6 +2939,7 @@ class LabEquipmentAgent(BaseAgent):
     ) -> dict[str, Any]:
         """Validate every exact Skill and enabled Vision task before the first action."""
         registry = EquipmentSkillRegistry(registry_root)
+        qm_worker = None
         try:
             EquipmentProfileRegistry.default().get(profile_id)
         except ValueError as exc:
@@ -2955,6 +2956,11 @@ class LabEquipmentAgent(BaseAgent):
                     raise SkillContractError("exact Skill version is not deployed and enabled")
                 if str(manifest.get("target_profile") or "") != profile_id:
                     raise SkillContractError("target profile mismatch")
+                if profile_id == 'utm_6db4e847e56c439a':
+                    worker = str((manifest.get('deployment') or {}).get('bridge_id') or '')
+                    if not worker or (qm_worker is not None and qm_worker != worker):
+                        raise SkillContractError('QM measurement and Skills require the same deployed Windows worker')
+                    qm_worker = worker
                 vision = block.get("vision") if isinstance(block.get("vision"), dict) else {}
                 if bool(vision.get("enabled")):
                     get_equipment_vision_task(str(vision.get("task_id") or ""))
@@ -2966,7 +2972,7 @@ class LabEquipmentAgent(BaseAgent):
                     "skill_version": version,
                     "message": str(exc),
                 }
-        return {"ok": True}
+        return {"ok": True, **({"bridge_id": qm_worker} if qm_worker else {})}
 
     async def _run_equipment_skill_flow(
         self,
@@ -3171,6 +3177,8 @@ class LabEquipmentAgent(BaseAgent):
                 workflow_status = "completed"
             elif terminal_value == "__blocked__":
                 workflow_status = "blocked"
+            elif terminal_value == "__stopped__":
+                workflow_status = "stopped"
             elif active_block:
                 workflow_status = "running"
             else:
@@ -3396,6 +3404,20 @@ class LabEquipmentAgent(BaseAgent):
         if validate_only:
             return AgentResult(success=True, summary="Equipment Flow preconditions verified", data={})
 
+        qm_cycle = None
+        if profile_id == "utm_6db4e847e56c439a":
+            from agents.equipment.qm100t_cycle import Cycle
+            try:
+                reader_factory = ctx.tools.resource("equipment.qm100t_measurement_reader")
+                reader = reader_factory({"equipment_profile_id": profile_id, "runtime_mode": "live",
+                    "bridge_id": resource_preflight.get("bridge_id", ""),
+                    "force_live_bridge": True}) if callable(reader_factory) else None
+                qm_cycle = Cycle(state, flow, reader,
+                    EquipmentSkillRegistry(registry_root).runtime, cancel_requested)
+            except (ValueError, TypeError, KeyError) as exc:
+                return AgentResult(success=False, summary=str(exc),
+                    data={"equipment_handoff":{"status":"blocked","failure_code":"QM_TRIAL_NOT_READY"}})
+
         flow_model_selection = None
         flow_transport_reference = None
         if flow_settings["execution_mode"] == "computer_use":
@@ -3421,9 +3443,13 @@ class LabEquipmentAgent(BaseAgent):
                 checkpoint["computer_use_model_selection"] = deepcopy(flow_model_selection)
                 checkpoint["computer_use_flow_transport"] = flow_transport_reference
         run_context: dict[str, Any] = deepcopy((checkpoint or {}).get("run_context", {}))
+        branch_conditions: dict[str, bool] = {}
+        branch_recovery: dict[str, Any] = {}
+        route_index = 0
+        block_positions = {str(block["id"]): index for index, block in enumerate(blocks)}
         cancelled = False
         for step, block in enumerate(blocks):
-            if step < int((checkpoint or {}).get("next_index", 0)):
+            if step < max(route_index, int((checkpoint or {}).get("next_index", 0))):
                 continue
             block_id = str(block.get("id") or "")
             if cancel_requested is not None and cancel_requested():
@@ -3497,7 +3523,24 @@ class LabEquipmentAgent(BaseAgent):
             if checkpoint is not None:
                 # The enclosing workflow owns terminal recovery, not individual Skills.
                 request["auto_recover"] = False
-            last_result = await self._run_equipment_skill(state, ctx, request)
+            if qm_cycle is None:
+                last_result = await self._run_equipment_skill(state, ctx, request)
+            else:
+                try:
+                    last_result = await qm_cycle.run(self, ctx, request)
+                except (ValueError, TypeError, KeyError, OSError) as exc:
+                    last_result = AgentResult(success=False, summary=str(exc),
+                        data={"equipment_handoff":{"status":"blocked",
+                              "failure_code":getattr(exc,"code","QM_STEP_HELD"),
+                              "message":str(exc), "automatic_retry":False},
+                              "recovery":getattr(exc,"recovery",{})})
+            recovery = last_result.data.get("recovery") or {}
+            no_contact_ready = (qm_cycle is not None
+                and (last_result.data.get("equipment_handoff") or {}).get("failure_code") == "QM_SPECIMEN_NO_CONTACT"
+                and recovery.get("no_contact_return_allowed") is True)
+            if no_contact_ready:
+                branch_conditions["qm_no_contact"] = True
+                branch_recovery = deepcopy(recovery)
             if agentic_task_id == UTM_COMPRESSION_TASK_ID:
                 raw = last_result.data.get("equipment_result") or {}
                 if block_id in {"save_raw_data", "validate_raw_data"}:
@@ -3539,6 +3582,25 @@ class LabEquipmentAgent(BaseAgent):
                 }
             )
             run_context.update(current_skill_evidence)
+            branch_target = store.branch_target(block, branch_conditions) if last_result.success or no_contact_ready else None
+            if branch_target is not None:
+                if passive_vision_call is not None:
+                    passive_vision_call.cancel()
+                transitions.append({"block_id": block_id, "node_id": f"{block_id}.branch",
+                    "phase": "branch", "kind": "branch", "outcome": "qm_no_contact",
+                    "target": branch_target, "success": True,
+                    "timestamp": datetime.now(timezone.utc).isoformat()})
+                if branch_target in {"__stopped__", "__blocked__"}:
+                    terminal = branch_target
+                    break
+                route_index = block_positions[branch_target]
+                for skipped in blocks[step+1:route_index]:
+                    transitions.append({"block_id": skipped["id"], "node_id": f"{skipped['id']}.skill",
+                        "phase": "skill", "kind": "skill", "outcome": "skipped", "success": False,
+                        "summary": "미접촉 분기로 건너뜀", "target": branch_target,
+                        "timestamp": datetime.now(timezone.utc).isoformat()})
+                write_execution(active_block=branch_target, active_phase="skill")
+                continue
             if not last_result.success or skill_target == "__blocked__":
                 if passive_vision_call is not None:
                     passive_vision_call.cancel()
@@ -3657,9 +3719,11 @@ class LabEquipmentAgent(BaseAgent):
                 break
             write_execution(active_block=target, active_phase="skill")
 
+        qm_failure = ((last_result.data.get("equipment_handoff") or {})
+                      if qm_cycle is not None and last_result is not None and not last_result.success else {})
         execution = execution_payload(
             terminal_value=terminal,
-            failure_code="EQUIPMENT_AGENTIC_RUN_CANCELLED" if cancelled else "",
+            failure_code="EQUIPMENT_AGENTIC_RUN_CANCELLED" if cancelled else str(qm_failure.get("failure_code") or ""),
         )
         persist_execution(profile_id, execution)
         success = terminal == "__complete__"
@@ -3668,6 +3732,8 @@ class LabEquipmentAgent(BaseAgent):
         if flow_transport_reference and (success or checkpoint is None):
             flow_transport("finish", transport_scope, flow_transport_reference)
         data = dict(last_result.data) if last_result is not None else {}
+        if branch_recovery:
+            data["recovery"] = branch_recovery
         data["protocol_note"] = "agentic UTM equipment skill flow"
         data["equipment_skill_flow_execution"] = execution
         overlay = execution.get("workflow_agentic_task") if isinstance(execution.get("workflow_agentic_task"), dict) else {}
@@ -3736,7 +3802,12 @@ class LabEquipmentAgent(BaseAgent):
                     "message": "UTM cycle evidence is incomplete; no downstream handoff was emitted.",
                 }
                 persist_execution(profile_id, execution)
-        if not success:
+        if terminal == "__stopped__":
+            data.update(verified=False, trial_outcome="aborted_no_contact")
+            data["equipment_handoff"] = {"status": "stopped", "ready_for_analysis": False,
+                "failure_code": "QM_SPECIMEN_NO_CONTACT", "automatic_retry": False,
+                "message": "시편 미접촉 분기로 종료했습니다. 정상 시험 결과는 생성하지 않습니다."}
+        elif not success:
             data["verified"] = False
             if isinstance(data.get("equipment_result"), dict):
                 data["equipment_result"]["ok"] = False
@@ -3752,6 +3823,8 @@ class LabEquipmentAgent(BaseAgent):
                     else "Equipment Skill Flow reached the blocked terminal."
                 ),
             }
+            if qm_failure and not cancelled:
+                data["equipment_handoff"] = {**qm_failure, "status": "blocked"}
         return AgentResult(
             success=success,
             summary=(
@@ -3759,6 +3832,10 @@ class LabEquipmentAgent(BaseAgent):
                 if success
                 else "Equipment Skill Flow cancelled"
                 if cancelled
+                else "시편 미접촉 · 설정된 분기 완료 · 결과 없이 종료"
+                if terminal == "__stopped__"
+                else last_result.summary
+                if qm_failure
                 else "Equipment Skill Flow blocked"
             ),
             data=data,
@@ -4193,6 +4270,13 @@ class LabEquipmentAgent(BaseAgent):
                 for key, value in runtime_context.items()
                 if key in placeholders and isinstance(value, (str, int, float, bool))
             }
+            from agents.equipment.qm100t_cycle import ORDER as qm_trial_skills, PROFILE as qm_profile, trial_values
+            if target_profile == qm_profile and skill_id in qm_trial_skills:
+                # Dynamic input fields (e.g. load range) need not appear as
+                # string placeholders. Keep the full validated trial contract
+                # across reviewed workflow version updates.
+                trial = spec.get("qm100t_trial") or {}
+                runtime_values = trial_values(trial.get("parameters"), trial.get("test_no",""))
             if runtime_values:
                 payload["runtime_values"] = runtime_values
             cancelled = request.get("_cancel_requested")
@@ -4202,8 +4286,11 @@ class LabEquipmentAgent(BaseAgent):
                 return AgentResult(success=False, summary="Equipment Skill cancelled before next segment",
                     data={"equipment_skill_execution": execution, "tool_results": tool_results,
                           "equipment_handoff": {"status": "blocked", "failure_code": "EQUIPMENT_WORKFLOW_SCOPE_CHANGED"}})
-            result = await self._call_tool(ctx, "equipment.pyautogui.run", payload, state=state)
-            tool_results.append({"tool": "equipment.pyautogui.run", "payload": payload, "result": result})
+            run_tool = ("equipment.pyautogui.qm100t_stop"
+                        if target_profile == "utm_6db4e847e56c439a" and skill_id == "qm100t_stop"
+                        and version in {"0.5.1", "0.5.2", "0.5.3"} else "equipment.pyautogui.run")
+            result = await self._call_tool(ctx, run_tool, payload, state=state)
+            tool_results.append({"tool": run_tool, "payload": payload, "result": result})
             if not result.get("ok"):
                 evidence = result.get("screen_artifacts") if isinstance(result.get("screen_artifacts"), list) else []
                 if not evidence:
@@ -4374,7 +4461,8 @@ class LabEquipmentAgent(BaseAgent):
             (
                 item.get("result", {})
                 for item in reversed(tool_results)
-                if item.get("tool") == "equipment.pyautogui.run" and isinstance(item.get("result"), dict)
+                if item.get("tool") in {"equipment.pyautogui.run", "equipment.pyautogui.qm100t_stop"}
+                and isinstance(item.get("result"), dict)
             ),
             {},
         )

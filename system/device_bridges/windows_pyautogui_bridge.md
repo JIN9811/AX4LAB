@@ -8,7 +8,6 @@ scope: [windows_pyautogui, equipment_worker, pairing, recording]
 summary: Lightweight Windows worker contract for paired bounded PyAutoGUI programs and recording evidence.
 source_of_truth:
   - runtime/Pyautogui_server_for_window/bridge/windows_pyautogui_bridge_server.py
-  - runtime/install/windows_pyautogui_bridge_server.py
   - runtime/device_bridges/windows_pyautogui/bridge.py
   - runtime/device_bridges/windows_pyautogui/tools.py
   - runtime/device_bridges/windows_pyautogui/module.py
@@ -64,6 +63,11 @@ this low-level worker does not start a loop or grant device approval.
 - `device_bridges/windows_pyautogui/bridge.py`, `tools.py`, `module.py`
 - `Pyautogui_server_for_window/bridge/windows_pyautogui_bridge_server.py`
 - `packages/agents/equipment/package.yaml`
+
+The packaged script is the single worker implementation for Windows and the
+local supervisor. `install/windows_pyautogui_bridge_server.py` is a
+source-tree import and CLI compatibility entry point. The installed worker,
+release/update builders, and AX4LAB console continue to use the packaged source.
 
 Main-code contract inspected at `e70daa1` on 2026-09-28. The dated migration
 verification below is retained with its original no-device scope.

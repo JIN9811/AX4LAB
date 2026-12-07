@@ -121,14 +121,19 @@ def say(text: str, blocking: bool = False):
     for name in tuple(os.environ):
         if name.startswith('LEROBOT_TTS_') or name == 'ATR_RUNTIME_ROOT':
             monkeypatch.delenv(name)
+    runtime = tmp_path / 'explicit-runtime'
+    piper_script = runtime / 'tools/tts/atr_piper_say.py'
+    piper_bin = outer / '.venv/bin/piper'
     monkeypatch.setenv('ATR_REPO_ROOT', str(outer))
+    monkeypatch.setenv('ATR_RUNTIME_ROOT', str(runtime))
     monkeypatch.setenv('LEROBOT_TTS_ENGINE', 'piper')
-    model = outer / 'runtime/models/tts/piper/en_US-lessac-medium/en_US-lessac-medium.onnx'
-    assert module.say('fixture speech') == [str(python), str(outer / 'runtime/tools/tts/atr_piper_say.py'),
+    monkeypatch.setenv('LEROBOT_TTS_PIPER_PYTHON', str(python))
+    monkeypatch.setenv('LEROBOT_TTS_PIPER_SCRIPT', str(piper_script))
+    monkeypatch.setenv('LEROBOT_TTS_PIPER_BIN', str(piper_bin))
+    model = runtime / 'models/tts/piper/en_US-lessac-medium/en_US-lessac-medium.onnx'
+    assert module.say('fixture speech') == [str(python), str(piper_script),
         '--rate', '0', '--model', str(model), '--config', str(model)+'.json',
-        '--piper-bin', str(outer / '.venv/bin/piper'), 'fixture speech']
-    monkeypatch.setenv('ATR_RUNTIME_ROOT', str(tmp_path / 'explicit-runtime'))
-    assert module.say('fixture speech')[1] == str(tmp_path / 'explicit-runtime/tools/tts/atr_piper_say.py')
+        '--piper-bin', str(piper_bin), 'fixture speech']
     overrides = {'PYTHON': str(python), 'SCRIPT': '/synthetic/script.py', 'MODEL': '/synthetic/voice.onnx',
                  'CONFIG': '/synthetic/voice.json', 'BIN': '/synthetic/piper', 'PLAYER': 'synthetic-player'}
     for key, value in overrides.items():
@@ -145,6 +150,7 @@ def test_windows_bridge_release_contains_reproducible_installer_and_runtime_depe
     for dependency in ("pyautogui", "pillow", "opencv-python", "pynput", "pywinauto", "pytesseract"):
         assert dependency in requirements
     for relative in (
+        "START_WINDOWS_BRIDGE.cmd",
         "scripts/install_bridge.ps1",
         "scripts/uninstall_bridge.ps1",
         "scripts/build_release.ps1",
@@ -344,6 +350,11 @@ def test_windows_bridge_portable_builder_emits_clean_single_folder_manifest() ->
             "PORTABLE_README_KO.txt",
         ):
             assert (output_root / relative).is_file(), relative
+
+        # Full installs include unchanged helpers even if a release delta omits them.
+        for name in ("computer_use_contract.py", "computer_use_runtime.py"):
+            relative = Path("bridge") / name
+            assert (output_root / relative).read_bytes() == (package / relative).read_bytes()
 
         env_example = (output_root / "examples" / "windows_bridge.env.example.ps1").read_text(encoding="utf-8")
         assert "WINDOWS_PYAUTOGUI_ATR_API_URL" not in env_example

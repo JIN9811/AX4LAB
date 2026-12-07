@@ -4538,7 +4538,7 @@ function renderRuntimeEquipmentSkillFlow() {
   const blocks = Array.isArray(flow.blocks) ? flow.blocks : [];
   const execution = payload.execution && typeof payload.execution === "object" ? payload.execution : {};
   const transitions = Array.isArray(execution.transitions) ? execution.transitions : [];
-  const completed = new Set(transitions.map((item) => String(item.node_id || "")));
+  const completed = new Set(transitions.filter(item => item.outcome !== "skipped" && item.success !== false).map((item) => String(item.node_id || "")));
   const transitionByNode = new Map(transitions.map((item) => [String(item.node_id || ""), item]));
   const visionTasks = Array.isArray(payload.vision_tasks) ? payload.vision_tasks : [];
   const visionTaskById = new Map(visionTasks.map((item) => [String(item.task_id || ""), item]));
@@ -4567,12 +4567,13 @@ function renderRuntimeEquipmentSkillFlow() {
           const visionTaskId = String(visionTransition.vision_task_id || block.vision?.task_id || "");
           const visionTask = visionTaskById.get(visionTaskId) || {};
           const visionTaskLabel = String(visionTransition.vision_task_label || visionTransition.task_label || visionTask.label || visionTaskId || "Unbound Vision Task");
-          const skillState = completed.has(skillNode) ? "complete" : activeNode === skillNode ? "active" : "waiting";
+          const skillState = completed.has(skillNode) ? "complete" : transitionByNode.get(skillNode)?.outcome === "skipped" ? "skipped" : activeNode === skillNode ? "active" : "waiting";
           const visionState = completed.has(visionNode) ? "complete" : activeNode === visionNode ? "active" : "waiting";
           return `<article class="runtime-module-step" data-runtime-flow-block="${escapeHtml(block.id)}">
             <strong>${String(index + 1).padStart(2, "0")} · ${escapeHtml(block.agentic?.task || block.label || block.id)}</strong>
             <span>Skill ${escapeHtml(block.skill?.skill_id || "-")}@${escapeHtml(block.skill?.skill_version || "-")} · ${escapeHtml(skillState)}</span>
             <span>Agentic Task · completed=${escapeHtml(block.agentic?.completed || "next")} · failed=${escapeHtml(block.agentic?.failed || "__blocked__")}</span>
+            ${(block.branches || []).map(branch => `<span>↳ 미접촉 분기 · ${branch.enabled === false ? "사용 안 함" : escapeHtml(blocks.find(item => item.id === branch.target)?.label || (branch.target === "__stopped__" ? "결과 없이 종료" : branch.target))}</span>`).join("")}
             <span>Vision ${block.vision?.enabled ? `${escapeHtml(visionTaskLabel)} · ${escapeHtml(visionTransition.outcome || visionState)}` : "disabled"}</span>
           </article>`;
         }).join("") : `<div class="runtime-module-empty">No bound flow. Open Agent Manager to add a Skill block.</div>`}

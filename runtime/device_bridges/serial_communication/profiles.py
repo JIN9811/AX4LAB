@@ -87,3 +87,12 @@ class ProfileStore:
                 raise SerialError('revision_conflict', 'Config revision changed')
             del state['profiles'][identity]
             self._save(state)
+
+    def connection_intent(self, identity, intent):
+        """Lifecycle preference; does not change the reviewed serial settings revision."""
+        with self.lock:
+            state = self._read()
+            if identity not in state['profiles']:
+                raise SerialError('not_found', 'Profile not found')
+            state['profiles'][identity]['auto_restore'] = deepcopy(intent)
+            self._save(state)

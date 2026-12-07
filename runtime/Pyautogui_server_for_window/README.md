@@ -13,6 +13,18 @@ Windows PyAutoGUI Bridge is the executor used by Linux AX4LAB's `LabEquipmentAge
 
 UTM is the first Equipment Profile, not a limitation of the Windows Bridge. Equipment-specific window names, button locators, and save procedures belong in Linux Profiles/Skills and deployed programs.
 
+## Worker source
+
+`bridge/windows_pyautogui_bridge_server.py` is the single implementation used by
+this package's launchers, remote update releases, and AX4LAB's local worker
+and bundled console. AX4LAB's `install/windows_pyautogui_bridge_server.py`
+forwards to it for legacy source-tree imports and CLI calls.
+
+For a detached source or `--help` check, copy the canonical `bridge/` script
+itself. A detached file can be imported without the optional Computer Use
+helper, but cannot provide the full packaged assets, helpers, or update
+workflow. Deploy the complete package for normal operation.
+
 ## Recommended installation
 
 ### Copy-and-run portable package
