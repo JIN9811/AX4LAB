@@ -1,0 +1,52 @@
+{% from "disconnected_stage_labels.html" import labels %}
+{% if not trace %}
+<p>No rehearsal has been submitted for this run.</p>
+{% else %}
+<p><strong>{{ trace.goal }}</strong><br>
+  Synthetic rehearsal · {{ trace.specimen }} · Cycle {{ trace.cycle }}</p>
+<details data-trace-detail="route"><summary>{{ "Approved" if trace.approved else "Awaiting approval" }} · Route SHA-256</summary>
+  <code>{{ trace.digest }}</code>
+</details>
+{% if trace.inflight %}
+<p role="status">Outcome unconfirmed for {{ trace.inflight }}. If interrupted, reconcile the claim before continuing.</p>
+{% elif trace.status == "waiting_mass" %}
+<p role="status">{{ trace.reason }}. The route can resume with a corrected synthetic mass for this specimen.</p>
+{% if trace.mass_attempt %}
+<details data-trace-detail="mass-{{ trace.digest }}-{{ trace.mass_attempt }}">
+  <summary>Enter corrected synthetic mass</summary>
+  <form data-mass-resume action="{{ request.url_for('disconnected_resume', run_id=run_id).path }}" method="post"
+        data-digest="{{ trace.digest }}" data-specimen="{{ trace.specimen }}" data-cycle="{{ trace.cycle }}"
+        data-attempt="{{ trace.mass_attempt }}">
+    <p>Enter tare and gross readings for {{ trace.specimen }}, separated by commas.</p>
+    <label>Unit <select name="unit">{% for unit in ['g','mg','kg'] %}<option>{{ unit }}</option>{% endfor %}</select></label>
+    <label>Tare readings <input name="tare" required autocomplete="off"></label>
+    <label>Gross readings <input name="gross" required autocomplete="off"></label>
+    <button type="submit" class="btn">Resume rehearsal</button>
+    <span data-resume-status role="status"></span>
+  </form>
+</details>
+{% endif %}
+{% elif trace.status == "complete" %}
+<p data-completed-route="{{ trace.digest }}">Completed all stages.</p>
+{% endif %}
+<ol class="trace-stages" aria-label="Reviewed stage order">
+{% for stage in trace.stages %}
+  <li>
+    <div class="trace-stage-heading"><strong>{{ labels[stage.action] }}</strong><span class="state-pill">{{ stage.status }}</span></div>
+    <div class="hint"><code>{{ stage.action }}</code> · {{ stage.id }}{% if stage.attempt %} · Attempt {{ stage.attempt }}{% endif %}</div>
+    {% if stage.after %}<div class="hint">Input from {{ stage.after[0] }}</div>{% endif %}
+    {% if stage.receipt %}
+    <div>{{ stage.summary }} · <a href="/api/runs/{{ run_id }}/artifact-file/disconnected_lab/{{ stage.id }}.json">Stage receipt</a>
+    {% if stage.action == 'qm100te.compression' %} · <a href="/api/runs/{{ run_id }}/artifact-file/disconnected_lab/compression.csv">Synthetic curve CSV</a>{% endif %}</div>
+    <details data-trace-detail="receipt-{{ stage.id }}"><summary>Receipt SHA-256</summary><code>{{ stage.receipt }}</code></details>
+    {% endif %}
+  </li>
+{% endfor %}
+</ol>
+<details data-trace-detail="events"><summary>Stage events{% if trace.events %} ({{ trace.events|length }}){% endif %}</summary>
+  {% if trace.history_note %}<p>{{ trace.history_note }}</p>{% endif %}
+  {% if trace.events %}<ol>{% for event in trace.events %}
+    <li><time>{{ event.timestamp }}</time> · {{ event.node }}{% if event.attempt %} · Attempt {{ event.attempt }}{% endif %}<br>{{ event.message }}</li>
+  {% endfor %}</ol>{% else %}<p>No events linked to this route in the available log window.</p>{% endif %}
+</details>
+{% endif %}

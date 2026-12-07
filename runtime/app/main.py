@@ -220,15 +220,9 @@ app.include_router(b601_console_router)
 DISCONNECTED_LAB_ENABLED = verification_kit_enabled()
 if DISCONNECTED_LAB_ENABLED:
     from app.disconnected_lab import make_router as disconnected_lab_router
-    from experiments.disconnected_lab.cas_checkpoint import bind_service as bind_cas_equipment
-    def review_equipment():
-        return _equipment_runtime_service()
-    def verify_measurement_sources(owner, requirements):
-        from app.scientific_preflight import recheck
-        recheck(owner, requirements, existing_serial_owner, _equipment_profile_state)
-    app.include_router(disconnected_lab_router(lambda: controller, templates, review_equipment, verify_measurement_sources))
-    # Scientific readers re-open archived CAS records through the same host binding.
-    app.router.dependencies.append(Depends(bind_cas_equipment(review_equipment)))
+    # This rehearsal uses synthetic measurements and a recording-only simulator.
+    # It must not acquire a live transport or alter application-wide dependencies.
+    app.include_router(disconnected_lab_router(lambda: controller, templates))
 app.mount("/static", StaticFiles(directory=str(resolve_runtime_path("web/static", paths=RUNTIME_PATHS))), name="static")
 app.mount(
     "/assets/robotis-omx",
@@ -8528,7 +8522,7 @@ async def save_bo_config(req: BOAgentRequest) -> dict[str, object]:
     }
 
 
-if DISCONNECTED_LAB_ENABLED:
+if DISCONNECTED_LAB_ENABLED and importlib.util.find_spec("app.sea_research_decision") is not None:
     @app.post("/api/runs/{run_id}/research/decision")
     async def research_decision(run_id: str, req: DecisionRequest, request: Request):
         from app.sea_research_decision import propose

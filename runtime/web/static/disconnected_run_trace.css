@@ -1,0 +1,24 @@
+#disconnected-run-trace {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+#disconnected-run-trace li {
+  margin-block: .5rem;
+}
+#disconnected-run-trace .trace-stages {
+  padding-inline-start: 1.75rem;
+}
+#disconnected-run-trace .trace-stage-heading {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: .35rem .6rem;
+}
+#disconnected-run-trace form label {
+  display: block;
+  margin-block: .5rem;
+}
+#disconnected-run-trace input {
+  max-width: 100%;
+  box-sizing: border-box;
+}

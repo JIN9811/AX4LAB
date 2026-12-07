@@ -4,7 +4,14 @@ from importlib.util import find_spec
 
 
 def verification_kit_enabled():
-    return os.environ.get("AX4LAB_DISCONNECTED_LAB") == "1" and find_spec("app.disconnected_lab") is not None
+    if os.environ.get("AX4LAB_DISCONNECTED_LAB") != "1" or find_spec("app.disconnected_lab") is None:
+        return False
+    from tools.repository_layout.sandbox import require_boundary
+    try:
+        require_boundary()
+    except (OSError, RuntimeError, ValueError):
+        return False
+    return True
 
 
 def require_disconnected_review():
