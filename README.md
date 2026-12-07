@@ -16,6 +16,7 @@ summary: Research project overview of the AX4LAB system and supporting platform.
 related_docs:
   - docs/README.ko.md
   - docs/README.md
+  - docs/concepts/agent_harness.en.md
   - system/standards/documentation_standard.md
   - system/runtime/current_code_snapshot.md
   - system/runtime/three_level_control_model.md
@@ -155,6 +156,7 @@ stages. LLM decisions use the owning agent's permitted tools and evidence.
 ![High-Level decisions, Middle-Level procedures, and Low-Level tools with cross-cutting Guardian/Safety and Knowledge/Evidence](docs/assets/presentation/agent-architecture.webp)
 
 - Responsibility levels and shared evidence — [Control model](system/runtime/three_level_control_model.md).
+- Model-to-task boundaries — [Agent harness](docs/concepts/agent_harness.en.md).
 
 ### Integration
 

@@ -801,11 +801,19 @@ async function setModelServingState(endpointId, action, button) {
     button.textContent = action === "load" ? "Loading..." : "Unloading...";
   }
   try {
-    await postJson(`/api/runtime/models/${action}`, { endpoint_id: endpointId });
+    const result = await postJson(`/api/runtime/models/${action}`, { endpoint_id: endpointId });
+    if (!result || result.ok !== true) {
+      throw new Error(result?.message || result?.detail || `Model ${action} failed.`);
+    }
     await refreshModelStatuses();
     await refreshState();
+  } catch (err) {
+    window.alert(err?.message || `Model ${action} failed.`);
   } finally {
-    if (button) button.textContent = originalText;
+    if (button) {
+      button.textContent = originalText;
+      button.disabled = false;
+    }
   }
 }
 

@@ -16,24 +16,29 @@ source_of_truth:
   - runtime/agents/design/presentation.py
   - runtime/agents/design/frontend/live_report.js
   - runtime/graphs/modules/design/module.yaml
+  - runtime/graphs/schema.py
+  - runtime/agents/harness/integration.py
+  - runtime/orchestrator/langgraph_runtime.py
   - runtime/backends/prompt_registry.py
   - runtime/app/controller.py
   - runtime/policies/validation_policy.py
-last_verified: 2026-09-29
-verified_against: dd0d772
+last_verified: 2026-12-07
+verified_against: 798a3190d8020e4920bd176557090b71c92bcca1
 related_docs:
   - system/agents/README.md
   - system/agents/agent_api_connection_matrix.md
   - system/agents/specimen_agent.md
   - system/agents/bo_agent.md
+  - system/runtime/agent_harness.md
+  - system/runtime/evidence/agent_harness_validation.md
   - system/runtime/loop_artifact_archiving.md
   - system/retained-history/superpowers/specs/2026-09-07-five-area-agent-restructuring-contract-design.md
 supersedes: []
 -->
 
-Verification scope: full-document read and static source/configuration inspection
-at `dd0d772`; no hardware, model-provider or service execution. Dated test and
-physical-evidence entries below retain their original scope and are not rerun claims.
+Verification scope: the latest inspection covers the opt-in harness contract.
+The prior full-document inspection at `dd0d772` and the dated test and physical
+evidence below retain their original scope; none is a rerun claim.
 
 # Design Agent Reference
 
@@ -234,6 +239,19 @@ background and print-readable colors; the interactive IDE retains its own theme.
 | Finalize | `_finalize_design_payload` | Existing report, preview, identity and handoff builders |
 | Return | `AgentResult` plus `archive_agent_run` | Runtime handoff and execution-scoped evidence |
 
+When enabled, the [module-local harness](../runtime/agent_harness.md) runs the
+same bounded `design.decide` loop as one task on a detached decision snapshot.
+`prepare`, the accepted route to `finalize`, and the blocked route to
+`owner_review` stay owner operations. Independent sessions share two runnable
+task slots in the runtime; this neither adds a worker to one Design decision
+nor runs outer experiment stages in parallel.
+
+The optional `module.harness.tool_protocol: native` carries the same four local
+proposals through native model tool calls. Independent inspections may share
+one model response; acceptance or owner review must stand alone. The owner
+validates the full batch before dispatch, then applies the existing hard
+candidate checks. Omission retains the text-JSON protocol.
+
 Executable node IDs identify real owner-operation calls and their traces.
 The detailed decision-loop figure below focuses on the same inspection/observation
 feedback visible in the CODE relationships; its checks remain inside the owner loop.
@@ -351,7 +369,7 @@ and storage. API paths are shared platform surfaces.
 
 | Surface | Method/path or implementation | Effect/owner |
 |---|---|---|
-| Model | `AgentContext.complete`, `design_reasoning`, existing router/backend | Inference only; backend selection unchanged |
+| Model | `AgentContext.complete`, `design_reasoning`, existing router/backend | Inference only; enabled harness sessions use the pinned route |
 | Computation | `_candidate_pool`, `_estimate_candidate`, `_reject_reasons` | Local computation, no physical execution |
 | Preview | `geometry.generate_metamaterial_stl` | Existing local files, not G-code/device commands |
 | Planning | GET/POST `/api/planning/session`, `/messages`, `/bootstrap`, `/message` family | Shared controller/session/model state |
@@ -369,13 +387,18 @@ and storage. API paths are shared platform surfaces.
 | `timeout_s` / `total_timeout_s` | Design, same metadata; defaults 45 / 120 seconds; each >0 and ≤300 | Per-call and total model-loop budgets |
 | `force_real_llm_in_test` | Existing AgentContext setting | False + Mode.TEST keeps explicit deterministic test path |
 | Model/backend | Existing `configs/models.yaml` and AgentContext | No new model server or provider required |
+| `module.harness` | Optional typed module setting; disabled by default | Enabled sessions narrow local JSON proposals, bound rendered context and pin the selected endpoint |
 
 Live/non-test work and forced-LLM tests use the decision layer. Explicit
 deterministic tests preserve legacy selection and are labelled
-`deterministic_test`, never counted as successful LLM reasoning. Forced-LLM
-timeouts no longer silently become successful deterministic selection. Model
-fallback remains owned by AgentContext; mock responses cannot stand in for
-normal model decisions.
+`deterministic_test`, bypass the harness and are never counted as successful
+LLM reasoning. Forced-LLM timeouts no longer silently become successful
+deterministic selection. With the harness omitted or disabled, model fallback
+remains owned by AgentContext. Enabled sessions instead require a registered
+`endpoint:<id>` on the first configured vLLM or OpenAI text route; they do not
+fall back after request failure or a binding change. An unavailable initial
+route sends Design to owner review without inference or a task receipt. Mock
+responses cannot stand in for normal model decisions.
 
 ### Operator and GUI Surfaces
 
@@ -421,6 +444,15 @@ the failure code. Planning refuses retry/incomplete or nonaccepted results befor
 adapting seeded/previous inputs. A current blocked report replaces stale ready
 reports, and the Design dashboard shows the review requirement.
 
+Enabled preparation binds the current experiment spec, run/cycle, mode, goal
+and Design-owned inputs. The revision is checked at task admission, before
+sending a request and at response reconciliation, then again through
+finalization, graph observers and archiving. The outer runtime checks the
+in-process handoff binding once more at the
+[state merge](../runtime/langgraph_runtime.md#design-agent-structured-decision-payload).
+A superseded result cannot overwrite the current experiment spec or publish
+candidate readiness; an artifact already written is not a committed handoff.
+
 ### Post-Selection Adaptation
 
 Controller planning still adapts the output through `_build_planning_spec` and
@@ -452,6 +484,7 @@ by this decision layer.
 | `experiment_spec` / `handoff_packet` | Existing authoritative specimen input | Existing controller/runtime merge |
 | Candidate previews | Existing STL/viewer/SVG artifacts | Existing run candidate folders, archived references |
 | `ax4lab.execution_trace.v1` | Real operation IDs, outcome edges, run/revision/invocation and status; no private operation inputs | Existing runtime event stream |
+| `design_report.design_decision.harness_task` | Task receipt and `journal_ref` when an admitted task returns a decision; `completed` is task completion, not Design acceptance | Existing Design report; metadata-only task journal at `<artifact_run_root>/<run_id>/harness/` |
 | Legacy numeric fields | Compatibility only, marked `score_semantics=legacy_heuristic_compatibility_only` | Retained for historical/virtual consumers; excluded from model context |
 
 The result records which candidate was accepted or why none was committed.
@@ -459,6 +492,11 @@ Run/loop/agent/attempt storage separates repeated invocations and supplies
 decision evidence for later knowledge work.
 
 ### Current Verification
+
+The opt-in harness behavior above was inspected on 2026-12-07 against
+`fd4619f4c440f9023ccf4be6e7a8718b8e2b6166`. The
+[harness validation record](../runtime/evidence/agent_harness_validation.md)
+documents disconnected software checks, not a new live model or hardware run.
 
 | Contract | Verification source | Boundary |
 |---|---|---|
@@ -495,6 +533,8 @@ tracked in the linked verification records.
 
 - [Design implementation](../../runtime/agents/design/agent.py)
 - [Evaluation and local decision tools](../../runtime/agents/design/decision.py)
+- [Module-local Agent Harness Reference](../runtime/agent_harness.md)
+- [Agent Harness validation evidence](../runtime/evidence/agent_harness_validation.md)
 - [Code module declaration](../../runtime/agents/design/module.py)
 - [Module implementation and verification](../retained-history/superpowers/plans/2026-09-13-design-agent-module.md)
 - [Module](../../runtime/graphs/modules/design/module.yaml)

@@ -38,6 +38,7 @@ from agents.registry import AgentRegistry
 from app.controller import ControllerDeps, MainController
 from backends.mock_llm import MockLLMBackend
 from backends.llm_lease import LLMLeaseCoordinator
+from agents.harness.tasks import HarnessCoordinator
 from backends.model_router import ModelRouter
 from backends.endpoint_routes import endpoint_ref, normalize_roles, resolve_endpoint
 from backends.nemoclaw_client import NemoClawBackend
@@ -404,6 +405,7 @@ def load_runtime(*, paths: RuntimePaths | None = None) -> MainController:
         backend_fallbacks=backend_fallbacks,
         runtime_profiles=runtime_profiles,
         llm_lease=LLMLeaseCoordinator(),
+        harness_coordinator=HarnessCoordinator(max_tasks=2),
         artifact_run_root=str(paths.run_root),
         knowledge_service=KnowledgeContextService(paths.repository_root, data_root=paths.memory_root / "knowledge",
             wiki_corpus_root=paths.system_root / "knowledge/wiki", wiki_source_root=paths.repository_root),

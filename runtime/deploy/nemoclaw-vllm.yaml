@@ -43,6 +43,9 @@ spec:
             - "0.55"
             - --generation-config
             - vllm
+            - --enable-auto-tool-choice
+            - --tool-call-parser
+            - gemma4
             - --speculative-config
             - '{"method":"mtp","model":"google/gemma-4-31B-it-assistant","num_speculative_tokens":4}'
             - --safetensors-load-strategy

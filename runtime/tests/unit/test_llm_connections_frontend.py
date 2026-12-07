@@ -10,6 +10,24 @@ SOURCE = Path(__file__).resolve().parents[2] / 'web/static/llm_connections.js'
 
 
 @pytest.mark.skipif(not shutil.which('node'), reason='Node.js is needed for JS behavior tests')
+def test_dashboard_shows_rejected_model_load_and_restores_button():
+    script = r"""
+const vm=require('node:vm'),fs=require('node:fs'),assert=require('node:assert/strict');
+const source=fs.readFileSync(process.argv[1],'utf8'),notices=[];
+const start=source.indexOf('async function setModelServingState('),end=source.indexOf('\nfunction renderApiKeyStatus(',start);
+const button={textContent:'Load',disabled:false};
+vm.runInNewContext(source.slice(start,end)+"\nsetModelServingState('lab','load',button)",{
+  button,window:{alert:message=>notices.push(message)},
+  postJson:async()=>({ok:false,message:'Model load failed: cluster unavailable'}),
+  refreshModelStatuses:async()=>{},refreshState:async()=>{},
+});
+setImmediate(()=>{assert.deepEqual(notices,['Model load failed: cluster unavailable']);assert.equal(button.disabled,false);assert.equal(button.textContent,'Load')});
+"""
+    result = subprocess.run(['node', '-e', script, str(SOURCE.with_name('app.js'))], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.skipif(not shutil.which('node'), reason='Node.js is needed for JS behavior tests')
 @pytest.mark.parametrize('scenario', ['local_roles', 'save_roles', 'probe_worker', 'endpoint_add', 'endpoint_edit', 'endpoint_remove', 'lifecycle_identity', 'key_binding', 'preserve_draft', 'save_locks_inputs', 'legacy_missing_endpoints', 'legacy_missing_worker', 'legacy_recovery'])
 def test_connection_editor_without_discovery_controls(scenario):
     script = r"""

@@ -13,17 +13,24 @@ scope:
 summary: Current executable graph, module, runtime event, and Runtime IDE contracts.
 source_of_truth:
   - runtime/graphs/configs/atr_closed_loop.yaml
+  - runtime/graphs/schema.py
   - runtime/graphs/compiler.py
   - runtime/graphs/registry.py
   - runtime/orchestrator/langgraph_runtime.py
+  - runtime/app/bootstrap.py
+  - runtime/agents/harness/integration.py
+  - runtime/agents/harness/tasks.py
+  - runtime/agents/design/execution.py
   - runtime/app/main.py
   - runtime/web/static/runtime_ide.js
-last_verified: 2026-08-08
-verified_against: 09bbe32
+last_verified: 2026-12-07
+verified_against: fd4619f4c440f9023ccf4be6e7a8718b8e2b6166
 related_docs:
   - system/runtime/current_code_snapshot.md
   - system/runtime/closed_loop_and_pages_reference.md
   - system/runtime/runtime_ide.md
+  - system/runtime/agent_harness.md
+  - system/runtime/evidence/agent_harness_validation.md
   - system/standards/documentation_standard.md
 supersedes: []
 ---
@@ -57,6 +64,8 @@ for owner fields, receipts, and recovery boundaries.
   `graphs/registry.py`
 - `graphs/modules/*/module.yaml`
 - `orchestrator/langgraph_runtime.py`
+- `app/bootstrap.py`, `agents/harness/integration.py`, and `agents/harness/tasks.py`
+  for shared decision task admission; `agents/design/execution.py` for the owner handoff binding
 - `app/main.py`
 - `web/templates/runtime_ide.html` and `web/static/runtime_ide.js`
 
@@ -428,13 +437,21 @@ and [`_module_internal_steps`](../../runtime/orchestrator/langgraph_runtime.py).
 
 `LangGraphRunLoop` loads `graphs/modules/*/module.yaml` for every stage referenced by the active graph. The module file is not only a UI document: the runtime wraps `AgentContext` with a stage-scoped `ModuleRuntimeContext` before calling `BaseAgent.run(state, ctx)`.
 
+Bootstrap attaches one two-slot `HarnessCoordinator` to the shared `AgentContext`.
+Module contexts read their own typed `module.harness` settings while sharing
+that coordinator. The declaration is disabled by default; Design is the only
+current adopter. When enabled, `design.decide` runs its existing decision loop
+as one task, bound to the originating module, graph invocation, and run/cycle.
+The task limit is separate from the inference lease and does not parallelize
+outer LangGraph stages. See the [Agent Harness Reference](agent_harness.md).
+
 Applied at execution time:
 
 - `module.handler`: resolves the actual `AgentRegistry` entry for the stage. The runtime uses `module.handler` first, then the graph node handler. It no longer falls back to the legacy stage map; missing or non-agent handlers fail safely as `routing_error` / `node.failed` so graph/module config remains authoritative.
 - `module.llm_role`: overrides the task route used by `ctx.complete(...)` for that stage.
 - `module.llm.backend`: selects the backend branch such as `vllm` or `ollama` without changing global backend selection.
 - `module.llm.model` / `module.llm.primary`: overrides the primary model selected by the router.
-- `module.llm.fallback`: overrides the fallback model for the stage.
+- `module.llm.fallback`: overrides the fallback model for the stage's ordinary routing. An enabled Design harness session requires the first configured route to resolve to a registered endpoint and does not fall back.
 - `module.prompt.system`: overrides the system prompt for the stage.
 - `module.prompt.developer`: is prepended as module-scoped developer guidance to the user prompt because current backends expose a system/user prompt interface.
 - `module.timeout_s`: applies to the stage LLM call when the agent does not pass an explicit timeout.
@@ -547,6 +564,11 @@ They also include Runtime IDE aliases:
 - `status`
 
 `type` follows the Runtime IDE schema where possible, for example `run.created`, `graph.compiled`, `graph.validation_failed`, `run.started`, `node.started`, `node.completed`, `node.failed`, `node.retrying`, `edge.traversed`, `artifact.created`, `module.graph.started`, `module.step.planned`, `module.step.started`, `module.step.completed`, `module.step.failed`, `module.graph.completed`, `module.graph.failed`, `run.completed`, `run.failed`, and `run.stopped`. The legacy `event_type` remains for current dashboard compatibility.
+
+Enabled Design also emits `execution.task.*` lifecycle records through the
+existing run event bus. The payload carries the actual graph revision, node ID,
+run/cycle and invocation. These are task records, not `execution.node.*` graph
+traces or stage transitions; a task's completion does not authorize a handoff.
 
 When an agent output includes artifact-like keys such as `artifact`, `artifacts`, `specimen_artifacts`, `fem_artifacts`, or URL/path fields, `LangGraphRunLoop` emits additional `artifact.created` events so the Runtime IDE can refresh artifact lineage without parsing every agent-specific payload. Dedicated workspace artifacts follow the same event type, are written to the structured JSONL log via the controller event publisher, and are materialized under `runs/<run-id>/workspace/<workspace>/` whenever the workspace response contains local files or plot-ready BO data.
 
@@ -842,6 +864,14 @@ The Design stage now emits a structured decision payload while preserving the le
 
 The report contract is `design_report.v1` and includes objective contract, hypothesis, prior/BO/Knowledge/failure context, candidate ledger, rejected/repair log, deterministic selected-candidate metrics, decision register, and `handoff_to_specimen`. Runtime routing still uses graph/module YAML; this payload is state evidence and does not create a new stage.
 
+For a harness-bound accepted result, the stage defers candidate readiness until
+after asynchronous artifact registration and the synchronous `_merge_agent_data`
+check. The merge verifies the live owner input revision before writing the
+spec or handoff state, with no intervening await. A mismatch rejects the merge
+without replacing newer inputs or publishing readiness, even if provisional
+artifacts already exist. After a valid merge, the existing readiness publication
+still requires a non-blocking Guardian post-gate.
+
 Live GUI planning single-step execution preserves the same payload through `MainController._merge_planning_agent_data`. When the planning controller rebuilds the final `experiment_spec` for GUI/test profile settings, it updates the report handoff fields so `design_report.handoff_to_specimen.authoritative_specimen_id` and `design_candidate.experiment_spec` match the actual downstream specimen spec.
 
 ### 2026-05-29 Manipulation Module Runtime Notes
@@ -873,6 +903,12 @@ and downstream agents see the same state after page refresh or new GUI window.
 
 ## Verification
 
+The harness context, task event and Design merge contracts were inspected on
+2026-12-07 against `fd4619f4c440f9023ccf4be6e7a8718b8e2b6166`. See the
+[harness validation record](evidence/agent_harness_validation.md) for isolated
+software checks. This does not rerun the historical graph count or establish
+live provider, service, or hardware behavior.
+
 Historical verification: the runtime contract was compared on 2026-08-08 with commit `09bbe32`, including
 `graphs/configs/atr_closed_loop.yaml`, `graphs/compiler.py`,
 `orchestrator/langgraph_runtime.py`, the graph/module APIs in `app/main.py`, and
@@ -884,6 +920,8 @@ stage-dispatch mappings; reproduction commands are maintained in
 
 - [Runtime IDE Reference](runtime_ide.md) — operator-facing editing, activation,
   run-control, observability, approval, and recovery contract
+- [Module-local Agent Harness Reference](agent_harness.md) — opt-in task, model, and evidence boundaries
+- [Agent Harness validation evidence](evidence/agent_harness_validation.md)
 - [Current Code Snapshot](current_code_snapshot.md)
 - [Closed Loop and Pages Reference](closed_loop_and_pages_reference.md)
 - [Documentation Standard](../standards/documentation_standard.md)

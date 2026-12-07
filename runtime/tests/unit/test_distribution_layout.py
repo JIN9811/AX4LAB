@@ -45,11 +45,23 @@ def test_source_maintenance_receipts_are_separate_and_validated():
         source_maintenance_records(manifest)
 
 
+def test_harness_package_import_closure_has_positive_distribution_selection():
+    contract = json.loads((RUNTIME / 'distribution-files.json').read_text())
+    modules = {'agents/harness/' + name + '.py' for name in
+               ('__init__', 'tasks', 'journal', 'context', 'session', 'integration')}
+    modules.add('backends/tool_calling.py')
+    assert 'agents.harness' in contract['packages']
+    assert modules <= set(contract['wheel']) and modules <= set(contract['sdist'])
+    checks = {'tests/unit/test_agent_harness_' + name + '.py' for name in ('tasks', 'session', 'integration')}
+    checks.update({'tests/unit/test_design_native_tools.py', 'tests/unit/test_native_tool_calls.py'})
+    assert checks <= set(contract['sdist']) and not checks.intersection(contract['wheel'])
+
+
 def test_distribution_uses_positive_per_file_selection():
     selection = RUNTIME / 'distribution-files.json'
     assert selection.is_file(), 'positive code/resource selection is missing'
     contract = json.loads(selection.read_text())
-    assert len(contract['packages']) == 47
+    assert len(contract['packages']) == 48
     assert {'objectives', 'integrations.isaac_lab_robotis_omx',
             'device_bridges.serial_communication',
             'integrations.isaac_lab_robotis_omx.mdp',
@@ -202,6 +214,8 @@ sys.path.insert(0, str(root))
 for name in ('Pyautogui_server_for_window.bridge.computer_use_contract',
              'Pyautogui_server_for_window.bridge.computer_use_runtime',
              'utils.equipment_computer_use_settings', 'agents.equipment.computer_use',
+             'agents.harness.integration', 'agents.harness.tasks', 'agents.harness.session',
+             'backends.tool_calling',
              'device_bridges.serial_communication.host'):
     module = importlib.import_module(name)
     assert pathlib.Path(module.__file__).resolve().is_relative_to(root), module.__file__

@@ -22,7 +22,7 @@ supersedes: []
 Use one template as the starting point for each governed Markdown document.
 Angle-bracket values are authoring prompts, not valid final content. They MUST
 be replaced before a document becomes `active` or enters
-`docs/document_manifest.yaml`.
+`system/document_manifest.yaml`.
 
 ## Scope
 
@@ -32,8 +32,8 @@ technical review.
 
 ## Source of Truth
 
-- `docs/standards/documentation_standard.md`
-- `scripts/validate_documentation.py`
+- `system/standards/documentation_standard.md`
+- `runtime/scripts/validate_documentation.py`
 
 Earlier design decisions are historical provenance, not current authoring rules.
 
@@ -547,6 +547,9 @@ supersedes: []
 All seven templates were compared on 2026-08-08 with the canonical type,
 lifecycle, metadata, and body rules in the approved governance Design and the
 active Documentation Standard.
+
+On 2026-12-07, manifest, Standard and validator paths were aligned with the
+current repository layout; the template structures were unchanged.
 
 ## Related Documents
 

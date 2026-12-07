@@ -8,11 +8,16 @@ scientific or validation logic.
 from __future__ import annotations
 
 from copy import deepcopy
+import hashlib
+import json
+from types import SimpleNamespace
 from typing import Any, Mapping
 
 from agents.base_agent import AgentResult
 from agents.design.decision import decide_design
 from agents.design.structure import design_implementation_structure
+from agents.harness.integration import EndpointBindingChanged, InitialEndpointUnavailable, run_module_decision
+from agents.harness.tasks import TaskScope
 from agents.execution_graph import (
     ExecutionCatalog,
     ExecutionGraphError,
@@ -20,6 +25,7 @@ from agents.execution_graph import (
     ExecutionRunResult,
     OperationResult,
     compile_execution_graph,
+    current_execution_identity,
     installed_execution_graph,
     run_execution_graph,
 )
@@ -31,14 +37,98 @@ def default_design_execution_graph() -> dict[str, Any]:
     return installed_execution_graph("design")
 
 
+def _owner_input_revision(state):
+    """Bind live Design-owned inputs, independently of the model-visible snapshot."""
+    metadata_keys = ("orchestrator_design_contract", "bo_recommended_constraints", "bo_agent",
+                     "next_design_request", "knowledge", "design_decision_settings")
+    values = [state.run_id, state.experiment_id, state.loop_count, state.mode, state.active_goal,
+              state.current_experiment_spec, {k: state.run_metadata.get(k) for k in metadata_keys}]
+    raw = json.dumps(values, sort_keys=True, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def _verify_revision(state, expected):
+    if _owner_input_revision(state) != expected:
+        raise ValueError("Design inputs changed after preparation")
+
+
+def _verify_prepared(state, prepared):
+    if "_owner_input_revision" in prepared:
+        _verify_revision(state, prepared["_owner_input_revision"])
+
+
+class BoundDesignHandoff(dict):
+    """In-process owner evidence, never a field in the JSON handoff or archive."""
+    __slots__ = ("_expected",)
+
+    def __init__(self, data, expected):
+        super().__init__(data)
+        self._expected = expected
+
+    def verify(self, state):
+        _verify_revision(state, self._expected)
+
+
+async def _harness_decision(agent, state, ctx, prepared):
+    """Hand off only ordered JSON inputs. State, finalization and device authority stay with the owner."""
+    def snapshot():
+        fields = ("design_decision_settings", "orchestrator_design_contract", "bo_recommended_constraints")
+        state_inputs = dict(run_id=state.run_id, loop_count=state.loop_count, active_goal=state.active_goal,
+                            run_metadata={k: state.run_metadata[k] for k in fields if k in state.run_metadata})
+        # Preserve the owner's presentation order across the coordinator's canonical JSON boundary.
+        return json.dumps([state_inputs, {k: v for k, v in prepared.items() if k != "_owner_input_revision"}],
+                          ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+
+    identity = current_execution_identity()
+    if not identity or (state.run_id, state.loop_count) != (identity["run_id"], identity["loop_index"]):
+        raise ValueError("Design decision has no matching graph cycle")
+    ordered = snapshot()
+    expected = prepared["_owner_input_revision"]
+    revision = hashlib.sha256((expected + ordered).encode()).hexdigest()
+    scope = TaskScope(**identity, input_revision=revision)
+    allowed = tuple(ctx.harness_settings.allowed_tools)
+    protocol = ctx.harness_settings.tool_protocol
+    evidence = {}
+
+    async def decide(task):
+        state_inputs, candidates = json.loads(task.payload["ordered_inputs"])
+        result = await decide_design(agent, SimpleNamespace(**state_inputs), ctx, candidates,
+                                     allowed_tools=allowed, tool_protocol=protocol)
+        # Retain the owner's evidence on reconciliation failure, never the selection/handoff.
+        evidence.update({k: result[k] for k in ("llm_used", "model", "trace", "knowledge_delivery") if k in result})
+        return result
+
+    try:
+        decision = await run_module_decision(ctx, scope=scope, payload={"ordered_inputs": ordered}, worker=decide,
+                                             verify_inputs=lambda: _verify_revision(state, expected))
+    except (InitialEndpointUnavailable, EndpointBindingChanged) as exc:
+        decision = {"schema": "design_decision.v1", "status": "failed", "llm_used": False, "trace": [],
+                    **evidence, "run_id": scope.run_id, "loop_number": scope.loop_index + 1,
+                    "failure_code": "DESIGN_DECISION_INVALID", "error_type": type(exc).__name__}
+        if isinstance(exc, EndpointBindingChanged):
+            decision["harness_task"] = exc.receipt
+    _verify_prepared(state, prepared)
+    if snapshot() != ordered:
+        raise ValueError("Design inputs changed before result acceptance")
+    return decision
+
+
 def design_execution_catalog(agent: Any) -> ExecutionCatalog:
     """Bind public operation IDs to the existing Design owner's methods."""
 
     async def prepare(state, ctx, scope, config):
-        return OperationResult("next", {"prepared": agent._prepare_design_payload(state, ctx)})
+        enabled = (getattr(getattr(ctx, "harness_settings", None), "enabled", False)
+                   and (state.mode != Mode.TEST or ctx.force_real_llm_in_test))
+        revision = _owner_input_revision(state) if enabled else None
+        prepared = agent._prepare_design_payload(state, ctx)
+        if revision is not None:
+            prepared["_owner_input_revision"] = revision
+            _verify_prepared(state, prepared)
+        return OperationResult("next", {"prepared": prepared})
 
     async def decide(state, ctx, scope, config):
         prepared = scope["prepared"]
+        _verify_prepared(state, prepared)
         use_llm = state.mode != Mode.TEST or ctx.force_real_llm_in_test
         if not use_llm:
             decision = {"status": "deterministic_test", "trace": [], "llm_used": False}
@@ -48,7 +138,10 @@ def design_execution_catalog(agent: Any) -> ExecutionCatalog:
                 "rationale": "Deterministic test-mode specimen candidate generated from docs algorithm.",
                 "accepted_decision": True,
             })
-        decision = await decide_design(agent, state, ctx, prepared)
+        if getattr(getattr(ctx, "harness_settings", None), "enabled", False):
+            decision = await _harness_decision(agent, state, ctx, prepared)
+        else:
+            decision = await decide_design(agent, state, ctx, prepared)
         if decision["status"] != "accepted":
             return OperationResult("blocked", {
                 "decision": decision,
@@ -64,6 +157,7 @@ def design_execution_catalog(agent: Any) -> ExecutionCatalog:
         })
 
     async def finalize(state, ctx, scope, config):
+        _verify_prepared(state, scope["prepared"])
         decision = scope["decision"]
         if decision.get("status") not in {"accepted", "deterministic_test"} or scope.get("accepted_decision") is not True:
             raise ExecutionGraphError("Design finalization requires an accepted decision")
@@ -73,12 +167,16 @@ def design_execution_catalog(agent: Any) -> ExecutionCatalog:
             payload = await agent._finalize_design_payload_async(state, ctx, scope['prepared'], scope['candidate'], owner_decision)
         else:
             payload = agent._finalize_design_payload(state, ctx, scope["prepared"], scope["candidate"], owner_decision)
+        _verify_prepared(state, scope["prepared"])
         if owner_decision is None:
             payload["design_decision"] = decision
+        data = {**payload, "rationale": scope["rationale"]}
+        if "_owner_input_revision" in scope["prepared"]:
+            data = BoundDesignHandoff(data, scope["prepared"]["_owner_input_revision"])
         result = AgentResult(
             success=True,
             summary="Specimen experiment design selected",
-            data={**payload, "rationale": scope["rationale"]},
+            data=data,
         )
         return OperationResult("next", {"agent_result": result})
 
@@ -152,4 +250,7 @@ async def execute_design_graph(
         deepcopy(dict(graph)) if graph is not None else default_design_execution_graph(),
         design_execution_catalog(agent),
     )
-    return await run_execution_graph(compiled, state, ctx, emit=emit, invocation=invocation)
+    execution = await run_execution_graph(compiled, state, ctx, emit=emit, invocation=invocation)
+    if isinstance(execution.result, AgentResult) and isinstance(execution.result.data, BoundDesignHandoff):
+        execution.result.data.verify(state)  # A graph-completion observer may have yielded.
+    return execution

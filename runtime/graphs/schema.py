@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from utils.yaml_cache import read_yaml
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
 
 from agents.core.plans import OwnerPlanDeclaration
 
@@ -191,6 +191,28 @@ class ExecutionGraphDefinition(BaseModel):
         return clean
 
 
+class ModuleHarnessConfig(BaseModel):
+    """Opt-in, strict declarations; code owners still authorize each proposal."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    enabled: StrictBool = False
+    tool_protocol: Literal["json", "native"] = "json"
+    allowed_tools: list[str] = Field(default_factory=list)
+    context_window_tokens: int | None = Field(default=None, gt=0)
+    reserved_output_tokens: int = Field(default=2048, gt=0)
+    overhead_tokens: int = Field(default=1024, gt=0)
+
+    @model_validator(mode="after")
+    def validate_budget(self):
+        if self.enabled or self.context_window_tokens is not None:
+            self.budget()
+        return self
+
+    def budget(self):
+        from agents.harness.context import ContextBudget
+        return ContextBudget(self.context_window_tokens, self.reserved_output_tokens, self.overhead_tokens)
+
+
 class ModuleConfig(BaseModel):
     """Versioned editable module definition consumed by Runtime IDE and runtime binding."""
 
@@ -206,6 +228,7 @@ class ModuleConfig(BaseModel):
     pre_execution: list[ModuleStep] = Field(default_factory=list)
     internal_graph: list[ModuleStep] = Field(default_factory=list)
     execution_graph: ExecutionGraphDefinition | None = None
+    harness: ModuleHarnessConfig | None = None
     owner_plan: OwnerPlanDeclaration | None = None
     llm: ModuleLLMConfig | None = None
     prompt: ModulePromptConfig | str | None = None

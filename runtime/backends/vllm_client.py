@@ -23,12 +23,13 @@ from __future__ import annotations
 
 from typing import Any, Callable
 import logging
+import asyncio
 import json
 from copy import deepcopy
 
 import httpx
 
-from backends.llm_backend import BaseLLMBackend, LLMImageInput, LLMResponse, openai_user_content
+from backends.llm_backend import BaseLLMBackend, LLMImageInput, LLMResponse, NativeToolRequest, openai_user_content
 from backends.nemoclaw_vllm_runtime import NemoClawVLLMRuntime
 from backends.endpoint_routes import is_loopback_url, resolve_endpoint, endpoint_token, endpoint_ref
 
@@ -56,6 +57,8 @@ DEFAULT_MAX_TOKENS_BY_TASK = {
 
 class VLLMBackend(BaseLLMBackend):
     """LLM backend backed by a vLLM OpenAI-compatible server."""
+
+    supports_native_tools = True
 
     def __init__(
         self,
@@ -170,10 +173,43 @@ class VLLMBackend(BaseLLMBackend):
         if endpoint is not None:
             if not endpoint.get('management_id') or self._nemoclaw_runtime is None:
                 raise ValueError('This endpoint has no startup/shutdown management target.')
-            return await self._nemoclaw_runtime.load_model(endpoint['management_id'])
-        if self._nemoclaw_runtime is None:
+            result = await self._nemoclaw_runtime.load_model(endpoint['management_id'])
+        elif self._nemoclaw_runtime is None:
             return {"enabled": False, "model": model, "loaded": False}
-        return await self._nemoclaw_runtime.load_model(model)
+        else:
+            result = await self._nemoclaw_runtime.load_model(model)
+        if not result.get('loaded'):
+            raise RuntimeError('Model is not ready; deployment availability was not confirmed.')
+        # A restarted Kubernetes API can return persisted availability from
+        # before shutdown. Confirm the actual configured serving route too.
+        await self._wait_for_loaded_endpoint(model, endpoint)
+        return result
+
+    async def _wait_for_loaded_endpoint(self, model: str, endpoint: dict[str, Any] | None) -> None:
+        expected = endpoint['model'] if endpoint is not None else model
+        token = endpoint_token(self, endpoint) if endpoint is not None else self._api_key
+        headers = {'Authorization': f'Bearer {token}'} if token else {}
+        loop = asyncio.get_running_loop()
+        startup_budget = getattr(self._nemoclaw_runtime, 'startup_timeout_s', self._timeout_s)
+        deadline = loop.time() + max(0.01, startup_budget)
+        async with httpx.AsyncClient(follow_redirects=False, trust_env=False) as client:
+            while loop.time() < deadline:
+                try:
+                    url = await self._base_url_for_model(model)
+                    remaining = deadline - loop.time()
+                    if remaining <= 0:
+                        break
+                    async with asyncio.timeout(remaining):
+                        response = await client.get(f'{url}/models', headers=headers, timeout=min(10.0, remaining))
+                    response.raise_for_status()
+                    payload = response.json()
+                    rows = payload.get('data', []) if isinstance(payload, dict) else []
+                    if isinstance(rows, list) and any(isinstance(row, dict) and row.get('id') == expected for row in rows):
+                        return
+                except (httpx.HTTPError, ValueError, TimeoutError):
+                    pass
+                await asyncio.sleep(min(1.0, max(0.0, deadline - loop.time())))
+        raise RuntimeError('Model is not ready; its serving endpoint did not report the configured model.')
 
     async def unload_model(self, model: str) -> dict[str, Any]:
         """Manually unload a NemoClaw-hosted vLLM model."""
@@ -209,6 +245,8 @@ class VLLMBackend(BaseLLMBackend):
         metadata: dict[str, Any] | None = None,
         images: list[LLMImageInput] | None = None,
         reference_check: Callable[[], Any] | None = None,
+        harness_pre_send: Callable[[], None] | None = None,
+        tool_request: NativeToolRequest | None = None,
     ) -> LLMResponse:
         endpoint = resolve_endpoint(self, model)
         if images and endpoint is not None and not endpoint.get('capabilities', {}).get('vision', False):
@@ -234,6 +272,10 @@ class VLLMBackend(BaseLLMBackend):
         response_format = self._response_format_for_metadata(metadata)
         if response_format is not None:
             payload["response_format"] = response_format
+        if tool_request is not None:
+            if response_format is not None or reference_check is not None:
+                raise ValueError("Native calls cannot replace a fixed response contract")
+            tool_request.apply(payload)
         if metadata:
             payload["metadata"] = metadata
 
@@ -249,19 +291,26 @@ class VLLMBackend(BaseLLMBackend):
         async with httpx.AsyncClient(timeout=self._timeout_s, follow_redirects=False, **local_transport) as client:
             if reference_check is not None:
                 reference_check()
+            if harness_pre_send is not None:
+                harness_pre_send()
             response = await client.post(
                 f"{base_url}/chat/completions",
                 json=payload,
                 headers=headers,
             )
             response.raise_for_status()
-            data = response.json()
+            data = tool_request.decode_http_body(response, model=model) if tool_request is not None else response.json()
 
         usage = data.get("usage") or {}
+        if tool_request is not None and not isinstance(usage, dict):
+            usage = {}
         LOG.info("LLM usage task=%s model=%s prompt_tokens=%s completion_tokens=%s total_tokens=%s",
                  (metadata or {}).get("task_type", "unknown"), model,
                  usage.get("prompt_tokens"), usage.get("completion_tokens"), usage.get("total_tokens"))
 
+        if tool_request is not None:
+            text, calls = tool_request.parse_response(data, model=model)
+            return LLMResponse(text=text, model=model, raw=data, tool_calls=calls)
         content = ""
         choices = data.get("choices")
         if isinstance(choices, list) and choices:

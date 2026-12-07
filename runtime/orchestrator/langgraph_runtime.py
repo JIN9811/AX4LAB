@@ -43,14 +43,17 @@ from urllib.parse import quote
 import yaml
 
 from agents.base_agent import AgentContext, AgentResult
+from agents.harness.context import ContextBudgetExceeded
+from agents.harness.integration import decision_endpoint, endpoint_pinned, prepare_backend_call
 from agents.registry import AgentRegistry
 from agents.core.orchestrator.capabilities import OwnerCatalog
 from utils.runtime_paths import current_paths, _resolve_reference
 from orchestrator.handoff_boundary import review_handoff, authorization_scope, incoming_authorization_matches
 from orchestrator.orchestrator_checkpoint import handoff_checkpoint
-from backends.llm_backend import LLMImageInput
+from backends.llm_backend import LLMImageInput, NativeToolRequest
 from backends.prompt_registry import get_system_prompt
 from graphs import ATRLangGraphCompiler, GraphConfig, HandlerRegistry, load_graph_config
+from graphs.schema import ModuleHarnessConfig
 from graphs.generated_adapter import GENERATED_MODULE_HANDLER_ID, generated_adapter_enabled, load_generated_adapter_run
 from logging_system.error_logger import log_error
 from logging_system.event_logger import log_agent_event, log_system_event
@@ -480,6 +483,10 @@ class ModuleRuntimeContext:
         self._base = base
         self._decision_context_factory = decision_context_factory
         self._module = deepcopy(module_config)
+        declaration = self._module.get("harness")
+        self.harness_settings = ModuleHarnessConfig.model_validate({} if declaration is None else declaration)
+        if self.harness_settings.enabled:
+            module_config = self._module  # Session bindings cannot alias a caller's mutable draft.
         self._stage = stage
         self._state = state
         self._gate_recorder = gate_recorder
@@ -557,6 +564,14 @@ class ModuleRuntimeContext:
     def __getattr__(self, name: str) -> Any:
         return getattr(self._base, name)
 
+    def harness_decision_endpoint(self):
+        return decision_endpoint(self._base, self.active_backend, self._llm, self._task_type or "design_reasoning")
+
+    def verify_harness_scope(self, scope):
+        if (scope.module_id != self._module.get("id") or
+                self._state is not None and (self._state.run_id, self._state.loop_count) != (scope.run_id, scope.loop_index)):
+            raise ValueError("Harness invocation differs from its module or current experiment cycle")
+
     def runtime_module_config(self) -> dict[str, Any]:
         """Return the stage module config visible to agents that opt in."""
         payload = deepcopy(self._module)
@@ -581,9 +596,9 @@ class ModuleRuntimeContext:
             raise ValueError("Owner decision context is unavailable")
         return self._decision_context_factory(stage)
 
-    def _system_prompt(self, task_type: str) -> str:
+    def _system_prompt(self, task_type: str, *, native_tools: bool = False) -> str:
         configured = str(self._prompt.get("system") or "").strip()
-        return configured or get_system_prompt(task_type)
+        return configured or get_system_prompt(task_type, native_tools=native_tools)
 
     def _user_prompt(self, user_prompt: str) -> str:
         developer = str(self._prompt.get("developer") or "").strip()
@@ -626,17 +641,19 @@ class ModuleRuntimeContext:
         owner: str = "",
         lease_wait: bool = True,
         images: list[LLMImageInput] | None = None,
+        tool_request: NativeToolRequest | None = None,
     ):
         """Call the module-selected LLM route without changing Python agent code."""
+        native = {"tool_request": tool_request} if tool_request is not None else {}
         lease = getattr(self._base, "llm_lease", None)
         if lease is None:
-            return await self._complete_unleased(task_type, user_prompt, timeout_s=timeout_s, images=images)
+            return await self._complete_unleased(task_type, user_prompt, timeout_s=timeout_s, images=images, **native)
         resolved_priority = 0 if task_type.startswith("guardian") else 10
         if priority is not None:
             resolved_priority = int(priority)
         lease_owner = owner or f"module:{self._module.get('id', self._stage.value)}:{task_type}"
         async with lease.acquire(priority=resolved_priority, owner=lease_owner, wait=lease_wait):
-            return await self._complete_unleased(task_type, user_prompt, timeout_s=timeout_s, images=images)
+            return await self._complete_unleased(task_type, user_prompt, timeout_s=timeout_s, images=images, **native)
 
     async def _complete_unleased(
         self,
@@ -645,6 +662,7 @@ class ModuleRuntimeContext:
         *,
         timeout_s: float | None = None,
         images: list[LLMImageInput] | None = None,
+        tool_request: NativeToolRequest | None = None,
     ):
         effective_task = self._task_type or task_type
         effective_timeout = timeout_s
@@ -656,10 +674,10 @@ class ModuleRuntimeContext:
         selection = router.select(effective_task)
         primary_model = str(self._llm.get("model") or self._llm.get("primary") or selection.primary)
         fallback_model = str(self._llm.get("fallback") or selection.fallback or primary_model)
-        system_prompt = self._system_prompt(effective_task)
+        system_prompt = self._system_prompt(effective_task, native_tools=tool_request is not None)
         routed_prompt = self._user_prompt(user_prompt)
 
-        async def _call_backend(backend, model: str, role: str):
+        async def _call_backend(provider, backend, model: str, role: str):
             metadata = {
                 "task_type": effective_task,
                 "requested_task_type": task_type,
@@ -679,6 +697,9 @@ class ModuleRuntimeContext:
             }
             if images:
                 call_kwargs["images"] = images
+            if tool_request is not None:
+                call_kwargs["tool_request"] = tool_request
+            prepare_backend_call(provider, backend, call_kwargs)
             coro = backend.complete(**call_kwargs)
             if effective_timeout is not None and effective_timeout > 0:
                 return await asyncio.wait_for(coro, timeout=effective_timeout)
@@ -738,8 +759,8 @@ class ModuleRuntimeContext:
                 continue
             seen.add(key)
             try:
-                response = await _call_backend(backend, model, role)
-                if not str(response.text or "").strip():
+                response = await _call_backend(attempt_backend_name, backend, model, role)
+                if not str(response.text or "").strip() and not (tool_request is not None and response.tool_calls):
                     raise RuntimeError(
                         f"empty LLM response from backend={attempt_backend_name} model={model}"
                     )
@@ -752,7 +773,11 @@ class ModuleRuntimeContext:
                     backend_name=attempt_backend_name,
                 )
                 return response
+            except ContextBudgetExceeded:
+                raise
             except Exception as exc:
+                if tool_request is not None or endpoint_pinned():
+                    raise
                 errors.append((attempt_backend_name, model, role, exc))
 
         detail = "; ".join(
@@ -1489,6 +1514,10 @@ class LangGraphRunLoop:
         return self._state.agent_status[name]
 
     def _merge_agent_data(self, stage: Stage, data: dict[str, Any]) -> None:
+        if stage == Stage.DESIGN:
+            from agents.design.execution import BoundDesignHandoff
+            if isinstance(data, BoundDesignHandoff):
+                data.verify(self._state)  # No await before committing this spec and its handoff evidence.
         compact_data = compact_runtime_payload(data) if isinstance(data, dict) else data
         if isinstance(data, dict):
             self._state.run_metadata[f"{stage.value}_agent_payload"] = compact_data
@@ -3410,6 +3439,8 @@ class LangGraphRunLoop:
                     await self._hold_vision_preparation(request, request["cycle"], status, str(exc))
                     return
             ctx = self._context_for_stage(stage)
+            if stage == Stage.DESIGN and isinstance(ctx, ModuleRuntimeContext) and ctx.harness_settings.enabled:
+                ctx._defer_harness_design_ready = True
             result = await agent.run(self._state, ctx)
             result_data = result.data if isinstance(result.data, dict) else {}
             gate_payload = compact_runtime_payload(result_data)
@@ -3457,11 +3488,21 @@ class LangGraphRunLoop:
             if post_gate.get("corrective_actions"):
                 result_data.setdefault("corrective_actions", []).extend(post_gate.get("corrective_actions", []))
             runtime_artifacts = await self._register_runtime_artifacts_async(stage, agent_name, result_data)
+            bound_design = False
+            if stage == Stage.DESIGN and getattr(ctx, "_defer_harness_design_ready", False):
+                from agents.design.execution import BoundDesignHandoff
+                bound_design = isinstance(result_data, BoundDesignHandoff)
+            if bound_design:
+                self._merge_agent_data(stage, result_data)  # Before exposing a successful status, even to error observers.
             status.state = "idle"
             status.last_result = result.summary
             status.last_run_time = self._agent_now_iso(agent)
             status.success = result.success
-            self._merge_agent_data(stage, result_data)
+            if not bound_design:
+                self._merge_agent_data(stage, result_data)
+            elif not gate_blocks_execution(post_gate):
+                from experiments.lhs_progress import record_design_ready
+                await record_design_ready(self._state, ctx, result_data["experiment_spec"])
             if stage == Stage.MANIPULATION and (not result.success or gate_blocks_execution(post_gate)):
                 sync_manipulation_execution_status(self._state, stage, failed=True)
                 status.state, status.success = "error", False
