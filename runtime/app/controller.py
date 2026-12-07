@@ -45,6 +45,8 @@ import httpx
 
 from agents.base_agent import AgentContext, primary_planning_backend
 from agents.execution_graph import EXECUTION_TRACE_SCHEMA
+from agents.harness.projection import (current_task_event_payload, is_task_identifier, project_task_metadata,
+                                       task_event_message, task_event_type)
 from agents.bo.agent import BOAgent
 from agents.design.agent import DesignAgent
 from agents.registry import AgentRegistry
@@ -936,6 +938,10 @@ class MainController:
 
     async def _broadcast_controller_event(self, event: dict[str, Any]) -> None:
         """Persist and broadcast a controller-origin Runtime IDE event."""
+        if task_event_type(event):
+            event = self._current_task_envelope(event)
+            if event is None:
+                return
         self._log_controller_event(event)
         await self._broadcast_event(event)
 
@@ -1048,6 +1054,19 @@ class MainController:
 
     def _compact_event_for_buffer(self, event: dict[str, Any]) -> dict[str, Any]:
         """Store display-sized events in RAM; durable evidence remains in logs/artifacts."""
+        kind = task_event_type(event)
+        if kind:
+            payload = project_task_metadata(event.get("payload"))
+            graph_id = event.get("graph_id")
+            status = payload.get("status", "")
+            level = "ERROR" if status == "failed" else "WARNING" if status == "cancelled" else "INFO"
+            event = {**event, "type": kind, "event_type": kind, "message": task_event_message(payload),
+                     "level": level, "severity": level.lower(),
+                     "graph_id": graph_id if is_task_identifier(graph_id) else "atr_closed_loop",
+                     "node_id": payload.get("node_id", ""), "module_id": payload.get("module_id", ""),
+                     "status": status, "agent": ""}
+        else:
+            payload = self._compact_event_payload_for_display(event.get("payload", {}))
         compact = {
             "event_id": event.get("event_id", ""),
             "run_id": event.get("run_id", ""),
@@ -1065,11 +1084,22 @@ class MainController:
             "module_id": event.get("module_id", ""),
             "agent": event.get("agent", ""),
             "status": event.get("status", ""),
-            "payload": self._compact_event_payload_for_display(event.get("payload", {})),
+            "payload": payload,
         }
         return {key: value for key, value in compact.items() if value not in (None, "")}
 
+    def _current_task_envelope(self, event: dict[str, Any]) -> dict[str, Any] | None:
+        run_id = self._state.run_id
+        if event.get("run_id") != run_id or current_task_event_payload(event, run_id) is None:
+            return None
+        # A task event is only attempt metadata, not a state or review snapshot.
+        return self._compact_event_for_buffer(event)
+
     async def _broadcast_event(self, event: dict[str, Any]) -> None:
+        if task_event_type(event):
+            event = self._current_task_envelope(event)
+            if event is None:
+                return
         review_sink = getattr(self, "review_event_sink", None)
         if review_sink is not None:
             try:
@@ -2635,11 +2665,17 @@ class MainController:
     async def _emit_agent_execution_event(self, event: dict[str, Any]) -> None:
         """Publish one redacted executable-module trace through controller events."""
         payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
+        kind = task_event_type(event)
+        if kind:
+            # Check ownership before the control plane can stamp a different run.
+            payload = current_task_event_payload(event, self._state.run_id)
+            if payload is None:
+                return
         if event.get("type") in {"agent.attention_requested", "design.candidate_ready"} and payload.get("run_id") != self._state.run_id:
             return
         status = str(payload.get("status") or "")
         await self._emit_control_event(
-            str(event.get("type") or "execution.trace"),
+            kind or str(event.get("type") or "execution.trace"),
             f"{payload.get('module_id', 'module')} {payload.get('node_id', 'graph')}: {status}",
             deepcopy(payload),
             level="ERROR" if status == "failed" else "WARNING" if status == "cancelled" else "INFO",

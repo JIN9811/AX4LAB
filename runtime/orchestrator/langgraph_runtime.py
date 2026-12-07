@@ -45,6 +45,7 @@ import yaml
 from agents.base_agent import AgentContext, AgentResult
 from agents.harness.context import ContextBudgetExceeded
 from agents.harness.integration import decision_endpoint, endpoint_pinned, prepare_backend_call
+from agents.harness.projection import current_task_event_payload, task_event_type
 from agents.registry import AgentRegistry
 from agents.core.orchestrator.capabilities import OwnerCatalog
 from utils.runtime_paths import current_paths, _resolve_reference
@@ -1045,7 +1046,16 @@ class LangGraphRunLoop:
     async def _emit_execution_event(self, event: dict[str, Any]) -> None:
         """Publish internal execution through the existing run event bus."""
         payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
-        event_type = str(event.get("type") or "execution.trace")
+        kind = task_event_type(event)
+        if kind:
+            # The graph bus logs/archives before controller dispatch. A retired
+            # loop must drop its task events here, even if its old state matches.
+            if self._is_current_state is not None and not self._is_current_state(self._state):
+                return
+            payload = current_task_event_payload(event, self._state.run_id)
+            if payload is None:
+                return
+        event_type = kind or str(event.get("type") or "execution.trace")
         status = str(payload.get("status") or "")
         await self._emit(
             event_type=event_type,

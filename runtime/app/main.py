@@ -19513,7 +19513,7 @@ def _package_runtime_event(event: dict[str, object]) -> dict[str, object]:
 
 @app.get("/api/events/stream")
 async def stream_events() -> StreamingResponse:
-    """SSE stream endpoint for real-time GUI updates."""
+    """SSE for live GUI updates, not durable cursor replay."""
     queue = controller.subscribe()
 
     def sse_payload(event: dict[str, object]) -> str:
@@ -19817,18 +19817,32 @@ async def emergency_reset_runtime_compat() -> dict[str, object] | JSONResponse:
 
 @app.get("/api/runs/{run_id}")
 async def get_runtime_run(run_id: str) -> dict[str, object]:
-    """Return current run snapshot or persisted run directory metadata."""
-    snapshot = controller.snapshot()
-    current = _current_run_id()
-    run_dir = _safe_run_dir(run_id)
-    if run_id == current:
-        return {"ok": True, "run_id": run_id, "active": True, "snapshot": snapshot, "run_dir": str(run_dir)}
-    if not run_dir.exists():
-        raise HTTPException(status_code=404, detail=f"Unknown run_id={run_id}")
+    """Return run metadata and observational task attempts, not execution outcomes."""
+    from agents.harness.projection import project_run_tasks
     from app.printer_wait_recovery import recorded_wait
-    checkpoint = await asyncio.to_thread(recorded_wait, controller._deps.run_root / run_dir.name, run_id)
-    return {"ok": True, "run_id": run_id, "active": False, "snapshot": None, "run_dir": str(run_dir),
-            "printer_wait_checkpoint": checkpoint}
+    from app.run_recovery import run_directory
+
+    unknown = HTTPException(status_code=404, detail=f"Unknown run_id={run_id}")
+    try:
+        run_dir = run_directory(controller._deps.run_root, run_id, exact_child=True)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Invalid run_id") from exc
+    except (OSError, RuntimeError) as exc:
+        raise unknown from exc
+    if run_id != _current_run_id() and not run_dir.is_dir():
+        raise unknown
+    # The journal opens each path component without following symlinks. Keep
+    # the leaf unresolved, and never scan an invalid or unknown run's journal.
+    tasks = await project_run_tasks(run_id, coordinator=controller._deps.agent_context.harness_coordinator,
+                                    journal_directory=run_dir / "harness")
+    fields = {"ok": True, "run_id": run_id, "run_dir": str(run_dir), "task_snapshots": tasks}
+    if run_id != _current_run_id():
+        if run_dir.is_symlink() or not run_dir.is_dir():
+            raise unknown
+        checkpoint = await asyncio.to_thread(recorded_wait, run_dir, run_id)
+        if run_id != _current_run_id():
+            return {**fields, "active": False, "snapshot": None, "printer_wait_checkpoint": checkpoint}
+    return {**fields, "active": True, "snapshot": controller.snapshot()}
 
 
 @app.post("/api/runs/{run_id}/pause")
@@ -20047,7 +20061,7 @@ async def revise_runtime_approval_compat(approval_id: str, req: RuntimeApprovalR
 async def get_runtime_run_events(
     run_id: str, limit: Annotated[int | None, Query(ge=1, le=10000)] = None,
 ) -> dict[str, object]:
-    """Return the latest matching buffered events in chronological order."""
+    """Return the latest matching buffered events, not a durable replay cursor."""
     events = controller.recent_events(run_id=run_id, limit=limit)
     if not events and run_id != _current_run_id() and not _safe_run_dir(run_id).exists():
         raise HTTPException(status_code=404, detail=f"Unknown run_id={run_id}")

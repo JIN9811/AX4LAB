@@ -1,5 +1,10 @@
 """Opening a workspace and polling its event window are observational operations."""
 
+import asyncio
+import json
+import threading
+
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -93,6 +98,244 @@ async def test_compiled_owner_trace_reaches_both_event_views(api):
         assert edge["payload"]["edge"] == graph.edge("a", "next").describe()
     finally:
         controller.unsubscribe(queue)
+
+
+def _task_metadata(run, **extra):
+    return {"schema_version": 1, "run_id": run, "participant": "private-provider-body",
+            "task_id": "task-3", "parent_task_id": "parent-1", "loop_index": 2, "invocation_id": "try-4",
+            "node_id": "choose", "module_id": "design", "input_revision": "input-r1", "graph_revision": "graph-r1",
+            "name": "module.invocation", "depth": 1, "status": "running", "event_type": "execution.task.running",
+            "sequence": 41, "token": "private-token", "provider_url": "https://provider.invalid/v1",
+            "raw_input": {"prompt": "private-input"}, "reason": "private-provider-body", **extra}
+
+
+@pytest.mark.asyncio
+async def test_task_events_are_redacted_before_log_archive_and_delivery(api):
+    client, controller = api
+    run = controller._state.run_id
+    via_graph = controller._new_execution_run_loop(interval_seconds=0, on_event=controller._broadcast_event)
+    review = []
+    controller.review_event_sink = review.append
+    payload = _task_metadata(run, message="private-result", name={"token": "private-token"})
+    event = {"type": "execution.task.running", "payload": payload}
+    queue = controller.subscribe()
+    try:
+        await controller._emit_agent_execution_event(event)
+        await via_graph._emit_execution_event(event)
+        await controller.emit_runtime_event(event_type=event["type"], message="private-result",
+                                            payload={**payload, "graph_id": "https://provider.invalid/v1"})
+        buffered = client.get(f"/api/runs/{run}/events?limit=3").json()["events"]
+        assert buffered == [queue.get_nowait(), queue.get_nowait(), queue.get_nowait()]
+        expected = {"schema_version": 1, "run_id": run, "task_id": "task-3", "parent_task_id": "parent-1",
+                    "loop_index": 2, "invocation_id": "try-4", "node_id": "choose", "module_id": "design",
+                    "input_revision": "input-r1", "graph_revision": "graph-r1", "depth": 1, "status": "running",
+                    "event_type": "execution.task.running", "sequence": 41}
+        assert [e["payload"] for e in buffered] == [expected] * 3
+        archive = next((via_graph._run_dir() / "runtime/loops").glob("loop-*/events.jsonl")).read_text()
+        logs = controller._logger_bundle.json_log_path.read_text()
+        assert "task-3" in logs and "task-3" in archive
+        for output in (json.dumps(buffered), json.dumps(review), logs, archive):
+            assert all(secret not in output for secret in ("private-", "provider.invalid"))
+    finally:
+        controller.unsubscribe(queue)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("seam", ["agent", "run-loop", "controller-log", "graph-bus"])
+async def test_late_task_events_do_not_reach_any_new_run_sink(api, seam):
+    from logging_system.logger_factory import build_logger_bundle
+
+    client, controller = api
+    previous = controller._state
+    previous_loop = controller._new_execution_run_loop(interval_seconds=0, on_event=controller._broadcast_event)
+    old_log = controller._logger_bundle.json_log_path
+    controller._state = previous.model_copy(update={"run_id": "new-run"})
+    controller._logger_bundle = build_logger_bundle(run_id="new-run", run_root=controller._deps.run_root,
+                                                    logging_config={})
+    # Also exercise a surviving loop whose state points to the newly named run,
+    # and a retired loop whose local state still matches the old task.
+    current_loop = controller._new_execution_run_loop(interval_seconds=0, on_event=controller._broadcast_event)
+    queue = controller.subscribe()
+    review = []
+    controller.review_event_sink = review.append
+    new_log = controller._logger_bundle.json_log_path
+    before = {p: p.read_bytes() if p.exists() else None for p in (old_log, new_log)}
+    baseline = controller.recent_events()
+    def archives():
+        return {p: p.read_bytes() for p in controller._deps.run_root.glob("*/runtime/loops/*/events.jsonl")}
+    original_archives = archives()
+    try:
+        for payload in (_task_metadata(previous.run_id), {"task_id": "unscoped"}):
+            event = {"type": "execution.task.running", "payload": payload}
+            if seam == "agent":
+                await controller._emit_agent_execution_event(event)
+            elif seam == "run-loop":
+                await current_loop._emit_execution_event(event)
+                await previous_loop._emit_execution_event(event)
+            elif seam == "controller-log":
+                await controller.emit_runtime_event(event_type=event["type"], message="late", payload=payload)
+            else:
+                await controller._broadcast_event({**event, "run_id": "new-run", "message": "late"})
+        # A correct task payload in an incorrectly stamped envelope is also foreign.
+        await controller._broadcast_event({"type": "execution.task.running", "run_id": previous.run_id,
+                                           "payload": _task_metadata("new-run")})
+        assert {p: p.read_bytes() if p.exists() else None for p in before} == before
+        assert archives() == original_archives
+        assert not review and queue.empty() and controller.recent_events() == baseline
+        assert not client.get("/api/runs/new-run/events").json()["events"]
+        await current_loop._emit_execution_event({"type": "execution.task.running", "payload": _task_metadata("new-run")})
+        assert queue.get_nowait()["payload"]["run_id"] == "new-run"
+        assert len(review) == 1 and "task-3" in new_log.read_text()
+    finally:
+        controller.unsubscribe(queue)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("persist", [True, False], ids=["journal-overlay", "live-only"])
+async def test_run_details_refresh_overlays_live_tasks_without_starting_work(api, persist):
+    from app import main
+    from agents.harness.tasks import TaskScope, TaskSpec
+
+    _, controller = api
+    run = controller._state.run_id
+    url = f"/api/runs/{run}"
+    pool = controller._deps.agent_context.harness_coordinator
+    scope = TaskScope(run, 0, "design", "try-4", "input-r1", "graph-r1", "choose")
+    journal = controller._deps.run_root / run / "harness"
+    entered, release = asyncio.Event(), asyncio.Event()
+    calls = []
+
+    async def worker(task):
+        calls.append(task.task_id)
+        entered.set()
+        await release.wait()
+        return {"domain_outcome": "needs_review"}
+
+    task = asyncio.create_task(pool.run(scope, TaskSpec("once", {"token": "private-input"}, worker),
+                                        journal_dir=journal if persist else None))
+    async with httpx.ASGITransport(app=main.app) as transport:
+        async def get_details():
+            # No HTTP client network path: send directly to the app's ASGI transport.
+            response = await transport.handle_async_request(httpx.Request("GET", "http://test" + url))
+            await response.aread()
+            assert response.status_code == 200
+            return response.json()
+        try:
+            await asyncio.wait_for(entered.wait(), 2)
+            before = {p: p.read_bytes() for p in journal.glob("*.jsonl")}
+            # The legacy snapshot has always initialized its supervisor baseline
+            # on first read. That must not dispatch a worker or write task evidence.
+            await get_details()
+            assert len(calls) == 1
+            assert {p: p.read_bytes() for p in journal.glob("*.jsonl")} == before
+            state = controller._state.model_dump(mode="json")
+            replies = [await get_details() for _ in range(2)]
+            assert replies[0] == replies[1]
+            reply = replies[0]
+            assert reply["active"] and reply["run_dir"] == str(journal.parent)
+            (record,) = reply["task_snapshots"]
+            assert record["task_id"] == calls[0] and record["status"] == "running"
+            assert "private-input" not in json.dumps(replies)
+            assert len(calls) == 1 and controller._state.model_dump(mode="json") == state
+            assert {p: p.read_bytes() for p in journal.glob("*.jsonl")} == before
+        finally:
+            release.set()
+            await asyncio.wait_for(task, 2)
+        final = await get_details()
+        assert final["task_snapshots"][0]["status"] == "completed"
+        assert final["snapshot"]["state"]["stage"] == state["stage"]
+        assert "needs_review" not in json.dumps(final["task_snapshots"])
+        assert journal.is_dir() is persist
+
+
+def test_historical_run_details_recover_only_exact_unaliased_task_journals(api, tmp_path):
+    from agents.harness.journal import Journal
+
+    client, controller = api
+    root = controller._deps.run_root
+    run = "saved-run"
+    journal_dir = root / run / "harness"
+    writer = Journal(journal_dir)
+    try:
+        writer.append(_task_metadata(run))
+        writer.append(_task_metadata("other-run", task_id="foreign-task"))
+        writer.append(_task_metadata("unsafe-harness", task_id="disguised-task"))
+    finally:
+        writer.close()
+    (root / "saved-alias").symlink_to(root / run, target_is_directory=True)
+    outside = tmp_path / "outside-run"
+    writer = Journal(outside / "harness")
+    try:
+        writer.append(_task_metadata("unsafe-harness", task_id="outside-task"))
+    finally:
+        writer.close()
+    (root / "outside-alias").symlink_to(outside, target_is_directory=True)
+    (root / "not-a-directory").touch()
+    bad_journal_run = root / "unsafe-harness"
+    bad_journal_run.mkdir()
+    (bad_journal_run / "harness").symlink_to(journal_dir, target_is_directory=True)
+    before = controller._state.model_dump(mode="json")
+    response = client.get(f"/api/runs/{run}")
+    assert response.status_code == 200
+    reply = response.json()
+    assert not reply["active"] and reply["snapshot"] is None and "printer_wait_checkpoint" in reply
+    (record,) = reply["task_snapshots"]
+    assert (record["run_id"], record["task_id"], record["status"], record["sequence"]) == (run, "task-3", "interrupted", 1)
+    assert "private-" not in json.dumps(reply)
+    assert client.get("/api/runs/saved%20run").status_code == 400
+    for run_id in ("saved-alias", "outside-alias", "absent-run", "not-a-directory"):
+        assert client.get(f"/api/runs/{run_id}").status_code == 404
+    assert client.get("/api/runs/unsafe-harness").json()["task_snapshots"] == []
+    (bad_journal_run / "harness").unlink()
+    (bad_journal_run / "harness").symlink_to(outside / "harness", target_is_directory=True)
+    assert client.get("/api/runs/unsafe-harness").json()["task_snapshots"] == []
+    for path in journal_dir.glob("*.jsonl"):
+        with path.open("ab") as stream:
+            stream.write(b"malformed-complete-line-private-error\n")
+    malformed = client.get(f"/api/runs/{run}").json()
+    assert malformed["task_snapshots"] == [] and "private-error" not in json.dumps(malformed)
+    assert controller._state.model_dump(mode="json") == before
+
+
+@pytest.mark.asyncio
+async def test_run_switch_during_journal_read_cannot_return_new_run_as_old_snapshot(api, monkeypatch):
+    from agents.harness import journal
+    from app import main
+
+    _, controller = api
+    previous = controller._state.run_id
+    writer = journal.Journal(controller._deps.run_root / previous / "harness")
+    try:
+        writer.append(_task_metadata(previous))
+    finally:
+        writer.close()
+
+    entered = asyncio.Event()
+    release = threading.Event()
+    loop = asyncio.get_running_loop()
+    read_events = journal._events
+    def events(directory_fd):
+        loop.call_soon_threadsafe(entered.set)
+        if not release.wait(3):
+            raise AssertionError("The route did not yield during disk I/O")
+        yield from read_events(directory_fd)
+
+    monkeypatch.setattr(journal, "_events", events)
+    async with httpx.ASGITransport(app=main.app) as transport:
+        query = asyncio.create_task(transport.handle_async_request(httpx.Request("GET", f"http://test/api/runs/{previous}")))
+        try:
+            await asyncio.wait_for(entered.wait(), 2)
+            controller._state = controller._state.model_copy(update={"run_id": "replacement-run"})
+            new_state = controller._state.model_dump(mode="json")
+        finally:
+            release.set()
+            response = await asyncio.wait_for(query, 3)
+        await response.aread()
+    assert response.status_code == 200
+    reply = response.json()
+    assert not reply["active"] and reply["snapshot"] is None and reply["run_id"] == previous
+    assert [row["run_id"] for row in reply["task_snapshots"]] == [previous]
+    assert controller._state.model_dump(mode="json") == new_state
 
 
 def test_fresh_controller_restores_paused_printer_checkpoint_from_exited_writer(tmp_path, request):

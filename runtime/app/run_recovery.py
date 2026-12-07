@@ -10,11 +10,18 @@ import shutil
 from utils.persisted_references import historical_reference, reference_options
 
 
-def run_directory(root, run_id):
+def run_directory(root, run_id, *, exact_child=False):
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,191}", run_id):
         raise ValueError("Invalid recovery run ID")
     root = Path(root).resolve()
-    path = (root / run_id).resolve()
+    candidate = root / run_id
+    if exact_child:
+        if candidate.is_symlink():
+            raise FileNotFoundError("Run directory is an alias")
+        # The validated ID is exactly one segment. Keep the child path intact
+        # so callers with no-follow I/O can reject redirection at open time.
+        return candidate
+    path = candidate.resolve()
     if path.parent != root:
         raise ValueError("Invalid recovery run directory")
     return path

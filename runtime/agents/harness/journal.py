@@ -74,7 +74,7 @@ def _events(directory_fd: int):
                     yield json.loads(line)
 
 
-def load_task_snapshots(directory: Path) -> list[dict]:
+def load_task_snapshots(directory: Path, *, run_id: str | None = None) -> list[dict]:
     latest = {}
     try:
         fd = _open_directory(directory)
@@ -82,6 +82,8 @@ def load_task_snapshots(directory: Path) -> list[dict]:
         return []
     try:
         for event in _events(fd):
+            if run_id is not None and event["run_id"] != run_id:
+                continue
             latest[event["task_id"]] = event
     finally:
         os.close(fd)
