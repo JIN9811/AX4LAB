@@ -10,6 +10,7 @@ documents:
   - docs/cheatsheet.md
   - docs/concepts/agent_harness.en.md
   - docs/concepts/agent_harness.ko.md
+  - system/runtime/agent_harness.md
   - system/specs/2026-12-07-module-local-agent-harness.md
   - system/runtime/gui/visual_structure.md
   - docs/tutorials/first_autonomous_run.en.md

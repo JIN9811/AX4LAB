@@ -12,6 +12,8 @@ source_of_truth:
   - runtime/orchestrator/langgraph_runtime.py
   - runtime/agents/base_agent.py
   - runtime/agents/design/decision.py
+  - runtime/agents/harness
+  - runtime/agents/design/execution.py
   - runtime/agents/core/knowledge/context.py
   - runtime/mcp_tools/tool_registry.py
   - runtime/backends/llm_backend.py
@@ -20,9 +22,10 @@ source_of_truth:
   - runtime/app/llm_connections.py
   - runtime/app/main.py
 last_verified: 2026-12-07
-verified_against: 18ec530
+verified_against: a046b53
 related_docs:
   - docs/concepts/agent_harness.ko.md
+  - system/runtime/agent_harness.md
   - docs/tutorials/user_manual.en.md
   - system/runtime/three_level_control_model.md
   - system/runtime/api_keys.md
@@ -39,7 +42,8 @@ supersedes: []
 An agent harness is the software around a model that makes its output usable in
 a task. AX4LAB already distributes this work across the experiment runtime,
 agent modules, and shared services. This reference explains those existing
-responsibilities; it does not describe a unified harness that has been deployed.
+responsibilities and the opt-in Design decision harness in this checkout. No
+installed module is silently enabled; this is not a deployment report.
 
 | Term | What it does |
 |---|---|
@@ -61,10 +65,17 @@ does not change the graph or grant another stage or device authority.
 | Context and evidence | Current run inputs and owner-scoped [Knowledge references](../../system/knowledge/runtime_reference_safety.md) can inform a decision. A retrieved passage is neither present-run evidence nor authority to change acceptance criteria. |
 | Model calls | Shared [backend adapters](../../runtime/backends/llm_backend.py) expose `LLMResponse` with `text`, `model`, and provider `raw` data. This interface does not expose a normalized provider-native `tool_calls` field; owner-specific JSON decisions and registered tool dispatch are separate. |
 
-The shared [LLM lease](../../system/runtime/llm_concurrency.md) admits up to two
-concurrent inference calls. That is a limit on leased calls, not a promise to
-run two complete agent tasks, advance two experiment stages, or execute two
-device actions at once.
+There are two independent limits. The task coordinator admits two runnable agent
+tasks across module contexts; the shared [LLM lease](../../system/runtime/llm_concurrency.md)
+admits two inference calls. Two independently submitted Design sessions can
+overlap; a third queues. One Design run does not create an extra model worker
+or advance a second experiment stage. In the installed graph it is still
+`prepare → decide → finalize / owner_review`.
+
+For the exact `module.harness` YAML, supported endpoint bindings and Python
+inspection calls, see [Design decision tasks](../../system/runtime/agent_harness.md).
+The Design report links an enabled decision to a task journal; a completed
+task is not necessarily an accepted specimen.
 
 ## Model endpoints and task APIs
 
@@ -91,13 +102,13 @@ covers registration, routing, and credential boundaries.
 
 The components above share some services, but their decision and validation
 paths remain owner-specific. The separate [module-local harness design](../../system/specs/2026-12-07-module-local-agent-harness.md)
-is a proposal for making that boundary more consistent, not evidence of an
-implemented common task API, tool-call protocol, or scheduler. For current
+includes later milestones: public task HTTP/SSE, native tool calls and
+model-assisted summarization are not implemented by this scheduler. For current
 responsibilities, see the [Three-Level Control Model](../../system/runtime/three_level_control_model.md)
 and [Modularity Reference](../../system/modularity.md).
 
 ## Verification
 
-Source inspection against AX4LAB `18ec530` on 2026-12-07. No service restart,
-model endpoint call, experiment launch, or device motion was needed to inspect
-these contracts. This document does not establish live endpoint or device readiness.
+Verified against AX4LAB `a046b53` on 2026-12-07 with disconnected, controlled
+endpoint tests through the actual Design graph. No service restart, live model
+call, experiment launch or device motion was performed.

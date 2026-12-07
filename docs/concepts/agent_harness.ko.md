@@ -12,6 +12,8 @@ source_of_truth:
   - runtime/orchestrator/langgraph_runtime.py
   - runtime/agents/base_agent.py
   - runtime/agents/design/decision.py
+  - runtime/agents/harness
+  - runtime/agents/design/execution.py
   - runtime/agents/core/knowledge/context.py
   - runtime/mcp_tools/tool_registry.py
   - runtime/backends/llm_backend.py
@@ -20,9 +22,10 @@ source_of_truth:
   - runtime/app/llm_connections.py
   - runtime/app/main.py
 last_verified: 2026-12-07
-verified_against: 18ec530
+verified_against: a046b53
 related_docs:
   - docs/concepts/agent_harness.en.md
+  - system/runtime/agent_harness.md
   - docs/tutorials/user_manual.ko.md
   - system/runtime/three_level_control_model.md
   - system/runtime/api_keys.md
@@ -38,8 +41,9 @@ supersedes: []
 
 에이전트 하네스란 모델의 응답을 실제 작업에 활용할 수 있도록 모델을 둘러싼
 소프트웨어를 말합니다. 현재 AX4LAB에서는 실험 런타임, 에이전트 모듈, 공용
-서비스가 이 역할을 나누어 맡습니다. 이 문서는 현재의 책임 분담을 설명하며,
-통합 하네스가 이미 배포되었다는 뜻은 아닙니다.
+서비스가 이 역할을 나누어 맡습니다. 이번 소스에는 기존 Design 판단을 감싸는
+선택형 하네스가 있습니다. 설치된 모듈에서 자동으로 켜지거나 운영 서버에
+반영되었다는 뜻은 아닙니다.
 
 | 용어 | 역할 |
 |---|---|
@@ -61,9 +65,17 @@ supersedes: []
 | 맥락과 근거 | 현재 런의 입력과 담당 역할 범위에 맞는 [Knowledge 참조](../../system/knowledge/runtime_reference_safety.md)를 판단에 사용할 수 있습니다. 검색한 문서 구절은 현재 런의 관측 근거가 아니며, 수용 기준을 바꿀 권한도 없습니다. |
 | 모델 호출 | 공용 [백엔드 어댑터](../../runtime/backends/llm_backend.py)는 `text`, `model`, 제공자 원본 데이터인 `raw`를 담은 `LLMResponse`를 반환합니다. 제공자별 네이티브 `tool_calls`를 공통 필드로 제공하지 않으며, 역할별 JSON 판단과 등록 도구 호출은 별개입니다. |
 
-공용 [LLM 호출 조정기](../../system/runtime/llm_concurrency.md)가 동시에 허용하는
-것은 추론 호출 최대 두 건입니다. 에이전트 태스크 두 개가 통째로 병렬 실행되거나,
-실험 단계 두 개가 동시에 진행되거나, 장비 동작 두 건이 동시에 실행된다는 뜻은 아닙니다.
+두 가지 제한은 별개입니다. 공용 태스크 조정기는 모듈 전체에서 실행 가능한
+태스크 두 개를, [LLM 호출 조정기](../../system/runtime/llm_concurrency.md)는
+동시 추론 두 건을 허용합니다. 독립적으로 제출한 Design 세션 두 개는 겹쳐
+실행될 수 있고 세 번째는 대기합니다. 일반 Design 호출 하나가 모델을 하나 더
+띄우거나 실험 단계 두 개를 동시에 실행하지는 않습니다. 기존 그래프의
+`prepare → decide → finalize / owner_review` 순서도 그대로입니다.
+
+정확한 `module.harness` YAML, 지원하는 엔드포인트와 Python 조회 예시는
+[Design 판단 태스크 레퍼런스](../../system/runtime/agent_harness.md)에 있습니다.
+활성화한 판단의 보고서에서 태스크 저널을 찾을 수 있습니다. 태스크 완료는 판단
+결과를 반환했다는 뜻이며, 시편 후보가 승인됐다는 뜻은 아닙니다.
 
 ## 모델 엔드포인트와 태스크 API
 
@@ -89,13 +101,13 @@ AX4LAB 태스크·런 API는 자체 컨트롤러와 런 규약에 따라 수행�
 
 위 구성 요소가 일부 서비스를 공유하지만 판단과 검증 경로는 여전히 역할별로
 구현되어 있습니다. 별도의 [모듈 내부 하네스 설계](../../system/specs/2026-12-07-module-local-agent-harness.md)는
-이 경계를 일관되게 정리하기 위한 제안입니다. 공통 태스크 API, 도구 호출 규약,
-스케줄러가 구현되었다는 근거는 아닙니다. 현재 책임 범위는
+후속 단계도 포함합니다. 이번 스케줄러는 외부 태스크 HTTP/SSE API, 모델
+제공자의 네이티브 도구 호출이나 모델 기반 자동 요약을 추가하지 않습니다. 현재 책임 범위는
 [3계층 제어 모델](../../system/runtime/three_level_control_model.md)과
 [모듈화 문서](../../system/modularity.md)에서 확인할 수 있습니다.
 
 ## 검증 범위
 
-2026-12-07에 AX4LAB `18ec530`의 소스를 점검했습니다. 이 규약을 확인하는 데
-서비스 재시작, 모델 엔드포인트 호출, 실험 시작, 장비 구동은 필요하지 않았습니다.
-이 문서는 실제 엔드포인트 연결이나 장비의 가동 준비 상태를 입증하지 않습니다.
+2026-12-07에 AX4LAB `a046b53`의 실제 Design 그래프 경로를 네트워크와 장비가
+격리된 환경에서 가짜 모델 응답으로 검증했습니다. 서비스 재시작, 실모델 호출,
+운영 실험 시작이나 장비 구동은 하지 않았습니다.
