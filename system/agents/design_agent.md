@@ -7,6 +7,7 @@ audience: [researcher, developer, operator, reviewer]
 scope: [agents, design, experiment_specification, decision_tools]
 summary: Evidence-based design evaluation and a bounded LLM decision layer preserving existing experiment and device contracts.
 source_of_truth:
+  - runtime/agents/harness/owner_lifecycle.py
   - runtime/agents/design/agent.py
   - runtime/agents/design/decision.py
   - runtime/agents/design/execution.py
@@ -22,8 +23,8 @@ source_of_truth:
   - runtime/backends/prompt_registry.py
   - runtime/app/controller.py
   - runtime/policies/validation_policy.py
-last_verified: 2026-12-07
-verified_against: 798a3190d8020e4920bd176557090b71c92bcca1
+last_verified: 2026-12-08
+verified_against: 81c475537d68950ee81287aade9629dfbbad328a
 related_docs:
   - system/agents/README.md
   - system/agents/agent_api_connection_matrix.md
@@ -240,7 +241,8 @@ background and print-readable colors; the interactive IDE retains its own theme.
 | Return | `AgentResult` plus `archive_agent_run` | Runtime handoff and execution-scoped evidence |
 
 When enabled, the [module-local harness](../runtime/agent_harness.md) runs the
-same bounded `design.decide` loop as one task on a detached decision snapshot.
+same bounded `design.decide` loop on a detached decision snapshot, as a child
+of the independently tracked graph invocation when both are admitted.
 `prepare`, the accepted route to `finalize`, and the blocked route to
 `owner_review` stay owner operations. Independent sessions share two runnable
 task slots in the runtime; this neither adds a worker to one Design decision
@@ -397,7 +399,7 @@ deterministic selection. With the harness omitted or disabled, model fallback
 remains owned by AgentContext. Enabled sessions instead require a registered
 `endpoint:<id>` on the first configured vLLM or OpenAI text route; they do not
 fall back after request failure or a binding change. An unavailable initial
-route sends Design to owner review without inference or a task receipt. Mock
+route sends Design to owner review without inference or a decision-child receipt. Mock
 responses cannot stand in for normal model decisions.
 
 ### Operator and GUI Surfaces
@@ -492,6 +494,10 @@ Run/loop/agent/attempt storage separates repeated invocations and supplies
 decision evidence for later knowledge work.
 
 ### Current Verification
+
+The graph-task boundary was checked at `81c4755`; see the [isolated lifecycle
+record](../runtime/evidence/owner_task_lifecycle_validation.md). Other dated
+verification below retains its original scope.
 
 The opt-in harness behavior above was inspected on 2026-12-07 against
 `fd4619f4c440f9023ccf4be6e7a8718b8e2b6166`. The

@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Any
 
 from agents.base_agent import AgentContext, AgentResult, BaseAgent
+from agents.harness.tasks import current_task_context
 from agents.specimen.decision import decide_specimen, fabrication_evidence
 from agents.execution_graph import execution_event_emitter, execution_graph_from_context
 from utils.agent_artifact_archive import archive_agent_run
@@ -1488,6 +1489,16 @@ class SpecimenMakingAgent(BaseAgent):
                 "printer_test_path": printer_test_path,
             },
         }
+        # Bind the spec that produced the command before the graph exposes
+        # preparation to an observer. JSON types matter (e.g. seed 1 vs true).
+        owner = current_task_context()
+        if owner:
+            admitted_spec = json.dumps(spec, sort_keys=True, allow_nan=False)
+            def verify_intent():
+                if (json.dumps(state.current_experiment_spec, sort_keys=True, allow_nan=False) != admitted_spec
+                        or state.stop_requested or state.safe_stop_requested or state.emergency_stop_requested):
+                    raise ValueError("Specimen fabrication intent changed or stopped")
+            owner.bind_effect_intent(verify_intent)
         return {
             "spec": spec, "candidate": candidate, "specimen_id": specimen_id,
             "geometry_result": geometry_result, "mesh_result": mesh_result,
@@ -1510,8 +1521,10 @@ class SpecimenMakingAgent(BaseAgent):
         printer_test_path = prepared["printer_test_path"]
 
         async def execute_fabrication():
+            owner = current_task_context()
             try:
-                result = await asyncio.to_thread(ctx.tools.call, "experiment.evaluate", evaluation_payload)
+                call = asyncio.to_thread(ctx.tools.call, "experiment.evaluate", evaluation_payload)
+                result = await owner.wait_for_tool(call, effectful=True) if owner else await call
                 bridge = result.get("bridge_result") or result
                 started = bridge.get("print_result") or {}
                 if (result.get("ok") and bridge.get("status") == "PRINT_STARTED"
@@ -1519,6 +1532,8 @@ class SpecimenMakingAgent(BaseAgent):
                     await self.request_attention(state, ctx, "print_started")
                 return result
             except OSError as exc:
+                if owner:
+                    owner._verify_inputs()
                 if not (live_gui_test_spec and printer_test_path == "virtual_bridge"):
                     raise
                 return self._degraded_virtual_bridge_experiment_response(

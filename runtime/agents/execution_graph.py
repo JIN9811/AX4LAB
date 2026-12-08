@@ -468,9 +468,11 @@ def compile_execution_graph(graph: Mapping[str, Any], catalog: ExecutionCatalog)
 async def _emit(callback: Callable[[dict[str, Any]], Any] | None, event: dict[str, Any]) -> None:
     if callback is None:
         return
-    result = callback(event)
-    if inspect.isawaitable(result):
-        await result
+    from agents.harness.tasks import without_task_context
+    with without_task_context():
+        result = callback(event)
+        if inspect.isawaitable(result):
+            await result
 
 
 async def run_execution_graph(
@@ -481,6 +483,7 @@ async def run_execution_graph(
     inputs: Mapping[str, Any] | None = None,
     emit: Callable[[dict[str, Any]], Any] | None = None,
     invocation: Mapping[str, Any] | None = None,
+    verify_admission: Callable[[], None] | None = None,
 ) -> ExecutionRunResult:
     """Run only compiled edges and registered callables in one private scope."""
     scope = deepcopy(dict(inputs or {}))
@@ -489,6 +492,16 @@ async def run_execution_graph(
     identity.setdefault("loop_index", int(getattr(state, "loop_count", 0) or 0))
     identity.setdefault("invocation_id", uuid4().hex)
     identity = {key: identity.get(key) for key in ("run_id", "loop_index", "invocation_id")}
+    from agents.harness.owner_lifecycle import run_owner_invocation
+
+    async def runner(checkpoint):
+        return await _run_compiled(compiled, state, ctx, scope, emit, identity, checkpoint)
+
+    return await run_owner_invocation(compiled, state, ctx, runner, invocation=identity, emit=emit,
+                                      verify_admission=verify_admission)
+
+
+async def _run_compiled(compiled, state, ctx, scope, emit, identity, checkpoint):
     base = {
         "schema": EXECUTION_TRACE_SCHEMA,
         "module_id": compiled.module_id,
@@ -516,7 +529,9 @@ async def run_execution_graph(
                                  "graph_revision": compiled.revision, "node_id": node.id}
                 token = _NODE_IDENTITY.set(node_identity)
                 try:
+                    checkpoint()
                     operation_result = await operation.operation(state, ctx, scope, node.config)
+                    checkpoint()
                 finally:
                     node_identity.clear()  # Invalidate inherited ContextVar copies as well.
                     _NODE_IDENTITY.reset(token)

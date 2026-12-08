@@ -50,8 +50,8 @@ source_of_truth:
   - runtime/graphs/configs/atr_closed_loop.yaml
   - runtime/graphs/modules
   - runtime/orchestrator/langgraph_runtime.py
-last_verified: 2026-12-07
-verified_against: fd4619f4c440f9023ccf4be6e7a8718b8e2b6166
+last_verified: 2026-12-08
+verified_against: 81c475537d68950ee81287aade9629dfbbad328a
 related_docs:
   - system/runtime/langgraph_runtime.md
   - system/runtime/agent_harness.md
@@ -573,7 +573,7 @@ through `ModuleConfigStore`. Supported configuration includes:
 - prompt paths and bounded overrides;
 - tool allowlists;
 - LLM backend, model, and fallback hints;
-- optional typed `module.harness` settings for the existing Design decision operation;
+- independent `module.owner_task_lifecycle` (graph invocation) and typed `module.harness` (decision protocol) settings;
 - timeout and retry policy;
 - safety and human-approval flags.
 
@@ -843,8 +843,12 @@ The IDE uses event and run payloads to render:
 
 The module canvas still derives node status and its scoped node event list from
 `ax4lab.execution_trace.v1` graph traces for the current revision and invocation.
-An enabled Design decision adds `execution.task.*` records to the existing run
-event bus and, when it returns a decision, a task receipt to the Design report.
+The ten installed graph owners emit `execution.task.*` for bound invocations;
+an admitted Design decision child also carries a receipt in the Design report.
+After refresh, `GET /api/runs/{run_id}` returns redacted `task_snapshots`.
+Live metadata takes precedence over durable rows. After restart an unfinished
+durable row is reported as interrupted; inspection schedules no work. This
+run read is not a task control, durable SSE cursor or equipment-stop indicator.
 Task records are filtered out of the scoped node event list; a task completion
 does not set graph-node status or indicate a ready handoff. See the
 [Agent Harness Reference](agent_harness.md) for receipt and journal locations.
@@ -932,6 +936,9 @@ effect by assuming a missing event means “nothing happened.”
 Verification covers source consistency, software contracts and selected browser
 interactions. The documentation review did not rerun models or devices; dated
 results remain in the linked records.
+
+The [owner lifecycle checks](evidence/owner_task_lifecycle_validation.md) cover
+the additive run-read contract at `81c4755`; no new browser panel was tested.
 
 The harness declaration round trip and scoped node-trace filter were inspected
 on 2026-12-07 against `fd4619f4c440f9023ccf4be6e7a8718b8e2b6166`.

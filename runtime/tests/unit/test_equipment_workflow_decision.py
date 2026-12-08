@@ -362,7 +362,12 @@ async def test_terminal_recovery_retries_only_proven_unexecuted_block(tmp_path, 
                 "failure_code": "PYAUTOGUI_LOCATOR_NOT_FOUND"}
         return worker(payload)
     tools.register("equipment.pyautogui.run", fail_once)
-    result = await agent.run(state, model)
+    # The original recovery wait may yield task capacity, not workflow/device ownership.
+    from agents.harness.tasks import HarnessCoordinator, TaskScope
+    pool, events = HarnessCoordinator(1), []
+    scope = TaskScope(state.run_id, state.loop_count, "equipment", "workflow-tick", "inputs")
+    result = await pool.run_owner(scope, lambda _: agent.run(state, model), emit=events.append)
+    assert sum(event["status"] == "waiting_for_tool" for event in events) == int(recovery_choice == "recover_wait")
     assert result.success
     assert executed == (["prepare", "measure", "dismiss", "measure", "export"] if recovery_choice == "recover_dismiss"
                         else ["prepare", "measure", "measure", "export"])

@@ -56,7 +56,7 @@ primary, as described below.
 - Server startup also silently applies the saved setting before the first
   browser status request, so first-call inference uses the saved API route when
   it is loaded.
-- If the API route fails or returns an empty response, the selected local endpoint
+- In ordinary, unpinned routing, if the API route fails or returns an empty response, the selected local endpoint
   is tried next, followed by its explicitly configured fallback endpoint, if any.
 - The key is stored in `memory/api_keys.json`, which is ignored by Git.
 - If `OPENAI_API_KEY` is already present in `.env` or the local root `env`
@@ -70,6 +70,13 @@ primary, as described below.
   retain their own credentials and never receive the saved cloud key.
 - Modules inheriting the runtime route follow the same API-first order. Explicit
   module backend/model overrides remain authoritative.
+
+Native owner decisions and enabled Design decision sessions pin their first
+registered route, recheck it before sending and reject stale replies. They do
+not retry a different endpoint after failure. Rotating a credential invalidates
+pending inference privately; no credential is encoded in its public revision.
+Graph-owner tracking itself requires no model, endpoint or key. Run-detail
+`task_snapshots` never expose model destinations, credentials or raw responses.
 
 ## Connection editor and endpoint binding
 

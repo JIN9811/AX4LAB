@@ -5,6 +5,11 @@ AX4LAB admits up to **two concurrent requests** through the shared
 this does not start another model, duplicate its weights, or parallelize the
 experiment graph. Requests beyond the limit wait for a free slot.
 
+The two runnable graph-owner task slots are independent of these two inference
+leases. An owner need not call a model. A sanctioned join, Specimen evaluation
+wait or Equipment recovery timer may release a task slot; ordinary awaits do not.
+Neither a free slot nor task cancellation proves a device is idle or stopped.
+
 ## Admission and lifecycle
 
 - Ordinary queued calls retain priority ordering: Guardian, workflow, operator

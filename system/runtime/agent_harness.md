@@ -5,11 +5,13 @@ status: active
 authority: descriptive
 audience: [developer, operator, reviewer]
 scope: [module_execution, owner_decisions, inference]
-summary: Owner-native decision boundaries and two-slot Design tasks preserve experiment-stage and device authority.
+summary: Two runnable graph-owner tasks and two inference leases track independent resources without changing experiment or device authority.
 source_of_truth:
   - runtime/agents/harness/context.py
   - runtime/agents/harness/integration.py
   - runtime/agents/harness/owner_decision.py
+  - runtime/agents/harness/owner_lifecycle.py
+  - runtime/agents/harness/projection.py
   - runtime/deploy/nemoclaw-vllm.yaml
   - runtime/agents/harness/journal.py
   - runtime/agents/harness/session.py
@@ -21,9 +23,13 @@ source_of_truth:
   - runtime/agents/design/agent.py
   - runtime/agents/design/execution.py
   - runtime/agents/design/decision.py
+  - runtime/agents/specimen/agent.py
+  - runtime/agents/equipment/workflow.py
   - runtime/orchestrator/langgraph_runtime.py
   - runtime/agents/execution_graph.py
   - runtime/app/bootstrap.py
+  - runtime/app/controller.py
+  - runtime/app/main.py
   - runtime/backends/endpoint_routes.py
   - runtime/backends/llm_lease.py
   - runtime/backends/vllm_client.py
@@ -31,12 +37,13 @@ source_of_truth:
   - runtime/backends/tool_calling.py
   - runtime/backends/prompt_registry.py
   - runtime/web/static/module_execution_editor.js
-last_verified: 2026-12-07
-verified_against: working-tree
+last_verified: 2026-12-08
+verified_against: f2abea52e2e7dafc4352e6926ec09b382606eeb0
 related_docs:
   - docs/concepts/agent_harness.en.md
   - docs/concepts/agent_harness.ko.md
   - system/runtime/evidence/agent_harness_validation.md
+  - system/runtime/evidence/owner_task_lifecycle_validation.md
   - system/runtime/evidence/native_design_tools_validation.md
   - system/runtime/langgraph_runtime.md
   - system/runtime/llm_concurrency.md
@@ -49,11 +56,11 @@ supersedes: []
 
 ## Summary
 
-Design uses the common task scheduler: its `design.decide` operation runs one
-decision session on a detached input snapshot. Other owners use a smaller
-native-inference checkpoint without moving their effects into a scheduled
-task. Installed module declarations explicitly enable native choices; absent
-or disabled declarations preserve legacy text behavior.
+All ten installed graph owners opt into `module.owner_task_lifecycle`. Each
+bound graph invocation is one `module.invocation` task. Its original coroutine
+returns the owner's typed result. A tracked Design invocation can also contain
+one detached `module.decision` child at `design.decide`. No extra graph node,
+inference, endpoint, approval or device authority is implied by either record.
 
 ## Scope
 
@@ -99,6 +106,22 @@ and result acceptance. The round timer starts inside an admitted task, not while
 it waits for its task slot. Cancellation is cooperative. The owner waits for its
 callback to settle and rejects a late result; cleanup may take longer than the
 deadline. The scheduler does not forcibly terminate processes.
+
+Only explicit joins and sanctioned waits release a runnable slot. Specimen
+releases its slot while awaiting the once-dispatched evaluation callback;
+Equipment releases its slot for a non-effect recovery timer. A normal
+`await` is not a slot release. Cancellation is not a device stop receipt:
+a late callback or unknown effect requires reconciliation, not automatic replay.
+The single-writer guard protects the same mutable state in this process only.
+
+Specimen binds the typed spec that produced the evaluation command before it
+notifies preparation observers. It checks that intent through callback return
+and owner handoff. Equipment also binds the incoming specimen and UTM
+verification evidence while queued; display-only verification previews are
+not decision inputs. The manual Manipulation bridge owns its local state but
+uses the controller's live provider selection: a later checkpoint resolves
+the current route, and a changed in-flight native pin cannot accept a reply.
+Direct graph traces bearing a retired run ID do not enter the replacement run.
 
 ### Decision and prompt boundaries
 
@@ -152,6 +175,7 @@ registered.
 
 ```yaml
 module:
+  owner_task_lifecycle: true  # independent of inference; omitted means false
   llm:
     backend: vllm
     model: "endpoint:local-main"
@@ -213,8 +237,9 @@ values, evidence, scope and acceptance before dispatch.
 | Knowledge | Scoped evidence/retrieval/note/context choices; separately scoped source curation |
 | BO | Inspect diagnostics, retrieve context, run the configured optimizer, accept or return |
 
-These owners use the existing two-call inference lease, not the Design task
-scheduler or its journals. The pin/budget boundary covers inference only:
+Bound invocations of these owners use the same scheduler and journal. Their
+individual model calls use the separate two-call inference lease without
+creating Design-style child tasks. The pin/budget boundary covers inference only:
 fabrication, robot and equipment execution stay outside it. Existing owner
 artifacts retain their decision records. Manipulation's dotted execution IDs
 use explicit native aliases; the aliases do not expose arbitrary drivers.
@@ -222,7 +247,9 @@ use explicit native aliases; the aliases do not expose arbitrary drivers.
 Module contexts require matching owner configuration. Standalone setup,
 source-curation and recovery contexts load the installed owner's declaration
 from the bound runtime path. Cross-owner reviews bind the destination module;
-they do not inherit the caller's allowlist. No new public task endpoint exists.
+they do not inherit the caller's allowlist. Standalone setup/repair, Knowledge
+curation/intake/queries, operator memory and chat are not graph invocations.
+Guardian's scheduled graph tick does not wrap inline interlocks, stop or approval.
 
 Knowledge binds live analysis/applicability before intake and checks them
 before note publication; BO binds live objective, settings and observations
@@ -274,6 +301,17 @@ replacing an active journal directory invalidates its reference; later events
 are not redirected into the replacement.
 Detailed decision evidence stays in existing owner artifacts.
 
+`GET /api/runs/{run_id}` adds read-only `task_snapshots` for a verified active
+or saved run. Live records overlay durable records of the same task. Allowed
+fields are schema version, task/parent/run/module/invocation/node identifiers,
+input and graph revisions, name, loop/depth, sequence, status, event type and
+unconfirmed journal status where present. No effect state, prompt, inputs,
+result, credential or endpoint destination is projected. Stale run events are
+discarded before persistence. A read cannot resume, cancel, or dispatch work;
+recent-event history and live SSE are not durable cursor replay. Only a
+newline-terminated journal row survives as committed metadata. A returned
+owner result can coexist with an unconfirmed post-admission journal write.
+
 The task receipt's `endpoint_revision` is an opaque stamp of selected routing
 coordinates (provider, registration, configured destination, wire model and
 management target). Equivalent coordinates produce the same stamp **within
@@ -285,7 +323,7 @@ a pending task through a separate, private comparison.
 
 An omitted declaration or `enabled: false` retains the previous decision loop
 and routing policy. Deterministic test mode without forced inference still
-bypasses the harness.
+bypasses the inference harness; owner tracking remains independent.
 
 The first configured route is pinned at admission. An explicit module pin wins;
 otherwise the normal route's first destination can be the configured OpenAI
@@ -297,14 +335,13 @@ before its result is returned. A superseded binding cannot authorize a handoff.
 Failed requests and binding changes do not retry on a different endpoint.
 Model names alone do not identify registrations. If the initial registered
 route is missing or invalid, Design returns its normal invalid decision for
-owner review: no model call, no submitted task and no task receipt.
+owner review: no model call or decision-child receipt; the graph invocation can still be tracked.
 
 ## Limitations and Known Gaps
 
-The scheduler does not add public task HTTP/SSE, automatic summarization, an
+The scheduler does not add task-control routes, durable SSE, automatic summarization, an
 additional LLM pass, or a general shell. Native integration does not cover
-every text response or ToolRegistry operation, and only Design uses the full
-scheduled-task/journal boundary. Provider support for native tools is required.
+every text response or ToolRegistry operation. Provider support for native tools is required.
 
 When a run goes idle its journal writer closes. The next task scans the journal
 for its last sequence number before appending. Repeated idle periods in a long
@@ -313,7 +350,9 @@ bounded cache is deferred until measured run sizes or loop latency warrant it.
 
 ## Verification
 
-This reference covers the local uncommitted working tree. The
+See the [isolated lifecycle validation](evidence/owner_task_lifecycle_validation.md)
+for the initial software boundary at `81c4755` and the final intent, input
+and routing checks at `f2abea5`. The
 [owner-native and cache record](evidence/all_agent_native_kv_validation.md)
 distinguishes offline regressions, real-model probes and operating application.
 

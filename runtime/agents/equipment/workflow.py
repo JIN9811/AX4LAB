@@ -16,7 +16,7 @@ from pathlib import Path
 from PIL import Image
 
 from agents.base_agent import AgentResult
-from agents.equipment.decision import decide_equipment
+from agents.equipment.decision import _NativeReviewHistory, decide_equipment
 from backends.llm_backend import LLMImageInput, MAX_LLM_IMAGE_BYTES
 from policies.guardian_gate import equipment_skill_recovery_gate, gate_blocks_execution
 from utils.agent_artifact_archive import record_tool_artifact
@@ -394,6 +394,7 @@ async def run_decided_workflow(agent, state, ctx, flow):
         checkpoint['workflow_execution_id'] = execution_id
         checkpoint.pop('flow_execution_id', None)
     decisions, diagnostics = [], []
+    review_history = _NativeReviewHistory()
     result = retry_result
     attempts = 0
     def valid():
@@ -422,6 +423,7 @@ async def run_decided_workflow(agent, state, ctx, flow):
         # execution/approval/stop authority. Token/UI telemetry can change during
         # inference without invalidating an otherwise identical proposal.
         decision = await decide_equipment(deepcopy(state), ctx, phase=phase, context=context,
+            review_history=review_history,
             proposals={name: {"proposal_id": _digest([execution_id, phase, len(decisions), context]), **args}
                        for name, args in proposals.items()}, images=images, valid=valid)
         decisions.append(decision)
@@ -509,7 +511,13 @@ async def run_decided_workflow(agent, state, ctx, flow):
                     transition("RECOVERING", checkpoint=checkpoint,
                         recovery={"attempts": attempts, "operation": operation, "promotion_status": "candidate_only"})
                     if choice == "recover_wait":
-                        await asyncio.sleep(0 if agent._effective_runtime_mode(state) == "test" else 1)
+                        from agents.harness.tasks import current_task_context
+                        owner = current_task_context()
+                        timer = asyncio.sleep(0 if agent._effective_runtime_mode(state) == "test" else 1)
+                        if owner:
+                            await owner.wait_for_tool(timer)
+                        else:
+                            await timer
                         recovery_result = {"ok": True, "operation": "wait", "actuation_performed": False}
                     else:
                         action = ({"action": "press", "key": "esc", "presses": 1} if choice == "recover_dismiss"

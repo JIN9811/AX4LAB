@@ -45,6 +45,8 @@ import httpx
 
 from agents.base_agent import AgentContext, primary_planning_backend
 from agents.execution_graph import EXECUTION_TRACE_SCHEMA
+from agents.harness.projection import (current_task_event_payload, is_task_identifier, project_task_metadata,
+                                       task_event_message, task_event_type)
 from agents.bo.agent import BOAgent
 from agents.design.agent import DesignAgent
 from agents.registry import AgentRegistry
@@ -121,6 +123,10 @@ PLANNING_TRANSCRIPT_PAGE_LIMIT = 160
 PLANNING_TRANSCRIPT_MAX_PAGE_LIMIT = 240
 PLANNING_RESUME_CONTEXT_KEY = "_planning_resume_context"
 _DISPLAY_OWNER_CATALOG: ContextVar = ContextVar("display_owner_catalog", default=None)
+_TASK_EVENT_ID = re.compile(r"evt-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{4}")
+_TASK_EVENT_TIME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}"
+                              r"(?:\.[0-9]{1,6})?(?:Z|[+-][0-9]{2}:[0-9]{2})")
+_TASK_EVENT_STAGES = frozenset(stage.value for stage in Stage)
 EMERGENCY_STOP_INTERRUPTED_RUNTIME_KEY = "_emergency_stop_interrupted_runtime"
 ACTIVE_SAFETY_SOURCES_KEY = "active_safety_sources"
 PLC_SAFETY_SOURCE = "plc_pb2"
@@ -130,6 +136,16 @@ GUI_ESTOP_SAFETY_SOURCE = "gui_estop"
 PLC_RECOVERABLE_SAFETY_SOURCES = frozenset(
     {PLC_SAFETY_SOURCE, RUNTIME_TERMINAL_SAFETY_SOURCE, GUI_ESTOP_SAFETY_SOURCE}
 )
+
+
+def _task_event_timestamp(value: Any) -> str:
+    if type(value) is not str or _TASK_EVENT_TIME.fullmatch(value) is None:
+        return ""
+    try:
+        datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return ""
+    return value
 
 
 @dataclass(slots=True)
@@ -225,6 +241,8 @@ class MainController:
         self._deps.agent_context.on_model_call = self._on_model_call
         self._deps.agent_context.on_tool_event = self._on_tool_event
         self._deps.agent_context.emit_execution_event = self._emit_agent_execution_event
+        if isinstance(self._deps.agent_context, AgentContext):
+            self._deps.agent_context.owner_current_state = lambda: self._state
         self._lhs_publication_lock = asyncio.Lock()
         # Optional presentation-only sink. It must never await or execute controls.
         self.review_event_sink = None
@@ -934,6 +952,10 @@ class MainController:
 
     async def _broadcast_controller_event(self, event: dict[str, Any]) -> None:
         """Persist and broadcast a controller-origin Runtime IDE event."""
+        if task_event_type(event):
+            event = self._current_task_envelope(event)
+            if event is None:
+                return
         self._log_controller_event(event)
         await self._broadcast_event(event)
 
@@ -1046,6 +1068,24 @@ class MainController:
 
     def _compact_event_for_buffer(self, event: dict[str, Any]) -> dict[str, Any]:
         """Store display-sized events in RAM; durable evidence remains in logs/artifacts."""
+        kind = task_event_type(event)
+        if kind:
+            payload = project_task_metadata(event.get("payload"))
+            graph_id = event.get("graph_id")
+            event_id = event.get("event_id")
+            ts = _task_event_timestamp(event.get("ts"))
+            timestamp = _task_event_timestamp(event.get("timestamp"))
+            status = payload.get("status", "")
+            level = "ERROR" if status == "failed" else "WARNING" if status == "cancelled" else "INFO"
+            event = {**event, "type": kind, "event_type": kind, "message": task_event_message(payload),
+                     "event_id": event_id if type(event_id) is str and _TASK_EVENT_ID.fullmatch(event_id) else "",
+                     "ts": ts or timestamp, "timestamp": timestamp or ts,
+                     "level": level, "severity": level.lower(),
+                     "graph_id": graph_id if is_task_identifier(graph_id) else "atr_closed_loop",
+                     "node_id": payload.get("node_id", ""), "module_id": payload.get("module_id", ""),
+                     "status": status, "agent": ""}
+        else:
+            payload = self._compact_event_payload_for_display(event.get("payload", {}))
         compact = {
             "event_id": event.get("event_id", ""),
             "run_id": event.get("run_id", ""),
@@ -1063,11 +1103,30 @@ class MainController:
             "module_id": event.get("module_id", ""),
             "agent": event.get("agent", ""),
             "status": event.get("status", ""),
-            "payload": self._compact_event_payload_for_display(event.get("payload", {})),
+            "payload": payload,
         }
         return {key: value for key, value in compact.items() if value not in (None, "")}
 
+    def _current_task_envelope(self, event: dict[str, Any]) -> dict[str, Any] | None:
+        run_id = self._state.run_id
+        if event.get("run_id") != run_id or current_task_event_payload(event, run_id) is None:
+            return None
+        experiment_id = event.get("experiment_id")
+        stage = event.get("timestamp_stage")
+        # A task event is only attempt metadata, not a state or review snapshot.
+        return self._compact_event_for_buffer({
+            **event,
+            "experiment_id": (experiment_id if is_task_identifier(experiment_id)
+                              and experiment_id == self._state.experiment_id else ""),
+            "timestamp_stage": (stage if is_task_identifier(stage)
+                                and (stage in _TASK_EVENT_STAGES or stage == self._state.stage.value) else ""),
+        })
+
     async def _broadcast_event(self, event: dict[str, Any]) -> None:
+        if task_event_type(event):
+            event = self._current_task_envelope(event)
+            if event is None:
+                return
         review_sink = getattr(self, "review_event_sink", None)
         if review_sink is not None:
             try:
@@ -2623,11 +2682,21 @@ class MainController:
     async def _emit_agent_execution_event(self, event: dict[str, Any]) -> None:
         """Publish one redacted executable-module trace through controller events."""
         payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
+        kind = task_event_type(event)
+        if kind:
+            # Check ownership before the control plane can stamp a different run.
+            payload = current_task_event_payload(event, self._state.run_id)
+            if payload is None:
+                return
+        elif payload.get("schema") == EXECUTION_TRACE_SCHEMA and any(
+            run and run != self._state.run_id for run in (event.get("run_id"), payload.get("run_id"))
+        ):
+            return  # A retired operation may still emit its final failure trace.
         if event.get("type") in {"agent.attention_requested", "design.candidate_ready"} and payload.get("run_id") != self._state.run_id:
             return
         status = str(payload.get("status") or "")
         await self._emit_control_event(
-            str(event.get("type") or "execution.trace"),
+            kind or str(event.get("type") or "execution.trace"),
             f"{payload.get('module_id', 'module')} {payload.get('node_id', 'graph')}: {status}",
             deepcopy(payload),
             level="ERROR" if status == "failed" else "WARNING" if status == "cancelled" else "INFO",
@@ -2645,6 +2714,8 @@ class MainController:
             stage,
             state=self._state,
             execution_event_emitter=self._emit_agent_execution_event,
+            is_current_state=lambda s: s is self._state,
+            current_module=lambda: self._execution_owner_modules.get(agent_name),
         )
 
     async def _activate_captured_setup(self, store: SetupStore | None, proposal_ids: list[str]) -> dict | None:

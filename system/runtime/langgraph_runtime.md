@@ -23,8 +23,8 @@ source_of_truth:
   - runtime/agents/design/execution.py
   - runtime/app/main.py
   - runtime/web/static/runtime_ide.js
-last_verified: 2026-12-07
-verified_against: fd4619f4c440f9023ccf4be6e7a8718b8e2b6166
+last_verified: 2026-12-08
+verified_against: 81c475537d68950ee81287aade9629dfbbad328a
 related_docs:
   - system/runtime/current_code_snapshot.md
   - system/runtime/closed_loop_and_pages_reference.md
@@ -438,10 +438,10 @@ and [`_module_internal_steps`](../../runtime/orchestrator/langgraph_runtime.py).
 `LangGraphRunLoop` loads `graphs/modules/*/module.yaml` for every stage referenced by the active graph. The module file is not only a UI document: the runtime wraps `AgentContext` with a stage-scoped `ModuleRuntimeContext` before calling `BaseAgent.run(state, ctx)`.
 
 Bootstrap attaches one two-slot `HarnessCoordinator` to the shared `AgentContext`.
-Module contexts read their own typed `module.harness` settings while sharing
-that coordinator. The declaration is disabled by default; Design is the only
-current adopter. When enabled, `design.decide` runs its existing decision loop
-as one task, bound to the originating module, graph invocation, and run/cycle.
+All ten installed owners set `module.owner_task_lifecycle: true`; the default
+for other declarations is false. The owner invocation returns its original typed
+result. Independent `module.harness` settings control inference; an eligible
+`design.decide` runs as a child of its tracked invocation.
 The task limit is separate from the inference lease and does not parallelize
 outer LangGraph stages. See the [Agent Harness Reference](agent_harness.md).
 
@@ -451,7 +451,7 @@ Applied at execution time:
 - `module.llm_role`: overrides the task route used by `ctx.complete(...)` for that stage.
 - `module.llm.backend`: selects the backend branch such as `vllm` or `ollama` without changing global backend selection.
 - `module.llm.model` / `module.llm.primary`: overrides the primary model selected by the router.
-- `module.llm.fallback`: overrides the fallback model for the stage's ordinary routing. An enabled Design harness session requires the first configured route to resolve to a registered endpoint and does not fall back.
+- `module.llm.fallback`: overrides ordinary stage routing. Pinned native decisions and enabled Design sessions require the first configured route to be registered and do not switch destinations after failure.
 - `module.prompt.system`: overrides the system prompt for the stage.
 - `module.prompt.developer`: is prepended as module-scoped developer guidance to the user prompt because current backends expose a system/user prompt interface.
 - `module.timeout_s`: applies to the stage LLM call when the agent does not pass an explicit timeout.
@@ -565,7 +565,7 @@ They also include Runtime IDE aliases:
 
 `type` follows the Runtime IDE schema where possible, for example `run.created`, `graph.compiled`, `graph.validation_failed`, `run.started`, `node.started`, `node.completed`, `node.failed`, `node.retrying`, `edge.traversed`, `artifact.created`, `module.graph.started`, `module.step.planned`, `module.step.started`, `module.step.completed`, `module.step.failed`, `module.graph.completed`, `module.graph.failed`, `run.completed`, `run.failed`, and `run.stopped`. The legacy `event_type` remains for current dashboard compatibility.
 
-Enabled Design also emits `execution.task.*` lifecycle records through the
+Bound owner invocations and admitted Design children emit `execution.task.*` records through the
 existing run event bus. The payload carries the actual graph revision, node ID,
 run/cycle and invocation. These are task records, not `execution.node.*` graph
 traces or stage transitions; a task's completion does not authorize a handoff.
@@ -902,6 +902,9 @@ and downstream agents see the same state after page refresh or new GUI window.
   its Guardian gates, not by graph compilation alone.
 
 ## Verification
+
+The [owner lifecycle validation](evidence/owner_task_lifecycle_validation.md)
+records isolated checks against the graph-owner and run-read implementation at `81c4755`.
 
 The harness context, task event and Design merge contracts were inspected on
 2026-12-07 against `fd4619f4c440f9023ccf4be6e7a8718b8e2b6166`. See the

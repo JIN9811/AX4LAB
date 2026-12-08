@@ -58,12 +58,15 @@ def test_source_maintenance_receipts_are_separate_and_validated():
 def test_harness_package_import_closure_has_positive_distribution_selection():
     contract = json.loads((RUNTIME / 'distribution-files.json').read_text())
     modules = {'agents/harness/' + name + '.py' for name in
-               ('__init__', 'tasks', 'journal', 'context', 'session', 'integration')}
+               ('__init__', 'tasks', 'journal', 'context', 'session', 'integration', 'owner_decision',
+                'owner_lifecycle', 'projection')}
     modules.add('backends/tool_calling.py')
     assert 'agents.harness' in contract['packages']
     assert modules <= set(contract['wheel']) and modules <= set(contract['sdist'])
     checks = {'tests/unit/test_agent_harness_' + name + '.py' for name in ('tasks', 'session', 'integration')}
     checks.update({'tests/unit/test_design_native_tools.py', 'tests/unit/test_native_tool_calls.py'})
+    checks.update({'tests/unit/test_owner_task_lifecycle.py', 'tests/unit/test_owner_task_projection.py',
+                   'tests/unit/test_owner_adapter_contract.py', 'tests/integration/native_loop_wire.py'})
     assert checks <= set(contract['sdist']) and not checks.intersection(contract['wheel'])
 
 
@@ -225,6 +228,7 @@ for name in ('Pyautogui_server_for_window.bridge.computer_use_contract',
              'Pyautogui_server_for_window.bridge.computer_use_runtime',
              'utils.equipment_computer_use_settings', 'agents.equipment.computer_use',
              'agents.harness.integration', 'agents.harness.tasks', 'agents.harness.session',
+             'agents.harness.owner_lifecycle', 'agents.harness.projection',
              'backends.tool_calling',
              'device_bridges.serial_communication.host'):
     module = importlib.import_module(name)

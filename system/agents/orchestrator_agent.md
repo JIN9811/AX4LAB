@@ -7,6 +7,7 @@ audience: [researcher, operator, developer, maintainer]
 scope: [agents, orchestrator, control_plane, experimental_setup]
 summary: Current contract for bounded Orchestrator decisions, dynamic Experimental Setup, Chat editing, handoffs, and next-run application.
 source_of_truth:
+  - runtime/agents/harness/owner_lifecycle.py
   - runtime/agents/core/orchestrator/agent.py
   - runtime/agents/core/orchestrator/capabilities.py
   - runtime/agents/core/orchestrator/decision.py
@@ -22,8 +23,8 @@ source_of_truth:
   - runtime/orchestrator/setup_application.py
   - runtime/orchestrator/langgraph_runtime.py
   - runtime/graphs/modules/orchestrator/module.yaml
-last_verified: 2026-09-29
-verified_against: dd0d772
+last_verified: 2026-12-08
+verified_against: 81c475537d68950ee81287aade9629dfbbad328a
 related_docs:
   - system/agents/README.md
   - system/agents/agent_api_connection_matrix.md
@@ -115,6 +116,9 @@ An accepted setup change is captured and read back when a **new** run starts;
 it does not alter the current run or a later cycle in that run.
 
 ## Internal Workflow
+
+A bound graph invocation uses the [shared owner task](../runtime/agent_harness.md).
+Standalone Setup, repair, review and authoring requests do not create that task.
 
 ### Editable Runtime IDE Structure
 
@@ -338,6 +342,10 @@ operating GUI service claim.
   or continuation.
 
 ## Artifacts and Verification
+
+The graph-task boundary was checked at `81c4755`; see the [isolated lifecycle
+record](../runtime/evidence/owner_task_lifecycle_validation.md). Other dated
+verification below retains its original scope.
 
 ### Executable IDE boundary
 

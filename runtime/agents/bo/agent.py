@@ -2096,6 +2096,8 @@ class BOAgent(BaseAgent):
         state: OrchestratorState,
         ctx: AgentContext,
         settings: dict[str, Any],
+        *,
+        verify_admission=None,
     ) -> AgentResult:
         from agents.bo.execution import default_bo_execution_graph, execute_bo_graph
         await self.request_attention(state, ctx, "handoff")
@@ -2106,6 +2108,7 @@ class BOAgent(BaseAgent):
             state,
             ctx,
             settings=settings,
+            verify_admission=verify_admission,
             graph=execution_graph_from_context(ctx, "bo", default_bo_execution_graph),
             emit=execution_event_emitter(ctx),
         )
@@ -2126,6 +2129,19 @@ class BOAgent(BaseAgent):
     @archive_agent_run
     async def run(self, state: OrchestratorState, ctx: AgentContext) -> AgentResult:
         """Run the guarded owner graph with this run's validated settings."""
+        settings = self._run_settings(state)
+
+        def verify_admission():
+            # JSON distinguishes boolean/numeric replacements that Python dict
+            # equality would admit (e.g. budget 1 == True).
+            if json.dumps(self._run_settings(state), sort_keys=True, allow_nan=False) != json.dumps(
+                    settings, sort_keys=True, allow_nan=False):
+                raise ValueError("BO settings changed before graph admission")
+
+        return await self._execute(state, ctx, settings, verify_admission=verify_admission)
+
+    @staticmethod
+    def _run_settings(state: OrchestratorState) -> dict:
         current = state.run_metadata.get("bo_settings")
         settings = deepcopy(current) if isinstance(current, dict) else {}
         if not settings:
@@ -2142,4 +2158,4 @@ class BOAgent(BaseAgent):
                 for key in ("strategy", "strategy_control", "acquisition", "budget", "bo_backend"):
                     if key in previous:
                         settings[key] = deepcopy(previous[key])
-        return await self._execute(state, ctx, settings)
+        return settings

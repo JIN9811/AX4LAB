@@ -45,6 +45,7 @@ import yaml
 from agents.base_agent import AgentContext, AgentResult
 from agents.harness.context import ContextBudgetExceeded
 from agents.harness.integration import decision_endpoint, endpoint_pinned, prepare_backend_call
+from agents.harness.projection import current_task_event_payload, task_event_type
 from agents.registry import AgentRegistry
 from agents.core.orchestrator.capabilities import OwnerCatalog
 from utils.runtime_paths import current_paths, _resolve_reference
@@ -479,6 +480,8 @@ class ModuleRuntimeContext:
         tool_call_recorder: Callable[[dict[str, Any]], None] | None = None,
         decision_context_factory: Callable[[Stage], Any] | None = None,
         execution_event_emitter: Callable[[dict[str, Any]], Any] | None = None,
+        is_current_state: Callable[[OrchestratorState], bool] | None = None,
+        current_module: Callable[[], dict] | None = None,
     ) -> None:
         self._base = base
         self._decision_context_factory = decision_context_factory
@@ -489,6 +492,10 @@ class ModuleRuntimeContext:
             module_config = self._module  # Session bindings cannot alias a caller's mutable draft.
         self._stage = stage
         self._state = state
+        self._is_current_owner_state = is_current_state
+        self._current_owner_module = current_module
+        if type(self._module.get("owner_task_lifecycle", False)) is not bool:
+            raise ValueError("owner_task_lifecycle must be a boolean")
         self._gate_recorder = gate_recorder
         self._tool_call_recorder = tool_call_recorder
         self._execution_event_emitter = execution_event_emitter
@@ -580,6 +587,22 @@ class ModuleRuntimeContext:
         if (scope.module_id != self._module.get("id") or
                 self._state is not None and (self._state.run_id, self._state.loop_count) != (scope.run_id, scope.loop_index)):
             raise ValueError("Harness invocation differs from its module or current experiment cycle")
+
+    def owner_task_binding(self, owner):
+        if self._module.get("id") != owner:
+            # A module step may invoke another registered owner. Keep existing
+            # step tools/prompts while using that owner's installed lifecycle policy.
+            resolve = getattr(self._base, "owner_task_binding", None)
+            return resolve(owner) if resolve else None
+        if not self._module.get("owner_task_lifecycle"):
+            return None
+        if self._current_owner_module and self._current_owner_module() != self._module:
+            raise ValueError("Owner lifecycle module binding changed")
+        return self._module
+
+    def owner_state_is_current(self, state):
+        return ((self._state is None or self._state is state) and
+                (self._is_current_owner_state is None or self._is_current_owner_state(state)))
 
     def runtime_module_config(self) -> dict[str, Any]:
         """Return the stage module config visible to agents that opt in."""
@@ -994,6 +1017,8 @@ class LangGraphRunLoop:
             stage,
             active_internal_step=active_internal_step,
             state=self._state,
+            is_current_state=lambda s: self._state is s and (not self._is_current_state or self._is_current_state(s)),
+            current_module=lambda: self._module_configs.get(stage.value),
             gate_recorder=self._record_guardian_gate_snapshot,
             tool_call_recorder=self._record_tool_call_snapshot,
             decision_context_factory=self._context_for_stage,
@@ -1010,6 +1035,8 @@ class LangGraphRunLoop:
             module,
             stage,
             state=self._state,
+            is_current_state=lambda s: self._state is s and (not self._is_current_state or self._is_current_state(s)),
+            current_module=lambda: self._owner_module_configs.get(agent_name),
             gate_recorder=self._record_guardian_gate_snapshot,
             tool_call_recorder=self._record_tool_call_snapshot,
             decision_context_factory=self._context_for_stage,
@@ -1019,7 +1046,16 @@ class LangGraphRunLoop:
     async def _emit_execution_event(self, event: dict[str, Any]) -> None:
         """Publish internal execution through the existing run event bus."""
         payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
-        event_type = str(event.get("type") or "execution.trace")
+        kind = task_event_type(event)
+        if kind:
+            # The graph bus logs/archives before controller dispatch. A retired
+            # loop must drop its task events here, even if its old state matches.
+            if self._is_current_state is not None and not self._is_current_state(self._state):
+                return
+            payload = current_task_event_payload(event, self._state.run_id)
+            if payload is None:
+                return
+        event_type = kind or str(event.get("type") or "execution.trace")
         status = str(payload.get("status") or "")
         await self._emit(
             event_type=event_type,
@@ -3667,7 +3703,9 @@ class LangGraphRunLoop:
             retry_policy = self._module_retry_policy(module_runtime)
             max_attempts = int(retry_policy["max_attempts"])
             backoff_s = float(retry_policy["backoff_s"])
-            automatic_retry_allowed = self._automatic_stage_retry_allowed(stage)
+            from agents.harness.tasks import OwnerEffectNotReplayable
+            automatic_retry_allowed = (not isinstance(exc, OwnerEffectNotReplayable)
+                                       and self._automatic_stage_retry_allowed(stage))
             if automatic_retry_allowed and should_retry(self._state, stage.value, max_attempts):
                 retry_count = bump_retry(self._state, stage.value)
                 action = recovery_action(stage.value, str(exc))

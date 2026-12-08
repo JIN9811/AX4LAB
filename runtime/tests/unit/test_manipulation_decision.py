@@ -326,6 +326,7 @@ async def test_clearance_handoff_requires_manipulation_after_vision(tmp_path, mo
     tools = ReplayTools(s)
     tools.status, tools.home = "COMPLETED", True
     model = Model(None if accept else "return_to_owner")
+    model.artifact_run_root = str(tmp_path / "runs")
     model.tools = tools
     async def visual(*args): return {"status": "accepted", "scope_valid": True}
     monkeypatch.setattr(vision_decision, "review_visual_evidence", visual)

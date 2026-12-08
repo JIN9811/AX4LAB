@@ -471,6 +471,7 @@ async def test_clearance_model_disagreement_prevents_analysis_after_completed_re
         if outcome == "terminal": execution.update(state="error", success=False, failure_code="UTM_CLEAR_PENDING_TIMEOUT")
         if outcome == "scope": execution["session_id"] = "replacement"
     model = Model("return_to_owner" if outcome == "reject" else "accept_visual_evidence", change=during_review)
+    model.artifact_run_root = str(tmp_path / "runs")
     model.tools = tools
     result = await VisionAgent().run(state, model)
     assert not result.success
@@ -486,7 +487,7 @@ async def test_clearance_model_disagreement_prevents_analysis_after_completed_re
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("detector_status", ["unknown", "occupied"])
-async def test_model_acceptance_does_not_override_clearance_detector_gate(capture, detector_status):
+async def test_model_acceptance_does_not_override_clearance_detector_gate(capture, detector_status, tmp_path):
     """Archived unknown images may look empty to a model; only code owns clearance."""
     from agents.vision.agent import VisionAgent
     from tests.unit.test_utm_clear_cycle import state_with_placement, equipment_data, ReplayTools
@@ -509,6 +510,7 @@ async def test_model_acceptance_does_not_override_clearance_detector_gate(captur
         return result
     tools.call = call
     model = Model("accept_visual_evidence")
+    model.artifact_run_root = str(tmp_path / "runs")
     model.tools = tools
     result = await VisionAgent().run(state, model)
     assert result.data["vision_decision"]["status"] == "accepted"

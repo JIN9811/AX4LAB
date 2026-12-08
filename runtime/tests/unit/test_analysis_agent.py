@@ -180,7 +180,9 @@ async def test_analysis_agent_reads_utm_csv_file(tmp_path: Path) -> None:
     )
     equipment = {"ok": True, "tool": "equipment.pyautogui.run", "result_file": str(csv_path)}
 
-    result = await AnalysisAgent().run(_state(equipment_result=equipment), _CtxStub())
+    ctx = _CtxStub()
+    ctx.paths = SimpleNamespace(run_root=tmp_path / "runs")
+    result = await AnalysisAgent().run(_state(equipment_result=equipment), ctx)
 
     analysis = result.data["analysis"]
     assert analysis["ok"] is True

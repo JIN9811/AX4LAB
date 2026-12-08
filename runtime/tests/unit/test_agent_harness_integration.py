@@ -32,9 +32,10 @@ MODULE = {"id": "design", "handler": "agent.design_agent"}
 @pytest.mark.parametrize("settings", [ENABLED, {**ENABLED, "tool_protocol": "native"}])
 def test_typed_harness_disabled_by_default_and_roundtrips(settings):
     assert not getattr(ModuleConfig(**MODULE).harness, "enabled", False)
+    assert ModuleConfig(**MODULE).owner_task_lifecycle is False
     assert ModuleConfig(**MODULE, harness={"enabled": False}).harness.enabled is False
     svc, draft = package_service(), package_payload()
-    draft["module_configurations"] = {"design": {"module": {**MODULE, "harness": settings}}}
+    draft["module_configurations"] = {"design": {"module": {**MODULE, "harness": settings, "owner_task_lifecycle": True}}}
     exported = svc.export_experimental(draft)
     assert exported["ok"], exported
     imported = svc.import_experimental(exported["package"])

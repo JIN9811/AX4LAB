@@ -156,7 +156,7 @@ High-Level은 작업 판단을, Middle-Level은 절차 감독을, Low-Level 도�
 ![High-Level 판단, Middle-Level 절차, Low-Level 도구와 공통으로 적용되는 Guardian/Safety 및 Knowledge/Evidence](assets/presentation/agent-architecture.webp)
 
 - 제어 계층별 책임과 공유 근거 — [제어 모델](../system/runtime/three_level_control_model.md).
-- 모델 응답과 작업 실행의 경계 — [에이전트 하네스](concepts/agent_harness.ko.md), [선택형 Design 판단 태스크 레퍼런스](../system/runtime/agent_harness.md).
+- 모델 응답과 작업 실행의 경계 — [에이전트 하네스](concepts/agent_harness.ko.md), [그래프 호출 태스크와 판단 런타임](../system/runtime/agent_harness.md).
 
 ### 장비 연동
 

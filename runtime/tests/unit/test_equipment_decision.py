@@ -580,6 +580,7 @@ async def test_equipment_route_preserves_model_but_has_own_complete_json_output_
         async def __aenter__(self): return self
         async def __aexit__(self, *args): pass
         async def post(self, url, *, json, headers):
+            assert str(url) == "https://equipment.invalid/v1/chat/completions"
             payloads.append(deepcopy(json))
             prompt = json["messages"][1]["content"]
             if "CONTEXT:\n" in prompt:
@@ -599,12 +600,16 @@ async def test_equipment_route_preserves_model_but_has_own_complete_json_output_
     configuration = yaml.safe_load((root / "configs/models.yaml").read_text())
     router = ModelRouter(configuration)
     backend = VLLMBackend()
+    backend._endpoint_routes = {"local-main": {"id": "local-main", "provider": "vllm",
+        "base_url": "https://equipment.invalid/v1", "model": "fixture-equipment", "management_id": "",
+        "capabilities": {"text": True, "vision": True}}}
     base = AgentContext(model_router=router, primary_backend=backend, fallback_backend=backend,
         rag=None, experiment_db=None, failure_memory=None, tools=ToolRegistry(),
         force_real_llm_in_test=True, active_backend="vllm")
     s = state()
     if module_owned:
         module = yaml.safe_load((root / "graphs/modules/equipment/module.yaml").read_text())["module"]
+        module["harness"] = {"enabled": False, "tool_protocol": "json"}
         ctx = ModuleRuntimeContext(base, module, Stage.EQUIPMENT, state=s)
     else:
         ctx = base
@@ -620,6 +625,362 @@ async def test_equipment_route_preserves_model_but_has_own_complete_json_output_
     await base.complete("tool_formatting", "format a legacy command")
     legacy_payload = payloads[-1]
     assert legacy_payload["max_tokens"] == 96
-    assert legacy_payload["model"] == equipment_payload["model"]
-    assert legacy_payload["metadata"]["role"] == equipment_payload["metadata"]["role"] == "e4b"
+    assert legacy_payload["model"] == equipment_payload["model"] == "fixture-equipment"
+    assert router.select("tool_formatting").primary == router.select("equipment_workflow_decision").primary == "endpoint:local-main"
+    assert legacy_payload["metadata"]["role"] == equipment_payload["metadata"]["role"] == configuration["task_routes"]["equipment_workflow_decision"]
     assert not base.tools.list_tools()
+
+
+@pytest.mark.asyncio
+async def test_registered_native_equipment_selection_preserves_schema_and_budget(monkeypatch, tmp_path):
+    from test_owner_native_decisions import route
+    from agents.equipment.decision import decide_equipment
+    def choose(offered, step):
+        assert step == 1
+        props = offered["execute_stacked_workflow"]["properties"]
+        return "execute_stacked_workflow", {"proposal_id": props["proposal_id"]["enum"][0],
+            "revision": props["revision"]["enum"][0], "reason": "Configured fixture flow.",
+            "evidence_refs": props["evidence_refs"]["items"]["enum"]}
+    s = state()
+    ctx, posts = route("equipment", tmp_path, monkeypatch, choose, state=s)
+    context, proposals = inputs()
+    result = await decide_equipment(s, ctx, phase="select", context=context, proposals=proposals)
+    assert result["status"] == "accepted"
+    post, = posts
+    assert post["model"] == "same-model" and 96 < post["max_tokens"] <= 768
+    assert post["tool_choice"] == "auto" and post["parallel_tool_calls"] is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("oversized_current", [False, True])
+async def test_native_equipment_reads_handoff_not_design_source_history(monkeypatch, tmp_path, oversized_current):
+    from agents.equipment.decision import decide_equipment
+    from test_owner_native_decisions import route
+    s = state()
+    def choose(offered, step):
+        props = offered["request_operator"]["properties"]
+        return "request_operator", {"proposal_id": props["proposal_id"]["enum"][0],
+            "reason": "Stop is unconfirmed.", "evidence_refs": ["task:configured"]}
+    ctx, posts = route("equipment", tmp_path, monkeypatch, choose, state=s)
+    context, proposals = inputs()
+    stop = {"status": "UNKNOWN", "session_id": "stale-session", "stop_confirmed": False,
+            "port_lease": {"released": None}}
+    if oversized_current:
+        stop["error"] = "protected-unresolved-effect-" * 3000
+    checks = {"ok": False, "reject_reasons": ["mismatched mesh bounds"]}
+    receipt = {"schema": "ax4lab.geometry_receipt.v1", "source_fingerprint": "verified-source-digest",
+        "source_files": {f"generator/{i:04}.py": f"{i:064x}" for i in range(480)},
+        "checks": checks}
+    context.update(experiment_spec={"constraints": {"force_limit_n": 17.00001}, "planning_only": True},
+        incoming_handoff={"records": {"specimen_result": {"evidence": {"design_workspace_receipt": receipt}},
+            "robot_task_result": {"identity_status": "mismatch", "missing_identity_fields": ["loop_id"],
+                "evidence": {"rollout_stop": stop}}, "utm_verifications": {"evidence": {
+                    "verification_1": {"confirmed": None, "evidence": {"rollout_stopped": False}}}}}})
+    original = deepcopy(context)
+    result = await decide_equipment(s, ctx, phase="select", context=context, proposals=proposals)
+    assert context == original and result["evidence"]["incoming_handoff"] == original["incoming_handoff"]
+    if oversized_current:
+        assert result["status"] == "review_required" and not posts
+        return
+    assert result["status"] == "accepted" and result["request"]["tool"] == "request_operator"
+    packet = json.loads(posts[0]["messages"][1]["content"].split("CONTEXT:\n")[-1])
+    assert not {"tools", "response_options"} & packet.keys()
+    assert packet["experiment_spec"] == original["experiment_spec"]
+    records = packet["incoming_handoff"]["records"]
+    assert records["robot_task_result"] == original["incoming_handoff"]["records"]["robot_task_result"]
+    assert records["utm_verifications"] == original["incoming_handoff"]["records"]["utm_verifications"]
+    shown = records["specimen_result"]["evidence"]["design_workspace_receipt"]
+    assert shown["checks"] == checks and shown["source_fingerprint"] == receipt["source_fingerprint"]
+    assert "source_files" not in shown
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("phase", ["select", "terminal_review", "recovery_review"])
+async def test_native_checkpoint_card_keeps_current_proof_and_fits_image_reserves(phase, tmp_path, monkeypatch):
+    from agents.equipment.decision import decide_equipment
+    from test_owner_native_decisions import route
+    s = state()
+    def choose(offered, step):
+        props = offered["request_operator"]["properties"]
+        return "request_operator", {"proposal_id": props["proposal_id"]["enum"][0],
+            "evidence_refs": ["task:configured"], "reason": "Conflicting scoped handoff evidence."}
+    ctx, posts = route("equipment", tmp_path, monkeypatch, choose, state=s)
+    context, proposals = inputs()
+    receipt = {"schema": "ax4lab.geometry_receipt.v1", "source_fingerprint": "a" * 64,
+        "checks": {"ok": False, "bounds_mm": [2.90001, 6.2], "reject_reasons": ["BBOX"]},
+        "source_files": {f"generator/{i}.py": f"{i:064x}" for i in range(60)},
+        "provider_metadata": {"legacy": ["build-source" * 18 + str(i) for i in range(11)]}}
+    ids = {"run_id": s.run_id, "specimen_id": "s1", "loop_id": 0}
+    signal = {"schema": "vision_signal.v1", **ids, "timestamp": "t0", "expires_at": "t1",
+        "signals": [{"schema": "vision_signal_item.v1", **ids, "signal": f"prior-{i}", "value": False,
+            "timestamp": "t0", "expires_at": "t1", "signal_id": "history-" + str(i) * 70}
+            for i in range(10)]}
+    signal["signals"][0]["specimen_id"] = "other"
+    signal["signals"][1]["expires_at"] = None
+    del signal["signals"][2]["expires_at"]
+    gates = [{"gate": "geometry", "status": "fail", "evidence": {"geometry_receipt": receipt}},
+             {"gate": "mass", "status": "fail", "evidence": {"actual": 12.91, "limit": 12.5}}]
+    report = {"digital_thread": {"geometry_receipt": receipt}, "quality_gates": gates}
+    specimen = {"specimen_fabricated": {"schema": "specimen_fabricated.v1", **ids,
+        "status": "ready", "warnings": ["nonempty"]}, "design_workspace_receipt": receipt,
+        "fabrication_report": report, "vision_verification": {"confirmed": False, "vision_signal": signal}}
+    robot = {**ids, "session_id": "session-a", "rollout_stop": {"session_id": "other",
+        "stop_confirmed": False, "status": "STOPPING", "effects_known": None}}
+    records = {key: {"identity_status": "matched", "missing_identity_fields": [], "evidence": val}
+        for key, val in (("specimen_result", specimen), ("robot_task_result", robot),
+            ("utm_verifications", {**ids, "verification_1": {"confirmed": None}}))}
+    context.update(incoming_handoff={**ids, "records": records}, experiment_spec={
+        "constraints": {"hold_above_n": 3.00001}, "planning_only": True},
+        execution={"transitions": [{"block_id": str(i), "success": False, "force": 10.0001 + i}
+                                   for i in range(8)]})
+    imgs = [LLMImageInput(data=b"synthetic", mime_type="image/png", label=str(i))
+            for i in range(("select", "terminal_review", "recovery_review").index(phase))]
+    original = deepcopy(context)
+    result = await decide_equipment(s, ctx, phase=phase, context=context, proposals=proposals, images=imgs)
+    assert result["status"] == "accepted" and result["request"]["tool"] == "request_operator"
+    assert result["evidence"]["incoming_handoff"] == original["incoming_handoff"] and context == original
+    p, = posts
+    budget = p["metadata"]["harness_budget"]
+    assert budget["prompt_utf8_bytes"] + budget.get("reserved_image_tokens", 0) <= 29696
+    content = p["messages"][1]["content"]
+    shown, _ = json.JSONDecoder().raw_decode((content if isinstance(content, str) else content[0]["text"]).split("CONTEXT:\n")[-1])
+    assert shown["experiment_spec"] == original["experiment_spec"]
+    incoming = shown["incoming_handoff"]["records"]
+    assert incoming["robot_task_result"]["evidence"] == robot
+    assert incoming["utm_verifications"] == original["incoming_handoff"]["records"]["utm_verifications"]
+    assert incoming["specimen_result"]["evidence"]["fabrication_report"]["quality_gates"][1] == gates[1]
+    assert shown["incoming_handoff"]["pickup_evidence_scope"] == "historical; not current UTM placement or robot stop"
+    assert "BBOX" in json.dumps(incoming) and "nonempty" in json.dumps(incoming)
+    assert '"other"' in json.dumps(incoming) and '"not_inherited"' in json.dumps(incoming)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("changed", [None, "input", "run", "cycle", "invocation", "untrusted"])
+async def test_terminal_review_references_only_byte_equal_previously_selected_history(changed, tmp_path, monkeypatch):
+    from agents.equipment.decision import _NativeReviewHistory, decide_equipment
+    from test_owner_native_decisions import route
+    s = state()
+    def choose(offered, step):
+        name = "execute_stacked_workflow" if step == 1 else "request_operator"
+        p = offered[name]["properties"]
+        a = {k: v["enum"][0] for k, v in p.items() if k in {"proposal_id", "revision"}}
+        return name, {**a, "reason": "Review current scope.", "evidence_refs": p["evidence_refs"]["items"]["enum"]}
+    ctx, posts = route("equipment", tmp_path, monkeypatch, choose, state=s)
+    context, proposals = inputs()
+    context.update(experiment_spec={"constraints": {"force_limit_n": 0.60001}, "planning_only": False},
+        incoming_handoff={"records": {"specimen_result": {"identity_status": "matched",
+            "evidence": {"specimen_fabricated": {"schema": "specimen_fabricated.v1", "status": "ready"},
+                "warnings": ["published warning"], "fabrication_report": {"quality_gates": [
+                    {"gate": "mass", "status": "fail", "evidence": {"actual": 21.2, "allowed": 20.0}},
+                    {"gate": "wall", "status": "pass", "evidence": {"min_wall_thickness_mm": 0.30001,
+                        "required_min_mm": 1.17, "units": "mm", "unrecognized_state": "hold",
+                        "warnings": [], "optional": None}}]}}},
+            "robot_task_result": {"identity_status": "mismatch", "evidence": {"rollout_stop": {
+                "status": "UNKNOWN", "stop_confirmed": None, "session_id": "other"}}}}})
+    history = _NativeReviewHistory()
+    selected = await decide_equipment(s, ctx, phase="select", context=context, proposals=proposals, review_history=history)
+    assert selected["request"]["tool"] == "execute_stacked_workflow"
+    if changed == "input":
+        context["experiment_spec"]["planning_only"] = 0  # Equal in Python but not identical JSON.
+    elif changed == "run":
+        s.run_id = "different-run"
+    elif changed == "cycle":
+        s.loop_count += 1
+    elif changed == "invocation":
+        history = _NativeReviewHistory()
+    elif changed == "untrusted":
+        history = {"selection": selected}
+    context["execution"] = {"cross_checks": {"artifact_hash_match": False}}
+    audited = deepcopy(context)
+    review = await decide_equipment(s, ctx, phase="terminal_review", context=context, proposals=proposals,
+        review_history=history, images=[LLMImageInput(data=b"img", mime_type="image/png")])
+    assert review["request"]["tool"] == "request_operator" and context == audited
+    c = posts[-1]["messages"][1]["content"][0]["text"]
+    packet, _ = json.JSONDecoder().raw_decode(c.split("CONTEXT:\n")[-1])
+    assert ("reviewed_selection" in packet) == (changed is None)
+    assert packet["execution"]["cross_checks"]["artifact_hash_match"] is False
+    assert packet["experiment_spec"]["constraints"]["force_limit_n"] == 0.60001
+    assert packet["incoming_handoff"]["records"]["robot_task_result"] == context["incoming_handoff"]["records"]["robot_task_result"]
+    assert "published warning" in c and "21.2" in c and "20.0" in c
+    gate = packet["incoming_handoff"]["records"]["specimen_result"]["evidence"]["fabrication_report"]["quality_gates"][1]
+    assert gate["evidence"] == {"min_wall_thickness_mm": 0.30001, "required_min_mm": 1.17, "units": "mm",
+                                "unrecognized_state": "hold", "warnings": [], "optional": None}
+
+
+@pytest.mark.parametrize("literal", [None, [0], {"$": 1}, {"shared_values": "original"}])
+def test_large_native_shared_values_decode_without_literal_collision(literal):
+    from agents.equipment.decision import _prompt_context
+    repeated = {"min_wall_thickness_mm": 0.30001, "required_min_mm": 1.17, "unit": "mm",
+        "detail": "A typed measured constraint." * 240}
+    packet = {"left": repeated, "right": repeated, "more": repeated}
+    if literal == {"shared_values": "original"}:
+        packet.update(literal)
+    else:
+        packet["literal"] = literal
+    shown = _prompt_context(packet, native=True)
+    if literal in ({"$": 1}, {"shared_values": "original"}):
+        assert shown == packet
+        return
+    table = shown["shared_values"]
+    def expand(value):
+        if literal is None and isinstance(value, list) and len(value) == 1 and type(value[0]) is int:
+            return expand(table[value[0]])
+        if isinstance(value, dict) and set(value) == {"$"}:
+            return expand(table[value["$"]])
+        if isinstance(value, dict):
+            return {key: expand(item) for key, item in value.items()}
+        if isinstance(value, list):
+            return [expand(item) for item in value]
+        return value
+    assert {key: expand(shown[key]) for key in packet} == packet
+
+
+@pytest.mark.parametrize("case", ["geometry", "flow", "vision", "literal"])
+def test_stateless_terminal_contract_is_self_contained(case):
+    from agents.equipment.decision import _prompt_context, _selection_inputs
+    checks = {"ok": True, "reject_reasons": [], "bounds_mm": [[-15.0, 0.0, 0.0], [14.9, 3, 4]],
+              "mechanical_properties": "unchecked", "wall_thickness": "unchecked", "physical_printability": "unchecked"}
+    observed = [{"signal": "pickup", "confidence": v, "experiment_id": "foreign", "stable_for_ms": i}
+                for i, v in ((300, 0.1), (1, 0.95))]
+    observed.extend([{"signal": "pickup", "confidence": None, "stable_for_ms": False}, {"signal": "pickup"}])
+    specimen = {"specimen_fabricated": {"schema": "specimen_fabricated.v1"},
+        "design_workspace_receipt": {"schema": "ax4lab.geometry_receipt.v1", "checks": checks},
+        "fabrication_report": {"quality_gates": [{"gate": "mesh", "status": "pass",
+            "evidence": {"checks": {"ok": True, "bounds_mm": [[0, 0, 0], [2, 2, 2]]}}}]},
+        "vision_verification": {"vision_signal": {"schema": "vision_signal.v1", "signals": observed}}}
+    binding = {"skill_id": "utm", "skill_version": "1"}
+    vision = {"enabled": True, "blocking": True, "task_id": "utm_pre_start"}
+    flow = [{"id": "a", "skill": binding, "vision": vision}, {"id": "b"}]
+    envelope = {"phase": "terminal_review", "incoming_handoff": {"records": {"specimen_result": {"evidence": specimen}}},
+        "flow": {"blocks": flow}, "skills": [{"block_id": "a", "binding": binding}, {"block_id": "b"}]}
+    rows = [{"id": i} for i in range(5)]
+    literal = {"encoding": "Rows inherit shared; columns align; missing_fields marks absent, not null.",
+        "shared": {}, "columns": ["id"], "rows": [[i] for i in range(5)], "missing_fields": {}}
+    if case == "literal":
+        envelope["diagnostics"] = {"literal": literal, "samples": rows, "nested": {"literal_object": literal}}
+    packet = _prompt_context(envelope, native=True, selected_checkpoint=(_selection_inputs(envelope), "selection"))
+    shown = packet["incoming_handoff"]["records"]["specimen_result"]["evidence"]
+    if case == "geometry":
+        assert shown["design_workspace_receipt"]["checks"] == checks
+    elif case == "flow":
+        assert packet["flow"]["blocks"] == flow
+        assert packet["skills"][0]["binding_ref"] == "flow.blocks[id=block_id].skill"
+        assert "binding_ref" not in packet["skills"][1]
+    elif case == "vision":
+        signals = shown["vision_verification"]["vision_signal"]["signals"]
+        rebuilt = [{"signal": name, **signals["facts"][i]} for name, i in signals["observations"]]
+        assert json.dumps(rebuilt, sort_keys=True) == json.dumps(observed, sort_keys=True)
+    else:
+        # Both literal and real list must coexist distinguishably after JSON I/O.
+        diag = json.loads(json.dumps(packet))["diagnostics"]
+        assert diag["literal"] != diag["samples"]
+        def decode(x):
+            if isinstance(x, list):
+                return [decode(i) for i in x]
+            if not isinstance(x, dict):
+                return x
+            if set(x) == {"literal_object"}:
+                return {k: decode(v) for k, v in x["literal_object"].items()}
+            if set(x) == set(literal):
+                return [{**decode(x["shared"]), **{k: decode(v) for k, v in zip(x["columns"], row)
+                    if k not in x["missing_fields"].get(str(i), [])}} for i, row in enumerate(x["rows"])]
+            return {k: decode(v) for k, v in x.items()}
+        assert decode(diag) == envelope["diagnostics"]
+
+
+def test_wire_aliases_are_lossless_and_do_not_reinterpret_literal_symbols():
+    from agents.equipment.decision import _wire_aliases
+    rows = {f"r{i}": {"current_evidence_measurement_mm": i + .0001, "quality_state_at_time_of_measurement": None,
+        "artifact_path": f"/synthetic/recording/current-scope/private-artifacts/checkpoints/file-{i}.csv"}
+        for i in range(180)}
+    legend, compact = _wire_aliases(rows)
+    assert legend and len(json.dumps([legend, compact])) < len(json.dumps(rows))
+    def expand(v):
+        if isinstance(v, str) and v.startswith("@"):
+            if "/" in v:
+                prefix, suffix = v[1:].split("/", 1)
+                return legend["dirs"][int(prefix)] + suffix
+            return legend["names"][int(v[1:])]
+        if isinstance(v, dict):
+            return {expand(k): expand(x) for k,x in v.items()}
+        if isinstance(v, list):
+            return [expand(x) for x in v]
+        return v
+    assert expand(compact) == rows
+    tricky = {**rows, "@1": ["@0/file.csv", "@0"]}
+    assert _wire_aliases(tricky) == ({}, tricky)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("check", ["camera", "phase_guidance"])
+async def test_native_wire_selection_and_terminal_observations(tmp_path, monkeypatch, check):
+    from agents.equipment.decision import _NativeReviewHistory, decide_equipment
+    from test_owner_native_decisions import route
+    from tests.integration.native_loop_wire import _equipment_packet
+    s, history = state(), _NativeReviewHistory()
+    def choose(offered, n):
+        name = "execute_stacked_workflow" if n == 1 else "request_operator"
+        fields = offered[name]["properties"]
+        return name, {**{k: f["enum"][0] for k, f in fields.items() if k in {"proposal_id", "revision"}},
+            "reason": "Check actual handoff.", "evidence_refs": fields["evidence_refs"]["items"]["enum"]}
+    ctx, posts = route("equipment", tmp_path, monkeypatch, choose, state=s)
+    context, proposals = inputs()
+    negative = {"schema": "active_cam_ejection_check.v1", "status": "not_detected",
+        "spc_autoejection_confirmed": False, "printer_execution_verified": False,
+        "execution_blocking_reason": "CURRENT_PRINTER_EXECUTION_REQUIRED", "specimen_detected": False,
+        "specimen_id": "s1", "placement_status": "not_detected", "confidence": 0.031,
+        "blocking_reason": "specimen_not_detected", "detection_failure_code": "NO_DETECTION"}
+    context["incoming_handoff"] = {"records": {"specimen_result": {"evidence": {
+        "specimen_fabricated": {"schema": "specimen_fabricated.v1", "status": "ready"},
+        "vision_completion_signal": {"confirmed": True}, "active_cam_ejection_check": negative}}}}
+    for phase in ("select", "terminal_review"):
+        result = await decide_equipment(s, ctx, phase=phase, context=context, proposals=proposals, review_history=history)
+        assert result["status"] == "accepted"
+        prompt = posts[-1]["messages"][1]["content"]
+        if check == "phase_guidance":
+            instructions = prompt.split("CONTEXT:\n")[0]
+            assert ("screen, execution and CSV" in instructions) == (phase == "terminal_review")
+        else:
+            packet = _equipment_packet(prompt)
+            assert ("reviewed_selection" in packet) == (phase == "terminal_review")
+            shown = packet["incoming_handoff"]["records"]["specimen_result"]["evidence"]
+            assert shown["vision_completion_signal"]["confirmed"] is True
+            assert shown["active_cam_ejection_check"] == negative
+
+
+def test_native_large_object_uses_only_unquoted_identifier_keys():
+    from agents.equipment.decision import _wire_object
+    from tests.integration.native_loop_wire import _equipment_packet
+    original = {"A": [None, False, {"b": 'literal ,b: and "A": escaped\\quote'}],
+        "sp ace": {"$value": "x", "@1": -2, "0": 4, "한글": "원문"}, "a.b": "a:b"}
+    text = _wire_object(original)
+    assert '{A:' in text and '"sp ace":' in text and '"@1":' in text
+    assert _equipment_packet("Object keys may be unquoted identifiers.\nCONTEXT:\n" + text) == original
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("nested", [False, True], ids=["five-literal-rows", "nested-row-tables"])
+async def test_native_http_preserves_literal_table_alongside_generated_table(tmp_path, monkeypatch, nested):
+    from agents.equipment.decision import decide_equipment
+    from test_owner_native_decisions import route
+    from tests.integration.native_loop_wire import _equipment_packet
+    s = state()
+    def choose(offered, _):
+        f = offered["request_operator"]["properties"]
+        return "request_operator", {"proposal_id": f["proposal_id"]["enum"][0], "reason": "Check source scope.",
+            "evidence_refs": ["task:configured"]}
+    ctx, posts = route("equipment", tmp_path, monkeypatch, choose, state=s)
+    context, proposals = inputs()
+    rows = [{"id": i, "state": False if i else None} for i in range(5)]
+    literal = {"encoding": "Rows inherit shared; columns align; missing_fields marks absent, not null.",
+        "shared": {}, "columns": ["id", "state"], "rows": [[r["id"], r["state"]] for r in rows], "missing_fields": {}}
+    series = ([[{"literal_object": 5 * j + i} for i in range(5)] for j in range(5)] if nested
+              else [{"literal_object": i} for i in range(5)])
+    context["diagnostics"] = {"literal": literal, "samples": rows, "series": series, "nested": {"literal_object": literal},
+        "scoped": {f"example-{i}": {"minimum_required_physical_wall_mm": i + .125,
+            "measured_wall_thickness": i + .1, "state_of_current_observation": i % 3} for i in range(180)}}
+    result = await decide_equipment(s, ctx, phase="terminal_review", context=context, proposals=proposals)
+    assert result["status"] == "accepted" and len(posts) == 1
+    prompt = posts[0]["messages"][1]["content"]
+    assert "WIRE MAP:" in prompt
+    assert _equipment_packet(prompt)["diagnostics"] == context["diagnostics"]
