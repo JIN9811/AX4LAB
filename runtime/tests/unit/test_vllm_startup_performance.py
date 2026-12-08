@@ -394,3 +394,14 @@ def test_gemma31b_context_reserves_room_for_equipment_contract_and_images() -> N
         if doc.get("kind") == "Deployment" and doc["metadata"]["name"] == "vllm-gemma4-31b")
     args = deployment["spec"]["template"]["spec"]["containers"][0]["args"]
     assert int(args[args.index("--max-model-len") + 1]) == 32768
+
+
+def test_gemma31b_launch_bounds_kv_reservation_without_shortening_context() -> None:
+    path = Path(__file__).resolve().parents[2] / "deploy" / "nemoclaw-vllm.yaml"
+    deployment = next(doc for doc in yaml.safe_load_all(path.read_text())
+        if doc.get("kind") == "Deployment" and doc["metadata"]["name"] == "vllm-gemma4-31b")
+    args = deployment["spec"]["template"]["spec"]["containers"][0]["args"]
+    assert "--kv-cache-memory-bytes" in args, "Automatic reservation consumes shared VLA memory"
+    assert int(args[args.index("--kv-cache-memory-bytes") + 1]) == 8 * 1024**3
+    assert int(args[args.index("--max-model-len") + 1]) == 32768
+    assert args[args.index("--tool-call-parser") + 1] == "gemma4"

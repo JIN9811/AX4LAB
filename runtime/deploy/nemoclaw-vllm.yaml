@@ -41,6 +41,9 @@ spec:
             - "4096"
             - --gpu-memory-utilization
             - "0.55"
+            # Bound shared-memory reservation; retain the full 32K request window.
+            - --kv-cache-memory-bytes
+            - "8589934592"
             - --generation-config
             - vllm
             - --enable-auto-tool-choice

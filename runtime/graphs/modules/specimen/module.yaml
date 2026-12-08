@@ -1,4 +1,9 @@
 module:
+  harness:
+    enabled: true
+    tool_protocol: native
+    context_window_tokens: 32768
+    allowed_tools: [inspect_fabrication_evidence, execute_fabrication, return_to_owner]
   implementation:
     schema: ax4lab.agent_module.v1
     id: specimen

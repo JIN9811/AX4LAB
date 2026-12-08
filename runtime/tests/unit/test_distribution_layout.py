@@ -26,6 +26,16 @@ def test_computer_use_distribution_contains_host_imports_and_browser_helper():
     assert 'web/static/equipment_computer_use_settings.js' in contract['sdist']
 
 
+def test_harness_package_import_closure_has_positive_distribution_selection():
+    contract = json.loads((RUNTIME / 'distribution-files.json').read_text())
+    modules = {'agents/harness/' + name + '.py' for name in
+               ('__init__', 'tasks', 'journal', 'context', 'session', 'integration', 'owner_decision')}
+    assert 'agents.harness' in contract['packages']
+    assert modules <= set(contract['wheel']) and modules <= set(contract['sdist'])
+    checks = {'tests/unit/test_agent_harness_' + name + '.py' for name in ('tasks', 'session', 'integration')}
+    assert checks <= set(contract['sdist']) and not checks.intersection(contract['wheel'])
+
+
 def test_source_maintenance_receipts_are_separate_and_validated():
     from copy import deepcopy
     from tools.repository_layout.checks import public_release_records, source_maintenance_records

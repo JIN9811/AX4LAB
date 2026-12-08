@@ -17,6 +17,7 @@ class ContextBudget:
     context_window_tokens: int
     reserved_output_tokens: int = 2048
     overhead_tokens: int = 1024
+    image_reserve_tokens: int = 0
 
     def __post_init__(self) -> None:
         for name in ("context_window_tokens", "reserved_output_tokens", "overhead_tokens"):
@@ -25,6 +26,8 @@ class ContextBudget:
                 raise ValueError(f"{name} must be a positive integer")
         if self.context_window_tokens <= self.reserved_output_tokens + self.overhead_tokens:
             raise ValueError("Context budget must leave room for input text")
+        if type(self.image_reserve_tokens) is not int or self.image_reserve_tokens < 0:
+            raise ValueError("image_reserve_tokens must be a nonnegative integer")
 
 
 _REQUEST_BUDGET: ContextVar[ContextBudget | None] = ContextVar(
@@ -58,8 +61,17 @@ def prepare_harness_request(
     budget = _REQUEST_BUDGET.get()
     if budget is None:
         return metadata
+    image_tokens = label_bytes = 0
     if images:
-        raise ContextBudgetExceeded("Images are not supported by the harness text budget")
+        from backends.llm_backend import LLMImageInput, MAX_LLM_IMAGE_BYTES
+        if (not budget.image_reserve_tokens or len(images) > 2
+                or any(not isinstance(img, LLMImageInput) or type(img.data) is not bytes or
+                       len(img.data) > MAX_LLM_IMAGE_BYTES for img in images)):
+            raise ContextBudgetExceeded("Images exceed the configured harness image budget")
+        # An explicit per-image reservation, not a tokenization of base64 data.
+        image_tokens = len(images) * budget.image_reserve_tokens
+        label_bytes = len(("\n\n" + "\n".join(f"Image {i}: {img.label or 'visual evidence'}"
+                          for i, img in enumerate(images, 1))).encode("utf-8"))
 
     text_bytes = len(system_prompt.encode("utf-8")) + len(user_prompt.encode("utf-8"))
     if tool_request is not None:
@@ -67,7 +79,8 @@ def prepare_harness_request(
     input_capacity = (
         budget.context_window_tokens - budget.overhead_tokens - budget.reserved_output_tokens
     )
-    if text_bytes > input_capacity:
+    text_bytes += label_bytes
+    if text_bytes + image_tokens > input_capacity:
         raise ContextBudgetExceeded("Rendered prompts exceed the harness input budget")
 
     prepared = dict(metadata or {})
@@ -82,6 +95,7 @@ def prepare_harness_request(
     if "max_completion_tokens" in prepared:
         prepared["max_completion_tokens"] = cap
     prepared["harness_budget"] = {
+        **({"reserved_image_tokens": image_tokens, "image_count": len(images)} if images else {}),
         "accounting": "utf8_bytes_plus_overhead",
         "prompt_utf8_bytes": text_bytes,
         "overhead_tokens": budget.overhead_tokens,

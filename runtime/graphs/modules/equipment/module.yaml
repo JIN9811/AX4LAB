@@ -1,4 +1,10 @@
 module:
+  harness:
+    enabled: true
+    tool_protocol: native
+    context_window_tokens: 32768
+    image_reserve_tokens: 4096
+    allowed_tools: [execute_stacked_workflow, accept_workflow_result, request_operator, observe_workflow, recover_wait, recover_focus, recover_dismiss, resume_failed_block]
   orchestration_contract:
     version: orchestration_contract.v1
     admission:

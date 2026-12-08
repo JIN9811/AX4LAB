@@ -178,12 +178,28 @@ class KnowledgeAgent(BaseAgent):
                   "inspected_evidence": deepcopy(content)}
         intake_hash = hashlib.sha256(json.dumps(intake, sort_keys=True, ensure_ascii=False,
                                                 allow_nan=False).encode()).hexdigest()
+        # Bind the actual producers before the asynchronous intake write, not
+        # just the detached model packet. Ordinary model/graph telemetry is not authority.
+        original_identity = (state.run_id, state.experiment_id, state.loop_count, state.mode, state.stage, state.active_goal)
+
+        def valid_intake():
+            live_settings, live_plan = resolve_runtime_knowledge_plan(state, ctx)
+            live_conditions = (applicability_for(state) if live_plan is None
+                               else applicability_for_knowledge_settings(live_settings, state))
+            return ((state.run_id, state.experiment_id, state.loop_count, state.mode, state.stage, state.active_goal) == original_identity
+                    and state.latest_analysis == intake["latest_analysis"] and (live_settings, live_plan) == (settings, owner_plan)
+                    and live_conditions == intake["inspected_evidence"]["applicability"]
+                    and _guardian_incident_evidence_from_state(state) == intake["inspected_evidence"]["guardian_incidents"])
+
         intake_paths = await asyncio.to_thread(store.write_run_artifacts, state.run_id,
             {f"intake_{cycle_id}_{intake_hash}": intake})
         decision = await run_knowledge_decision(state, ctx, store=markdown_store,
             evidence=[{"id": "current-analysis", "source_ref": next(iter(intake_paths.values())),
                        "agent_id": "analysis_agent", "applicability": applicability, "content": content}],
-            scope=scope, settings={**settings, "applicability": applicability})
+            scope=scope, settings={**settings, "applicability": applicability}, valid=valid_intake)
+        if decision.get("scope_valid") is False:
+            return AgentResult(success=False, summary="Knowledge intake changed; discard this decision.",
+                               data={"knowledge": {"decision": decision}, "failure_code": "KNOWLEDGE_INPUTS_CHANGED"})
         memory_summary = (decision["summary"] if decision["status"] == "accepted" else
                           "Knowledge decision unavailable; original analysis and provenance retained.")[:500]
         retrieval = {"coverage": 0.0, "local_chunks": [], "web_results": []}

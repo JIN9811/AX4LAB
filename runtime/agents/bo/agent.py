@@ -1776,15 +1776,35 @@ class BOAgent(BaseAgent):
             "experiment_budget": normalized["budget"],
         }
         virtual_test = state.mode == Mode.TEST and getattr(ctx, "force_real_llm_in_test", None) is False
+
+        def live_inputs():
+            # Re-read the same solver evidence/constraint authorities, not the
+            # mutable run_metadata log or this decision's own progress/results.
+            meta = state.run_metadata
+            design = meta.get("orchestrator_design_contract") or {}
+            cycle = meta.get("planning_cycle_contract") or {}
+            return (state.run_id, state.experiment_id, state.active_session_id, state.mode, state.stage, state.loop_count,
+                    state.active_goal, meta.get("bo_settings"), cycle.get("schema"), cycle.get("total_cycles"),
+                    {k: design.get(k) for k in ("parameter_space", "manufacturing_constraints", "bo_setup_binding")},
+                    self._objective_from_state(state, settings or {}), self._active_binding_from_context(state, ctx),
+                    self._initial_design_size_for_run(normalized["initial_design_size"], state),
+                    self._fixed_surface_space_for_state(normalized["parameter_space"], state),
+                    self._knowledge_context_from_state(state), self._prior_evaluations_from_state(state))
+
         decision = await run_bo_decision(
             context=decision_context,
             ctx=ctx,
-            settings=normalized,
+            settings=deepcopy(normalized), live_inputs=live_inputs,
             run_optimizer=run_optimizer,
             retrieve_knowledge=retrieve_local_knowledge,
             virtual_test=virtual_test,
         )
         if decision.get("status") != "accepted":
+            if decision.get("scope_valid") is False:
+                # A newer run choice must not be overwritten by this blocked packet.
+                return AgentResult(success=False, summary="BO decision inputs changed.",
+                    data={"bo_result": {"ok": False, "status": "blocked", "failure_code": "BO_DECISION_INPUTS_CHANGED",
+                                        "decision": decision}})
             numerical = decision.get("optimizer_result") if isinstance(decision.get("optimizer_result"), dict) else {}
             blocked_request = {
                 "schema": "next_design_request.v1",

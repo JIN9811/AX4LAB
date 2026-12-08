@@ -22,6 +22,7 @@ Modification guide:
 from __future__ import annotations
 
 import csv
+import asyncio
 import hashlib
 import json
 import math
@@ -31,6 +32,7 @@ from typing import Any
 
 from agents.base_agent import AgentContext, AgentResult, BaseAgent
 from agents.analysis.decisions import decide
+from agents.harness.owner_decision import OwnerDecision
 from agents.analysis.loading_curve import curve_through_displacement, integrate_loading_work_mj
 from utils.agent_artifact_archive import archive_agent_run
 from orchestrator.state import Mode, OrchestratorState
@@ -1693,6 +1695,19 @@ class AnalysisAgent(BaseAgent):
         virtual = state.mode != Mode.LIVE and not getattr(ctx, "force_real_llm_in_test", True)
         equipment_result = self._equipment_result(state)
         from utils.compute_pool import compute_async, compute_enabled, ensure_current
+
+        def live_metric_inputs():
+            # Read the same active binding used by the existing objective evaluator.
+            spec = state.current_experiment_spec or {}
+            service = self._objective_service(ctx)
+            binding = service.status(run_id=state.run_id).get("active_binding") if service else None
+            return (self._equipment_result(state), self._specimen_geometry(state), state.active_goal,
+                    {key: spec.get(key) for key in ("specimen_id", "candidate_id", "relative_density",
+                                                   "wall_thickness_mm", "execution_policy")},
+                    state.current_experiment_objective, binding)
+
+        native_check = OwnerDecision(ctx, "analysis", "analysis_reasoning", state=state,
+                                     active=not virtual, inputs=live_metric_inputs)
         compute_identity = (state.run_id, state.experiment_id, state.loop_count)
         if compute_enabled():
             curve, source_meta = await compute_async('analysis.read_curve', equipment_result)
@@ -1798,7 +1813,7 @@ class AnalysisAgent(BaseAgent):
         try:
             selected = await decide(ctx, "data_processing", {"source": source_meta, "geometry": geometry,
                 "point_count": len(curve), "objective": state.current_experiment_objective},
-                {"analyze": "analysis.process_curve", "hold": None}, virtual=virtual)
+                {"analyze": "analysis.process_curve", "hold": None}, virtual=virtual, transport=native_check)
             decisions.append(selected)
         except Exception as exc:
             return blocked_decision("Analysis decision invalid", "ANALYSIS_DECISION_INVALID", str(exc))
@@ -1815,7 +1830,15 @@ class AnalysisAgent(BaseAgent):
         quality_gate = self._quality_gate(signal_quality, metrics, source_meta, True)
         try:
             selected = await decide(ctx, "data_validation", {"metrics": metrics, "quality_gate": quality_gate},
-                {"accept": "analysis.accept_metrics", "hold": None} if quality_gate.get("ok_for_metrics") else {"hold": None}, virtual=virtual)
+                {"accept": "analysis.accept_metrics", "hold": None} if quality_gate.get("ok_for_metrics") else {"hold": None},
+                virtual=virtual, transport=native_check)
+            if native_check.native and selected["tool"] is not None:
+                original_file = source_meta.get("fingerprint") or {}
+                if original_file.get("sha256"):
+                    current_file = await asyncio.to_thread(self._file_fingerprint, Path(original_file["path"]))
+                    if current_file != original_file:
+                        raise ValueError("Measurement source file changed during native Analysis")
+                native_check.verify()
             decisions.append(selected)
         except Exception as exc:
             return blocked_decision("Analysis decision invalid", "ANALYSIS_DECISION_INVALID", str(exc))

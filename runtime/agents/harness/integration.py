@@ -107,14 +107,36 @@ def endpoint_pinned():
     return _PIN.get() is not None
 
 
+class OwnerEndpointPin(_EndpointPin):
+    """A bounded inference checkpoint; no graph task, journal, lease or effect dispatch."""
+
+    @contextmanager
+    def inference(self, budget):
+        if endpoint_pinned():
+            raise ValueError("Cannot nest owner inference inside another admitted task")
+        self.check()
+        token = _PIN.set(self)
+        try:
+            with harness_request_budget(budget):
+                yield
+            self.check()
+        finally:
+            _PIN.reset(token)
+
+
 def prepare_backend_call(provider, backend, kwargs):
     """Called on final rendered kwargs. No active policy preserves transport defaults."""
     native = kwargs.get("tool_request")
     if native is not None and not getattr(backend, "supports_native_tools", False):
         raise ValueError("Selected backend does not support native tools")
+    pin = _PIN.get()
+    if isinstance(pin, OwnerEndpointPin):
+        # A context reserve must never expand the provider's task-specific output cap.
+        cap = getattr(backend, "_max_tokens_for_metadata", lambda _: None)(kwargs.get("metadata"))
+        if cap is not None:
+            kwargs["metadata"] = {**(kwargs.get("metadata") or {}), "max_tokens": cap}
     kwargs["metadata"] = prepare_harness_request(kwargs["system_prompt"], kwargs["user_prompt"],
         images=kwargs.get("images"), metadata=kwargs.get("metadata"), tool_request=native)
-    pin = _PIN.get()
     if pin is None:
         return
     if provider != pin.provider or backend is not pin.backend or kwargs["model"] != pin.reference:

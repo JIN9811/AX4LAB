@@ -1,4 +1,9 @@
 module:
+  harness:
+    enabled: true
+    tool_protocol: native
+    context_window_tokens: 32768
+    allowed_tools: [inspect_evidence, search_knowledge, read_knowledge, write_knowledge_note, publish_context, inspect_source, search_existing, stage_notes, consolidate_notes, publish_knowledge]
   orchestration_contract:
     version: orchestration_contract.v1
     admission:

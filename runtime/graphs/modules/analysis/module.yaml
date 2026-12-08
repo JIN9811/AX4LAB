@@ -1,4 +1,9 @@
 module:
+  harness:
+    enabled: true
+    tool_protocol: native
+    context_window_tokens: 32768
+    allowed_tools: [analyze, accept, hold]
   orchestration_contract:
     version: orchestration_contract.v1
     admission:
