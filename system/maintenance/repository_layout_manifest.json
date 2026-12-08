@@ -61368,8 +61368,8 @@
       "system/runtime/evidence/owner_task_lifecycle_validation.md": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "b17376912208be1389fc559e251a7c4e00e2b3a5a6ed57ba16e30fc49570d348",
-          "size": 21401,
+          "sha256": "2625a848b5758d29337d21fbb0d1025a7118dfb3bab87e046d736a72277cd336",
+          "size": 23899,
           "mode": "100644"
         }
       }

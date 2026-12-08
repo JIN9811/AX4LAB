@@ -7,7 +7,7 @@ audience: [maintainer, operator, reviewer]
 scope: [graph_execution, task_inspection, isolated_validation]
 summary: Isolated software evidence for graph-owner scheduling, run inspection, provider compatibility and a simulated experiment.
 evidence_date: 2026-12-08
-method: Bounded offline pytest using private Linux namespaces, simulated device I/O and controlled provider responses.
+method: Bounded offline pytest using private Linux namespaces, simulated device I/O and controlled provider responses; subsequent authorized server restart and read-only HTTP checks.
 related_docs: [system/runtime/agent_harness.md, system/runtime/runtime_ide.md, system/plans/2026-12-08-owner-task-lifecycle.md]
 supersedes: []
 -->
@@ -18,8 +18,50 @@ supersedes: []
 
 The initial completed campaign tested `81c4755` on `codex/all-agent-native-kv`
 (Task 1/2 baseline `f5d77a4`); final boundary fixes were tested at `f2abea5`.
-Independent review accepted those fixes at `93743a8`. No operating checkout,
-live API, model deployment, KV settings or hardware was changed or tested.
+Independent review accepted those fixes at `93743a8`. The offline campaign did
+not change or test the operating checkout, live API, model deployment, KV
+settings or hardware. The separately authorized application is recorded below.
+
+## Main integration and operating application
+
+On 2026-12-08, `main` was fast-forwarded to `115c348`. Its focused lifecycle,
+projection, adapter, Equipment and documentation checks passed: **222 passed,
+2 skipped, 59 warnings in 97.63 s**. This is a focused gate, not a claim that
+all repository tests pass; the broader limits below still apply.
+
+The operating checkout retained its existing pre-unit-cell baseline. Its prior
+43 changed/new files were preserved in local commit `507f669`, with ignored
+settings and run data left in place. The reviewed `3f3b129..115c348` runtime
+delta was ported in isolation and applied as `36dbea7`. Across
+`runtime/{agents,app,graphs,orchestrator}`, both patches have stable patch ID
+`e2fb7bcb9060001487517e67f6427078b7248613`. Unrelated main-only features were
+not deployed with this update.
+
+The serving candidate's four-file gate passed: **178 passed, 2 skipped,
+59 warnings in 51.79 s**. The existing serving integration fixtures remained
+unchanged. The new unit tests use the shared simulated wire decoder; the queued
+BO test checks explicit setting delivery and stale/typed input rejection
+without requiring main-only LLAMBO behavior. Main retains the complete
+simulated-cycle suite described below. These overlapping gate counts must not
+be added as unique coverage.
+
+Before the graceful restart, the current run was idle, no PLC handshake was
+active, and D100/D101/D102 were zero. AX4LAB was stopped without forced killing,
+updated, and started through its existing launcher. Normal service lifecycle
+closed/reopened monitoring connections; this was not a device-motion test.
+After startup:
+
+- `/`, `/live` without auto-bootstrap, and `/design` returned HTTP 200.
+- Current and archived run reads returned the new `task_snapshots` field.
+- All ten module API responses reported `owner_task_lifecycle: true`.
+- Guardian reported idle/allow; PLC monitoring was online/normal with no
+  active handshake and its three handshake registers still zero.
+- The existing vLLM process (PID 2148863) retained its original start time.
+  No model load, model restart, KV change, experiment, robot action, printer
+  job or UTM test was requested as part of this deployment.
+
+These checks establish application startup and inspection wiring, not live
+model interpretation, physical success or a completed experimental cycle.
 
 ## Evidence basis
 
