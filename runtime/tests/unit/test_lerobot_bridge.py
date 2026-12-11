@@ -3271,7 +3271,7 @@ def test_pi05_train_uses_dedicated_runtime_and_hf_base_policy(tmp_path: Path) ->
 
     assert started["ok"] is True
     assert "-n" in started["command_preview"]
-    assert started["command_preview"][started["command_preview"].index("-n") + 1] == "lerobot-pi05-torch211"
+    assert started["command_preview"][started["command_preview"].index("-n") + 1] == "lerobot"
     assert "--policy.type=pi05" in started["command_preview"]
     assert "--policy.pretrained_path=lerobot/pi05_base" in started["command_preview"]
     assert "--batch_size=16" in started["command_preview"]
@@ -3307,7 +3307,7 @@ def test_xvla_train_uses_lerobot_runtime_and_soft_prompt_defaults(tmp_path: Path
 
     assert started["ok"] is True
     assert "-n" in started["command_preview"]
-    assert started["command_preview"][started["command_preview"].index("-n") + 1] == "lerobot-pi05-torch211"
+    assert started["command_preview"][started["command_preview"].index("-n") + 1] == "lerobot"
     assert "--policy.type=xvla" in started["command_preview"]
     assert "--policy.pretrained_path=lerobot/xvla-base" in started["command_preview"]
     assert "--steps=20000" in started["command_preview"]
@@ -3335,7 +3335,7 @@ def test_smolvla_train_uses_lerobot_runtime_and_base_policy_defaults(tmp_path: P
 
     assert started["ok"] is True
     assert "-n" in started["command_preview"]
-    assert started["command_preview"][started["command_preview"].index("-n") + 1] == "lerobot-pi05-torch211"
+    assert started["command_preview"][started["command_preview"].index("-n") + 1] == "lerobot"
     assert "--policy.type=smolvla" in started["command_preview"]
     assert "--policy.pretrained_path=lerobot/smolvla_base" in started["command_preview"]
     assert "--steps=20000" in started["command_preview"]
@@ -3543,7 +3543,7 @@ def test_wandb_local_start_returns_conda_server_command_in_test_mode(tmp_path: P
     assert result["status"] == "WANDB_LOCAL_READY"
     assert result["url"] == "http://127.0.0.1:8081"
     assert result["command_preview"][:4] == [bridge.config.conda_executable, "run", "--no-capture-output", "-n"]
-    assert result["command_preview"][result["command_preview"].index("-n") + 1] == "lerobot-pi05-torch211"
+    assert result["command_preview"][result["command_preview"].index("-n") + 1] == "lerobot"
     assert result["command_preview"][-6:] == ["wandb", "server", "start", "--port", "8081", "--no-daemon"]
 
 
@@ -4926,7 +4926,7 @@ def test_pi05_rollout_uses_dedicated_runtime_and_rtc_command(tmp_path: Path) -> 
 
     assert result["ok"] is True
     assert "-n" in result["command_preview"]
-    assert result["command_preview"][result["command_preview"].index("-n") + 1] == "lerobot-pi05-torch211"
+    assert result["command_preview"][result["command_preview"].index("-n") + 1] == "lerobot"
     assert any(Path(part).name == "lerobot_pi05_rollout_wrapper.py" for part in result["command_preview"])
     assert "--policy.path=fake://pi05_policy" in result["command_preview"]
     assert "--policy.type=pi05" not in result["command_preview"]
@@ -4961,7 +4961,7 @@ def test_xvla_rollout_uses_generic_lerobot_runtime_without_act_temporal_ensemble
 
     assert result["ok"] is True
     assert "-n" in result["command_preview"]
-    assert result["command_preview"][result["command_preview"].index("-n") + 1] == "lerobot-pi05-torch211"
+    assert result["command_preview"][result["command_preview"].index("-n") + 1] == "lerobot"
     assert not any(Path(part).name == "lerobot_pi05_rollout_wrapper.py" for part in result["command_preview"])
     assert any(Path(part).name == "lerobot_live_rollout_wrapper.py" for part in result["command_preview"])
     assert "--policy.path=fake://xvla_policy" in result["command_preview"]
@@ -4989,7 +4989,7 @@ def test_smolvla_rollout_uses_generic_lerobot_runtime_without_act_temporal_ensem
 
     assert result["ok"] is True
     assert "-n" in result["command_preview"]
-    assert result["command_preview"][result["command_preview"].index("-n") + 1] == "lerobot-pi05-torch211"
+    assert result["command_preview"][result["command_preview"].index("-n") + 1] == "lerobot"
     assert not any(Path(part).name == "lerobot_pi05_rollout_wrapper.py" for part in result["command_preview"])
     assert any(Path(part).name == "lerobot_live_rollout_wrapper.py" for part in result["command_preview"])
     assert "--policy.path=fake://smolvla_policy" in result["command_preview"]
@@ -5020,7 +5020,7 @@ def test_supported_policy_rtc_stays_on_live_rollout_path_with_common_settings(tm
     )
 
     assert result["ok"] is True
-    assert result["command_preview"][result["command_preview"].index("-n") + 1] == "lerobot-pi05-torch211"
+    assert result["command_preview"][result["command_preview"].index("-n") + 1] == "lerobot"
     assert not any(Path(part).name == "lerobot_pi05_rollout_wrapper.py" for part in result["command_preview"])
     assert any(Path(part).name == "lerobot_live_rollout_wrapper.py" for part in result["command_preview"])
     assert f"--policy.path=fake://{policy_type}_policy" in result["command_preview"]

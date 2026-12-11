@@ -9,9 +9,10 @@ summary: Prepare and activate the consolidated Rebot source without duplicating 
 source_of_truth:
   - runtime/device_bridges/lerobot/providers/rebot/setup/install.py
   - runtime/device_bridges/lerobot/providers/rebot/setup/cli_manifest.json
+  - runtime/device_bridges/lerobot/providers/rebot/setup/lerobot_update.py
   - runtime/device_bridges/lerobot/manipulation_api.py
 last_verified: 2026-12-11
-verified_against: caee55b + integration working tree
+verified_against: 40b1d10 + LeRobot 0.7.1 integration working tree
 related_docs:
   - system/device_bridges/lerobot_bridge.md
   - system/specs/2026-12-11-rebot-manipulation-bridge-integration-design.md
@@ -143,3 +144,65 @@ calibration and motion algorithms were retained. CLI/control-container cutover
 and physical per-arm acceptance have **not** been performed while that control
 session remains active. Repository integration must not be reported as physical
 runtime replacement.
+
+## Shared LeRobot Environment and Manual Updates
+
+LeRobot is pinned to upstream **0.7.1** plus the reviewed AX4LAB/Rebot patch in
+`setup/manifests/runtime-dependencies.json`. Teleoperation, recording, training,
+Pi0.5, X-VLA and SmolVLA use the same Python 3.12 conda environment. Policy-specific
+environment overrides remain available for an explicitly separate installation;
+otherwise they inherit the main environment. The source tree is also shared.
+The existing CUDA 13 / PyTorch 2.11, TorchCodec 0.11 and local RealSense 2.58.2 DDS
+build are constrained in `setup/lerobot_constraints.txt`. Do not use LeRobot's
+`intelrealsense` extra: its SDK upper bound excludes this workstation's DDS build.
+Motor/ROS, GraspNet/FoundationPose, Isaac and web-server environments are separate
+service runtimes; this change does not replace them or restart their owners.
+
+Local `installation.local.json` contains the `resources.lerobot` conda executable,
+environment names and source paths. The Rebot profile supplies
+`paths.REBOT_LEROBOT_PYTHON`, `paths.REBOT_LEROBOT_ROOT`, and:
+
+```json
+{
+  "lerobot_environment": {
+    "conda_executable": "/local/miniforge/bin/conda",
+    "prefix": "/local/miniforge/envs/lerobot",
+    "update_root": "/local/ax4lab/lerobot-updates"
+  }
+}
+```
+
+Link `ax4lab-lerobot` to `setup/lerobot_update.py` in the operator's bin directory.
+Updates are **explicit only**; there is no scheduler, startup update or automatic
+latest-version selection. After stopping active LeRobot sessions, use:
+
+```bash
+ax4lab-lerobot status
+ax4lab-lerobot update --version v0.7.1
+```
+
+Specify the desired release instead of the example tag. `update` clones the
+working environment into a candidate, applies the pinned patch with a three-way
+merge, installs constrained dependencies and runs offline import/CUDA/device
+adapter checks. It then switches the stable environment/source links and records
+the new dependency pin. Patch or dependency failures leave active links unchanged.
+It never kills a process, connects hardware, changes torque or starts a service.
+Existing camera, motor, calibration and successful motion behavior is preserved
+by the carried patch and existing device tests; software checks do not constitute
+a physical acceptance run.
+
+For separate preparation, application and rollback:
+
+```bash
+ax4lab-lerobot prepare --version v0.7.1
+ax4lab-lerobot apply --candidate /path/printed/by/prepare/candidate.json
+ax4lab-lerobot rollback --candidate /path/printed/by/prepare/candidate.json
+```
+
+The previous source/environment is retained. Rollback restores both stable links
+and the dependency pin without deleting the newer candidate. Review and commit
+the generated manifest/patch diff after an accepted update. Large upstream API
+changes may require adapter changes; a conflict is reported in the candidate
+log rather than silently dropping the local patch. Legacy datasets and OMX
+RGB-D sidecars remain supported through explicit version adapters. The initial
+0.7.1 migration also retains the former conda environments as backups.

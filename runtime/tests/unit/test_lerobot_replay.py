@@ -459,3 +459,21 @@ def test_runner_rejects_missing_robot_joints_before_connect(tmp_path):
     robot.action_features = {**robot.action_features, "wrist_flex.pos": float}
     result = run_episode(robot, load_episode(dataset_at(tmp_path / "dataset"), 0))
     assert not result["ok"] and not robot.bus.events
+
+
+def test_replay_reads_one_episode_from_v3_shared_file(tmp_path):
+    from scripts.lerobot_managed_replay import load_episode
+    root = dataset_at(tmp_path / 'dataset')
+    info_path = root / 'meta/info.json'
+    info = json.loads(info_path.read_text())
+    info.update(codebase_version='v3.0', data_path='data/chunk-{chunk_index:03d}/file-{file_index:03d}.parquet')
+    info_path.write_text(json.dumps(info))
+    (root / 'meta/episodes/chunk-000').mkdir(parents=True)
+    pq.write_table(pa.table({'episode_index':[0], 'length':[2], 'data/chunk_index':[0], 'data/file_index':[0]}),
+        root / 'meta/episodes/chunk-000/file-000.parquet')
+    pq.write_table(pa.table({'episode_index':[0,0,1], 'frame_index':[0,1,0],
+        'action':[[0.,180.],[2.,180.],[99.,99.]], 'observation.state':[[0.,80.],[2.,80.],[99.,99.]]}),
+        root / 'data/chunk-000/file-000.parquet')
+    episode = load_episode(root, 0)
+    assert len(episode['actions']) == 2
+    assert episode['actions'][-1]['shoulder_pan.pos'] == 2.0

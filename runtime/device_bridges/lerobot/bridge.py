@@ -419,9 +419,9 @@ class LeRobotBridgeConfig:
     isaac_lab_path: str = ""
     isaac_sim_python: str = ""
     isaac_scene_path: str = ""
-    pi05_conda_env_name: str = "lerobot-pi05-torch211"
-    xvla_conda_env_name: str = "lerobot-pi05-torch211"
-    smolvla_conda_env_name: str = "lerobot-pi05-torch211"
+    pi05_conda_env_name: str = "lerobot"
+    xvla_conda_env_name: str = "lerobot"
+    smolvla_conda_env_name: str = "lerobot"
     pi05_repo_root: Path | None = None
     pi05_hf_home: Path = Path("~/.cache/huggingface_pi05")
     train_video_backend: str = "torchcodec"
@@ -477,7 +477,8 @@ class LeRobotBridgeConfig:
         output_root = default_path("output_root", "outputs/train", "output_root", "train")
         policy_root = default_path("policy_root", "outputs/train", "output_root", "train")
         session_log_root = default_path("session_log_root", "runs/lerobot_sessions", "run_root", "lerobot_sessions")
-        pi05_repo_root = _resolve_path(repo, str(root["pi05_repo_root"])) if root.get("pi05_repo_root") else None
+        policy_source = root.get("pi05_repo_root") or root.get("source_root")
+        pi05_repo_root = _resolve_path(repo, str(policy_source)) if policy_source else None
         pi05_hf_home = _resolve_path(repo, str(root.get("pi05_hf_home") or "~/.cache/huggingface_pi05"))
         def resource_path(key: str) -> str:
             if not root.get(key):
@@ -512,9 +513,9 @@ class LeRobotBridgeConfig:
             isaac_lab_path=resource_path("isaac_lab_path"),
             isaac_sim_python=resource_path("isaac_sim_python"),
             isaac_scene_path=resource_path("isaac_scene_path"),
-            pi05_conda_env_name=str(root.get("pi05_conda_env_name") or "lerobot-pi05-torch211"),
-            xvla_conda_env_name=str(root.get("xvla_conda_env_name") or root.get("pi05_conda_env_name") or "lerobot-pi05-torch211"),
-            smolvla_conda_env_name=str(root.get("smolvla_conda_env_name") or root.get("pi05_conda_env_name") or "lerobot-pi05-torch211"),
+            pi05_conda_env_name=str(root.get("pi05_conda_env_name") or root.get("conda_env_name") or "lerobot"),
+            xvla_conda_env_name=str(root.get("xvla_conda_env_name") or root.get("pi05_conda_env_name") or root.get("conda_env_name") or "lerobot"),
+            smolvla_conda_env_name=str(root.get("smolvla_conda_env_name") or root.get("pi05_conda_env_name") or root.get("conda_env_name") or "lerobot"),
             pi05_repo_root=pi05_repo_root,
             pi05_hf_home=pi05_hf_home,
             train_video_backend=str(root.get("train_video_backend", "torchcodec")),
@@ -12891,9 +12892,10 @@ class LeRobotBridge:
         )
 
     def _train_request_with_pi05_dataset_version(self, request: LeRobotSessionRequest) -> tuple[LeRobotSessionRequest, str]:
-        """Use a v3.0 local dataset copy for Pi0.5-family policies without mutating the recorded v2.1 dataset."""
+        """Use a v3.0 local copy when the selected runtime needs it; preserve the original."""
         mode = request.runtime_mode or request.mode
-        if mode != "live" or not self._uses_pi05_dataset_runtime(request.policy_type):
+        modern_source = Path(self.config.source_root) / 'src/lerobot/scripts/convert_dataset_v21_to_v30.py'
+        if mode != "live" or not (self._uses_pi05_dataset_runtime(request.policy_type) or (self.config.source_root and modern_source.is_file())):
             return request, "dataset format unchanged"
 
         runtime_label = {

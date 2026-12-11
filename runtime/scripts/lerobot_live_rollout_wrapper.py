@@ -30,6 +30,9 @@ _OMX_ACTION_LOG_MOTORS = "shoulder_pan,shoulder_lift,elbow_flex,wrist_flex,wrist
 
 
 def _lerobot_record_main():
+    from scripts.lerobot_runtime_compat import modern_runtime, modern_rollout_main
+    if modern_runtime():
+        return modern_rollout_main
     try:
         from lerobot.scripts.lerobot_record import main as record_main
 
@@ -51,6 +54,9 @@ def _rtc_requested(argv: list[str] | None = None) -> bool:
 
 
 def _lerobot_rtc_main():
+    from scripts.lerobot_runtime_compat import modern_runtime, modern_rollout_main
+    if modern_runtime():
+        return modern_rollout_main
     configured = os.environ.get("ATR_LEROBOT_RTC_SCRIPT", "").strip()
     if not configured:
         raise ValueError("Configure ATR_LEROBOT_RTC_SCRIPT or installation lerobot.pi05_repo_root")

@@ -95,6 +95,11 @@ install_live_depth_observation_patch()
 from scripts.lerobot_linear_interpolation import install_linear_if_enabled
 install_linear_if_enabled()
 
+from scripts.lerobot_runtime_compat import modern_runtime, modern_rollout_main
+if modern_runtime():
+    modern_rollout_main()
+    raise SystemExit(0)
+
 configured = os.environ.get("ATR_PI05_RTC_SCRIPT", "").strip()
 if not configured:
     raise ValueError("Configure ATR_PI05_RTC_SCRIPT or installation lerobot.pi05_repo_root")

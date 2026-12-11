@@ -16,7 +16,8 @@ import time
 
 ROOT=Path(__file__).resolve().parents[1]
 RUNTIME=_rebot_paths.work_root/'lerobot-vr'
-PYTHON=Path.home()/'miniforge3/envs/lerobot/bin/python'
+from lerobot_environment import lerobot_python
+PYTHON=lerobot_python()
 
 
 def status():
