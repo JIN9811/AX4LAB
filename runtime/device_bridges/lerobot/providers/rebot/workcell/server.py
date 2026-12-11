@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Loopback arrangement editor. Saves model layout only; no device controls."""
+from paths import STATE_ROOT, RUNTIME_ROOT, MODEL_ROOT, WORK_ROOT
 import argparse,copy,hashlib,json,os,threading
 from http.server import ThreadingHTTPServer,SimpleHTTPRequestHandler
 from urllib.parse import urlsplit,unquote
@@ -36,12 +37,12 @@ class Handler(SimpleHTTPRequestHandler):
    with lock:d,h=read()
    self.reply({'layout':d,'etag':h});return
   if path=='/api/bed-calibration':
-   p=ROOT/'evidence/bed-latest.json';p=p if p.exists() else ROOT/'evidence/bed-calibration.json';self.reply(json.loads(p.read_text()) if p.exists() else {});return
+   p=STATE_ROOT/'evidence/bed-latest.json';p=p if p.exists() else STATE_ROOT/'evidence/bed-calibration.json';self.reply(json.loads(p.read_text()) if p.exists() else {});return
   if path=='/api/position-update' or path.startswith('/api/position-update/'):
    try:self.reply({'job':position_job.get(path.rsplit('/',1)[-1] if path.startswith('/api/position-update/') else None)})
    except ValueError as e:self.reply({'error':str(e)},404)
    return
-  if path=='/api/initial':self.reply(json.loads((ROOT/'layout.initial.json').read_text()));return
+  if path=='/api/initial':self.reply(json.loads((STATE_ROOT/'layout.initial.json').read_text()));return
   super().do_GET()
  def do_POST(self):
   if not self.local():self.send_error(403);return
@@ -63,11 +64,11 @@ class Handler(SimpleHTTPRequestHandler):
   if '..' in name.split('/') or '\\' in name:return str(ROOT/'__missing__')
   if name.startswith('printer/'):
    rel=name.removeprefix('printer/') or 'index.html'
-   if rel in ['index.html','viewer.js','scene.json','revision.json','runtime.js','kinematics.js'] or rel.startswith(('vendor/','exports/','textures/')):return str(ROOT.parent/'bambu-x2d-combo-model'/rel)
-  if name=='desk/':return str(ROOT.parent/'2s-living-desk-1600/index.html')
+   if rel in ['index.html','viewer.js','scene.json','revision.json','runtime.js','kinematics.js'] or rel.startswith(('vendor/','exports/','textures/')):return str(MODEL_ROOT/'bambu-x2d-combo-model'/rel)
+  if name=='desk/':return str(MODEL_ROOT/'2s-living-desk-1600/index.html')
   if name.startswith('desk/'):
    rel=name.removeprefix('desk/')
-   if rel in ['index.html','viewer.js','scene.json'] or rel.startswith(('vendor/','exports/')):return str(ROOT.parent/'2s-living-desk-1600'/rel)
+   if rel in ['index.html','viewer.js','scene.json'] or rel.startswith(('vendor/','exports/')):return str(MODEL_ROOT/'2s-living-desk-1600'/rel)
   if name in ['index.html','library.html','viewer.js','live_view.js','gripper_view.js','layout.initial.json'] or name.startswith(('assets/','vendor/','exports/')):return str(ROOT/name)
   return str(ROOT/'__missing__')
  def list_directory(self,path):self.send_error(404);return None

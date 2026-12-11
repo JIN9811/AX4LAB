@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Refresh all printer representations from the common model; preserve saved poses."""
+from paths import STATE_ROOT, RUNTIME_ROOT, MODEL_ROOT, WORK_ROOT
 import sys,json,numpy as np
 from pathlib import Path
 r=Path(__file__).resolve().parent;w=r.parents[1];pr=r.parent/'bambu-x2d-combo-model'
@@ -30,5 +31,5 @@ from prepare_connectors import prepare
 prepare(['printer'])
 from printer_kinematics import export_bed_kinematics
 export_bed_kinematics(json.loads((pr/'parameters.json').read_text()),
-    [r/'assets/printer-kinematics.json',r.parent/'rebot-vr-moveit/assets/ax4lab-scene/printer-kinematics.json'])
+    [r/'assets/printer-kinematics.json',RUNTIME_ROOT/'assets/ax4lab-scene/printer-kinematics.json'])
 print('Printer source updated; saved layout retained',flush=True)

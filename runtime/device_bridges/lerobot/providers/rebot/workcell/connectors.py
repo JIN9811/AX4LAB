@@ -1,9 +1,10 @@
 """Launch only scene readers/viewers. Never starts hardware control."""
+from paths import STATE_ROOT, RUNTIME_ROOT, MODEL_ROOT, WORK_ROOT
 import json,os,signal,subprocess,sys,time,threading
 from pathlib import Path
 from scene_data import ROOT,RUNTIME,status,atomic_json
 lock=threading.Lock()
-CONFIG=ROOT/'connections.json'
+CONFIG=STATE_ROOT/'connections.json'
 DEFAULT={'moveit_auto_connect':True,'isaac_root':'/home/jin/IsaacSim-6.2.0','isaac_auto_start':False}
 def configuration():
  try:return DEFAULT|json.loads(CONFIG.read_text())

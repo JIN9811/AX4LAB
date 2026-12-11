@@ -1,9 +1,10 @@
 """Read the existing gripper selection; no device or configuration writes."""
+from paths import STATE_ROOT, RUNTIME_ROOT, MODEL_ROOT, WORK_ROOT
 import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-VR = ROOT.parent / 'rebot-vr-moveit'
+VR = RUNTIME_ROOT
 
 
 def state():

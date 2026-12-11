@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Export the saved arrangement as USD and fixed-snapshot URDF; no publication."""
+from paths import STATE_ROOT, RUNTIME_ROOT, MODEL_ROOT, WORK_ROOT
 import json,sys,struct,os,math
 from pathlib import Path
 import xml.etree.ElementTree as E
@@ -7,7 +8,7 @@ import numpy as np
 from layout import ROOT,transforms
 from bed_calibration import bed_offset_m
 from utm_geometry import group_z_transform
-sys.path.insert(0,str(ROOT.parent.parent/'work/usd-model-deps'))
+sys.path.insert(0,str(WORK_ROOT/'usd-model-deps'))
 from pxr import Usd,UsdGeom,UsdShade,UsdPhysics,Gf,Sdf
 
 def read_asset(name):
@@ -50,7 +51,7 @@ def prepare_assets(names=None):
   stage.GetRootLayer().Save();(folder/'index.json').write_text(json.dumps(record,separators=(',',':')))
 
 def export_layout(data=None):
- data=data or json.loads((ROOT/'layout.json').read_text());tf=transforms(data);out=ROOT/'exports'
+ data=data or json.loads((STATE_ROOT/'layout.json').read_text());tf=transforms(data);out=ROOT/'exports'
  utm_kin=json.loads((ROOT/'assets/utm-kinematics.json').read_text())
  utm_meta=json.loads((ROOT/'assets/utm.json').read_text())
  utm_groups={key:{p['name']:p['group'] for p in utm_meta[key]} for key in ('parts','collisions')}

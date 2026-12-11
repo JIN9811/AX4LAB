@@ -2,6 +2,11 @@
 import json
 import os
 from pathlib import Path
+import sys as _path_sys
+_path_sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from rebot_paths import resolve_paths
+_rebot_paths = resolve_paths()
+
 from tempfile import TemporaryDirectory
 from urllib.parse import urlencode
 from urllib.request import urlopen
@@ -12,7 +17,7 @@ from scipy.spatial.transform import Rotation
 
 
 SCENE_URL = "http://127.0.0.1:7861/api/lerobot/b601/workcell-alignment/scene"
-VIRTUAL_LAB = Path(__file__).resolve().parents[3] / "ax4lab-workcell"
+VIRTUAL_LAB = _rebot_paths.workcell_root
 FIXED_MOUNTS = {"bench": "table_mount", "left_arm": "left_mount", "right_arm": "right_mount"}
 
 

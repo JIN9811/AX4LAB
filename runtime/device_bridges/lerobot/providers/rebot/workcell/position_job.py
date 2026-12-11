@@ -1,9 +1,10 @@
 """Asynchronous camera-only registration. No motor owner, ROS or printer commands."""
+from paths import STATE_ROOT, RUNTIME_ROOT, MODEL_ROOT, WORK_ROOT
 import copy,json,os,re,subprocess,threading,uuid
 from pathlib import Path
 from layout import ROOT
 import storage
-job_lock=threading.RLock();active=None;states={};JOBS=ROOT/'.position-jobs'
+job_lock=threading.RLock();active=None;states={};JOBS=STATE_ROOT/'.position-jobs'
 TERMINAL={'succeeded','partial','rejected','error','conflict','interrupted'}
 
 def update(id,**values):
@@ -74,9 +75,9 @@ def run(id,layout,etag):
    if 'bed' in r and not r['bed']['accepted']:reasons.append(f"{name} 베드: "+'; '.join(r['bed']['issues']+r['bed'].get('rejected_frames',[])[:1]))
   if 'support' in report and not report['support']['accepted']:reasons.append('받침면 높이: '+'; '.join(report['support']['issues']))
   # Report fresh height measurements separately from their successful application.
-  bed_path=ROOT/'evidence/bed-latest.json'
+  bed_path=STATE_ROOT/'evidence/bed-latest.json'
   if any('bed' in r for r in report['results'].values()):
-   previous=bed_path if bed_path.exists() else ROOT/'evidence/bed-calibration.json'
+   previous=bed_path if bed_path.exists() else STATE_ROOT/'evidence/bed-calibration.json'
    beds=json.loads(previous.read_text()) if previous.exists() else {'printers':{}}
    beds={k:beds[k] for k in ('schema','printers') if k in beds};beds.update(schema='ax4lab.bed-calibration.v2',captured_utc=report['captured_utc'])
    for name,r in report['results'].items():

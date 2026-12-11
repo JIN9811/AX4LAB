@@ -7,6 +7,11 @@ import json
 import math
 import os
 from pathlib import Path
+import sys as _path_sys
+_path_sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from rebot_paths import resolve_paths
+_rebot_paths = resolve_paths()
+
 import subprocess
 import sys
 import tempfile
@@ -98,7 +103,7 @@ def main(argv=None):
         if a.action=='clear-samples':
             data['samples']=[];atomic_json(draft,data);print('Measurement samples cleared; active calibration unchanged');return
         if a.action=='sample':
-            status=ROOT.parents[1]/'work/rs-observer/hardware-sink-status.json';rows=[]
+            status=_rebot_paths.work_root/'rs-observer/hardware-sink-status.json';rows=[]
             for i in range(6):
                 s=json.loads(status.read_text())
                 if not 0<=time.time()-s['timestamp']<.5:raise ValueError('Motor owner status is stale')
@@ -119,7 +124,7 @@ def main(argv=None):
         profile=dict(slope_m_per_rad=mapping.slope,offset_m=mapping.offset,closed_native_deg=zero,
                      baseline_mm=baseline,samples=data['samples'],measurement='metal_carriage_outer_width_mm')
         if a.action=='apply':
-            apply_profile(config,serial,profile,ROOT.parents[1]/'work/rs-observer')
+            apply_profile(config,serial,profile,_rebot_paths.state_root)
             print('Saved. Next normal start loads this calibration; no process restarted or motor commanded.')
         print(json.dumps(profile,indent=2))
 

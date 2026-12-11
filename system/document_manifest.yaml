@@ -57,6 +57,7 @@ documents:
   - system/device_bridges/bambu_x2d_bridge.md
   - system/device_bridges/prusa_mk4s_bridge.md
   - system/device_bridges/lerobot_bridge.md
+  - system/hardware/manipulation_bridge_migration.md
   - system/device_bridges/windows_pyautogui_bridge.md
   - system/device_bridges/utm_vision_bridge.md
   - system/device_bridges/base_simulator_bridges.md

@@ -7,13 +7,18 @@ Manual controls use the live session, or open/acknowledge/close once when idle.
 """
 import argparse,fcntl,json,os,shlex,signal,subprocess,time,sys
 from pathlib import Path
+import sys as _path_sys
+_path_sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from rebot_paths import resolve_paths
+_rebot_paths = resolve_paths()
+
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'src/rebot_vr_mock'))
 from rebot_vr_mock.side_identity import SIDE_SCHEMA
 from rebot_vr_mock.hardware_gripper import GripperControlConfig
 from rebot_vr_mock.joint_interpolation import InterpolationConfig
-WORK=ROOT.parent.parent/'work'
-RUNTIME=WORK/'rs-observer'
+WORK=_rebot_paths.work_root
+RUNTIME=_rebot_paths.state_root
 SERVICE=WORK/'xrobotoolkit-runtime/service/opt/apps/roboticsservice'
 PYTHON=RUNTIME/'venv/bin/python'
 ADAPTER=ROOT/'tools/hardware_vr.py'

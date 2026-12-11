@@ -1,0 +1,11 @@
+{
+  "schema": "ax4lab.rebot.cli.v1",
+  "commands": {
+    "rebot-vr": "tools/physical.py",
+    "rebot-planning": "tools/planning.py",
+    "rebot-tasks": "console/rebot-tasks",
+    "rebot-grasp": "tools/grasp_search_cli.py",
+    "rebot-objects": "tools/object_tasks.py",
+    "rebot-reorient": "tools/reorient.py"
+  }
+}

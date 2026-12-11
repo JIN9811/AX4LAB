@@ -2,11 +2,14 @@
 import json
 import os
 from pathlib import Path
+import sys as _path_sys
+_path_sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from rebot_paths import resolve_paths
 import sys
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[2]
-LAB = Path(os.environ.get('AX4LAB_SCENE_ASSETS',ROOT.parent / 'ax4lab-workcell'))
+LAB = Path(os.environ.get('AX4LAB_SCENE_ASSETS',resolve_paths().workcell_root))
 STATE = ROOT / '.runtime/isaac-execution'
 DOMAIN = 75
 

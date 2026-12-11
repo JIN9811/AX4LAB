@@ -5,12 +5,14 @@ from device_bridges.module_contract import BridgeModule
 
 
 MODULE = BridgeModule("lerobot", "1.0.0", json.dumps({
-    "label": "LeRobot",
+    "label": "Manipulation Bridge",
+    "legacy_labels": ["LeRobot", "LeRobot Bridge", "LeRobot bridge", "LeRobot / Pi0.5 Rollout"],
     "root": "device_bridges/lerobot",
     "requirements": "device_bridges/lerobot/requirements.txt",
     "registration": "device_bridges.lerobot.tools.register_lerobot_tools",
     "runtime_bridge_ids": ["lerobot_bridge"],
     "tools": [
+        "lerobot.manipulation.capabilities", "lerobot.manipulation.services", "lerobot.manipulation.service_action",
         "lerobot.profiles.list", "lerobot.profiles.validate",
         "lerobot.mirror.joint_mapping", "lerobot.mirror.state_probe",
         "lerobot.mirror.receiver_health", "lerobot.mirror.receiver_verify",
@@ -40,6 +42,7 @@ MODULE = BridgeModule("lerobot", "1.0.0", json.dumps({
         "lerobot.wandb_local.status", "lerobot.policies.list", "lerobot.policy.download",
     ],
     "providers": [
+        {"id": "rebot_runtime", "label": "Rebot runtime", "implementation": "device_bridges.lerobot.providers.rebot.provider.RebotProvider"},
         {"id": "profiles_ports", "label": "Profiles and ports", "implementation": "device_bridges.lerobot.bridge.LeRobotBridge"},
         {"id": "b601_tasks", "label": "B601 saved tasks", "implementation": "device_bridges.lerobot.task_console"},
         {"id": "b601_workcell_alignment", "label": "D555 workcell alignment", "implementation": "device_bridges.lerobot.workcell_alignment"},
@@ -54,8 +57,12 @@ MODULE = BridgeModule("lerobot", "1.0.0", json.dumps({
         {"id": "visualization", "label": "Visualization", "implementation": "device_bridges.lerobot.bridge.LeRobotBridge.visualize_start"},
     ],
     "ui": {"workspace": "/lerobot", "api": "/api/lerobot/config",
-           "assets": "web/static/lerobot.js"},
+           "assets": "web/static/lerobot.js",
+           "capabilities": "/api/manipulation/capabilities", "tasks": "/manipulation/tasks/"},
     "apis": [
+        "/api/manipulation/capabilities", "/api/manipulation/services", "/api/manipulation/tasks",
+        "/api/manipulation/runs", "/api/manipulation/grasp/cameras", "/api/manipulation/grasp/models/status",
+        "/api/manipulation/grasp/stls", "/api/manipulation/workcell/scene",
         "/api/lerobot/b601/grasp-target",
         "/api/lerobot/b601/workcell-alignment",
         "/api/lerobot/b601/workcell-alignment/scene",
@@ -81,6 +88,8 @@ MODULE = BridgeModule("lerobot", "1.0.0", json.dumps({
         "run_artifacts": "runs",
     },
     "owned_references": {
+        "manipulation_api": "device_bridges/lerobot/manipulation_api.py",
+        "rebot_provider": "device_bridges/lerobot/providers/rebot/provider.py",
         "b601_task_console": "device_bridges/lerobot/task_console.py",
         "b601_workcell_alignment": "device_bridges/lerobot/workcell_alignment.py",
         "schemas": "mcp_tools/lerobot_schemas.py",

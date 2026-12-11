@@ -5,12 +5,17 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import sys as _path_sys
+_path_sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from rebot_paths import resolve_paths
+_rebot_paths = resolve_paths()
+
 import signal
 import subprocess
 import time
 
 ROOT=Path(__file__).resolve().parents[1]
-RUNTIME=ROOT.parent.parent/'work/lerobot-vr'
+RUNTIME=_rebot_paths.work_root/'lerobot-vr'
 PYTHON=Path.home()/'miniforge3/envs/lerobot/bin/python'
 
 

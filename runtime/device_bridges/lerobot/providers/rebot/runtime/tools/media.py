@@ -5,6 +5,11 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import sys as _path_sys
+_path_sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from rebot_paths import resolve_paths
+_rebot_paths = resolve_paths()
+
 import shlex
 import signal
 import socket
@@ -13,7 +18,7 @@ import sys
 import time
 
 ROOT=Path(__file__).resolve().parents[1]
-RUNTIME=ROOT.parent.parent/'work'/'vr-media'
+RUNTIME=_rebot_paths.work_root/'vr-media'
 CONFIG=ROOT/'config/media.json'
 PYTHON=Path.home()/'miniforge3/envs/lerobot/bin/python'
 
@@ -99,7 +104,7 @@ def main(argv=None):
         if a.group=='media' and a.action in ('start','status'):
             print(json.dumps({'owner':'lerobot-teleoperate',**native},indent=2,ensure_ascii=False));return
         if a.group=='media' and a.action=='logs':
-            path=ROOT.parent.parent/'work/lerobot-vr/teleop.log'
+            path=_rebot_paths.work_root/'lerobot-vr/teleop.log'
             print('\n'.join(path.read_text(errors='replace').splitlines()[-40:]));return
         raise RuntimeError('Native LeRobot owns the cameras. Use rebot-vr stop/restart for the session; standalone recording is not available during native teleop.')
     if a.group=='media':

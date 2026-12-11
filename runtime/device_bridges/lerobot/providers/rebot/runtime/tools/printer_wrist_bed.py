@@ -8,6 +8,11 @@ import json
 import math
 import os
 from pathlib import Path
+import sys as _path_sys
+_path_sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from rebot_paths import resolve_paths
+_rebot_paths = resolve_paths()
+
 import sys
 import time
 
@@ -123,7 +128,7 @@ def _joints(mapping):
 
 
 def _load_ax4lab():
-    path = os.environ.get('AX4LAB_WORKCELL', str(ROOT.parent/'ax4lab-workcell'))
+    path = os.environ.get('AX4LAB_WORKCELL', str(_rebot_paths.workcell_root))
     if not (Path(path)/'height_measurement.py').is_file():
         raise RuntimeError(f'AX4LAB height measurement code is missing from {path}')
     if path not in sys.path:

@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """On-demand Isaac environment: shared layout, native articulation, read-only joint mirror."""
+from paths import STATE_ROOT, RUNTIME_ROOT, MODEL_ROOT, WORK_ROOT
 import argparse,json,time,os,signal,sys,fcntl,xml.etree.ElementTree as E
 from pathlib import Path
 import numpy as np
 ROOT=Path(__file__).resolve().parent
-STATE=ROOT.parent/'rebot-vr-moveit/.runtime/workcell-scene';STATE.mkdir(exist_ok=True,parents=True)
+STATE=RUNTIME_ROOT/'.runtime/workcell-scene';STATE.mkdir(exist_ok=True,parents=True)
 isaac_lock=open(STATE/'isaac.lock','w')
 try:fcntl.flock(isaac_lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
 except BlockingIOError:raise SystemExit('Isaac scene is already running')
@@ -103,7 +104,7 @@ def update_layout(d):
  world.GetPrim().SetCustomDataByKey('ax4labSceneRevision',revision)
  world.GetPrim().SetCustomDataByKey('ax4labBedRevision',bed_revision)
 apply_joints({})
-update_layout(json.loads((ROOT/'layout.json').read_text()))
+update_layout(json.loads((STATE_ROOT/'layout.json').read_text()))
 # Set a usable camera; keep simulation paused for measured-pose viewing.
 try:
  from isaacsim.core.utils.viewports import set_camera_view
@@ -127,7 +128,7 @@ try:
   if now-last_sync>=.25:
    last_sync=now
    try:
-    d=json.loads((ROOT/'layout.json').read_text())
+    d=json.loads((STATE_ROOT/'layout.json').read_text())
     if (d['revision'],d.get('bed_revision',0))!=(revision,bed_revision):update_layout(d);export_stage()
     live=json.loads((STATE/'live.json').read_text()) if (STATE/'live.json').exists() else {};j=live.get('joints',{})
     live_utm=live.get('utm',{})
@@ -142,6 +143,6 @@ try:
   # Viewing does not need a busy render loop. No physics or robot command producer.
   time.sleep(.03 if not args.headless else .01)
  if args.verify_frames:
-  (ROOT/'evidence/isaac-scene-check.json').write_text(json.dumps({'timestamp':time.time(),'revision':revision,'bed_revision':bed_revision,'frames':frames,'native_load':True,**metrics},indent=2))
+  (STATE_ROOT/'evidence/isaac-scene-check.json').write_text(json.dumps({'timestamp':time.time(),'revision':revision,'bed_revision':bed_revision,'frames':frames,'native_load':True,**metrics},indent=2))
 finally:
  report({'state':'standby','revision':revision,'bed_revision':bed_revision,'verified':frames>0,**metrics});app.close()

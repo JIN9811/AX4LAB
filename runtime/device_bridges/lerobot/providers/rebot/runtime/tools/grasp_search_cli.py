@@ -2,13 +2,18 @@
 """Manage only the search UI/worker. Does not start motors or reset errors."""
 import argparse,json,os,signal,subprocess,sys,time
 from pathlib import Path
+import sys as _path_sys
+_path_sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from rebot_paths import resolve_paths
+_rebot_paths = resolve_paths()
+
 from rviz_window import find_rviz_pid
 from grasp_surface_selection import SURFACE_LABELS
 from grasp_lifecycle import freshness, process_info, read_json, reap_owned, search_pending
 ROOT=Path(__file__).resolve().parents[1]
 # Container-only RViz helpers import this module from /workspace. parent.parent
 # remains valid at the filesystem root; parents[1] did not.
-OUT=ROOT/'.runtime/grasp-search';WORK=ROOT.parent.parent/'work'
+OUT=ROOT/'.runtime/grasp-search';WORK=_rebot_paths.work_root
 
 def process(name,needle):
     p=OUT/(name+'.pid')

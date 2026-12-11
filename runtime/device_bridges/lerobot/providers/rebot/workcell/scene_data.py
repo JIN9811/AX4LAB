@@ -1,11 +1,12 @@
 """Shared scene contract. SI transforms, no device commands."""
+from paths import STATE_ROOT, RUNTIME_ROOT, MODEL_ROOT, WORK_ROOT
 import json, time
 from pathlib import Path
 import numpy as np
 from layout import ROOT, transforms
 from bed_calibration import bed_offset_m
 
-RUNTIME=ROOT.parent/'rebot-vr-moveit/.runtime/workcell-scene'
+RUNTIME=RUNTIME_ROOT/'.runtime/workcell-scene'
 
 def snapshot(layout):
     tf=transforms(layout)

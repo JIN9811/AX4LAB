@@ -6,6 +6,11 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import sys as _path_sys
+_path_sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from rebot_paths import resolve_paths
+_rebot_paths = resolve_paths()
+
 import shlex
 import shutil
 import signal
@@ -14,7 +19,7 @@ import sys
 import time
 
 ROOT=Path(__file__).resolve().parents[1]
-RUNTIME=ROOT.parents[1]/'work/rs-observer'
+RUNTIME=_rebot_paths.state_root
 NAME='rebot-planning'
 STATUS=RUNTIME/'hardware-sink-status.json'
 LOG=RUNTIME/'planning-motor.log'

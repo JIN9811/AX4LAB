@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Editable metre-scale desk and assembly, derived from common mesh/placement data."""
+from paths import STATE_ROOT, RUNTIME_ROOT, MODEL_ROOT, WORK_ROOT
 import json,math,sys
 from pathlib import Path
 import bpy
@@ -58,9 +59,9 @@ def studio(center,position,ground):
    if area.type=='VIEW_3D':area.spaces.active.region_3d.view_perspective='CAMERA'
  return scene
 scene=clear();desk=load('desk');instance('Desk1600',desk);scene=studio((0,0,.38),(2.25,-2.7,1.7),0)
-path=ROOT.parent/'2s-living-desk-1600';bpy.ops.wm.save_as_mainfile(filepath=str(path/'exports/desk_1600.blend'));scene.render.filepath=str(path/'previews/desk.png');bpy.ops.render.render(write_still=True)
+path=MODEL_ROOT/'2s-living-desk-1600';bpy.ops.wm.save_as_mainfile(filepath=str(path/'exports/desk_1600.blend'));scene.render.filepath=str(path/'previews/desk.png');bpy.ops.render.render(write_still=True)
 if '--desk-only' not in sys.argv:
- scene=clear();layout=json.loads((ROOT/'layout.json').read_text());assets={};frames={}
+ scene=clear();layout=json.loads((STATE_ROOT/'layout.json').read_text());assets={};frames={}
  kin=json.loads((ROOT/'assets/utm-kinematics.json').read_text())
  for e in layout['entities']:
   if e['asset'] not in assets:assets[e['asset']]=load(e['asset'])

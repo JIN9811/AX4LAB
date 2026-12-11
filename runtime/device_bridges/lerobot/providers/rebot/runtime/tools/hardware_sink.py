@@ -1,6 +1,11 @@
 """Unchanged VR/mock JTC output -> RS motors. No SDK, pose mapping or IK here."""
 import argparse,json,os,signal,time,math,copy,threading,uuid
 from pathlib import Path
+import sys as _path_sys
+_path_sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from rebot_paths import resolve_paths
+_rebot_paths = resolve_paths()
+
 from concurrent.futures import ThreadPoolExecutor,wait
 import rclpy
 from rclpy.signals import SignalHandlerOptions
@@ -1270,7 +1275,7 @@ def one_shot(args):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--drive',action='store_true');p.add_argument('--status-file');p.add_argument('--manual-enable',action='store_true',help='Only explicit torque on services enable motors');p.add_argument('--input-source',choices=('direct','lerobot'),default='direct')
-    runtime=Path(__file__).resolve().parents[3]/'work/rs-observer'
+    runtime=_rebot_paths.state_root
     p.add_argument('--state-file',default=str(runtime/'motor-control-state.json'))
     p.add_argument('--can-lock',default=str(runtime/'can-owner.lock'))
     p.add_argument('--session-lock')

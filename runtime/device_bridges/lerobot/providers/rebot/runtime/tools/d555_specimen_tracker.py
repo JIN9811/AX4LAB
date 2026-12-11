@@ -5,6 +5,11 @@ import os
 import sys
 import time
 from pathlib import Path
+import sys as _path_sys
+_path_sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from rebot_paths import resolve_paths
+_rebot_paths = resolve_paths()
+
 
 import cv2
 import numpy as np
@@ -99,7 +104,7 @@ def track():
     from visualization_msgs.msg import Marker, MarkerArray
     from rclpy.duration import Duration
     cv2.setNumThreads(1)
-    sys.path.insert(0,os.environ.get('AX4LAB_WORKCELL', str(ROOT.parent/'ax4lab-workcell')))
+    sys.path.insert(0,os.environ.get('AX4LAB_WORKCELL', str(_rebot_paths.workcell_root)))
     import table_alignment  # Fail at startup if the workcell package is unavailable.
     rclpy.init()
     node = rclpy.create_node('d555_specimen_tracker')

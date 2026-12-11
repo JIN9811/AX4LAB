@@ -5,6 +5,11 @@ from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
+import sys as _path_sys
+_path_sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from rebot_paths import resolve_paths
+_rebot_paths = resolve_paths()
+
 import sys
 from urllib.parse import parse_qs, urlsplit
 ROOT=Path(__file__).resolve().parents[1]
@@ -104,7 +109,7 @@ class Handler(SimpleHTTPRequestHandler):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--assets',type=Path,default=DEFAULT_ASSETS)
-    p.add_argument('--status-file',type=Path,default=ROOT.parent.parent/'work/rs-observer/hardware-sink-status.json')
+    p.add_argument('--status-file',type=Path,default=_rebot_paths.work_root/'rs-observer/hardware-sink-status.json')
     p.add_argument('--serial-base',default='http://127.0.0.1:7861')
     p.add_argument('--port',type=int,default=8878)
     a=p.parse_args()

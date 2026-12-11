@@ -108,8 +108,8 @@
       "destination": "runtime/device_bridges/lerobot/providers/rebot/runtime/quest-addon/RebotGripperContactHaptics.cs",
       "sha256": "1aa1d7aef4da027651956a81b073eaaaa240a8a76624f0182e02e70cb2a43c3c",
       "size": 4127,
-      "classification": "local_artifact",
-      "resolution": "active_source"
+      "classification": "source",
+      "resolution": "active_source_build_input"
     },
     {
       "source": "runtime",
@@ -118,8 +118,8 @@
       "destination": "runtime/device_bridges/lerobot/providers/rebot/runtime/console/Dockerfile.runtime",
       "sha256": "3e5dbdd4a7f6c566a4d2e9f83b9b93dc0f3f6d3c32c547df4700be4f2fba6585",
       "size": 911,
-      "classification": "local_artifact",
-      "resolution": "active_source"
+      "classification": "source",
+      "resolution": "active_source_build_input"
     },
     {
       "source": "runtime",
@@ -148,8 +148,8 @@
       "destination": "runtime/device_bridges/lerobot/providers/rebot/runtime/console/Dockerfile.runtime.dockerignore",
       "sha256": "a33dda52c81989deeaa5bc81221cb1b9e16cf19444d07c500b3cb4271e106ae1",
       "size": 171,
-      "classification": "local_artifact",
-      "resolution": "active_source"
+      "classification": "source",
+      "resolution": "active_source_build_input"
     },
     {
       "source": "runtime",
@@ -3178,8 +3178,8 @@
       "destination": "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/collision_probe/COLCON_IGNORE",
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "size": 0,
-      "classification": "local_artifact",
-      "resolution": "active_source"
+      "classification": "source",
+      "resolution": "active_source_build_input"
     },
     {
       "source": "runtime",
@@ -4058,8 +4058,8 @@
       "destination": "runtime/device_bridges/lerobot/providers/rebot/runtime/integrations/isaac_sim/Dockerfile.search",
       "sha256": "f1818f67a9634fbf505e76707c1d2b71c103ff63ed99040afda4a100ae307a0f",
       "size": 185,
-      "classification": "local_artifact",
-      "resolution": "active_source"
+      "classification": "source",
+      "resolution": "active_source_build_input"
     },
     {
       "source": "runtime",
@@ -4568,8 +4568,8 @@
       "destination": "runtime/device_bridges/lerobot/providers/rebot/runtime/src/rebot_vr_mock/setup.cfg",
       "sha256": "3f51b39ed42140af2ce1ec91909895d6648cf078aae3195be5a3d465fe037498",
       "size": 95,
-      "classification": "local_artifact",
-      "resolution": "active_source"
+      "classification": "source",
+      "resolution": "active_source_build_input"
     },
     {
       "source": "runtime",
@@ -6398,8 +6398,8 @@
       "destination": "runtime/device_bridges/lerobot/providers/rebot/runtime/src/rebot_vr_mock/web/workcell/live-ui.mjs",
       "sha256": "815a801899e994253ca14390db5c762b830cc83eb437e6c94f91d5c7a6a7f0e6",
       "size": 6782,
-      "classification": "local_artifact",
-      "resolution": "active_source"
+      "classification": "source",
+      "resolution": "active_source_build_input"
     },
     {
       "source": "runtime",
@@ -6408,8 +6408,8 @@
       "destination": "runtime/device_bridges/lerobot/providers/rebot/runtime/src/rebot_vr_mock/web/workcell/robot-view.mjs",
       "sha256": "5642b808dfb50e0aea942853ec5e00e83b01f2e7cbabfaf5ced2093df3a8e029",
       "size": 1227,
-      "classification": "local_artifact",
-      "resolution": "active_source"
+      "classification": "source",
+      "resolution": "active_source_build_input"
     },
     {
       "source": "runtime",
@@ -6438,8 +6438,8 @@
       "destination": "runtime/device_bridges/lerobot/providers/rebot/runtime/src/rebot_vr_mock/web/workcell/live-state.mjs",
       "sha256": "4c5861baea500ab8e903724f33e63cc8a5ed4f70ad5f7868aaac7aadd8a6ceb7",
       "size": 1747,
-      "classification": "local_artifact",
-      "resolution": "active_source"
+      "classification": "source",
+      "resolution": "active_source_build_input"
     },
     {
       "source": "runtime",
@@ -6448,8 +6448,8 @@
       "destination": "runtime/device_bridges/lerobot/providers/rebot/runtime/src/rebot_vr_mock/web/workcell/gripper-ui.mjs",
       "sha256": "f011063990b46c385360c92c5f509cd5f506f865ea6db586e659956b7b8651b2",
       "size": 3336,
-      "classification": "local_artifact",
-      "resolution": "active_source"
+      "classification": "source",
+      "resolution": "active_source_build_input"
     },
     {
       "source": "runtime",
@@ -6618,8 +6618,8 @@
       "destination": "runtime/device_bridges/lerobot/providers/rebot/runtime/src/rebot_vr_mock/resource/rebot_vr_mock",
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "size": 0,
-      "classification": "local_artifact",
-      "resolution": "active_source"
+      "classification": "source",
+      "resolution": "active_source_build_input"
     },
     {
       "source": "runtime",
@@ -6948,8 +6948,8 @@
       "destination": "runtime/device_bridges/lerobot/providers/rebot/runtime/src/rebot_pinocchio_kinematics/PINOCCHIO-LICENSE",
       "sha256": "65b81e23a8e20d7c9d28239bbe9c9afc8d72dccd18833a4d443f0ed9e71738ce",
       "size": 1350,
-      "classification": "local_artifact",
-      "resolution": "active_source"
+      "classification": "source",
+      "resolution": "active_source_build_input"
     },
     {
       "source": "runtime",
@@ -8218,8 +8218,8 @@
       "destination": "runtime/device_bridges/lerobot/providers/rebot/runtime/tests/workcell_live.test.mjs",
       "sha256": "91acd7d0e4c5fc0a6e023f9c75dd77a8e5ddfa9de27d305d909541cfecc540d1",
       "size": 2357,
-      "classification": "local_artifact",
-      "resolution": "active_source"
+      "classification": "source",
+      "resolution": "active_source_build_input"
     },
     {
       "source": "runtime",
@@ -44268,8 +44268,8 @@
       "destination": "runtime/device_bridges/lerobot/providers/rebot/setup/firmware/utc-t01/source/startup_stm32f042x6.s",
       "sha256": "cee0c4f6003716bd047d49b148d543df8610249f188bbf4882bcb431c6219501",
       "size": 10000,
-      "classification": "local_artifact",
-      "resolution": "active_source"
+      "classification": "source",
+      "resolution": "active_source_build_input"
     },
     {
       "source": "setup-firmware",
@@ -44278,8 +44278,8 @@
       "destination": "runtime/device_bridges/lerobot/providers/rebot/setup/firmware/utc-t01/source/STM32F042C6Tx_FLASH.ld",
       "sha256": "dabcdfd69c17a46e212dca2bbd2ebbe1c50ab6940c12e9f7c0c761341245f4e8",
       "size": 5729,
-      "classification": "local_artifact",
-      "resolution": "active_source"
+      "classification": "source",
+      "resolution": "active_source_build_input"
     },
     {
       "source": "setup-firmware",
@@ -44308,8 +44308,8 @@
       "destination": "runtime/device_bridges/lerobot/providers/rebot/setup/firmware/utc-t01/source/Makefile",
       "sha256": "93292b7902ffb1551581654ae00f071f0811e25c96201f44c509cdf240e83cd9",
       "size": 5408,
-      "classification": "local_artifact",
-      "resolution": "active_source"
+      "classification": "source",
+      "resolution": "active_source_build_input"
     },
     {
       "source": "setup-firmware",
@@ -46378,8 +46378,8 @@
       "destination": "runtime/device_bridges/lerobot/providers/rebot/setup/licenses/lerobot-LICENSE",
       "sha256": "9e108af26a7ae92a6d2cb0273856a4a0a84da8819c2cffee8b2657cc4f905718",
       "size": 29977,
-      "classification": "local_artifact",
-      "resolution": "active_source"
+      "classification": "source",
+      "resolution": "active_source_build_input"
     },
     {
       "source": "setup-licenses",
@@ -46388,8 +46388,8 @@
       "destination": "runtime/device_bridges/lerobot/providers/rebot/setup/licenses/librealsense-LICENSE",
       "sha256": "c7aa1fdf0e38c4827fef17859ddbfac800b8995f3ec875a06dd23c79135f956d",
       "size": 11352,
-      "classification": "local_artifact",
-      "resolution": "active_source"
+      "classification": "source",
+      "resolution": "active_source_build_input"
     },
     {
       "source": "setup-sdk-wheel",

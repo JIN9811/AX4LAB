@@ -2,6 +2,11 @@
 import json
 import os
 from pathlib import Path
+import sys as _path_sys
+_path_sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from rebot_paths import resolve_paths
+_rebot_paths = resolve_paths()
+
 import signal
 import subprocess
 import sys
@@ -32,7 +37,7 @@ def update_state(root,**updates):
 
 
 def scene_root(root):
-    return Path(os.environ.get('AX4LAB_WORKCELL',Path(root).parent/'ax4lab-workcell')).resolve()
+    return Path(os.environ.get('AX4LAB_WORKCELL',_rebot_paths.workcell_root)).resolve()
 
 
 def service_identity(root,name):

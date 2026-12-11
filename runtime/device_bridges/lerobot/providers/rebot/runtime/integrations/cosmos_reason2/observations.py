@@ -3,6 +3,11 @@ import hashlib
 import json
 import math
 from pathlib import Path
+import sys as _path_sys
+_path_sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from rebot_paths import resolve_paths
+_rebot_paths = resolve_paths()
+
 import socket
 import time
 
@@ -43,7 +48,7 @@ def capture_directory(value):
     if not isinstance(value, str):
         raise ValueError('Capture directory must be a path.')
     path = Path(value).expanduser().resolve()
-    roots = (ROOT / '.runtime', ROOT.parent.parent / 'work/rs-observer')
+    roots = (ROOT / '.runtime', _rebot_paths.state_root)
     if not any(path.is_relative_to(root.resolve()) for root in roots):
         raise ValueError('Capture must be inside the runtime or rs-observer directory.')
     return path

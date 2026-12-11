@@ -1,6 +1,8 @@
 export class ApiError extends Error {
   constructor(message,status,details) { super(message); this.status=status; this.details=details; }
 }
+const consoleOptions = globalThis.__REBOT_CONSOLE__ || {};
+const apiBase = consoleOptions.apiBase || '/api';
 let session;
 let executionTarget=new URLSearchParams(globalThis.location?.search||'').get('target')==='isaac'?'isaac':'physical';
 export const getExecutionTarget=()=>executionTarget;
@@ -8,14 +10,16 @@ export function setExecutionTarget(value){if(!['physical','isaac'].includes(valu
 export async function request(path,{method='GET',body,signal,contentType='application/json',target=executionTarget}={}) {
   const headers={Accept:'application/json','X-AX4LAB-Target':target};
   if(method!=='GET') {
-    session ||= fetch('/api/session',{cache:'no-store'}).then(async response=>{if(!response.ok)throw new Error('세션을 가져오지 못했습니다.');return response.json();}).catch(error=>{session=null;throw error;});
+    if (!consoleOptions.managedSession) {
+    session ||= fetch(`${apiBase}/session`,{cache:'no-store'}).then(async response=>{if(!response.ok)throw new Error('세션을 가져오지 못했습니다.');return response.json();}).catch(error=>{session=null;throw error;});
     headers['X-Rebot-Token']=(await session).token;
+    }
     headers['Content-Type']=contentType;
   }
   const payload=contentType==='application/json'?JSON.stringify(body):body;
-  const response=await fetch(`/api${path}`,{method,headers,body:payload,cache:'no-store',signal:signal||AbortSignal.timeout(10000)});
+  const response=await fetch(`${apiBase}${path}`,{method,headers,body:payload,cache:'no-store',signal:signal||AbortSignal.timeout(10000)});
   const data=await response.json().catch(()=>({error:'서버 응답을 읽을 수 없습니다.'}));
-  if(!response.ok) { if(response.status===403)session=null; throw new ApiError(data.error||`요청 오류 (${response.status})`,response.status,data.details); }
+  if(!response.ok) { if(response.status===403)session=null; throw new ApiError(data.error||data.detail||`요청 오류 (${response.status})`,response.status,data.details); }
   return data;
 }
 export const api={

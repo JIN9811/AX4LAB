@@ -6,6 +6,11 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import sys as _path_sys
+_path_sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from rebot_paths import resolve_paths
+_rebot_paths = resolve_paths()
+
 import shutil
 import signal
 import sqlite3
@@ -85,7 +90,7 @@ def container(name,command,*,search=False):
         shadow=STATE/'search-runtime'
         for directory in ('grasp-search','task-console','workcell-scene'):(shadow/directory).mkdir(parents=True,exist_ok=True)
         (STATE/'search').mkdir(exist_ok=True)
-        work=ROOT.parents[1]/'work'
+        work=_rebot_paths.work_root
         args+=['--gpus','all','-e','NVIDIA_DRIVER_CAPABILITIES=compute,utility',
                '-e','AX4LAB_WORKCELL='+str(LAB),
                '-v',f'{shadow}:/workspace/.runtime:rw',
@@ -106,7 +111,7 @@ def container(name,command,*,search=False):
 
 def start_search():
     run(['docker','build','-f',HERE/'Dockerfile.search','-t','ax4lab-isaac-search:jazzy',HERE])
-    work=ROOT.parents[1]/'work'
+    work=_rebot_paths.work_root
     import shlex
     command=('source /opt/ros/jazzy/setup.bash; source /workspace/install/setup.bash; '
              'source /opt/rebot-bt/install/setup.bash; '

@@ -1,0 +1,5 @@
+FROM rebot-tasks:jazzy
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    python3-pil python3-opencv python3-requests \
+    && rm -rf /var/lib/apt/lists/*

@@ -1,11 +1,12 @@
 """Copy the exact removable-finger assets used by RViz, once per kind/jaw."""
+from paths import STATE_ROOT, RUNTIME_ROOT, MODEL_ROOT, WORK_ROOT
 import json
 import shutil
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-VR = ROOT.parent / 'rebot-vr-moveit'
+VR = RUNTIME_ROOT
 sys.path.insert(0, str(VR / 'src/rebot_vr_mock'))
 from rebot_vr_mock.gripper_assets import ARMS, KINDS, AssetConfig, parts
 

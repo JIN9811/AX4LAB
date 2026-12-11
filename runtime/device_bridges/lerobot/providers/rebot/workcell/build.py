@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """Build static arrangement assets from existing models, no hardware access."""
+from paths import STATE_ROOT, RUNTIME_ROOT, MODEL_ROOT, WORK_ROOT
 import copy,gzip,hashlib,json,math,sys,shutil
 from pathlib import Path
 import xml.etree.ElementTree as E
 import numpy as np
 from scipy.spatial.transform import Rotation
-sys.path.insert(0,str(Path(__file__).resolve().parents[2]/'work/utm-emergency-asset/deps'))
+
 import trimesh
 from layout import ROOT,transforms
-W=ROOT.parent.parent;VR=ROOT.parent/'rebot-vr-moveit';PR=ROOT.parent/'bambu-x2d-combo-model';DESK=ROOT.parent/'2s-living-desk-1600'
+W=WORK_ROOT.parent;VR=RUNTIME_ROOT;PR=MODEL_ROOT/'bambu-x2d-combo-model';DESK=MODEL_ROOT/'2s-living-desk-1600'
 sys.path.insert(0,str(VR/'tools'));sys.path.insert(0,str(VR/'src/rebot_vr_mock'))
 from export_workcell_preview import scene_data
 from rebot_vr_mock.model import build_model
@@ -116,8 +117,10 @@ es.append(elem('printer_right','X2D · 오른쪽','printer',[40,0,748],parent='d
 es.append(elem('scale','저울 · CAS','scale',[-310,-218,748],[0,0,90],parent='desk',source='D555_pan_centre_minus_existing43mm_offset'))
 es.append(elem('foamboard','폼보드 · 5mm','foamboard',[-300,-302.5,641],[0,0,90],parent='desk',source='user_thickness_photo_extent'))
 # Foamboard centre world X547.5 Y0 Z76: from underside top Z165 to wood Z-13.
-(ROOT/'layout.initial.json').write_text(json.dumps(layout,ensure_ascii=False,indent=2))
-if not (ROOT/'layout.json').exists():(ROOT/'layout.json').write_text(json.dumps(layout,ensure_ascii=False,indent=2))
+STATE_ROOT.mkdir(parents=True,exist_ok=True)
+(STATE_ROOT/'evidence').mkdir(exist_ok=True)
+(STATE_ROOT/'layout.initial.json').write_text(json.dumps(layout,ensure_ascii=False,indent=2))
+if not (STATE_ROOT/'layout.json').exists():(STATE_ROOT/'layout.json').write_text(json.dumps(layout,ensure_ascii=False,indent=2))
 # Typed-array binary avoids parsing a130MB printer JSON twice in the browser.
 manifest={}
 for name,a in assets.items():
@@ -134,10 +137,10 @@ for name,a in assets.items():
  manifest[name]={'parts':len(a['parts']),'collisions':len(a['collisions']),'bytes':len(raw)}
 (ROOT/'assets/manifest.json').write_text(json.dumps(manifest,indent=2))
 # Source links are local assembly dependencies; individual product assets remain separate.
-for name,path in [('desk',DESK),('printer',PR),('utm',ROOT.parent/'utm-model'),('scale',scale),('vr',VR)]:
+for name,path in [('desk',DESK),('printer',PR),('utm',MODEL_ROOT/'utm-model'),('scale',scale),('vr',VR)]:
  dest=ROOT/'sources'/name;dest.parent.mkdir(exist_ok=True)
  if not dest.exists():dest.symlink_to(path.resolve(),target_is_directory=True)
-(ROOT/'evidence/source_hashes.json').write_text(json.dumps({str(p.relative_to(W)):hashlib.sha256(p.read_bytes()).hexdigest() for p in [DESK/'scene.json',PR/'revision.json',scale/'preview_mesh.npz',VR/'src/rebot_vr_mock/config/workcell.json']},indent=2))
+(STATE_ROOT/'evidence/source_hashes.json').write_text(json.dumps({str(p.relative_to(ROOT.parent)):hashlib.sha256(p.read_bytes()).hexdigest() for p in [DESK/'scene.json',PR/'revision.json',scale/'preview_mesh.npz',VR/'src/rebot_vr_mock/config/workcell.json']},indent=2))
 print(json.dumps(manifest,indent=2))
 
 # Shared browser/Isaac live-state metadata follows the same model build.

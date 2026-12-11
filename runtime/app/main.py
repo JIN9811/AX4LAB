@@ -74,6 +74,8 @@ from mcp_tools.lerobot_schemas import IsaacLabSyntheticRequest
 
 from agents.manipulation.agent import ManipulationAgent
 from device_bridges.lerobot.task_console import CONSOLE_URL as B601_CONSOLE_URL, router as b601_console_router
+from device_bridges.lerobot.manipulation_api import router as manipulation_bridge_router
+from device_bridges.lerobot.task_workspace import router as manipulation_workspace_router
 from agents.bo.agent import BOAgent
 from agents.equipment.agent import LabEquipmentAgent
 from app.planning_recovery import ResearchRecoveryConflict
@@ -220,6 +222,8 @@ app.add_middleware(ViewerStreamShutdown)
 app.state.specimen_pose_server_started_at_ms = int(time.time() * 1000)
 templates = Jinja2Templates(directory=str(resolve_runtime_path("web/templates", paths=RUNTIME_PATHS)))
 app.include_router(b601_console_router)
+app.include_router(manipulation_bridge_router)
+app.include_router(manipulation_workspace_router)
 DISCONNECTED_LAB_ENABLED = verification_kit_enabled()
 if DISCONNECTED_LAB_ENABLED:
     from app.disconnected_lab import make_router as disconnected_lab_router
@@ -2836,8 +2840,8 @@ async def lerobot_gui(request: Request) -> HTMLResponse:
         request=request,
         name="lerobot.html",
         context={
-            "title": "LeRobot ROBOTIS GUI",
-            "b601_console_url": B601_CONSOLE_URL,
+            "title": "Manipulation Bridge",
+            "b601_console_url": "/manipulation/tasks",
             "isaac_resources": _lerobot_bridge().isaac_resource_defaults(),
             "trace_run": _current_run_id() if DISCONNECTED_LAB_ENABLED else None,
         },
@@ -5697,12 +5701,22 @@ def _normalized_bridge_manifests(metadata: dict[str, Any], health: dict[str, Any
     """Normalize graph bridge metadata into the shared GUI/IDE registry shape."""
     bridges = metadata.get("device_bridges") if isinstance(metadata.get("device_bridges"), list) else []
     health = health if isinstance(health, dict) else {}
+    from device_bridges.module_discovery import discover_bridge_modules
+    installed = {
+        runtime_id: module.describe()
+        for module in discover_bridge_modules()
+        for runtime_id in module.describe().get("runtime_bridge_ids", [])
+    }
     normalized: list[dict[str, object]] = []
     for index, item in enumerate(bridges):
         bridge = item if isinstance(item, dict) else {}
         bridge_id = str(bridge.get("id") or f"bridge_{index + 1}").strip()
         if not bridge_id:
             continue
+        descriptor = installed.get(bridge_id, {})
+        label = str(bridge.get("label") or bridge_id)
+        if label in descriptor.get("legacy_labels", []) or label == bridge_id:
+            label = descriptor.get("label", label)
         workspace = _bridge_workspace_path(str(bridge.get("workspace") or ""), bridge_id)
         tools = bridge.get("tools", []) if isinstance(bridge.get("tools"), list) else []
         health_default, preflight_default = _bridge_endpoint_defaults(bridge_id, workspace)
@@ -5727,7 +5741,8 @@ def _normalized_bridge_manifests(metadata: dict[str, Any], health: dict[str, Any
         normalized.append(
             {
                 "id": bridge_id,
-                "label": str(bridge.get("label") or bridge_id),
+                "label": label,
+                "module_ui": descriptor.get("ui", {}),
                 "workspace": workspace,
                 "tools": tools,
                 "config": str(bridge.get("config") or ""),

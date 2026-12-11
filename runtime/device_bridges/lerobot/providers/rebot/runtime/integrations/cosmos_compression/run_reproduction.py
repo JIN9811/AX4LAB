@@ -5,6 +5,8 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from rebot_paths import resolve_paths
 
 
 def main():
@@ -14,8 +16,9 @@ def main():
     parser.add_argument('--physics-only', action='store_true')
     args = parser.parse_args()
     code = Path(__file__).resolve().parent
-    workspace = code.parents[3]
-    work = workspace / 'work/world-model-compression'
+    paths = resolve_paths()
+    workspace = paths.work_root.parent
+    work = paths.work_root / 'world-model-compression'
     run = args.output.resolve()
     if run.exists() and any(run.iterdir()):
         parser.error('Choose a new empty output directory to preserve previous experiments.')
@@ -39,7 +42,7 @@ def main():
     if not audit['all_frames_equilibrated']:
         print('Some frames did not meet equilibrium tolerance. See verification.json; forces are provisional.', flush=True)
     call('render', [python, code/'render_rollout.py', '--run', run, '--vendor', work/'vendor',
-                   '--utm', workspace/'outputs/ax4lab-workcell/exports/assets/utm'])
+                   '--utm', paths.workcell_root/'exports/assets/utm'])
     if not args.physics_only:
         repo = Path('/home/jin/external_repos/cosmos-transfer2.5')
         checkpoint = Path('/home/jin/.cache/huggingface/hub/models--nvidia--Cosmos-Transfer2.5-2B/snapshots') / (

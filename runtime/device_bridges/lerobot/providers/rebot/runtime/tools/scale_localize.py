@@ -4,7 +4,12 @@ Run in host ROS Python. No CAN open, robot motion, HOLD or torque calls.
 """
 import json,sys,subprocess,time,os,uuid
 from pathlib import Path
-ROOT=Path(__file__).resolve().parents[1];WORK=ROOT.parents[1]/'work';PYTHON=WORK/'graspnet-spike/venv/bin/python';STATUS=WORK/'rs-observer/hardware-sink-status.json'
+import sys as _path_sys
+_path_sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from rebot_paths import resolve_paths
+_rebot_paths = resolve_paths()
+
+ROOT=Path(__file__).resolve().parents[1];WORK=_rebot_paths.work_root;PYTHON=WORK/'graspnet-spike/venv/bin/python';STATUS=WORK/'rs-observer/hardware-sink-status.json'
 
 def idle():
     s=json.loads(STATUS.read_text())

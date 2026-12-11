@@ -567,6 +567,14 @@ class LeRobotBridge:
     """Deterministic LeRobot bridge with live-mode gates disabled by default."""
 
     @property
+    def rebot_provider(self):
+        """Return this bridge's optional Rebot adapter without starting hardware."""
+        if not hasattr(self, '_rebot_provider'):
+            from .providers.rebot.provider import RebotProvider
+            self._rebot_provider = RebotProvider(self.config)
+        return self._rebot_provider
+
+    @property
     def _runtime_root(self) -> Path:
         paths = getattr(self.config, "paths", None)
         return paths.runtime_root if paths is not None else self.config.repo_root

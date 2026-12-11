@@ -1,15 +1,16 @@
 """Cache ROS visual meshes and collision arrays from the shared asset source."""
+from paths import STATE_ROOT, RUNTIME_ROOT, MODEL_ROOT, WORK_ROOT
 import json,sys,hashlib
 from pathlib import Path
 import numpy as np
 from export import read_asset
 from layout import ROOT
 import xml.etree.ElementTree as E
-VR=ROOT.parent/'rebot-vr-moveit'
+VR=RUNTIME_ROOT
 OUT=VR/'assets/ax4lab-scene'
-sys.path.insert(0,str(ROOT.parents[1]/'work/workcell-environment-20261129/deps'))
+sys.path.insert(0,str(WORK_ROOT/'workcell-environment-20261129/deps'))
 import fast_simplification
-sys.path.insert(0,str(ROOT.parents[1]/'work/utm-emergency-asset/deps'))
+sys.path.insert(0,str(WORK_ROOT/'utm-emergency-asset/deps'))
 import trimesh
 
 def compact(p):

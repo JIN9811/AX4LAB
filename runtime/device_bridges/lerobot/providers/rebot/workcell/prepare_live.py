@@ -1,7 +1,8 @@
 """Generate small kinematics metadata for the shared live view."""
+from paths import STATE_ROOT, RUNTIME_ROOT, MODEL_ROOT, WORK_ROOT
 import sys,json,gzip
 from pathlib import Path
-R=Path(__file__).resolve().parent;VR=R.parent/'rebot-vr-moveit';sys.path.insert(0,str(VR/'tools'))
+R=Path(__file__).resolve().parent;VR=RUNTIME_ROOT;sys.path.insert(0,str(VR/'tools'))
 from export_workcell_preview import scene_data
 scene=scene_data();robot=scene['robot']
 (R/'assets/robot-kinematics.json').write_text(json.dumps(robot,separators=(',',':')))

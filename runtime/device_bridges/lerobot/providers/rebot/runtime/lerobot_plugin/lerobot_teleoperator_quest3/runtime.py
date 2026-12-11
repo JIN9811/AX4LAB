@@ -29,8 +29,11 @@ def get_session(root):
 
 class Session:
     def __init__(self,root):
-        self.root=root;self.runtime=root.parent.parent/'work/lerobot-vr'
-        self.media_runtime=root.parent.parent/'work/vr-media'
+        sys.path.insert(0, str(root))
+        from rebot_paths import resolve_paths
+        paths = resolve_paths(root)
+        self.root=root;self.runtime=paths.work_root/'lerobot-vr'
+        self.media_runtime=paths.work_root/'vr-media'
         self.refs=0;self.ticket=None;self.sock=None;self.reader=None;self.lock=None
         self.camera_lock=None;self.capture=None;self.video=None;self.hub=None;self.last_report=0
         self.cfg={};self.rpc_lock=threading.Lock();self.ready=False

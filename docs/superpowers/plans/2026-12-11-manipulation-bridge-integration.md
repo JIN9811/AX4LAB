@@ -1,6 +1,6 @@
 # AX4LAB Manipulation Bridge Integration Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Consolidate active Rebot sources and extend the existing LeRobot bridge into Manipulation Bridge without changing established robot behavior.
 
@@ -10,7 +10,7 @@
 
 **Spec:** [Approved design](../../../system/specs/2026-12-11-rebot-manipulation-bridge-integration-design.md)
 
-**Execution status:** in_progress; implementation authorized on 2026-12-11. Source integration and operational deployment are recorded separately.
+**Execution status:** in_progress; software integration and endpoint GUI deployed on 2026-12-11. Physical CLI/container cutover and per-arm acceptance remain pending an idle control session. See the migration runbook for verified scope.
 
 ## Global Constraints
 
@@ -51,10 +51,10 @@ Import actual outputs/rebot-vr-moveit into R. Compare deployment vr-moveit/other
 
 **Interface:** source-map records repository/revision/relative path, destination, SHA-256, classification and resolution. Machine-specific absolute paths/private values remain in local inventory.
 
-- [ ] Create the main-based worktree at `/home/jin/.codex/worktrees/manipulation-integration/AX4LAB` and attach it to this chat.
-- [ ] Read DOCS/modularity/GUI rules, translate internal design/plan into English, record endpoint-only GUI, commit/push baseline before implementation.
-- [ ] Inventory/back up working files, including uncommitted runtime/deployment changes, latest gripper feedback and MTC timeout fixes.
-- [ ] Classify source/assets versus private state/cache; preserve unrelated AX4LAB edits.
+- [x] Create the main-based worktree at `/home/jin/.codex/worktrees/manipulation-integration/AX4LAB` and attach it to this chat.
+- [x] Read DOCS/modularity/GUI rules, translate internal design/plan into English, record endpoint-only GUI, commit/push baseline before implementation.
+- [x] Inventory/back up working files, including uncommitted runtime/deployment changes, latest gripper feedback and MTC timeout fixes.
+- [x] Classify source/assets versus private state/cache; preserve unrelated AX4LAB edits.
 
 **Essential check:** manifest coverage/hash, no test code for file copying.
 
@@ -64,10 +64,10 @@ Import actual outputs/rebot-vr-moveit into R. Compare deployment vr-moveit/other
 
 **Interface:** Task 1 source-map; runtime-dependencies.json/assets.json contain upstream/patch/artifact hashes.
 
-- [ ] Reconcile required serving/main bridge changes individually.
-- [ ] Import actual runtime and reviewed independent deployment changes, preserving packages/execution code.
-- [ ] Import workcell/model dependencies and preserve current corrected geometry.
-- [ ] Store editable LeRobot changes as a patch against fixed upstream; preserve firmware/setup sources and shared task-system rules.
+- [x] Reconcile required serving/main bridge changes individually.
+- [x] Import actual runtime and reviewed independent deployment changes, preserving packages/execution code.
+- [x] Import workcell/model dependencies and preserve current corrected geometry.
+- [x] Store editable LeRobot changes as a patch against fixed upstream; preserve firmware/setup sources and shared task-system rules.
 
 **Essential check:** compare import with manifest once; every difference has a recorded resolution/exclusion.
 
@@ -77,10 +77,10 @@ Import actual outputs/rebot-vr-moveit into R. Compare deployment vr-moveit/other
 
 **Interface:** `resolve_paths(root: Path | None = None, environ: Mapping[str,str] | None = None) -> RuntimePaths`. Path fields: runtime_root, state_root, workcell_root, workcell_state_root, model_sources_root, artifact_root, lerobot_root.
 
-- [ ] Replace legacy parent-directory assumptions; preserve AX4LAB_WORKCELL/AX4LAB_SCENE_ASSETS compatibility.
-- [ ] Bind `/workspace` to R, use the same profile on host/container and preserve existing owner lock/calibration/turn anchors.
-- [ ] Separate W source/assets from live layout/connections/history/calibration. Copy state only at idle cutover.
-- [ ] Resolve model and temporary dependency roots through manifest/environment installation.
+- [x] Replace legacy parent-directory assumptions; preserve AX4LAB_WORKCELL/AX4LAB_SCENE_ASSETS compatibility.
+- [x] Bind `/workspace` to R, use the same profile on host/container and preserve existing owner lock/calibration/turn anchors.
+- [x] Separate W source/assets from live layout/connections/history/calibration. Copy state only at idle cutover.
+- [x] Resolve model and temporary dependency roots through manifest/environment installation.
 
 **Essential check:** R/tests/test_rebot_paths.py for relocation/explicit state; clean build is checked in Task 8 only.
 
@@ -90,9 +90,9 @@ Import actual outputs/rebot-vr-moveit into R. Compare deployment vr-moveit/other
 
 **Interface:** side-effect-free `RebotProvider(config, paths)` with capabilities(), service_status(), service_action(service_id, action, payload). Explicit mapping to existing lifecycle operations, no arbitrary shell/URL.
 
-- [ ] Lazily attach provider to the registered lerobot.bridge; create no second instance/owner.
-- [ ] Extend display name/providers/tools/declared endpoints/workspaces while preserving exact package references.
-- [ ] Reuse existing lifecycle and device effect boundaries; no ROS/Torch import or hardware start on discovery/Apply.
+- [x] Lazily attach provider to the registered lerobot.bridge; create no second instance/owner.
+- [x] Extend display name/providers/tools/declared endpoints/workspaces while preserving exact package references.
+- [x] Reuse existing lifecycle and device effect boundaries; no ROS/Torch import or hardware start on discovery/Apply.
 
 **Essential check:** extend existing test_lerobot_module_contract.py/test_lerobot_tools.py only for single instance, retained tools and optional dependency absence.
 
@@ -102,11 +102,11 @@ Import actual outputs/rebot-vr-moveit into R. Compare deployment vr-moveit/other
 
 **Interface:** async `ConsoleTransport.request(method, path, *, target, json_body=None, raw_body=None, content_type=None, timeout_s=None) -> ConsoleResponse`; fields status_code:int, content_type:str, body:bytes.
 
-- [ ] Reuse existing session/read/command behavior for legacy/new APIs.
-- [ ] Alias the existing console families below under `/api/manipulation`, preserving methods/payloads/revisions/errors/raw STL/XML/target.
-- [ ] Keep physical/Isaac gateway and same-origin boundary; never fall back from unavailable Isaac to physical.
-- [ ] Preserve operation-specific timeouts and pending-request cleanup. Do not replay uncertain effectful POSTs.
-- [ ] Use Task 4 for capabilities/services and existing workcell adapter for alignment; no duplicate task/layout DB.
+- [x] Reuse existing session/read/command behavior for legacy/new APIs.
+- [x] Alias the existing console families below under `/api/manipulation`, preserving methods/payloads/revisions/errors/raw STL/XML/target.
+- [x] Keep physical/Isaac gateway and same-origin boundary; never fall back from unavailable Isaac to physical.
+- [x] Preserve operation-specific timeouts and pending-request cleanup. Do not replay uncertain effectful POSTs.
+- [x] Use Task 4 for capabilities/services and existing workcell adapter for alignment; no duplicate task/layout DB.
 
 | Family | Existing operations to expose |
 |---|---|
@@ -131,10 +131,10 @@ Import actual outputs/rebot-vr-moveit into R. Compare deployment vr-moveit/other
 
 **Interface:** bootstrap `{apiBase: string, managedSession: boolean}`. AX task endpoint `/manipulation/tasks/` uses `/api/manipulation`; direct console keeps `/api` and existing session handling.
 
-- [ ] Rename the bridge display and expose endpoint-backed Tasks/Vision/Workcell while retaining all LeRobot/Dataset/Isaac controls.
-- [ ] Declare entry points in metadata for shared GUI consumption. No provider internals or duplicate hardware/polling in the host.
-- [ ] Serve the existing task build via its endpoint with correct assets/bootstrap/deep links; preserve direct legacy entry and connect RViz/CLI links.
-- [ ] Open a saved task and add/remove/save common nodes in an empty task; viewing must not modify existing tasks/revisions.
+- [x] Rename the bridge display and expose endpoint-backed Tasks/Vision/Workcell while retaining all LeRobot/Dataset/Isaac controls.
+- [x] Declare entry points in metadata for shared GUI consumption. No provider internals or duplicate hardware/polling in the host.
+- [x] Serve the existing task build via its endpoint with correct assets/bootstrap/deep links; preserve direct legacy entry and connect RViz/CLI links.
+- [x] Open a saved task and add/remove/save common nodes in an empty task; viewing must not modify existing tasks/revisions.
 
 **Essential check:** one build/walkthrough and ApiBase.test.js for direct/managed routing. No screenshot matrix or motor motion for UI changes.
 
@@ -144,9 +144,9 @@ Import actual outputs/rebot-vr-moveit into R. Compare deployment vr-moveit/other
 
 **Interface:** unchanged frames/units/layout revision/bed revision/etag/schema.
 
-- [ ] Connect viewers/exporters to the same source/state owner and preserve corrected geometry/calibration.
-- [ ] Keep independent bed/layout updates and last-valid UTM state; consume existing serial/printer endpoints rather than reopening devices.
-- [ ] Keep optional simulation dependencies outside the AX web environment.
+- [x] Connect viewers/exporters to the same source/state owner and preserve corrected geometry/calibration.
+- [x] Keep independent bed/layout updates and last-valid UTM state; consume existing serial/printer endpoints rather than reopening devices.
+- [x] Keep optional simulation dependencies outside the AX web environment.
 
 **Essential check:** asset hashes and one exported scene's frame/pose values; no exhaustive simulation matrix.
 
@@ -156,10 +156,10 @@ Import actual outputs/rebot-vr-moveit into R. Compare deployment vr-moveit/other
 
 **Interface:** `install.py --profile <local-file> --prepare-only` prepares builds; `--activate` applies cutover mapping. Reuse existing installation and preserve state.
 
-- [ ] Preserve rebot-vr/planning/tasks/grasp/objects/reorient command syntax through new mappings.
-- [ ] Match image console copies and `/workspace` to one source/build ID.
-- [ ] Pin upstream/environment dependencies; reuse matching installed environments.
-- [ ] Build from clean checkout without old source mounts; check CLI help/discovery/simulation status without motor calls.
+- [x] Preserve rebot-vr/planning/tasks/grasp/objects/reorient command syntax through new mappings.
+- [ ] Match operational image console copies and `/workspace` at idle cutover; source build is prepared.
+- [x] Pin upstream/environment dependencies; reuse matching installed environments.
+- [x] Build the relocated ROS source without old source mounts and build the task UI; discovery/read-only API checks passed. Optional Isaac/Cosmos execution was not run.
 
 **Essential check:** one selected build with explicit paths/build ID, no unrelated benchmark suite.
 

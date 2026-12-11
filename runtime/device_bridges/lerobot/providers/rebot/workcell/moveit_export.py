@@ -1,11 +1,12 @@
 """Preserve the original arm URDF joints while adding independently placed assets."""
+from paths import STATE_ROOT, RUNTIME_ROOT, MODEL_ROOT, WORK_ROOT
 import json,sys,os,shutil,filecmp
 from pathlib import Path
 import xml.etree.ElementTree as E
 import numpy as np
 from scipy.spatial.transform import Rotation
 from layout import ROOT,transforms
-VR=ROOT.parent/'rebot-vr-moveit';PKG=VR/'src/rebot_vr_mock';sys.path.insert(0,str(PKG))
+VR=RUNTIME_ROOT;PKG=VR/'src/rebot_vr_mock';sys.path.insert(0,str(PKG))
 try:
  from rebot_vr_mock.model import build_model
 except ModuleNotFoundError:
