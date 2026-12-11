@@ -1,0 +1,179 @@
+{
+  "schema": "rebot.soft-gripper.v1",
+  "source": "https://github.com/Seeed-Projects/reBot-DevArm",
+  "commit": "d9d28a06b2636dad88e4286d12188f6bdba3b021",
+  "source_directory": "hardware/reBot_B601_RS/3D_Printed_Parts/Soft_Gripper",
+  "units": "m",
+  "parts": {
+    "mount_left": {
+      "file": "meshes/mount_left.stl",
+      "bounds_m": [
+        [
+          -0.016736968998960836,
+          -0.019171109394992693,
+          0.00517753144790824
+        ],
+        [
+          0.016763031001039163,
+          0.022870359942317307,
+          0.034177531447908235
+        ]
+      ],
+      "triangles": 5732
+    },
+    "mount_right": {
+      "file": "meshes/mount_right.stl",
+      "bounds_m": [
+        [
+          -0.016763031001039163,
+          -0.022870359942317307,
+          0.00517753144790824
+        ],
+        [
+          0.016736968998960836,
+          0.019171109394992693,
+          0.034177531447908235
+        ]
+      ],
+      "triangles": 5732
+    },
+    "finger_left": {
+      "file": "meshes/finger_left.stl",
+      "bounds_m": [
+        [
+          -0.014236968998960835,
+          -0.0705189187987827,
+          0.0019104135091082277
+        ],
+        [
+          0.014263031001039164,
+          0.0169703599407173,
+          0.03191378180841355
+        ]
+      ],
+      "triangles": 3364
+    },
+    "finger_right": {
+      "file": "meshes/finger_right.stl",
+      "bounds_m": [
+        [
+          -0.014263031001039164,
+          -0.0169703599407173,
+          0.0019104135091082277
+        ],
+        [
+          0.014236968998960835,
+          0.0705189187987827,
+          0.03191378180841355
+        ]
+      ],
+      "triangles": 3364
+    }
+  },
+  "transforms_mm": {
+    "hard_clip_to_left_link": {
+      "rotation": [
+        [
+          0,
+          1,
+          0
+        ],
+        [
+          0,
+          0,
+          -1
+        ],
+        [
+          -1,
+          0,
+          0
+        ]
+      ],
+      "translation_mm": [
+        -0.6069689989608351,
+        22.870359942317307,
+        14.02661540107839
+      ],
+      "quantiles_mm": [
+        0.15691814353398822,
+        0.5361386242665493,
+        1.4429583898857337,
+        1.4677491322821887
+      ]
+    },
+    "mount_to_left_link": {
+      "rotation": [
+        [
+          0,
+          0,
+          -1
+        ],
+        [
+          0,
+          -1,
+          0
+        ],
+        [
+          -1,
+          0,
+          0
+        ]
+      ],
+      "translation": [
+        0.013031001039164769,
+        7.870359942317307,
+        19.67753144790824
+      ]
+    },
+    "finger_to_mount": {
+      "rotation": [
+        [
+          1,
+          0,
+          0
+        ],
+        [
+          0,
+          -1,
+          0
+        ],
+        [
+          0,
+          0,
+          -1
+        ]
+      ],
+      "translation": [
+        -94.20925343999998,
+        141.12576064,
+        0.0
+      ]
+    },
+    "left_to_right": {
+      "rotation": [
+        [
+          -1,
+          0,
+          0
+        ],
+        [
+          0,
+          -1,
+          0
+        ],
+        [
+          0,
+          0,
+          1
+        ]
+      ]
+    }
+  },
+  "registration": "Match official 10x15 mm carriage holes and 20x14 mm triangular finger holes; mounting face of original clip z=0. Source mesh tessellation 0.08 mm, angular deflection 0.16 rad. No deformed TPU simulation.",
+  "tcp": "Existing robot TCP unchanged; asset selection does not change IK or motor control.",
+  "sha256": {
+    "Soft_Gripper_Mount.step": "ae4d101d26aece0dc0730f84f89cde908a1653fc7b66baa28ea55f436121af99",
+    "Soft_Gripper_Finger.step": "007f79d8b666973f831d02dce1e2ff127290681b24b350fc6428c83ff69cc33f",
+    "1-CLIP.step": "55ecf2c4b3cb904f2bf7a3e6736d17d363e89761a4f998a7ab852363b1120545"
+  }
+}

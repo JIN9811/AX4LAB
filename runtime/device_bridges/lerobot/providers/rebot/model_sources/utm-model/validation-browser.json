@@ -1,0 +1,79 @@
+{
+  "revision": "2026-11-09 indicator cable and both cable connectors omitted",
+  "url": "http://127.0.0.1:8876/",
+  "title": "AX4LAB \u00b7 UTM \uac00\ub3d9 \ubaa8\ub378",
+  "browser": "Codex in-app browser, recovered localhost viewer in tab3",
+  "viewport": "existing desktop viewport / user zoom preserved; no mobile verification this revision",
+  "source_sha256": {
+    "scene.json": "d7265d6619917782c1463ce4199f8216180202f9b9fe55727c71bb0d0897115c",
+    "viewer.js": "e5f18965238a8f604cb945d5f4fef77ac63b9154db41619ac4ee53f4af6f1cf9",
+    "index.html": "88bfc65285595c32ad5cdcabb7664bfb2c98d8dd7066d19a3121e0938260426f"
+  },
+  "limitations": [
+    "UI and geometry checks do not certify physical photo measurements.",
+    "Photo-unobservable features remain labeled unresolved.",
+    "No hardware control or mobile-specific validation."
+  ],
+  "passed": true,
+  "previous_revision_checks": {
+    "page_identity": true,
+    "meaningful_content": true,
+    "no_error_overlay": true,
+    "console_errors_or_warnings": [],
+    "screenshots_reviewed": [
+      "Emergency close-up (partial-viewport capture, then full-page views used)",
+      "Fixture close-up full-page",
+      "Front full-height columns/top beam full-page",
+      "Maximum740mm gap full-page"
+    ],
+    "contacts_mm": [
+      {
+        "gap": 0,
+        "lower": 645,
+        "upper": 645,
+        "crosshead_top": 915
+      },
+      {
+        "gap": 110,
+        "lower": 645,
+        "upper": 755,
+        "crosshead_top": 1025
+      },
+      {
+        "gap": 740,
+        "lower": 645,
+        "upper": 1385,
+        "crosshead_top": 1655
+      }
+    ],
+    "animation": {
+      "started": true,
+      "two_observed_gap_mm": [
+        110,
+        43
+      ],
+      "stopped_and_restored_gap_mm": 110
+    },
+    "views": [
+      "emergency",
+      "work",
+      "front",
+      "iso"
+    ]
+  },
+  "checks": {
+    "page_identity": true,
+    "parts_displayed": 130,
+    "default_gap_mm": 110,
+    "contacts_mm": {
+      "lower": 645,
+      "upper": 755,
+      "crosshead_top": 1025
+    },
+    "screenshots_reviewed": [
+      "Indicator rear close-up: cable, rear connector with rings and column connection port absent"
+    ],
+    "console_errors_or_warnings": [],
+    "note": "Latest top-plate correction visually checked; unchanged motion checks retained under previous_revision_checks."
+  }
+}

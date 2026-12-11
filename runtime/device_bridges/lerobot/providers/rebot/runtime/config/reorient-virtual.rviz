@@ -1,0 +1,353 @@
+Panels:
+- Class: rviz_common/Displays
+  Help Height: 70
+  Name: Displays
+  Property Tree Widget:
+    Expanded: null
+    Splitter Ratio: 0.5
+  Tree Height: 103
+- Class: rviz_common/Views
+  Expanded:
+  - /Current View1
+  Name: Views
+  Splitter Ratio: 0.5
+Visualization Manager:
+  Class: ''
+  Displays:
+  - Alpha: 0.5
+    Cell Size: 0.10000000149011612
+    Class: rviz_default_plugins/Grid
+    Color: 160; 160; 164
+    Enabled: true
+    Line Style:
+      Line Width: 0.029999999329447746
+      Value: Lines
+    Name: Grid
+    Normal Cell Count: 0
+    Offset:
+      X: 0
+      Y: 0
+      Z: -0.564
+    Plane: XY
+    Plane Cell Count: 30
+    Reference Frame: <Fixed Frame>
+    Value: true
+  - Alpha: 1
+    Class: rviz_default_plugins/RobotModel
+    Collision Enabled: false
+    Description File: ''
+    Description Source: Topic
+    Description Topic:
+      Depth: 5
+      Durability Policy: Transient Local
+      History Policy: Keep Last
+      Reliability Policy: Reliable
+      Value: /robot_description
+    Enabled: true
+    Links:
+      All Links Enabled: true
+      Expand Joint Details: false
+      Expand Link Details: false
+      Expand Tree: false
+      Link Tree Style: Links in Alphabetic Order
+      left_base_link:
+        Alpha: 1
+        Show Axes: false
+        Show Trail: false
+        Value: true
+      left_camera_bottom_screw_frame:
+        Alpha: 1
+        Show Axes: false
+        Show Trail: false
+      left_camera_color_frame:
+        Alpha: 1
+        Show Axes: false
+        Show Trail: false
+      left_camera_color_optical_frame:
+        Alpha: 1
+        Show Axes: false
+        Show Trail: false
+      left_camera_depth_frame:
+        Alpha: 1
+        Show Axes: false
+        Show Trail: false
+      left_camera_depth_optical_frame:
+        Alpha: 1
+        Show Axes: false
+        Show Trail: false
+      left_camera_infra1_frame:
+        Alpha: 1
+        Show Axes: false
+        Show Trail: false
+      left_camera_infra1_optical_frame:
+        Alpha: 1
+        Show Axes: false
+        Show Trail: false
+      left_camera_infra2_frame:
+        Alpha: 1
+        Show Axes: false
+        Show Trail: false
+      left_camera_infra2_optical_frame:
+        Alpha: 1
+        Show Axes: false
+        Show Trail: false
+      left_camera_link:
+        Alpha: 1
+        Show Axes: false
+        Show Trail: false
+        Value: true
+      left_camera_mount_link:
+        Alpha: 1
+        Show Axes: false
+        Show Trail: false
+        Value: true
+      left_gripper_end:
+        Alpha: 1
+        Show Axes: false
+        Show Trail: false
+        Value: true
+      left_gripper_left:
+        Alpha: 1
+        Show Axes: false
+        Show Trail: false
+        Value: true
+      left_gripper_right:
+        Alpha: 1
+        Show Axes: false
+        Show Trail: false
+        Value: true
+      left_link1:
+        Alpha: 1
+        Show Axes: false
+        Show Trail: false
+        Value: true
+      left_link2:
+        Alpha: 1
+        Show Axes: false
+        Show Trail: false
+        Value: true
+      left_link3:
+        Alpha: 1
+        Show Axes: false
+        Show Trail: false
+        Value: true
+      left_link4:
+        Alpha: 1
+        Show Axes: false
+        Show Trail: false
+        Value: true
+      left_link5:
+        Alpha: 1
+        Show Axes: false
+        Show Trail: false
+        Value: true
+      left_link6:
+        Alpha: 1
+        Show Axes: false
+        Show Trail: false
+        Value: true
+      left_tcp:
+        Alpha: 1
+        Show Axes: false
+        Show Trail: false
+      right_base_link:
+        Alpha: 1
+        Show Axes: false
+        Show Trail: false
+        Value: true
+      right_camera_bottom_screw_frame:
+        Alpha: 1
+        Show Axes: false
+        Show Trail: false
+      right_camera_color_frame:
+        Alpha: 1
+        Show Axes: false
+        Show Trail: false
+      right_camera_color_optical_frame:
+        Alpha: 1
+        Show Axes: false
+        Show Trail: false
+      right_camera_depth_frame:
+        Alpha: 1
+        Show Axes: false
+        Show Trail: false
+      right_camera_depth_optical_frame:
+        Alpha: 1
+        Show Axes: false
+        Show Trail: false
+      right_camera_infra1_frame:
+        Alpha: 1
+        Show Axes: false
+        Show Trail: false
+      right_camera_infra1_optical_frame:
+        Alpha: 1
+        Show Axes: false
+        Show Trail: false
+      right_camera_infra2_frame:
+        Alpha: 1
+        Show Axes: false
+        Show Trail: false
+      right_camera_infra2_optical_frame:
+        Alpha: 1
+        Show Axes: false
+        Show Trail: false
+      right_camera_link:
+        Alpha: 1
+        Show Axes: false
+        Show Trail: false
+        Value: true
+      right_camera_mount_link:
+        Alpha: 1
+        Show Axes: false
+        Show Trail: false
+        Value: true
+      right_gripper_end:
+        Alpha: 1
+        Show Axes: false
+        Show Trail: false
+        Value: true
+      right_gripper_left:
+        Alpha: 1
+        Show Axes: false
+        Show Trail: false
+        Value: true
+      right_gripper_right:
+        Alpha: 1
+        Show Axes: false
+        Show Trail: false
+        Value: true
+      right_link1:
+        Alpha: 1
+        Show Axes: false
+        Show Trail: false
+        Value: true
+      right_link2:
+        Alpha: 1
+        Show Axes: false
+        Show Trail: false
+        Value: true
+      right_link3:
+        Alpha: 1
+        Show Axes: false
+        Show Trail: false
+        Value: true
+      right_link4:
+        Alpha: 1
+        Show Axes: false
+        Show Trail: false
+        Value: true
+      right_link5:
+        Alpha: 1
+        Show Axes: false
+        Show Trail: false
+        Value: true
+      right_link6:
+        Alpha: 1
+        Show Axes: false
+        Show Trail: false
+        Value: true
+      right_tcp:
+        Alpha: 1
+        Show Axes: false
+        Show Trail: false
+      table_top:
+        Alpha: 1
+        Show Axes: false
+        Show Trail: false
+        Value: true
+      world:
+        Alpha: 1
+        Show Axes: false
+        Show Trail: false
+    Mass Properties:
+      Inertia: false
+      Mass: false
+    Name: Dual B601 RS — MOCK ONLY
+    TF Prefix: ''
+    Update Interval: 0
+    Value: true
+    Visual Enabled: true
+  - Class: rviz_default_plugins/MarkerArray
+    Name: Spinodoid STL
+    Enabled: true
+    Value: true
+    Topic:
+      Value: /reorient/markers
+      Depth: 5
+      Durability Policy: Volatile
+      Reliability Policy: Reliable
+  - Class: rviz_default_plugins/InteractiveMarkers
+    Name: Placement sphere - VIRTUAL
+    Enabled: true
+    Value: true
+    Update Topic: /reorient_target/update
+    Show Axes: false
+    Show Descriptions: false
+    Show Visual Aids: false
+  - Class: rviz_default_plugins/InteractiveMarkers
+    Name: Gripper assets - right click
+    Enabled: true
+    Interactive Markers Namespace: /gripper_assets/interactive
+    Show Axes: false
+    Show Descriptions: false
+    Show Visual Aids: false
+  - Class: rviz_default_plugins/InteractiveMarkers
+    Name: QM100T measured UTM
+    Enabled: true
+    Interactive Markers Namespace: /utm/interactive
+    Show Axes: false
+    Show Descriptions: false
+    Show Visual Aids: false
+  Enabled: true
+  Global Options:
+    Background Color: 35; 38; 42
+    Fixed Frame: world
+    Frame Rate: 30
+  Name: root
+  Tools:
+  - Class: rebot_rviz_controls/Interact
+    Hide Inactive Objects: true
+  - Class: rviz_default_plugins/MoveCamera
+  Transformation:
+    Current:
+      Class: rviz_default_plugins/TF
+  Value: true
+  Views:
+    Current:
+      Class: rviz_default_plugins/Orbit
+      Distance: 1.60687255859375
+      Enable Stereo Rendering:
+        Stereo Eye Separation: 0.05999999865889549
+        Stereo Focal Distance: 1
+        Swap Stereo Eyes: false
+        Value: false
+      Focal Point:
+        X: 0.3034869432449341
+        Y: -0.24326878786087036
+        Z: -0.09366768598556519
+      Focal Shape Fixed Size: true
+      Focal Shape Size: 0.05000000074505806
+      Invert Z Axis: false
+      Name: Current View
+      Near Clip Distance: 0.009999999776482582
+      Pitch: 1.390202522277832
+      Target Frame: <Fixed Frame>
+      Value: Orbit (rviz_default_plugins)
+      Yaw: 4.653869152069092
+    Saved: null
+Window Geometry:
+  Displays:
+    collapsed: false
+  Height: 953
+  Hide Left Dock: false
+  Hide Right Dock: false
+  MotionPlanning:
+    collapsed: false
+  MotionPlanning - Trajectory Slider:
+    collapsed: false
+  QMainWindow State: 000000ff00000000fd0000000100000000000002b400000363fc0200000004fb00000044004d006f00740069006f006e0050006c0061006e006e0069006e00670020002d0020005400720061006a006500630074006f0072007900200053006c00690064006500720000000000ffffffff0000003f00fffffffb0000001c004d006f00740069006f006e0050006c0061006e006e0069006e0067010000003b000001b40000016900fffffffb000000100044006900730070006c00610079007301000001f5000000e8000000c700fffffffb0000000a0056006900650077007301000002e3000000bb000000a000ffffff000004c60000036300000004000000040000000800000008fc0000000100000002000000010000000a0054006f006f006c00730100000000ffffffff0000000000000000
+  Views:
+    collapsed: false
+  Width: 1920
+  X: 0
+  Y: 32

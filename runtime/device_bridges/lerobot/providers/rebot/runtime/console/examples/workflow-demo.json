@@ -1,0 +1,9 @@
+{
+  "schema_version":1,"id":"workflow_demo","name":"순서와 반복 · 동작 모의","description":"대기 단계만 세 번 반복하는 시작 예제. 모의 실행은 경로나 충돌을 검증하지 않습니다.",
+  "root":{"id":"repeat","type":"Repeat","label":"3회 반복","params":{"mode":"count","count":3,"duration_s":600},"children":[
+    {"id":"sequence","type":"Sequence","label":"순서","params":{},"children":[
+      {"id":"first","type":"Wait","label":"첫 번째 단계","params":{"seconds":1},"children":[]},
+      {"id":"second","type":"Wait","label":"두 번째 단계","params":{"seconds":1},"children":[]}
+    ]}
+  ]},"layout":{}
+}

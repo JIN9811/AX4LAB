@@ -1,0 +1,299 @@
+diff --git a/src/lerobot/scripts/lerobot_teleoperate.py b/src/lerobot/scripts/lerobot_teleoperate.py
+--- a/src/lerobot/scripts/lerobot_teleoperate.py
++++ b/src/lerobot/scripts/lerobot_teleoperate.py
+@@ -70,6 +70,7 @@
+ """
+ 
+ import logging
++import math
+ import time
+ from dataclasses import asdict, dataclass
+ from pprint import pformat
+@@ -102,6 +103,7 @@
+     unitree_g1 as unitree_g1_robot,
+ )
+ from lerobot.robots.bi_rebot_b601_follower.teleop_startup import TeleopStartup
++from lerobot.robots.rebot_b601_follower.motor_family import GRIPPER_MOTOR, JOINT_NAMES
+ from lerobot.teleoperators import (  # noqa: F401
+     Teleoperator,
+     TeleoperatorConfig,
+@@ -151,6 +153,24 @@
+     display_port: int | None = None
+     # Whether to display compressed (JPEG) images instead of raw frames
+     display_compressed_images: bool = False
++    # Optional Star Arm trace, e.g. right_shoulder_lift. Values appear in observation.trace.*.
++    trace_joint: str | None = None
++
++    def __post_init__(self) -> None:
++        if self.trace_joint is None:
++            return
++        side, _, joint = self.trace_joint.partition("_")
++        if (
++            not self.display_data
++            or self.teleop.type != "bi_rebot_102_leader"
++            or self.robot.type != "bi_rebot_b601_follower"
++            or side not in ("left", "right")
++            or joint not in JOINT_NAMES
++            or joint == GRIPPER_MOTOR
++        ):
++            raise ValueError(
++                "trace_joint requires a Star Arm / B601 session, display_data=true and an arm joint such as right_shoulder_lift"
++            )
+ 
+ 
+ def teleop_loop(
+@@ -164,6 +184,7 @@
+     display_mode: str = "rerun",
+     duration: float | None = None,
+     display_compressed_images: bool = False,
++    trace_joint: str | None = None,
+ ):
+     """
+     This function continuously reads actions from a teleoperation device, processes them through optional
+@@ -195,6 +216,13 @@
+     )
+     if stararm_session:
+         startup = TeleopStartup(robot, fps)
++    trace_key = f"{trace_joint}.pos" if trace_joint is not None else None
++    if trace_joint is not None:
++        side, joint = trace_joint.split("_", 1)
++        arm = getattr(robot, f"{side}_arm")
++        leader_arm = getattr(teleop, f"{side}_arm")
++        native_direction = arm.profile.joint_directions[joint]
++        lower_deg, upper_deg = arm.config.joint_limits[joint]
+     start = time.perf_counter()
+     try:
+         while True:
+@@ -207,6 +235,8 @@
+                 # teleop_action_processor can take None as an observation
+                 # given that it is the identity processor as default
+                 obs = robot.get_observation()
++                if trace_key:
++                    feedback_deg = float(obs[trace_key])
+ 
+                 if robot.name == "unitree_g1":
+                     teleop.send_feedback(obs)
+@@ -214,6 +244,8 @@
+             with timer.section("teleop"):
+                 # Get teleop action
+                 raw_action = teleop.get_action()
++                if trace_key:
++                    leader_deg = float(raw_action[trace_key])
+ 
+                 # Process teleop action through pipeline
+                 teleop_action = teleop_action_processor((raw_action, obs))
+@@ -225,6 +257,9 @@
+                 # Send processed action to robot (robot_action_processor.to_output should return RobotAction)
+                 if startup is not None:
+                     robot_action_to_send = startup.next_action(robot_action_to_send, obs, time.perf_counter())
++                if trace_key:
++                    in_startup = startup is not None
++                    requested_deg = float(robot_action_to_send[trace_key])
+                 sent = robot.send_action(robot_action_to_send)
+                 displayed_action = sent if stararm_session else teleop_action
+                 if startup is not None and startup.accept_sent(sent):
+@@ -240,6 +275,25 @@
+                             **obs_transition,
+                             **{f"leader.{k}": angle for k, angle in teleop_action.items()},
+                         }
++                        if trace_key:
++                            prefix = f"trace.{trace_joint}."
++                            sent_deg = float(sent[trace_key])
++                            obs_transition.update(
++                                {prefix + k: v for k, v in leader_arm.joint_sample(joint).items()}
++                            )
++                            obs_transition.update(
++                                {
++                                    prefix + "leader_deg": leader_deg,
++                                    prefix + "requested_deg": requested_deg,
++                                    prefix + "sent_deg": sent_deg,
++                                    prefix + "feedback_pre_deg": feedback_deg,
++                                    prefix + "sent_minus_requested_deg": sent_deg - requested_deg,
++                                    prefix + "sent_native_rad": math.radians(sent_deg * native_direction),
++                                    prefix + "follower_min_deg": lower_deg,
++                                    prefix + "follower_max_deg": upper_deg,
++                                    prefix + "startup": int(in_startup),
++                                }
++                            )
+ 
+                     log_visualization_data(
+                         display_mode,
+@@ -249,11 +303,12 @@
+                     )
+ 
+                     print("\n" + "-" * (display_len + 10))
+-                    print(f"{'NAME':<{display_len}} | {'NORM':>7}")
+-                    # Display the final robot action that was sent
+-                    for motor, value in robot_action_to_send.items():
++                    column = "SENT °" if stararm_session else "NORM"
++                    console_action = sent if stararm_session else robot_action_to_send
++                    print(f"{'NAME':<{display_len}} | {column:>7}")
++                    for motor, value in console_action.items():
+                         print(f"{motor:<{display_len}} | {value:>7.2f}")
+-                    move_cursor_up(len(robot_action_to_send) + 3)
++                    move_cursor_up(len(console_action) + 3)
+ 
+             timer.wait()
+             loop_s = time.perf_counter() - loop_start
+@@ -300,6 +355,7 @@
+             robot_action_processor=robot_action_processor,
+             robot_observation_processor=robot_observation_processor,
+             display_compressed_images=display_compressed_images,
++            trace_joint=cfg.trace_joint,
+         )
+     except KeyboardInterrupt:
+         pass
+diff --git a/src/lerobot/teleoperators/rebot_102_leader/rebot_102_leader.py b/src/lerobot/teleoperators/rebot_102_leader/rebot_102_leader.py
+--- a/src/lerobot/teleoperators/rebot_102_leader/rebot_102_leader.py
++++ b/src/lerobot/teleoperators/rebot_102_leader/rebot_102_leader.py
+@@ -57,6 +57,8 @@
+         self.bus: FashionStarServo | None = None
+         self.motor_names = list(config.joint_ids.keys())
+         self._unwrapped_positions: dict[str, float] = {}
++        self._last_raw_positions: dict[str, float] = {}
++        self._sample_fresh = False
+ 
+     @property
+     def action_features(self) -> dict[str, type]:
+@@ -74,6 +76,8 @@
+     def connect(self, calibrate: bool = True) -> None:
+         logger.info(f"Connecting {self} on {self.config.port}...")
+         self._unwrapped_positions.clear()
++        self._last_raw_positions.clear()
++        self._sample_fresh = False
+         bus = FashionStarServo(self.config.port, baudrate=self.config.baudrate)
+         try:
+             for motor_name, motor_id in self.config.joint_ids.items():
+@@ -183,7 +187,10 @@
+                     raise ValueError(f"Ambiguous initial {name} angle {raw}°; start inside its joint range")
+                 positions[name] = angle
+             self._unwrapped_positions = positions
++            self._last_raw_positions = raw_positions
++            self._sample_fresh = True
+         except Exception:
++            self._sample_fresh = False
+             if not self._unwrapped_positions:
+                 raise
+             logger.exception("Leader sample failed; retaining the last complete target")
+@@ -198,6 +205,16 @@
+         logger.debug(f"{self} read action: {dt_ms:.1f}ms")
+         return action_dict
+ 
++    def joint_sample(self, name: str) -> dict[str, float]:
++        """Inspect the last complete UART sample used by get_action without another bus read."""
++        angle = self._unwrapped_positions[name]
++        return {
++            "servo_raw_deg": self._last_raw_positions[name],
++            "servo_unwrapped_deg": angle,
++            "leader_unclipped_deg": angle * self.config.joint_directions[name],
++            "leader_fresh": int(self._sample_fresh),
++        }
++
+     def send_feedback(self, feedback: dict[str, float]) -> None:
+         raise NotImplementedError("Feedback is not implemented for the reBot Arm 102 leader.")
+ 
+diff --git a/tests/scripts/test_rebot_joint_trace.py b/tests/scripts/test_rebot_joint_trace.py
+new file mode 100644
+--- /dev/null
++++ b/tests/scripts/test_rebot_joint_trace.py
+@@ -0,0 +1,100 @@
++from types import SimpleNamespace
++from unittest.mock import Mock, patch
++
++import pytest
++
++from lerobot.robots.bi_rebot_b601_follower import BiRebotB601Follower
++from lerobot.robots.rebot_b601_follower.motor_family import RS_PROFILE
++from lerobot.scripts import lerobot_teleoperate as cli
++from lerobot.teleoperators.rebot_102_leader import RebotArm102Leader, RebotArm102LeaderTeleopConfig
++
++
++def test_selected_joint_separates_leader_request_submission_and_earlier_feedback(monkeypatch, capsys):
++    key = "right_shoulder_lift.pos"
++    robot = Mock(spec=BiRebotB601Follower)
++    robot.name = "bi_rebot_b601_follower"
++    robot.action_features = {key: float}
++    arm = SimpleNamespace(
++        config=SimpleNamespace(joint_limits={"shoulder_lift": (-200.0, 0.0)}), profile=RS_PROFILE
++    )
++    robot.left_arm = robot.right_arm = arm
++    robot.get_observation.return_value = {key: -160.0}
++    robot.send_action.side_effect = lambda action: {key: max(-170.0, action[key])}
++    teleop = Mock(spec=cli.bi_rebot_102_leader.BiRebot102Leader)
++    teleop.right_arm = Mock()
++    teleop.right_arm.joint_sample.return_value = {
++        "servo_raw_deg": -179.8,
++        "servo_unwrapped_deg": 180.2,
++        "leader_unclipped_deg": -180.2,
++        "leader_fresh": 1,
++    }
++    teleop.get_action.side_effect = [{key: -199.6}, {key: -180.2}, KeyboardInterrupt()]
++    readings = []
++    monkeypatch.setattr(cli, "log_visualization_data", lambda _, **data: readings.append(data))
++    monkeypatch.setattr(cli.CycleTimer, "wait", lambda self: None)
++    # End startup after the first frame. Second frame has a non-identity processor
++    # and a follower-side cap, so every stage has a distinct, checkable value.
++    monkeypatch.setattr(cli.TeleopStartup, "accept_sent", lambda *args: True)
++    with pytest.raises(KeyboardInterrupt):
++        cli.teleop_loop(
++            teleop,
++            robot,
++            30,
++            lambda pair: pair[0],
++            lambda pair: {key: pair[0][key] - 1},
++            lambda obs: obs,
++            display_data=True,
++            trace_joint="right_shoulder_lift",
++        )
++    first, second = [data["observation"] for data in readings]
++    prefix = "trace.right_shoulder_lift."
++    assert first[prefix + "startup"] == 1
++    assert first[prefix + "requested_deg"] == -160.0
++    assert second[prefix + "startup"] == 0
++    assert second[prefix + "leader_deg"] == -180.2
++    assert second[prefix + "servo_raw_deg"] == -179.8
++    assert second[prefix + "requested_deg"] == -181.2
++    assert second[prefix + "sent_deg"] == -170
++    assert second[prefix + "feedback_pre_deg"] == -160
++    assert second[prefix + "sent_minus_requested_deg"] == pytest.approx(11.2)
++    assert second[prefix + "sent_native_rad"] == pytest.approx(2.9670597283903604)
++    assert readings[-1]["action"] == {key: -170}
++    assert robot.get_observation.call_count == 3
++    assert robot.send_action.call_count == 2
++    displayed = [line for line in capsys.readouterr().out.splitlines() if line.startswith(key)]
++    assert float(displayed[-1].split("|")[-1]) == -170.0
++
++
++@pytest.mark.parametrize(
++    "name,display", [("right_gripper", True), ("bad", True), ("left_shoulder_lift", False)]
++)
++def test_invalid_trace_rejected_during_config_parsing(name, display):
++    with pytest.raises(ValueError, match="trace_joint"):
++        cli.TeleoperateConfig(
++            SimpleNamespace(type="bi_rebot_102_leader"),
++            SimpleNamespace(type="bi_rebot_b601_follower"),
++            display_data=display,
++            trace_joint=name,
++        )
++
++
++def test_trace_preserves_servo_turn_and_reports_reused_sample(monkeypatch):
++    monkeypatch.setattr(
++        "lerobot.teleoperators.rebot_102_leader.rebot_102_leader.require_package", lambda *a, **kw: None
++    )
++    leader = RebotArm102Leader(RebotArm102LeaderTeleopConfig(port="/dev/null"))
++    leader.bus = Mock()
++    raw = dict.fromkeys(leader.motor_names, 0.0)
++    raw["shoulder_lift"] = -170.0
++    with patch.object(leader, "_read_raw_positions", return_value=raw):
++        assert leader.get_action()["shoulder_lift.pos"] == -190.0
++    sample = leader.joint_sample("shoulder_lift")
++    assert sample == {
++        "servo_raw_deg": -170.0,
++        "servo_unwrapped_deg": 190.0,
++        "leader_unclipped_deg": -190.0,
++        "leader_fresh": 1,
++    }
++    with patch.object(leader, "_read_raw_positions", return_value={}):
++        assert leader.get_action()["shoulder_lift.pos"] == -190.0
++    assert leader.joint_sample("shoulder_lift") == {**sample, "leader_fresh": 0}

@@ -1,0 +1,157 @@
+"""Single-flight run state; ROS acceptance and terminal results remain authoritative."""
+import copy
+import hashlib
+import json
+import threading
+import uuid
+from .model import mtc_plan_types, to_xml, valid_id
+from .store import Conflict, atomic_json, now
+
+TERMINAL = {'SUCCEEDED', 'FAILED', 'CANCELED'}
+PAUSE_STATES = {'RUNNING', 'PAUSING', 'PAUSED'}
+
+
+def _has_native_run(node):
+    return ((node['type'] == 'MtcTask' and node['params'].get('operation', 'plan') == 'run')
+            or any(_has_native_run(child) for child in node['children']))
+
+
+class RunController:
+    def __init__(self, store, runtime):
+        self.store, self.runtime = store, runtime
+        self.path = store.path / 'runs'; self.path.mkdir(parents=True, exist_ok=True)
+        self.lock = threading.RLock(); self.pause_lock = threading.Lock(); self.runs = {}; self.active = None
+        for path in sorted(self.path.glob('*.json')):
+            run = json.loads(path.read_text())
+            if run['status'] not in TERMINAL:
+                run['status'] = 'UNKNOWN'; run['error'] = 'Console restarted without a terminal action result. Check the runtime before resolving.'
+                atomic_json(path, run); self.active = run['id']
+            self.runs[run['id']] = run
+    def _save(self, run): atomic_json(self.path / (run['id'] + '.json'), run)
+    def get(self, ident):
+        valid_id(ident)
+        with self.lock:
+            if ident not in self.runs: raise FileNotFoundError(ident)
+            return self._public(self.runs[ident])
+    def _public(self, run): return copy.deepcopy({k: v for k, v in run.items() if k != 'snapshot'})
+    def list(self):
+        with self.lock: return [self._public(r) for r in sorted(self.runs.values(), key=lambda r: r['started_at'], reverse=True)[:100]]
+    def current(self):
+        with self.lock: return self.get(self.active) if self.active else None
+    def mutate_task(self, task_id, revision, action):
+        """Serialize task lifecycle changes with start, retaining every run record."""
+        if action not in ('archive', 'restore', 'delete'): raise ValueError('Unsupported task lifecycle action.')
+        with self.lock:
+            if any(run['task_id'] == task_id and run['status'] not in TERMINAL for run in self.runs.values()):
+                raise Conflict('Finish or resolve this task\'s current run before changing its archive status or deleting it.')
+            return getattr(self.store, action)(task_id, revision)
+    def start(self, task_id, revision, mode):
+        with self.lock:
+            if self.active: raise Conflict('Another run is active or its outcome is unknown.')
+            if self.runtime.teaching_status().get('recording'):
+                raise Conflict('Stop or cancel trajectory recording before execution.')
+            health = self.runtime.health()
+            if mode not in ('simulation', 'planning') or mode != health.get('mode'): raise Conflict('Execution mode changed. Reload runtime status.')
+            saved = self.store.get(task_id)
+            if type(revision) is not int or saved['revision'] != revision: raise Conflict('Task changed. Save or reload it before running.')
+            if saved.get('archived_at'): raise Conflict('Restore the archived task before running.')
+            xml = to_xml(saved['task'], execution_revision=revision)
+            if mode == 'simulation' and _has_native_run(saved['task']['root']):
+                raise Conflict('Native MTC run is unavailable in simulation; connect the real planning runtime.')
+            plan_types = mtc_plan_types(saved['task'])
+            plan_only = bool(plan_types and (mode == 'planning' or plan_types == {'MtcTask'}))
+            capability = {'ready': 'message'}
+            if plan_only:
+                capability = {}
+                if 'MtcTask' in plan_types:
+                    capability['native_plan_ready'] = 'native_plan_message'
+                if plan_types.intersection(('MtcTransfer', 'MtcPrinterPick')):
+                    capability['plan_ready'] = 'plan_message'
+            blocked = [health.get(message) for flag, message in capability.items() if not health.get(flag)]
+            ready = not blocked
+            if not health.get('connected') or not ready:
+                message = next((msg for msg in blocked if msg), None) or health.get('message')
+                raise Conflict(message or 'Runtime is not ready.')
+            ident = uuid.uuid4().hex
+            run = {'id': ident, 'task_id': task_id, 'task_name': saved['task']['name'], 'revision': revision, 'mode': mode, 'status': 'STARTING', 'started_at': now(), 'finished_at': None, 'error': '', 'node_states': {}, 'events': [], 'xml_sha256': hashlib.sha256(xml.encode()).hexdigest(), 'snapshot': copy.deepcopy(saved['task'])}
+            run.update(plan_only=plan_only, pause_state='RUNNING', pause_revision=0)
+            self.runs[ident] = run; self.active = ident; self._save(run)
+            try:
+                self.runtime.start(ident, task_id, xml, lambda e: self._event(ident, e), lambda s, m: self._done(ident, s, m), lambda ok, m: self._accepted(ident, ok, m))
+            except Exception as exc:
+                # An exception may happen after dispatch. Never assume the robot stopped.
+                self._done(ident, 'UNKNOWN', str(exc))
+            return self.get(ident)
+    def _accepted(self, ident, accepted, message):
+        with self.lock:
+            run = self.runs[ident]
+            if run['status'] in TERMINAL: return
+            if not accepted: self._done(ident, 'FAILED', message or 'Runtime rejected the goal.'); return
+            if run['status'] == 'CANCELING': self.runtime.cancel(ident)
+            elif run['status'] == 'STARTING': run['status'] = 'RUNNING'
+            self._save(run)
+    def _event(self, ident, event):
+        with self.lock:
+            run = self.runs[ident]
+            if event.get('event') == 'pause':
+                self._observe_pause(run, event.get('status'), event.get('pause_revision'))
+                return
+            status, nid = str(event.get('status', '')), str(event.get('node_id', ''))
+            if nid and status in ('IDLE', 'RUNNING', 'SUCCESS', 'FAILURE', 'SKIPPED'):
+                # Keep the last outcome visible when BT.CPP resets a finished node.
+                if status != 'IDLE' or run['node_states'].get(nid) not in ('SUCCESS', 'FAILURE', 'SKIPPED'):
+                    run['node_states'][nid] = status
+            run['events'].append({'seq': (run['events'][-1]['seq'] + 1) if run['events'] else 1, 'time': now(), 'node_id': nid, 'status': status, 'message': str(event.get('message', ''))[:2000]})
+            run['events'] = run['events'][-5000:]
+            # Topic delivery may trail the action result; retain that final evidence.
+            if run['status'] in TERMINAL: self._save(run)
+            # Otherwise persist at state transitions, not every ROS tick.
+    def _observe_pause(self, run, state, revision):
+        if (run['status'] not in ('STARTING', 'RUNNING') or state not in PAUSE_STATES
+                or type(revision) is not int or revision <= run.get('pause_revision', 0)):
+            return
+        run.update(pause_state=state, pause_revision=revision)
+        self._save(run)
+    def set_paused(self, ident, paused):
+        valid_id(ident)
+        with self.pause_lock:
+            with self.lock:
+                if ident not in self.runs: raise FileNotFoundError(ident)
+                if self.active != ident or self.runs[ident]['status'] != 'RUNNING':
+                    raise Conflict('Pause and resume require the current running task.')
+            response = self.runtime.set_paused(ident, paused)
+            with self.lock:
+                self._observe_pause(self.runs[ident], response['pause_state'], response['pause_revision'])
+                return self.get(ident)
+    def _done(self, ident, status, message):
+        with self.lock:
+            run = self.runs[ident]
+            if run['status'] in TERMINAL: return
+            run['status'] = status if status in TERMINAL else 'UNKNOWN'; run['error'] = str(message)[:4000] if run['status'] in ('FAILED', 'UNKNOWN') else ''
+            run['message'] = str(message)[:4000]
+            if run['status'] in TERMINAL:
+                run['finished_at'] = now()
+                if self.active == ident: self.active = None
+            self._save(run)
+    def cancel(self, ident):
+        with self.lock:
+            run = self.runs.get(ident)
+            if not run: raise FileNotFoundError(ident)
+            if run['status'] in TERMINAL: return self.get(ident)
+            if run['status'] == 'UNKNOWN':
+                if not self.runtime.can_cancel(ident): raise Conflict('Outcome unknown and no local goal handle remains. Inspect runtime before reconciliation.')
+            else: run['status'] = 'CANCELING'
+            self._save(run)
+            try: self.runtime.cancel(ident)
+            except Exception as exc: self._done(ident, 'UNKNOWN', str(exc))
+            return self.get(ident)
+    def resolve(self, ident):
+        """Explicitly archive an unknown outcome only after a live idle runtime confirms."""
+        with self.lock:
+            run = self.runs.get(ident)
+            if not run: raise FileNotFoundError(ident)
+            h = self.runtime.health()
+            if run['status'] != 'UNKNOWN' or not h.get('connected') or h.get('busy', True) or h.get('mode') != run['mode'] or not self.runtime.can_reconcile(ident):
+                raise Conflict('Only an UNKNOWN run with a connected, idle runtime of the same mode can be archived.')
+            self._done(ident, 'FAILED', 'Outcome unknown; manually archived after runtime confirmed idle. Not a confirmed execution failure.')
+            return self.get(ident)

@@ -1,0 +1,17 @@
+{
+  "source": "gyroid_sheet_50x50x50mm_a7a8f3ef0056.stl",
+  "sha256": "ed793153f6c2e2f2687b0f83cd062c518b3f6f18e8bf4f4cdc05b631d9b6482a",
+  "source_units": "mm",
+  "scale_to_m": 0.001,
+  "extents_m": [
+    0.05,
+    0.05,
+    0.05
+  ],
+  "source_faces": 811908,
+  "visual_faces": 811908,
+  "collision_input_faces": 30000,
+  "collision": "PhysX convex decomposition; holes approximated",
+  "mass_kg": 0.03,
+  "mass_source": "simulation assumption"
+}

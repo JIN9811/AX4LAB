@@ -1,0 +1,439 @@
+diff --git a/src/lerobot/scripts/lerobot_teleoperate.py b/src/lerobot/scripts/lerobot_teleoperate.py
+--- a/src/lerobot/scripts/lerobot_teleoperate.py
++++ b/src/lerobot/scripts/lerobot_teleoperate.py
+@@ -101,6 +101,7 @@
+     so_follower,
+     unitree_g1 as unitree_g1_robot,
+ )
++from lerobot.robots.bi_rebot_b601_follower.teleop_startup import TeleopStartup
+ from lerobot.teleoperators import (  # noqa: F401
+     Teleoperator,
+     TeleoperatorConfig,
+@@ -188,6 +189,12 @@
+     # only.  The live readout below is the instantaneous rate; the timer adds the
+     # warning when the loop cannot keep up and the summary of where the time went.
+     timer = CycleTimer(fps, records_data=False)
++    startup = None
++    stararm_session = isinstance(robot, bi_rebot_b601_follower.BiRebotB601Follower) and isinstance(
++        teleop, bi_rebot_102_leader.BiRebot102Leader
++    )
++    if stararm_session:
++        startup = TeleopStartup(robot, fps)
+     start = time.perf_counter()
+     try:
+         while True:
+@@ -216,17 +223,28 @@
+ 
+             with timer.section("send"):
+                 # Send processed action to robot (robot_action_processor.to_output should return RobotAction)
+-                _ = robot.send_action(robot_action_to_send)
++                if startup is not None:
++                    robot_action_to_send = startup.next_action(robot_action_to_send, obs, time.perf_counter())
++                sent = robot.send_action(robot_action_to_send)
++                displayed_action = sent if stararm_session else teleop_action
++                if startup is not None and startup.accept_sent(sent):
++                    startup = None
+ 
+             if display_data:
+                 with timer.section("telemetry"):
+                     # Process robot observation through pipeline
+                     obs_transition = robot_observation_processor(obs)
+ 
++                    if stararm_session:
++                        obs_transition = {
++                            **obs_transition,
++                            **{f"leader.{k}": angle for k, angle in teleop_action.items()},
++                        }
++
+                     log_visualization_data(
+                         display_mode,
+                         observation=obs_transition,
+-                        action=teleop_action,
++                        action=displayed_action,
+                         compress_images=display_compressed_images,
+                     )
+ 
+diff --git a/src/lerobot/teleoperators/rebot_102_leader/rebot_102_leader.py b/src/lerobot/teleoperators/rebot_102_leader/rebot_102_leader.py
+--- a/src/lerobot/teleoperators/rebot_102_leader/rebot_102_leader.py
++++ b/src/lerobot/teleoperators/rebot_102_leader/rebot_102_leader.py
+@@ -15,6 +15,7 @@
+ # limitations under the License.
+ 
+ import logging
++import math
+ import time
+ from typing import TYPE_CHECKING
+ 
+@@ -55,7 +56,7 @@
+         self.config = config
+         self.bus: FashionStarServo | None = None
+         self.motor_names = list(config.joint_ids.keys())
+-        self._last_raw_positions: dict[str, float] = {}
++        self._unwrapped_positions: dict[str, float] = {}
+ 
+     @property
+     def action_features(self) -> dict[str, type]:
+@@ -72,12 +73,12 @@
+     @check_if_already_connected
+     def connect(self, calibrate: bool = True) -> None:
+         logger.info(f"Connecting {self} on {self.config.port}...")
++        self._unwrapped_positions.clear()
+         bus = FashionStarServo(self.config.port, baudrate=self.config.baudrate)
+         try:
+             for motor_name, motor_id in self.config.joint_ids.items():
+                 if not bus.ping(motor_id):
+                     raise RuntimeError(f"Servo not found for {motor_name} (id={motor_id}).")
+-                self._last_raw_positions[motor_name] = 0.0
+             self.bus = bus
+ 
+             if not self.is_calibrated and calibrate:
+@@ -158,48 +159,40 @@
+             raw_positions[motor_name] = monitor.angle_deg
+         return raw_positions
+ 
+-    @staticmethod
+-    def _round_to_valid_range(value: float, min_value: float, max_value: float) -> tuple[float, int]:
+-        """Unwrap a multi-turn angle into the ±180° window centred on (min+max)/2.
+-
+-        The servo may report an angle that has accumulated extra full rotations
+-        (value = true_angle + N*360). Subtract the nearest whole number of turns
+-        to bring it back into [center-180, center+180]. Returns the unwrapped
+-        angle and the number of turns removed.
+-        """
+-        center = (min_value + max_value) / 2.0
+-        turns = round((value - center) / 360.0)
+-        return value - turns * 360.0, abs(turns)
+-
+     @check_if_not_connected
+     def get_action(self) -> RobotAction:
+         start = time.perf_counter()
+         try:
+             raw_positions = self._read_raw_positions()
+-            self._last_raw_positions = raw_positions
+-        except Exception as e:
+-            logger.error(f"Failed to read raw positions: {e}")
+-            logger.warning("[EMERGENCY STOP] Hold the follower arm and cut off the main power to the arms.")
+-            logger.warning(
+-                "[EMERGENCY STOP] Break the teleoperation session and check the leader USB connection or power."
+-            )
+-            raw_positions = self._last_raw_positions
++            positions = {}
++            for name in self.motor_names:
++                raw = raw_positions[name]
++                if not math.isfinite(raw):
++                    raise ValueError(f"Invalid angle for {name}: {raw}")
++                direction = self.config.joint_directions[name]
++                if direction == 0:
++                    positions[name] = 0.0
++                    continue
++                lo, hi = self.config.joint_ranges[name]
++                # Only seed the turn from the calibrated window on the first sample.
++                # Track in servo degrees before scaling and before travel limits.
++                reference = self._unwrapped_positions.get(name, (lo + hi) / (2 * direction))
++                turns = round((reference - raw) / 360)
++                angle = raw + 360 * turns
++                if name not in self._unwrapped_positions and turns and not lo <= angle * direction <= hi:
++                    raise ValueError(f"Ambiguous initial {name} angle {raw}°; start inside its joint range")
++                positions[name] = angle
++            self._unwrapped_positions = positions
++        except Exception:
++            if not self._unwrapped_positions:
++                raise
++            logger.exception("Leader sample failed; retaining the last complete target")
+ 
+         action_dict: dict[str, float] = {}
+-        for motor_name in self.motor_names:
+-            range_min, range_max = self.config.joint_ranges[motor_name]
+-            direction = self.config.joint_directions[motor_name]
+-            sign = 1.0 if direction >= 0 else -1.0
+-            unwrapped, k = self._round_to_valid_range(
+-                raw_positions[motor_name], range_min * sign, range_max * sign
+-            )
+-            position = unwrapped * direction
+-            if k > 0:
+-                logger.debug(
+-                    f"Servo {motor_name} (id={self.config.joint_ids[motor_name]}) wrapped {k} * 360°. "
+-                    f"Unwrapped pos: {unwrapped:.1f}° (raw: {raw_positions[motor_name]:.1f}°)"
+-                )
+-            action_dict[f"{motor_name}.pos"] = max(float(range_min), min(float(range_max), position))
++        for name, angle in self._unwrapped_positions.items():
++            lo, hi = self.config.joint_ranges[name]
++            position = angle * self.config.joint_directions[name]
++            action_dict[f"{name}.pos"] = max(float(lo), min(float(hi), position))
+ 
+         dt_ms = (time.perf_counter() - start) * 1e3
+         logger.debug(f"{self} read action: {dt_ms:.1f}ms")
+diff --git a/tests/teleoperators/test_rebot_102_leader.py b/tests/teleoperators/test_rebot_102_leader.py
+--- a/tests/teleoperators/test_rebot_102_leader.py
++++ b/tests/teleoperators/test_rebot_102_leader.py
+@@ -100,3 +100,41 @@
+     assert any(k.startswith("right_") for k in teleop.action_features)
+     assert "left_gripper.pos" in teleop.action_features
+     assert "right_gripper.pos" in teleop.action_features
++
++
++@pytest.mark.parametrize(
++    ("joint", "samples", "expected"),
++    [
++        ("shoulder_pan", [140, 179, -179, 179, 140], [-140, -150, -150, -150, -140]),
++        ("shoulder_lift", [0, -79, -82, -79, 5], [0, 1, 1, 1, -5]),
++        ("elbow_flex", [-175, 179, 170, 179, -175], [-175, -181, -190, -181, -175]),
++        ("gripper", [360, 390, 406, 400], [0, -180, -270, -240]),
++    ],
++)
++def test_continuous_targets_across_encoder_boundaries(leader, joint, samples, expected):
++    actual = []
++    for sample in samples:
++        raw = dict.fromkeys(leader.motor_names, 0.0)
++        raw[joint] = sample
++        with patch.object(leader, "_read_raw_positions", return_value=raw):
++            actual.append(leader.get_action()[f"{joint}.pos"])
++    assert actual == pytest.approx(expected)
++
++
++def test_invalid_sample_preserves_whole_previous_frame(leader):
++    with patch.object(leader, "_read_raw_positions", return_value={}):
++        with pytest.raises(KeyError):
++            leader.get_action()
++    action = leader.get_action()
++    bad = dict.fromkeys(leader.motor_names, 40.0)
++    bad["gripper"] = float("nan")
++    with patch.object(leader, "_read_raw_positions", return_value=bad):
++        assert leader.get_action() == action
++
++
++def test_ambiguous_first_read_does_not_command_opposite_stop(leader):
++    raw = dict.fromkeys(leader.motor_names, 0.0)
++    raw["shoulder_lift"] = -82.0
++    with patch.object(leader, "_read_raw_positions", return_value=raw):
++        with pytest.raises(ValueError, match="Ambiguous initial shoulder_lift"):
++            leader.get_action()
+diff --git a/src/lerobot/robots/rebot_b601_follower/motor_family.py b/src/lerobot/robots/rebot_b601_follower/motor_family.py
+--- a/src/lerobot/robots/rebot_b601_follower/motor_family.py
++++ b/src/lerobot/robots/rebot_b601_follower/motor_family.py
+@@ -160,7 +160,7 @@
+     # Public limits corresponding to the reversed raw motor ranges.
+     joint_limits={
+         "shoulder_pan": (-145.0, 145.0),
+-        "shoulder_lift": (-170.0, 0.0),
++        "shoulder_lift": (-200.0, 0.0),
+         "elbow_flex": (-200.0, 0.0),
+         "wrist_flex": (-90.0, 80.0),
+         "wrist_yaw": (-90.0, 90.0),
+diff --git a/src/lerobot/robots/bi_rebot_b601_follower/teleop_startup.py b/src/lerobot/robots/bi_rebot_b601_follower/teleop_startup.py
+new file mode 100644
+--- /dev/null
++++ b/src/lerobot/robots/bi_rebot_b601_follower/teleop_startup.py
+@@ -0,0 +1,86 @@
++#!/usr/bin/env python
++
++# Copyright 2026 The HuggingFace Inc. team. All rights reserved.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++
++import math
++
++from lerobot.lerobot_types import RobotAction, RobotObservation
++
++from .bi_rebot_b601_follower import BiRebotB601Follower
++
++
++class TeleopStartup:
++    """Blend measured joint angles into live leader targets in public degrees."""
++
++    speed_deg_s = 30.0
++
++    def __init__(self, robot: BiRebotB601Follower, fps: int):
++        self.limits = {
++            f"{side}_{joint}.pos": bounds
++            for side, arm in (("left", robot.left_arm), ("right", robot.right_arm))
++            for joint, bounds in (arm.config.joint_limits or {}).items()
++            if f"{side}_{joint}.pos" in robot.action_features
++        }
++        if self.limits.keys() != robot.action_features.keys():
++            raise ValueError("Missing reBot joint travel limits for teleop startup")
++        self.max_dt = min(1 / fps, 0.05)
++        self.origin: dict[str, float] = {}
++        self.previous: RobotAction = {}
++        self.target: dict[str, float] = {}
++        self.last_time: float | None = None
++        self.elapsed = 0.0
++        self.duration = 2.0
++
++    def next_action(self, action: RobotAction, obs: RobotObservation, now: float) -> RobotAction:
++        for key, (lo, hi) in self.limits.items():
++            goal = float(action[key])
++            if not math.isfinite(goal):
++                raise ValueError(f"Invalid leader angle for {key}: {goal}")
++            self.target[key] = max(lo, min(hi, goal))
++
++        if self.last_time is None:
++            for key, (lo, hi) in self.limits.items():
++                angle = float(obs[key])
++                # Allow encoder noise at a stop without silently snapping a distant
++                # out-of-range reading to a limit on the very first command.
++                if not lo - 1.0 <= angle <= hi + 1.0:
++                    raise ValueError(f"Invalid startup angle for {key}: {angle}°, expected {lo}..{hi}°")
++                self.origin[key] = max(lo, min(hi, angle))
++            distance = max(abs(goal - self.origin[key]) for key, goal in self.target.items())
++            # Cubic smoothstep peaks at 1.5 times its average speed.
++            self.duration = max(self.duration, 1.5 * distance / self.speed_deg_s)
++            self.last_time = now
++            return self.origin.copy()
++
++        dt = min(max(0.0, now - self.last_time), self.max_dt)
++        self.last_time = now
++        self.elapsed += dt
++        phase = min(1.0, self.elapsed / self.duration)
++        blend = phase * phase * (3 - 2 * phase)
++        step = self.speed_deg_s * dt
++        result = {}
++        for key, goal in self.target.items():
++            desired = goal if phase == 1.0 else self.origin[key] + blend * (goal - self.origin[key])
++            last = self.previous[key]
++            result[key] = max(last - step, min(last + step, desired))
++        return result
++
++    def accept_sent(self, sent: RobotAction) -> bool:
++        """Advance from the commands actually issued after follower-side clipping."""
++        self.previous = sent
++        return self.elapsed >= self.duration and all(
++            math.isclose(sent[key], goal, abs_tol=1e-6) for key, goal in self.target.items()
++        )
+diff --git a/tests/robots/test_rebot_b601_follower.py b/tests/robots/test_rebot_b601_follower.py
+--- a/tests/robots/test_rebot_b601_follower.py
++++ b/tests/robots/test_rebot_b601_follower.py
+@@ -225,7 +225,7 @@
+     assert config.mit_kp == RS_PROFILE.mit_kp
+     assert config.joint_limits == {
+         "shoulder_pan": (-145.0, 145.0),
+-        "shoulder_lift": (-170.0, 0.0),
++        "shoulder_lift": (-200.0, 0.0),
+         "elbow_flex": (-200.0, 0.0),
+         "wrist_flex": (-90.0, 80.0),
+         "wrist_yaw": (-90.0, 90.0),
+@@ -395,6 +395,21 @@
+         assert returned["wrist_flex.pos"] == expected_public_position
+         motor_position = math.degrees(robot.motors["wrist_flex"].send_mit.call_args.args[0])
+         assert motor_position == pytest.approx(expected_motor_position)
++
++
++def test_rs_shoulder_follows_through_former_limit_and_back():
++    with _connected(MotorFamily.RS) as robot:
++        for requested, expected in [
++            (-100, -100),
++            (-170, -170),
++            (-199.6, -199.6),
++            (-205, -200),
++            (-180.2, -180.2),
++        ]:
++            sent = robot.send_action({"shoulder_lift.pos": requested})
++            assert sent["shoulder_lift.pos"] == expected
++            motor_goal = robot.motors["shoulder_lift"].send_mit.call_args.args[0]
++            assert math.degrees(motor_goal) == pytest.approx(-expected)
+ 
+ 
+ def test_rs_calibration_converts_public_joint_limits_to_motor_coordinates():
+diff --git a/tests/scripts/test_rebot_teleop_startup.py b/tests/scripts/test_rebot_teleop_startup.py
+new file mode 100644
+--- /dev/null
++++ b/tests/scripts/test_rebot_teleop_startup.py
+@@ -0,0 +1,87 @@
++from itertools import pairwise
++from types import SimpleNamespace
++from unittest.mock import Mock
++
++import pytest
++
++from lerobot.robots.bi_rebot_b601_follower import BiRebotB601Follower
++from lerobot.robots.rebot_b601_follower import RebotB601FollowerConfig
++from lerobot.scripts import lerobot_teleoperate as cli
++
++
++def drive(monkeypatch, goals, times, initial, name="bi_rebot_102_leader", shoulder_range=(-170, 0)):
++    keys = ("left_shoulder_lift.pos", "right_gripper.pos")
++    pose = dict(zip(keys, initial, strict=True))
++    sends = []
++    robot = Mock(spec=BiRebotB601Follower)
++    robot.name = "bi_rebot_b601_follower"
++    robot.action_features = dict.fromkeys(keys, float)
++    robot.left_arm = SimpleNamespace(config=RebotB601FollowerConfig(port="can1", motor_family="rs"))
++    robot.right_arm = SimpleNamespace(config=RebotB601FollowerConfig(port="can0", motor_family="rs"))
++    robot.get_observation.side_effect = lambda: {**pose, "front": object()}
++
++    def send(action):
++        sends.append(action.copy())
++        pose.update(action)
++        return action.copy()
++
++    robot.send_action.side_effect = send
++    teleop = Mock(spec=cli.bi_rebot_102_leader.BiRebot102Leader) if name == "bi_rebot_102_leader" else Mock()
++    teleop.name = name
++    teleop.left_arm = SimpleNamespace(config=SimpleNamespace(joint_ranges={"shoulder_lift": shoulder_range}))
++    teleop.right_arm = SimpleNamespace(config=SimpleNamespace(joint_ranges={"gripper": (-270, 0)}))
++    goals = iter(goals)
++    clock = iter(times)
++    now = [0.0]
++
++    def read():
++        target = next(goals, None)
++        if target is None:
++            raise KeyboardInterrupt
++        now[0] = next(clock)
++        return dict(zip(keys, target, strict=True))
++
++    teleop.get_action.side_effect = read
++    monkeypatch.setattr(cli.CycleTimer, "wait", lambda self: None)
++    monkeypatch.setattr(cli, "time", SimpleNamespace(perf_counter=lambda: now[0]))
++    with pytest.raises(KeyboardInterrupt):
++        cli.teleop_loop(teleop, robot, 30, lambda pair: pair[0], lambda pair: pair[0], lambda obs: obs)
++    return [tuple(action.values()) for action in sends]
++
++
++def test_start_from_feedback_then_ease_into_tracking(monkeypatch):
++    times = [i / 30 for i in range(1, 152)]
++    goals = [(-30, -90)] * 150 + [(-45, -100)]
++    poses = drive(monkeypatch, goals, times, (-60, -30))
++    assert poses[0] == (-60, -30)
++    assert 0 < poses[1][0] - poses[0][0] < poses[35][0] - poses[34][0]
++    assert all(0 <= a[1] - b[1] <= 1.00001 for a, b in pairwise(poses[:150]))
++    assert poses[-2:] == [(-30, -90), (-45, -100)]
++
++
++def test_stall_and_moving_leader_do_not_skip_alignment(monkeypatch):
++    times = [i / 30 for i in range(1, 20)] + [10 + i / 30 for i in range(1, 151)]
++    goals = [(-100, -130)] * 19 + [(-10, -10)] * 150
++    poses = drive(monkeypatch, goals, times, (-60, -30))
++    assert poses[0] == (-60, -30)
++    assert all(max(abs(x - y) for x, y in zip(a, b, strict=True)) <= 1.00001 for a, b in pairwise(poses))
++    assert poses[-1] == (-10, -10)
++
++
++def test_other_teleoperator_keeps_direct_control(monkeypatch):
++    assert drive(monkeypatch, [(-30, -90)], [1], (-60, -30), "other") == [(-30, -90)]
++
++
++@pytest.mark.parametrize("invalid", [float("nan"), float("inf"), 90.0])
++def test_invalid_start_angle_stops_alignment(monkeypatch, invalid):
++    with pytest.raises(ValueError, match="left_shoulder_lift"):
++        drive(monkeypatch, [(-30, -90)], [1], (invalid, -30))
++
++
++def test_stararm_shoulder_uses_leader_degrees_after_startup(monkeypatch):
++    samples = [-100, -170, -199.6, -195.5, -180.2, -166.7]
++    goals = [(-100, -30)] * 150 + [(value, -30) for value in samples]
++    times = [(i + 1) / 30 for i in range(len(goals))]
++    poses = drive(monkeypatch, goals, times, (-85, -30), shoulder_range=(-200, 1))
++    assert poses[0] == (-85, -30)
++    assert [angle for angle, _ in poses[-len(samples) :]] == pytest.approx(samples)

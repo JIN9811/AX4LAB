@@ -1,0 +1,636 @@
+{
+  "schema": "rebot.qm100t.assets.v1",
+  "units": "m",
+  "groups": {
+    "Fixed": {
+      "visual": "meshes/Fixed.dae",
+      "parts": 98,
+      "collision_triangles": 23704
+    },
+    "Crosshead": {
+      "visual": "meshes/Crosshead.dae",
+      "parts": 44,
+      "collision_triangles": 16708
+    },
+    "BellowsLowerLeft": {
+      "visual": "meshes/BellowsLowerLeft.dae",
+      "parts": 1,
+      "collision_triangles": 80
+    },
+    "BellowsUpperLeft": {
+      "visual": "meshes/BellowsUpperLeft.dae",
+      "parts": 1,
+      "collision_triangles": 168
+    },
+    "BellowsLowerRight": {
+      "visual": "meshes/BellowsLowerRight.dae",
+      "parts": 1,
+      "collision_triangles": 80
+    },
+    "BellowsUpperRight": {
+      "visual": "meshes/BellowsUpperRight.dae",
+      "parts": 1,
+      "collision_triangles": 168
+    }
+  },
+  "kinematics": {
+    "lower_surface_z": 0.645,
+    "upper_stack": 0.22,
+    "deck_height": 0.531,
+    "top_under": 1.8199999999999998,
+    "crosshead_thickness": 0.05,
+    "frame_y_offset": -0.095,
+    "min_gap": 0.0,
+    "max_gap": 0.74,
+    "default_gap": 0.03
+  },
+  "source_scene_sha256": "53420f80a6a1516d49f9c123a436e02ae7a0ad1b272286f171abe7937163b114",
+  "source": "Finalized photo reconstruction; 130 parts. No reference photographs redistributed.",
+  "collision": "Original export collision-part selection, with exact surface meshes preserving fixture bores; plus four bellows.",
+  "parts": [
+    {
+      "name": "Cabinet",
+      "group": "Fixed"
+    },
+    {
+      "name": "BaseDeck",
+      "group": "Fixed"
+    },
+    {
+      "name": "CabinetDoor",
+      "group": "Fixed"
+    },
+    {
+      "name": "CasterStemn1_n1",
+      "group": "Fixed"
+    },
+    {
+      "name": "CasterWheeln1_n1",
+      "group": "Fixed"
+    },
+    {
+      "name": "CasterHubn1_n1",
+      "group": "Fixed"
+    },
+    {
+      "name": "CasterStemn1_1",
+      "group": "Fixed"
+    },
+    {
+      "name": "CasterWheeln1_1",
+      "group": "Fixed"
+    },
+    {
+      "name": "CasterHubn1_1",
+      "group": "Fixed"
+    },
+    {
+      "name": "CasterStem1_n1",
+      "group": "Fixed"
+    },
+    {
+      "name": "CasterWheel1_n1",
+      "group": "Fixed"
+    },
+    {
+      "name": "CasterHub1_n1",
+      "group": "Fixed"
+    },
+    {
+      "name": "CasterStem1_1",
+      "group": "Fixed"
+    },
+    {
+      "name": "CasterWheel1_1",
+      "group": "Fixed"
+    },
+    {
+      "name": "CasterHub1_1",
+      "group": "Fixed"
+    },
+    {
+      "name": "LeftColumn",
+      "group": "Fixed"
+    },
+    {
+      "name": "LeftFrontLip",
+      "group": "Fixed"
+    },
+    {
+      "name": "LeftScrewWasher",
+      "group": "Fixed"
+    },
+    {
+      "name": "LeftScrewTop",
+      "group": "Fixed"
+    },
+    {
+      "name": "BellowsUpperLeft",
+      "group": "BellowsUpperLeft"
+    },
+    {
+      "name": "BellowsLowerLeft",
+      "group": "BellowsLowerLeft"
+    },
+    {
+      "name": "RightColumn",
+      "group": "Fixed"
+    },
+    {
+      "name": "RightFrontLip",
+      "group": "Fixed"
+    },
+    {
+      "name": "RightScrewWasher",
+      "group": "Fixed"
+    },
+    {
+      "name": "RightScrewTop",
+      "group": "Fixed"
+    },
+    {
+      "name": "BellowsUpperRight",
+      "group": "BellowsUpperRight"
+    },
+    {
+      "name": "BellowsLowerRight",
+      "group": "BellowsLowerRight"
+    },
+    {
+      "name": "TopBeam",
+      "group": "Fixed"
+    },
+    {
+      "name": "TopPlate",
+      "group": "Fixed"
+    },
+    {
+      "name": "TopAdapterFlange",
+      "group": "Fixed"
+    },
+    {
+      "name": "TopAdapterSocket",
+      "group": "Fixed"
+    },
+    {
+      "name": "LowerFlange",
+      "group": "Fixed"
+    },
+    {
+      "name": "LowerShaft",
+      "group": "Fixed"
+    },
+    {
+      "name": "LowerCollar",
+      "group": "Fixed"
+    },
+    {
+      "name": "LowerPlaten",
+      "group": "Fixed"
+    },
+    {
+      "name": "UpperPlaten",
+      "group": "Crosshead"
+    },
+    {
+      "name": "UpperCollar",
+      "group": "Crosshead"
+    },
+    {
+      "name": "UpperShaft",
+      "group": "Crosshead"
+    },
+    {
+      "name": "UpperThread",
+      "group": "Crosshead"
+    },
+    {
+      "name": "UpperNut",
+      "group": "Crosshead"
+    },
+    {
+      "name": "UpperConnectorSpigot",
+      "group": "Crosshead"
+    },
+    {
+      "name": "LoadCellBody",
+      "group": "Crosshead"
+    },
+    {
+      "name": "LoadCellTerminal",
+      "group": "Crosshead"
+    },
+    {
+      "name": "LoadCellConnector",
+      "group": "Crosshead"
+    },
+    {
+      "name": "LoadCellLabel",
+      "group": "Crosshead"
+    },
+    {
+      "name": "CrossheadBeam",
+      "group": "Crosshead"
+    },
+    {
+      "name": "CrossheadAdapter",
+      "group": "Crosshead"
+    },
+    {
+      "name": "LowerRing0",
+      "group": "Fixed"
+    },
+    {
+      "name": "LowerRing1",
+      "group": "Fixed"
+    },
+    {
+      "name": "LowerRing2",
+      "group": "Fixed"
+    },
+    {
+      "name": "LowerRing3",
+      "group": "Fixed"
+    },
+    {
+      "name": "LowerRing4",
+      "group": "Fixed"
+    },
+    {
+      "name": "UpperRing0",
+      "group": "Crosshead"
+    },
+    {
+      "name": "UpperRing1",
+      "group": "Crosshead"
+    },
+    {
+      "name": "UpperRing2",
+      "group": "Crosshead"
+    },
+    {
+      "name": "UpperRing3",
+      "group": "Crosshead"
+    },
+    {
+      "name": "UpperRing4",
+      "group": "Crosshead"
+    },
+    {
+      "name": "LimitRail",
+      "group": "Fixed"
+    },
+    {
+      "name": "LimitStop0",
+      "group": "Fixed"
+    },
+    {
+      "name": "LimitStopCap0",
+      "group": "Fixed"
+    },
+    {
+      "name": "LimitStop1",
+      "group": "Fixed"
+    },
+    {
+      "name": "LimitStopCap1",
+      "group": "Fixed"
+    },
+    {
+      "name": "PowerSwitch",
+      "group": "Fixed"
+    },
+    {
+      "name": "PowerRocker",
+      "group": "Fixed"
+    },
+    {
+      "name": "IndicatorWallMount",
+      "group": "Fixed"
+    },
+    {
+      "name": "IndicatorWallPivotLug",
+      "group": "Fixed"
+    },
+    {
+      "name": "IndicatorWallPivot",
+      "group": "Fixed"
+    },
+    {
+      "name": "IndicatorWallPivotCap",
+      "group": "Fixed"
+    },
+    {
+      "name": "IndicatorArmInner",
+      "group": "Fixed"
+    },
+    {
+      "name": "IndicatorElbowLower",
+      "group": "Fixed"
+    },
+    {
+      "name": "IndicatorElbowBearing",
+      "group": "Fixed"
+    },
+    {
+      "name": "IndicatorElbowUpper",
+      "group": "Fixed"
+    },
+    {
+      "name": "IndicatorElbowCap",
+      "group": "Fixed"
+    },
+    {
+      "name": "IndicatorArmOuter",
+      "group": "Fixed"
+    },
+    {
+      "name": "IndicatorWristPivot",
+      "group": "Fixed"
+    },
+    {
+      "name": "IndicatorPanelPivotBase",
+      "group": "Fixed"
+    },
+    {
+      "name": "IndicatorTiltYokeLeft",
+      "group": "Fixed"
+    },
+    {
+      "name": "IndicatorTiltYokeRight",
+      "group": "Fixed"
+    },
+    {
+      "name": "IndicatorTiltJoint",
+      "group": "Fixed"
+    },
+    {
+      "name": "IndicatorBracketBoltLB",
+      "group": "Fixed"
+    },
+    {
+      "name": "IndicatorBracketBoltLT",
+      "group": "Fixed"
+    },
+    {
+      "name": "IndicatorBracketBoltRB",
+      "group": "Fixed"
+    },
+    {
+      "name": "IndicatorBracketBoltRT",
+      "group": "Fixed"
+    },
+    {
+      "name": "IndicatorCase",
+      "group": "Fixed"
+    },
+    {
+      "name": "IndicatorFace",
+      "group": "Fixed"
+    },
+    {
+      "name": "LowerLockPin",
+      "group": "Fixed"
+    },
+    {
+      "name": "LowerRetainer",
+      "group": "Fixed"
+    },
+    {
+      "name": "UpperLockPin",
+      "group": "Crosshead"
+    },
+    {
+      "name": "UpperRetainer",
+      "group": "Crosshead"
+    },
+    {
+      "name": "LowerBoltHead0",
+      "group": "Fixed"
+    },
+    {
+      "name": "LowerBoltHead1",
+      "group": "Fixed"
+    },
+    {
+      "name": "LowerBoltHead2",
+      "group": "Fixed"
+    },
+    {
+      "name": "LowerBoltHead3",
+      "group": "Fixed"
+    },
+    {
+      "name": "TopAdapterBolt0",
+      "group": "Fixed"
+    },
+    {
+      "name": "TopAdapterBolt1",
+      "group": "Fixed"
+    },
+    {
+      "name": "TopAdapterBolt2",
+      "group": "Fixed"
+    },
+    {
+      "name": "TopAdapterBolt3",
+      "group": "Fixed"
+    },
+    {
+      "name": "LoadCellBolt0",
+      "group": "Crosshead"
+    },
+    {
+      "name": "LoadCellWasher0",
+      "group": "Crosshead"
+    },
+    {
+      "name": "LoadCellBolt1",
+      "group": "Crosshead"
+    },
+    {
+      "name": "LoadCellWasher1",
+      "group": "Crosshead"
+    },
+    {
+      "name": "LoadCellBolt2",
+      "group": "Crosshead"
+    },
+    {
+      "name": "LoadCellWasher2",
+      "group": "Crosshead"
+    },
+    {
+      "name": "LoadCellBolt3",
+      "group": "Crosshead"
+    },
+    {
+      "name": "LoadCellWasher3",
+      "group": "Crosshead"
+    },
+    {
+      "name": "LoadCellBolt4",
+      "group": "Crosshead"
+    },
+    {
+      "name": "LoadCellWasher4",
+      "group": "Crosshead"
+    },
+    {
+      "name": "LoadCellBolt5",
+      "group": "Crosshead"
+    },
+    {
+      "name": "LoadCellWasher5",
+      "group": "Crosshead"
+    },
+    {
+      "name": "LoadCellBolt6",
+      "group": "Crosshead"
+    },
+    {
+      "name": "LoadCellWasher6",
+      "group": "Crosshead"
+    },
+    {
+      "name": "LoadCellBolt7",
+      "group": "Crosshead"
+    },
+    {
+      "name": "LoadCellWasher7",
+      "group": "Crosshead"
+    },
+    {
+      "name": "LoadCellNameplateRim",
+      "group": "Crosshead"
+    },
+    {
+      "name": "LoadCellPlateScrewLB",
+      "group": "Crosshead"
+    },
+    {
+      "name": "LoadCellPlateScrewLT",
+      "group": "Crosshead"
+    },
+    {
+      "name": "LoadCellPlateScrewRB",
+      "group": "Crosshead"
+    },
+    {
+      "name": "LoadCellPlateScrewRT",
+      "group": "Crosshead"
+    },
+    {
+      "name": "LoadCellGlandRib0",
+      "group": "Crosshead"
+    },
+    {
+      "name": "LoadCellGlandRib1",
+      "group": "Crosshead"
+    },
+    {
+      "name": "LoadCellGlandRib2",
+      "group": "Crosshead"
+    },
+    {
+      "name": "LoadCellLead",
+      "group": "Crosshead"
+    },
+    {
+      "name": "IndicatorInnerUnderCover",
+      "group": "Fixed"
+    },
+    {
+      "name": "IndicatorRearBracket",
+      "group": "Fixed"
+    },
+    {
+      "name": "IndicatorTiltScrewLeft",
+      "group": "Fixed"
+    },
+    {
+      "name": "IndicatorTiltScrewRight",
+      "group": "Fixed"
+    },
+    {
+      "name": "IndicatorTiltTongue",
+      "group": "Fixed"
+    },
+    {
+      "name": "IndicatorElbowBottomSeam",
+      "group": "Fixed"
+    },
+    {
+      "name": "IndicatorElbowScrew",
+      "group": "Fixed"
+    },
+    {
+      "name": "IndicatorWallPivotSeam",
+      "group": "Fixed"
+    },
+    {
+      "name": "IndicatorWallPivotScrew",
+      "group": "Fixed"
+    },
+    {
+      "name": "IndicatorWristSeam",
+      "group": "Fixed"
+    },
+    {
+      "name": "IndicatorWallInset",
+      "group": "Fixed"
+    },
+    {
+      "name": "IndicatorWallLowerInset",
+      "group": "Fixed"
+    },
+    {
+      "name": "IndicatorFaceGasket",
+      "group": "Fixed"
+    },
+    {
+      "name": "EmergencyButton",
+      "group": "Fixed"
+    },
+    {
+      "name": "EmergencyCollar",
+      "group": "Fixed"
+    },
+    {
+      "name": "EmergencyBack",
+      "group": "Fixed"
+    },
+    {
+      "name": "EmergencyGuardUpper",
+      "group": "Fixed"
+    },
+    {
+      "name": "EmergencyGuardLower",
+      "group": "Fixed"
+    },
+    {
+      "name": "EmergencyTwistArrow",
+      "group": "Fixed"
+    },
+    {
+      "name": "PowerSwitchBezel",
+      "group": "Fixed"
+    },
+    {
+      "name": "CabinetScrewLB",
+      "group": "Fixed"
+    },
+    {
+      "name": "CabinetScrewLT",
+      "group": "Fixed"
+    },
+    {
+      "name": "CabinetScrewRB",
+      "group": "Fixed"
+    },
+    {
+      "name": "CabinetScrewRT",
+      "group": "Fixed"
+    }
+  ]
+}

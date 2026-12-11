@@ -1,0 +1,4 @@
+# Direct requirements for offline_regression.py, verified on CPython 3.12.
+numpy==1.26.4
+scipy==1.11.4
+pytest==7.4.4

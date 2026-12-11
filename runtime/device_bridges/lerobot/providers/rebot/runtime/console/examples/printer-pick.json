@@ -1,0 +1,184 @@
+{
+  "schema_version": 1,
+  "id": "printer-pick",
+  "name": "오른쪽 프린터 · 관측 → 파지 → 홈 복귀",
+  "description": "기존 D405 관측 목표와 프린터 충돌 모델을 사용합니다. D405 점군으로 STL 없이 GraspNet 파지를 찾고, 파지부터 시편을 쥔 홈 복귀까지 전체 경로를 계산한 뒤 실행합니다.",
+  "root": {
+    "id": "printer-flow",
+    "type": "Sequence",
+    "label": "관측 후 파지·홈 복귀",
+    "params": {},
+    "children": [
+      {
+        "id": "pick",
+        "type": "MtcTask",
+        "label": "프린터 앞 D405 관측 자세",
+        "params": {
+          "mtc_task": {
+            "group": "right_arm",
+            "nodes": [
+              {
+                "id": "current",
+                "type": "CurrentState",
+                "name": "현재 로봇 자세",
+                "params": {}
+              },
+              {
+                "id": "connect",
+                "type": "Connect",
+                "name": "프린터 앞 관측점으로 이동",
+                "params": {
+                  "solver": "ompl"
+                }
+              },
+              {
+                "id": "camera_ik",
+                "type": "ComputeIK",
+                "name": "D405 시야 기준 오른팔 자세",
+                "params": {
+                  "group": "right_arm",
+                  "eef": "right_gripper",
+                  "ik_frame": "right_camera_color_optical_frame",
+                  "max_solutions": 4,
+                  "min_solution_distance": 0.1,
+                  "timeout": 1.0
+                },
+                "children": {
+                  "nodes": [
+                    {
+                      "id": "camera_pose",
+                      "type": "GeneratePose",
+                      "name": "D405 · 베드 정면 관측",
+                      "params": {
+                        "frame": "ax4lab_printer_right_fixed",
+                        "xyz_m": [
+                          0.0,
+                          -0.425,
+                          0.36921974378160244
+                        ],
+                        "quaternion_xyzw": [
+                          0.8696749694366505,
+                          0.0,
+                          0.0,
+                          -0.4936248044166349
+                        ],
+                        "monitor": "current"
+                      }
+                    }
+                  ],
+                  "edges": [],
+                  "layout": {
+                    "camera_pose": {
+                      "x": 0,
+                      "y": 0
+                    }
+                  }
+                }
+              }
+            ],
+            "edges": [
+              {
+                "from": "current",
+                "to": "connect"
+              },
+              {
+                "from": "connect",
+                "to": "camera_ik"
+              }
+            ],
+            "layout": {
+              "current": {
+                "x": 0,
+                "y": 0
+              },
+              "connect": {
+                "x": 0,
+                "y": 130
+              },
+              "camera_ik": {
+                "x": 0,
+                "y": 260
+              }
+            }
+          },
+          "operation": "run",
+          "velocity": 0.3,
+          "acceleration": 0.3
+        },
+        "children": []
+      },
+      {
+        "id": "printer-held-home",
+        "type": "MtcTransfer",
+        "label": "파지 → 시편을 쥔 채 홈",
+        "params": {
+          "arm": "right",
+          "source": "printer_right",
+          "destination": "held_home",
+          "operation": "run",
+          "vision_backend": "graspnet",
+          "mtc": {
+            "grasp_profile": "held_home",
+            "strategy": "fallbacks",
+            "branches": [
+              {
+                "id": "held-route",
+                "name": "파지 후 홈 복귀",
+                "stages": [
+                  {
+                    "id": "held-pregrasp",
+                    "name": "접근 준비",
+                    "target": "pregrasp",
+                    "solver": "ompl"
+                  },
+                  {
+                    "id": "held-grasp",
+                    "name": "파지 자세",
+                    "target": "grasp",
+                    "solver": "cartesian"
+                  },
+                  {
+                    "id": "held-close",
+                    "name": "그리퍼 닫기",
+                    "target": "close",
+                    "solver": "joint"
+                  },
+                  {
+                    "id": "held-attach",
+                    "name": "시편 장착",
+                    "action": "attach"
+                  },
+                  {
+                    "id": "held-lift",
+                    "name": "들어 올리기",
+                    "target": "lift",
+                    "solver": "cartesian"
+                  },
+                  {
+                    "id": "held-restore_source_collision",
+                    "name": "출발 지지면 충돌 검사 복원",
+                    "action": "restore_source_collision"
+                  },
+                  {
+                    "id": "held-exit",
+                    "name": "프린터 밖으로 후퇴",
+                    "target": "exit",
+                    "solver": "cartesian"
+                  },
+                  {
+                    "id": "held-home",
+                    "name": "시편을 쥔 채 홈 복귀",
+                    "target": "home",
+                    "solver": "ompl"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "children": []
+      }
+    ]
+  },
+  "layout": {}
+}

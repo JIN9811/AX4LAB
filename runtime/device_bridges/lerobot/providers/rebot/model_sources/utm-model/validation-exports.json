@@ -1,0 +1,90 @@
+{
+  "revision": "2026-11-09 indicator cable and both cable connectors omitted",
+  "dimensions_mm": {
+    "body_width": 920.0,
+    "body_depth": 750.0,
+    "body_height": 1910.0,
+    "frame_width": 882.0,
+    "column_clearance": 472.0,
+    "deck_height": 531.0,
+    "column_depth": 320.0,
+    "frame_y_offset": -95.0
+  },
+  "parts": 130,
+  "triangles": 78044,
+  "usd_validator_count": 30,
+  "usd": {
+    "utm.usda": {
+      "validation_errors": [],
+      "unresolved_assets": [],
+      "sampled_contact_gaps": [
+        {
+          "frame": 0,
+          "gap_m": 0.11
+        }
+      ],
+      "sha256": "5bc37aa4bd2cc9aeeb45b31828290c7174ee097fc19a00382880a79aeb4d888e"
+    },
+    "utm.usdc": {
+      "validation_errors": [],
+      "unresolved_assets": [],
+      "sampled_contact_gaps": [
+        {
+          "frame": 0,
+          "gap_m": 0.11
+        }
+      ],
+      "sha256": "528bdcd8b9dbda291b8b11ce4aea1cb14fdf5af57b9b0c29cde1bb9ccbb798a7"
+    },
+    "utm_animated.usda": {
+      "validation_errors": [],
+      "unresolved_assets": [],
+      "sampled_contact_gaps": [
+        {
+          "frame": 0,
+          "gap_m": 0.11
+        },
+        {
+          "frame": 60,
+          "gap_m": 0.45
+        },
+        {
+          "frame": 120,
+          "gap_m": 0.11
+        },
+        {
+          "frame": 180,
+          "gap_m": 0.0
+        },
+        {
+          "frame": 240,
+          "gap_m": 0.11
+        }
+      ],
+      "sha256": "27d456ba75b67a5bef9fa437d8b145c81cb5b63698a8ff7701d9618032ff08b7"
+    }
+  },
+  "stl": {
+    "actual_count": 130,
+    "all_meshes_match_source_geometry": true
+  },
+  "glb": {
+    "structural_checks_passed": true,
+    "mesh_bounds_match_source": true,
+    "mesh_count": 130,
+    "animation_channels": 10,
+    "sha256": "de250d7217122e33732d08c0c319aa979c224e6a4b86e67ad46a07552978101b",
+    "validator": "binary/accessor/normal/source-bounds checks; not Khronos glTF validator"
+  },
+  "urdf": {
+    "active_prismatic_joints": 1,
+    "unresolved_mesh_paths": [],
+    "contact_axis_y_m": -0.095
+  },
+  "geometry": {
+    "valid_connected_positive_volume_solid_parts": 124,
+    "excluded": "texture planes and decorative bellows"
+  },
+  "passed": true,
+  "parameters_sha256": "80574395f3fdeda8272dea7aee2cf811dcf09f6de1e45b854234f1592fc3a12b"
+}

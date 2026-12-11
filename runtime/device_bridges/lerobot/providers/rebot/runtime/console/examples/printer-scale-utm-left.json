@@ -1,0 +1,356 @@
+{
+  "schema_version": 1,
+  "id": "printer-scale-utm-left",
+  "name": "왼팔 · 프린터 → 저울 → UTM",
+  "description": "프린터 파지·외부 후퇴 → 저울 앞 경유·안착·집게 열기 → 10mm 상승·계량 → 원래 위치로 10mm 하강·재파지·상승 → 자세를 유지한 채 베이스 쪽 150mm 후퇴 → HOME 자세 통과 → UTM 안착 → HOME. 계측 실패해도 재파지·이송 계속. 파지 전에 전체 계획, 기존 RViz 속도·보정 유지.",
+  "root": {
+    "id": "printer-flow",
+    "type": "Sequence",
+    "label": "왼팔 · 프린터 → 저울 → UTM",
+    "params": {},
+    "children": [
+      {
+        "id": "pick",
+        "type": "MtcTask",
+        "label": "프린터 앞 D405 관측 자세",
+        "params": {
+          "mtc_task": {
+            "group": "left_arm",
+            "nodes": [
+              {
+                "id": "current",
+                "type": "CurrentState",
+                "name": "현재 로봇 자세",
+                "params": {}
+              },
+              {
+                "id": "connect",
+                "type": "Connect",
+                "name": "프린터 앞 관측점으로 이동",
+                "params": {
+                  "solver": "ompl"
+                }
+              },
+              {
+                "id": "camera_ik",
+                "type": "ComputeIK",
+                "name": "D405 시야 기준 왼팔 자세",
+                "params": {
+                  "group": "left_arm",
+                  "eef": "left_gripper",
+                  "ik_frame": "left_camera_color_optical_frame",
+                  "max_solutions": 4,
+                  "min_solution_distance": 0.1,
+                  "timeout": 1.0
+                },
+                "children": {
+                  "nodes": [
+                    {
+                      "id": "camera_pose",
+                      "type": "GeneratePose",
+                      "name": "D405 · 베드 정면 관측",
+                      "params": {
+                        "frame": "ax4lab_printer_left_fixed",
+                        "xyz_m": [
+                          0.0,
+                          -0.425,
+                          0.3569570857991027
+                        ],
+                        "quaternion_xyzw": [
+                          0.8696749694366505,
+                          0.0,
+                          0.0,
+                          -0.4936248044166349
+                        ],
+                        "monitor": "current"
+                      }
+                    }
+                  ],
+                  "edges": [],
+                  "layout": {
+                    "camera_pose": {
+                      "x": 0,
+                      "y": 0
+                    }
+                  }
+                }
+              }
+            ],
+            "edges": [
+              {
+                "from": "current",
+                "to": "connect"
+              },
+              {
+                "from": "connect",
+                "to": "camera_ik"
+              }
+            ],
+            "layout": {
+              "current": {
+                "x": 0,
+                "y": 0
+              },
+              "connect": {
+                "x": 0,
+                "y": 130
+              },
+              "camera_ik": {
+                "x": 0,
+                "y": 260
+              }
+            }
+          },
+          "operation": "run",
+          "velocity": 1.0,
+          "acceleration": 0.3
+        },
+        "children": []
+      },
+      {
+        "id": "printer-held-home",
+        "type": "MtcTransfer",
+        "label": "프린터 파지 → 관측 자세 복귀",
+        "params": {
+          "arm": "left",
+          "source": "printer_left",
+          "destination": "held_home",
+          "operation": "run",
+          "vision_backend": "graspnet",
+          "mtc": {
+            "grasp_profile": "held_home",
+            "strategy": "fallbacks",
+            "branches": [
+              {
+                "id": "held-route",
+                "name": "파지 후 고정 관측 자세로 복귀",
+                "stages": [
+                  {
+                    "id": "held-pregrasp",
+                    "name": "접근 준비",
+                    "target": "pregrasp",
+                    "solver": "ompl"
+                  },
+                  {
+                    "id": "held-grasp",
+                    "name": "파지 자세",
+                    "target": "grasp",
+                    "solver": "cartesian"
+                  },
+                  {
+                    "id": "held-close",
+                    "name": "그리퍼 닫기",
+                    "target": "close",
+                    "solver": "joint"
+                  },
+                  {
+                    "id": "held-attach",
+                    "name": "시편 장착",
+                    "action": "attach"
+                  },
+                  {
+                    "id": "held-lift",
+                    "name": "들어 올리기",
+                    "target": "lift",
+                    "solver": "cartesian"
+                  },
+                  {
+                    "id": "held-restore_source_collision",
+                    "name": "출발 지지면 충돌 검사 복원",
+                    "action": "restore_source_collision"
+                  },
+                  {
+                    "id": "held-exit",
+                    "name": "프린터 밖으로 후퇴",
+                    "target": "exit",
+                    "solver": "cartesian"
+                  },
+                  {
+                    "id": "held-observation",
+                    "name": "카메라 관측 자세로 복귀",
+                    "target": "observation",
+                    "solver": "ompl"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "children": []
+      },
+      {
+        "id": "scale-utm",
+        "type": "MtcTransfer",
+        "label": "저울 계량·재파지 → UTM",
+        "children": [],
+        "params": {
+          "arm": "left",
+          "source": "held",
+          "destination": "utm_platen",
+          "operation": "run",
+          "mtc": {
+            "grasp_profile": "weigh_transfer",
+            "strategy": "fallbacks",
+            "branches": [
+              {
+                "id": "weigh-route",
+                "name": "계량 후 UTM 이송",
+                "stages": [
+                  {
+                    "id": "weigh-scale_front",
+                    "name": "저울 앞 경유 · 진입 전",
+                    "target": "scale_front",
+                    "solver": "seeded_ompl",
+                    "offset_m": [
+                      -0.15,
+                      0.0,
+                      0.0
+                    ]
+                  },
+                  {
+                    "id": "weigh-scale_carry",
+                    "name": "저울 위 운반",
+                    "target": "scale_carry",
+                    "solver": "seeded_ompl"
+                  },
+                  {
+                    "id": "weigh-scale_hover",
+                    "name": "짐판 위 접근",
+                    "target": "scale_hover",
+                    "solver": "cartesian"
+                  },
+                  {
+                    "id": "weigh-scale_place",
+                    "name": "짐판 안착",
+                    "target": "scale_place",
+                    "solver": "cartesian"
+                  },
+                  {
+                    "id": "weigh-scale_open",
+                    "name": "집게 열기",
+                    "target": "scale_open",
+                    "solver": "joint"
+                  },
+                  {
+                    "id": "weigh-scale_detach",
+                    "name": "시편을 짐판에 분리",
+                    "action": "scale_detach"
+                  },
+                  {
+                    "id": "weigh-scale_retreat",
+                    "name": "계량 전 10mm 상승",
+                    "target": "scale_retreat",
+                    "solver": "cartesian"
+                  },
+                  {
+                    "id": "weigh-read_weight",
+                    "name": "계량 시도 · 실패해도 이송 계속",
+                    "operation": "read_weight",
+                    "timeout_s": 12
+                  },
+                  {
+                    "id": "weigh-scale_allow_contact",
+                    "name": "재파지 접촉 허용",
+                    "action": "scale_allow_contact"
+                  },
+                  {
+                    "id": "weigh-scale_regrasp",
+                    "name": "계량 후 10mm 하강 · 원래 파지 위치",
+                    "target": "scale_regrasp",
+                    "solver": "cartesian"
+                  },
+                  {
+                    "id": "weigh-scale_close",
+                    "name": "시편 다시 잡기",
+                    "target": "scale_close",
+                    "solver": "joint"
+                  },
+                  {
+                    "id": "weigh-scale_attach",
+                    "name": "시편 장착",
+                    "action": "scale_attach"
+                  },
+                  {
+                    "id": "weigh-scale_lift",
+                    "name": "짐판에서 들어 올리기",
+                    "target": "scale_lift",
+                    "solver": "cartesian"
+                  },
+                  {
+                    "id": "weigh-restore_scale_collision",
+                    "name": "짐판 접촉 종료",
+                    "action": "restore_scale_collision"
+                  },
+                  {
+                    "id": "weigh-scale-exit",
+                    "name": "저울에서 베이스 쪽으로 150mm 직선 후퇴",
+                    "target": "base_transit",
+                    "solver": "cartesian",
+                    "offset_m": [
+                      -0.15,
+                      0.0,
+                      0.0
+                    ]
+                  },
+                  {
+                    "id": "weigh-base_transit",
+                    "name": "HOME 통과 · UTM 이동",
+                    "target": "home_transit",
+                    "solver": "ompl"
+                  },
+                  {
+                    "id": "weigh-carry",
+                    "name": "UTM 위 운반",
+                    "target": "carry",
+                    "solver": "seeded_ompl"
+                  },
+                  {
+                    "id": "weigh-hover",
+                    "name": "UTM 위 접근",
+                    "target": "hover",
+                    "solver": "cartesian"
+                  },
+                  {
+                    "id": "weigh-place",
+                    "name": "UTM 안착",
+                    "target": "place",
+                    "solver": "cartesian"
+                  },
+                  {
+                    "id": "weigh-open",
+                    "name": "집게 열기",
+                    "target": "open",
+                    "solver": "joint"
+                  },
+                  {
+                    "id": "weigh-detach",
+                    "name": "시편을 UTM에 분리",
+                    "action": "detach"
+                  },
+                  {
+                    "id": "weigh-retreat",
+                    "name": "UTM에서 후퇴",
+                    "target": "retreat",
+                    "solver": "cartesian",
+                    "offset_m": [
+                      0.25,
+                      0.0,
+                      0.0
+                    ]
+                  },
+                  {
+                    "id": "weigh-home",
+                    "name": "홈 복귀",
+                    "target": "home",
+                    "solver": "ompl"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "layout": {}
+}

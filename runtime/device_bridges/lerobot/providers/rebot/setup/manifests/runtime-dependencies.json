@@ -1,0 +1,12 @@
+{
+  "schema": "ax4lab.rebot.dependencies.v1",
+  "lerobot": {
+    "upstream": "https://github.com/huggingface/lerobot.git",
+    "commit": "ca69a2068462a37f7cdcb74180927a2f863d2bf7",
+    "patch": "setup/patches/lerobot-active.patch",
+    "patch_sha256": "a5b339d7554309e5bc90fe8151b8517318da4887bb9d52cb821a4e65811b9f38"
+  },
+  "runtime": "runtime",
+  "workcell": "workcell",
+  "model_sources": "model_sources"
+}

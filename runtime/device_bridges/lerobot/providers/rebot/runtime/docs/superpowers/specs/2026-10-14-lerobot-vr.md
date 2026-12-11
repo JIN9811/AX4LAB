@@ -1,0 +1,13 @@
+# Native LeRobot Quest leader
+
+The user approved implementing the missing native integration after being told the existing code only used LeRobot cameras/datasets. One `lerobot-teleoperate` session must use Quest as leader, reuse the verified Quest → relative pose → Placo → virtual JTC final joint targets, route those targets through LeRobot `get_action` / `send_action`, and return the three camera feeds to Quest. `rebot-vr start` starts this same native session in the background; Ctrl-C/stop holds motors without releasing torque.
+
+Use a third-party LeRobot package registering `quest3` Teleoperator and `rebot_vr` Robot. A local Unix-socket ROS broker supplies final JTC targets and actual joint state, and publishes only LeRobot-approved targets on `/lerobot/targets`. The existing single CAN owner subscribes exclusively to that topic in LeRobot mode. `/vr/status` remains the independent grip/HOLD gate. No second CAN owner, no extra IK, no pose-axis remapping. Use operator_left_right_v2 everywhere. Existing hold, faults, speed and explicit torque semantics remain.
+
+Preserve target source timestamps across the LeRobot round trip. A per-session one-use ticket binds the returned vector to a fresh reference; invalid/missing/stale tickets or changed values are rejected. Do not turn stale VR targets into fresh commands. Closing or crashing the session stops new targets; the persistent owner keeps HOLD. This VR-specific follower intentionally rejects arbitrary policy targets and incompatible processors.
+
+The Robot opens the three installed LeRobot RealSense backends once, using the existing atomic RGB/depth FrameHub and Quest H264 server. Same frames populate `get_observation`. Stop the old standalone media daemon only when its recorder is idle; refuse during active recording. A common camera lock prevents another owner. Front stays centred large, wrists at sides. The official Quest app still needs Controller Send and camera Listen enabled; PC cannot remotely open a headset UI with no ADB connection.
+
+Expose 14 `.pos` fields: arms in radians and gripper in ROS finger metres, named by v2 logical side. RGB observations use front/left_wrist/right_wrist; depth is float32 metres under `<name>_depth`, shape H×W×1. This is the existing VR ROS coordinate schema, not the stock degree-based B601 follower. Document this distinction and leave stock robot implementation unchanged.
+
+Validate offline lease/metadata/lifecycle tests, real plugin registration and official teleoperate loop with fake transports, then a short real-camera session with torque OFF. Never enable motors or inject artificial motion for integration testing. Cold migration is allowed now both arms are confirmed OFF; preserve no-auto-release and no-auto-enable.

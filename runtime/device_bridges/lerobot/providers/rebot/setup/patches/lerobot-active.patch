@@ -1,0 +1,1604 @@
+diff --git a/src/lerobot/cameras/opencv/camera_opencv.py b/src/lerobot/cameras/opencv/camera_opencv.py
+index c991da5..d53650e 100644
+--- a/src/lerobot/cameras/opencv/camera_opencv.py
++++ b/src/lerobot/cameras/opencv/camera_opencv.py
+@@ -598,6 +598,15 @@ class OpenCVCamera(Camera):
+             RuntimeError: If the camera is connected but has not captured any frames yet.
+         """
+ 
++        return self._latest_with_time(max_age_ms)[0]
++
++    @check_if_not_connected
++    def read_recording_frames(self, max_age_ms: int = 500) -> tuple[dict[str, NDArray[Any]], float]:
++        """Return the very same buffered RGB frame and host timestamp."""
++        frame, stamp = self._latest_with_time(max_age_ms)
++        return {"": frame}, stamp
++
++    def _latest_with_time(self, max_age_ms: int) -> tuple[NDArray[Any], float]:
+         if self.thread is None or not self.thread.is_alive():
+             raise RuntimeError(f"{self} read thread is not running.")
+ 
+@@ -614,7 +623,7 @@ class OpenCVCamera(Camera):
+                 f"{self} latest frame is too old: {age_ms:.1f} ms (max allowed: {max_age_ms} ms)."
+             )
+ 
+-        return frame
++        return frame, timestamp
+ 
+     def disconnect(self) -> None:
+         """
+diff --git a/src/lerobot/cameras/realsense/camera_realsense.py b/src/lerobot/cameras/realsense/camera_realsense.py
+index 5b531b2..ae590ef 100644
+--- a/src/lerobot/cameras/realsense/camera_realsense.py
++++ b/src/lerobot/cameras/realsense/camera_realsense.py
+@@ -17,8 +17,12 @@ Provides the RealSenseCamera class for capturing frames from Intel RealSense cam
+ """
+ 
+ import logging
++import math
++import os
+ import sys
+ import time
++from functools import lru_cache
++from ipaddress import IPv4Address
+ from threading import Event, Lock, Thread
+ from typing import TYPE_CHECKING, Any
+ 
+@@ -45,6 +49,20 @@ logger = logging.getLogger(__name__)
+ pkg_name = "pyrealsense2-macosx" if sys.platform == "darwin" else "pyrealsense2"
+ 
+ 
++def _create_rs_context() -> Any:
++    """Enable PoE discovery only when a host DDS interface is explicitly configured."""
++    interface_ip = os.environ.get("LEROBOT_REALSENSE_DDS_IP", "").strip()
++    if not interface_ip:
++        return rs.context()
++    return _dds_context(rs, str(IPv4Address(interface_ip)))
++
++
++@lru_cache(maxsize=4)
++def _dds_context(sdk: Any, interface_ip: str) -> Any:
++    """Keep one SDK owner for all USB and network pipelines on the interface."""
++    return sdk.context({"dds": {"enabled": True, "udp": {"whitelist": [interface_ip]}}})
++
++
+ class RealSenseCamera(Camera):
+     """
+     Manages interactions with Intel RealSense cameras for frame and depth recording.
+@@ -180,7 +198,7 @@ class RealSenseCamera(Camera):
+ 
+     def _hardware_reset(self, wait_s: float = 5.0) -> None:
+         """Issue a USB hardware reset to recover an unresponsive device (common on D405)."""
+-        context = rs.context()
++        context = _create_rs_context()
+         for device in context.query_devices():
+             if device.get_info(rs.camera_info.serial_number) == self.serial_number:
+                 logger.info(f"{self} performing hardware reset.")
+@@ -198,7 +216,7 @@ class RealSenseCamera(Camera):
+             ConnectionError: If the camera is found but fails to start the pipeline or no RealSense devices are detected at all.
+             RuntimeError: If the pipeline starts but fails to apply requested settings.
+         """
+-        rs_pipeline = rs.pipeline()
++        rs_pipeline = rs.pipeline(_create_rs_context())
+         rs_config = rs.config()
+         self._configure_rs_pipeline_config(rs_config)
+ 
+@@ -319,7 +337,7 @@ class RealSenseCamera(Camera):
+             ImportError: If pyrealsense2 is not installed.
+         """
+         found_cameras_info = []
+-        context = rs.context()
++        context = _create_rs_context()
+         devices = context.query_devices()
+ 
+         for device in devices:
+@@ -328,7 +346,11 @@ class RealSenseCamera(Camera):
+                 "type": "RealSense",
+                 "id": device.get_info(rs.camera_info.serial_number),
+                 "firmware_version": device.get_info(rs.camera_info.firmware_version),
+-                "usb_type_descriptor": device.get_info(rs.camera_info.usb_type_descriptor),
++                "usb_type_descriptor": (
++                    device.get_info(rs.camera_info.usb_type_descriptor)
++                    if device.supports(rs.camera_info.usb_type_descriptor)
++                    else ""
++                ),
+                 "physical_port": device.get_info(rs.camera_info.physical_port),
+                 "product_id": device.get_info(rs.camera_info.product_id),
+                 "product_line": device.get_info(rs.camera_info.product_line),
+@@ -552,7 +574,7 @@ class RealSenseCamera(Camera):
+ 
+         Returns:
+             np.ndarray: The depth map as a NumPy array (height, width, 1)
+-                  of type `np.uint16` (raw depth values in millimeters).
++                  of type `np.float32` (meters; zero means invalid or outside the configured range).
+ 
+         Raises:
+             DeviceNotConnectedError: If the camera is not connected.
+@@ -664,6 +686,27 @@ class RealSenseCamera(Camera):
+ 
+         return processed_image
+ 
++    def _process_depth_frame(self, frame: "rs.depth_frame") -> NDArray[np.float32]:
++        """Convert SDK Z16 units to meters and invalidate depths outside optional bounds.
++
++        Read the scale from the frame rather than assuming a camera model's default:
++        D405 commonly uses 0.1 mm units, while D555 commonly uses 1 mm units.
++        The SDK buffer is never modified. Omitting both bounds preserves all valid distances.
++        """
++        scale = frame.get_units()
++        if not math.isfinite(scale) or scale <= 0:
++            raise ValueError(f"{self}: invalid depth scale {scale!r} meters per unit.")
++        depth = np.asarray(frame.get_data(), dtype=np.float32) * np.float32(scale)
++        # SDK scales are float32. Allow one representable step at inclusive endpoints
++        # so e.g. D405 raw 700 at 0.1 mm is not rejected by a 0.07 m lower bound.
++        if self.config.depth_min_m is not None:
++            lower = np.nextafter(np.float32(self.config.depth_min_m), np.float32(-np.inf))
++            depth[depth < lower] = 0.0
++        if self.config.depth_max_m is not None:
++            upper = np.nextafter(np.float32(self.config.depth_max_m), np.float32(np.inf))
++            depth[depth > upper] = 0.0
++        return self._postprocess_image(depth, depth_frame=True)
++
+     def _read_loop(self) -> None:
+         """
+         Internal loop run by the background thread for asynchronous reading.
+@@ -691,8 +734,7 @@ class RealSenseCamera(Camera):
+ 
+                 if self.use_depth:
+                     depth_frame_raw = frame.get_depth_frame()
+-                    depth_frame = np.asanyarray(depth_frame_raw.get_data())
+-                    processed_depth_frame = self._postprocess_image(depth_frame, depth_frame=True)
++                    processed_depth_frame = self._process_depth_frame(depth_frame_raw)
+                     if processed_depth_frame.ndim == 2:  # (H, W) -> (H, W, 1)
+                         processed_depth_frame = processed_depth_frame[..., np.newaxis]
+ 
+@@ -817,6 +859,24 @@ class RealSenseCamera(Camera):
+ 
+         return self._async_read(timeout_ms=timeout_ms)
+ 
++    @check_if_not_connected
++    def read_recording_frames(self, max_age_ms: int = 500) -> tuple[dict[str, NDArray[Any]], float]:
++        """Return enabled streams and the host receipt time of the same buffered frameset."""
++        if self.thread is None or not self.thread.is_alive():
++            raise RuntimeError(f"{self} read thread is not running.")
++        with self.frame_lock:
++            frames = {}
++            if self.use_rgb:
++                frames[""] = self.latest_color_frame
++            if self.use_depth:
++                frames["_depth"] = self.latest_depth_frame
++            stamp = self.latest_timestamp
++        if stamp is None or any(value is None for value in frames.values()):
++            raise RuntimeError(f"{self} has not captured all configured streams yet.")
++        if not 0 <= time.perf_counter() - stamp <= max_age_ms / 1000:
++            raise TimeoutError(f"{self} latest frameset is stale.")
++        return frames, stamp
++
+     def _read_latest(self, max_age_ms: int, read_depth: bool = False) -> NDArray[Any]:
+         """Shared helper for :meth:`read_latest`/:meth:`read_latest_depth`: peek the latest buffered frame."""
+         if self.thread is None or not self.thread.is_alive():
+@@ -859,12 +919,12 @@ class RealSenseCamera(Camera):
+         return self._read_latest(max_age_ms=max_age_ms)
+ 
+     @check_if_not_connected
+-    def async_read_depth(self, timeout_ms: float = 200) -> NDArray[np.uint16]:
+-        """Read the latest depth frame asynchronously, in millimeters.
++    def async_read_depth(self, timeout_ms: float = 200) -> NDArray[np.float32]:
++        """Read the latest depth frame asynchronously, in meters.
+ 
+         Mirrors :meth:`async_read` but returns the depth stream rather than the
+-        color stream. Output is ``np.uint16`` of shape ``(H, W, 1)``, where each
+-        pixel is the distance from the sensor in millimeters.
++        color stream. Output is ``np.float32`` of shape ``(H, W, 1)``, where each
++        pixel is the distance from the sensor in meters (float32); zero is invalid.
+ 
+         Raises:
+             DeviceNotConnectedError: If the camera is not connected.
+@@ -879,11 +939,11 @@ class RealSenseCamera(Camera):
+ 
+     @check_if_not_connected
+     def read_latest_depth(self, max_age_ms: int = 500) -> NDArray[Any]:
+-        """Return the most recent depth frame in millimeters (peeking).
++        """Return the most recent depth frame in meters (peeking).
+ 
+         Non-blocking counterpart of :meth:`read_latest` for the depth stream.
+-        Output is ``np.uint16`` of shape ``(H, W, 1)``, where each pixel is the
+-        distance from the sensor in millimeters.
++        Output is ``np.float32`` of shape ``(H, W, 1)``, where each pixel is the
++        distance from the sensor in meters (float32); zero is invalid.
+ 
+         Raises:
+             DeviceNotConnectedError: If the camera is not connected.
+diff --git a/src/lerobot/cameras/realsense/configuration_realsense.py b/src/lerobot/cameras/realsense/configuration_realsense.py
+index c4f1c0e..5ca6a0f 100644
+--- a/src/lerobot/cameras/realsense/configuration_realsense.py
++++ b/src/lerobot/cameras/realsense/configuration_realsense.py
+@@ -12,6 +12,7 @@
+ # See the License for the specific language governing permissions and
+ # limitations under the License.
+ 
++import math
+ from dataclasses import dataclass
+ 
+ from ..configs import CameraConfig, ColorMode, Cv2Rotation
+@@ -44,6 +45,10 @@ class RealSenseCameraConfig(CameraConfig):
+         color_mode: Color mode for image output (RGB or BGR). Defaults to RGB.
+         use_rgb: Whether to enable the color stream. Defaults to True.
+         use_depth: Whether to enable depth stream. Defaults to False.
++        depth_min_m: Optional inclusive minimum depth in meters. Smaller depths become
++            invalid (zero). Defaults to None, which disables the lower range filter.
++        depth_max_m: Optional inclusive maximum depth in meters. Larger depths become
++            invalid (zero). Defaults to None, which disables the upper range filter.
+         rotation: Image rotation setting (0°, 90°, 180°, or 270°). Defaults to no rotation.
+         warmup_s: Time reading frames before returning from connect (in seconds)
+         exposure: Manual exposure value for the color sensor. When set, auto-exposure is
+@@ -70,6 +75,8 @@ class RealSenseCameraConfig(CameraConfig):
+     color_mode: ColorMode = ColorMode.RGB
+     use_rgb: bool = True
+     use_depth: bool = False
++    depth_min_m: float | None = None
++    depth_max_m: float | None = None
+     rotation: Cv2Rotation = Cv2Rotation.NO_ROTATION
+     warmup_s: int = 1
+     exposure: int | None = None
+@@ -83,6 +90,21 @@ class RealSenseCameraConfig(CameraConfig):
+         if not self.use_rgb and not self.use_depth:
+             raise ValueError("At least one of `use_rgb` or `use_depth` must be enabled.")
+ 
++        for name, value in (("depth_min_m", self.depth_min_m), ("depth_max_m", self.depth_max_m)):
++            if value is not None:
++                if not self.use_depth:
++                    raise ValueError(f"{name} requires use_depth=True.")
++                if not math.isfinite(value) or value < 0 or (name == "depth_max_m" and value == 0):
++                    raise ValueError(
++                        f"{name} must be finite and {'positive' if name == 'depth_max_m' else 'non-negative'}."
++                    )
++        if (
++            self.depth_min_m is not None
++            and self.depth_max_m is not None
++            and self.depth_min_m >= self.depth_max_m
++        ):
++            raise ValueError("depth_min_m must be smaller than depth_max_m.")
++
+         manual_color_options = {
+             "exposure": self.exposure,
+             "gain": self.gain,
+diff --git a/src/lerobot/robots/bi_rebot_b601_follower/bi_rebot_b601_follower.py b/src/lerobot/robots/bi_rebot_b601_follower/bi_rebot_b601_follower.py
+index 0ea3a0d..342351e 100644
+--- a/src/lerobot/robots/bi_rebot_b601_follower/bi_rebot_b601_follower.py
++++ b/src/lerobot/robots/bi_rebot_b601_follower/bi_rebot_b601_follower.py
+@@ -122,14 +122,41 @@ class BiRebotB601Follower(BimanualMixin, Robot):
+     def action_features(self) -> dict[str, type]:
+         return self._motors_ft
+ 
++    @property
++    def recording_time_names(self) -> list[str]:
++        names = []
++        for side, arm in (("left", self.left_arm), ("right", self.right_arm)):
++            names.append(f"state.{side}")
++            for key, camera in arm.cameras.items():
++                kind = "camera" if callable(getattr(camera, "read_recording_frames", None)) else "read"
++                name = key if key in self._top_level_cam_keys else f"{side}_{key}"
++                names.append(f"{kind}.{name}")
++        return names
++
++    def _observation(self, timed: bool) -> tuple[RobotObservation, dict[str, float]]:
++        obs: RobotObservation = {}
++        times: dict[str, float] = {}
++        for side, arm in (("left", self.left_arm), ("right", self.right_arm)):
++            arm_times: dict[str, float] = {}
++            values = arm.get_observation(source_times=arm_times) if timed else arm.get_observation()
++            for key, value in values.items():
++                name = key if key in self._top_level_cam_keys else f"{side}_{key}"
++                obs[name] = value
++            if timed:
++                times[f"state.{side}"] = arm_times.pop("state")
++                for source, stamp in arm_times.items():
++                    kind, key = source.split(".", 1)
++                    name = key if key in self._top_level_cam_keys else f"{side}_{key}"
++                    times[f"{kind}.{name}"] = stamp
++        return obs, times
++
++    @check_if_not_connected
++    def get_observation_with_times(self) -> tuple[RobotObservation, dict[str, float]]:
++        return self._observation(timed=True)
++
+     @check_if_not_connected
+     def get_observation(self) -> RobotObservation:
+-        obs_dict: RobotObservation = {}
+-        for k, v in self.left_arm.get_observation().items():
+-            obs_dict[k if k in self._top_level_cam_keys else f"left_{k}"] = v
+-        for k, v in self.right_arm.get_observation().items():
+-            obs_dict[f"right_{k}"] = v
+-        return obs_dict
++        return self._observation(timed=False)[0]
+ 
+     @check_if_not_connected
+     def send_action(self, action: RobotAction) -> RobotAction:
+diff --git a/src/lerobot/robots/rebot_b601_follower/motor_family.py b/src/lerobot/robots/rebot_b601_follower/motor_family.py
+index 3a62ce4..892b5b5 100644
+--- a/src/lerobot/robots/rebot_b601_follower/motor_family.py
++++ b/src/lerobot/robots/rebot_b601_follower/motor_family.py
+@@ -160,7 +160,7 @@ RS_PROFILE = MotorFamilyProfile(
+     # Public limits corresponding to the reversed raw motor ranges.
+     joint_limits={
+         "shoulder_pan": (-145.0, 145.0),
+-        "shoulder_lift": (-170.0, 0.0),
++        "shoulder_lift": (-200.0, 0.0),
+         "elbow_flex": (-200.0, 0.0),
+         "wrist_flex": (-90.0, 80.0),
+         "wrist_yaw": (-90.0, 90.0),
+diff --git a/src/lerobot/robots/rebot_b601_follower/rebot_b601_follower.py b/src/lerobot/robots/rebot_b601_follower/rebot_b601_follower.py
+index ccc8c96..d936d66 100644
+--- a/src/lerobot/robots/rebot_b601_follower/rebot_b601_follower.py
++++ b/src/lerobot/robots/rebot_b601_follower/rebot_b601_follower.py
+@@ -288,13 +288,21 @@ class RebotB601Follower(Robot):
+         }
+ 
+     @check_if_not_connected
+-    def get_observation(self) -> RobotObservation:
++    def get_observation(self, *, source_times: dict[str, float] | None = None) -> RobotObservation:
+         start = time.perf_counter()
+         obs_dict: RobotObservation = {f"{motor}.pos": pos for motor, pos in self._present_pos().items()}
+-        dt_ms = (time.perf_counter() - start) * 1e3
++        feedback_read = time.perf_counter()
++        if source_times is not None:
++            source_times["state"] = feedback_read
++        dt_ms = (feedback_read - start) * 1e3
+         logger.debug(f"{self} read state: {dt_ms:.1f}ms")
+ 
+         for cam_key, cam in self.cameras.items():
++            if source_times is not None and callable(getattr(cam, "read_recording_frames", None)):
++                packet, stamp = cam.read_recording_frames()
++                obs_dict.update({cam_key + suffix: value for suffix, value in packet.items()})
++                source_times[f"camera.{cam_key}"] = stamp
++                continue
+             if getattr(cam, "use_rgb", True):
+                 start = time.perf_counter()
+                 obs_dict[cam_key] = cam.read_latest()
+@@ -307,6 +315,9 @@ class RebotB601Follower(Robot):
+                 dt_ms = (time.perf_counter() - start) * 1e3
+                 logger.debug(f"{self} read {cam_key} depth: {dt_ms:.1f}ms")
+ 
++            if source_times is not None:
++                source_times[f"read.{cam_key}"] = time.perf_counter()
++
+         return obs_dict
+ 
+     @check_if_not_connected
+diff --git a/src/lerobot/scripts/lerobot_record.py b/src/lerobot/scripts/lerobot_record.py
+index 820f004..980c591 100644
+--- a/src/lerobot/scripts/lerobot_record.py
++++ b/src/lerobot/scripts/lerobot_record.py
+@@ -89,11 +89,14 @@ lerobot-record \\
+ ```
+ """
+ 
++from contextlib import nullcontext
+ import logging
+ import time
+ from dataclasses import asdict, dataclass
+ from pprint import pformat
+ 
++import numpy as np
++
+ from lerobot.cameras import CameraConfig  # noqa: F401
+ from lerobot.cameras.opencv import OpenCVCameraConfig  # noqa: F401
+ from lerobot.cameras.reachy2_camera import Reachy2CameraConfig  # noqa: F401
+@@ -155,7 +158,7 @@ from lerobot.utils.constants import ACTION, OBS_STR
+ from lerobot.utils.cycle_timer import CycleTimer
+ from lerobot.utils.feature_utils import build_dataset_frame, combine_feature_dicts
+ from lerobot.utils.import_utils import register_third_party_plugins
+-from lerobot.utils.keyboard_input import init_keyboard_listener
++from lerobot.utils.keyboard_input import apply_recording_control, init_keyboard_listener
+ from lerobot.utils.utils import (
+     init_logging,
+     log_say,
+@@ -291,95 +294,120 @@ def record_loop(
+     if timer is None:
+         timer = CycleTimer(fps, records_data=dataset is not None)
+ 
+-    no_action_count = 0
+-    timestamp = 0.0
+-    start_episode_t = time.perf_counter()
+-    while timestamp < control_time_s:
+-        # Checked before `tick()`: this iteration is not a control tick, so it should not
+-        # be timed as one.
+-        if events["exit_early"]:
+-            events["exit_early"] = False
+-            break
+-
+-        timer.tick()
+-
+-        with timer.section("observe"):
+-            # Get robot observation
+-            obs = robot.get_observation()
+-
+-        with timer.section("process_obs"):
+-            # Applies a pipeline to the raw robot observation, default is IdentityProcessor
+-            obs_processed = robot_observation_processor(obs)
+-
++    timed = "recording.source_time" in getattr(dataset, "features", {})
++    controls = getattr(teleop, "recording_controls", None)
++    phase = "recording" if dataset is not None else "reset"
++    with controls(phase) if callable(controls) else nullcontext(None) as poll_recording_control:
++        no_action_count = 0
++        timestamp = 0.0
++        start_episode_t = time.perf_counter()
++        while timestamp < control_time_s:
++            # Checked before `tick()`: this iteration is not a control tick, so it should not
++            # be timed as one.
++            if poll_recording_control is not None:
++                control = poll_recording_control()
++                if control in ("right", "left", "esc"):
++                    apply_recording_control(control, events)
++            if events["exit_early"]:
++                events["exit_early"] = False
++                break
++
++            timer.tick()
++
++            with timer.section("observe"):
++                # Get robot observation
++                if timed:
++                    obs, source_times = robot.get_observation_with_times()
++                else:
++                    obs = robot.get_observation()
++
++            with timer.section("process_obs"):
++                # Applies a pipeline to the raw robot observation, default is IdentityProcessor
++                obs_processed = robot_observation_processor(obs)
++
++                if dataset is not None:
++                    observation_frame = build_dataset_frame(dataset.features, obs_processed, prefix=OBS_STR)
++
++            with timer.section("teleop"):
++                # Get action from teleop
++                if isinstance(teleop, Teleoperator):
++                    act = teleop.get_action()
++                    if robot.name == "unitree_g1":
++                        teleop.send_feedback(obs)
++
++                    # Applies a pipeline to the raw teleop action, default is IdentityProcessor
++                    act_processed_teleop = teleop_action_processor((act, obs))
++                    action_values = act_processed_teleop
++                    robot_action_to_send = robot_action_processor((act_processed_teleop, obs))
++
++                elif multi_teleop is not None:
++                    arm_teleop, keyboard_teleop = multi_teleop
++                    arm_action = arm_teleop.get_action()
++                    arm_action = {f"arm_{k}": v for k, v in arm_action.items()}
++                    keyboard_action = keyboard_teleop.get_action()
++                    base_action = robot._from_keyboard_to_base_action(keyboard_action)  # type: ignore[attr-defined]
++                    act = {**arm_action, **base_action} if len(base_action) > 0 else arm_action
++                    act_processed_teleop = teleop_action_processor((act, obs))
++                    action_values = act_processed_teleop
++                    robot_action_to_send = robot_action_processor((act_processed_teleop, obs))
++                else:
++                    robot_action_to_send = None
++                    no_action_count += 1
++                    if no_action_count == 1 or no_action_count % 10 == 0:
++                        logging.warning(
++                            "No teleoperator provided, skipping action generation. "
++                            "This is likely to happen when resetting the environment without a teleop device. "
++                            "The robot won't be at its rest position at the start of the next episode."
++                        )
++
++            # Nothing to send and nothing to record, but the phase still has to be paced and
++            # still has to end: `continue`ing straight past the tail of the loop body used to
++            # spin at full CPU speed on a `control_time_s` that never advanced.
++            if robot_action_to_send is None:
++                timer.wait()
++                timestamp = time.perf_counter() - start_episode_t
++                continue
++
++            with timer.section("send"):
++                # Send action to robot
++                # Action can eventually be clipped using `max_relative_target`,
++                # so action actually sent is saved in the dataset. action = postprocessor.process(action)
++                # TODO(steven, pepijn, adil): we should use a pipeline step to clip the action, so the sent action is the action that we input to the robot.
++                sent_action = robot.send_action(robot_action_to_send)
++                if timed:
++                    source_times["send_return"] = time.perf_counter()
++
++            # Write to dataset
+             if dataset is not None:
+-                observation_frame = build_dataset_frame(dataset.features, obs_processed, prefix=OBS_STR)
+-
+-        with timer.section("teleop"):
+-            # Get action from teleop
+-            if isinstance(teleop, Teleoperator):
+-                act = teleop.get_action()
+-                if robot.name == "unitree_g1":
+-                    teleop.send_feedback(obs)
+-
+-                # Applies a pipeline to the raw teleop action, default is IdentityProcessor
+-                act_processed_teleop = teleop_action_processor((act, obs))
+-                action_values = act_processed_teleop
+-                robot_action_to_send = robot_action_processor((act_processed_teleop, obs))
+-
+-            elif multi_teleop is not None:
+-                arm_teleop, keyboard_teleop = multi_teleop
+-                arm_action = arm_teleop.get_action()
+-                arm_action = {f"arm_{k}": v for k, v in arm_action.items()}
+-                keyboard_action = keyboard_teleop.get_action()
+-                base_action = robot._from_keyboard_to_base_action(keyboard_action)  # type: ignore[attr-defined]
+-                act = {**arm_action, **base_action} if len(base_action) > 0 else arm_action
+-                act_processed_teleop = teleop_action_processor((act, obs))
+-                action_values = act_processed_teleop
+-                robot_action_to_send = robot_action_processor((act_processed_teleop, obs))
+-            else:
+-                robot_action_to_send = None
+-                no_action_count += 1
+-                if no_action_count == 1 or no_action_count % 10 == 0:
+-                    logging.warning(
+-                        "No teleoperator provided, skipping action generation. "
+-                        "This is likely to happen when resetting the environment without a teleop device. "
+-                        "The robot won't be at its rest position at the start of the next episode."
++                with timer.section("record"):
++                    # B601 timed datasets label actions in the follower's public coordinates.
++                    action_frame = build_dataset_frame(
++                        dataset.features, sent_action if timed else action_values, prefix=ACTION
++                    )
++                    frame = {**observation_frame, **action_frame, "task": single_task}
++                    if timed:
++                        frame["recording.source_time"] = np.asarray(
++                            [source_times[key] for key in dataset.features["recording.source_time"]["names"]],
++                            dtype=np.float64,
++                        )
++                        frame["recording.requested_action"] = np.asarray(
++                            [robot_action_to_send[key] for key in dataset.features[ACTION]["names"]],
++                            dtype=np.float32,
++                        )
++                    dataset.add_frame(frame)
++
++            if display_data:
++                with timer.section("telemetry"):
++                    log_visualization_data(
++                        display_mode,
++                        observation=obs_processed,
++                        action=action_values,
++                        compress_images=display_compressed_images,
+                     )
+ 
+-        # Nothing to send and nothing to record, but the phase still has to be paced and
+-        # still has to end: `continue`ing straight past the tail of the loop body used to
+-        # spin at full CPU speed on a `control_time_s` that never advanced.
+-        if robot_action_to_send is None:
+             timer.wait()
+-            timestamp = time.perf_counter() - start_episode_t
+-            continue
+-
+-        with timer.section("send"):
+-            # Send action to robot
+-            # Action can eventually be clipped using `max_relative_target`,
+-            # so action actually sent is saved in the dataset. action = postprocessor.process(action)
+-            # TODO(steven, pepijn, adil): we should use a pipeline step to clip the action, so the sent action is the action that we input to the robot.
+-            _sent_action = robot.send_action(robot_action_to_send)
+-
+-        # Write to dataset
+-        if dataset is not None:
+-            with timer.section("record"):
+-                action_frame = build_dataset_frame(dataset.features, action_values, prefix=ACTION)
+-                frame = {**observation_frame, **action_frame, "task": single_task}
+-                dataset.add_frame(frame)
+-
+-        if display_data:
+-            with timer.section("telemetry"):
+-                log_visualization_data(
+-                    display_mode,
+-                    observation=obs_processed,
+-                    action=action_values,
+-                    compress_images=display_compressed_images,
+-                )
+ 
+-        timer.wait()
+-
+-        timestamp = time.perf_counter() - start_episode_t
++            timestamp = time.perf_counter() - start_episode_t
+ 
+ 
+ @parser.wrap()
+@@ -430,6 +458,16 @@ def record(
+         ),
+     )
+ 
++    time_names = getattr(robot, "recording_time_names", ())
++    timing_features = {}
++    if time_names:
++        timing_features = {
++            "recording.source_time": {
++                "dtype": "float64", "shape": (len(time_names) + 1,), "names": [*time_names, "send_return"]
++            },
++            "recording.requested_action": dict(dataset_features[ACTION]),
++        }
++
+     dataset = None
+     listener = None
+     # One timer for the whole session, so its statistics describe the recording rather
+@@ -455,6 +493,9 @@ def record(
+                 if num_cameras > 0
+                 else 0,
+             )
++            # Keep old episodes and their action semantics consistent on resume.
++            if "recording.source_time" in dataset.features:
++                dataset_features.update(timing_features)
+             sanity_check_dataset_robot_compatibility(dataset, robot, cfg.dataset.fps, dataset_features)
+         else:
+             # Reject eval_ prefix — for policy evaluation use lerobot-rollout
+@@ -464,6 +505,7 @@ def record(
+                     "Dataset names starting with 'eval_' are reserved for policy evaluation. "
+                     "lerobot-record is for data collection only. Use lerobot-rollout for policy deployment."
+                 )
++            dataset_features.update(timing_features)
+             cfg.dataset.stamp_repo_id()
+             num_cameras = len(robot.cameras)  # type: ignore[attr-defined]
+             dataset = LeRobotDataset.create(
+diff --git a/src/lerobot/scripts/lerobot_teleoperate.py b/src/lerobot/scripts/lerobot_teleoperate.py
+index 81bd98e..3adc64d 100644
+--- a/src/lerobot/scripts/lerobot_teleoperate.py
++++ b/src/lerobot/scripts/lerobot_teleoperate.py
+@@ -70,6 +70,7 @@ lerobot-teleoperate \
+ """
+ 
+ import logging
++import math
+ import time
+ from dataclasses import asdict, dataclass
+ from pprint import pformat
+@@ -101,6 +102,8 @@ from lerobot.robots import (  # noqa: F401
+     so_follower,
+     unitree_g1 as unitree_g1_robot,
+ )
++from lerobot.robots.bi_rebot_b601_follower.teleop_startup import TeleopStartup
++from lerobot.robots.rebot_b601_follower.motor_family import GRIPPER_MOTOR, JOINT_NAMES
+ from lerobot.teleoperators import (  # noqa: F401
+     Teleoperator,
+     TeleoperatorConfig,
+@@ -150,6 +153,24 @@ class TeleoperateConfig:
+     display_port: int | None = None
+     # Whether to display compressed (JPEG) images instead of raw frames
+     display_compressed_images: bool = False
++    # Optional Star Arm trace, e.g. right_shoulder_lift. Values appear in observation.trace.*.
++    trace_joint: str | None = None
++
++    def __post_init__(self) -> None:
++        if self.trace_joint is None:
++            return
++        side, _, joint = self.trace_joint.partition("_")
++        if (
++            not self.display_data
++            or self.teleop.type != "bi_rebot_102_leader"
++            or self.robot.type != "bi_rebot_b601_follower"
++            or side not in ("left", "right")
++            or joint not in JOINT_NAMES
++            or joint == GRIPPER_MOTOR
++        ):
++            raise ValueError(
++                "trace_joint requires a Star Arm / B601 session, display_data=true and an arm joint such as right_shoulder_lift"
++            )
+ 
+ 
+ def teleop_loop(
+@@ -163,6 +184,7 @@ def teleop_loop(
+     display_mode: str = "rerun",
+     duration: float | None = None,
+     display_compressed_images: bool = False,
++    trace_joint: str | None = None,
+ ):
+     """
+     This function continuously reads actions from a teleoperation device, processes them through optional
+@@ -188,6 +210,19 @@ def teleop_loop(
+     # only.  The live readout below is the instantaneous rate; the timer adds the
+     # warning when the loop cannot keep up and the summary of where the time went.
+     timer = CycleTimer(fps, records_data=False)
++    startup = None
++    stararm_session = isinstance(robot, bi_rebot_b601_follower.BiRebotB601Follower) and isinstance(
++        teleop, bi_rebot_102_leader.BiRebot102Leader
++    )
++    if stararm_session:
++        startup = TeleopStartup(robot, fps)
++    trace_key = f"{trace_joint}.pos" if trace_joint is not None else None
++    if trace_joint is not None:
++        side, joint = trace_joint.split("_", 1)
++        arm = getattr(robot, f"{side}_arm")
++        leader_arm = getattr(teleop, f"{side}_arm")
++        native_direction = arm.profile.joint_directions[joint]
++        lower_deg, upper_deg = arm.config.joint_limits[joint]
+     start = time.perf_counter()
+     try:
+         while True:
+@@ -200,6 +235,8 @@ def teleop_loop(
+                 # teleop_action_processor can take None as an observation
+                 # given that it is the identity processor as default
+                 obs = robot.get_observation()
++                if trace_key:
++                    feedback_deg = float(obs[trace_key])
+ 
+                 if robot.name == "unitree_g1":
+                     teleop.send_feedback(obs)
+@@ -207,6 +244,8 @@ def teleop_loop(
+             with timer.section("teleop"):
+                 # Get teleop action
+                 raw_action = teleop.get_action()
++                if trace_key:
++                    leader_deg = float(raw_action[trace_key])
+ 
+                 # Process teleop action through pipeline
+                 teleop_action = teleop_action_processor((raw_action, obs))
+@@ -216,26 +255,60 @@ def teleop_loop(
+ 
+             with timer.section("send"):
+                 # Send processed action to robot (robot_action_processor.to_output should return RobotAction)
+-                _ = robot.send_action(robot_action_to_send)
++                if startup is not None:
++                    robot_action_to_send = startup.next_action(robot_action_to_send, obs, time.perf_counter())
++                if trace_key:
++                    in_startup = startup is not None
++                    requested_deg = float(robot_action_to_send[trace_key])
++                sent = robot.send_action(robot_action_to_send)
++                displayed_action = sent if stararm_session else teleop_action
++                if startup is not None and startup.accept_sent(sent):
++                    startup = None
+ 
+             if display_data:
+                 with timer.section("telemetry"):
+                     # Process robot observation through pipeline
+                     obs_transition = robot_observation_processor(obs)
+ 
++                    if stararm_session:
++                        obs_transition = {
++                            **obs_transition,
++                            **{f"leader.{k}": angle for k, angle in teleop_action.items()},
++                        }
++                        if trace_key:
++                            prefix = f"trace.{trace_joint}."
++                            sent_deg = float(sent[trace_key])
++                            obs_transition.update(
++                                {prefix + k: v for k, v in leader_arm.joint_sample(joint).items()}
++                            )
++                            obs_transition.update(
++                                {
++                                    prefix + "leader_deg": leader_deg,
++                                    prefix + "requested_deg": requested_deg,
++                                    prefix + "sent_deg": sent_deg,
++                                    prefix + "feedback_pre_deg": feedback_deg,
++                                    prefix + "sent_minus_requested_deg": sent_deg - requested_deg,
++                                    prefix + "sent_native_rad": math.radians(sent_deg * native_direction),
++                                    prefix + "follower_min_deg": lower_deg,
++                                    prefix + "follower_max_deg": upper_deg,
++                                    prefix + "startup": int(in_startup),
++                                }
++                            )
++
+                     log_visualization_data(
+                         display_mode,
+                         observation=obs_transition,
+-                        action=teleop_action,
++                        action=displayed_action,
+                         compress_images=display_compressed_images,
+                     )
+ 
+                     print("\n" + "-" * (display_len + 10))
+-                    print(f"{'NAME':<{display_len}} | {'NORM':>7}")
+-                    # Display the final robot action that was sent
+-                    for motor, value in robot_action_to_send.items():
++                    column = "SENT °" if stararm_session else "NORM"
++                    console_action = sent if stararm_session else robot_action_to_send
++                    print(f"{'NAME':<{display_len}} | {column:>7}")
++                    for motor, value in console_action.items():
+                         print(f"{motor:<{display_len}} | {value:>7.2f}")
+-                    move_cursor_up(len(robot_action_to_send) + 3)
++                    move_cursor_up(len(console_action) + 3)
+ 
+             timer.wait()
+             loop_s = time.perf_counter() - loop_start
+@@ -282,6 +355,7 @@ def teleoperate(cfg: TeleoperateConfig):
+             robot_action_processor=robot_action_processor,
+             robot_observation_processor=robot_observation_processor,
+             display_compressed_images=display_compressed_images,
++            trace_joint=cfg.trace_joint,
+         )
+     except KeyboardInterrupt:
+         pass
+diff --git a/src/lerobot/teleoperators/rebot_102_leader/rebot_102_leader.py b/src/lerobot/teleoperators/rebot_102_leader/rebot_102_leader.py
+index e557991..5c336dc 100644
+--- a/src/lerobot/teleoperators/rebot_102_leader/rebot_102_leader.py
++++ b/src/lerobot/teleoperators/rebot_102_leader/rebot_102_leader.py
+@@ -15,6 +15,7 @@
+ # limitations under the License.
+ 
+ import logging
++import math
+ import time
+ from typing import TYPE_CHECKING
+ 
+@@ -55,7 +56,9 @@ class RebotArm102Leader(Teleoperator):
+         self.config = config
+         self.bus: FashionStarServo | None = None
+         self.motor_names = list(config.joint_ids.keys())
++        self._unwrapped_positions: dict[str, float] = {}
+         self._last_raw_positions: dict[str, float] = {}
++        self._sample_fresh = False
+ 
+     @property
+     def action_features(self) -> dict[str, type]:
+@@ -72,12 +75,14 @@ class RebotArm102Leader(Teleoperator):
+     @check_if_already_connected
+     def connect(self, calibrate: bool = True) -> None:
+         logger.info(f"Connecting {self} on {self.config.port}...")
++        self._unwrapped_positions.clear()
++        self._last_raw_positions.clear()
++        self._sample_fresh = False
+         bus = FashionStarServo(self.config.port, baudrate=self.config.baudrate)
+         try:
+             for motor_name, motor_id in self.config.joint_ids.items():
+                 if not bus.ping(motor_id):
+                     raise RuntimeError(f"Servo not found for {motor_name} (id={motor_id}).")
+-                self._last_raw_positions[motor_name] = 0.0
+             self.bus = bus
+ 
+             if not self.is_calibrated and calibrate:
+@@ -158,53 +163,58 @@ class RebotArm102Leader(Teleoperator):
+             raw_positions[motor_name] = monitor.angle_deg
+         return raw_positions
+ 
+-    @staticmethod
+-    def _round_to_valid_range(value: float, min_value: float, max_value: float) -> tuple[float, int]:
+-        """Unwrap a multi-turn angle into the ±180° window centred on (min+max)/2.
+-
+-        The servo may report an angle that has accumulated extra full rotations
+-        (value = true_angle + N*360). Subtract the nearest whole number of turns
+-        to bring it back into [center-180, center+180]. Returns the unwrapped
+-        angle and the number of turns removed.
+-        """
+-        center = (min_value + max_value) / 2.0
+-        turns = round((value - center) / 360.0)
+-        return value - turns * 360.0, abs(turns)
+-
+     @check_if_not_connected
+     def get_action(self) -> RobotAction:
+         start = time.perf_counter()
+         try:
+             raw_positions = self._read_raw_positions()
++            positions = {}
++            for name in self.motor_names:
++                raw = raw_positions[name]
++                if not math.isfinite(raw):
++                    raise ValueError(f"Invalid angle for {name}: {raw}")
++                direction = self.config.joint_directions[name]
++                if direction == 0:
++                    positions[name] = 0.0
++                    continue
++                lo, hi = self.config.joint_ranges[name]
++                # Only seed the turn from the calibrated window on the first sample.
++                # Track in servo degrees before scaling and before travel limits.
++                reference = self._unwrapped_positions.get(name, (lo + hi) / (2 * direction))
++                turns = round((reference - raw) / 360)
++                angle = raw + 360 * turns
++                if name not in self._unwrapped_positions and turns and not lo <= angle * direction <= hi:
++                    raise ValueError(f"Ambiguous initial {name} angle {raw}°; start inside its joint range")
++                positions[name] = angle
++            self._unwrapped_positions = positions
+             self._last_raw_positions = raw_positions
+-        except Exception as e:
+-            logger.error(f"Failed to read raw positions: {e}")
+-            logger.warning("[EMERGENCY STOP] Hold the follower arm and cut off the main power to the arms.")
+-            logger.warning(
+-                "[EMERGENCY STOP] Break the teleoperation session and check the leader USB connection or power."
+-            )
+-            raw_positions = self._last_raw_positions
++            self._sample_fresh = True
++        except Exception:
++            self._sample_fresh = False
++            if not self._unwrapped_positions:
++                raise
++            logger.exception("Leader sample failed; retaining the last complete target")
+ 
+         action_dict: dict[str, float] = {}
+-        for motor_name in self.motor_names:
+-            range_min, range_max = self.config.joint_ranges[motor_name]
+-            direction = self.config.joint_directions[motor_name]
+-            sign = 1.0 if direction >= 0 else -1.0
+-            unwrapped, k = self._round_to_valid_range(
+-                raw_positions[motor_name], range_min * sign, range_max * sign
+-            )
+-            position = unwrapped * direction
+-            if k > 0:
+-                logger.debug(
+-                    f"Servo {motor_name} (id={self.config.joint_ids[motor_name]}) wrapped {k} * 360°. "
+-                    f"Unwrapped pos: {unwrapped:.1f}° (raw: {raw_positions[motor_name]:.1f}°)"
+-                )
+-            action_dict[f"{motor_name}.pos"] = max(float(range_min), min(float(range_max), position))
++        for name, angle in self._unwrapped_positions.items():
++            lo, hi = self.config.joint_ranges[name]
++            position = angle * self.config.joint_directions[name]
++            action_dict[f"{name}.pos"] = max(float(lo), min(float(hi), position))
+ 
+         dt_ms = (time.perf_counter() - start) * 1e3
+         logger.debug(f"{self} read action: {dt_ms:.1f}ms")
+         return action_dict
+ 
++    def joint_sample(self, name: str) -> dict[str, float]:
++        """Inspect the last complete UART sample used by get_action without another bus read."""
++        angle = self._unwrapped_positions[name]
++        return {
++            "servo_raw_deg": self._last_raw_positions[name],
++            "servo_unwrapped_deg": angle,
++            "leader_unclipped_deg": angle * self.config.joint_directions[name],
++            "leader_fresh": int(self._sample_fresh),
++        }
++
+     def send_feedback(self, feedback: dict[str, float]) -> None:
+         raise NotImplementedError("Feedback is not implemented for the reBot Arm 102 leader.")
+ 
+diff --git a/tests/robots/test_rebot_b601_follower.py b/tests/robots/test_rebot_b601_follower.py
+index d722bbb..d5b0ebb 100644
+--- a/tests/robots/test_rebot_b601_follower.py
++++ b/tests/robots/test_rebot_b601_follower.py
+@@ -225,7 +225,7 @@ def test_rs_defaults_are_selected():
+     assert config.mit_kp == RS_PROFILE.mit_kp
+     assert config.joint_limits == {
+         "shoulder_pan": (-145.0, 145.0),
+-        "shoulder_lift": (-170.0, 0.0),
++        "shoulder_lift": (-200.0, 0.0),
+         "elbow_flex": (-200.0, 0.0),
+         "wrist_flex": (-90.0, 80.0),
+         "wrist_yaw": (-90.0, 90.0),
+@@ -397,6 +397,21 @@ def test_rs_asymmetric_joint_limits_use_public_coordinates(
+         assert motor_position == pytest.approx(expected_motor_position)
+ 
+ 
++def test_rs_shoulder_follows_through_former_limit_and_back():
++    with _connected(MotorFamily.RS) as robot:
++        for requested, expected in [
++            (-100, -100),
++            (-170, -170),
++            (-199.6, -199.6),
++            (-205, -200),
++            (-180.2, -180.2),
++        ]:
++            sent = robot.send_action({"shoulder_lift.pos": requested})
++            assert sent["shoulder_lift.pos"] == expected
++            motor_goal = robot.motors["shoulder_lift"].send_mit.call_args.args[0]
++            assert math.degrees(motor_goal) == pytest.approx(-expected)
++
++
+ def test_rs_calibration_converts_public_joint_limits_to_motor_coordinates():
+     with (
+         _connected(MotorFamily.RS) as robot,
+diff --git a/tests/teleoperators/test_rebot_102_leader.py b/tests/teleoperators/test_rebot_102_leader.py
+index aaf986a..02f3e24 100644
+--- a/tests/teleoperators/test_rebot_102_leader.py
++++ b/tests/teleoperators/test_rebot_102_leader.py
+@@ -100,3 +100,41 @@ def test_bimanual_prefixes_features():
+     assert any(k.startswith("right_") for k in teleop.action_features)
+     assert "left_gripper.pos" in teleop.action_features
+     assert "right_gripper.pos" in teleop.action_features
++
++
++@pytest.mark.parametrize(
++    ("joint", "samples", "expected"),
++    [
++        ("shoulder_pan", [140, 179, -179, 179, 140], [-140, -150, -150, -150, -140]),
++        ("shoulder_lift", [0, -79, -82, -79, 5], [0, 1, 1, 1, -5]),
++        ("elbow_flex", [-175, 179, 170, 179, -175], [-175, -181, -190, -181, -175]),
++        ("gripper", [360, 390, 406, 400], [0, -180, -270, -240]),
++    ],
++)
++def test_continuous_targets_across_encoder_boundaries(leader, joint, samples, expected):
++    actual = []
++    for sample in samples:
++        raw = dict.fromkeys(leader.motor_names, 0.0)
++        raw[joint] = sample
++        with patch.object(leader, "_read_raw_positions", return_value=raw):
++            actual.append(leader.get_action()[f"{joint}.pos"])
++    assert actual == pytest.approx(expected)
++
++
++def test_invalid_sample_preserves_whole_previous_frame(leader):
++    with patch.object(leader, "_read_raw_positions", return_value={}):
++        with pytest.raises(KeyError):
++            leader.get_action()
++    action = leader.get_action()
++    bad = dict.fromkeys(leader.motor_names, 40.0)
++    bad["gripper"] = float("nan")
++    with patch.object(leader, "_read_raw_positions", return_value=bad):
++        assert leader.get_action() == action
++
++
++def test_ambiguous_first_read_does_not_command_opposite_stop(leader):
++    raw = dict.fromkeys(leader.motor_names, 0.0)
++    raw["shoulder_lift"] = -82.0
++    with patch.object(leader, "_read_raw_positions", return_value=raw):
++        with pytest.raises(ValueError, match="Ambiguous initial shoulder_lift"):
++            leader.get_action()
+diff --git a/src/lerobot/robots/bi_rebot_b601_follower/teleop_startup.py b/src/lerobot/robots/bi_rebot_b601_follower/teleop_startup.py
+new file mode 100644
+index 0000000..72641f1
+--- /dev/null
++++ b/src/lerobot/robots/bi_rebot_b601_follower/teleop_startup.py
+@@ -0,0 +1,86 @@
++#!/usr/bin/env python
++
++# Copyright 2026 The HuggingFace Inc. team. All rights reserved.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++
++import math
++
++from lerobot.lerobot_types import RobotAction, RobotObservation
++
++from .bi_rebot_b601_follower import BiRebotB601Follower
++
++
++class TeleopStartup:
++    """Blend measured joint angles into live leader targets in public degrees."""
++
++    speed_deg_s = 30.0
++
++    def __init__(self, robot: BiRebotB601Follower, fps: int):
++        self.limits = {
++            f"{side}_{joint}.pos": bounds
++            for side, arm in (("left", robot.left_arm), ("right", robot.right_arm))
++            for joint, bounds in (arm.config.joint_limits or {}).items()
++            if f"{side}_{joint}.pos" in robot.action_features
++        }
++        if self.limits.keys() != robot.action_features.keys():
++            raise ValueError("Missing reBot joint travel limits for teleop startup")
++        self.max_dt = min(1 / fps, 0.05)
++        self.origin: dict[str, float] = {}
++        self.previous: RobotAction = {}
++        self.target: dict[str, float] = {}
++        self.last_time: float | None = None
++        self.elapsed = 0.0
++        self.duration = 2.0
++
++    def next_action(self, action: RobotAction, obs: RobotObservation, now: float) -> RobotAction:
++        for key, (lo, hi) in self.limits.items():
++            goal = float(action[key])
++            if not math.isfinite(goal):
++                raise ValueError(f"Invalid leader angle for {key}: {goal}")
++            self.target[key] = max(lo, min(hi, goal))
++
++        if self.last_time is None:
++            for key, (lo, hi) in self.limits.items():
++                angle = float(obs[key])
++                # Allow encoder noise at a stop without silently snapping a distant
++                # out-of-range reading to a limit on the very first command.
++                if not lo - 1.0 <= angle <= hi + 1.0:
++                    raise ValueError(f"Invalid startup angle for {key}: {angle}°, expected {lo}..{hi}°")
++                self.origin[key] = max(lo, min(hi, angle))
++            distance = max(abs(goal - self.origin[key]) for key, goal in self.target.items())
++            # Cubic smoothstep peaks at 1.5 times its average speed.
++            self.duration = max(self.duration, 1.5 * distance / self.speed_deg_s)
++            self.last_time = now
++            return self.origin.copy()
++
++        dt = min(max(0.0, now - self.last_time), self.max_dt)
++        self.last_time = now
++        self.elapsed += dt
++        phase = min(1.0, self.elapsed / self.duration)
++        blend = phase * phase * (3 - 2 * phase)
++        step = self.speed_deg_s * dt
++        result = {}
++        for key, goal in self.target.items():
++            desired = goal if phase == 1.0 else self.origin[key] + blend * (goal - self.origin[key])
++            last = self.previous[key]
++            result[key] = max(last - step, min(last + step, desired))
++        return result
++
++    def accept_sent(self, sent: RobotAction) -> bool:
++        """Advance from the commands actually issued after follower-side clipping."""
++        self.previous = sent
++        return self.elapsed >= self.duration and all(
++            math.isclose(sent[key], goal, abs_tol=1e-6) for key, goal in self.target.items()
++        )
+diff --git a/tests/cameras/test_realsense_dds.py b/tests/cameras/test_realsense_dds.py
+new file mode 100644
+index 0000000..a14bc7b
+--- /dev/null
++++ b/tests/cameras/test_realsense_dds.py
+@@ -0,0 +1,55 @@
++"""Opt-in network discovery without requiring connected hardware."""
++
++import os
++import unittest
++from unittest.mock import MagicMock, patch
++
++from lerobot.cameras.realsense import camera_realsense as cameras
++
++
++class DDSContextTest(unittest.TestCase):
++    def test_discovery_accepts_network_camera_without_usb_descriptor(self):
++        device = MagicMock()
++        usb_field = cameras.rs.camera_info.usb_type_descriptor
++        device.supports.side_effect = lambda field: field != usb_field
++
++        def info(field):
++            if field == usb_field:
++                raise RuntimeError("USB descriptor is unsupported")
++            return "network-camera"
++
++        device.get_info.side_effect = info
++        device.query_sensors.return_value = []
++        with patch.object(cameras, "_create_rs_context") as context:
++            context.return_value.query_devices.return_value = [device]
++            found = cameras.RealSenseCamera.find_cameras()
++        self.assertEqual(found[0]["usb_type_descriptor"], "")
++
++    def test_default_context_is_unchanged(self):
++        with patch.dict(os.environ, {}, clear=True), patch.object(cameras, "rs") as sdk:
++            cameras._create_rs_context()
++            sdk.context.assert_called_once_with()
++
++    def test_dds_context_uses_validated_interface_and_is_shared(self):
++        with (
++            patch.dict(os.environ, {"LEROBOT_REALSENSE_DDS_IP": "192.168.11.70"}),
++            patch.object(cameras, "rs") as sdk,
++        ):
++            first = cameras._create_rs_context()
++            self.assertIs(first, cameras._create_rs_context())
++            sdk.context.assert_called_once_with(
++                {"dds": {"enabled": True, "udp": {"whitelist": ["192.168.11.70"]}}}
++            )
++
++    def test_invalid_interface_fails_before_sdk(self):
++        with (
++            patch.dict(os.environ, {"LEROBOT_REALSENSE_DDS_IP": "not-an-ip"}),
++            patch.object(cameras, "rs") as sdk,
++        ):
++            with self.assertRaises(ValueError):
++                cameras._create_rs_context()
++            sdk.context.assert_not_called()
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tests/cameras/test_realsense_depth_units.py b/tests/cameras/test_realsense_depth_units.py
+new file mode 100644
+index 0000000..49a4ebe
+--- /dev/null
++++ b/tests/cameras/test_realsense_depth_units.py
+@@ -0,0 +1,115 @@
++"""Metric depth and range filtering at the SDK → LeRobot boundary."""
++
++from threading import Event
++from types import SimpleNamespace
++
++import numpy as np
++import pytest
++
++pytest.importorskip("pyrealsense2")
++
++from lerobot.cameras.realsense import RealSenseCamera, RealSenseCameraConfig
++from lerobot.configs import infer_depth_unit
++from lerobot.utils.errors import DeviceNotConnectedError
++
++
++def publish_depth(monkeypatch, raw, scale, **config):
++    """Run the real acquisition loop with one SDK frame and then unplug."""
++    camera = RealSenseCamera(
++        RealSenseCameraConfig(
++            serial_number_or_name="042",
++            use_rgb=False,
++            use_depth=True,
++            width=raw.shape[1],
++            height=raw.shape[0],
++            fps=30,
++            **config,
++        )
++    )
++    camera.stop_event = Event()
++    depth = SimpleNamespace(get_data=lambda: raw, get_units=lambda: scale)
++    frames = iter([SimpleNamespace(get_depth_frame=lambda: depth)])
++
++    def read_hardware():
++        try:
++            return next(frames)
++        except StopIteration:
++            raise DeviceNotConnectedError("test unplug") from None
++
++    monkeypatch.setattr(camera, "_read_from_hardware", read_hardware)
++    camera._read_loop()
++    return camera.latest_depth_frame
++
++
++@pytest.mark.parametrize("raw,scale", [([0, 2000, 5000], 0.0001), ([0, 200, 500], 0.001)])
++def test_camera_scales_produce_same_metric_distance(monkeypatch, raw, scale):
++    source = np.array([raw], dtype=np.uint16)
++    result = publish_depth(monkeypatch, source, scale)
++    assert result.dtype == np.float32
++    assert infer_depth_unit(result.dtype) == "m"
++    np.testing.assert_allclose(result, [[[0], [0.2], [0.5]]], atol=1e-7)
++    np.testing.assert_array_equal(source, [raw])
++
++
++def test_d405_keeps_submillimeter_values_without_range(monkeypatch):
++    result = publish_depth(monkeypatch, np.array([[2001, 6000]], np.uint16), 0.0001)
++    np.testing.assert_allclose(result, [[[0.2001], [0.6]]], atol=1e-7)
++
++
++@pytest.mark.parametrize(
++    "raw,scale,limits,want",
++    [
++        (
++            [0, 699, 700, 2001, 5000, 5001],
++            9.999999747378752e-5,
++            {"depth_min_m": 0.07, "depth_max_m": 0.5},
++            [0, 0, 0.07, 0.2001, 0.5, 0],
++        ),
++        (
++            [0, 499, 500, 1000, 1500, 1501],
++            0.0010000000474974513,
++            {"depth_min_m": 0.5, "depth_max_m": 1.5},
++            [0, 0, 0.5, 1, 1.5, 0],
++        ),
++        ([0, 499, 500, 2000], 0.001, {"depth_min_m": 0.5}, [0, 0, 0.5, 2]),
++        ([0, 100, 500, 501], 0.001, {"depth_max_m": 0.5}, [0, 0.1, 0.5, 0]),
++    ],
++)
++def test_range_keeps_endpoints_and_invalidates_outliers(monkeypatch, raw, scale, limits, want):
++    source = np.array([raw], np.uint16)
++    result = publish_depth(monkeypatch, source, scale, **limits)
++    np.testing.assert_allclose(result, np.array(want)[None, :, None], atol=1e-7)
++    np.testing.assert_array_equal(source, [raw])
++
++
++@pytest.mark.parametrize(
++    "limits",
++    [
++        {"depth_min_m": -0.1},
++        {"depth_max_m": 0},
++        {"depth_min_m": float("nan")},
++        {"depth_max_m": float("inf")},
++        {"depth_min_m": 1, "depth_max_m": 0.5},
++        {"depth_min_m": 0.5, "depth_max_m": 0.5},
++    ],
++)
++def test_invalid_ranges_rejected_before_connect(limits):
++    with pytest.raises(ValueError):
++        RealSenseCameraConfig(serial_number_or_name="042", use_depth=True, **limits)
++
++
++def test_range_requires_depth_stream():
++    with pytest.raises(ValueError, match="use_depth"):
++        RealSenseCameraConfig(serial_number_or_name="042", depth_min_m=0.5)
++
++
++def test_metric_depth_survives_image_storage(monkeypatch, tmp_path):
++    from lerobot.datasets.image_writer import write_image
++    from lerobot.datasets.io_utils import load_image_as_numpy
++
++    result = publish_depth(monkeypatch, np.array([[0, 2001, 5000]] * 2, np.uint16), 0.0001)
++    path = tmp_path / "depth.tiff"
++    write_image(result, path)
++    loaded = load_image_as_numpy(path, channel_first=False)
++    assert loaded.dtype == np.float32
++    np.testing.assert_allclose(loaded, [[0, 0.2001, 0.5]] * 2, atol=1e-7)
+diff --git a/tests/scripts/test_b601_recording_times.py b/tests/scripts/test_b601_recording_times.py
+new file mode 100644
+index 0000000..6b8fc55
+--- /dev/null
++++ b/tests/scripts/test_b601_recording_times.py
+@@ -0,0 +1,110 @@
++"""Validate B601 acquisition clocks and clipped action labels without any devices."""
++
++import time
++from types import SimpleNamespace
++
++import numpy as np
++import pyarrow.parquet as pq
++import pytest
++
++from lerobot.cameras.opencv.camera_opencv import OpenCVCamera
++from lerobot.cameras.realsense.camera_realsense import RealSenseCamera
++from lerobot.configs.dataset import DatasetRecordConfig
++from lerobot.robots.bi_rebot_b601_follower.bi_rebot_b601_follower import BiRebotB601Follower
++from lerobot.robots.rebot_b601_follower.rebot_b601_follower import RebotB601Follower
++from lerobot.scripts import lerobot_record as record_cli
++from tests.mocks.mock_robot import MockRobot, MockRobotConfig
++from tests.mocks.mock_teleop import MockTeleopConfig
++
++
++def test_two_wrists_are_distinct_and_rgbd_has_one_frameset_time():
++    import threading
++
++    def camera(value):
++        stamp = time.perf_counter()
++        packet = SimpleNamespace(
++            is_connected=True,
++            frame_lock=threading.Lock(),
++            thread=SimpleNamespace(is_alive=lambda: True),
++            latest_timestamp=stamp,
++            use_rgb=True,
++            use_depth=True,
++            latest_color_frame=np.full((2, 3, 3), value),
++            latest_depth_frame=np.full((2, 3, 1), value / 10),
++        )
++        packet.read_recording_frames = lambda: RealSenseCamera.read_recording_frames(packet)
++        return packet
++
++    def arm(cameras):
++        device = SimpleNamespace(is_connected=True, cameras=cameras, _present_pos=lambda: {"joint.pos": 2.0})
++        device.get_observation = lambda **kw: RebotB601Follower.get_observation(device, **kw)
++        return device
++
++    robot = SimpleNamespace(
++        is_connected=True,
++        _top_level_cam_keys={"front", "aux"},
++        left_arm=arm({"front": camera(1), "wrist": camera(2), "aux": camera(4)}),
++        right_arm=arm({"wrist": camera(3)}),
++    )
++    aux = robot.left_arm.cameras["aux"]
++    aux.latest_frame = aux.latest_color_frame
++    aux._latest_with_time = lambda age: OpenCVCamera._latest_with_time(aux, age)
++    aux.read_recording_frames = lambda: OpenCVCamera.read_recording_frames(aux)
++    robot._observation = lambda timed: BiRebotB601Follower._observation(robot, timed)
++    obs, stamps = BiRebotB601Follower.get_observation_with_times(robot)
++    assert set(stamps) == set(BiRebotB601Follower.recording_time_names.fget(robot))
++    assert np.all(obs["left_wrist_depth"] == 0.2) and np.all(obs["right_wrist_depth"] == 0.3)
++    assert np.all(obs["aux"] == 4) and "left_aux_depth" not in obs
++    assert stamps["camera.aux"] == aux.latest_timestamp
++    assert stamps["camera.left_wrist"] == robot.left_arm.cameras["wrist"].latest_timestamp
++    assert stamps["camera.right_wrist"] == robot.right_arm.cameras["wrist"].latest_timestamp
++    robot.left_arm.cameras["front"].latest_timestamp -= 1
++    with pytest.raises(TimeoutError, match="stale"):
++        BiRebotB601Follower.get_observation_with_times(robot)
++
++
++@pytest.mark.parametrize("legacy", [False, True])
++def test_record_and_resume_has_consistent_action_semantics(tmp_path, monkeypatch, legacy):
++    config = MockRobotConfig(n_motors=3, random_values=False, static_values=[1, 2, 3])
++    robot = MockRobot(config)
++    robot.recording_time_names = [] if legacy else ["state"]
++    robot.get_observation_with_times = lambda: (robot.get_observation(), {"state": time.perf_counter()})
++    robot.send_action = lambda action: {key: min(6.0, val) for key, val in action.items()}
++    monkeypatch.setattr(record_cli, "make_robot_from_config", lambda cfg: robot)
++    monkeypatch.setattr(
++        record_cli,
++        "init_keyboard_listener",
++        lambda: (None, dict(exit_early=False, stop_recording=False, rerecord_episode=False)),
++    )
++    cfg = record_cli.RecordConfig(
++        robot=config,
++        teleop=MockTeleopConfig(n_motors=3, random_values=False, static_values=[9, 8, 7]),
++        dataset=DatasetRecordConfig(
++            repo_id="local/test",
++            no_stamp=True,
++            root=tmp_path / "ds",
++            single_task="mock timed recording",
++            num_episodes=1,
++            episode_time_s=0.12,
++            reset_time_s=0,
++            push_to_hub=False,
++        ),
++        play_sounds=False,
++    )
++
++    record_cli.record(cfg)
++    robot.recording_time_names = ["state"]
++    cfg.resume = True
++    record_cli.record(cfg)
++    rows = pq.read_table(cfg.dataset.root / "data")
++    assert set(rows["episode_index"].to_pylist()) == {0, 1}
++    if legacy:
++        assert "recording.source_time" not in rows.column_names
++        np.testing.assert_array_equal(np.unique(rows["action"].to_pylist(), axis=0), [[9, 8, 7]])
++    else:
++        np.testing.assert_array_equal(np.unique(rows["action"].to_pylist(), axis=0), [[6, 6, 6]])
++        np.testing.assert_array_equal(
++            np.unique(rows["recording.requested_action"].to_pylist(), axis=0), [[9, 8, 7]]
++        )
++        times = np.asarray(rows["recording.source_time"].to_pylist())
++        assert np.all(times[:, 0] <= times[:, 1]) and np.all(np.diff(times[:, 1]) > 0)
+diff --git a/tests/scripts/test_rebot_joint_trace.py b/tests/scripts/test_rebot_joint_trace.py
+new file mode 100644
+index 0000000..b132799
+--- /dev/null
++++ b/tests/scripts/test_rebot_joint_trace.py
+@@ -0,0 +1,100 @@
++from types import SimpleNamespace
++from unittest.mock import Mock, patch
++
++import pytest
++
++from lerobot.robots.bi_rebot_b601_follower import BiRebotB601Follower
++from lerobot.robots.rebot_b601_follower.motor_family import RS_PROFILE
++from lerobot.scripts import lerobot_teleoperate as cli
++from lerobot.teleoperators.rebot_102_leader import RebotArm102Leader, RebotArm102LeaderTeleopConfig
++
++
++def test_selected_joint_separates_leader_request_submission_and_earlier_feedback(monkeypatch, capsys):
++    key = "right_shoulder_lift.pos"
++    robot = Mock(spec=BiRebotB601Follower)
++    robot.name = "bi_rebot_b601_follower"
++    robot.action_features = {key: float}
++    arm = SimpleNamespace(
++        config=SimpleNamespace(joint_limits={"shoulder_lift": (-200.0, 0.0)}), profile=RS_PROFILE
++    )
++    robot.left_arm = robot.right_arm = arm
++    robot.get_observation.return_value = {key: -160.0}
++    robot.send_action.side_effect = lambda action: {key: max(-170.0, action[key])}
++    teleop = Mock(spec=cli.bi_rebot_102_leader.BiRebot102Leader)
++    teleop.right_arm = Mock()
++    teleop.right_arm.joint_sample.return_value = {
++        "servo_raw_deg": -179.8,
++        "servo_unwrapped_deg": 180.2,
++        "leader_unclipped_deg": -180.2,
++        "leader_fresh": 1,
++    }
++    teleop.get_action.side_effect = [{key: -199.6}, {key: -180.2}, KeyboardInterrupt()]
++    readings = []
++    monkeypatch.setattr(cli, "log_visualization_data", lambda _, **data: readings.append(data))
++    monkeypatch.setattr(cli.CycleTimer, "wait", lambda self: None)
++    # End startup after the first frame. Second frame has a non-identity processor
++    # and a follower-side cap, so every stage has a distinct, checkable value.
++    monkeypatch.setattr(cli.TeleopStartup, "accept_sent", lambda *args: True)
++    with pytest.raises(KeyboardInterrupt):
++        cli.teleop_loop(
++            teleop,
++            robot,
++            30,
++            lambda pair: pair[0],
++            lambda pair: {key: pair[0][key] - 1},
++            lambda obs: obs,
++            display_data=True,
++            trace_joint="right_shoulder_lift",
++        )
++    first, second = [data["observation"] for data in readings]
++    prefix = "trace.right_shoulder_lift."
++    assert first[prefix + "startup"] == 1
++    assert first[prefix + "requested_deg"] == -160.0
++    assert second[prefix + "startup"] == 0
++    assert second[prefix + "leader_deg"] == -180.2
++    assert second[prefix + "servo_raw_deg"] == -179.8
++    assert second[prefix + "requested_deg"] == -181.2
++    assert second[prefix + "sent_deg"] == -170
++    assert second[prefix + "feedback_pre_deg"] == -160
++    assert second[prefix + "sent_minus_requested_deg"] == pytest.approx(11.2)
++    assert second[prefix + "sent_native_rad"] == pytest.approx(2.9670597283903604)
++    assert readings[-1]["action"] == {key: -170}
++    assert robot.get_observation.call_count == 3
++    assert robot.send_action.call_count == 2
++    displayed = [line for line in capsys.readouterr().out.splitlines() if line.startswith(key)]
++    assert float(displayed[-1].split("|")[-1]) == -170.0
++
++
++@pytest.mark.parametrize(
++    "name,display", [("right_gripper", True), ("bad", True), ("left_shoulder_lift", False)]
++)
++def test_invalid_trace_rejected_during_config_parsing(name, display):
++    with pytest.raises(ValueError, match="trace_joint"):
++        cli.TeleoperateConfig(
++            SimpleNamespace(type="bi_rebot_102_leader"),
++            SimpleNamespace(type="bi_rebot_b601_follower"),
++            display_data=display,
++            trace_joint=name,
++        )
++
++
++def test_trace_preserves_servo_turn_and_reports_reused_sample(monkeypatch):
++    monkeypatch.setattr(
++        "lerobot.teleoperators.rebot_102_leader.rebot_102_leader.require_package", lambda *a, **kw: None
++    )
++    leader = RebotArm102Leader(RebotArm102LeaderTeleopConfig(port="/dev/null"))
++    leader.bus = Mock()
++    raw = dict.fromkeys(leader.motor_names, 0.0)
++    raw["shoulder_lift"] = -170.0
++    with patch.object(leader, "_read_raw_positions", return_value=raw):
++        assert leader.get_action()["shoulder_lift.pos"] == -190.0
++    sample = leader.joint_sample("shoulder_lift")
++    assert sample == {
++        "servo_raw_deg": -170.0,
++        "servo_unwrapped_deg": 190.0,
++        "leader_unclipped_deg": -190.0,
++        "leader_fresh": 1,
++    }
++    with patch.object(leader, "_read_raw_positions", return_value={}):
++        assert leader.get_action()["shoulder_lift.pos"] == -190.0
++    assert leader.joint_sample("shoulder_lift") == {**sample, "leader_fresh": 0}
+diff --git a/tests/scripts/test_rebot_teleop_startup.py b/tests/scripts/test_rebot_teleop_startup.py
+new file mode 100644
+index 0000000..c4750ea
+--- /dev/null
++++ b/tests/scripts/test_rebot_teleop_startup.py
+@@ -0,0 +1,87 @@
++from itertools import pairwise
++from types import SimpleNamespace
++from unittest.mock import Mock
++
++import pytest
++
++from lerobot.robots.bi_rebot_b601_follower import BiRebotB601Follower
++from lerobot.robots.rebot_b601_follower import RebotB601FollowerConfig
++from lerobot.scripts import lerobot_teleoperate as cli
++
++
++def drive(monkeypatch, goals, times, initial, name="bi_rebot_102_leader", shoulder_range=(-170, 0)):
++    keys = ("left_shoulder_lift.pos", "right_gripper.pos")
++    pose = dict(zip(keys, initial, strict=True))
++    sends = []
++    robot = Mock(spec=BiRebotB601Follower)
++    robot.name = "bi_rebot_b601_follower"
++    robot.action_features = dict.fromkeys(keys, float)
++    robot.left_arm = SimpleNamespace(config=RebotB601FollowerConfig(port="can1", motor_family="rs"))
++    robot.right_arm = SimpleNamespace(config=RebotB601FollowerConfig(port="can0", motor_family="rs"))
++    robot.get_observation.side_effect = lambda: {**pose, "front": object()}
++
++    def send(action):
++        sends.append(action.copy())
++        pose.update(action)
++        return action.copy()
++
++    robot.send_action.side_effect = send
++    teleop = Mock(spec=cli.bi_rebot_102_leader.BiRebot102Leader) if name == "bi_rebot_102_leader" else Mock()
++    teleop.name = name
++    teleop.left_arm = SimpleNamespace(config=SimpleNamespace(joint_ranges={"shoulder_lift": shoulder_range}))
++    teleop.right_arm = SimpleNamespace(config=SimpleNamespace(joint_ranges={"gripper": (-270, 0)}))
++    goals = iter(goals)
++    clock = iter(times)
++    now = [0.0]
++
++    def read():
++        target = next(goals, None)
++        if target is None:
++            raise KeyboardInterrupt
++        now[0] = next(clock)
++        return dict(zip(keys, target, strict=True))
++
++    teleop.get_action.side_effect = read
++    monkeypatch.setattr(cli.CycleTimer, "wait", lambda self: None)
++    monkeypatch.setattr(cli, "time", SimpleNamespace(perf_counter=lambda: now[0]))
++    with pytest.raises(KeyboardInterrupt):
++        cli.teleop_loop(teleop, robot, 30, lambda pair: pair[0], lambda pair: pair[0], lambda obs: obs)
++    return [tuple(action.values()) for action in sends]
++
++
++def test_start_from_feedback_then_ease_into_tracking(monkeypatch):
++    times = [i / 30 for i in range(1, 152)]
++    goals = [(-30, -90)] * 150 + [(-45, -100)]
++    poses = drive(monkeypatch, goals, times, (-60, -30))
++    assert poses[0] == (-60, -30)
++    assert 0 < poses[1][0] - poses[0][0] < poses[35][0] - poses[34][0]
++    assert all(0 <= a[1] - b[1] <= 1.00001 for a, b in pairwise(poses[:150]))
++    assert poses[-2:] == [(-30, -90), (-45, -100)]
++
++
++def test_stall_and_moving_leader_do_not_skip_alignment(monkeypatch):
++    times = [i / 30 for i in range(1, 20)] + [10 + i / 30 for i in range(1, 151)]
++    goals = [(-100, -130)] * 19 + [(-10, -10)] * 150
++    poses = drive(monkeypatch, goals, times, (-60, -30))
++    assert poses[0] == (-60, -30)
++    assert all(max(abs(x - y) for x, y in zip(a, b, strict=True)) <= 1.00001 for a, b in pairwise(poses))
++    assert poses[-1] == (-10, -10)
++
++
++def test_other_teleoperator_keeps_direct_control(monkeypatch):
++    assert drive(monkeypatch, [(-30, -90)], [1], (-60, -30), "other") == [(-30, -90)]
++
++
++@pytest.mark.parametrize("invalid", [float("nan"), float("inf"), 90.0])
++def test_invalid_start_angle_stops_alignment(monkeypatch, invalid):
++    with pytest.raises(ValueError, match="left_shoulder_lift"):
++        drive(monkeypatch, [(-30, -90)], [1], (invalid, -30))
++
++
++def test_stararm_shoulder_uses_leader_degrees_after_startup(monkeypatch):
++    samples = [-100, -170, -199.6, -195.5, -180.2, -166.7]
++    goals = [(-100, -30)] * 150 + [(value, -30) for value in samples]
++    times = [(i + 1) / 30 for i in range(len(goals))]
++    poses = drive(monkeypatch, goals, times, (-85, -30), shoulder_range=(-200, 1))
++    assert poses[0] == (-85, -30)
++    assert [angle for angle, _ in poses[-len(samples) :]] == pytest.approx(samples)
