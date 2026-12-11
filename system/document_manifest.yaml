@@ -1,5 +1,6 @@
 version: 1
 documents:
+  - system/specs/2026-12-11-rebot-manipulation-bridge-integration-design.md
   - system/maintenance/2026-10-23-latest-main-integration.md
   - README.md
   - docs/README.ko.md
