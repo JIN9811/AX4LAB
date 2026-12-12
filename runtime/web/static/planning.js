@@ -307,6 +307,7 @@ let liveRunEvents = [];
 let liveRunArtifacts = [];
 let liveDesignEvidenceCache = { runId: "", records: {}, fetched: new Set(), pending: false };
 let liveGraphPayload = null;
+let liveMapRequest = null;
 let liveDetailVersion = 0;
 let liveSessionRequestVersion = 0;
 let liveUtmRuntimeStatus = null;
@@ -473,7 +474,7 @@ let liveSafeStopArmTimer = null;
 let liveEmergencyStopArmedUntil = 0;
 let liveEmergencyStopArmTimer = null;
 let liveBackendPlanningBusy = false;
-let liveBottomCollapsed = false;
+let liveBottomCollapsed = Boolean(document.getElementById("live-frame"));
 let liveChatCollapsed = false;
 let liveChatUnreadCount = 0;
 let liveChatReadWatermarkKey = "";
@@ -971,7 +972,9 @@ async function refreshLiveAgentManifest(options = {}) {
   const requestGeneration = ++liveAgentManifestRequestGeneration;
   const requestedScope = typeof liveScopeKey === "function" ? liveScopeKey() : null;
   try {
-    const res = await fetch("/api/runtime/agent-manifests", { headers: { "Accept": "application/json" } });
+    const res = await fetch("/api/runtime/agent-manifests", {
+      headers: { "Accept": "application/json" }, signal: globalThis.AbortSignal?.timeout?.(8000),
+    });
     if (!res.ok) throw new Error(`agent manifest HTTP ${res.status}`);
     const payload = await res.json();
     if (requestedScope !== null && requestedScope !== liveScopeKey()) return {ok:false,superseded:true};
@@ -1121,6 +1124,7 @@ function liveAgentAllowsOnDemandChat(agentId = liveSelectedAgent) {
 }
 
 function liveAgentNeedsChatPanel(agentId = liveSelectedAgent) {
+  if (agentId === "orchestrator" && typeof window !== "undefined" && window.LiveConversation) return true;
   if (liveReportPage === "attention") return true;
   const mode = liveAgentChatMode(agentId);
   return LIVE_CHAT_PERSISTENT_MODES.has(mode);
@@ -1161,7 +1165,8 @@ function updateLiveChatUnreadFromMessages(messages = planningMessagesCache) {
     markLiveChatMessagesRead(messages);
     return;
   }
-  if (!liveChatCollapsed) {
+  const conversation = typeof window !== "undefined" && window.LiveConversation;
+  if (conversation?.runtimeActive || (!liveChatCollapsed && !conversation?.active)) {
     markLiveChatMessagesRead(messages);
     return;
   }
@@ -1212,9 +1217,11 @@ function setLiveChatCollapsed(collapsed, options = {}) {
 }
 
 function applyLiveAgentLayoutMode() {
-  const agentNeedsChat = liveAgentNeedsChatPanel(liveSelectedAgent);
+  const fullConversation = typeof window !== "undefined" && window.LiveConversation?.runtimeActive;
+  const agentNeedsChat = fullConversation || liveAgentNeedsChatPanel(liveSelectedAgent);
   const automaticReportFocus = !agentNeedsChat;
-  const manualChatCollapsed = liveChatCollapsed && liveChatCanManualCollapse(liveSelectedAgent);
+  const manualChatCollapsed = liveChatCollapsed && !(typeof window !== "undefined" && window.LiveConversation?.active)
+    && liveChatCanManualCollapse(liveSelectedAgent);
   const reportFocus = automaticReportFocus || manualChatCollapsed;
   const shell = document.querySelector(".planning-runtime-shell");
   if (shell) {
@@ -1308,7 +1315,7 @@ function liveUiStatePayload() {
     timelineFilter: LIVE_TIMELINE_FILTER_IDS.has(liveTimelineFilter) ? liveTimelineFilter : "all",
     chatTarget: liveChatTarget && validLiveChatTarget(liveChatTarget.value) ? String(liveChatTarget.value) : "selected_agent",
     chatMode: liveChatMode ? String(liveChatMode.value || "ask") : "ask",
-    bottomCollapsed: Boolean(liveBottomCollapsed),
+    dockExpanded: !liveBottomCollapsed,
     chatCollapsed: Boolean(liveChatCollapsed),
     expandedChatGroups: Array.from(planningExpandedChatGroups).slice(-120),
     planningSessionId: planningSessionId || "",
@@ -1652,7 +1659,10 @@ function restoreLiveUiState() {
     applyCachedExpandedChatGroups(saved);
     if (liveChatMode && saved.chatMode) liveChatMode.value = String(saved.chatMode);
     if (liveChatTarget && validLiveChatTarget(saved.chatTarget)) liveChatTarget.value = saved.chatTarget;
-    setLiveBottomCollapsed(Boolean(saved.bottomCollapsed), { persist: false });
+    // Previous versions saved a default-open dock even when the user never opened it.
+    const collapsed = typeof saved.dockExpanded === "boolean" ? !saved.dockExpanded
+      : window.AX4LABReplay ? Boolean(saved.bottomCollapsed) : true;
+    setLiveBottomCollapsed(collapsed, { persist: false });
     setLiveChatCollapsed(Boolean(saved.chatCollapsed), { persist: false, resetUnread: false });
     setLiveView(liveCurrentView);
   } catch (err) {
@@ -1764,6 +1774,7 @@ function liveShortcutKey(event) {
 
 function runLiveKeyboardShortcut(event) {
   const key = liveShortcutKey(event);
+  if (typeof window !== "undefined" && window.LiveConversation?.active && key !== "x" && key !== "escape") return false;
   const editable = isLiveEditableTarget(event.target);
   if (key === "escape") {
     hideLiveHoverTooltip();
@@ -1943,6 +1954,11 @@ function collectOptionalConstraints() {
 }
 
 function collectPlanningPayload(message, options = {}) {
+  const live = typeof window !== "undefined" && window.LiveConversation;
+  const revision = live?.routeRevision?.();
+  if (live && !revision && !/^(?:stop|정지|emergency stop|긴급정지|긴급 정지)$/i.test(message.trim())) {
+    throw new Error("Wait for the Live endpoint to connect before sending.");
+  }
   const constraints = collectOptionalConstraints();
   if (planningMessageInput?.dataset.profileId && message === planningMessageInput.defaultValue.trim()) {
     constraints.design_workspace_selection = {design_profile_id: planningMessageInput.dataset.profileId,
@@ -1955,7 +1971,7 @@ function collectPlanningPayload(message, options = {}) {
   return {
     message,
     goal: planningGoalInput ? planningGoalInput.value : queryGoal,
-    backend: queryBackend,
+    ...(revision ? {route_revision:revision} : {backend:queryBackend}),
     session_id: liveSetupSessionId || ensurePlanningSessionId(),
     constraints,
     ...(acceptedRouteSession?.planning_session_id === (liveSetupSessionId || ensurePlanningSessionId())
@@ -1990,6 +2006,8 @@ function liveTopbarStatusText(label) {
 function setChatStatus(label, cls = "idle", title = null) {
   if (!planningChatStatus) return;
   planningChatStatus.textContent = liveTopbarStatusText(label);
+  // Live already reports sync and fault status in the connection section.
+  planningChatStatus.hidden = Boolean(window.AX4LABLiveFrame) && planningChatStatus.textContent === "Issue";
   planningChatStatus.className = `badge ${cls}`;
   planningChatStatus.title = title || label;
   const normalizedLabel = String(label || "").trim().toUpperCase();
@@ -2033,7 +2051,8 @@ function updateLiveConnectionChips() {
 
   const syncTimestamp = liveLastSyncAt ? new Date(liveLastSyncAt).getTime() : NaN;
   const syncAgeMs = Number.isFinite(syncTimestamp) ? Date.now() - syncTimestamp : Infinity;
-  let displayedSyncState = liveSyncState;
+  // An in-flight retry is not evidence of recovery.
+  let displayedSyncState = liveSyncState === "refreshing" && liveSyncFailureCount ? "error" : liveSyncState;
   if (liveSyncState !== "refreshing" && liveSyncState !== "error") {
     if (!Number.isFinite(syncTimestamp)) displayedSyncState = "idle";
     else if (syncAgeMs > LIVE_SYNC_ERROR_MS) displayedSyncState = "error";
@@ -2057,6 +2076,7 @@ function updateLiveConnectionChips() {
           : "Sync waiting";
   const detail = liveSyncChip?.dataset?.lastError;
   setRuntimeChip(liveSyncChip, syncLabel, syncClass, detail ? syncTitle + " " + detail : syncTitle);
+  window.AX4LABLiveFrame?.connection(liveStreamState, displayedSyncState, syncAge);
 }
 
 function markLiveSyncRefreshStart() {
@@ -2070,6 +2090,7 @@ function markLiveSyncComplete() {
   liveSyncFailureCount = 0;
   liveLastSyncAt = new Date().toISOString();
   updateLiveConnectionChips();
+  if (liveFaultChip?.classList.contains("unavailable")) updateLiveFaultChip();
 }
 
 function markLiveSyncError(err) {
@@ -3696,6 +3717,8 @@ function renderPlanningMessageDom(messages, options = {}) {
   if (!planningChatLog) return;
   const shouldScrollToBottom = options.scrollToBottom === true;
   const chatMessages = (Array.isArray(messages) ? messages : []).filter(isChatSurfaceMessage);
+  const display = msg => window.LiveConversation?.displayMessage?.(msg) ?? msg;
+  window.LiveConversation?.showRuntimeIntro?.(chatMessages.length === 1 ? chatMessages.map(display) : chatMessages);
   if (!chatMessages.length) {
     syncPlanningChatAutoExpansion([]);
     planningChatLog.innerHTML = `
@@ -3704,7 +3727,7 @@ function renderPlanningMessageDom(messages, options = {}) {
           <span class="planning-agent-chat-icon"><img src="/static/live_gui_icons/orchestrator.svg" alt="" aria-hidden="true" loading="eager"></span>
           <span class="planning-agent-chat-time">-</span>
           <span class="planning-agent-chat-title">Orchestrator</span>
-          <span class="planning-agent-chat-summary">실험 조건을 입력하면 필요한 값 확인부터 실행까지 진행합니다.</span>
+          <span class="planning-agent-chat-summary">What experiment would you like to plan?</span>
           <span class="planning-agent-chat-state">ready</span>
         </button>
       </article>
@@ -3713,11 +3736,15 @@ function renderPlanningMessageDom(messages, options = {}) {
     return;
   }
 
+  // Group by the original transcript, even when a localized greeting has no ID.
   const visibleItems = buildPlanningChatItems(chatMessages);
   syncPlanningChatAutoExpansion(visibleItems);
   const chatItems = visibleItems.map((item, index) => {
     if (item.type === "operator") return renderOperatorPlanningMessage(item.msg, item.index);
-    return renderPlanningChatGroup(item.group, index);
+    const { group } = item;
+    return renderPlanningChatGroup({
+      ...group, latest: display(group.latest), messages: group.messages.map(display),
+    }, index);
   }).join("");
 
   planningChatLog.innerHTML = chatItems;
@@ -4314,9 +4341,9 @@ function liveHumanizeStatus(value, fallback = "-") {
 }
 
 function liveMissionTopbarLabel(state = {}) {
-  const raw = state.mission_name || state.mission || state.active_goal || state.goal || queryGoal || "";
-  const text = normalizeDisplayText(raw).replace(/\.$/, "").trim();
-  return text || "Contract ready";
+  const raw = [state.mission_name, state.mission, state.active_goal, state.goal, queryGoal]
+    .find(value => typeof value === "string" && value.trim());
+  return raw ? normalizeDisplayText(raw).trim() : "No experiment selected";
 }
 
 function liveRunTopbarLabel(runId, mode, running) {
@@ -4669,13 +4696,14 @@ function renderAgentBinder(session) {
       .map((agent) => `<option value="${agent.id}">${escapeHtml(agent.label)}</option>`)
       .join("");
     liveChatTarget.innerHTML = `
-      <option value="current_agent">Current Agent</option>
-      <option value="selected_agent">Selected Agent</option>
+      <option value="current_agent">Current · ${escapeHtml(liveAgentShort(currentRuntimeAgent()))}</option>
+      <option value="selected_agent">Selected · ${escapeHtml(liveAgentShort(selectedRuntimeContextAgent()))}</option>
       <optgroup label="Specific Agent">${specificOptions}</optgroup>
     `;
     liveChatTarget.value = validLiveChatTarget(current) ? current : "selected_agent";
   }
   const attention = liveAttentionCounts();
+  if (typeof window !== "undefined") window.LiveConversation?.attention(attention.total + liveChatUnreadCount);
   const attentionTone = attention.errors ? "error" : attention.total ? "warning" : "idle";
   const agentTabs = [];
   const otherTabs = [];
@@ -4686,12 +4714,15 @@ function renderAgentBinder(session) {
     const status = eventStatusForAgent(agent.id, state, running);
     const count = counts[agent.id] || 0;
     const unread = Math.max(0, count - (liveReadMarkers[agent.id] || 0));
+    const name = typeof window !== "undefined" && window.LiveConversation
+      ? (agent.label === "BO Agent" ? "Optimization" : agent.label.replace(/ Agent(?: Module)?$/, "") || agent.label)
+      : agent.label;
     const tabHtml = `
       <button class="binder-tab ${agent.id === liveSelectedAgent && liveReportPage !== "attention" ? "active" : ""} status-${status}" data-agent-id="${agent.id}" title="${escapeHtml(`${agent.label} · click report · double-click backend · Ctrl/Cmd-click pin`)}">
         <span class="binder-icon">${liveAgentIconHtml(agent)}</span>
         <span class="binder-agent-copy">
           <span class="binder-short">${escapeHtml(agent.short)}</span>
-          <span class="binder-label">${escapeHtml(agent.label)}</span>
+          <span class="binder-label">${escapeHtml(name)}</span>
         </span>
         <span class="binder-status-chip">${escapeHtml(status)}</span>
         <span class="binder-state-dot" aria-label="${status}"></span>
@@ -4746,6 +4777,7 @@ function liveCenterRenderKey(session = liveLastSession) {
     ? [guardianStatus.status || "", guardianSummary.risk_score || 0, guardianSummary.gate_count || 0, guardianSummary.incident_count || 0, guardianSummary.blocked_action_count || 0, guardianSummary.pending_approval_count || 0].join(":")
     : "no-guardian-status";
   const graphLayoutKey = liveCurrentView === "graph" ? `${liveGraphLayoutMode()}:${liveGraphPanelWidthKey()}` : "";
+  const map = liveGraphPayload?.graph || liveGraphPayload;
   return [
     runId,
     stage,
@@ -4766,6 +4798,8 @@ function liveCenterRenderKey(session = liveLastSession) {
     approvalCount,
     guardianKey,
     graphLayoutKey,
+    map?.id, liveGraphPayload?.graph_hash || liveGraphPayload?.graph_digest || map?.version,
+    map?.nodes?.length, map?.edges?.length, Boolean(liveLastSyncAt),
     liveUtmVerificationSelection.scopeKey,
     liveUtmVerificationSelection.index,
     JSON.stringify(metadata.utm_verifications?.previews || {}),
@@ -4802,6 +4836,9 @@ function renderAcceptedRoutePlanning(session) {
 
 function renderActiveLiveCenterPanel(session = liveLastSession, options = {}) {
   if (!session) return;
+  if (liveCurrentView === "graph" || (liveCurrentView === "report" && liveSelectedAgent === "orchestrator")) {
+    ensureLiveGraphMap();
+  }
   renderAcceptedRoutePlanning(session);
   const key = liveCenterRenderKey(session);
   if (!options.force && liveCenterRenderKeys.get(liveCurrentView) === key) {
@@ -4843,7 +4880,7 @@ function suspendLiveReportTelemetry({scopeChanged = false} = {}) {
 
 function handleLiveReportVisibility() {
   if (liveCurrentView !== "report") return;
-  if (document.hidden) suspendLiveReportTelemetry();
+  if (document.hidden || window.LiveConversation?.active) suspendLiveReportTelemetry();
   else renderActiveLiveCenterPanel(liveLastSession, {force:true});
 }
 
@@ -6552,6 +6589,7 @@ function liveChatContextSummary() {
 }
 
 function renderLiveChatContextStrip() {
+  if (typeof window !== "undefined") window.LiveConversation?.refreshRuntime?.();
   if (!liveChatContextStrip) return;
   if (renderLiveSetupEditContext()) return;
   const ctx = liveChatContextSummary();
@@ -6586,6 +6624,7 @@ function renderLiveChatContextStrip() {
 
 function syncLiveSetupSession(session, options = {}) {
   window.LiveChatAttachment?.sync(session);
+  window.LiveConversation?.sync(session);
   const canonical = session.planning_session_id;
   if (!canonical) return;
   if (liveSetupSessionId !== canonical) {
@@ -11329,7 +11368,8 @@ function renderOrcReferenceRoute(model) {
   const blocked = model.routeStats.blocked || 0;
   const activeStage = model.state.stage || "idle";
   const mapPayload = buildOrcRuntimeGraphPayload(model);
-  const graphId = mapPayload ? mapPayload.graphId : "atr_closed_loop";
+  const graphId = mapPayload ? mapPayload.graphId : liveGraphBinding();
+  const configuredOnly = !window.AX4LABReplay && !liveLastSyncAt && !model.state.run_id;
   const nodeCount = mapPayload ? mapPayload.nodes.length : 0;
   const edgeCount = mapPayload ? mapPayload.links.length : 0;
   return `
@@ -11338,7 +11378,7 @@ function renderOrcReferenceRoute(model) {
         <span><b>Graph</b><strong>${escapeHtml(compactText(graphId, 28))}</strong></span>
         <span><b>Nodes</b><strong>${escapeHtml(renderRuntimeValue(nodeCount, "0"))}</strong></span>
         <span><b>Edges</b><strong>${escapeHtml(renderRuntimeValue(edgeCount, "0"))}</strong></span>
-        <span><b>Active</b><strong>${escapeHtml(compactText(activeStage, 24))}</strong></span>
+        <span><b>Active</b><strong>${configuredOnly ? "—" : escapeHtml(compactText(activeStage, 24))}</strong></span>
       </div>
       ${renderOrcRouteGraph(model)}
       <div class="ar-orc-route-legend">
@@ -11349,7 +11389,7 @@ function renderOrcReferenceRoute(model) {
         <span class="edge-sidecar"><i></i>sidecar</span>
       </div>
       <div class="ar-orc-route-summary">
-        <span><b>Stage</b><strong>${escapeHtml(compactText(activeStage, 24))}</strong></span>
+        <span><b>Stage</b><strong>${configuredOnly ? "Config only" : escapeHtml(compactText(activeStage, 24))}</strong></span>
         <span><b>Route</b><strong>${escapeHtml(`${completed}/${total}`)}</strong></span>
         <span><b>Blocked</b><strong>${escapeHtml(renderRuntimeValue(blocked, "0"))}</strong></span>
         <span><b>Next</b><strong>${escapeHtml(compactText(model.routeStats.nextStage || "-", 24))}</strong></span>
@@ -17031,8 +17071,9 @@ function renderFaultCard(event) {
 function updateLiveFaultChip() {
   const faults = liveFaultEvents(12);
   if (!faults.length) {
-    if (liveSyncState === "error" || liveSyncState === "idle") {
-      setRuntimeChip(liveFaultChip, "Unknown", "warning", "Waiting for current runtime evidence");
+    if (liveSyncState === "error" || liveSyncState === "idle" || (liveSyncState === "refreshing" && liveSyncFailureCount)) {
+      const tone = typeof window !== "undefined" && window.AX4LABLiveFrame ? "unavailable" : "warning";
+      setRuntimeChip(liveFaultChip, "Unknown", tone, "Waiting for current runtime evidence");
       return;
     }
     setRuntimeChip(liveFaultChip, "Clear", "idle", "No runtime faults detected");
@@ -17913,6 +17954,11 @@ function renderLiveResourceStatus() {
       return `rgb(${stops[i].map((v,k) => Math.round(v + (stops[i+1][k] - v) * t)).join(',')})`;
     };
     const ramPercent = ramTotalNumber > 0 ? ramUsedNumber / ramTotalNumber * 100 : NaN;
+    for (const [metric, percent] of [['gpu',gpuUtilNumber],['ram',ramPercent]]) {
+      const level = !stale && Number.isFinite(percent) ? Math.max(0, Math.min(100, percent)) : 0;
+      liveResourceChip.style?.setProperty('--' + metric + '-level', level + '%');
+      liveResourceChip.classList.toggle(metric + '-high', level >= 85);
+    }
     liveResourceChip.innerHTML = `<span style="color:${color(gpuUtilNumber)}">GPU ${gpuLabel}</span><strong style="font-weight:800; margin-inline:6px"> / </strong><span style="color:${color(ramPercent)}">RAM ${memLabel}</span>${stale ? ' *' : ''}`;
     liveResourceChip.classList.toggle("warning", stale);
   }
@@ -18370,6 +18416,9 @@ function applyPlanningSession(session, options = {}) {
     persistPlanningSessionId(liveLastSession.planning_session_id);
   }
   syncLiveSetupSession(liveLastSession, { version: options.setupVersion });
+  if (!options.fromBrowserCache && !window.AX4LABReplay && liveLastSession.messages?.some(
+    item => item.role === "orchestrator" && item.bootstrap && item.ok === true && item.model
+  )) setLiveOrchestratorReady(true);
   const snapshot = liveLastSnapshot || {};
   const state = liveLastSession.state || snapshot.state || {};
   if (options.setupVersion === undefined || options.setupVersion >= liveSetupAppliedVersion) {
@@ -18400,6 +18449,13 @@ function applyPlanningSession(session, options = {}) {
   scheduleLiveMissionMarquee();
   const cycleLabel = formatPlanningCycleLabel(state, running);
   setCompactTextWithTitle(planningCycleLabel, cycleLabel, `Cycle: ${cycleLabel}`);
+  window.AX4LABLiveFrame?.session({
+    name:liveMissionTopbarLabel(state), goal:state.active_goal || state.goal, runId,
+    mode:liveHumanizeStatus(state.mode, "—"), cycleLabel,
+    cycleContract:state.run_metadata?.planning_cycle_contract,
+    currentCycle:window.ATRRuntimeCycle.current(state, running),
+    running,
+  });
   setCompactTextWithTitle(
     planningRunDetail,
     liveRunTopbarLabel(runId, modeLabel, running),
@@ -18428,6 +18484,24 @@ function applyPlanningSession(session, options = {}) {
   persistLivePlanningCache(liveLastSession);
 }
 
+// The map is a read-only projection. It must not wait on a planning request,
+// Guardian status, or the current run's artifacts to paint the topology.
+function ensureLiveGraphMap() {
+  if (window.AX4LABReplay) return;
+  const scope = liveScopeKey();
+  const now = Date.now();
+  if (liveMapRequest?.scope === scope && (liveMapRequest.pending || now < liveMapRequest.next)) return;
+  const request = liveMapRequest = {scope, pending:true};
+  refreshLiveGraphPayload().then(payload => {
+    if (liveMapRequest !== request || scope !== liveScopeKey()) return;
+    request.pending = false;
+    request.next = Date.now() + (payload ? 15000 : 3000);
+    if (liveCurrentView === "graph" || (liveCurrentView === "report" && liveSelectedAgent === "orchestrator")) {
+      renderActiveLiveCenterPanel(liveLastSession);
+    }
+  });
+}
+
 async function refreshLiveGraphPayload() {
   const scope = liveScopeKey();
   const graphId = liveGraphBinding();
@@ -18436,7 +18510,9 @@ async function refreshLiveGraphPayload() {
     liveGraphPayload = null;
   }
   try {
-    const graphRes = await fetch(`/api/graphs/${encodeURIComponent(graphId)}`);
+    const graphRes = await fetch(`/api/graphs/${encodeURIComponent(graphId)}`, {
+      cache: "no-store", signal: globalThis.AbortSignal?.timeout?.(8000),
+    });
     if (graphRes.ok) {
       const payload = await graphRes.json();
       if (scope === liveScopeKey()) {
@@ -18566,8 +18642,6 @@ async function refreshPlanningAuxiliaryState(session) {
         guardian_status: guardianPayload || liveGuardianStatus,
       };
       refreshLiveUtmRuntimeStatus({ render: true });
-      await refreshLiveGraphPayload();
-      if (scope !== liveScopeKey()) return;
       await details;
       if (scope !== liveScopeKey()) return;
       renderLiveRuntime(liveLastSession);
@@ -18619,6 +18693,21 @@ function applyLivePrinterMonitorStatus(status, runId) {
   liveRecentEvents = dedupeRuntimeEvents([...liveRecentEvents, livePrinterMonitorEvent]).slice(-160);
 }
 
+async function readCurrentSessionAfterClose(previousId, options) {
+  // A closed review cannot be resumed. Only adopt the controller's current
+  // session if two independent reads agree, never a different pending review.
+  const snapshot = await fetchJsonOrThrow("/api/state?view=display", options);
+  const current = snapshot.state?.active_session_id;
+  const run = snapshot.state?.run_id;
+  if (!current || !run || encodeURIComponent(current) === previousId) throw Error("No replacement Live session");
+  const session = await fetchJsonOrThrow(`/api/planning/session?session_id=${encodeURIComponent(current)}`, options);
+  if (session.planning_session_id !== current || session.state?.run_id !== run
+      || (session.state.active_session_id && session.state.active_session_id !== current)) {
+    throw Error("Live session changed during sync");
+  }
+  return session;
+}
+
 async function refreshPlanningState(options = {}) {
   if (window.AX4LABReplay) return window.AX4LABReplay.refresh();
   if (liveRefreshInFlight && !options.force) return liveRefreshInFlight;
@@ -18631,14 +18720,26 @@ async function refreshPlanningState(options = {}) {
       const setupVersion = ++liveSetupTransportVersion;
       await refreshLiveAgentManifest({ silent: background, skipRender: true });
       const sessionId = encodeURIComponent(liveSetupSessionId || ensurePlanningSessionId());
-      const sessionRes = await fetch(`/api/planning/session?session_id=${sessionId}`);
-      if (!sessionRes.ok) {
+      const readOptions = {cache:"no-store", signal:globalThis.AbortSignal?.timeout?.(10000)};
+      const sessionRes = await fetch(`/api/planning/session?session_id=${sessionId}`, readOptions);
+      let session;
+      if (sessionRes.ok) {
+        session = await sessionRes.json();
+      } else {
         const problem = await sessionRes.json().catch(() => ({}));
-        throw new Error(`session HTTP ${sessionRes.status}: ${problem.detail || "Sync failed"}`);
+        if (sessionRes.status !== 409 || problem.detail !== "This research review is closed. Its outcome cannot be resumed from chat.") {
+          throw new Error(`session HTTP ${sessionRes.status}: ${problem.detail || "Sync failed"}`);
+        }
+        session = await readCurrentSessionAfterClose(sessionId, readOptions);
       }
-      const session = await sessionRes.json();
       if (requestVersion !== liveSessionRequestVersion || (setupVersion < liveSetupAppliedVersion
           && session.planning_session_id !== liveSetupSessionId)) return liveLastSession;
+      if (!sessionRes.ok) {
+        // Only a fresh, idle session may take the normal auto-greeting path.
+        // Never start a turn in an existing run or a pending review.
+        if (!isFreshIdleSession(session)) planningBootstrapStarted = true;
+        resetPlanningMessageDisplayState();
+      }
       liveLastSnapshot = {
         system_resources: liveLastSnapshot.system_resources,
         state: session.state || {},
@@ -18769,6 +18870,7 @@ async function sendPlanningMessage(message, fromComposer = false) {
     setChatStatus("UNCONFIRMED", "warning", "Delivery unconfirmed. Check conversation history before resending.");
   } finally {
     planningMessageSubmitInFlight = false;
+    window.LiveConversation?.refreshRuntime?.();
     finishPlanningPendingMessage(pendingMessage);
     popPlanningThinking();
   }
@@ -18783,11 +18885,16 @@ function collectPlanningContextPayload() {
   };
 }
 
+function isFreshIdleSession(session) {
+  return session?.state?.stage === "idle" && !session.is_running && !session.is_planning_busy
+    && !session.state.pending_request && !session.message_total && !session.messages?.length;
+}
+
 async function bootstrapLiveOrchestrator() {
   const params = new URLSearchParams(window.location.search);
   const navigation = window.performance?.getEntriesByType?.("navigation")[0];
   if (params.get("auto") !== "1" || planningBootstrapStarted) return;
-  if (navigation?.type !== "navigate") return;
+  if (navigation?.type !== "navigate" && !(navigation?.type === "reload" && isFreshIdleSession(liveLastSession))) return;
   planningBootstrapStarted = true;
 
   const baseMessages = [...planningMessagesCache];
@@ -18946,7 +19053,6 @@ function connectPlanningEventStream() {
     markLiveStreamState("live");
     // Fetch only the canonical planning snapshot on (re)connect, including when
     // ordinary completed-run polling is frozen. Never reconnect by replaying an action.
-    refreshLiveSetupState().catch(() => {});
     refreshPlanningState({background: true, reconnect: true}).then(async () => {
       const response = await fetch("/api/events/recent", {cache: "no-store"});
       if (response.ok) recoverAgentAttentionRequest((await response.json()).events);
@@ -19222,6 +19328,10 @@ if (liveAgentBinderList) {
     if (!button) return;
     liveSelectedAgent = button.dataset.agentId || "orchestrator";
     liveReportPage = "agent";
+    // Only explicit report navigation changes the default dock. Polls preserve a chat opened by the operator.
+    if (window.LiveConversation && !event.ctrlKey && !event.metaKey) {
+      setLiveChatCollapsed(liveSelectedAgent === "orchestrator", {persist:false, resetUnread:false});
+    }
     invalidateLiveCenterRender("report");
     requestLiveGraphFocusForAgent(liveSelectedAgent);
     markLiveAgentRead(liveSelectedAgent, liveLastSession);
@@ -19394,9 +19504,11 @@ async function blockLiveExecutionForPendingApproval(action, label, payload = {})
 }
 
 function draftRuntimeChat(text, mode = "command") {
+  if (window.LiveConversation && liveChatCollapsed) setLiveChatCollapsed(false, {resetUnread:false});
   if (liveChatMode) liveChatMode.value = mode;
   if (planningMessageInput) {
     planningMessageInput.value = text;
+    window.LiveConversation?.refreshRuntime?.();
     planningMessageInput.focus();
   }
 }
@@ -20450,6 +20562,7 @@ async function initializeLiveGuiRuntime() {
   restoreLiveUiState();
   restoreCachedPlanningState();
   initializeLiveAgentLanding();
+  renderAgentBinder(liveLastSession);
   setupOrcChartHydrationMonitor();
   if (liveCurrentView === "report") window.setTimeout(() => scheduleOrcEchartsRender(), 0);
   if (planningChatLog && !planningChatLog.dataset.autoScrollObserved) {
@@ -20478,7 +20591,10 @@ async function initializeLiveGuiRuntime() {
       return session;
     })
     .then(bootstrapLiveOrchestrator)
-    .catch(() => setChatStatus("ERROR", "warning"));
+    .catch(() => {
+      window.dispatchEvent(new Event('ax4lab:live-ready'));
+      setChatStatus("ERROR", "warning");
+    });
 }
 
 document.addEventListener('click', async event => {

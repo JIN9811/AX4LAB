@@ -210,7 +210,37 @@ Terminal launcher:
 - CLI mirrors the main GUI control plane for status, run control, backend switching, model load/unload, GPU clear, recent events, and Live GUI chat/bootstrap calls.
 - Detailed command usage lives in [Installation](../../runtime/install/README.md).
 
-Live GUI chat route:
+### Live conversations
+
+Live opens in **Chat**. Select **Orchestrator** in the agent list to see its report alongside **Experimental Setup**. Use **Chat** on the report toolbar to open the runtime conversation, then **Hide** to return to Setup. Your draft stays in the chat. The **Chat** button above the agent list returns to the full-page conversation.
+
+- **Connected** means the event stream and state sync are working. **LIVE** lights up cyan when the orchestrator is ready. A sync error dims it until the next successful refresh.
+- Select the experiment title to see the goal, run ID, stage, agent, connection details and token usage. On smaller screens, the run mode, elapsed time and resource readings move into the same panel. Emergency controls remain available in both views.
+- The cycle bar shows one segment per cycle up to 32, then switches to a continuous bar. An unlimited run shows **∞**. If the total is unknown, only the current cycle appears.
+- The highlighted agent is the selected report, not necessarily the running agent. Select an agent to return to its report. On narrow screens, scroll the agent list horizontally.
+- The bottom bar shows the current and next agents and pending actions. Select **Show Dock** to see events and device connections. The dock starts collapsed.
+
+| Mode in Chat | Where the message goes |
+| --- | --- |
+| Chat | General questions, reviewed Wiki context and file discussion on the displayed endpoint. Text such as `start` is not an experiment command. |
+| ORC | Choose **Selected**, **Current** or a specific agent next to the attachment button. Suggestions fill a draft. Press **Ctrl+Enter** to send. The dashboard and this view share one runtime conversation. |
+| System | Local source inspection, latest Guardian decision codes and reviewed UI changes. On remote endpoints, confirm each public question; no source lookup, previous turns or changes. |
+
+Chat and System keep separate drafts in this tab and send at most four previous exchanges from the same mode. Changing the session, run or model destination clears those conversations. Reloading restores the server's ORC history, not the private Chat or System drafts. Use **Enter** to send or **Shift+Enter** for a new line in Chat and System.
+
+All three modes use the displayed endpoint. If API-first routing is enabled and the API is available, Live selects it before you send. If the destination changes, check the new model and resend. An in-flight request never silently switches providers. Two requests can use the model at once; a third waits.
+
+**Memory.** Open Live on localhost and select **Chat → Memory**. Memory starts off. Local Chat and each registered HTTPS API destination have separate preferences. When using an API, check the displayed model and endpoint before enabling: subsequent text questions include the preferences saved for that destination.
+
+Type `Remember: use SI units` or add a preference in Memory, then confirm. Open Memory to inspect or forget individual entries. Switching off clears the Chat context without deleting saved entries. Public Wiki search stays available. ORC, System and attachments do not receive saved preferences.
+
+On a shared browser, forget private entries before handing it over. Clearing cookies removes access to the browser profile; it does not delete the records.
+
+**Review a UI change.** Open Live on localhost with a local vLLM endpoint and the main source checkout. Name a file such as `bo_visualization.js` and describe a small change. System can inspect Guardian and test proposed UI changes in a temporary copy using Node, bubblewrap and prlimit. Only selected BO chart colors, stroke widths and font sizes are eligible for **Apply to main**. Other proposals are for review only.
+
+Review the diff and test result before confirming. The review expires after ten minutes. Applying requires an idle runtime and unchanged source. It edits one working file without committing, restarting or deploying.
+
+### ORC chat route
 
 Korean phrases below are literal supported chat aliases, not untranslated instructions: `실험 수행` means “run experiment,” `실제 시험 수행` means “run a real test,” `테스트 모드` means “test mode,” `가상 브릿지` means “virtual bridge,” `설치 프린터` means “installed printer,” and `실제 출력` means “physical print.” Combined aliases retain those meanings.
 
@@ -231,7 +261,7 @@ Korean phrases below are literal supported chat aliases, not untranslated instru
   - POST, confirmation-required and non-read-only actions require a safe workspace handoff. Unsupported and physical-device actions remain blocked.
   - See [Module Management](#module-management) below for descriptor types and normalized fields.
 - `ui.renderer` / custom renderer manifest ids are active only as a bounded presentation profile. `/api/modules/{module_id}/ui` normalizes `renderer.dashboard`, `renderer.report`, and `renderer.fallback` against the built-in allowlist (`descriptor`, `generic`, and the `<agent>_reference` profiles). `/api/runtime/agent-manifests` exposes the normalized object with `supported`, `execution_scope=presentation_only`, and `blocked_reason`. `planning.js` ingests this field through `LIVE_RENDERER_PROFILES` and uses it to choose the agent-specific report detail renderer and dashboard card renderer, but it does not load arbitrary external renderer code. Use `cards[]`, `report_sections[]`, descriptor charts, workspace handoff actions, and the allowlisted renderer profiles for current module-local presentation.
-- Chat history is server-backed. `MainController` appends compacted entries to `runs/<active_run_id>/live_planning_transcript.jsonl`, keeps only a recent in-memory window, and exposes older pages through `/api/planning/messages?before=<index>&limit=<n>`. Browser refresh or a newly opened Live GUI tab should restore state from `/api/planning/session` and transcript pages, not from independent local-only chat memory.
+- **ORC history** is server-backed. `MainController` appends entries to `runs/<active_run_id>/live_planning_transcript.jsonl` and exposes older messages through `/api/planning/messages?before=<index>&limit=<n>`. This transcript does not restore Chat or System drafts.
 - Live GUI message payloads are compacted before storage and SSE delivery. The compact form preserves operator-facing fields such as `experiment_spec`, `specimen`, `selected_printer`, `device_screen`, `preprint_gate`, `readiness_levels`, `operator_actions`, `analysis`, `bo_result`, and `module_runtime`; raw geometry/report internals are intentionally omitted.
 - Live GUI orchestrator calls retry once internally before surfacing a chat failure, because configured local servers may JIT kernels on the first real generation after readiness. Current code does not auto-load their deployments when the page opens.
 - `실험 수행` must not fabricate missing design values. If required values are missing, the chat must show current confirmed values, missing values, and one concrete example input.

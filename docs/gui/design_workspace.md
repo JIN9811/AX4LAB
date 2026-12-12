@@ -1,5 +1,7 @@
 # Design Workspace
 
+<img src="../../runtime/web/static/workspace_icons/design.svg" width="72" alt="Design">
+
 Open **Design** from the workspace launcher, or `/design`, on the server PC.
 Select **Metamaterial Unit Cell Designer**, a geometry and its representation.
 **Airless Tire Designer** is an independent module with its own enable

@@ -1,10 +1,14 @@
 ---
-{"topic_id":"artifacts","owner":"documentation","source_refs":["system/runtime/loop_artifact_archiving.md","system/knowledge/publication.md"],"source_revision":{"system/runtime/loop_artifact_archiving.md":"f4f96ef60c8fc3d825386f7da877cf21a1951d2c5d6d7026dd6dfe0aa59eb5f9","system/knowledge/publication.md":"c06fa892740018071b6ee5bbf800d8cba4ded16f7b12bae22a81710aba929f72"},"verified_at":"2026-09-29T00:00:00+09:00","applicability":"Public AX4LAB reference: artifacts","status":"reviewed"}
+{"topic_id":"artifacts","owner":"documentation","source_refs":["system/runtime/loop_artifact_archiving.md","system/knowledge/publication.md"],"source_revision":{"system/runtime/loop_artifact_archiving.md":"0d35ea7c813492be97e0222562960a2c2184f6527c0d53d9bb087265a706306a","system/knowledge/publication.md":"f01c50dce937f5cc510570b0cef877ba6a92958bf207669b1909414810127e81"},"verified_at":"2026-12-13T00:00:00+09:00","applicability":"Public AX4LAB reference: artifacts","status":"reviewed"}
 ---
 
 # Artifacts — Run Outputs and Records
 
 Artifacts preserve inputs, outputs, events and files by run, loop, agent and attempt. They are not temporary dashboard illustrations. New loops and retries retain previous invocation records.
+
+## Finding a missing curve
+
+In Live, open Artifacts for the agent that produced the result. Start with all indexed loops, then filter to the loop and inspect its attempt and source links. Use All files to check older entries without owner tags. Selecting another run resets the scope. A preview is not the original measurement file.
 
 ## Finding a result
 

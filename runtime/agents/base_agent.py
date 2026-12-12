@@ -59,6 +59,24 @@ _ROUTE_OUTPUT_TOKENS = {
     PlanningPurpose.OPERATOR_REVISION: 2048,
 }
 _planning_backend: ContextVar[str | None] = ContextVar("primary_planning_backend", default=None)
+_live_route = ContextVar("live_orc_route", default=None)
+
+
+@contextmanager
+def live_model_route(check):
+    # Child tasks (notably the experiment loop) must not inherit a UI destination.
+    token = _live_route.set((asyncio.current_task(), check))
+    try:
+        yield
+    finally:
+        _live_route.reset(token)
+
+
+def live_route():
+    binding = _live_route.get()
+    if binding and binding[0] is asyncio.current_task():
+        return binding[1]()
+    return None
 _receipt_id = re.compile(r"[A-Za-z0-9._:/@-]{1,200}")
 
 
@@ -254,6 +272,11 @@ class AgentContext:
         inverse_route_schema: InverseRouteResponseSchema | None = None,
     ) -> LLMResponse:
         provider = _planning_backend.get() if task_type in {"orchestrator_plan", "bo_llambo"} and reference_check is None else None
+        # Resolve after the lease wait, before choosing a router. A reference
+        # call keeps its own prompt/validation, even under the Live ORC pin.
+        destination = live_route() if task_type == "orchestrator_plan" else None
+        if destination and reference_check is None:
+            provider = destination["provider"]
         if task_type == "bo_llambo" and provider is None:
             raise ValueError("LLAMBO requires an explicitly selected provider.")
         if tool_request is not None and (reference_check is not None or provider is not None):
@@ -262,7 +285,10 @@ class AgentContext:
             planning_purpose not in _ROUTE_OUTPUT_TOKENS or provider is None or images
         ):
             raise ValueError("Inverse route authoring requires a text-only, provider-pinned planning call.")
-        if provider is None:
+        if destination and reference_check is not None:
+            router = self.model_routers[destination["provider"]]
+            primary_backend = self.primary_backends[destination["provider"]]
+        elif provider is None:
             router = self.model_routers.get(self.active_backend, self.model_router)
             primary_backend = self.primary_backends.get(self.active_backend, self.primary_backend)
         else:
@@ -338,7 +364,8 @@ class AgentContext:
         if reference_check is not None or provider is not None:
             # Operator-selected destinations prohibit provider and endpoint fallback.
             try:
-                response = await _call_backend(provider or self.active_backend, primary_backend, selection.primary, selection.role)
+                route_name = destination["provider"] if destination else provider or self.active_backend
+                response = await _call_backend(route_name, primary_backend, selection.primary, selection.role)
             except ContextBudgetExceeded:
                 raise
             except Exception as exc:

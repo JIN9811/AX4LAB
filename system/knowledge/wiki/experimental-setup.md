@@ -1,10 +1,14 @@
 ---
-{"topic_id":"experimental-setup","owner":"documentation","source_refs":["system/agents/orchestrator_agent.md","system/modularity.md"],"source_revision":{"system/agents/orchestrator_agent.md":"2888451d18c8742c9f88f9f976f2fc3439507d1527cc73519fe74804b92c7964","system/modularity.md":"a41e2241ded9fd8de5b6bbbc5abffc27e01361e77c21b111159e3ceeb8780cec"},"verified_at":"2026-09-29T00:00:00+09:00","applicability":"Public AX4LAB reference: experimental-setup","status":"reviewed"}
+{"topic_id":"experimental-setup","owner":"documentation","source_refs":["system/agents/orchestrator_agent.md","system/modularity.md"],"source_revision":{"system/agents/orchestrator_agent.md":"6831b39660b4939324c3fe1854a3f50d6520c53a036cf9ea1f76dfa5f1b64725","system/modularity.md":"a41e2241ded9fd8de5b6bbbc5abffc27e01361e77c21b111159e3ceeb8780cec"},"verified_at":"2026-12-13T00:00:00+09:00","applicability":"Public AX4LAB reference: experimental-setup","status":"reviewed"}
 ---
 
 # Experimental Setup — Agreeing on a Run Contract
 
 An experimental package describes a reusable configuration. The run contract specifies the researcher's agreed objective, conditions and scope. Experimental Setup shows those values and their proposed/applied state.
+
+## What changed after a chat message?
+
+A question explains the current configuration. A proposal describes a possible change. An applied setting belongs to its stated scope; it is not an execution approval. When comparing two runs, inspect the bound package, objective, fixed conditions, device modes and cycle contract rather than the most recent draft.
 
 ## A conversation
 

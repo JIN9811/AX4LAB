@@ -12,11 +12,20 @@
   const side = one(".wb-side");
   const rail = one(".wb-rail");
   const pin = one("[data-pin]");
+  const widen = one("[data-widen]");
+  const enlarge = one("[data-enlarge]");
   const fold = one("[data-fold]");
   const tray = byId("wb-tray");
   const menus = all(".wb-menus details");
   let pane = "inspector";
   let lastPane = pane;
+  let documentKind = "main";
+  let editorPanel = null;
+
+  function panelAvailable(name) {
+    if (documentKind === "packages") return name === "modules";
+    return documentKind !== "bridges" || ["inspector","explorer","tools"].includes(name);
+  }
 
   function select(group, name) {
     for (const button of all("[data-" + group + "]")) {
@@ -40,6 +49,7 @@
     tray.hidden = value;
     fold.setAttribute("aria-expanded", String(!value));
     root.classList.toggle("wb-folded", value);
+    if (value) enlarge.setAttribute("aria-pressed","false");
   }
 
   function dock(name) {
@@ -50,6 +60,7 @@
   }
 
   function showPane(name) {
+    if (name && !panelAvailable(name)) return;
     if (name) lastPane = name;
     pane = name;
     side.hidden = !name;
@@ -83,6 +94,9 @@
     if (section) select("section", section);
     if (tab || showDock) dock(tab || showDock);
     if (target === fold) collapse(!tray.hidden);
+    if (target === enlarge) collapse(false);
+    if (target === widen || target === enlarge)
+      target.setAttribute("aria-pressed", String(target.getAttribute("aria-pressed") !== "true"));
     if (target === pin) pin.setAttribute("aria-pressed", String(pin.getAttribute("aria-pressed") !== "true"));
     if (target.hasAttribute("data-launcher")) {
       showPane("checks");
@@ -175,16 +189,38 @@
   }
 
   function revision(tab, dirty) {
+    documentKind = tab?.kind || "main";
+    const projection = ["packages","bridges"].includes(documentKind);
+    // These read-only views have different tools. Remember the editor once,
+    // even when switching directly between two such tabs.
+    if (projection && !editorPanel) {
+      editorPanel = {
+        pane, lastPane,
+        section: one('[data-section][aria-selected="true"]')?.dataset.section || "overview",
+        scroll: one("[data-view]:not([hidden])")?.scrollTop || 0,
+      };
+    }
+    for (const button of all("[data-pane]")) button.hidden = !panelAvailable(button.dataset.pane);
+    for (const button of all("[data-json],#ide-settings-btn,[data-launcher]")) button.hidden = projection;
+    for (const button of all('[data-section="routes"],[data-section="overview"]'))
+      button.hidden = documentKind === "bridges";
+    if (documentKind === "bridges") select("section","config");
     const label = byId("wb-revision");
     const version = tab?.graph?.version || tab?.graphDigest?.slice(0,8);
     const kind = tab?.agentReview ? "Review" : dirty ? "Draft" : tab?.kind === "main" ? "Main" : tab?.kind;
     label.textContent = [kind, version].filter(Boolean).join(" · ");
     label.title = tab?.graphDigest || label.textContent;
     label.classList.toggle("changed", !!dirty);
-    if (tab?.kind === "packages") {
-      if (["inspector","versions","settings","checks"].includes(pane)) showPane("explorer");
-    } else if (tab?.kind === "bridges") {
-      if (["versions","settings","checks"].includes(pane)) showPane("inspector");
+    if (!projection && editorPanel) {
+      const previous = editorPanel;
+      editorPanel = null;
+      lastPane = previous.lastPane;
+      select("section", previous.section);
+      showPane(previous.pane);
+      const restored = one("[data-view]:not([hidden])");
+      if (restored) restored.scrollTop = previous.scroll;
+    } else if (pane && !panelAvailable(pane)) {
+      showPane(documentKind === "bridges" ? "inspector" : "");
     } else if (pane === "versions" && !byId("ide-version-panel").open) {
       byId("ide-versions-btn").click();
     }
@@ -237,9 +273,34 @@
     button.setAttribute("aria-label", "Approvals" + (count ? " · " + count + " pending" : ""));
   }
 
+  // Retain expanded evidence sections when the selected node is refreshed.
+  const expanded = new Set();
+  byId("ide-node-inspector").addEventListener("toggle", event => {
+    const name = event.target.dataset.inspectorGroup;
+    if (!name) return;
+    if (event.target.open) expanded.add(name);
+    else expanded.delete(name);
+  },true);
+  function groupEvidence(container) {
+    for (const card of container.querySelectorAll(".runtime-node-inspector-grid > .runtime-node-inspector-card")) {
+      const heading = card.querySelector(":scope > h3");
+      if (!heading) continue;
+      const name = heading.textContent;
+      const details = document.createElement("details");
+      const summary = document.createElement("summary");
+      details.className = "wb-group";
+      details.dataset.inspectorGroup = name;
+      details.open = expanded.has(name);
+      summary.textContent = name;
+      heading.remove();
+      card.replaceWith(details);
+      details.append(summary,card);
+    }
+  }
+
   select("section","overview");
   dock("timeline");
   showPane(matchMedia("(max-width: 900px)").matches ? "" : "inspector");
   const runId = id => { byId("wb-run-id").textContent = id; };
-  window.AX4LABWorkbench = {showPane, dock, inspect, node, revision, timeline, message, approvals, runId};
+  window.AX4LABWorkbench = {showPane, dock, inspect, node, revision, timeline, message, approvals, runId, groupEvidence};
 })();

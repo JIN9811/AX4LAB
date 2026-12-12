@@ -1,5 +1,5 @@
 ---
-{"topic_id":"knowledge-agent","owner":"knowledge","source_refs":["system/knowledge/wiki_memory.md","system/knowledge/publication.md","system/agents/knowledge_agent.md"],"source_revision":{"system/knowledge/wiki_memory.md":"d0175eafee9ed4635f30ead2b838cc5f877db3faff6e9484bb7fcf8a364b6210","system/knowledge/publication.md":"c06fa892740018071b6ee5bbf800d8cba4ded16f7b12bae22a81710aba929f72","system/agents/knowledge_agent.md":"45cb60d59765d485ee653bb1ee18b5167c8c15d8e7f3e3592acca7a6107a9c9a"},"verified_at":"2026-09-29T00:00:00+09:00","applicability":"Public AX4LAB reference: knowledge-agent","status":"reviewed"}
+{"topic_id":"knowledge-agent","owner":"knowledge","source_refs":["system/knowledge/wiki_memory.md","system/knowledge/publication.md","system/agents/knowledge_agent.md"],"source_revision":{"system/knowledge/wiki_memory.md":"d295406dcd5e3e6152855faca5eece2fce11ceb36d805a3a1a09922a00ef7f1a","system/knowledge/publication.md":"f01c50dce937f5cc510570b0cef877ba6a92958bf207669b1909414810127e81","system/agents/knowledge_agent.md":"15893fa45a36d0d25c495015ce20a9f7f4fa6b349580f30e4bfa7d64d9347739"},"verified_at":"2026-12-13T00:00:00+09:00","applicability":"Public AX4LAB reference: knowledge-agent","status":"reviewed"}
 ---
 
 # Knowledge Stores — Wiki, Memory and Source Library
@@ -12,6 +12,10 @@ Platform explanations, private context, literature and experimental results have
 | Private Memory | Confirmed preferences, research context and decisions | Trusted identity and permitted scope |
 | Source Library | Original literature and curated material | Source, page and block citations |
 | Execution Knowledge | Run/loop observations and interpretations | Specimen, run and evidence identity |
+
+## Chat memory on this browser
+
+Open Chat → Memory on localhost. The local model and each secure API destination have separate preferences. Enabling API memory requires explicit consent to send that destination’s confirmed preferences with text questions. Switching off stops recall and saving without deleting entries. Use Forget to remove one. The browser profile grants no access to ORC, System, operational agents or the Knowledge Workspace. Public Wiki search works independently of this switch.
 
 ## Wiki sources
 

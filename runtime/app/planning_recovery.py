@@ -212,17 +212,18 @@ def restore_review(c, requested_session, *, limit):
     if not record:
         return
     session = record["session_id"]
-    # A closed review cannot own a different, newly allocated server session.
-    # Keep rejecting the closed ID itself and arbitrary foreign IDs.
-    if (record["status"] == "closed" and requested_session != session
-            and requested_session == (c._planning_session_id or state.active_session_id)):
+    # On successive restarts the browser may hold a newer ID than the last
+    # closed review. Reject that stale ID with the same closed-review 409
+    # so Live can verify the current server identity before switching.
+    if record["status"] == "closed":
+        current = c._planning_session_id or state.active_session_id
+        if requested_session == session or (
+            requested_session and requested_session != current and not requested_session.startswith("live-")
+        ):
+            raise ResearchRecoveryConflict("This research review is closed. Its outcome cannot be resumed from chat.")
         return
     if requested_session and requested_session != session and not requested_session.startswith("live-"):
         raise ResearchRecoveryConflict("This session does not own the current research decision.")
-    if record["status"] == "closed":
-        if requested_session == session:
-            raise ResearchRecoveryConflict("This research review is closed. Its outcome cannot be resumed from chat.")
-        return
     if record["status"] != "ready":
         raise ResearchRecoveryConflict("An interrupted research turn requires reconciliation or an explicit new session.")
     mode = record.get("review_mode", Mode.LIVE.value)

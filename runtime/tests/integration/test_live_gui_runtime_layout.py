@@ -225,7 +225,7 @@ def test_windows_equipment_exposes_hot_loaded_live_agentic_progress_action() -> 
     script = client.get("/static/windows_equipment.js").text
 
     assert 'id="btn-equipment-agentic-run"' in page
-    assert 'id="btn-equipment-agentic-run" class="btn mini primary"' in page
+    assert 'id="btn-equipment-agentic-run" disabled aria-describedby="equipment-flow-readiness" class="btn mini primary"' in page
     assert 'id="btn-equipment-agentic-stop" class="btn mini danger"' in page
     assert 'id="equipment-agentic-run-status"' in page
     assert page.index("Equipment execution projection") < page.index('id="btn-equipment-agentic-run"')
@@ -233,7 +233,7 @@ def test_windows_equipment_exposes_hot_loaded_live_agentic_progress_action() -> 
     assert "window.confirm" in script
     assert "실제 Windows Worker" in script
     assert "/agentic-run" in script
-    assert "backend update pending" in script
+    assert 'setAgenticLiveRunStatus("blocked", "backend unavailable")' in script
     assert "refreshAgenticRunCapability" in script
     assert "stopAgenticProgress" in script
     assert "/agentic-run/cancel" in script
@@ -316,6 +316,8 @@ def test_equipment_agentic_stop_cancels_active_run_and_resets_progress_state(
                 or "specimen-stop"
             ),
             "program_id": "utm_stop_or_abort_v1",
+            "confirm_execute": True,
+            "bridge_id": "",
             "command": "Stop active Agentic UTM run",
             "require_screen_assertions": False,
             "simulate_utm_protocol": False,
@@ -916,7 +918,7 @@ def test_windows_equipment_opens_the_saved_windows_bridge_console_in_a_separate_
 
     assert response.status_code == 200
     assert 'id="btn-equipment-open-bridge-gui"' in response.text
-    assert response.text.count("Open Windows GUI") == 1
+    assert response.text.count("Remote GUI") == 1
     assert 'data-equipment-proxy="btn-equipment-open-bridge-gui"' not in response.text
     assert 'id="equipment-saved-candidates" class="equipment-candidates equipment-saved-candidates-scroll"' in response.text
     assert 'id="equipment-bridge-console-frame"' not in response.text
@@ -1035,7 +1037,7 @@ def test_windows_equipment_bridge_ui_proxy_offloads_bridge_request(monkeypatch) 
     response = client.get("/equipment/windows/bridge-ui/skills")
 
     assert response.status_code == 200
-    assert offloaded == ["proxy_ui_request"]
+    assert offloaded == ["proxy_request"]
 
 
 def test_windows_equipment_bridge_ui_proxy_forwards_delete(monkeypatch) -> None:
@@ -1155,7 +1157,9 @@ def test_equipment_profile_preflight_uses_persisted_vision_link_selection(tmp_pa
         ),
         encoding="utf-8",
     )
-    monkeypatch.setattr("app.main.EQUIPMENT_WORKSPACE_SETTINGS_PATH", settings_path)
+    from dataclasses import replace
+    from app import main as main_module
+    monkeypatch.setattr(main_module, "RUNTIME_PATHS", replace(main_module.RUNTIME_PATHS, memory_root=tmp_path))
     client = TestClient(app)
 
     response = client.post("/api/equipment/profiles/utm_windows_v1/preflight", json={})
@@ -1208,7 +1212,7 @@ def test_live_gui_runtime_shell_contains_operational_panels() -> None:
         "live-sync-chip",
         "live-fault-chip",
         "live-approval-panel",
-        "live-quick-actions",
+        "live-tab-chat",
         "live-hover-tooltip",
         "live-shortcut-overlay",
         "btn-live-shortcuts-close",
@@ -1231,8 +1235,8 @@ def test_live_gui_runtime_shell_contains_operational_panels() -> None:
     assert 'src="/static/planning.js?v=' in html
     assert "Runtime Chat" in html
     assert "Safe Stop" in html
-    assert "Pause Run" in html
-    assert "Resume Run" in html
+    assert "Pause / Resume" in html
+    assert 'id="live-quick-actions"' not in html
     assert "Handoff" in html
     assert "Graph" in html
     script_text = client.get("/static/planning.js").text
@@ -1331,10 +1335,17 @@ def test_gui_favicon_is_available_to_all_runtime_pages() -> None:
     assert response.headers["content-type"].startswith("image/svg+xml")
     assert b"<svg" in response.content
 
-    for route in ["/", "/live", "/ide", "/module-management"]:
+    for route in ["/", "/live"]:
         page = client.get(route)
         assert page.status_code == 200
         assert 'rel="icon" type="image/svg+xml" href="/static/favicon.svg"' in page.text
+
+    for route in ["/ide", "/module-management"]:
+        page = client.get(route)
+        assert page.status_code == 200
+        assert 'rel="icon" type="image/png" href="/static/ax4lab-logo-transparent.png"' in page.text
+    logo = client.get("/static/ax4lab-logo-transparent.png")
+    assert logo.status_code == 200 and logo.content.startswith(b"\x89PNG")
 
 
 def test_live_gui_static_script_exposes_runtime_ide_adapters() -> None:
@@ -1646,9 +1657,9 @@ def test_live_gui_analysis_and_runtime_shell_expose_current_evidence_contracts()
     assert "renderDashboardCard(\"Printer Status\"" in script
     assert "renderDashboardCard(\"Print Connection\"" in script
     assert "renderDashboardCard(\"Agentic Progress\"" in script
-    assert 'renderDashboardCard("Print Monitoring", renderSpecimenPrintMonitoringBody(ctx), { span: 4' in script
-    assert 'renderDashboardCard("Printer Status", renderSpecimenPrinterStatusBody(ctx), { span: 4' in script
-    assert 'renderDashboardCard("Print Connection", renderSpecimenPrintConnectionBody(ctx), { span: 4' in script
+    assert 'renderDashboardCard("Print Monitoring", renderSpecimenPrintMonitoringBody(ctx), { liveSlot:"print_monitor", span: 4' in script
+    assert 'renderDashboardCard("Printer Status", renderSpecimenPrinterStatusBody(ctx), { liveSlot:"printer_status", span: 4' in script
+    assert 'renderDashboardCard("Print Connection", renderSpecimenPrintConnectionBody(ctx), { liveSlot:"print_connection", span: 4' in script
     assert 'renderDashboardCard("Agentic Progress", renderSpecimenAgenticProgressBody(ctx), { span: 12' in script
     assert 'data: { "spm-progress-step": "print_connection" }' in script
     assert "print_connection: \"Print Connection\"" in script
@@ -1730,8 +1741,8 @@ def test_live_gui_analysis_and_runtime_shell_expose_current_evidence_contracts()
     assert "isAgentNotificationEvent(event)" in script
     assert "eventMatchesCurrentRun(event)" in script
     assert "markLiveAgentRead(liveSelectedAgent, liveLastSession);" in script
-    assert '<option value="current_agent">Current Agent</option>' in script
-    assert '<option value="selected_agent">Selected Agent</option>' in script
+    assert '<option value="current_agent">Current · ' in script
+    assert '<option value="selected_agent">Selected · ' in script
     assert '<optgroup label="Specific Agent">' in script
     assert 'updateLiveTokenChip(session);' in script
     assert 'token_usage: collectLiveTokenUsage(liveLastSession)' in script
@@ -1848,37 +1859,19 @@ def test_live_gui_analysis_and_runtime_shell_expose_current_evidence_contracts()
     assert "live-stream-chip" in live_html
     assert "live-sync-chip" in live_html
     assert "live-fault-chip" in live_html
-    assert "SSE ..." in live_html
-    assert "Sync -" in live_html
+    assert 'id="live-stream-chip">Connecting' in live_html
+    assert 'id="live-sync-chip">Waiting' in live_html
     assert "btn-live-bottom-collapse" in live_html
     assert "aria-keyshortcuts" in live_html
-    assert 'aria-keyshortcuts="Alt+Shift+X"' in live_html
+    assert 'Alt+Shift+X</dt><dd>Safe Stop' in live_html
     assert 'aria-keyshortcuts="Control+Enter"' in live_html
     assert 'live-timeline-filter-label' in live_html
     assert 'data-timeline-filter="warning" title="Warning and approval events"' in live_html
-    required_quick_actions = [
-        "approve_next_step",
-        "revise",
-        "reject_next_step",
-        "pause_run",
-        "resume_run",
-        "safe_stop",
-        "dry_run",
-    ]
-    for action in required_quick_actions:
-        assert f'data-quick-action="{action}"' in live_html
-    removed_debug_quick_actions = [
-        "explain_current_node",
-        "rewrite_report_section",
-        "open_backend",
-        "run_node_test",
-        "open_graph",
-        "open_evolution",
-    ]
-    for action in removed_debug_quick_actions:
-        assert f'data-quick-action="{action}"' not in live_html
+    assert 'data-quick-action=' not in live_html
+    assert 'id="live-chat-target"' in live_html
+    assert 'id="live-chat-mode"' in live_html
     assert 'data-decision="cancelled">Revise' in script
-    assert 'resolveLiveApproval(state.run_id, pending.approval_id, "cancelled")' in script
+    assert "resolveLiveApproval(approvalButton.dataset.runId, approvalButton.dataset.approvalId, approvalButton.dataset.decision)" in " ".join(script.split())
     assert 'data-report-action="evolve"' not in script
     live_css = client.get("/static/styles.css").text
     assert "live-bottom-collapsed" in live_css
@@ -2693,7 +2686,7 @@ def test_live_gui_equipment_dashboard_uses_operational_card_layout() -> None:
     assert 'class="ar-vis-agentic-step-heading"' in script
     assert 'class="ar-vis-agentic-port ar-vis-agentic-port-in"' in script
     assert 'class="ar-vis-agentic-port ar-vis-agentic-port-out"' in script
-    assert 'renderEquipmentExecutionEvidence(ctx), { span: 8' in script
+    assert 'renderEquipmentExecutionEvidence(ctx), { liveSlot:"execution_evidence", span: 8' in script
     assert "body.planning-live-body .ar-equipment-agentic-card" in css
     assert "order: -1;" in css
     assert "grid-template-columns: repeat(4, minmax(0, 1fr));" in css
@@ -3024,41 +3017,42 @@ def test_windows_equipment_workspace_uses_four_digit_pairing_instead_of_token_en
     assert '@app.post("/api/equipment/windows/pair")' in app_source
 
 
-def test_live_gui_skill_authoring_progress_uses_runtime_metadata_not_lifecycle_aliases() -> None:
-    client = TestClient(app)
-    script = _equipment_frontend_source(client)
+def test_skill_authoring_progress_prefers_runtime_metadata() -> None:
+    script = TestClient(app).get("/static/windows_equipment.js").text
+    start = script.index("function equipmentProgressStage")
+    end = script.index("function computerUseProgressView", start)
+    _run_javascript(script[start:end] + """
+        const assert = require("node:assert/strict");
+        for (const [agentic_progress, stage] of Object.entries({
+            TRANSFERRING: "transfer", ANNOTATING: "annotation", BUILDING_SKILL: "skill",
+            VALIDATING: "skill", DEPLOYING: "skill", READY: "skill"
+        })) {
+            assert.equal(equipmentProgressStage({metadata: {agentic_progress}}, {lifecycle: "EXECUTING"}), stage);
+        }
+        for (const [lifecycle, stage] of Object.entries({
+            RESOLVING: "preflight", EXECUTING: "execute", VERIFYING: "verify", COMPLETED: "handoff"
+        })) assert.equal(equipmentProgressStage({}, {lifecycle}), stage);
+    """)
 
+
+def test_live_gui_equipment_progress_requires_actual_skill_transitions() -> None:
+    script = _equipment_frontend_source(TestClient(app))
     start = script.index("function equipmentCanonicalProgressSteps")
     end = script.index("function equipmentBridgeState", start)
-    progress_source = script[start:end]
-
-    assert "agentic_progress" in progress_source
-    for state in (
-        "RECORDING",
-        "TRANSFERRING",
-        "ANNOTATING",
-        "BUILDING_SKILL",
-        "VALIDATING",
-        "AWAITING_APPROVAL",
-        "DEPLOYING",
-        "READY",
-        "FAILED",
-    ):
-        assert state in progress_source
-
-
-def test_live_gui_equipment_runtime_progress_uses_backend_lifecycle_contract() -> None:
-    client = TestClient(app)
-    script = _equipment_frontend_source(client)
-    start = script.index("function equipmentCanonicalProgressSteps")
-    end = script.index("function equipmentBridgeState", start)
-    progress_source = script[start:end]
-
-    assert "execution.lifecycle_contract" in progress_source
-    assert 'label: "Resolve"' not in progress_source
-    assert 'label: "Preflight"' not in progress_source
-    assert 'label: "Execute"' not in progress_source
-    assert 'label: "Verify"' not in progress_source
+    _run_javascript(script[start:end] + """
+        const assert = require("node:assert/strict");
+        const initial = equipmentCanonicalProgressSteps({execution: {lifecycle: "COMPLETED"}});
+        assert.equal(initial.length, 8);
+        assert.ok(initial.every(step => step.status === "waiting"));
+        const skillFlow = {blocks: [{id: "a", label: "Measure"}]};
+        const steps = execution => equipmentCanonicalProgressSteps({skillFlow, skillFlowExecution: execution});
+        assert.equal(steps({active_node: "a.skill"})[0].status, "active");
+        for (const success of [true, false]) {
+            const result = steps({transitions: [{node_id: "a.skill", success}]});
+            assert.equal(result[0].label, "Measure");
+            assert.equal(result[0].status, success ? "complete" : "blocked");
+        }
+    """)
 
 
 def test_windows_equipment_gui_exposes_utm_calibration_controls() -> None:
@@ -3068,9 +3062,8 @@ def test_windows_equipment_gui_exposes_utm_calibration_controls() -> None:
     assert response.status_code == 200
     html = response.text
     for element_id in [
-        "equipment-action-dot",
-        "equipment-action-label",
-        "equipment-action-detail",
+        "equipment-connection-dot",
+        "equipment-local-bridge-dot",
         "equipment-command-banner",
         "equipment-command-title",
         "equipment-command-detail",
@@ -5234,12 +5227,16 @@ def test_live_gui_serves_repository_omx_model_assets() -> None:
     client = TestClient(app)
 
     model = client.get("/assets/robotis-omx/omx.xml")
-    mesh = client.get("/assets/robotis-omx/assets/follower_01_base.stl")
 
     assert model.status_code == 200
     assert '<mujoco model="omx">' in model.text
-    assert mesh.status_code == 200
-    assert len(mesh.content) > 100
+    from xml.etree import ElementTree
+    names = {mesh.attrib["file"] for mesh in ElementTree.fromstring(model.content).findall("./asset/mesh")}
+    assert "follower_01_base.stl" in names
+    for name in names:
+        mesh = client.get(f"/assets/robotis-omx/assets/{name}")
+        assert mesh.status_code == 200, name
+        assert len(mesh.content) > 100, name
 
 
 def test_live_gui_serves_lightweight_omx_environment_manifest() -> None:

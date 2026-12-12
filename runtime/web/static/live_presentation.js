@@ -126,7 +126,8 @@
         '</tr></thead><tbody>'+body+'</tbody></table>' : '<p>Waiting for recorded coordinates.</p>') + '</div>';
   }
   function permits(id,name,selected,view,page) {
-    if (!session || root.AX4LABReplay || root.document?.hidden || selected !== id || view !== "report" || page === "attention") return false;
+    if (!session || root.AX4LABReplay || root.document?.hidden || root.LiveConversation?.active
+        || selected !== id || view !== "report" || page === "attention") return false;
     if (!active) return Boolean(!session.state?.run_metadata?.live_presentation_id && session.state?.run_id);
     return demand(active,session,id,name,true);
   }

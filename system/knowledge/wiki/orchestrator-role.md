@@ -1,5 +1,5 @@
 ---
-{"topic_id":"orchestrator-role","owner":"orchestrator_agent","source_refs":["system/agents/orchestrator_agent.md","system/runtime/test_mode.md"],"source_revision":{"system/agents/orchestrator_agent.md":"2888451d18c8742c9f88f9f976f2fc3439507d1527cc73519fe74804b92c7964","system/runtime/test_mode.md":"7b665c056656b0932a2bf381ec2bd13e03f645116ea4e144acb537ef8fa5ff05"},"verified_at":"2026-09-29T00:00:00+09:00","applicability":"Public AX4LAB reference: orchestrator-role","status":"reviewed"}
+{"topic_id":"orchestrator-role","owner":"orchestrator_agent","source_refs":["system/agents/orchestrator_agent.md","system/runtime/test_mode.md"],"source_revision":{"system/agents/orchestrator_agent.md":"6831b39660b4939324c3fe1854a3f50d6520c53a036cf9ea1f76dfa5f1b64725","system/runtime/test_mode.md":"7b665c056656b0932a2bf381ec2bd13e03f645116ea4e144acb537ef8fa5ff05"},"verified_at":"2026-12-13T00:00:00+09:00","applicability":"Public AX4LAB reference: orchestrator-role","status":"reviewed"}
 ---
 
 # Orchestrator Agent — Conversation and Coordination
@@ -11,6 +11,10 @@ Orchestrator coordinates the supplied user request, validated run contract, acti
 ## Overview
 
 Orchestrator (ORC) interprets research requests and connects them to work supported by the current graph and owners. It distinguishes system questions, condition changes and experiment starts; it does not directly operate printers, robots or test machines.
+
+## Question, proposal or execution?
+
+A grounded answer explains the platform from reviewed references or reports a current value from its owner. A proposed setup edit still needs its own review. An execution request must pass the separate run admission checks. A greeting or question does not approve a pending experiment.
 
 ## From conversation to execution
 

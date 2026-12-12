@@ -24,7 +24,10 @@ test('the existing picker renders the registered model and preserves exact optio
   }
   document.getElementById('equipment-manager-profile').value = profile;
   const script = fs.readFileSync(path.join(__dirname, '../../web/static/equipment_agent_manager.js'), 'utf8');
-  vm.runInNewContext(script, { document, window: { addEventListener() {} }, fetch, URLSearchParams,
+  vm.runInNewContext(script, { document, window: {
+    ATREquipmentBranchModules: require('../../web/static/equipment_branch_modules.js'),
+    addEventListener() {}
+  }, fetch, URLSearchParams,
     location: { search: '?profile_id=' + profile } });
   await new Promise(setImmediate);
   assert.deepEqual(seen, ['/api/equipment/profiles', `/api/equipment/profiles/${profile}/skill-flow`]);

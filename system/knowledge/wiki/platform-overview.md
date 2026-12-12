@@ -1,10 +1,14 @@
 ---
-{"topic_id":"platform-overview","owner":"documentation","source_refs":["docs/README.md","system/modularity.md","system/runtime/three_level_control_model.md"],"source_revision":{"docs/README.md":"ba7b852be53f953331aea30d8b0772f385c8bead2c0a2e18f19fdc07be760b4d","system/modularity.md":"a41e2241ded9fd8de5b6bbbc5abffc27e01361e77c21b111159e3ceeb8780cec","system/runtime/three_level_control_model.md":"bfe3509e7f6e6bfcf8173085fd7e5482bd43b190cf371a3a1a5c1dd5595b7292"},"verified_at":"2026-09-29T00:00:00+09:00","applicability":"Public AX4LAB reference: platform-overview","status":"reviewed"}
+{"topic_id":"platform-overview","owner":"documentation","source_refs":["docs/README.md","system/modularity.md","system/runtime/three_level_control_model.md"],"source_revision":{"docs/README.md":"25af954334b6c8c950019ec08487ccdd13935b1268540522f9a89bddab16fdf4","system/modularity.md":"a41e2241ded9fd8de5b6bbbc5abffc27e01361e77c21b111159e3ceeb8780cec","system/runtime/three_level_control_model.md":"581b7287f2423c0cb12f40453a02eed1e92697b08e7b22265d13631d6b9e151f"},"verified_at":"2026-12-13T00:00:00+09:00","applicability":"Public AX4LAB reference: platform-overview","status":"reviewed"}
 ---
 
 # AX4LAB Platform — System Guide
 
 AX4LAB connects experiment planning, design, fabrication, observation, transfer, testing, analysis and the next design. Agents make bounded decisions, code computes and validates, and device bridges perform permitted physical actions.
+
+## Where a question goes
+
+Use Chat to ask how AX4LAB works. Use ORC to discuss a specific run, check what is missing or review a proposed change. The selected experiment package and current owner evidence determine what is actually available. For example, a documented geometry can be generated successfully and still require a manufacturing review.
 
 ## Start here
 

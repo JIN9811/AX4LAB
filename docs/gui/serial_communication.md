@@ -1,5 +1,7 @@
 # Serial Communication Workspace
 
+<img src="../../runtime/web/static/workspace_icons/serial.svg" width="72" alt="Serial Communication">
+
 Open **Device Workspaces → Serial Communication** from AX4LAB on the server PC.
 Each installed device module supplies its icon, fields, defaults and parser.
 

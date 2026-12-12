@@ -618,7 +618,7 @@ def _prompt_context(envelope, *, native=False, selected_checkpoint=None):
     if isinstance(reference, dict):
         for item in reference.get("items", []):
             if isinstance(item, dict):
-                for key in ("record_id", "topic_id", "owner", "source_revision", "verified_at", "corpus", "excerpt_kind"):
+                for key in ("record_id", "topic_id", "owner", "source_revision", "verified_at", "corpus"):
                     item.pop(key, None)
     for skill in result.get("skills", []):
         if not isinstance(skill, dict):

@@ -312,6 +312,14 @@ Important boundaries:
 
 ## Operator Surface Map
 
+- Use **Explorer** to find nodes and inspect infrastructure. **Modules** filters
+  the library by name, ID, handler or category without changing graph membership.
+- Expand **Config** groups as needed. The side panel and bottom event panel
+  resize independently. Returning from Package Manager or Device Bridges restores
+  the previous editor panel.
+- In **Module Management**, use **Summary**, **Steps**, **Evidence** or **Raw JSON**
+  to jump within the active draft. Opening a section does not apply or save edits.
+
 ### GUI Screen Reference
 
 ![Runtime IDE entry controls](../../docs/gui/assets/screenshots/2026-09-29/ide.png)

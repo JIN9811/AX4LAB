@@ -119,6 +119,7 @@ const resumeRunBtn = document.getElementById("ide-resume-run-btn");
 const stopRunBtn = document.getElementById("ide-stop-run-btn");
 const settingsBtn = document.getElementById("ide-settings-btn");
 const nodeSearchInput = document.getElementById("ide-node-search");
+const moduleSearchInput = document.getElementById("ide-module-search");
 const nodeListOutput = document.getElementById("ide-node-list");
 const infraListOutput = document.getElementById("ide-infra-list");
 const runtimeContractMapOutput = document.getElementById("ide-runtime-contract-map");
@@ -348,6 +349,8 @@ let artifactLoopFilter = "";
 let currentApprovals = { approvals: [], pending: [], resolved: [] };
 let selectedTimelineEventIndex = -1;
 let graphZoom = 1;
+let graphAutoFit = true;
+let graphViewportTab = "";
 let nodeDrag = null;
 let trashZoneHover = false;
 let suppressNextNodeClick = false;
@@ -1175,9 +1178,11 @@ function renderEventLog() {
   eventFilterButtons.forEach((button) => {
     const active = button.getAttribute("data-event-filter") === eventLogFilter;
     button.classList.toggle("active", active);
+    button.setAttribute("aria-pressed", String(active));
   });
   if (!filtered.length) {
-    logOutput.innerHTML = `<div class="runtime-event-console-empty">No ${escapeHtml(eventLogFilter)} events in the current buffer.</div>`;
+    const label = {info:"informational ",warn:"warning ",error:"error "}[eventLogFilter] || "";
+    logOutput.innerHTML = `<div class="runtime-event-console-empty">No ${label}events in the current buffer.</div>`;
     return;
   }
   const counts = rows.reduce((acc, row) => {
@@ -1475,12 +1480,17 @@ function edgeLegendMarkup(edges = [], moduleGraph = false, wiring = null) {
   `;
 }
 
+// Pointer events use viewport pixels; offsets and scroll use editor pixels.
+function editorScale() {
+  return graphCanvas?.offsetWidth ? graphCanvas.getBoundingClientRect().width / graphCanvas.offsetWidth || 1 : 1;
+}
+
 function clampGraphLegendPosition(position, legend) {
   const margin = 12;
   const width = Number(legend?.offsetWidth || 220);
   const height = Number(legend?.offsetHeight || 120);
-  const maxLeft = Math.max(margin, Number(graphCanvas?.offsetWidth || graphCanvas?.clientWidth || width + margin * 2) - width - margin);
-  const maxTop = Math.max(margin, Number(graphCanvas?.offsetHeight || graphCanvas?.clientHeight || height + margin * 2) - height - margin);
+  const maxLeft = Math.max(margin, graphCanvas.clientWidth - width - margin);
+  const maxTop = Math.max(margin, graphCanvas.clientHeight - height - margin);
   return {
     left: Math.max(margin, Math.min(maxLeft, Number(position?.left ?? margin))),
     top: Math.max(margin, Math.min(maxTop, Number(position?.top ?? margin))),
@@ -1501,8 +1511,8 @@ function applyGraphLegendPosition() {
   const stored = graphLegendPositions.get(key);
   const viewportPosition = clampGraphLegendPosition(stored || defaultGraphLegendPosition(legend), legend);
   if (stored) graphLegendPositions.set(key, viewportPosition);
-  legend.style.left = `${viewportPosition.left}px`;
-  legend.style.top = `${viewportPosition.top}px`;
+  legend.style.left = `${graphCanvas.scrollLeft + viewportPosition.left}px`;
+  legend.style.top = `${graphCanvas.scrollTop + viewportPosition.top}px`;
 }
 
 function beginGraphLegendDrag(event) {
@@ -1511,11 +1521,10 @@ function beginGraphLegendDrag(event) {
   event.preventDefault();
   event.stopPropagation();
   const key = graphLegendTabKey();
-  const canvasRect = graphCanvas.getBoundingClientRect();
-  const legendRect = legend.getBoundingClientRect();
-  const current = clampGraphLegendPosition({ left: legendRect.left - canvasRect.left, top: legendRect.top - canvasRect.top }, legend);
+  const current = clampGraphLegendPosition(graphLegendPositions.get(key) || defaultGraphLegendPosition(legend), legend);
   graphLegendDrag = {
     key,
+    scale: editorScale(),
     startX: event.clientX,
     startY: event.clientY,
     originLeft: current.left,
@@ -1525,14 +1534,15 @@ function beginGraphLegendDrag(event) {
   legend.classList.add("dragging");
   window.addEventListener("pointermove", dragGraphLegend);
   window.addEventListener("pointerup", endGraphLegendDrag, { once: true });
+  window.addEventListener("pointercancel", endGraphLegendDrag, { once: true });
 }
 
 function dragGraphLegend(event) {
   if (!graphLegendDrag) return;
   const legend = graphCanvas?.querySelector?.("[data-edge-legend]");
   const next = clampGraphLegendPosition({
-    left: graphLegendDrag.originLeft + event.clientX - graphLegendDrag.startX,
-    top: graphLegendDrag.originTop + event.clientY - graphLegendDrag.startY,
+    left: graphLegendDrag.originLeft + (event.clientX - graphLegendDrag.startX) / graphLegendDrag.scale,
+    top: graphLegendDrag.originTop + (event.clientY - graphLegendDrag.startY) / graphLegendDrag.scale,
   }, legend);
   graphLegendPositions.set(graphLegendDrag.key, next);
   applyGraphLegendPosition();
@@ -1540,6 +1550,8 @@ function dragGraphLegend(event) {
 
 function endGraphLegendDrag() {
   window.removeEventListener("pointermove", dragGraphLegend);
+  window.removeEventListener("pointerup", endGraphLegendDrag);
+  window.removeEventListener("pointercancel", endGraphLegendDrag);
   graphCanvas?.querySelector?.("[data-edge-legend]")?.classList.remove("dragging");
   graphLegendDrag = null;
 }
@@ -1823,13 +1835,6 @@ function graphViewportCoverage(bounds, zoom = graphZoom) {
   return { width: visibleWidth, height: visibleHeight, area: visibleWidth * visibleHeight };
 }
 
-function readableFitMinZoom() {
-  const width = Number(window.innerWidth || graphCanvas?.clientWidth || 0);
-  if (width >= 1500) return 0.72;
-  if (width >= 1100) return 0.64;
-  return 0.54;
-}
-
 function updateCanvasViewHint(bounds) {
   const hint = document.getElementById("ide-canvas-view-hint");
   if (!hint || !bounds) return;
@@ -1851,26 +1856,43 @@ function updateCanvasViewHint(bounds) {
 
 function graphFitZoom(bounds) {
   if (!bounds || !graphCanvas) return 1;
-  const availableWidth = Math.max(320, graphCanvas.clientWidth - 32);
-  const availableHeight = Math.max(220, graphCanvas.clientHeight - 32);
+  const availableWidth = Math.max(1, graphCanvas.clientWidth - 32);
+  const availableHeight = Math.max(1, graphCanvas.clientHeight - 32);
   const scaleX = availableWidth / Math.max(1, Number(bounds.width || availableWidth));
   const scaleY = availableHeight / Math.max(1, Number(bounds.height || availableHeight));
-  const fitScale = Math.min(scaleX, scaleY);
-  return Math.max(readableFitMinZoom(), Math.min(1.15, fitScale));
+  return Math.min(1.15, scaleX, scaleY);
 }
 
-function fitGraphToCanvas(options = {}) {
-  const documentGraph = isAuthoredReviewTab() ? activeGraph : parseGraphEditor();
-  const graph = activeGraphTab()?.agentReview ? documentGraph : normalizeNodePositions(documentGraph);
-  const bounds = graphViewBounds(graph);
-  graphZoom = graphFitZoom(bounds);
-  renderGraph(graph);
-  requestAnimationFrame(() => {
+// Only move the viewport. Fitting must not parse or rewrite the draft.
+function layoutGraphViewport() {
+  const world = graphCanvas?.querySelector(".runtime-ide-canvas-world");
+  if (!world || !graphCanvas.clientWidth || !graphCanvas.clientHeight) return;
+  const bounds = {width:world.offsetWidth, height:world.offsetHeight};
+  if (graphAutoFit) graphZoom = graphFitZoom(bounds);
+  // A transform alone leaves the entire unscaled world in the scroll range.
+  const extent = world.parentElement;
+  extent.style.width = `${bounds.width * graphZoom}px`;
+  extent.style.height = `${bounds.height * graphZoom}px`;
+  extent.style.marginTop = `${Math.max(0,(graphCanvas.clientHeight - bounds.height * graphZoom) / 2)}px`;
+  world.style.transform = `scale(${graphZoom})`;
+  if (graphAutoFit) {
     graphCanvas.scrollLeft = 0;
     graphCanvas.scrollTop = 0;
-    updateCanvasViewHint(bounds);
-  });
-  if (!options.silent) log(`Fit graph viewport to readable ${Math.round(graphZoom * 100)}%. Scroll or use the minimap for off-screen nodes.`, "ok");
+  }
+  updateCanvasViewHint(bounds);
+  applyGraphLegendPosition();
+  updateMiniMapViewport();
+}
+
+function fitGraphToCanvas() {
+  graphAutoFit = true;
+  layoutGraphViewport();
+}
+
+function setManualGraphZoom(zoom) {
+  graphAutoFit = false;
+  graphZoom = Math.min(1.8, Math.max(Math.min(graphZoom, 0.05), zoom));
+  layoutGraphViewport();
 }
 
 function renderGraphExplorer(graph = activeGraph) {
@@ -1905,11 +1927,19 @@ function renderModuleCatalog() {
     return;
   }
   const linkedModuleId = deepLinkModuleId();
+  const query = moduleSearchInput?.value.trim().toLowerCase() || "";
   const groups = new Map();
   for (const module of availableModules) {
     const category = String(module.category || "runtime");
+    if (query && ![module.id, module.label, category, module.handler].some(
+      value => String(value || "").toLowerCase().includes(query)
+    )) continue;
     if (!groups.has(category)) groups.set(category, []);
     groups.get(category).push(module);
+  }
+  if (!groups.size) {
+    templateListOutput.textContent = "No matching modules.";
+    return;
   }
   templateListOutput.innerHTML = Array.from(groups.entries())
     .sort(([a], [b]) => a.localeCompare(b))
@@ -1917,7 +1947,7 @@ function renderModuleCatalog() {
       <section class="runtime-module-catalog-group">
         <div class="runtime-module-catalog-heading">
           <strong>${escapeHtml(category)}</strong>
-          <small>${escapeHtml(modules.length)} module(s)</small>
+          <small>${modules.length} ${modules.length === 1 ? "module" : "modules"}</small>
         </div>
         ${modules
           .sort((a, b) => String(a.label || a.id).localeCompare(String(b.label || b.id)))
@@ -1965,6 +1995,7 @@ async function focusDeepLinkedModule() {
     moduleSelect.value = moduleId;
     activeModuleId = moduleId;
   }
+  if (moduleSearchInput) moduleSearchInput.value = "";
   renderModuleCatalog();
   const target = moduleCatalogElement(moduleId);
   globalThis.AX4LABWorkbench?.showPane("modules");
@@ -4124,7 +4155,7 @@ function renderGraphTabs() {
       const close = tab.fixed ? "" : `<span class="runtime-ide-tab-close" data-close-graph-tab="${escapeHtml(tab.id)}" aria-label="Close ${escapeHtml(tab.title || tab.id)} tab">x</span>`;
       return `
         <button type="button" role="tab" aria-selected="${isActive ? "true" : "false"}" aria-current="${isActive ? "page" : "false"}" tabindex="${isActive ? "0" : "-1"}" class="runtime-ide-tab${active}${dirty}" data-graph-tab="${escapeHtml(tab.id)}" data-tab-kind="${escapeHtml(tab.kind || "main")}" data-tab-active="${isActive ? "true" : "false"}">
-          <strong>${escapeHtml(tab.title || tab.id)}</strong>
+          <strong title="${escapeHtml(tab.title || tab.id)}">${escapeHtml(tab.title || tab.id)}</strong>
           <small>${escapeHtml(tab.subtitle || (tab.kind === "module" ? "agent internal map" : "runtime graph"))}${escapeHtml(routeState)}</small>
           ${stateBadge}
           ${close}
@@ -4652,7 +4683,13 @@ function renderRuntimeEquipmentSkillFlow() {
       <div class="panel-title-row runtime-ide-subtitle">
         <div><h3>Canonical Equipment Flow</h3><span class="hint">Read-only projection · edit in Agent Manager</span></div>
         <div class="button-row">
-          <select id="ide-equipment-flow-profile" class="text-input">${profileOptions}</select>
+          <label>Equipment profile
+            <select id="ide-equipment-flow-profile" class="text-input" ${profileOptions ? "" : "disabled"}>
+              ${runtimeEquipmentProfiles.some(p => p.profile_id === runtimeEquipmentFlowProfileId) ? "" :
+                `<option value="" disabled selected>${escapeHtml(runtimeEquipmentFlowProfileId || "Profile")} · not listed</option>`}
+              ${profileOptions}
+            </select>
+          </label>
         </div>
       </div>
       <div class="runtime-equipment-flow-list">
@@ -5072,7 +5109,8 @@ function renderGraph(graph) {
     })
     .join("");
   graphCanvas.innerHTML = `
-    <div class="runtime-ide-canvas-world" style="width:${bounds.width}px;height:${bounds.height}px;transform:scale(${graphZoom});">
+    <div class="wb-map-extent">
+    <div class="runtime-ide-canvas-world" style="width:${bounds.width}px;height:${bounds.height}px;">
       <svg class="runtime-ide-edge-layer" viewBox="0 0 ${bounds.width} ${bounds.height}" ${review || controlView || activeGraph.metadata?.read_only ? `style="width:${bounds.width}px;height:${bounds.height}px" aria-label="${review ? "Proposed experiment route" : "Code-owned internal relationships"}"`:''} aria-hidden="${review || controlView || activeGraph.metadata?.read_only ? 'false':'true'}">
         <defs>
           <marker id="ide-arrow" markerWidth="14" markerHeight="12" refX="9.8" refY="5" orient="auto" markerUnits="userSpaceOnUse" overflow="visible">
@@ -5089,9 +5127,13 @@ function renderGraph(graph) {
       </svg>
       ${nodeMarkup}
     </div>
+    </div>
     ${scratch && !wiring.wires.length ? "" : edgeLegendMarkup(scratch ? [] : edges, moduleGraph, wiring)}
   `;
-  graphCanvas.style.minHeight = `${Math.max(460, Math.min(680, bounds.height * graphZoom + 96))}px`;
+  if (graphViewportTab !== activeGraphTabId) {
+    graphViewportTab = activeGraphTabId;
+    graphAutoFit = true;
+  }
   bindGraphLegendDrag();
   if (controlView && typeof AX4LABControlView !== "undefined") {
     const legend = graphCanvas.querySelector('[data-edge-legend] .runtime-ide-edge-legend-list');
@@ -5101,7 +5143,7 @@ function renderGraph(graph) {
       legend.parentElement.querySelector('.runtime-ide-edge-legend-head small').textContent = '5 areas · execution + internals';
     }
   }
-  updateCanvasViewHint(bounds);
+  layoutGraphViewport();
   if (wiring) graphCanvas.querySelectorAll("[data-authored-action-index]").forEach(el => {
     const inspect = event => {
       event.preventDefault();
@@ -5214,11 +5256,12 @@ function clientToWorldPoint(event) {
   const world = graphCanvas.querySelector(".runtime-ide-canvas-world");
   const canvasRect = graphCanvas.getBoundingClientRect();
   const worldRect = world?.getBoundingClientRect() || canvasRect;
+  const scale = editorScale();
   return {
-    x: Math.max(0, (event.clientX - worldRect.left) / graphZoom),
-    y: Math.max(0, (event.clientY - worldRect.top) / graphZoom),
-    canvasX: event.clientX - canvasRect.left + graphCanvas.scrollLeft,
-    canvasY: event.clientY - canvasRect.top + graphCanvas.scrollTop,
+    x: Math.max(0, (event.clientX - worldRect.left) / (graphZoom * scale)),
+    y: Math.max(0, (event.clientY - worldRect.top) / (graphZoom * scale)),
+    canvasX: (event.clientX - canvasRect.left) / scale + graphCanvas.scrollLeft,
+    canvasY: (event.clientY - canvasRect.top) / scale + graphCanvas.scrollTop,
   };
 }
 
@@ -5529,8 +5572,9 @@ function dragNode(event) {
   normalizeNodePositions(graph);
   const node = graph.nodes.find((item) => item.id === nodeDrag.nodeId);
   if (!node) return;
-  const dx = (event.clientX - nodeDrag.startX) / graphZoom;
-  const dy = (event.clientY - nodeDrag.startY) / graphZoom;
+  const scale = graphZoom * editorScale();
+  const dx = (event.clientX - nodeDrag.startX) / scale;
+  const dy = (event.clientY - nodeDrag.startY) / scale;
   node.position = { x: snapToGrid(nodeDrag.originX + dx), y: snapToGrid(nodeDrag.originY + dy) };
   setGraphJson(graph);
   const el = graphCanvas.querySelector(`[data-node-id="${CSS.escape(nodeDrag.nodeId)}"]`);
@@ -5570,10 +5614,10 @@ function endNodeDrag(event) {
 function canvasVisibleWorldRect() {
   if (!graphCanvas) return { x: 0, y: 0, width: 0, height: 0 };
   return {
-    x: Number(graphCanvas.scrollLeft || 0),
-    y: Number(graphCanvas.scrollTop || 0),
-    width: Math.max(1, Number(graphCanvas.clientWidth || 1) / Math.max(0.1, graphZoom)),
-    height: Math.max(1, Number(graphCanvas.clientHeight || 1) / Math.max(0.1, graphZoom)),
+    x: graphCanvas.scrollLeft / graphZoom,
+    y: graphCanvas.scrollTop / graphZoom,
+    width: graphCanvas.clientWidth / graphZoom,
+    height: graphCanvas.clientHeight / graphZoom,
   };
 }
 
@@ -5597,8 +5641,8 @@ function updateMiniMapViewport() {
 
 function centerCanvasOnWorldPoint(worldX, worldY) {
   if (!graphCanvas) return;
-  const targetLeft = Number(worldX || 0) - (Number(graphCanvas.clientWidth || 0) / Math.max(0.1, graphZoom)) / 2;
-  const targetTop = Number(worldY || 0) - (Number(graphCanvas.clientHeight || 0) / Math.max(0.1, graphZoom)) / 2;
+  const targetLeft = worldX * graphZoom - graphCanvas.clientWidth / 2;
+  const targetTop = worldY * graphZoom - graphCanvas.clientHeight / 2;
   graphCanvas.scrollLeft = Math.max(0, targetLeft);
   graphCanvas.scrollTop = Math.max(0, targetTop);
   updateMiniMapViewport();
@@ -5608,7 +5652,7 @@ function minimapWorldPointFromEvent(event) {
   const world = minimapOutput?.querySelector?.(".runtime-ide-minimap-world");
   if (!world) return null;
   const rect = world.getBoundingClientRect();
-  const scale = Number(world.dataset.scale || 1);
+  const scale = Number(world.dataset.scale || 1) * editorScale();
   return {
     x: Math.max(0, Math.min(rect.width, event.clientX - rect.left)) / Math.max(0.001, scale),
     y: Math.max(0, Math.min(rect.height, event.clientY - rect.top)) / Math.max(0.001, scale),
@@ -6216,7 +6260,7 @@ function renderExecutionInspector(node) {
   nodeInspector.innerHTML=`<div class="runtime-execution-inspector">
     <p>Executable owner graph · ${activeGraphTab()?.dirty?'unsaved draft; trace paint paused':`revision ${escapeHtml((graph.metadata.execution_graph_revision || 'unavailable').slice(0,12))}`}</p>
     <button class="btn tiny" id="ide-execution-reload">Reload backend definition</button>
-    <label>Add registered operation<select id="ide-execution-add-handler" class="text-input">${selectOptions(operations.map(item=>item.handler),'')}</select></label>
+    <label>Add registered operation<select id="ide-execution-add-handler" class="text-input" ${operations.length ? '' : 'disabled'}>${selectOptions(operations.map(item=>item.handler),'') || '<option value="">No registered operations</option>'}</select></label>
     <button class="btn tiny" id="ide-execution-add" ${operations.length?'':'disabled'}>Add operation</button>
     ${node?`<h3>${escapeHtml(node.id)}</h3><p>Status: ${escapeHtml(trace.statuses[node.id] || 'idle')}${trace.invocation?` · invocation ${escapeHtml(trace.invocation.slice(0,12))}`:''}</p>
     <label>Label<input id="ide-execution-label" class="text-input" value="${escapeHtml(node.label)}" /></label>
@@ -6356,7 +6400,6 @@ function renderNodeInspector() {
       <section class="runtime-node-inspector-card wide runtime-node-quick-actions">
         <span>
           <h3>Node Quick Actions</h3>
-          <small>common recovery and verification actions for the selected runtime node</small>
         </span>
         <div class="runtime-node-quick-action-row">
           <button type="button" class="btn tiny primary" data-node-recovery-action="dry-run" data-node-recovery-stage="${escapeHtml(stage || "idle")}" ${nodeDryRunDisabled}>Dry-run from node</button>
@@ -6436,7 +6479,7 @@ function renderNodeInspector() {
           <dt>Module config</dt><dd>${escapeHtml(codeMapping.modulePath)}</dd>
           <dt>Prompt path</dt><dd>${escapeHtml(codeMapping.promptPath)}</dd>
           <dt>Source file</dt><dd>${escapeHtml(codeMapping.sourcePath)}</dd>
-          <dt>ATR adapter</dt><dd>${escapeHtml(codeMapping.adapterPath)}</dd>
+          <dt>AX4LAB adapter</dt><dd>${escapeHtml(codeMapping.adapterPath)}</dd>
           <dt>Protocol</dt><dd>${escapeHtml(codeMapping.protocolContract)}</dd>
           <dt>Registry state</dt><dd><span class="runtime-node-status-pill ${escapeHtml(codeMapping.pendingRegistration ? "warn" : "ok")}">${escapeHtml(codeMapping.pendingRegistration ? "pending registration" : "allowlisted/configured")}</span></dd>
         </dl>
@@ -6444,6 +6487,7 @@ function renderNodeInspector() {
       </section>
     </div>
   `;
+  globalThis.AX4LABWorkbench?.groupEvidence(nodeInspector);
   if (node.stage && !activeRuntimeEdge) {
     transitionSource.value = node.stage;
     transitionTarget.value = next || transitionTarget.value;
@@ -6834,7 +6878,7 @@ async function loadGraphVersions() {
     result = await requestJson(`/api/${scope}/${encodeURIComponent(graphId)}/versions`);
   } catch (err) {
     if (tab === activeGraphTab() && graphVersionOutput.requestToken === token)
-      graphVersionOutput.innerHTML = `<div role="alert">${escapeHtml(String(err))} · Press Versions to retry.</div>`;
+      graphVersionOutput.innerHTML = `<div role="alert">${escapeHtml(String(err))} · Select Refresh versions to retry.</div>`;
     return;
   }
   if (tab !== activeGraphTab() || graphVersionOutput.requestToken !== token) return;
@@ -7251,8 +7295,16 @@ function openDeviceBridgeInternal(bridgeId, label) {
 function renderBridgeNodeInspector(node) {
   const data = node?.metadata?.contract || {};
   const kind = node?.metadata?.structure_kind || "";
-  const row = (label, value) => value == null || value === "" ? "" :
-    `<dt>${escapeHtml(label)}</dt><dd>${escapeHtml(typeof value === "object" ? compactJson(value) : value)}</dd>`;
+  const row = (label, value) => {
+    if (value == null || value === "") return "";
+    const items = Array.isArray(value) ? value : [value];
+    const lines = items.map(item => {
+      if (item?.id && Object.keys(item).every(key => key === "id" || key === "version"))
+        return escapeHtml([item.id, item.version].filter(Boolean).join("@"));
+      return escapeHtml(typeof item === "object" ? compactJson(item) : item);
+    });
+    return `<dt>${escapeHtml(label)}</dt><dd>${lines.join("<br>") || "—"}</dd>`;
+  };
   nodeInspector.innerHTML = `<div class="runtime-node-inspector-grid">
     <section class="runtime-node-inspector-card wide runtime-node-quick-actions">
       <button type="button" class="btn tiny" data-bridge-back>Back</button>
@@ -9967,10 +10019,15 @@ document.addEventListener("click", (event) => {
 document.addEventListener("keydown", handleRuntimeIdeKeydown);
 
 function openSettingsFocus() {
+  const tab = activeGraphTab();
+  if (["bridges","packages"].includes(tab?.kind)) return;
   globalThis.AX4LABWorkbench?.showPane("settings");
-  graphJson.scrollIntoView({ behavior: "smooth", block: "center" });
-  graphJson.focus();
-  log("Settings focus moved to graph/module config editors.", "ok");
+  if (!tab?.dirty && tab?.unfinishedJson == null && graphJson.settingsTab !== tab) {
+    graphJson.setSelectionRange(0, 0);
+    graphJson.scrollTop = graphJson.scrollLeft = 0;
+  }
+  graphJson.settingsTab = tab;
+  graphJson.focus({preventScroll:true});
 }
 
 function connectEventStream() {
@@ -10039,10 +10096,11 @@ transitionSource?.addEventListener("change", handleTransitionSourceChange);
 transitionTarget?.addEventListener("change", updateTransitionConditionPlaceholder);
 edgeConnectBtn.addEventListener("click", toggleEdgeConnectMode);
 edgeDeleteBtn.addEventListener("click", deleteSelectedEdge);
-zoomOutBtn.addEventListener("click", () => { graphZoom = Math.max(0.36, graphZoom - 0.1); renderGraph(parseGraphEditor()); });
+zoomOutBtn.addEventListener("click", () => setManualGraphZoom(graphZoom - 0.1));
 fitGraphBtn?.addEventListener("click", fitGraphToCanvas);
-zoomResetBtn.addEventListener("click", () => { graphZoom = 1; renderGraph(parseGraphEditor()); });
-zoomInBtn.addEventListener("click", () => { graphZoom = Math.min(1.8, graphZoom + 0.1); renderGraph(parseGraphEditor()); });
+zoomResetBtn.addEventListener("click", () => setManualGraphZoom(1));
+zoomInBtn.addEventListener("click", () => setManualGraphZoom(graphZoom + 0.1));
+if (graphCanvas && window.ResizeObserver) new ResizeObserver(layoutGraphViewport).observe(graphCanvas);
 recordLiveGateBtn?.addEventListener("click", () => recordActiveDryRunGate().catch((err) => { setRunLauncherStatus("warn", "gate failed", `<pre>${escapeHtml(String(err))}</pre>`); log(String(err), "error"); }));
 runTestBtn?.addEventListener("click", () => {
   if (runModeSelect.value !== "live") startRuntimeGraphFromIde().catch((err) => log(String(err), "error"));
@@ -10062,6 +10120,7 @@ resumeRunBtn?.addEventListener("click", () => controlRuntimeRun("resume").catch(
 stopRunBtn?.addEventListener("click", () => controlRuntimeRun("stop").catch((err) => log(String(err), "error")));
 settingsBtn?.addEventListener("click", openSettingsFocus);
 nodeSearchInput?.addEventListener("input", () => { nodeSearchQuery = nodeSearchInput.value || ""; renderGraphExplorer(activeGraph); });
+moduleSearchInput?.addEventListener("input", renderModuleCatalog);
 moduleSelect.addEventListener("change", () => openModuleGraphTab(moduleSelect.value || activeModuleId).catch((err) => log(String(err), "error")));
 graphCanvas?.addEventListener("dragover", (event) => {
   if (event.dataTransfer?.types?.includes("application/x-atr-module")) {

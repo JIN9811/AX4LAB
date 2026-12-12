@@ -9,7 +9,8 @@ const vm = require('node:vm');
 function harness(response) {
   const noop = () => {};
   const context = vm.createContext({
-    console, window: {}, planningMessageSubmitInFlight: false, liveBackendPlanningBusy: false,
+    console, window: {}, renderResearchReview: noop, acceptedRouteSession:null,
+    planningMessageSubmitInFlight: false, liveBackendPlanningBusy: false,
     planningThinkingCount: 0, liveQuickActionBusy: false, planningPendingSpecimenInput: null,
     planningMessageInput: {value: ''}, planningMessagesCache: [], planningDisplayedMessages: [],
     planningPendingRequestSeq: 0, planningPendingRequestIds: new Set(), PLANNING_RENDER_CACHE_LIMIT: 200,

@@ -2503,7 +2503,7 @@ def test_runtime_ide_page_and_main_entry_render() -> None:
     assert "Module Configuration Workspace" in management.text
     assert "module-management-config-nav" in management.text
     assert "data-mm-config-jump" in management.text
-    assert "edit config below, then validate/dry-run before Save Version" in management.text
+    assert "Validate and dry-run the draft before saving." in management.text
     assert "/static/module_management.js" in management.text
     assert 'module_management.js?v=' in management.text
 
@@ -2666,7 +2666,7 @@ def test_runtime_ide_page_and_main_entry_render() -> None:
     assert "runtime-event-approval-status" in css
     assert "module-management-list-state" in css
     assert "Select only" in module_js
-    assert "chips refocus a loaded module" in module_js
+    assert "data-load-chip" in module_js
     assert "jumpToConfigSection" in module_js
     assert "module-management-jump-focus" in css
     assert "module-management-config-nav" in css
@@ -2763,9 +2763,7 @@ def test_runtime_ide_page_and_main_entry_render() -> None:
     assert 'moduleSelect.addEventListener("change", () => openModuleGraphTab(moduleSelect.value || activeModuleId)' in js
     assert "graphConfigFingerprint" in js
     assert "activeDraftConfigDiff" in js
-    assert "readableFitMinZoom" in js
     assert 'view: ${percent}%' in js
-    assert "Fit graph viewport to readable" in js
     assert "runtime-ide-minimap-viewport" in js
     assert "centerCanvasOnWorldPoint" in js
     assert "beginMiniMapPan" in js

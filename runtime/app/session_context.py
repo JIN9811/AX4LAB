@@ -71,10 +71,10 @@ def lease(owner, *, editing=False):
 
 
 def local_scope(owner, session, run):
-    from app.chat_attachment_routes import attachment_options
+    from app.chat_attachment_routes import chat_options
     if not session or session != owner._planning_session_id or not run or run != owner._state.run_id:
         raise HTTPException(409, "This context belongs to another session or run.")
-    opts = attachment_options(owner)
+    opts = chat_options(owner)
     if not opts.get("local_recall"):
         raise HTTPException(409, "Earlier evidence requires an authorized local model.")
     principal = owner._deps.agent_context.knowledge_principal

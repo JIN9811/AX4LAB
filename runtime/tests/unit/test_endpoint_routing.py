@@ -9,6 +9,45 @@ import pytest
 from backends.vllm_client import VLLMBackend
 from backends.openai_client import OpenAIBackend
 from backends.model_router import ModelRouter
+from backends.nemoclaw_vllm_runtime import ManagedVLLMModel, NemoClawVLLMRuntime
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("node,expected", [("auto", True), ("192.0.2.9", False), ("changed", False)])
+async def test_reference_turn_only_follows_its_verified_local_container(monkeypatch, node, expected):
+    manager = NemoClawVLLMRuntime(
+        enabled=True, cluster_container="local-cluster", namespace="models",
+        node_host="auto" if node == "changed" else node,
+        models={"deployment-main": ManagedVLLMModel(deployment="gemma", node_port=31001)})
+
+    async def inspect(cmd, *, timeout_s):
+        assert "inspect" in cmd and cmd[-1] == "local-cluster"
+        if node == "changed" and "unix:///var/run/docker.sock" in cmd:
+            return "172.18.0.8"
+        return "172.18.0.2"
+
+    monkeypatch.setattr(manager, "_run", inspect)
+    backend = VLLMBackend(nemoclaw_runtime=manager)
+    backend._endpoint_routes = routes()
+    backend._endpoint_routes["first"].update(base_url="http://127.0.0.1:8001/v1", management_id="deployment-main")
+    seen = []
+    async def respond(request):
+        seen.append(str(request.url))
+        return httpx.Response(200, json={"choices": [{"message": {"content": "received"}}]})
+
+    original = httpx.AsyncClient
+    def client(**kwargs):
+        assert kwargs["trust_env"] is False and kwargs["follow_redirects"] is False
+        return original(transport=httpx.MockTransport(respond), **kwargs)
+    monkeypatch.setattr(httpx, "AsyncClient", client)
+    call = backend.complete(model="endpoint:first", system_prompt="s", user_prompt="u", reference_check=lambda: None)
+    if expected:
+        assert (await call).text == "received"
+        assert seen == ["http://172.18.0.2:31001/v1/chat/completions"]
+    else:
+        with pytest.raises(ValueError, match="destination"):
+            await call
+        assert not seen
 
 
 def routes():

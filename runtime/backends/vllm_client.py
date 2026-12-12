@@ -301,10 +301,15 @@ class VLLMBackend(BaseLLMBackend):
         if images and endpoint is not None and not endpoint.get('capabilities', {}).get('vision', False):
             raise ValueError('This endpoint is not configured for image input.')
         base_url = await self._base_url_for_model(model)
-        if reference_check is not None and (
-            not endpoint or base_url.rstrip("/") != endpoint["base_url"].rstrip("/")
-        ):
-            raise ValueError("Managed attachment destination differs from the registered endpoint.")
+        if reference_check is not None:
+            if not endpoint:
+                raise ValueError("Missing registered destination.")
+            if base_url.rstrip("/") != endpoint["base_url"].rstrip("/"):
+                target = endpoint.get("management_id")
+                if not (target and is_loopback_url(endpoint["base_url"])
+                        and isinstance(self._nemoclaw_runtime, NemoClawVLLMRuntime)
+                        and await self._nemoclaw_runtime.verifies_local_url(target, base_url)):
+                    raise ValueError("Managed attachment destination differs from the registered endpoint.")
 
         payload: dict[str, Any] = {
             "model": endpoint['model'] if endpoint is not None else model,
@@ -335,7 +340,7 @@ class VLLMBackend(BaseLLMBackend):
             headers["Authorization"] = f"Bearer {token}"
 
         # A consent-bound loopback request must not acquire an external proxy from the host environment.
-        local_transport = {"trust_env": False} if reference_check is not None and is_loopback_url(base_url) else {}
+        local_transport = {"trust_env": False} if reference_check is not None and is_loopback_url(endpoint["base_url"]) else {}
         timeout = (httpx.Timeout(self._timeout_s, read=response_timeout_s)
                    if response_timeout_s is not None else self._timeout_s)
         async with httpx.AsyncClient(timeout=timeout, follow_redirects=False, **local_transport) as client:

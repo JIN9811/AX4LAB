@@ -1,5 +1,5 @@
 ---
-{"topic_id":"packages-and-plans","owner":"documentation","source_refs":["system/modularity.md"],"source_revision":{"system/modularity.md":"a41e2241ded9fd8de5b6bbbc5abffc27e01361e77c21b111159e3ceeb8780cec"},"verified_at":"2026-09-29T00:00:00+09:00","applicability":"Public AX4LAB reference: packages-and-plans","status":"reviewed"}
+{"topic_id":"packages-and-plans","owner":"documentation","source_refs":["system/modularity.md"],"source_revision":{"system/modularity.md":"a41e2241ded9fd8de5b6bbbc5abffc27e01361e77c21b111159e3ceeb8780cec"},"verified_at":"2026-12-13T00:00:00+09:00","applicability":"Public AX4LAB reference: packages-and-plans","status":"reviewed"}
 ---
 
 # Packages and Plans — Configuration and Ownership
@@ -14,6 +14,10 @@ Modularity separates configuration from execution ownership. Importing a package
 | Experimental Package | Graph/agent references, attachments and detached setting drafts |
 | Orchestration Plan | Graph participants, conditions and handoffs |
 | Owner Plan | Supported Knowledge/Guardian configuration declarations |
+
+## Which version ran?
+
+The editable graph is a draft. Compare its module membership, package identities and applied configuration with the experiment record. The owner plan describes the allowed decision structure; an invocation records what happened within it. Editing a package draft is not evidence of a change to a running invocation.
 
 ## Connections
 

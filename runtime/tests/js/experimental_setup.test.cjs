@@ -238,7 +238,8 @@ test('a successor draft is labelled Confirm, never Retry for an older uncertain 
 
 function planningHarness(names, extras={}) {
   const source=fs.readFileSync(path.join(__dirname,'../../web/static/planning.js'),'utf8');
-  const ctx=vm.createContext({ExperimentalSetup:Setup,liveSetupSnapshot:null,liveSetupSessionId:'',liveSetupEditContext:null,
+  const ctx=vm.createContext({window:{},planningMessageInput:null,acceptedRouteSession:null,researchReviewDialog:null,
+    reviewActionPayload:()=>({}),ExperimentalSetup:Setup,liveSetupSnapshot:null,liveSetupSessionId:'',liveSetupEditContext:null,
     liveSetupTransportVersion:0,liveSetupAppliedVersion:0,liveSetupActionRequests:new Map(),liveSetupNotice:'',
     liveLastSession:{},planningSessionId:'tab-local',renderLiveExperimentSetupPanel:()=>{},renderLiveChatContextStrip:()=>{},
     ...extras});

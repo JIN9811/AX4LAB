@@ -237,12 +237,13 @@ function jumpToConfigSection(selector = "") {
     setConfigStatus(`section not found: ${selector || "unknown"}`, "warn");
     return;
   }
+  const raw = target.querySelector("details.runtime-module-raw-json");
+  if (raw) raw.open = true;
   target.scrollIntoView({ behavior: "smooth", block: "start" });
   target.classList.remove("module-management-jump-focus");
   void target.offsetWidth;
   target.classList.add("module-management-jump-focus");
   window.setTimeout(() => target.classList.remove("module-management-jump-focus"), 1500);
-  setConfigStatus(`focused ${selector}`, "ok");
 }
 
 function moduleUsageImpactMarkup(usage = [], options = {}) {
@@ -479,8 +480,7 @@ function renderLoadedStrip() {
   loadedStrip.innerHTML = loaded.length
     ? `
       <div class="module-management-loaded-title">
-        <strong>Loaded in management workspace</strong>
-        <small>chips refocus a loaded module; unload is only in Workbench actions</small>
+        <strong>Loaded</strong>
       </div>
       <div class="module-management-loaded-chip-row">
         ${loaded.map((module) => `<button type="button" class="module-management-loaded-chip" data-load-chip="${escapeHtml(module.id)}">${runtimeNodeIconMarkup(moduleIconName(module))}<span>${escapeHtml(module.label || module.id)}</span></button>`).join("")}
@@ -498,7 +498,7 @@ function renderModuleList() {
     const haystack = `${module.id} ${module.label || ""} ${module.category || ""} ${module.handler || ""}`.toLowerCase();
     return !q || haystack.includes(q);
   });
-  moduleCount.textContent = `${modules.length} modules`;
+  moduleCount.textContent = q ? `${filtered.length} of ${modules.length}` : `${modules.length} modules`;
   moduleListOutput.innerHTML = filtered.length
     ? filtered.map((module) => {
         const active = module.id === selectedModuleId ? " active" : "";

@@ -1,5 +1,5 @@
 ---
-{"topic_id":"knowledge-role","owner":"knowledge_agent","source_refs":["system/agents/knowledge_agent.md","system/knowledge/wiki_memory.md"],"source_revision":{"system/agents/knowledge_agent.md":"45cb60d59765d485ee653bb1ee18b5167c8c15d8e7f3e3592acca7a6107a9c9a","system/knowledge/wiki_memory.md":"d0175eafee9ed4635f30ead2b838cc5f877db3faff6e9484bb7fcf8a364b6210"},"verified_at":"2026-09-29T00:00:00+09:00","applicability":"Public AX4LAB reference: knowledge-role","status":"reviewed"}
+{"topic_id":"knowledge-role","owner":"knowledge_agent","source_refs":["system/agents/knowledge_agent.md","system/knowledge/wiki_memory.md"],"source_revision":{"system/agents/knowledge_agent.md":"15893fa45a36d0d25c495015ce20a9f7f4fa6b349580f30e4bfa7d64d9347739","system/knowledge/wiki_memory.md":"d295406dcd5e3e6152855faca5eece2fce11ceb36d805a3a1a09922a00ef7f1a"},"verified_at":"2026-12-13T00:00:00+09:00","applicability":"Public AX4LAB reference: knowledge-role","status":"reviewed"}
 ---
 
 # Knowledge Agent — Source-Backed Context
@@ -11,6 +11,10 @@ Knowledge curates sources under the supplied scope and records their provenance 
 ## Overview
 
 Knowledge (KNW) inspects, searches, reads and curates experimental evidence, literature and records for other agents. It does not replace Analysis calculations or BO selection, authorize device work or approve settings.
+
+## How a source becomes useful
+
+Start with the source and the question it can answer. A manual can describe a file format; a run-bound measurement is needed to establish the recorded value. Keep the source identifier and scope with each claim. A retrieved excerpt is not proof that a model used it, and an experiment note is not automatically a general operating rule.
 
 ## Work within an experiment
 

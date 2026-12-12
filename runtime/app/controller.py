@@ -44,7 +44,7 @@ from contextvars import ContextVar
 
 import httpx
 
-from agents.base_agent import AgentContext, primary_planning_backend
+from agents.base_agent import AgentContext, primary_planning_backend, live_route
 from agents.execution_graph import EXECUTION_TRACE_SCHEMA
 from agents.harness.projection import (current_task_event_payload, is_task_identifier, project_task_metadata,
                                        task_event_message, task_event_type)
@@ -54,7 +54,7 @@ from agents.registry import AgentRegistry
 from agents.core.orchestrator.capabilities import OwnerCatalog
 from agents.core.orchestrator.decision import classify_chat_request
 from agents.core.knowledge.context import build_reference_context, mark_reference_delivered, record_reference_use
-from app.chat_attachment_routes import attachment_options
+from app.chat_attachment_routes import chat_options
 from app import session_context, session_context_window
 from app.planning_evidence import EvidenceRecall, document_span, recent_origins
 from fastapi import HTTPException
@@ -3366,6 +3366,9 @@ class MainController:
             entry = {**entry, "input_source": "test_scenario"}
         self._seed_planning_transcript_count()
         stored = self._json_safe_planning_message(entry)
+        if route := live_route():
+            stored["live_route_revision"] = route["route_revision"]
+            stored["live_run_id"] = self._state.run_id
         index = self._planning_message_total
         stored.setdefault("message_id", f"planning-msg-{index + 1:06d}")
         stored["transcript_index"] = index
@@ -3448,6 +3451,8 @@ class MainController:
             result["attachment"] = {k: entry["attachment"].get(k) for k in ("filename", "mime_type", "size_bytes", "sha256")}
         if entry.get("knowledge_request") is True:
             result["knowledge_request"] = True
+        if entry.get("memory_management") is True:
+            result["memory_management"] = True
         if entry.get("research_advice_only") is True:
             result["research_advice_only"] = True
         report = entry.get("research_advice")
@@ -3651,6 +3656,8 @@ class MainController:
             return {}
         entry = {**entry, **cls._classify_planning_message(entry)}
         scalar_keys = (
+            "live_route_revision",
+            "live_run_id",
             "role",
             "content",
             "timestamp",
@@ -4238,8 +4245,10 @@ class MainController:
             edit = projection(self, session_id)
             if edit:
                 state["campaign_objective_review"] = edit
+        destination = chat_options(self)
         return {
-            "attachment_options": attachment_options(self),
+            "attachment_options": destination,
+            "chat_options": destination,
             "messages": page["messages"],
             "message_total": page["message_total"],
             "messages_loaded": page["messages_loaded"],
@@ -6040,7 +6049,8 @@ class MainController:
 
     async def _planning_message_in_session(self, *, message, goal, backend, constraints, session_id, setup_context,
                                            expected_pending_id, automatic_input):
-        planning_backend = (backend or self._deps.agent_context.active_backend).strip().lower()
+        destination = live_route()
+        planning_backend = (destination["provider"] if destination else backend or self._deps.agent_context.active_backend).strip().lower()
         self._ensure_planning_intro()
         constraints = deepcopy(constraints or {})
         self._planning_setup_projection()
@@ -6060,6 +6070,13 @@ class MainController:
             return {"ok": False, "message": "Pending request changed. Review the current request before replying.",
                     "session": self.planning_snapshot()}
         pending = scope["pending"]
+        if (not pending and setup_context is None and not automatic_input and not constraints.get("design_workspace_selection")
+                and re.fullmatch(r"(?:안녕(?:하세요)?|(?:ㅎㅇ){1,3}|hello|hi|hey)[!.?~ ]*", clean_message, re.I)):
+            greeting = ("안녕하세요! AX4LAB에서 어떤 실험을 준비할까요?" if not clean_message.isascii()
+                        else "Hello! What experiment would you like to plan in AX4LAB?")
+            self._record_planning_message({"role": "operator", "content": clean_message})
+            await self._append_planning_message({"role": "orchestrator", "content": greeting, "ok": True})
+            return {"ok": True, "message": greeting, "session": self.planning_snapshot(session_id=session_id)}
         local_evidence = None
         campaign_enabled = False
         if (verification_kit_enabled() and session_id == self._planning_session_id
@@ -6088,13 +6105,16 @@ class MainController:
             from knowledge.chat_memory import manage_memory
             memory_result = manage_memory(self, clean_message, session_id)
             if memory_result is not None:
-                self._record_planning_message({'role': 'operator', 'content': clean_message, 'knowledge_request': True})
-                await self._append_planning_message({'role': 'orchestrator', 'content': memory_result['answer'],
-                    'knowledge_request': True, 'ok': memory_result['ok'],
+                # Memory management is display-only. Do not rebroadcast it on the
+                # shared event stream or supply it as conversation to any model.
+                self._record_planning_message({'role': 'operator', 'content': clean_message,
+                    'knowledge_request': True, 'memory_management': True})
+                self._record_planning_message({'role': 'orchestrator', 'content': memory_result['answer'],
+                    'knowledge_request': True, 'memory_management': True, 'ok': memory_result['ok'],
                     'memory_receipt': memory_result.get('memory_receipt')})
                 return {**memory_result, 'message': memory_result['answer'], 'session': self.planning_snapshot(session_id=session_id)}
             origins = recent_origins(self, session_id)
-            if origins and attachment_options(self).get("local_recall"):
+            if origins and chat_options(self).get("local_recall"):
                 try:
                     local_evidence = EvidenceRecall.open(self, session_id)
                 except HTTPException:
@@ -6322,8 +6342,10 @@ class MainController:
         if intake_scope != self._planning_intake_scope():
             return {"ok": False, "message": "Request scope changed; retry after refresh.", "session": self.planning_snapshot(session_id=session_id)}
         scoped = attachment is not None or recall is not None
+        destination = live_route()
         reference = build_reference_context(self._deps.agent_context, consumer="orchestrator_agent", query=message,
-            include_private=not scoped, run_id=self._state.run_id, loop_id=str(self._state.loop_count))
+            include_private=not scoped and (not destination or destination["local_recall"]),
+            run_id=self._state.run_id, loop_id=str(self._state.loop_count))
         memory_receipt = None
         memory_pending_command = None
         memory_text = self._explicit_memory_text(message) if not scoped else None
@@ -6403,7 +6425,11 @@ class MainController:
             packet["policy"] = "Use the attached evidence and supplied references. Return the requested JSON."
             packet["response_schema"]["attachment_sha256"] = meta["sha256"]
             if excerpt:
-                packet["response_schema"]["document_quote"] = "Optional exact document quote also present verbatim in answer, up to 400 characters."
+                packet["response_schema"]["document_quote"] = (
+                    "Use null for a paraphrase. Otherwise copy a short literal substring of your final answer "
+                    "that also occurs exactly in document_text (1-400 characters). Never add a label, "
+                    "punctuation or surrounding text missing from the answer. If unsure return null."
+                )
             options = {"images": images, "reference_check": check_attachment_context}
         elif recall is not None:
             def check_target():
@@ -7225,7 +7251,7 @@ class MainController:
         count = min(limit, session_context_window.MAX_RECENT_ROWS)
         if count <= 0:
             return empty
-        rows = session_context_window.reusable_rows(self, self._planning_messages[-count:])
+        rows = session_context_window.model_rows(self, self._planning_messages[-count:])
         remaining = session_context_window.MAX_RECENT_UTF8_BYTES
         lines = []
         # Keep the most recent turns under the wire budget, then return them in dialogue order.

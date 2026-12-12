@@ -386,7 +386,16 @@ class NemoClawVLLMRuntime:
             "unavailable_replicas": int(status.get("unavailableReplicas", 0) or 0),
         }
 
-    async def _resolve_node_host(self) -> str:
+    async def verifies_local_url(self, model: str, url: str) -> bool:
+        """Bind an operator-reviewed local alias to this host's managed service."""
+        target = self._models.get(model)
+        if not self.enabled or target is None or self._node_host.lower() != "auto":
+            return False
+        # Recheck locally: the default Docker context may point at a remote host.
+        host = await self._resolve_node_host(local_only=True)
+        return url == f"http://{host}:{target.node_port}/v1"
+
+    async def _resolve_node_host(self, *, local_only: bool = False) -> str:
         if self._node_host.lower() != "auto":
             return self._node_host
         # Docker may change the address after a restart. Inspect on each request;
@@ -394,6 +403,7 @@ class NemoClawVLLMRuntime:
         out = await self._run(
             [
                 "docker",
+                *(["-H", "unix:///var/run/docker.sock"] if local_only else []),
                 "inspect",
                 "-f",
                 '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{"\\n"}}{{end}}',

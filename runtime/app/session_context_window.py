@@ -85,6 +85,19 @@ def reusable_rows(owner, rows, *, first=None):
             and row["transcript_index"] >= first]
 
 
+def model_rows(owner, rows):
+    """UI transcripts may span runs; model inputs must not cross Live destinations."""
+    from agents.base_agent import live_route
+    route = live_route()
+    revision = route["route_revision"] if route else None
+    return [
+        row for row in reusable_rows(owner, rows)
+        if isinstance(row, dict) and not row.get("memory_management")
+        and row.get("live_route_revision") == revision
+        and (not route or row.get("live_run_id") == owner._state.run_id)
+    ]
+
+
 def verify_cursor(owner, expected):
     if expected != owner._planning_message_total or not expected:
         raise HTTPException(409, "The conversation changed or is empty. Refresh before clearing.")

@@ -1,5 +1,5 @@
 ---
-{"topic_id":"bo-role","owner":"bo_agent","source_refs":["system/agents/bo_agent.md"],"source_revision":{"system/agents/bo_agent.md":"7a84280d0d317523f6ffe442981c199ec0b1d1539465e8d79a7f405f7a9bf8b2"},"verified_at":"2026-09-29T00:00:00+09:00","applicability":"Public AX4LAB reference: bo-role","status":"reviewed"}
+{"topic_id":"bo-role","owner":"bo_agent","source_refs":["system/agents/bo_agent.md"],"source_revision":{"system/agents/bo_agent.md":"7a84280d0d317523f6ffe442981c199ec0b1d1539465e8d79a7f405f7a9bf8b2"},"verified_at":"2026-12-13T00:00:00+09:00","applicability":"Public AX4LAB reference: bo-role","status":"reviewed"}
 ---
 
 # Bayesian Optimization Agent — Initial and Next Designs
@@ -11,6 +11,10 @@ BO reviews the supplied strategy and numerical results. The active request owns 
 ## Overview
 
 BO calculates design coordinates from the declared parameter space and valid objective observations. The LLM selects bounded strategies/tools and reviews results; LHS and numerical optimization tools determine exact coordinates. Model prose cannot rewrite them.
+
+## The last approved cycle
+
+At the end of a finite cycle contract, BO can include the last eligible measurement in a final GP fit. The final report may show an acquisition surface without issuing a next-design request. If there are too few distinct usable observations, check the reported limitation instead of interpreting an absent posterior as a zero prediction.
 
 ## Initial LHS and subsequent BO
 

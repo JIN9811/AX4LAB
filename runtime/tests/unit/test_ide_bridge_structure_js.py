@@ -8,7 +8,7 @@ def test_bridge_projection_uses_shared_canvas_and_safe_common_inspector():
     root = Path(__file__).resolve().parents[2]
     source = (root / "web/static/runtime_ide.js").read_text()
     functions = "\n".join(("async " if f"async function {name}(" in source else "") + _extract_function(source, name) for name in (
-        "renderDeviceBridges", "renderBridgeNodeInspector", "beginNodeDrag", "beginPortConnect",
+        "isAuthoredReviewTab", "renderDeviceBridges", "renderBridgeNodeInspector", "beginNodeDrag", "beginPortConnect",
         "removeGraphNodeFromDraft", "applyTransitionEdit", "deleteSelectedEdge",
         "validateGraph", "compileGraph", "dryRunGraph", "saveGraph", "saveBridgeCustomActionDescriptor",
         "addCatalogModuleToCanvas", "addCatalogModuleAsGraphNode",
@@ -22,7 +22,7 @@ const packageCatalogPayload={schema:'ax4lab.package_catalog.v1',ok:true,
     ui:{workspace:'//external.invalid'},providers:[{id:'bambu',component:'internal.bambu'}]}]};
 const experimentalPackageRefs=[{id:'specimen',version:'1.0.0'}];
 const latestStateSnapshot={runtime_ide_contract:{device_bridges:[{id:'robot',label:'Robot'}]}};
-const tab={kind:'bridges'}, activeGraphTab=()=>tab;
+const tab={kind:'bridges'}, activeGraphTab=()=>tab, agentReviewWatch=null;
 const cloneConfig=value=>JSON.parse(JSON.stringify(value));
 let activeGraph=null;
 const renderGraph=graph=>{activeGraph=graph};
@@ -37,6 +37,10 @@ renderDeviceBridges();
 assert.equal(activeGraph.id,'device-bridge-plane');
 assert.ok(activeGraph.nodes.some(n=>n.label==='Robot'));
 assert.ok(!activeGraph.nodes.some(n=>n.label==='bambu'));
+renderBridgeNodeInspector({label:'Specimen',metadata:{structure_kind:'package',contract:{
+  bridge_modules:[{id:'fleet',version:'1.0.0'},{id:'<script>bad</script>',version:'1.1.0'}]}}});
+assert.ok(nodeInspector.innerHTML.includes('fleet@1.0.0'));
+assert.ok(nodeInspector.innerHTML.includes('&lt;script&gt;bad&lt;/script&gt;@1.1.0'));
 renderBridgeNodeInspector(activeGraph.nodes.find(n=>n.kind==='bridge'));
 assert.ok(nodeInspector.innerHTML.includes('runtime-node-inspector-card'));
 assert.ok(!nodeInspector.innerHTML.includes('<script>'));

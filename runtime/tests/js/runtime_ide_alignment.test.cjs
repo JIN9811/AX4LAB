@@ -11,6 +11,37 @@ function load(ctx,...names) {
   return ctx;
 }
 const operator=require('../../web/static/operator_interaction.js');
+test('module search preserves draggable records and never filters the source registry',()=>{
+  const templateListOutput={querySelectorAll:()=>[],set textContent(value){this.innerHTML=value}};
+  const ctx=load({templateListOutput,moduleSearchInput:{value:'  DESIGN_AGENT '},
+    availableModules:[{id:'dsn',label:'Design',handler:'agent.design_agent',category:'experiment'},
+      {id:'spc',label:'Specimen',handler:'agent.maker',category:'production'}],
+    deepLinkModuleId:()=>'',runtimeNodeIconMarkup:()=>'',moduleIconName:()=>'',escapeHtml:String},'renderModuleCatalog');
+  ctx.renderModuleCatalog();
+  assert.match(templateListOutput.innerHTML,/draggable="true".*data-module-catalog-id="dsn"/);
+  assert.doesNotMatch(templateListOutput.innerHTML,/data-module-catalog-id="spc"/);
+  ctx.moduleSearchInput.value='missing';
+  ctx.renderModuleCatalog();
+  assert.doesNotMatch(templateListOutput.innerHTML,/draggable=/);
+  ctx.moduleSearchInput.value='';
+  ctx.renderModuleCatalog();
+  assert.equal(templateListOutput.innerHTML.match(/draggable="true"/g).length,2);
+});
+test('opening Graph settings starts at the top without moving an unfinished draft cursor',()=>{
+  const graphJson={value:'{ "example": 12 }',selectionStart:17,scrollTop:500,
+    setSelectionRange(s){this.selectionStart=s},focus(){},scrollIntoView(){}};
+  const tab={};
+  const ctx=load({graphJson,activeGraphTab:()=>tab,log(){}},'openSettingsFocus');
+  ctx.openSettingsFocus();
+  assert.equal(graphJson.selectionStart,0);
+  assert.equal(graphJson.scrollTop,0);
+  graphJson.selectionStart=8;
+  graphJson.scrollTop=70;
+  tab.unfinishedJson=graphJson.value;
+  ctx.openSettingsFocus();
+  assert.equal(graphJson.selectionStart,8);
+  assert.equal(graphJson.scrollTop,70);
+});
 test('recorded approvals cannot become current decisions; duplicate answers are suppressed',async()=>{
   const calls=[];
   const ctx=load({currentRunId:'now',latestStateSnapshot:{state:{run_id:'now'}},

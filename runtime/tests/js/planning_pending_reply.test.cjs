@@ -8,7 +8,7 @@ function deferred() { let resolve,reject;const promise=new Promise((a,b)=>{resol
 function setup() {
   const network=deferred();let calls=0;
   const c=vm.createContext({URLSearchParams,Set,Number,String,Boolean,
-    window:{location:{search:'?auto=1'}},liveLastSession:{message_total:0},
+    window:{location:{search:'?auto=1'},performance:{getEntriesByType:()=>[{type:'navigate'}]}},liveLastSession:{message_total:0},
     document:{body:{classList:new Set()}},liveRuntimeTitle:{classList:new Set()},
     liveOrchestratorReady:false,planningChatStatus:{},compactText:s=>s,liveHumanizeStatus:s=>s,
     planningBootstrapStarted:false,planningMessageSubmitInFlight:false,planningMessagesCache:[],
@@ -22,7 +22,10 @@ function setup() {
   c.applyPlanningSession=session=>{c.liveLastSession=session;c.renderPlanningMessages([...c.planningMessagesCache,...(session.messages||[])]);};
   c.pushPlanningThinking=()=>c.planningThinkingCount++;
   c.popPlanningThinking=()=>c.planningThinkingCount--;
-  c.refreshPlanningState=async()=>{throw new Error('offline');};
+  c.refreshPlanningState=async({background})=>{
+    if (!background) throw new Error('offline');
+    return c.liveLastSession;
+  };
   vm.runInContext(part('setLiveOrchestratorReady(', 'function relativeTimeLabel(')
     +part('createPlanningPendingMessage(', 'function mergePlanningMessages(')
     +part('sendPlanningMessage(', 'function collectPlanningContextPayload(', 'async function ')

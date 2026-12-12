@@ -1,5 +1,5 @@
 ---
-{"topic_id":"analysis-role","owner":"analysis_agent","source_refs":["system/agents/analysis_agent.md"],"source_revision":{"system/agents/analysis_agent.md":"5337a2e66829045faaec2161705a3c0904f69f6cdbcc1a21ecdcbe3f42b877de"},"verified_at":"2026-09-29T00:00:00+09:00","applicability":"Public AX4LAB reference: analysis-role","status":"reviewed"}
+{"topic_id":"analysis-role","owner":"analysis_agent","source_refs":["system/agents/analysis_agent.md"],"source_revision":{"system/agents/analysis_agent.md":"b11a92a43d9dc61492b7e7030d5908dc9c120acf3259b5d4051b010a079c6ae7"},"verified_at":"2026-12-13T00:00:00+09:00","applicability":"Public AX4LAB reference: analysis-role","status":"reviewed"}
 ---
 
 # Analysis Agent — Measurements and Objectives
@@ -11,6 +11,10 @@ Analysis interprets supplied measurement evidence using the run-bound objective,
 ## Overview
 
 Analysis (ANL) converts measurement files into curves, physical metrics and objective evaluations. Its scope is experimental-data postprocessing: it performs no FEM/CAE analysis or device actuation and has no device bridge dependency.
+
+## Which mass belongs to this result?
+
+Read the mass source on the approved objective before interpreting SEA. Where a CAS measurement is required, tare and gross records must come from the same profile revision and connection session. Transfer evidence can corroborate the specimen identity but cannot replace the scale reading. If mass is unavailable, the force curve may still be useful without a valid SEA value.
 
 ## Processing
 

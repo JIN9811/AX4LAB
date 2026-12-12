@@ -1,5 +1,5 @@
 ---
-{"topic_id":"test-modes","owner":"documentation","source_refs":["system/runtime/test_mode.md","system/agents/specimen_agent.md"],"source_revision":{"system/runtime/test_mode.md":"7b665c056656b0932a2bf381ec2bd13e03f645116ea4e144acb537ef8fa5ff05","system/agents/specimen_agent.md":"df51704cfb1fd7c80d531faa3c61ad70fa7ae8f57d38c5fa4df4f6221ac84950"},"verified_at":"2026-09-29T00:00:00+09:00","applicability":"Public AX4LAB reference: test-modes","status":"reviewed"}
+{"topic_id":"test-modes","owner":"documentation","source_refs":["system/runtime/test_mode.md","system/agents/specimen_agent.md"],"source_revision":{"system/runtime/test_mode.md":"7b665c056656b0932a2bf381ec2bd13e03f645116ea4e144acb537ef8fa5ff05","system/agents/specimen_agent.md":"e9a01f75166aa14016301d5e8f60db2648505651a2b6e3996f6c26a31d946acf"},"verified_at":"2026-12-13T00:00:00+09:00","applicability":"Public AX4LAB reference: test-modes","status":"reviewed"}
 ---
 
 # Test Modes — Scenarios and Physical Effects
@@ -13,6 +13,10 @@ Test scenarios use the normal Orchestrator conversation, Setup updates and execu
 | Physical print | Full print, cooling and autoejection | Physical by default; inspect saved profiles |
 
 Installed-printer mode omits the print body and cooling wait, but ejection commands can still actuate hardware. Mixed profiles retain existing boundaries such as separate transfer confirmation.
+
+## What to check before comparing trials
+
+Read the saved device modes as well as the scenario label. A virtual printer or a skipped print body says nothing about whether the remaining transfer and test stages are physical. In results, distinguish supplied measurements from synthetic test data before comparing objectives.
 
 ## Example requests
 

@@ -1,10 +1,14 @@
 ---
-{"topic_id":"agent-contracts","owner":"agent-architecture","source_refs":["system/agents/agent_api_connection_matrix.md","system/runtime/three_level_control_model.md","system/modularity.md"],"source_revision":{"system/agents/agent_api_connection_matrix.md":"e4d50b413a009f3f05a23f308fc9ce36477e2d96744ba43c3b0bbeda7f575643","system/runtime/three_level_control_model.md":"bfe3509e7f6e6bfcf8173085fd7e5482bd43b190cf371a3a1a5c1dd5595b7292","system/modularity.md":"a41e2241ded9fd8de5b6bbbc5abffc27e01361e77c21b111159e3ceeb8780cec"},"verified_at":"2026-09-29T00:00:00+09:00","applicability":"Public AX4LAB reference: agent-contracts","status":"reviewed"}
+{"topic_id":"agent-contracts","owner":"agent-architecture","source_refs":["system/agents/agent_api_connection_matrix.md","system/runtime/three_level_control_model.md","system/modularity.md"],"source_revision":{"system/agents/agent_api_connection_matrix.md":"3cfdf2a3fb30552f5be25b25e504eea7e92bbd67a612a579a9a3578b6d228de5","system/runtime/three_level_control_model.md":"581b7287f2423c0cb12f40453a02eed1e92697b08e7b22265d13631d6b9e151f","system/modularity.md":"a41e2241ded9fd8de5b6bbbc5abffc27e01361e77c21b111159e3ceeb8780cec"},"verified_at":"2026-12-13T00:00:00+09:00","applicability":"Public AX4LAB reference: agent-contracts","status":"reviewed"}
 ---
 
 # Agent Contracts — Roles and Handoffs
 
 A handoff identifies the run, specimen, conditions, outputs and evidence—not just completion. Each downstream owner validates the result against its own contract.
+
+## Follow one specimen
+
+Trace the candidate ID from Design to the specimen and its manufacturing receipt. During transfer, check the selected robot task revision and corresponding robot run. Then match the measurement export and objective to that same specimen. A successful step in one owner is input to the next review, not a substitute for its result.
 
 ## What each owner provides
 

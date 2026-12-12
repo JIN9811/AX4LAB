@@ -1,6 +1,75 @@
 """Bounded Chat management grammar; identity and grants only come from the server."""
+import hashlib
+import os
 import re
+import secrets
+import tempfile
+from pathlib import Path
 from uuid import uuid4
+
+from knowledge.context_service import KnowledgePrincipal
+
+
+class BrowserMemory:
+    """An opt-in capability for a separate Chat namespace, never a workspace login."""
+
+    def __init__(self, service, token, *, remote_route=""):
+        self.service = service
+        self.memory = service.memory
+        self.root = self.memory.root / "chat_profiles"
+        self.remote_route = remote_route
+        self._bind(token)
+
+    def _bind(self, token):
+        self.token = token if re.fullmatch(r"[0-9a-f]{64}", token or "") else secrets.token_hex(32)
+        self.subject = "chat-" + hashlib.sha256((self.token + self.remote_route).encode("ascii")).hexdigest()
+        self.path = self.root / self.subject
+
+    def revision(self):
+        try:
+            return self.path.read_text(encoding="ascii")
+        except FileNotFoundError:
+            return ""
+
+    def set_enabled(self, enabled):
+        if not self.path.is_file():
+            if not enabled:
+                return ""
+            # Never adopt an unissued cookie as a new profile.
+            self._bind(None)
+        revision = secrets.token_hex(16) if enabled else ""
+        self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=self.root, mode="w", delete=False) as f:
+            f.write(revision)
+        os.replace(f.name, self.path)
+        return revision
+
+    def principal(self, revision):
+        if not revision or not secrets.compare_digest(self.revision(), revision):
+            raise PermissionError("Memory settings changed. Open Memory again.")
+        return KnowledgePrincipal(self.subject, local_model_consent=not self.remote_route,
+                                  remote_model_consent=bool(self.remote_route))
+
+    def items(self, revision):
+        principal = self.principal(revision)
+        page = self.service.query(principal, "", consumer="live_chat", limit=20,
+                                  filters={"corpora":["private_memory"], "memory":{"kind":"preference"}},
+                                  model_target="remote" if self.remote_route else "local")
+        return [{key: row[key] for key in ("record_id", "revision", "content")} for row in page["items"]]
+
+    def save(self, revision, text):
+        principal = self.principal(revision)
+        if len(self.items(revision)) >= 20:
+            raise ValueError("Forget a saved preference before adding another.")
+        proposal = self.memory.command(principal, action="propose", idempotency_key=uuid4().hex,
+            payload={"kind":"preference", "scope": proposal_scope(text, principal), "explicit":True,
+                     "content":text, "source_refs":["chat:confirmed-preference"]})
+        self.memory.command(principal, action="confirm", target_id=proposal["record_id"],
+                            expected_revision=proposal["revision"], payload={}, idempotency_key=uuid4().hex)
+
+    def forget(self, revision, record_id, expected_revision):
+        self.memory.command(self.principal(revision), action="forget", target_id=record_id,
+                            expected_revision=expected_revision, payload={}, idempotency_key=uuid4().hex)
 
 _ID = r'(mem-[0-9a-f]{32})'
 _READ = re.compile(r'(?:read|show) memory ' + _ID + r'\s*$', re.I)

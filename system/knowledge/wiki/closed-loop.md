@@ -1,10 +1,14 @@
 ---
-{"topic_id":"closed-loop","owner":"documentation","source_refs":["system/agents/agent_api_connection_matrix.md","system/agents/equipment_agent.md","system/agents/bo_agent.md","system/agents/orchestrator_agent.md"],"source_revision":{"system/agents/agent_api_connection_matrix.md":"e4d50b413a009f3f05a23f308fc9ce36477e2d96744ba43c3b0bbeda7f575643","system/agents/equipment_agent.md":"fe5de4b2313a048aa757c479b3b51fa69469c4ac9cabef097d361bd2c44cf69d","system/agents/bo_agent.md":"7a84280d0d317523f6ffe442981c199ec0b1d1539465e8d79a7f405f7a9bf8b2","system/agents/orchestrator_agent.md":"2888451d18c8742c9f88f9f976f2fc3439507d1527cc73519fe74804b92c7964"},"verified_at":"2026-09-29T00:00:00+09:00","applicability":"Public AX4LAB reference: closed-loop","status":"reviewed"}
+{"topic_id":"closed-loop","owner":"documentation","source_refs":["system/agents/agent_api_connection_matrix.md","system/agents/equipment_agent.md","system/agents/bo_agent.md","system/agents/orchestrator_agent.md"],"source_revision":{"system/agents/agent_api_connection_matrix.md":"3cfdf2a3fb30552f5be25b25e504eea7e92bbd67a612a579a9a3578b6d228de5","system/agents/equipment_agent.md":"bd3f0aa3a8aaccb5f763b48feaeb3b85b921e875c8f4006e63d784dc5d646361","system/agents/bo_agent.md":"7a84280d0d317523f6ffe442981c199ec0b1d1539465e8d79a7f405f7a9bf8b2","system/agents/orchestrator_agent.md":"6831b39660b4939324c3fe1854a3f50d6520c53a036cf9ea1f76dfa5f1b64725"},"verified_at":"2026-12-13T00:00:00+09:00","applicability":"Public AX4LAB reference: closed-loop","status":"reviewed"}
 ---
 
 # Closed Loop — From Specimen to Next Design
 
 The experiment cycle turns agreed conditions into a specimen and measurements, then feeds the results into the next design. Actual graph transitions and owner gates govern execution, not a simplified sequence diagram.
+
+## Why a cycle count can differ from an observation count
+
+One cycle can contain a recovery attempt, several owner calls and many artifacts. Only measurements accepted against the objective enter the eligible observation set. On the last approved cycle, BO assesses that set without scheduling an extra specimen; Guardian and run completion still have their own outcomes.
 
 ## One cycle
 

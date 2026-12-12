@@ -1,5 +1,5 @@
 ---
-{"topic_id":"guardian-role","owner":"guardian_agent","source_refs":["system/agents/guardian_agent.md","system/device_bridges/plc_safety_bridge.md"],"source_revision":{"system/agents/guardian_agent.md":"7d67c87c563e44a225901f6e800c259fe0bf0a2335753038210bbe2600bdcc25","system/device_bridges/plc_safety_bridge.md":"ea74d0d8d765ee1f68ad3bf37f759eed30ad03c1d7a18789a1835cc2aa54e60a"},"verified_at":"2026-09-29T00:00:00+09:00","applicability":"Public AX4LAB reference: guardian-role","status":"reviewed"}
+{"topic_id":"guardian-role","owner":"guardian_agent","source_refs":["system/agents/guardian_agent.md","system/device_bridges/plc_safety_bridge.md"],"source_revision":{"system/agents/guardian_agent.md":"f199a4bff14d182ffa88d1971ea7655799ef2da90d9eb3c4b70a7123be7a37d9","system/device_bridges/plc_safety_bridge.md":"cb6f97857c97f14ec59919cc77700e8b55ba4e2da660a445aaab8181ef881588"},"verified_at":"2026-12-13T00:00:00+09:00","applicability":"Public AX4LAB reference: guardian-role","status":"reviewed"}
 ---
 
 # Guardian Agent — Progression and Safety Boundaries
@@ -11,6 +11,10 @@ Guardian reviews current scoped safety, policy and execution evidence. Determini
 ## Overview
 
 Guardian (GRD) evaluates policy, risk, health, evidence, approval and stop conditions to produce proceed, review, stop or error outcomes. It remains a core platform owner, distinct from ORC planning and bridges that perform physical stops.
+
+## Reading a stop after recovery
+
+Compare the current gate, owner report and run identity with the incident timeline. A previously resolved incident remains visible for audit. That history cannot replace a fresh check of a current blocker, and an empty incident list is not evidence that a physical stop has cleared.
 
 ## Two decision layers
 

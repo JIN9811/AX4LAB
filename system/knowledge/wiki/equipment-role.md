@@ -1,5 +1,5 @@
 ---
-{"topic_id":"equipment-role","owner":"equipment_agent","source_refs":["system/agents/equipment_agent.md"],"source_revision":{"system/agents/equipment_agent.md":"fe5de4b2313a048aa757c479b3b51fa69469c4ac9cabef097d361bd2c44cf69d"},"verified_at":"2026-09-29T00:00:00+09:00","applicability":"Public AX4LAB reference: equipment-role","status":"reviewed"}
+{"topic_id":"equipment-role","owner":"equipment_agent","source_refs":["system/agents/equipment_agent.md"],"source_revision":{"system/agents/equipment_agent.md":"bd3f0aa3a8aaccb5f763b48feaeb3b85b921e875c8f4006e63d784dc5d646361"},"verified_at":"2026-12-13T00:00:00+09:00","applicability":"Public AX4LAB reference: equipment-role","status":"reviewed"}
 ---
 
 # Lab Equipment Agent — Testing and Measurement Handoff
@@ -11,6 +11,10 @@ Equipment reviews the supplied approved Flow, scoped task results and measuremen
 ## Overview
 
 Lab Equipment (EQP) executes configured Skills and Flows in an approved order, then reviews test completion and measurement export. Arbitrary model text is not executed as an equipment command.
+
+## When the export exists but the run paused
+
+Compare the ordered completed blocks with the saved decision scope. Revalidation can reuse a completed workflow only when the run, specimen and export still match, including the CSV digest. A fresh screenshot supports the review; it cannot establish an unrecorded physical action. An uncertain partial run is not a completed test.
 
 ## Profile, Skill and Flow
 

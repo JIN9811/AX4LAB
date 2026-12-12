@@ -11,10 +11,18 @@ test('Runtime IDE uses the shared separate-window launcher', () => {
   assert.match(source, /"btn-open-knowledge", "btn-open-runtime-ide"/);
 });
 
-test('all seven workspace cells share generated icons with their documentation', () => {
+test('each workspace launcher shares its icon with its documentation', () => {
   const html = fs.readFileSync('web/templates/index.html', 'utf8');
   const mappings = {printer:'device_bridges/printer_fleet_bridge',windows:'device_bridges/windows_pyautogui_bridge',lerobot:'device_bridges/lerobot_bridge',bo:'agents/bo_agent',plc:'device_bridges/plc_safety_bridge',camera:'device_bridges/utm_vision_bridge',knowledge:'agents/knowledge_agent'};
-  assert.equal((html.match(/class="workspace-launch"/g)||[]).length, 7);
+  const guides = {serial: 'serial_communication', design: 'design_workspace'};
+  assert.equal((html.match(/class="workspace-launch"/g)||[]).length,
+    Object.keys(mappings).length + Object.keys(guides).length);
+  for (const [icon, doc] of Object.entries(guides)) {
+    const path = `web/static/workspace_icons/${icon}.svg`;
+    assert.ok(fs.existsSync(path));
+    assert.ok(html.includes(`/static/workspace_icons/${icon}.svg`));
+    assert.ok(fs.readFileSync(`../docs/gui/${doc}.md`, 'utf8').includes(`../../runtime/${path}`));
+  }
   for (const [icon,doc] of Object.entries(mappings)) {
     const path = `web/static/workspace_icons/${icon}.webp`;
     assert.ok(fs.existsSync(path));

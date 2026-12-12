@@ -8,7 +8,7 @@ from test_planning_design_report_js import _extract_function
 def test_bridge_navigation_uses_one_tab_and_preserves_graph_module_and_trace():
     source = (Path(__file__).resolve().parents[2] / "web/static/runtime_ide.js").read_text()
     functions = "\n".join(_extract_function(source, name) for name in (
-        "activeGraphTab", "rememberActiveGraphDraft", "upsertGraphTab", "normalizeGraphTabId",
+        "activeGraphTab", "isAuthoredReviewTab", "rememberActiveGraphDraft", "upsertGraphTab", "normalizeGraphTabId",
         "activateGraphTab", "closeGraphTab", "currentExperimentalPackageGraph",
         "openPackageCompositionView", "closePackageCompositionView", "focusModuleForNode", "selectNode", "openDeviceBridgeInternal",
         "ownerPlanModulePayload",
@@ -42,6 +42,9 @@ const cloneConfig=value=>JSON.parse(JSON.stringify(value));
 const parseGraphEditor=()=>JSON.parse(graphJson.value);
 const findNodeById=id=>activeGraph.nodes.find(node=>node.id===id);
 const renderGraphTabs=()=>{};
+const agentReviewWatch=null, finishAgentReplay=()=>{}, paintAgentReview=()=>{};
+let discard=false, confirmations=0;
+const window={confirm:()=>{ confirmations++; return discard; }};
 const showRuntimeEquipmentFlowWorkspace=()=>{};
 const showPackageCompositionWorkspace=()=>{};
 let packageRenders=0;
@@ -100,6 +103,13 @@ const packageTab=graphTabs.find(tab=>tab.id===PACKAGE_MANAGER_TAB_ID);
 graphTabs=[graphTabs[0],packageTab,specimenTab];
 const renderedBeforeClose=packageRenders;
 closeGraphTab('module:specimen');
+assert.equal(confirmations,1);
+assert.equal(activeGraphTab(),specimenTab);
+assert.deepEqual(activeGraph,edited);
+assert.equal(packageRenders,renderedBeforeClose);
+discard=true;
+closeGraphTab('module:specimen');
+assert.equal(confirmations,2);
 assert.equal(activeGraphTabId,PACKAGE_MANAGER_TAB_ID);
 assert.equal(packageRenders,renderedBeforeClose+1);
 assert.deepEqual(currentExperimentalPackageGraph(),main);

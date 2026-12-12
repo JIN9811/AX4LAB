@@ -54,7 +54,7 @@ test('installed LeRobot drill-down groups real capabilities instead of expanding
   const internals = graph.nodes.slice(1);
 
   assert.deepEqual(internals.map(node => node.metadata.contract.id), [
-    'profiles_ports', 'b601_tasks', 'b601_workcell_alignment', 'active_robot_cam', 'teleoperation', 'recording', 'training',
+    'rebot_runtime', 'profiles_ports', 'b601_tasks', 'b601_workcell_alignment', 'active_robot_cam', 'teleoperation', 'recording', 'training',
     'rollout', 'replay', 'datasets_policies', 'isaac_sidecars', 'visualization',
   ]);
   assert.ok(internals.every(node => node.metadata.structure_kind === 'provider'));

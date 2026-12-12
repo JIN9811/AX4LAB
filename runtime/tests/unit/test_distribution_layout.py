@@ -81,6 +81,25 @@ def test_source_maintenance_receipts_are_separate_and_validated():
         source_maintenance_records(manifest)
 
 
+def test_live_and_workspace_resources_ship_with_their_templates():
+    selection = json.loads((RUNTIME / 'distribution-files.json').read_text())
+    assert {'app/live_conversation.py', 'app/system_changes.py', 'knowledge/chat_memory.py'} <= set(selection['wheel'])
+    resources = set(selection['bound_resources'])
+    for template, assets in {
+        'planning': ['live_conversation.js', 'live_conversation.css', 'live_frame.js', 'live_frame.css'],
+        'index': ['operator_interaction.js'],
+        'runtime_ide': ['operator_interaction.js', 'runtime_workbench.js', 'runtime_workbench.css'],
+        'windows_equipment': ['knowledge_source_upload.js', 'knowledge_source_upload.css'],
+    }.items():
+        page = f'web/templates/{template}.html'
+        assert page in resources
+        html = (RUNTIME / page).read_text()
+        for asset in assets:
+            assert f'/static/{asset}' in html
+            assert f'web/static/{asset}' in resources, asset
+    assert 'web/templates/knowledge_source_upload.html' in resources
+
+
 def test_distribution_uses_positive_per_file_selection():
     selection = RUNTIME / 'distribution-files.json'
     assert selection.is_file(), 'positive code/resource selection is missing'
@@ -243,6 +262,7 @@ for name in ('Pyautogui_server_for_window.bridge.computer_use_contract',
              'Pyautogui_server_for_window.bridge.computer_use_runtime',
              'Pyautogui_server_for_window.bridge.qm100t_inputs',
              'app.bootstrap', 'app.equipment_teaching_api', 'app.route_authoring',
+             'app.live_conversation', 'app.system_changes', 'knowledge.chat_memory',
              'agents.harness.integration', 'agents.harness.tasks', 'agents.harness.session',
              'agents.harness.owner_lifecycle', 'agents.harness.projection',
              'app.research_branch_readiness', 'app.scientific_preflight', 'app.viewer_shutdown',

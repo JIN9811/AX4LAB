@@ -1,5 +1,5 @@
 ---
-{"topic_id":"measurement-metrics","owner":"documentation","source_refs":["system/agents/analysis_agent.md"],"source_revision":{"system/agents/analysis_agent.md":"5337a2e66829045faaec2161705a3c0904f69f6cdbcc1a21ecdcbe3f42b877de"},"verified_at":"2026-09-29T00:00:00+09:00","applicability":"Public AX4LAB reference: measurement-metrics","status":"reviewed"}
+{"topic_id":"measurement-metrics","owner":"documentation","source_refs":["system/agents/analysis_agent.md"],"source_revision":{"system/agents/analysis_agent.md":"b11a92a43d9dc61492b7e7030d5908dc9c120acf3259b5d4051b010a079c6ae7"},"verified_at":"2026-12-13T00:00:00+09:00","applicability":"Public AX4LAB reference: measurement-metrics","status":"reviewed"}
 ---
 
 # Measurement Metrics — SS, FD and Energy
@@ -15,6 +15,10 @@ Analysis curves and objectives interpret the same measurements using different u
 | SEA | Energy normalized by mass; requires mass and objective definition |
 
 A₀ is initial cross-sectional area; L₀ is initial gauge length. Energy, energy density and SEA have distinct units and normalizations. Energy over a specified interval is not peak load over the complete recording. Only the run-bound objective supplies the evaluated quantity and interval; this page supplies neither a target nor an acceptance threshold.
+
+## Example: converting work to SEA
+
+For force in N and displacement in mm, the integral is in N·mm. Divide by 1,000 to obtain joules, then divide by the approved specimen mass in grams for J/g. Compare results only over equivalent intervals. A source-bound measurement protocol cannot substitute an estimated mass for a missing measured value.
 
 ## Preview versus original
 

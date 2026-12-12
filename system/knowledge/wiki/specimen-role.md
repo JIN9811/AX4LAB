@@ -1,5 +1,5 @@
 ---
-{"topic_id":"specimen-role","owner":"specimen_agent","source_refs":["system/agents/specimen_agent.md","system/runtime/test_mode.md"],"source_revision":{"system/agents/specimen_agent.md":"df51704cfb1fd7c80d531faa3c61ad70fa7ae8f57d38c5fa4df4f6221ac84950","system/runtime/test_mode.md":"7b665c056656b0932a2bf381ec2bd13e03f645116ea4e144acb537ef8fa5ff05"},"verified_at":"2026-09-29T00:00:00+09:00","applicability":"Public AX4LAB reference: specimen-role","status":"reviewed"}
+{"topic_id":"specimen-role","owner":"specimen_agent","source_refs":["system/agents/specimen_agent.md","system/runtime/test_mode.md"],"source_revision":{"system/agents/specimen_agent.md":"e9a01f75166aa14016301d5e8f60db2648505651a2b6e3996f6c26a31d946acf","system/runtime/test_mode.md":"7b665c056656b0932a2bf381ec2bd13e03f645116ea4e144acb537ef8fa5ff05"},"verified_at":"2026-12-13T00:00:00+09:00","applicability":"Public AX4LAB reference: specimen-role","status":"reviewed"}
 ---
 
 # Specimen Making Agent — Fabrication
@@ -11,6 +11,10 @@ Specimen Making owns the configured fabrication task. Its current run-bound exec
 ## Overview
 
 Specimen Making (SPC) connects accepted Design specifications to fabrication. It owns geometry/manufacturing checks, bounded LLM decisions, registered printer-tool calls and result review—not merely printer status display.
+
+## Why a valid STL can still need review
+
+Specimen checks the locked request, source fingerprint and STL identity before reusing a Design result. If geometry evidence is corrupt, regeneration uses the same request. Mesh integrity and sampled wall thickness do not establish overhang, bridge or fixture suitability. A review-required result is not a dispatched print.
 
 ## Fabrication sequence
 

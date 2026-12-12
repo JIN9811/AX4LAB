@@ -111,6 +111,21 @@ consent is separate for local and remote providers.
 
 ### Chat memory commands
 
+Live **Chat** has a separate browser-scoped Memory switch. It starts off.
+Only an explicit local opt-in establishes a private browser profile; the
+server issues a random capability, not an identity inferred from the IP.
+Saved preferences require confirmation. Switching off drops the Chat prompt
+history and stops private reads and saves; forgetting removes an individual
+entry. A registered HTTPS or loopback API can request a separate opt-in.
+Each API profile is bound to the endpoint revision and browser; it never
+inherits local preferences. Only confirmed preferences for that destination
+are sent with text Chat while enabled. Changing endpoint resets the conversation.
+ORC, System, attachments, other browsers and operational agent requests do
+not inherit this profile. Anyone using the same browser profile
+can access its saved preferences. Do not store credentials.
+
+The commands below apply to the **ORC** transcript and its own principal.
+
 Memory management uses a bounded command grammar, not unrestricted natural-language
 editing. With a trusted server principal, `Show memories` lists accessible
 records; `Read memory <record ID>` reads one. `Confirm memory <record ID> revision

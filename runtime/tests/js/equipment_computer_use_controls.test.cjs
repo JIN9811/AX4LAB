@@ -530,6 +530,14 @@ test("Runtime IDE renders readiness independently from transient save status", (
   assert.match(readiness[1], /Worker capability missing/);
   assert.ok(saveStatus, "Runtime IDE must render a separate save-status element");
   assert.doesNotMatch(saveStatus[1], /Worker capability missing/);
+  assert.match(equipmentFlowOutput.innerHTML, /value="profile-a" selected>Profile A/);
+  context.runtimeEquipmentProfiles = [{profile_id: "other", label: "Other"}];
+  context.renderRuntimeEquipmentSkillFlow();
+  assert.match(equipmentFlowOutput.innerHTML, /disabled selected>profile-a · not listed/);
+  assert.doesNotMatch(equipmentFlowOutput.innerHTML, /value="other" selected/);
+  context.runtimeEquipmentProfiles = [];
+  context.renderRuntimeEquipmentSkillFlow();
+  assert.match(equipmentFlowOutput.innerHTML, /id="ide-equipment-flow-profile"[^>]*disabled>/);
 });
 
 test("Runtime IDE same-profile polling preserves dirty values and focused field until save or profile change", () => {

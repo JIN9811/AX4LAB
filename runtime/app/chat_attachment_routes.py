@@ -2,6 +2,7 @@
 import asyncio
 import hashlib
 import json
+from contextlib import contextmanager
 from threading import BoundedSemaphore
 
 from fastapi import HTTPException, Request
@@ -54,9 +55,34 @@ class LiveMessageRoute(APIRoute):
         return handle
 
 
-def attachment_options(controller):
+def chat_options(controller):
+    """Choose the enabled API-first route before composing a turn, never during delivery."""
     ctx = controller._deps.agent_context
-    provider = ctx.active_backend
+    if getattr(ctx, "backend_fallbacks", {}).get(ctx.active_backend) == "openai":
+        api = attachment_options(controller, provider="openai")
+        if api["available"]:
+            return api
+    return attachment_options(controller)
+
+
+@contextmanager
+def live_destination(owner, revision):
+    from agents.base_agent import live_model_route
+
+    def check():
+        target = chat_options(owner)
+        if not target.get("available") or target.get("route_revision") != revision:
+            raise HTTPException(409, "The Live destination changed. Review it before sending.")
+        return target
+
+    check()
+    with live_model_route(check):
+        yield
+
+
+def attachment_options(controller, *, provider=None):
+    ctx = controller._deps.agent_context
+    provider = provider or ctx.active_backend
     try:
         selection = ctx.model_routers[provider].select("orchestrator_plan")
         backend = ctx.primary_backends[provider]
@@ -72,6 +98,8 @@ def attachment_options(controller):
     identity = [provider, ep["id"], ep["model"], ep["base_url"], ep.get("management_id"), ep["capabilities"]]
     revision = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
     return {"available": True, "local_recall": provider == "vllm" and is_loopback_url(ep["base_url"]),
+            "remote_recall": provider == "openai" and (ep["base_url"].lower().startswith("https://")
+                                                       or is_loopback_url(ep["base_url"])),
             "provider": provider, "model": ep["model"], "endpoint_id": ep["id"],
             "route_revision": revision, "formats": formats(ep["capabilities"].get("vision") is True)}
 
@@ -86,7 +114,7 @@ async def submit_attachment(owner, turn):
         if (not turn.session_id or turn.session_id != owner._planning_session_id
                 or attachment.run_id != owner._state.run_id):
             raise HTTPException(409, "The attachment belongs to a different session or run.")
-        info = attachment_options(owner)
+        info = chat_options(owner)
         if not info["available"] or info["route_revision"] != attachment.route_revision:
             raise HTTPException(409, "The attachment destination changed. Review it before sending.")
         return info
@@ -105,7 +133,7 @@ async def submit_attachment(owner, turn):
         check_target()
         from app.session_context import lease
         from app.session_context_window import conversation
-        with conversation(owner), lease(owner):
+        with conversation(owner), lease(owner), live_destination(owner, attachment.route_revision):
             return await owner._planning_knowledge_question(
                 message=turn.message.strip(), session_id=turn.session_id, intake_scope=owner._planning_intake_scope(),
                 attachment=(meta, images, excerpt, check_target))

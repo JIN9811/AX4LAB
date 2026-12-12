@@ -12,22 +12,18 @@ Inputs/outputs:
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>{{ title }}</title>
-    <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
+    <link rel="icon" type="image/png" href="/static/ax4lab-logo-transparent.png" />
     <link rel="stylesheet" href="/static/styles.css?v=atr-ui-20260525-11" />
     <link rel="stylesheet" href="/static/runtime_ide.css?v=atr-ui-20260526-82" />
+    <link rel="stylesheet" href="/static/runtime_workbench.css?v=2" />
   </head>
   <body class="runtime-ide-body module-management-body">
     <main class="page equipment-setup-page runtime-ide-page module-management-page">
       <section class="hero panel runtime-ide-hero module-management-hero">
         <div class="hero-copy">
-          <p class="eyebrow">Module Operations</p>
-          <h1>Module Management Tool</h1>
-          <p class="subhead">
-            모듈 생성, 관리용 로딩/언로딩, validate, dry-run을 별도 workspace에서 처리합니다.
-            Module Configuration Workspace까지 이 화면에 통합되어 module lifecycle과 config 편집을 함께 처리합니다.
-          </p>
+          <h1><img class="wb-logo" src="/static/ax4lab-logo-transparent.png" alt="" width="38" height="38" /> Module Management Tool</h1>
         </div>
-        <article class="status-card">
+        <article class="status-card" role="status">
           <div class="status-head">
             <span class="status-title">Management State</span>
             <span id="mm-status-dot" class="status-dot idle"></span>
@@ -40,12 +36,12 @@ Inputs/outputs:
       <section class="panel module-management-toolbar">
         <div>
           <strong>Module workspace</strong>
-          <small class="hint">load/unload here does not delete module.yaml or change graph config.</small>
+          <small class="hint">Load and unload affect this workspace only.</small>
         </div>
         <div class="button-row compact-row">
           <button id="mm-refresh-btn" class="btn">Refresh</button>
           <button id="mm-open-ide-btn" class="btn">Open Runtime IDE</button>
-          <a class="btn" href="/static/virtual-lab.html#alignment">D555 작업셀 정렬</a>
+          <a class="btn" href="/static/virtual-lab.html#alignment">D555 alignment</a>
         </div>
       </section>
 
@@ -55,7 +51,7 @@ Inputs/outputs:
             <h2>Module Library</h2>
             <span id="mm-module-count" class="hint">0 modules</span>
           </div>
-          <input id="mm-search" class="text-input" type="search" placeholder="Search module, handler, category" />
+          <input id="mm-search" class="text-input" type="search" aria-label="Search module library" placeholder="Search module, handler, category" />
           <div id="mm-loaded-strip" class="module-management-loaded-strip"></div>
           <div id="mm-module-list" class="runtime-ide-output compact-output module-management-list"></div>
         </aside>
@@ -63,8 +59,7 @@ Inputs/outputs:
         <section class="panel module-management-workbench">
           <div class="panel-title-row">
             <div>
-              <h2>Loaded Module Workbench</h2>
-              <small class="hint">inspect selected module, edit config below, then validate/dry-run before Save Version</small>
+              <h2>Selected module</h2>
             </div>
             <span id="mm-active-module" class="badge idle">none</span>
           </div>
@@ -78,7 +73,7 @@ Inputs/outputs:
             <button id="mm-register-generated-btn" class="btn">Register Generated</button>
             <button id="mm-versions-btn" class="btn">Versions</button>
           </div>
-          <div id="mm-action-output" class="runtime-ide-output compact-output module-management-action-output"></div>
+          <div id="mm-action-output" role="status" class="runtime-ide-output compact-output module-management-action-output"></div>
           <details class="module-management-version-panel">
             <summary>
               <span>Module Version History</span>
@@ -92,7 +87,7 @@ Inputs/outputs:
           <div class="panel-title-row">
             <div>
               <h2>New Module Designer</h2>
-              <small class="hint">Python file -> Gemma 31B AX4LAB adapter</small>
+              <small class="hint">Python source → AX4LAB adapter</small>
             </div>
           </div>
           <label class="runtime-handler-select-label">Module ID
@@ -102,7 +97,7 @@ Inputs/outputs:
             <input id="mm-designer-label" class="text-input" placeholder="Custom Internal Module" />
           </label>
           <label class="runtime-handler-select-label">Category
-            <input id="mm-designer-category" class="text-input" placeholder="auto by Gemma 31B" />
+            <input id="mm-designer-category" class="text-input" placeholder="Automatic" />
           </label>
           <label class="runtime-handler-select-label">Execution Handler
             <select id="mm-designer-handler" class="text-input"></select>
@@ -127,14 +122,9 @@ Inputs/outputs:
       <details class="panel runtime-ide-module-drawer runtime-module-editor-expanded module-management-config-workspace" open>
         <summary>
           <span>Module Configuration Workspace</span>
-          <small>handler, prompt, tools, safety, runtime steps, raw JSON</small>
+          <small>Validate and dry-run the draft before saving.</small>
         </summary>
         <div class="runtime-module-editor-head module-management-config-head">
-          <div>
-            <p class="eyebrow">Agent Behavior Layer</p>
-            <h2>Module Configuration Workspace</h2>
-            <p class="hint">선택한 module의 실행 조건과 내부 step을 Module Management Tool 안에서 바로 편집합니다.</p>
-          </div>
           <div class="runtime-module-editor-actions">
             <label class="runtime-handler-select-label">Active Module
               <select id="mm-config-module-select" class="text-input"></select>
@@ -182,6 +172,6 @@ Inputs/outputs:
       </details>
 
     </main>
-    <script src="/static/module_management.js?v=20261025-endpoint-transform-2" defer></script>
+    <script src="/static/module_management.js?v=20261212-workbench" defer></script>
   </body>
 </html>

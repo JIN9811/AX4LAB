@@ -1,5 +1,5 @@
 ---
-{"topic_id":"workspaces","owner":"documentation","source_refs":["system/runtime/runtime_ide.md","system/device_bridges/README.md","system/knowledge/wiki_memory.md","system/agents/orchestrator_agent.md"],"source_revision":{"system/runtime/runtime_ide.md":"3cb6a2c2f0e1c047d09d23ecac5fb32850aec6871b90f05c4799bfbb3d540880","system/device_bridges/README.md":"be250afdc9729e2012c59961c30dd4a7521a0e15383201662fc1e69e21ad72f3","system/knowledge/wiki_memory.md":"d0175eafee9ed4635f30ead2b838cc5f877db3faff6e9484bb7fcf8a364b6210","system/agents/orchestrator_agent.md":"2888451d18c8742c9f88f9f976f2fc3439507d1527cc73519fe74804b92c7964"},"verified_at":"2026-09-29T00:00:00+09:00","applicability":"Public AX4LAB reference: workspaces","status":"reviewed"}
+{"topic_id":"workspaces","owner":"documentation","source_refs":["system/runtime/runtime_ide.md","system/device_bridges/README.md","system/knowledge/wiki_memory.md","system/agents/orchestrator_agent.md"],"source_revision":{"system/runtime/runtime_ide.md":"01fe6ebad26f1f3998c760625855221bf2038883069e75ad06b6a3dd55eea304","system/device_bridges/README.md":"27dcd05a40103f735439fe134685a3deb7b9e00f88eb19bc73ad36b30c8fe9b1","system/knowledge/wiki_memory.md":"d295406dcd5e3e6152855faca5eece2fce11ceb36d805a3a1a09922a00ef7f1a","system/agents/orchestrator_agent.md":"6831b39660b4939324c3fe1854a3f50d6520c53a036cf9ea1f76dfa5f1b64725"},"verified_at":"2026-12-13T00:00:00+09:00","applicability":"Public AX4LAB reference: workspaces","status":"reviewed"}
 ---
 
 # Workspaces — Where to Inspect the System
@@ -13,6 +13,10 @@ AX4LAB separates model/run control, experiment monitoring, configuration and dev
 | Runtime IDE | Graph/module structure, connections, validation and versions |
 | Device Workspace | Bridge connections, settings, state and manual diagnostics |
 | Knowledge Workspace | Wiki, Memory, Source Library, Delivery and Ontology |
+
+## Where to ask a question
+
+Use Chat for platform explanations, ORC for the selected experiment and System for local source review. The destination label identifies the configured model, not proof that a request succeeded. For a missing handoff, compare the selected run, owner report, Timeline and Artifacts before inspecting the draft in Runtime IDE.
 
 ## Reading Live GUI
 

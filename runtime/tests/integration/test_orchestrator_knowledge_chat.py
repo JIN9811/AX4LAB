@@ -9,6 +9,14 @@ import pytest
 pytest_plugins = ("test_orchestrator_setup_loop",)
 
 
+def _reviewed_service(data_root):
+    from knowledge.context_service import KnowledgeContextService
+    from utils.runtime_paths import current_paths
+    paths = current_paths()
+    return KnowledgeContextService(paths.repository_root, data_root=data_root,
+        wiki_corpus_root=paths.system_root / "knowledge/wiki", wiki_source_root=paths.repository_root)
+
+
 @pytest.mark.asyncio
 async def test_credential_memory_chat_refused_before_any_model_or_transcript(actual_controller, monkeypatch):
     controller, guard = actual_controller
@@ -46,6 +54,12 @@ async def test_public_chat_memory_read_edit_forget_are_exact_confirmed_and_non_a
     read = await chat(f'Read memory {rid}')
     assert read['memory_records'][0]['content'] == 'Original'
     assert (await chat('Show memories'))['memory_records'][0]['record_id'] == rid
+    assert "Original" not in controller._planning_memory_context()
+    from agents.base_agent import live_model_route
+    with live_model_route(lambda: {"route_revision":"api", "provider":"openai", "local_recall":False}):
+        await chat("List memories")
+        assert rid not in controller._planning_memory_context()
+        assert "Original" not in controller._planning_memory_context()
     edited = await chat(f'Edit memory {rid} revision 1: Revised')
     assert edited['memory_pending_command']['expected_revision'] == 1
     assert service.memory.read(principal, rid)['content'] == 'Original'
@@ -98,11 +112,21 @@ def _install_question_transport(monkeypatch, *, answer="The Design Agent evaluat
 
 
 @pytest.mark.asyncio
+async def test_greeting_is_not_a_failed_grounded_question(actual_controller, monkeypatch):
+    controller, guard = actual_controller
+    prompts = _install_question_transport(monkeypatch)
+    result = await controller.planning_message(message="ㅎㅇㅎㅇ", session_id=controller._planning_session_id)
+    assert result["ok"] and "안녕" in result["message"]
+    assert not prompts and guard.physical_call_count == 0
+
+
+@pytest.mark.asyncio
 async def test_question_returns_wiki_sources_without_changing_setup_or_starting_devices(actual_controller, monkeypatch):
     """Would fail if a question were routed into legacy setup/run planning instead of the read-only branch."""
     controller, guard = actual_controller
     prompts = _install_question_transport(monkeypatch)
     # Normal planning-session bootstrap is outside the question branch.
+    controller._deps.agent_context.knowledge_service = _reviewed_service(controller._paths.memory_root / "knowledge")
     controller._bind_planning_session(controller._planning_session_id)
     controller._ensure_planning_intro()
     setup_before = controller._setup_store().snapshot()
@@ -183,7 +207,7 @@ async def test_no_match_still_reaches_grounded_question_transport(actual_control
     """Would fail if no-match skipped the actual ORC answer boundary."""
     controller, guard = actual_controller
     from knowledge.context_service import KnowledgeContextService
-    controller._deps.agent_context.knowledge_service = KnowledgeContextService(Path(__file__).resolve().parents[2], data_root=tmp_path)
+    controller._deps.agent_context.knowledge_service = _reviewed_service(tmp_path)
     prompts = _install_question_transport(monkeypatch, answer="No reviewed reference matches this term.")
     controller._bind_planning_session(controller._planning_session_id); controller._ensure_planning_intro(); controller.planning_snapshot()
     result = await controller.planning_message(message="nonexistenttokenonly", session_id=controller._planning_session_id)
@@ -212,7 +236,7 @@ async def test_korean_explicit_memory_is_pending_then_confirmed_memory_enters_tr
     """Would fail if Korean memory intent were setup/run intent, or confirmed private memory were omitted."""
     controller, _ = actual_controller
     from knowledge.context_service import KnowledgeContextService, KnowledgePrincipal
-    service = KnowledgeContextService(Path(__file__).resolve().parents[2], data_root=tmp_path)
+    service = _reviewed_service(tmp_path)
     principal = KnowledgePrincipal(subject_id="synthetic-user", local_model_consent=True, remote_model_consent=True)
     controller._deps.agent_context.knowledge_service = service
     controller._deps.agent_context.knowledge_principal = principal
@@ -240,7 +264,7 @@ async def test_confirmed_private_memory_is_not_starved_by_multiple_wiki_hits_in_
     """Would fail if Wiki-first limit three dropped a matching confirmed private record."""
     controller, _ = actual_controller
     from knowledge.context_service import KnowledgeContextService, KnowledgePrincipal
-    service = KnowledgeContextService(Path(__file__).resolve().parents[2], data_root=tmp_path)
+    service = _reviewed_service(tmp_path)
     principal = KnowledgePrincipal(subject_id="synthetic-user", local_model_consent=True, remote_model_consent=True)
     controller._deps.agent_context.knowledge_service = service; controller._deps.agent_context.knowledge_principal = principal
     receipt = service.memory.command(principal, action="propose", payload={"kind": "preference", "content": "Agent concise preference",
@@ -263,7 +287,7 @@ async def test_public_planning_route_and_workspace_confirm_share_memory_then_rec
     from knowledge.workspace_api import install_workspace_routes, trusted_local_profile_resolver
 
     controller, guard = actual_controller
-    service = KnowledgeContextService(Path(__file__).resolve().parents[2], data_root=tmp_path / "knowledge")
+    service = _reviewed_service(tmp_path / "knowledge")
     principal = KnowledgePrincipal(subject_id="workspace-synthetic", local_model_consent=True, remote_model_consent=True)
     controller._deps.agent_context.knowledge_service = service
     controller._deps.agent_context.knowledge_principal = principal

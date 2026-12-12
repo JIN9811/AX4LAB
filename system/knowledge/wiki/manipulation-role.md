@@ -1,5 +1,5 @@
 ---
-{"topic_id":"manipulation-role","owner":"manipulation_agent","source_refs":["system/agents/manipulation_agent.md"],"source_revision":{"system/agents/manipulation_agent.md":"0e2c7d36c5630dd7b5f2a884150beb20f5cdc18027df7ff63e2de16eb5b897f9"},"verified_at":"2026-09-29T00:00:00+09:00","applicability":"Public AX4LAB reference: manipulation-role","status":"reviewed"}
+{"topic_id":"manipulation-role","owner":"manipulation_agent","source_refs":["system/agents/manipulation_agent.md"],"source_revision":{"system/agents/manipulation_agent.md":"459068b9ce5f1292db1f7c63c063b32abe31c05d3cd83cfbb5a1bd04ee5340b0"},"verified_at":"2026-12-13T00:00:00+09:00","applicability":"Public AX4LAB reference: manipulation-role","status":"reviewed"}
 ---
 
 # Manipulation Agent — Robot Tasks and Result Review
@@ -11,6 +11,10 @@ Manipulation supervises only the supplied robot task and registered executor. Th
 ## Overview
 
 Manipulation (MAN) supervises configured policies, Skills and replay tasks within delegated scope. The LLM does not generate arbitrary joint commands or new robot policies.
+
+## A saved transfer is not a new plan
+
+For a saved MTC task, the task ID, revision, target and backend mode identify the plan. Its dispatch is associated with one robot run and the research run, loop and specimen. If the acknowledgement is missing, the owner status for that robot run matters. A planned trajectory, completed execution and verified placement answer different questions.
 
 ## Execution sequence
 

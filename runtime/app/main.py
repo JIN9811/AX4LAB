@@ -784,6 +784,7 @@ app.include_router(live_fullscreen_router)
 from app import session_context
 from app.chat_attachment import AttachmentInput
 from app.chat_attachment_routes import LiveMessageRoute, submit_attachment
+from app.live_conversation import register as register_live_conversation
 
 live_messages = APIRouter(route_class=LiveMessageRoute)
 from device_bridges.serial_communication.host import install_serial_workspace
@@ -965,6 +966,7 @@ class CampaignReviewAction(BaseModel):
 class PlanningMessageRequest(BaseModel):
     """Request body for planning-workspace orchestrator messages."""
 
+    route_revision: str | None = Field(default=None, min_length=1, max_length=128)
     message: str = Field(..., min_length=1)
     attachment: AttachmentInput | None = None
     goal: str | None = None
@@ -19809,11 +19811,16 @@ async def post_planning_message(req: PlanningMessageRequest) -> dict[str, object
         return await submit_attachment(controller, req)
     from orchestrator.experimental_setup import SetupConflict, SetupValidationError
     try:
-        return await controller.planning_message(
-            message=req.message, goal=req.goal, backend=req.backend,
-            constraints=dict(req.constraints), session_id=req.session_id, setup_context=req.setup_context,
-            expected_pending_id=req.expected_pending_id,
-            **({"campaign_action": req.campaign_review_action} if req.campaign_review_action else {}))
+        from contextlib import nullcontext
+        from app.chat_attachment_routes import live_destination
+        stop = req.message.strip().casefold() in {"stop", "정지", "emergency stop", "긴급정지", "긴급 정지"}
+        pinned = req.route_revision is not None and not stop
+        with live_destination(controller, req.route_revision) if pinned else nullcontext():
+            return await controller.planning_message(
+                message=req.message, goal=req.goal, backend=None if pinned else req.backend,
+                constraints=dict(req.constraints), session_id=req.session_id, setup_context=req.setup_context,
+                expected_pending_id=req.expected_pending_id,
+                **({"campaign_action": req.campaign_review_action} if req.campaign_review_action else {}))
     except ObjectiveConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except PermissionError as exc:
@@ -19825,6 +19832,7 @@ async def post_planning_message(req: PlanningMessageRequest) -> dict[str, object
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+register_live_conversation(live_messages, lambda: controller)
 app.include_router(live_messages)
 
 

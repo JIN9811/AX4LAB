@@ -1,10 +1,14 @@
 ---
-{"topic_id":"bo-visualization","owner":"documentation","source_refs":["system/agents/bo_agent.md","system/agents/analysis_agent.md"],"source_revision":{"system/agents/bo_agent.md":"7a84280d0d317523f6ffe442981c199ec0b1d1539465e8d79a7f405f7a9bf8b2","system/agents/analysis_agent.md":"5337a2e66829045faaec2161705a3c0904f69f6cdbcc1a21ecdcbe3f42b877de"},"verified_at":"2026-09-29T00:00:00+09:00","applicability":"Public AX4LAB reference: bo-visualization","status":"reviewed"}
+{"topic_id":"bo-visualization","owner":"documentation","source_refs":["system/agents/bo_agent.md","system/agents/analysis_agent.md"],"source_revision":{"system/agents/bo_agent.md":"7a84280d0d317523f6ffe442981c199ec0b1d1539465e8d79a7f405f7a9bf8b2","system/agents/analysis_agent.md":"b11a92a43d9dc61492b7e7030d5908dc9c120acf3259b5d4051b010a079c6ae7"},"verified_at":"2026-12-13T00:00:00+09:00","applicability":"Public AX4LAB reference: bo-visualization","status":"reviewed"}
 ---
 
 # BO Visualization — LHS, Live Posterior and Objective
 
 The BO Report shows which points are being explored and what is being optimized. A new plot does not itself establish a new measurement or performance improvement.
+
+## Reading an acquisition maximum
+
+A peak in expected improvement is a model-based opportunity, not a measured result. Compare it with the observed markers, uncertainty and units. In a final report the acquisition plot can remain visible even though no further candidate is requested. For a finite campaign, compare the iteration and observation count before reading consecutive plots.
 
 ## LHS
 

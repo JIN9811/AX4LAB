@@ -24,10 +24,10 @@ Modification guide:
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>{{ title }}</title>
-    <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
+    <link rel="icon" type="image/png" href="/static/ax4lab-logo-transparent.png" />
     <link rel="stylesheet" href="/static/styles.css?v=20260915-banner-small-3" />
     <link rel="stylesheet" href="/static/runtime_ide.css?v=20261212-layers" />
-    <link rel="stylesheet" href="/static/runtime_workbench.css?v=1" />
+    <link rel="stylesheet" href="/static/runtime_workbench.css?v=20261212-map" />
   </head>
   <body class="runtime-ide-body">
     <div id="live-boot-cover" data-boot-mode="ide" role="status" aria-label="Loading AX4LAB Runtime IDE">
@@ -38,7 +38,7 @@ Modification guide:
     <noscript><style>#live-boot-cover { display:none; }</style></noscript>
     <main id="ide-workbench" class="runtime-ide-page">
       <header class="wb-bar">
-        <h1><img src="/static/favicon.svg" alt="" /> AX4LAB Runtime IDE</h1>
+        <h1><img class="wb-logo" src="/static/ax4lab-logo-transparent.png" alt="" width="38" height="38" /> AX4LAB Runtime IDE</h1>
         <nav class="wb-menus" aria-label="Commands">
           <details><summary>File</summary>
             <div class="runtime-ide-command-row wb-popover">
@@ -127,7 +127,7 @@ Modification guide:
                     <option value="control">+ Control</option>
                     <option value="devices">+ Devices</option>
                     <option value="evidence">+ Evidence</option>
-                    <option value="all">All links</option>
+                    <option value="all" selected>All links</option>
                   </select>
                   <button id="ide-agent-watch" class="btn tiny" type="button">Agent design</button>
                   <button id="ide-zoom-out-btn" class="btn tiny" type="button">Zoom -</button>
@@ -162,6 +162,7 @@ Modification guide:
       <aside class="wb-side" aria-label="Tools">
         <div class="wb-side-head">
           <svg viewBox="0 0 24 24" class="wb-icon" aria-hidden="true"><path d="M2 7l10-5 10 5-10 5L2 7ZM2 12l10 5 10-5M2 17l10 5 10-5"/></svg><h2 id="wb-side-title">Node Inspector</h2>
+          <button type="button" data-widen aria-pressed="false" title="Widen panel" aria-label="Widen panel"><svg viewBox="0 0 24 24" class="wb-icon" aria-hidden="true"><path d="M3 12h18M8 7l-5 5 5 5m8-10 5 5-5 5"/></svg></button>
           <button type="button" data-pin aria-pressed="false" title="Keep panel open on node selection" aria-label="Pin current panel"><svg viewBox="0 0 24 24" class="wb-icon" aria-hidden="true"><path d="M6 3h12l-2 3v6l3 3H5l3-3V6L6 3ZM12 15v7"/></svg></button>
           <button type="button" data-close-side aria-label="Close panel"><svg viewBox="0 0 24 24" class="wb-icon" aria-hidden="true"><path d="M5 5l14 14M5 19 19 5"/></svg></button>
         </div>
@@ -227,21 +228,23 @@ Modification guide:
           </div>
         </section>
         <section data-view="explorer" hidden>
-          <input id="ide-node-search" class="text-input" type="search" placeholder="Search node or stage" />
-          <div id="ide-node-list" class="runtime-ide-output compact-output"></div>
-          <div class="panel-title-row runtime-ide-subtitle">
-            <h2>Infra</h2>
-            <span class="hint">runtime endpoints</span>
-          </div>
-          <div id="ide-infra-list" class="runtime-ide-output compact-output"></div>
-          <div class="panel-title-row runtime-ide-subtitle">
-            <h2>Runtime Contract</h2>
-            <span class="hint">actual graph/module/bridge contract</span>
-          </div>
-          <div id="ide-runtime-contract-map" class="runtime-ide-output compact-output runtime-contract-map"></div>
+          <details class="wb-group" open>
+            <summary>Nodes</summary>
+            <input id="ide-node-search" class="text-input" type="search" aria-label="Search nodes" placeholder="Search node or stage" />
+            <div id="ide-node-list" class="runtime-ide-output compact-output"></div>
+          </details>
+          <details class="wb-group">
+            <summary>Infrastructure</summary>
+            <div id="ide-infra-list" class="runtime-ide-output compact-output"></div>
+          </details>
+          <details class="wb-group">
+            <summary>Runtime Contract</summary>
+            <div id="ide-runtime-contract-map" class="runtime-ide-output compact-output runtime-contract-map"></div>
+          </details>
         </section>
         <section data-view="modules" hidden>
-          <button id="ide-module-management-open-btn" class="btn primary runtime-module-management-open" type="button" data-open-module-management="1">Open Module Management Tool</button>
+          <button id="ide-module-management-open-btn" class="btn runtime-module-management-open" type="button" data-open-module-management="1" title="Open Module Management Tool">Open Module Management</button>
+          <input id="ide-module-search" class="text-input" type="search" aria-label="Search modules" placeholder="Search module, category or handler" />
           <div id="ide-template-list" class="runtime-ide-output compact-output runtime-module-catalog"></div>
         </section>
         <section data-view="checks" hidden>
@@ -249,7 +252,6 @@ Modification guide:
           <summary>
             <div>
               <h2>Activation Checklist</h2>
-              <small class="hint">validate, compile, dry-run, and save evidence before live execution</small>
             </div>
             <span id="ide-activation-overall" class="badge idle">draft</span>
           </summary>
@@ -259,7 +261,6 @@ Modification guide:
           <summary>
             <div>
               <h2>Run Launcher</h2>
-              <small class="hint">start the saved active graph; open only when launching a run</small>
             </div>
             <span id="ide-run-launcher-badge" class="badge idle">checking</span>
           </summary>
@@ -301,12 +302,12 @@ Modification guide:
         </details>
         </section>
         <section data-view="versions" hidden>
-          <button id="ide-versions-btn" class="btn">Versions</button>
+          <button id="ide-versions-btn" type="button" class="btn">Refresh versions</button>
       <details class="panel runtime-version-history-panel" id="ide-version-panel">
         <summary>
-          <span>Version History</span>
-          <small>load saved versions into draft, then validate/dry-run/save before activation</small>
+          <span>Saved versions</span>
         </summary>
+        <p class="hint">Loading a version changes the draft only.</p>
         <div id="ide-version-output" role="status" class="runtime-ide-output runtime-version-output"></div>
       </details>
         </section>
@@ -335,7 +336,7 @@ Modification guide:
                   <span>Graph JSON Draft</span>
                   <small>validated before activation</small>
                 </summary>
-                <textarea id="ide-graph-json" class="runtime-ide-textarea" spellcheck="false"></textarea>
+                <textarea id="ide-graph-json" aria-label="Graph JSON draft" class="runtime-ide-textarea" spellcheck="false" wrap="off"></textarea>
               </details>
         </section>
       </aside>
@@ -351,6 +352,7 @@ Modification guide:
 <button type="button" data-dock="trace" role="tab" aria-controls="dock-trace" aria-selected="false" tabindex="-1">Dry-run Trace</button>
 <button type="button" data-dock="detail" role="tab" aria-controls="dock-detail" aria-selected="false" tabindex="-1">Event Detail</button>
           </nav>
+          <button type="button" data-enlarge aria-pressed="false" title="Expand evidence" aria-label="Expand evidence" aria-controls="wb-tray"><svg viewBox="0 0 24 24" class="wb-icon" aria-hidden="true"><path d="M12 3v18M7 8l5-5 5 5M7 16l5 5 5-5"/></svg></button>
           <button type="button" data-fold aria-expanded="true" aria-label="Toggle evidence panel" aria-controls="wb-tray"><svg viewBox="0 0 24 24" class="wb-icon" aria-hidden="true"><path d="M5 9l7 7 7-7"/></svg></button>
         </div>
         <div id="wb-tray">
@@ -466,7 +468,7 @@ Modification guide:
                     <h2>Dry-run Trace</h2>
                     <span class="hint">no hardware</span>
                   </div>
-                  <div id="ide-dry-run-output" class="runtime-ide-output"></div>
+                    <div id="ide-dry-run-output" class="runtime-ide-output">No trace yet. Choose Graph → Dry Run to check a draft.</div>
                 </div>
           </div>
           <div role="tabpanel" id="dock-detail" hidden>
@@ -550,7 +552,7 @@ Modification guide:
     <script src="/static/experimental_packages.js?v=20261212-bindings"></script>
     <script src="/static/runtime_agent_review.js?v=20261126-authored-guards" defer></script>
     <script src="/static/operator_interaction.js?v=2" defer></script>
-    <script src="/static/runtime_workbench.js?v=1" defer></script>
-    <script src="/static/runtime_ide.js?v=20261212-workbench-2" defer></script>
+    <script src="/static/runtime_workbench.js?v=2" defer></script>
+    <script src="/static/runtime_ide.js?v=20261212-map" defer></script>
   </body>
 </html>

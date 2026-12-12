@@ -69,6 +69,16 @@ def bob():
     return KnowledgePrincipal("bob", project_ids=frozenset({"project-b"}))
 
 
+@pytest.mark.parametrize("query,topic", [
+    ("AX4LAB은 뭐야?", "platform-overview"), ("설계 에이전트는?", "design-role"),
+    ("가디언이 하는 일", "guardian-role"), ("장비 에이전트", "equipment-role"),
+    ("메모리는 어디서 켜?", "knowledge-agent"), ("실험 설정", "experimental-setup"),
+])
+def test_korean_public_answers_have_fresh_top_reference(service, query, topic):
+    result = service.query(None, query, consumer="chat", limit=1)
+    assert [item["topic_id"] for item in result["items"]] == [topic]
+
+
 def test_wiki_cold_start_answers_korean_platform_query_from_checked_seed(service):
     result = service.wiki.query("플랫폼 에이전트 역할", limit=10)
 
