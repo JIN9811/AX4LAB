@@ -103,7 +103,7 @@
     el("connections-route").textContent = `${api ? "API primary" : `Local · ${active}`} · ${settings.busy ? "Busy" : "Idle"}`;
     el("backend-status-label").textContent = runtime.backend?.label || active;
     el("backend-status-detail").textContent = `Endpoint ${runtime.backend?.proxy_url || "unavailable"}`;
-    el("nemoclaw-status-label").textContent = settings.busy ? "Working" : "Ready";
+    el("nemoclaw-status-label").textContent = settings.busy ? "Working" : "Idle";
     el("nemoclaw-status-detail").textContent = "Current Mode reads the existing runtime. No connection is changed by opening this view.";
     const localRows = (settings.endpoints || []).filter(item => item.provider === 'vllm').map(item => ({
       ...item, served_model:item.model, model:`endpoint:${item.id}`, managed:Boolean(item.management_id),

@@ -39,6 +39,7 @@ references. Each linked reference explains its own part of the system in detail.
 | Install and run the application | [Installation](../runtime/install/README.md) → [Tutorial selector](tutorials/first_autonomous_run.md) |
 | Look up a command or screen | [AX4LAB cheat sheet](cheatsheet.md) |
 | Understand the existing screens | [GUI structure and 1920 × 1080 screenshots](../system/runtime/gui/visual_structure.md) |
+| Review or extend operator controls | [Operator interaction contract](../system/standards/operator_interaction.md) |
 | Understand the system and retained results | [Control model](../system/runtime/three_level_control_model.md) → [Recorded results](../system/runtime/evidence/2026-09-28-campaign-archive-audit.md) |
 | Change or extend a module | [Modularity](../system/modularity.md) → [Runtime IDE](../system/runtime/runtime_ide.md) → [Packages](../runtime/packages/README.md) |
 | Inspect an agent or device contract | [Agent references](../system/agents/README.md) · [Bridge references](../system/device_bridges/README.md) |

@@ -475,6 +475,15 @@ h1 {
   gap: 10px;
 }
 
+#current-run-controls:not([hidden]) { display: flex; flex-wrap: wrap; gap: 10px; }
+#current-run-controls[hidden], #open-live-controls[hidden] { display: none; }
+#test-device-scope, #run-action-status:not(:empty) {
+  margin-top: 8px; font-size: .84rem; overflow-wrap: anywhere;
+}
+#test-device-scope summary { cursor: pointer; }
+#run-action-status[data-error="true"] { color: var(--danger, #b91c1c); }
+#main-run-control-grid[data-mode="live"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
 /* Replay needs one wide session selector, not four experiment-option slots. */
 #main-run-control-grid[data-mode="replay"] {
   grid-template-columns: minmax(170px, 1fr) minmax(0, 3fr);

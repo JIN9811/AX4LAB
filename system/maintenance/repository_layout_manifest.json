@@ -53560,8 +53560,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "53d743735978716e86541acf15285ae5894da5eb70c356ee695dfaed9c89c45f",
-          "size": 55181,
+          "sha256": "b9e81bd1f225e21449ccab83a1602d6ca454824a479f89bff59d9eee8face9a5",
+          "size": 57613,
           "mode": "100644"
         }
       },
@@ -53576,8 +53576,8 @@
       "runtime/web/static/llm_connections.js": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "71f44ef5370c356dac4cb0b049b3b869021c54ce403c31d9f65bc2198a516d98",
-          "size": 19355,
+          "sha256": "999bc9d829cbda014b58110e20e005c3e8eff8018170b345e60a6c0e522752e6",
+          "size": 19354,
           "mode": "100644"
         }
       },
@@ -53588,15 +53588,15 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "417df9f5c644e993a7d1ad7b3c469f07f7369f78cc6270858fd52a3ef242920f",
-          "size": 10646,
+          "sha256": "e6488a46d2869990fc17c768f675f34a4d2cd801eef100b3d9fc696051e89de5",
+          "size": 11248,
           "mode": "100644"
         }
       },
       "runtime/web/templates/llm_connections.html": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "caab72432ef03bdfa6394619ccc05e52a21904d52ec4b83511c2ea54c6858272",
+          "sha256": "f17d6d73ea7423a668852147bccd5ba715529912a322ed7eae941bd72192eb06",
           "size": 6467,
           "mode": "100644"
         }
@@ -53612,8 +53612,8 @@
       "runtime/web/templates/partials/llm_control.html": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "ff43e242a7abae16e79187c9cfa539d789c99ac27ae526ac30d8fa50dcbb947b",
-          "size": 2068,
+          "sha256": "fa6c137c63573efdea22a22fca5a6e1db3cfebfc5ed68da40a262b8ed7fd36d1",
+          "size": 2067,
           "mode": "100644"
         }
       },
@@ -54956,8 +54956,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "ceb59193671dfabe7d332f83827c04b912c5f07d19db9aaff3ca5e632f994c59",
-          "size": 756805,
+          "sha256": "224f1c31a22117c86ecceadbd95a689d1855ae8a5690a8c4bb042d9205490760",
+          "size": 757301,
           "mode": "100644"
         }
       },
@@ -60832,8 +60832,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "5a6ff43ac6ca63142673da58cfc479d84818740f931185a3297c051d25cc6712",
-          "size": 4282,
+          "sha256": "104cc47769c399b59af316cdc48587c8c7fabea79113c048837e698371c480f4",
+          "size": 4440,
           "mode": "100644"
         }
       },
@@ -60868,8 +60868,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "188b548c6607eab7b2392f07a41cb220324e2095d5dd84766d59970ea37ab264",
-          "size": 15418,
+          "sha256": "25af954334b6c8c950019ec08487ccdd13935b1268540522f9a89bddab16fdf4",
+          "size": 15536,
           "mode": "100644"
         }
       },

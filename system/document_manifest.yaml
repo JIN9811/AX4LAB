@@ -1,5 +1,8 @@
 version: 1
 documents:
+  - system/standards/operator_interaction.md
+  - docs/superpowers/specs/2026-12-12-operator-ux-design.md
+  - docs/superpowers/plans/2026-12-12-operator-ux.md
   - docs/superpowers/specs/2026-12-12-setup-driven-live-gui-design.md
   - docs/superpowers/plans/2026-12-12-setup-driven-live-gui.md
   - system/specs/2026-12-11-rebot-manipulation-bridge-integration-design.md

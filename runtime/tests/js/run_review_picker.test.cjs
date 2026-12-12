@@ -12,7 +12,7 @@ function setup(runs=[]) {
       replaceChildren(...children){this.children=[]; this.value=""; children.forEach(child=>this.append(child));},
       addEventListener(name,fn){this.listeners[name]=fn;}};
   }
-  for(const name of ["mode-select","replay-session-field","replay-session-select","replay-session-status","main-run-control-grid","run-inference-field","run-fault-field","run-fault-stage-field"]) nodes[name]=element();
+  for(const name of ["btn-start","mode-select","replay-session-field","replay-session-select","replay-session-status","main-run-control-grid","run-inference-field","run-fault-field","run-fault-stage-field"]) nodes[name]=element();
   nodes["mode-select"].value="test";
   const calls=[], opened=[], window={open:(...args)=>opened.push(args)};
   vm.runInNewContext(source,{document:{getElementById:id=>nodes[id],createElement:()=>element()},window,
@@ -41,6 +41,19 @@ test("no archive never starts a run or silently opens another session",async()=>
   const s=setup(); await s.change("replay"); s.window.AX4LABRunReviewPicker.open();
   assert.equal(s.opened.length,0); assert.equal(s.nodes["replay-session-select"].disabled,true);
 });
+test("archive loading cannot enable an empty or stale recording", async()=>{
+  const s=setup();
+  const load=s.change("replay");
+  assert.equal(s.nodes["btn-start"].disabled,true);
+  await load;
+  assert.equal(s.nodes["btn-start"].disabled,true);
+  const pending=s.change("replay");
+  await s.change("live");
+  await pending;
+  assert.equal(s.nodes["btn-start"].disabled,false);
+  assert.match(s.nodes["btn-start"].textContent,/live/i);
+  assert.ok(s.calls.every(([,opts])=>opts.method==="GET"));
+});
 test("session selector sits between Mode and Inference",()=>{
   const html=fs.readFileSync("web/templates/index.html","utf8");
   assert.ok(html.indexOf('id="mode-select"') < html.indexOf('id="replay-session-select"'));
@@ -61,8 +74,9 @@ test("Replay hides only experiment fields and restores them without changing val
     await s.change(mode);
     assert.equal(s.nodes["main-run-control-grid"].dataset.mode,mode);
     for(const id of names) {
-      assert.equal(s.nodes[id].hidden,false);
-      assert.equal(s.nodes[id].style.display,"");
+      const unused = mode === "live" && id !== "run-inference-field";
+      assert.equal(s.nodes[id].hidden,unused);
+      assert.equal(s.nodes[id].style.display,unused ? "none" : "");
       assert.equal(s.nodes[id].value,"preserved");
     }
   }

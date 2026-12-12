@@ -105,6 +105,11 @@ let visitedEdges = new Set(["controller->orchestrator"]);
 let modelStatusTimer = null;
 let apiKeyState = { ok: false, enabled: false, has_key: false, key_status: "not_registered", source: "none" };
 
+const operator = window.AX4LABOperator;
+const actionStatus = document.getElementById("run-action-status");
+let runSnapshot = {};
+let runRead = 0;
+const submitting = new Set();
 const TERMINAL_EVENTS = new Set(["run_complete", "run_error", "run_stop", "replay_complete"]);
 const GRAPH_COLS = 12;
 const GRAPH_ROWS = 9;
@@ -535,12 +540,10 @@ function pushEvent(event) {
   if (events.length > 250) {
     events = events.slice(0, 250);
   }
-  const isRunning = !TERMINAL_EVENTS.has(event.event_type);
-  captureVisitedStage(event.state, isRunning);
+  const next = operator.afterEvent(runSnapshot, event);
+  if (next !== runSnapshot) updateIndicators(next);
   renderTimeline();
   renderLogs();
-  const fallbackStage = metricStageEl ? metricStageEl.textContent : "idle";
-  renderLangGraph(event.state?.stage || fallbackStage || "idle", isRunning);
 }
 
 function timelineClass(level) {
@@ -742,7 +745,7 @@ function renderRuntimeStatus(snapshot, state, isRunning) {
   const workerActive = isRunning && workerStages.has(stage);
 
   setDotState(nemoclawStatusDotEl, backendActive ? "active" : "idle");
-  if (nemoclawStatusLabelEl) nemoclawStatusLabelEl.textContent = isRunning ? "Working" : "Ready";
+  if (nemoclawStatusLabelEl) nemoclawStatusLabelEl.textContent = isRunning ? "Working" : "Idle";
   if (nemoclawStatusDetailEl) {
     nemoclawStatusDetailEl.textContent = isRunning
       ? `Stage ${stage} is currently routed through ${backend.label || "the selected backend"}.`
@@ -966,30 +969,57 @@ function formatRuntimeCycleLabel(state = {}, isRunning = false) {
   return window.ATRRuntimeCycle.format(state, isRunning, { prefix: "C:" });
 }
 
+function syncControls() {
+  const review = modeSelect.value === "replay";
+  const label = operator.runState(runSnapshot);
+  const busy = submitting.size > 0;
+  btnStart.dataset.locked = String(busy || runSnapshot.is_running !== false || label === "E-STOP");
+  window.AX4LABRunReviewPicker.syncStart();
+  btnPause.disabled = review || busy || label !== "RUNNING";
+  btnResume.disabled = review || busy || !["PAUSED", "ERROR"].includes(label);
+  btnGpuClear.disabled = review || busy || runSnapshot.is_running !== false;
+  for (const btn of [btnStop, btnSafeStop]) {
+    btn.disabled = review || submitting.has(btn) || label === "IDLE";
+  }
+  backendSelect.disabled = review || submitting.has(backendSelect);
+}
+
 function updateIndicators(snapshot) {
+  runSnapshot = snapshot;
   const state = snapshot.state || {};
   captureVisitedStage(state, Boolean(snapshot.is_running));
   if (metricStageEl) metricStageEl.textContent = state.stage || "idle";
   if (metricModeEl) metricModeEl.textContent = state.mode || "test";
   if (metricLoopEl) metricLoopEl.textContent = String(state.loop_count || 0);
   if (metricCycleEl) metricCycleEl.textContent = formatRuntimeCycleLabel(state, Boolean(snapshot.is_running));
-  if (snapshot.is_running) {
-    runIndicatorEl.textContent = "RUNNING";
-    runIndicatorEl.className = "badge running";
-  } else {
-    runIndicatorEl.textContent = "IDLE";
-    runIndicatorEl.className = "badge idle";
-  }
+  const label = operator.runState(snapshot);
+  runIndicatorEl.textContent = label;
+  runIndicatorEl.className = "badge " + (label === "RUNNING" ? "running"
+    : ["ERROR", "E-STOP"].includes(label) ? "error" : label === "IDLE" ? "idle" : "warning");
+  syncControls();
   renderAgentStatus(state.agent_status || {});
   renderDeviceStatus(state.device_health || {});
-  renderLangGraph(state.stage || "idle", Boolean(snapshot.is_running));
-  renderRuntimeStatus(snapshot, state, Boolean(snapshot.is_running));
+  renderLangGraph(state.stage || "idle", label === "RUNNING");
+  renderRuntimeStatus(snapshot, state, label === "RUNNING");
+}
+
+async function refreshRunState() {
+  const read = ++runRead;
+  try {
+    const res = await fetch("/api/state?view=display", {cache:"no-store"});
+    if (!res.ok) throw Error();
+    const data = await res.json();
+    if (!data?.state || typeof data.is_running !== "boolean") throw Error();
+    if (read === runRead) updateIndicators(data);
+  } catch {
+    if (read === runRead) updateIndicators({});
+    return false;
+  }
+  return true;
 }
 
 async function refreshState() {
-  const res = await fetch("/api/state?view=display");
-  const data = await res.json();
-  updateIndicators(data);
+  await refreshRunState();
   await refreshPrinterWorkspaceStatus();
   await refreshWindowsWorkspaceStatus();
   await refreshLerobotWorkspaceStatus();
@@ -1189,68 +1219,90 @@ function connectEventStream() {
   source.addEventListener("update", (msg) => {
     const event = JSON.parse(msg.data);
     pushEvent(event);
-    if (event.state) {
-      updateIndicators({ state: event.state, is_running: !TERMINAL_EVENTS.has(event.event_type) });
-    }
+    if (event.state?.run_id && event.state.run_id !== runSnapshot.state?.run_id &&
+        event.event_type === "run.created") refreshRunState();
   });
+  source.onopen = () => refreshRunState();
   source.onerror = () => {
+    ++runRead;
+    updateIndicators({});
     setTimeout(connectEventStream, 1200);
     source.close();
   };
 }
 
-btnStart.addEventListener("click", async () => {
-  const selectedMode = modeSelect ? modeSelect.value : "test";
-  if (selectedMode === "replay") {
-    window.AX4LABRunReviewPicker?.open();
-    return;
+let messageVersion = 0;
+async function runCommand(button, path, body = {}) {
+  if (modeSelect.value === "replay" || button.disabled || submitting.has(button)) return;
+  const version = ++messageVersion;
+  const label = button === backendSelect ? "Switch backend" : button.textContent;
+  submitting.add(button);
+  syncControls();
+  actionStatus.textContent = label + "…";
+  actionStatus.dataset.error = "false";
+  try {
+    const {error} = await operator.submit(() => fetch(path, {
+      method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body),
+    }));
+    const fresh = await refreshRunState();
+    if (version === messageVersion) {
+      actionStatus.dataset.error = String(Boolean(error) || !fresh);
+      actionStatus.textContent = label + ": " + (error || (fresh ? "Accepted." : "Accepted. Status unavailable."));
+    }
+    if (button === btnGpuClear || button === backendSelect) await refreshModelStatuses();
+  } finally {
+    submitting.delete(button);
+    syncControls();
   }
-  if (selectedMode === "live") {
-    openLiveGuiWindow();
-    await refreshState();
-    return;
-  }
+}
 
-  await postJson("/api/run/start", {
-    mode: selectedMode,
-    goal: goalInput ? goalInput.value : "",
-    backend: backendSelect ? backendSelect.value : "vllm",
-    fault: faultInput && faultInput.value ? faultInput.value : "none",
-    fault_stage: faultStageInput && faultStageInput.value ? faultStageInput.value : "",
+modeSelect.addEventListener("change", () => {
+  ++messageVersion;
+  actionStatus.textContent = "";
+  syncControls();
+});
+btnStart.addEventListener("click", () => {
+  if (btnStart.disabled) return;
+  const mode = modeSelect.value;
+  if (mode === "replay") return window.AX4LABRunReviewPicker.open();
+  if (mode === "live") return openLiveGuiWindow();
+  return runCommand(btnStart, "/api/run/start", {
+    mode, goal:goalInput?.value || "", backend:backendSelect.value || "vllm",
+    fault:faultInput?.value || "none", fault_stage:faultStageInput?.value || "",
   });
-  await refreshState();
 });
 
-btnPause.addEventListener("click", async () => {
-  runIndicatorEl.textContent = "PAUSING";
-  runIndicatorEl.className = "badge warning";
-  await postJson("/api/run/pause");
-  await refreshState();
-});
+for (const [button, path] of [
+  [btnPause, "/api/run/pause"], [btnResume, "/api/run/resume"],
+  [btnStop, "/api/run/stop"], [btnSafeStop, "/api/run/safe-stop"],
+  [btnGpuClear, "/api/runtime/gpu-clear"],
+]) button.addEventListener("click", () => runCommand(button, path));
+syncControls();
 
-btnResume.addEventListener("click", async () => {
-  await postJson("/api/run/resume");
-  await refreshState();
-});
-
-btnStop.addEventListener("click", async () => {
-  runIndicatorEl.textContent = "STOPPING";
-  runIndicatorEl.className = "badge warning";
-  await postJson("/api/run/stop");
-  await refreshState();
-});
-
-btnSafeStop.addEventListener("click", async () => {
-  await postJson("/api/run/safe-stop");
-  await refreshState();
-});
-
-btnGpuClear.addEventListener("click", async () => {
-  runIndicatorEl.textContent = "GPU CLEAR";
-  runIndicatorEl.className = "badge warning";
-  await postJson("/api/runtime/gpu-clear");
-  await refreshState();
-  await refreshModelStatuses();
+let scopeRead = 0;
+async function showTestPaths() {
+  const list = document.getElementById("test-path-list");
+  const read = ++scopeRead;
+  list.textContent = "Checking saved paths…";
+  try {
+    const response = await fetch("/api/test-mode-execution-profiles", {cache:"no-store"});
+    if (!response.ok) throw Error();
+    const {profiles} = await response.json();
+    if (read !== scopeRead) return;
+    const names = {virtual_bridge:"Virtual Bridge", installed_printer:"Installed Printer", physical_print:"Physical Print"};
+    list.replaceChildren(...Object.entries(names).map(([key, name]) => {
+      const line = document.createElement("div");
+      line.textContent = name + " — " + operator.profileSummary(profiles[key]);
+      return line;
+    }));
+  } catch {
+    if (read === scopeRead) list.textContent = "Scope unavailable. Check Test Mode Settings.";
+  }
+}
+const scopeDetails = document.getElementById("test-device-scope");
+scopeDetails.addEventListener("toggle", () => { if (scopeDetails.open) showTestPaths(); });
+window.addEventListener("focus", () => {
+  if (scopeDetails.open && !scopeDetails.hidden) showTestPaths();
 });
 
 if (btnTestModeSettings) {
@@ -1310,19 +1362,8 @@ if (levelFilterEl) {
   levelFilterEl.addEventListener("change", renderLogs);
 }
 
-if (backendSelect) {
-  backendSelect.addEventListener("change", async () => {
-    runIndicatorEl.textContent = "SWITCHING";
-    runIndicatorEl.className = "badge warning";
-    const data = await postJson("/api/runtime/backend", { backend: backendSelect.value });
-    if (data.snapshot) {
-      updateIndicators(data.snapshot);
-    } else {
-      await refreshState();
-    }
-    await refreshModelStatuses();
-  });
-}
+backendSelect.addEventListener("change", () =>
+  runCommand(backendSelect, "/api/runtime/backend", {backend:backendSelect.value}));
 
 document.getElementById("registered-model-cards")?.addEventListener("click", event => {
   const button = event.target.closest("button[data-model-action]");
