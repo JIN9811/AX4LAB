@@ -131,6 +131,12 @@
     if (!session || root.AX4LABReplay || root.document?.hidden || root.LiveConversation?.active
         || selected !== id || view !== "report" || page === "attention") return false;
     if (!active) return Boolean(!session.state?.run_metadata?.live_presentation_id && session.state?.run_id);
+    if (id === "specimen" && name === "printer.connection_test") {
+      return active.source === "run" && matches(active,session)
+        && fact(active,session,"printer.physical") === true
+        && fact(active,session,"printer.available") === true
+        && slot(active,session,id,"print_connection")?.status === "ready";
+    }
     return demand(active,session,id,name,true);
   }
   const api = Object.freeze({sync,matches,slot,demand,attention,visible,evidenceKey,bindingFor,evidenceMatches,nativePlot,values,label,rows,series,permits,

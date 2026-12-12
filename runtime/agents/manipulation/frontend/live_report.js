@@ -78,7 +78,7 @@
       `;
     }
 
-    function renderManipulationTelemetryCards() {
+    function renderManipulationTelemetryCards(renderDashboardCard = services.renderDashboardCard) {
       const jointOptions = ["Joint1", "Joint2", "Joint3", "Joint4", "Joint5", "Gripper"]
         .map((joint) => `<option value="${joint}"${joint === "Gripper" ? " selected" : ""}>${joint}</option>`)
         .join("");
@@ -197,7 +197,7 @@
       `;
     }
 
-    function renderManipulationGroundedRuntimeCards() {
+    function renderManipulationGroundedRuntimeCards(renderDashboardCard = services.renderDashboardCard) {
       const executionFields = [
         ["Run", "run_id"],
         ["Rollout", "rollout_session_id"],
@@ -291,12 +291,20 @@
 
     function renderDashboard(report, status, agentLabel, profile) {
       const layout = global.AX4LABLivePresentation?.current();
+      // The viewer hydrates all data-atr-* fields from its last sample. Without
+      // a permitted mount it cannot replace that sample with this run's data.
+      const offline = layout?.canvas?.pages?.manipulation &&
+        (!global.AX4LABLivePresentation.subscribed("manipulation","robot.telemetry",true)
+          || global.AX4LABLivePresentation.currentFact("motion.policy") === false);
+      const card = offline ? (title, _body, options) => renderDashboardCard(title,
+        '<p class="ar-report-muted">Robot telemetry unavailable for this view.</p>',
+        {...options,action:"",data:{}}) : renderDashboardCard;
       if (layout && global.AX4LABLivePresentation.currentFact("motion.policy") === false) {
         const source = layout.fields.find(field=>field.key === "motion_source")?.value || "Recorded motion";
         return renderDashboardCard("Motion source", escapeHtml(source), {span:12,tone:"manipulation"})
-          + renderManipulationGroundedRuntimeCards();
+          + renderManipulationGroundedRuntimeCards(card);
       }
-      return `${renderManipulationTelemetryCards()}${renderManipulationGroundedRuntimeCards()}`;
+      return `${renderManipulationTelemetryCards(card)}${renderManipulationGroundedRuntimeCards(card)}`;
     }
     function dispose() {}
     return Object.freeze({renderReport, renderDashboard, dispose});

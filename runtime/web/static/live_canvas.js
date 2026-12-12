@@ -33,6 +33,7 @@
     knowledge:"Knowledge", bo:"Bayesian Optimization", guardian:"Guardian"};
   let data, profile, owner, selected, pages, original, preview = false, busy = false;
   const back = [], forward = [];
+  let conflict = "";
   const media = matchMedia("(max-width: 900px)");
   const rows = () => pages[owner] || [];
   const list = () => arrange(data.catalog[owner],rows()).map(card=>({
@@ -45,6 +46,7 @@
   const option = (text,value=text) => new Option(text,value);
   const pressed = (id, on) => $(id).setAttribute("aria-pressed", String(on));
   function status(text, tone="") {
+    if(conflict && !busy) {text=conflict; tone="error";}
     $("message").textContent=text;
     $("message").dataset.tone=tone;
   }
@@ -56,10 +58,11 @@
     $("undo").disabled=preview||!back.length;
     $("redo").disabled=preview||!forward.length;
     $("revision").textContent="Rev "+data.revision+(dirty()?" · Unsaved":profile===data.active?" · Active":" · Inactive");
-    $("save").disabled=busy || (!dirty() && profile===data.active);
+    for(const id of ["new","history","profile"]) $(id).disabled=preview;
+    $("save").disabled=busy || preview || !!conflict || (!dirty() && profile===data.active);
     $("save").title="Save and use for the next run";
     $("validate").disabled=busy;
-    $("reload").hidden=true;
+    $("reload").hidden=!conflict;
   }
   function start(name, initial) {
     profile=name;
@@ -82,6 +85,7 @@
     render();
   }
   function change(updated) {
+    if(preview)return;
     back.push({pages,owner,selected});
     if(back.length>60)back.shift();
     forward.length=0;
@@ -323,7 +327,7 @@
   document.querySelectorAll("[data-close]").forEach(b=>b.onclick=()=>b.closest("dialog").close());
 
   async function request(method){
-    if(busy)return;
+    if(busy || ((preview || conflict) && method==="PUT"))return;
     busy=true;
     const saving=method==="PUT", loading=method==="GET";
     const frozen=document.querySelectorAll("main,.bar,.switcher");
@@ -335,8 +339,13 @@
         ...(loading?{}:{headers:{"Content-Type":"application/json"},body:JSON.stringify(draft())})
       });
       const payload=await response.json();
-      if(!response.ok)throw new Error(typeof payload.detail==="string"?payload.detail:"Layout unavailable");
+      if(!response.ok){
+        const detail=typeof payload.detail==="string"?payload.detail:"Layout unavailable";
+        if(response.status===409)conflict=detail;
+        throw new Error(detail);
+      }
       if(loading || saving) {
+        conflict="";
         data=payload;
         const ids=Object.keys(data.catalog);
         if(!ids.length)throw new Error("No installed cards");
@@ -354,7 +363,8 @@
       busy=false;
       if(data){
         frozen.forEach(el=>el.inert=false);
-        $("save").disabled=!dirty()&&profile===data.active;
+        $("save").disabled=preview||!!conflict||(!dirty()&&profile===data.active);
+        if(conflict)status(conflict,"error");
         $("validate").disabled=false;
       }
     }

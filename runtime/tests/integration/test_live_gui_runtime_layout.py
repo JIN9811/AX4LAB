@@ -1712,7 +1712,7 @@ def test_live_gui_analysis_and_runtime_shell_expose_current_evidence_contracts()
     assert 'data-spm-video-action="stop" aria-label="Stop 3DP video" title="Stop 3DP video"><span aria-hidden="true">■</span></button>' in script
     assert "const requestSeq = liveSpecimenVideoStartSeq + 1;" in script
     assert "if (!liveSpecimenVideoPlaying || requestSeq !== liveSpecimenVideoStartSeq) return;" in script
-    assert "const statusResult = await refreshLivePrinterMonitorStatus(liveLastSession, { force: true });" in script
+    assert "const statusResult = await refreshLivePrinterMonitorStatus(liveLastSession, { force: true, connectionTest: true });" in script
     assert "applyPrinterMonitorSnapshotResult(statusResult);" in script
     assert "refreshLivePrinterVideoStatus().then((videoResult) =>" in script
     assert "applyPrinterVideoStatusResult(videoResult);" in script

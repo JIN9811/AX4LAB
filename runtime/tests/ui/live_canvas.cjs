@@ -9,11 +9,14 @@ const memory=fs.mkdtempSync(path.join(os.tmpdir(),"canvas-test-"));
 const script=`
 import json,sys
 from pathlib import Path
-from app.live_canvas import catalog_for, edit, read_profiles
+from app.live_canvas import catalog_for, edit, read_profiles, Conflict
 root=Path(sys.argv[1])
 catalog=catalog_for(Path("graphs").resolve())
-if sys.argv[2]=="GET": result=read_profiles(root,catalog)
-else: result=edit(root,catalog,json.load(sys.stdin),save=sys.argv[2]=="PUT")
+try:
+    if sys.argv[2]=="GET": result=read_profiles(root,catalog)
+    else: result=edit(root,catalog,json.load(sys.stdin),save=sys.argv[2]=="PUT")
+except Conflict as error:
+    result={"conflict":True,"detail":str(error)}
 print(json.dumps(result))`;
 
 test("Live Canvas edits the next view without contacting a device", async t=>{
@@ -33,7 +36,8 @@ test("Live Canvas edits the next view without contacting a device", async t=>{
       if(p.startsWith("/static/"))return route.fulfill({path:path.resolve("web","."+p)});
       if(["/api/live-canvas","/api/live-canvas/validate"].includes(p)){
         const payload=execFileSync(python,['-B','-c',script,memory,req.method()],{input:req.postData()||'',encoding:'utf8'});
-        return route.fulfill({json:JSON.parse(payload)});
+        const json=JSON.parse(payload);
+        return route.fulfill({json,status:json.conflict?409:200});
       }
     }
     errors.push(p);return route.abort();
@@ -73,8 +77,15 @@ test("Live Canvas edits the next view without contacting a device", async t=>{
   await el('#undo').click();
   await el('#preview').click();
   assert.equal(await el('#inspector').isVisible(),false);
+  for (const id of ['save','new','history','profile','undo','redo']) {
+    assert.ok(await el('#'+id).isDisabled(),id+' must be disabled in preview');
+  }
+  await el('#validate').click();
+  await page.getByText("Layout valid",{exact:true}).waitFor();
+  assert.ok(await el('#save').isDisabled());
   await shot('preview');
   await el('#preview').click();
+  assert.equal(await el('#save').isDisabled(),false);
   await el('#validate').click();
   await page.getByText("Layout valid",{exact:true}).waitFor();
   await el('#save').click();
@@ -101,5 +112,17 @@ test("Live Canvas edits the next view without contacting a device", async t=>{
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   await card('specimens').click();
   await el('#width').waitFor();
-  assert.deepEqual(errors,[]);
+  await el('#width').selectOption('6');
+  const concurrent={name:'Another window',revision:1,pages:{}};
+  execFileSync(python,['-B','-c',script,memory,'PUT'],{input:JSON.stringify(concurrent)});
+  await el('#save').click();
+  await el('#reload').waitFor();
+  await el('#width').selectOption('5');
+  assert.equal(await el('#reload').isVisible(),true);
+  assert.ok(await el('#save').isDisabled());
+  page.once('dialog',dialog=>dialog.accept());
+  await el('#reload').click();
+  await page.getByText("Rev 2 · Active",{exact:true}).waitFor();
+  assert.equal(await el('#reload').isVisible(),false);
+  assert.deepEqual(errors.filter(message=>!message.includes('409 (Conflict)')),[]);
 });

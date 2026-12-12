@@ -13279,7 +13279,8 @@ async function runSpecimenConnectionTest(button = null) {
   if (button) button.disabled = true;
   setChatStatus("SPC CONNECTION TEST", "running");
   try {
-    const statusResult = await refreshLivePrinterMonitorStatus(liveLastSession, { force: true });
+    const statusResult = await refreshLivePrinterMonitorStatus(liveLastSession, { force: true, connectionTest: true });
+    if (!statusResult) throw new Error("Connection status unavailable for this view.");
     applyPrinterMonitorSnapshotResult(statusResult);
     renderLiveRuntime(liveLastSession);
     setChatStatus("SPC CONNECTION TEST", "idle");
@@ -18553,8 +18554,9 @@ function liveSpecimenAgentWorking(session = liveLastSession) {
 
 async function refreshLivePrinterMonitorStatus(session = liveLastSession, options = {}) {
   if (window.AX4LABReplay) return null;
+  const permission = options.connectionTest ? "printer.connection_test" : "printer.monitor";
   const permitted = () => !window.AX4LABLivePresentation || window.AX4LABLivePresentation.permits(
-    "specimen","printer.monitor",liveSelectedAgent,liveCurrentView,liveReportPage);
+    "specimen",permission,liveSelectedAgent,liveCurrentView,liveReportPage);
   if (!permitted()) return null;
   const scope = typeof liveScopeKey === "function" ? liveScopeKey(session) : null;
   if (livePrinterMonitorInFlight) return livePrinterMonitorInFlight;
