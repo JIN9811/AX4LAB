@@ -407,6 +407,24 @@ function requestHarness() {
  const response=label=>({module:payload('design',label),execution_graph_revision:'server-'+label});
  return {c,design,orc,pending,edit,switchTo,response};
 }
+for(const rejected of [true,false])test('toolbar save respects ownership and acknowledgement: rejected='+rejected,async()=>{
+ const {c,design,orc,pending,switchTo,response}=requestHarness();
+ design.graph.metadata={ide_tab_kind:'module',module_id:'design'};
+ c.graphJson.value=JSON.stringify(design.graph);design.dirty=true;
+ const evidence=[];
+ Object.assign(c,{isAuthoredReviewTab:()=>false,activeGraph:design.graph,applyModuleGraphDraftToEditor:()=>{},
+   modulePayloadForGraphDraft:()=>design.modulePayload,dryRunOutput:{},moduleValidationResultMarkup:()=>'',setModulePreflightEvidence:(_id,_key,r)=>evidence.push(r)});
+ const saving=runtimeFunction('saveGraph',c)();
+ if(!rejected)switchTo(orc);
+ pending[0].resolve(rejected?{ok:false,errors:['invalid']}:{ok:true,version:{version_id:'v1'}});
+ await new Promise(resolve=>setImmediate(resolve));
+ if(pending[1])pending[1].resolve(response('original'));
+ await saving;
+ assert.equal(design.dirty,rejected);
+ assert.equal(orc.dirty,true);
+ assert.equal(evidence.at(-1).ok,!rejected);
+ if(!rejected)assert.equal(evidence.at(-1).version_id,'v1');
+});
 for(const order of [[0,1],[1,0]])test(`latest different-module open wins with response order ${order.join(',')}`,async()=>{
  const {c,orc,pending,response}=requestHarness();
  orc.dirty=false;c.modulePayloadCache.clear();

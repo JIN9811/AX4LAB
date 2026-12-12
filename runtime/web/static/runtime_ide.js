@@ -2537,6 +2537,9 @@ function livePreflightStatus(graph = null, mode = runModeSelect?.value || "test"
   const moduleTab = draft?.metadata?.ide_tab_kind === "module";
   const issues = [];
   if (tab?.agentReview) issues.push("에이전트 설계는 분리된 로컬 초안입니다.");
+  if (tab?.kind !== "main" && !moduleTab) issues.push("Select Main System to run.");
+  if (tab?.kind === "main" && (!tab.graphDigest || !tab.moduleDigests)) issues.push("Reload the active graph to verify its revision.");
+  if (latestStateSnapshot?.is_running) issues.push("A run is already active.");
   if (moduleTab) issues.push("Run is only available from the Main System graph tab.");
   if (!draftClean) issues.push("Unsaved draft route/config changes are present. Validate and Save Version first.");
   if (liveMode && !gateOk) issues.push("Active dry-run gate is missing or stale. Click Record Active Dry-run Gate.");
@@ -2663,7 +2666,6 @@ function livePreflightMarkup(status = livePreflightStatus()) {
 function syncRunLauncherControls() {
   const selectedMode = runModeSelect?.value || "test";
   const selectedStatus = livePreflightStatus(null, selectedMode);
-  const testStatus = livePreflightStatus(null, "test");
   const liveStatus = livePreflightStatus(null, "live");
   if (runLauncherBadge) {
     const label = selectedStatus.ready ? "ready" : "blocked";
@@ -2671,11 +2673,18 @@ function syncRunLauncherControls() {
     runLauncherBadge.className = `badge ${selectedStatus.ready ? "ok" : "warn"}`;
   }
   if (runTestBtn) {
-    runTestBtn.disabled = !testStatus.ready;
-    runTestBtn.title = testStatus.ready ? "Run saved active graph in test mode." : testStatus.issues.join("; ");
+    runTestBtn.hidden = selectedMode === "live";
+    runTestBtn.disabled = runTestBtn.hidden || !selectedStatus.ready;
+    runTestBtn.textContent = ({test:"Run Saved Test", replay:"Replay Last Run", "fault-injection":"Run Fault Injection"})[selectedMode] || "Run";
+    runTestBtn.title = selectedStatus.issues.join("; ");
   }
+  for (const field of [runFaultInput, runFaultStageInput]) {
+    if (field) field.parentElement.hidden = selectedMode !== "fault-injection";
+  }
+  if (runLiveConfirmInput) runLiveConfirmInput.parentElement.hidden = selectedMode !== "live";
   if (runLiveBtn) {
-    runLiveBtn.disabled = !liveStatus.ready;
+    runLiveBtn.hidden = selectedMode !== "live";
+    runLiveBtn.disabled = runLiveBtn.hidden || !liveStatus.ready;
     runLiveBtn.title = liveStatus.ready ? "Run saved active graph in live mode." : liveStatus.issues.join("; ");
   }
   if (recordLiveGateBtn) {
@@ -2719,8 +2728,9 @@ function setRunLauncherStatus(kind, label, detail = "") {
   syncRunLauncherControls();
 }
 
-function runLauncherPayload(modeOverride = "") {
-  const mode = modeOverride || runModeSelect?.value || "test";
+function runLauncherPayload() {
+  const mode = runModeSelect?.value || "test";
+  const tab = activeGraphTab();
   const backend = runBackendSelect?.value || "";
   const goal = runGoalInput?.value?.trim() || undefined;
   const fault = runFaultInput?.value?.trim() || "none";
@@ -2729,8 +2739,9 @@ function runLauncherPayload(modeOverride = "") {
     mode,
     ...(goal ? { goal } : {}),
     ...(backend ? { backend } : {}),
-    ...(fault ? { fault } : {}),
-    ...(fault_stage ? { fault_stage } : {}),
+    ...(mode === "fault-injection" ? { fault, fault_stage } : {}),
+    expected_graph_digest: tab?.graphDigest,
+    expected_module_digests: tab?.moduleDigests,
   };
 }
 
@@ -2781,9 +2792,9 @@ async function recordActiveDryRunGate() {
   await loadRecentEvents().catch(() => undefined);
 }
 
-async function startRuntimeGraphFromIde(modeOverride = "") {
+async function startRuntimeGraphFromIde() {
   const graphId = graphIdForRunLauncher();
-  const payload = runLauncherPayload(modeOverride);
+  const payload = runLauncherPayload();
   const preflight = livePreflightStatus(null, payload.mode);
   renderLivePreflight(payload.mode);
   if (!preflight.ready) {
@@ -4011,6 +4022,15 @@ function normalizeGraphTabId(tabId = "") {
 
 function renderGraphTabs() {
   if (!graphTabsOutput) return;
+  const current = activeGraphTab();
+  if (graphVersionPanel && graphVersionPanel.historyTab !== current) {
+    graphVersionPanel.open = false;
+    graphVersionPanel.historyTab = current;
+    graphVersionOutput.requestToken = null;
+    graphVersionOutput.innerHTML = "";
+    graphVersionsBtn.disabled = !current || !["main","module"].includes(current.kind) || Boolean(current.agentReview);
+    runLiveConfirmInput.checked = false;
+  }
   if (!graphTabs.length && activeGraph) {
     graphTabs = [{ id: MAIN_GRAPH_TAB_ID, kind: "main", title: "Main System", subtitle: activeGraph.id || "active graph", fixed: true, graph: activeGraph, baselineGraph: cloneConfig(activeGraph) }];
     activeGraphTabId = MAIN_GRAPH_TAB_ID;
@@ -6503,6 +6523,7 @@ async function loadGraph(graphId = "") {
     graphId: selected,
     graph: graph.graph,
     graphDigest: graph.graph_digest,
+    moduleDigests: graph.module_digests,
     baselineGraph: cloneConfig(graph.graph),
     fixed: true,
     dirty: false,
@@ -6684,14 +6705,27 @@ async function dryRunGraph(startStage = "idle", targetOutput = dryRunOutput) {
 
 async function loadGraphVersions() {
   if (!graphVersionOutput) return;
+  const tab = activeGraphTab();
+  if (!tab || !["main","module"].includes(tab.kind) || tab.agentReview) return;
   const graph = activeGraph || parseGraphEditor();
-  const graphId = graph.id || graphSelect?.value || "atr_closed_loop";
+  const graphId = tab.moduleId || graph.id;
+  const scope = tab.kind === "module" ? "modules" : "graphs";
+  const token = Symbol();
+  graphVersionOutput.requestToken = token;
   if (graphVersionPanel) graphVersionPanel.open = true;
-  graphVersionOutput.innerHTML = "<div>Loading graph versions...</div>";
-  const result = await requestJson(`/api/graphs/${graphId}/versions`);
+  graphVersionOutput.innerHTML = "<div>Loading versions…</div>";
+  let result;
+  try {
+    result = await requestJson(`/api/${scope}/${encodeURIComponent(graphId)}/versions`);
+  } catch (err) {
+    if (tab === activeGraphTab() && graphVersionOutput.requestToken === token)
+      graphVersionOutput.innerHTML = `<div role="alert">${escapeHtml(String(err))} · Press Versions to retry.</div>`;
+    return;
+  }
+  if (tab !== activeGraphTab() || graphVersionOutput.requestToken !== token) return;
   const versions = Array.isArray(result.versions) ? result.versions : [];
   if (!versions.length) {
-    graphVersionOutput.innerHTML = `<div>No saved graph versions for ${escapeHtml(graphId)} yet.</div>`;
+    graphVersionOutput.innerHTML = `<div>No saved versions for ${escapeHtml(graphId)} yet.</div>`;
     return;
   }
   graphVersionOutput.innerHTML = versions
@@ -6707,26 +6741,49 @@ async function loadGraphVersions() {
     `)
     .join("");
   graphVersionOutput.querySelectorAll("[data-graph-version-load]").forEach((el) => {
-    el.addEventListener("click", () => loadGraphVersionDraft(el.getAttribute("data-graph-version-load") || "").catch((err) => log(String(err), "error")));
+    el.addEventListener("click", () => {
+      if (tab !== activeGraphTab() || graphVersionOutput.requestToken !== token) return;
+      loadGraphVersionDraft(el.dataset.graphVersionLoad).catch(err => {
+        if (tab === activeGraphTab()) graphVersionOutput.innerHTML = `<div role="alert">${escapeHtml(String(err))}</div>`;
+      });
+    });
   });
 }
 
 async function loadGraphVersionDraft(versionId) {
   if (!versionId) return;
-  const graph = activeGraph || parseGraphEditor();
-  const graphId = graph.id || graphSelect?.value || "atr_closed_loop";
-  const result = await requestJson(`/api/graphs/${graphId}/versions/${encodeURIComponent(versionId)}`);
+  const tab = activeGraphTab();
+  if (!tab || !["main","module"].includes(tab.kind) || tab.agentReview) return;
+  const graphId = tab.moduleId || activeGraph.id;
+  if (tab.dirty && !window.confirm(`Replace unsaved changes in ${graphId} with this draft?`)) return;
+  const signature = () => JSON.stringify([graphJson.value,moduleJson.value,tab.dirty,tab.modulePayload]);
+  const before = signature();
+  const token = graphVersionOutput.requestToken;
+  const scope = tab.kind === "module" ? "modules" : "graphs";
+  const result = await requestJson(`/api/${scope}/${encodeURIComponent(graphId)}/versions/${encodeURIComponent(versionId)}`);
+  if (tab !== activeGraphTab() || token !== graphVersionOutput.requestToken || before !== signature()) return;
+  if (tab.kind === "module") {
+    const payload = normalizedModulePayload(result.version?.module);
+    if (payload.module?.id !== graphId) throw Error("Module version does not match this tab.");
+    tab.modulePayload = {module:cloneConfig(payload.module)};
+    tab.graph = modulePayloadToGraph(tab.modulePayload);
+    tab.dirty = true;
+    setModuleJson(tab.modulePayload);
+    markModulePreflightDirty(graphId, "version loaded into draft");
+    selectedNodeId = "";
+    renderGraph(tab.graph);
+    setStatus("warn", "Module draft loaded", `${graphId} · ${versionId} · not applied`);
+    return;
+  }
   const draft = result.version?.graph;
   if (!draft || typeof draft !== "object") throw new Error(`Graph version payload is missing: ${versionId}`);
   selectedNodeId = "";
   canvasAutoSelectNode = true;
   activeRuntimeEdge = null;
+  if (draft.id !== graphId) throw Error("Graph version does not match this tab.");
   setGraphJson(draft);
-  const tab = activeGraphTab();
-  if (tab) {
-    tab.graph = draft;
-    tab.dirty = true;
-  }
+  tab.graph = draft;
+  tab.dirty = true;
   markActivationDirty(`version draft ${versionId}`);
   experimentalPackageDraft = null;
   experimentalPackageBindings = [];
@@ -6752,17 +6809,18 @@ async function saveGraph() {
       log(`Module save blocked for ${moduleId}: validation=${preflight.validationOk} dry_run=${preflight.dryRunOk}`, "warn");
       return;
     }
-    await saveModule({ enforcePreflight: false });
-    const tab = activeGraphTab();
-    if (tab) tab.dirty = false;
-    setModulePreflightEvidence(moduleId, "save", { ok: true, fingerprint: preflight.fingerprint, detail: "module version saved" });
-    renderGraphTabs();
-    return;
+    return saveModule({ enforcePreflight: false });
   }
+  const savedTab = activeGraphTab();
+  const originalDraft = graphConfigFingerprint(graph);
   const result = await requestJson(`/api/graphs/${graph.id}`, {
     method: "PUT",
     body: JSON.stringify({ graph, reason: "runtime_ide_save", author: "runtime_ide", activate: true }),
   });
+  if (savedTab !== activeGraphTab() || graphConfigFingerprint(parseGraphEditor()) !== originalDraft) {
+    log("Graph save returned for an earlier draft. Reload the active version before running.", "warn");
+    return result;
+  }
   if (!result.ok) {
     const errors = result.errors || ["graph save failed"];
     setStatus("error", "Graph Save Failed", errors.join("; "));
@@ -6775,6 +6833,9 @@ async function saveGraph() {
   if (tab) {
     tab.graph = graph;
     tab.baselineGraph = cloneConfig(graph);
+    tab.graphDigest = result.graph_digest;
+    tab.moduleDigests = result.module_digests;
+    runLiveConfirmInput.checked = false;
     tab.dirty = false;
   }
   const dryRun = result.dry_run || {};
@@ -8058,6 +8119,7 @@ async function saveModule(options = {}) {
     log(`Module save failed for ${moduleId}: ${errors.join("; ")}`, "error");
     return result;
   }
+  if (result.module_digest) acknowledgeModuleRevision(moduleId, result.module_digest);
   if (result.dry_run?.ok) {
     setModulePreflightEvidence(moduleId, "dry_run", {
       ok: true,
@@ -8072,6 +8134,14 @@ async function saveModule(options = {}) {
   const refreshed=await requestJson(`/api/modules/${moduleId}`);
   applyModuleResponse(request,refreshed,{saved:true});
   return result;
+}
+
+function acknowledgeModuleRevision(id, digest) {
+  const main = graphTabs.find(tab => tab.kind === "main");
+  if (main?.moduleDigests && Object.hasOwn(main.moduleDigests,id)) {
+    main.moduleDigests[id] = digest;
+    runLiveConfirmInput.checked = false;
+  }
 }
 
 async function validateModule(targetOutput = null) {
@@ -9810,10 +9880,15 @@ fitGraphBtn?.addEventListener("click", fitGraphToCanvas);
 zoomResetBtn.addEventListener("click", () => { graphZoom = 1; renderGraph(parseGraphEditor()); });
 zoomInBtn.addEventListener("click", () => { graphZoom = Math.min(1.8, graphZoom + 0.1); renderGraph(parseGraphEditor()); });
 recordLiveGateBtn?.addEventListener("click", () => recordActiveDryRunGate().catch((err) => { setRunLauncherStatus("warn", "gate failed", `<pre>${escapeHtml(String(err))}</pre>`); log(String(err), "error"); }));
-runTestBtn?.addEventListener("click", () => startRuntimeGraphFromIde("test").catch((err) => log(String(err), "error")));
-runLiveBtn?.addEventListener("click", () => startRuntimeGraphFromIde("live").catch((err) => log(String(err), "error")));
+runTestBtn?.addEventListener("click", () => {
+  if (runModeSelect.value !== "live") startRuntimeGraphFromIde().catch((err) => log(String(err), "error"));
+});
+runLiveBtn?.addEventListener("click", () => {
+  if (runModeSelect.value === "live") startRuntimeGraphFromIde().catch((err) => log(String(err), "error"));
+});
 runLiveConfirmInput?.addEventListener("change", () => renderLivePreflight(runModeSelect?.value || "test"));
 runModeSelect?.addEventListener("change", () => {
+  runLiveConfirmInput.checked = false;
   const mode = runModeSelect.value || "test";
   renderLivePreflight(mode);
   setRunLauncherStatus("idle", mode, `<div class="runtime-run-message idle">Selected run mode: ${escapeHtml(mode)}. Preflight status remains authoritative.</div>`);

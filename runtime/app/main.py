@@ -899,6 +899,8 @@ async def shutdown_lerobot_subprocesses() -> None:
 class StartRunRequest(BaseModel):
     """Request body for run start endpoint."""
 
+    expected_graph_digest: str | None = None
+    expected_module_digests: dict[str, str] | None = None
     mode: Literal["live", "test", "replay", "fault-injection"] = "test"
     goal: str | None = None
     backend: Literal["openai", "vllm"] | None = None
@@ -7407,10 +7409,22 @@ async def get_runtime_graphs() -> dict[str, object]:
     return {"ok": True, "active_graph_id": PRIMARY_RUNTIME_GRAPH_ID, "graphs": graphs}
 
 
+def _module_file_digest(module_id: str) -> str:
+    path = _module_config_store().module_path(module_id)
+    return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else "missing"
+
+
+def _ide_revision(config: GraphConfig) -> dict:
+    ids = {_module_id_from_graph_node_module_id(node.module_id) for node in config.nodes if node.module_id}
+    return {"graph_digest": _graph_config_digest(config),
+            "module_digests": {name: _module_file_digest(name) for name in sorted(ids) if name}}
+
+
 @app.get("/api/graphs/{graph_id}")
 async def get_runtime_graph(graph_id: str) -> dict[str, object]:
     """Return one runtime graph config."""
-    return {"ok": True, "graph": _graph_config_payload(graph_id)}
+    config = _load_runtime_graph_config(graph_id)
+    return {"ok": True, "graph": config.model_dump(mode="json"), **_ide_revision(config)}
 
 
 @app.get("/api/handlers")
@@ -7857,6 +7871,7 @@ async def save_runtime_module(module_id: str, req: RuntimeModuleSaveRequest) -> 
     if req.activate:
         _module_config_store().write_active(module_id, payload)
     return {
+        "module_digest": _module_file_digest(module_id) if req.activate else None,
         "ok": True,
         "module_id": module_id,
         "errors": [],
@@ -8051,6 +8066,8 @@ async def save_runtime_graph(graph_id: str, req: RuntimeGraphSaveRequest) -> dic
     compiled_graph = compiler.summary()
     dry_run = _graph_dry_run_evidence(config=config, compiled_graph=compiled_graph, record_live_gate=False)
     await _emit_graph_compiled(graph_id=graph_id, action="save", compiled_graph=compiled_graph, graph_evidence=_graph_version_evidence(graph_id, config))
+    if req.activate and controller.snapshot().get("is_running"):
+        raise HTTPException(status_code=409, detail="A run started while validating the draft.")
     payload = config.model_dump(mode="json")
     version = _graph_version_store(graph_id).save_version(graph_id, payload, reason=req.reason, author=req.author)
     if req.activate:
@@ -8062,6 +8079,7 @@ async def save_runtime_graph(graph_id: str, req: RuntimeGraphSaveRequest) -> dic
             compiled_graph=compiled_graph,
         )
     return {
+        **(_ide_revision(config) if req.activate else {}),
         "ok": True,
         "graph_id": graph_id,
         "errors": [],
@@ -8178,6 +8196,11 @@ async def run_runtime_graph(graph_id: str, req: StartRunRequest) -> dict[str, ob
     """Compile-check one graph config and start it through the shared LangGraph run loop."""
     config_path = _graph_config_path(graph_id)
     config = load_graph_config(config_path)
+    if req.expected_graph_digest is not None or req.expected_module_digests is not None:
+        actual = _ide_revision(config)
+        if (req.expected_graph_digest != actual["graph_digest"]
+                or req.expected_module_digests != actual["module_digests"]):
+            raise HTTPException(status_code=409, detail="Graph or module configuration changed. Reload and review before starting.")
     compiler = _runtime_graph_compiler(config)
     errors = compiler.validate()
     if errors:
