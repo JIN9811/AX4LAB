@@ -80,3 +80,20 @@ test('historical replay envelopes remain inspectable without taking over active 
   assert.equal(ctx.activeRuntimeStage,'idle');
   assert.equal(ctx.sync,undefined);
 });
+
+test('completed replay retains historical events across same-run refresh but clears on a different run',async()=>{
+  const noop=()=>{};
+  let run='replay';
+  const replay={event_type:'replay_event',run_id:'recorded',event_id:'event-1'};
+  const ctx=load({currentRunId:run, recentRuntimeEvents:[replay],runContextRequest:0,selectedTimelineEvent:noop,
+    renderLivePreflight:noop,renderRuntimeHeader:noop,renderInfraList:noop,renderRuntimeIdeLivePanels:noop,
+    renderArtifactLineage:noop,activeGraph:null,visitedRuntimeStages:new Set(),runtimeTasks:new Map(),
+    observedRuntimeEdge:null,runLiveConfirmInput:{},requestJson:async url=>url.startsWith('/api/state')
+      ? {state:{run_id:run,stage:'complete'},is_running:false} : {events:[]}},
+    'loadRunContext','observedTransition','eventTypeName','eventUpdatesActiveStage');
+  await ctx.loadRunContext();
+  assert.equal(ctx.recentRuntimeEvents[0]?.event_id,'event-1');
+  run='new';
+  await ctx.loadRunContext();
+  assert.equal(ctx.recentRuntimeEvents.length,0);
+});

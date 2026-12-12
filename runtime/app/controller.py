@@ -171,9 +171,10 @@ def _reserve_run_start(method):
     """Claim the single controller before the first await, including setup and PLC checks."""
     @wraps(method)
     async def admit(self, *args, **kwargs):
-        if self._run_starting or (self._run_task and not self._run_task.done()) or self._planning_handoff_active():
+        if self._run_starting or (self._run_task and not self._run_task.done()):
             return {"ok": False, "message": "Run already active."}
-        self._run_starting = True
+        # The scheduled planning task already owns the controller for its lifetime.
+        self._run_starting = asyncio.current_task() is not self._planning_handoff_task
         try:
             return await method(self, *args, **kwargs)
         finally:
@@ -4840,6 +4841,8 @@ class MainController:
         graph_version_path: str = "",
     ) -> dict[str, Any]:
         """Start a new run if idle."""
+        if self._planning_handoff_active():
+            return {"ok": False, "message": "Run already active."}
         plc_rejection = await self._plc_service_start_rejection()
         if plc_rejection is not None:
             return plc_rejection
@@ -9074,6 +9077,7 @@ class MainController:
 
         return last_tail
 
+    @_reserve_run_start
     async def _handoff_planning_to_design(
         self,
         *,
@@ -9082,6 +9086,8 @@ class MainController:
         new_series: bool = True,
     ) -> dict[str, Any]:
         """Call DesignAgent for planning-only candidate generation and emit handoff chat messages."""
+        if self._planning_handoff_active() and asyncio.current_task() is not self._planning_handoff_task:
+            return {"ok": False, "message": "Planning handoff already active."}
         constraints = deepcopy(constraints)  # Pin caller-owned inputs before any await.
         if "design_agent" not in {row["owner"] for row in self._planning_setup_catalog().bindings()}:
             return {"ok": False, "status": "blocked", "failure_code": "DESIGN_MODULE_INACTIVE",

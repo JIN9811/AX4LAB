@@ -6869,7 +6869,8 @@ async function saveGraph() {
   const originalDraft = graphConfigFingerprint(graph);
   const result = await requestJson(`/api/graphs/${graph.id}`, {
     method: "PUT",
-    body: JSON.stringify({ graph, reason: "runtime_ide_save", author: "runtime_ide", activate: true }),
+    body: JSON.stringify({ graph, reason: "runtime_ide_save", author: "runtime_ide", activate: true,
+      expected_graph_digest: savedTab?.graphDigest, expected_module_digests: savedTab?.moduleDigests }),
   });
   if (savedTab !== activeGraphTab() || graphConfigFingerprint(parseGraphEditor()) !== originalDraft) {
     log("Graph save returned for an earlier draft. Reload the active version before running.", "warn");
@@ -9137,7 +9138,9 @@ async function loadRunContext(options = {}) {
 
   const history = (events.events || []).filter(event => !event.run_id || event.run_id === run).slice(-40).reverse();
   const liveCount = previousHead ? recentRuntimeEvents.indexOf(previousHead) : recentRuntimeEvents.length;
-  const live = recentRuntimeEvents.slice(0, liveCount < 0 ? recentRuntimeEvents.length : liveCount);
+  // Replayed events retain their source run ID and are absent from this run's history API.
+  const live = recentRuntimeEvents.filter((event, index) =>
+    liveCount < 0 || index < liveCount || eventTypeName(event) === "replay_event");
   const ids = new Set(live.map(event => event.event_id).filter(Boolean));
   recentRuntimeEvents = live.concat(history.filter(event => !ids.has(event.event_id))).slice(0,400);
   selectedTimelineEventIndex = !changed && preserved ? timelineIndexForEventId(preserved) : -1;
