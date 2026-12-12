@@ -1,0 +1,170 @@
+"""Bounded display preferences. No module writes, execution hooks or device requests."""
+from __future__ import annotations
+
+import fcntl
+import json
+import logging
+import re
+
+from app.live_card_registry import PAGES, cards_for
+from app.live_slot_registry import RENDERERS
+from orchestrator.experimental_setup import atomic_write_json
+
+
+_LOG = logging.getLogger(__name__)
+_TEXT = re.compile(r"[\w][\w .()·&+%-]{0,47}")
+_MAX_BYTES = 1_000_000
+_MAX_PROFILES = 12
+_HISTORY = 12
+
+
+class Conflict(ValueError):
+    pass
+
+
+def _text(value):
+    return (isinstance(value, str) and _TEXT.fullmatch(value) and value.strip() == value
+            and value not in {"__proto__", "constructor", "prototype"}
+            and not re.search(r"sk-[\w-]{12,}|^bearer\s", value, re.I))
+
+
+def _revision(number):
+    return type(number) is int and 0 <= number < 2**53 - 1
+
+
+def catalog_for(root):
+    from app.live_presentation import _installed_live
+    result = {}
+    for key in dict.fromkeys([*PAGES, *RENDERERS]):
+        if key not in {"guardian", "orchestrator", "knowledge"} and not (root / "modules" / key / "module.yaml").is_file():
+            continue
+        live = _installed_live(root, key)
+        if cards := cards_for(key, live.get("slots", [])):
+            result[key] = cards
+    return result
+
+
+def _check_pages(pages, catalog):
+    if not isinstance(pages, dict) or len(pages) > 64:
+        raise ValueError("Invalid canvas pages")
+    for owner, rows in pages.items():
+        if owner not in catalog or not isinstance(rows, list) or not 1 <= len(rows) <= 64:
+            raise ValueError("Unknown agent or invalid card list")
+        allowed = {c["id"]: c for c in catalog[owner] if not c["fixed"]}
+        for row in rows:
+            if not isinstance(row, dict) or set(row) != {"id", "span", "hidden", "label", "density"}:
+                raise ValueError("Invalid card fields")
+            key = row["id"]
+            if not isinstance(key, str) or key not in allowed:
+                raise ValueError(f"{owner}: unknown, duplicate or protected card")
+            card = allowed.pop(key)
+            if (type(row["span"]) is not int or not card["min_span"] <= row["span"] <= card["max_span"]
+                    or type(row["hidden"]) is not bool or row["density"] not in ("normal", "compact")
+                    or not (row["label"] == "" or _text(row["label"]))):
+                raise ValueError(f"{owner} / {key}: invalid width, visibility, density or label")
+        if len(rows) == len(catalog[owner]) and all(row["hidden"] for row in rows):
+            raise ValueError(f"{owner}: keep at least one card visible")
+
+
+def _read(path):
+    try:
+        with path.open("rb") as stream:
+            raw = stream.read(_MAX_BYTES + 1)
+    except FileNotFoundError:
+        return {"version": 1, "revision": 0, "active": "Default", "profiles": {"Default": {}}, "history": []}
+    if len(raw) > _MAX_BYTES:
+        raise ValueError("Canvas file is too large")
+    data = json.loads(raw)
+    if (not isinstance(data, dict) or set(data) != {"version","revision","active","profiles","history"}
+            or type(data["version"]) is not int or data["version"] != 1 or not _revision(data["revision"])
+            or not _text(data["active"]) or not isinstance(data["profiles"], dict)
+            or data["active"] not in data["profiles"] or len(data["profiles"]) > _MAX_PROFILES
+            or not isinstance(data["history"], list) or len(data["history"]) > _HISTORY):
+        raise ValueError("Invalid canvas file")
+    return data
+
+
+def _snapshot_catalog(owners):
+    return {owner["id"]: cards_for(owner["id"], owner["slots"]) for owner in owners}
+
+
+def validate_snapshot(canvas, owners):
+    if (not isinstance(canvas, dict) or set(canvas) != {"version", "revision", "name", "pages"}
+            or type(canvas["version"]) is not int or canvas["version"] != 1
+            or not _revision(canvas["revision"]) or not _text(canvas["name"])):
+        raise ValueError("Invalid canvas snapshot")
+    _check_pages(canvas["pages"], _snapshot_catalog(owners))
+
+
+def _project(pages, catalog):
+    # A removed module or a slot omitted by Setup cannot be reintroduced.
+    result = {}
+    if not isinstance(pages, dict):
+        raise ValueError("Invalid canvas pages")
+    for owner, rows in pages.items():
+        if owner not in catalog:
+            continue
+        permitted = {card["id"] for card in catalog[owner] if not card["fixed"]}
+        if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+            raise ValueError("Invalid canvas page")
+        selected = [row for row in rows if row.get("id") in permitted]
+        if selected:
+            _check_pages({owner: selected}, catalog)
+            result[owner] = selected
+    return result
+
+
+def projection(memory_root, owners):
+    try:
+        data = _read(memory_root / "live_canvas.json")
+        if not data["revision"]:
+            return None
+        name = data["active"]
+        pages = _project(data["profiles"][name], _snapshot_catalog(owners))
+        return {"version": 1, "revision": data["revision"], "name": name, "pages": pages}
+    except (OSError, ValueError, TypeError, RecursionError):
+        _LOG.warning("Ignoring unreadable Live canvas; using module defaults.")
+        return None
+
+
+def read_profiles(memory_root, catalog):
+    data = _read(memory_root / "live_canvas.json")
+    for name, pages in data["profiles"].items():
+        if not _text(name):
+            raise ValueError("Invalid stored profile name")
+        data["profiles"][name] = _project(pages, catalog)
+    for entry in data["history"]:
+        if (not isinstance(entry, dict) or set(entry) != {"name", "revision", "pages"}
+                or not _revision(entry["revision"]) or not _text(entry["name"])):
+            raise ValueError("Invalid profile history")
+        entry["pages"] = _project(entry["pages"], catalog)
+    return {**data, "catalog": catalog}
+
+
+def edit(memory_root, catalog, request, *, save):
+    if (not isinstance(request, dict) or set(request) != {"revision", "name", "pages"}
+            or not _text(request["name"]) or not _revision(request["revision"])):
+        raise ValueError("Use a profile name of 1–48 characters and the current revision.")
+    name = request["name"]
+    _check_pages(request["pages"], catalog)
+    if not save:
+        return {"ok": True}
+    memory_root.mkdir(parents=True, exist_ok=True)
+    with (memory_root / "live_canvas.lock").open("a+b") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        data = _read(memory_root / "live_canvas.json")
+        if data["revision"] != request["revision"]:
+            raise Conflict("Layout changed in another window. Reload before saving.")
+        if name not in data["profiles"] and len(data["profiles"]) >= _MAX_PROFILES:
+            raise ValueError("Profile limit reached. Choose an existing profile.")
+        if data["revision"]:
+            active = data["active"]
+            previous = {"name": active, "revision": data["revision"], "pages": data["profiles"][active]}
+            data["history"] = [previous, *data["history"][:_HISTORY - 1]]
+        data["revision"] += 1
+        data["active"] = name
+        data["profiles"][name] = request["pages"]
+        if len(json.dumps(data).encode()) > _MAX_BYTES:
+            raise ValueError("Canvas storage limit reached")
+        atomic_write_json(memory_root / "live_canvas.json", data)
+        return read_profiles(memory_root, catalog)
