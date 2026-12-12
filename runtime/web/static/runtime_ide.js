@@ -88,6 +88,10 @@ const activationOverallBadge = document.getElementById("ide-activation-overall")
 const yamlImportFile = document.getElementById("ide-yaml-import-file");
 const packageImportFile = document.getElementById("ide-package-import-file");
 const runStatusLabel = document.getElementById("ide-run-status");
+const operator = window.AX4LABOperator;
+const controlFeedback = document.getElementById("ide-control-feedback");
+const pendingControls = new Set();
+let launchPending = false;
 const runIdLabel = document.getElementById("ide-run-id");
 const elapsedLabel = document.getElementById("ide-elapsed");
 const ideCycleLabel = document.getElementById("ide-cycle-label");
@@ -1231,7 +1235,7 @@ function isAuthoredReviewTab(tab = activeGraphTab()) {
 function syncAuthoredReviewControls(tab) {
   const locked = isAuthoredReviewTab(tab);
   const selector = ".runtime-ide-command-row, .runtime-ide-transition-editor, #ide-run-launcher-drawer, " +
-    "#ide-version-panel, #ide-pause-run-btn, #ide-resume-run-btn, #ide-stop-run-btn";
+    "#ide-version-panel";
   document.querySelectorAll(selector).forEach(el => {
     if (locked && !el.inert) {
       el.dataset.agentReviewLock = "1";
@@ -1747,12 +1751,24 @@ function stageAgentLabel(stage) {
 }
 
 function statusFromSnapshot(snapshot) {
-  const state = snapshot?.state || {};
-  if (state.stop_requested || state.safe_stop_requested) return "STOPPING";
-  if (state.stage === "error") return "FAILED";
-  if (state.stage === "complete") return "COMPLETE";
-  if (state.is_paused) return "PAUSED";
-  return snapshot?.is_running ? "RUNNING" : "IDLE";
+  const status = operator.runState(snapshot);
+  return status === "IDLE" && snapshot?.state?.stage === "complete" ? "COMPLETE" : status;
+}
+
+function syncGlobalControls(snapshot) {
+  const run = snapshot?.state?.run_id;
+  const bound = Boolean(run && run === currentRunId);
+  const status = statusFromSnapshot(snapshot);
+  const recovery = operator.canRequestResume(snapshot);
+  pauseRunBtn.hidden = recovery;
+  resumeRunBtn.hidden = !recovery;
+  pauseRunBtn.disabled = !bound || status !== "RUNNING" || pendingControls.has(run + "/pause");
+  resumeRunBtn.disabled = !bound || !recovery || pendingControls.has(run + "/resume");
+  stopRunBtn.disabled = !bound || pendingControls.has(run + "/stop") ||
+    (snapshot.is_running === false && !snapshot.state.is_paused);
+  for (const button of [pauseRunBtn, resumeRunBtn, stopRunBtn]) {
+    button.title = bound ? button.textContent.trim() + " run " + run : "Waiting for the current run ID";
+  }
 }
 
 function formatRuntimeIdeCycleLabel(state = {}, isRunning = false) {
@@ -1766,6 +1782,7 @@ function renderRuntimeHeader(snapshot = latestStateSnapshot) {
   const stage = activeRuntimeStage || state.stage || "idle";
   const runId = state.run_id || currentRunId || "n/a";
   const status = statusFromSnapshot(snapshot);
+  syncGlobalControls(snapshot);
   if (runStatusLabel) {
     runStatusLabel.textContent = status;
     runStatusLabel.className = `runtime-status-pill ${status.toLowerCase()}`;
@@ -1783,7 +1800,8 @@ function renderRuntimeHeader(snapshot = latestStateSnapshot) {
     const warningCount = bad.length + resourceWarningCount(resources);
     const ramLabel = formatResourcePercent(resources.ram?.used_percent);
     const vramLabel = formatResourcePercent(gpuAggregate(resources).memory_used_percent);
-    runtimeHealthLabel.textContent = `${warningCount ? `${warningCount} warning` : "ready"} · RAM ${ramLabel} · VRAM ${vramLabel}`;
+    const healthLabel = warningCount ? `${warningCount} warning` : Object.keys(health).length ? "ready" : "unknown";
+    runtimeHealthLabel.textContent = `${healthLabel} · RAM ${ramLabel} · VRAM ${vramLabel}`;
   }
 }
 
@@ -2553,6 +2571,7 @@ function livePreflightStatus(graph = null, mode = runModeSelect?.value || "test"
   const moduleTab = draft?.metadata?.ide_tab_kind === "module";
   const issues = [];
   if (tab?.agentReview) issues.push("에이전트 설계는 분리된 로컬 초안입니다.");
+  if (typeof latestStateSnapshot?.is_running !== "boolean") issues.push("Refresh runtime status before starting.");
   if (tab?.kind !== "main" && !moduleTab) issues.push("Select Main System to run.");
   if (tab?.kind === "main" && (!tab.graphDigest || !tab.moduleDigests)) issues.push("Reload the active graph to verify its revision.");
   if (latestStateSnapshot?.is_running) issues.push("A run is already active.");
@@ -2696,7 +2715,7 @@ function syncRunLauncherControls() {
   }
   if (runTestBtn) {
     runTestBtn.hidden = selectedMode === "live";
-    runTestBtn.disabled = runTestBtn.hidden || !selectedStatus.ready;
+    runTestBtn.disabled = launchPending || runTestBtn.hidden || !selectedStatus.ready;
     runTestBtn.textContent = ({test:"Run Saved Test", replay:"Replay last trace", "fault-injection":"Run Fault Injection"})[selectedMode] || "Run";
     runTestBtn.title = selectedStatus.issues.join("; ");
   }
@@ -2706,7 +2725,7 @@ function syncRunLauncherControls() {
   if (runLiveConfirmInput) runLiveConfirmInput.parentElement.hidden = selectedMode !== "live";
   if (runLiveBtn) {
     runLiveBtn.hidden = selectedMode !== "live";
-    runLiveBtn.disabled = runLiveBtn.hidden || !liveStatus.ready;
+    runLiveBtn.disabled = launchPending || runLiveBtn.hidden || !liveStatus.ready;
     runLiveBtn.title = liveStatus.ready ? "Run saved active graph in live mode." : liveStatus.issues.join("; ");
   }
   if (recordLiveGateBtn) {
@@ -2815,6 +2834,7 @@ async function recordActiveDryRunGate() {
 }
 
 async function startRuntimeGraphFromIde() {
+  if (launchPending || isAuthoredReviewTab()) return;
   const graphId = graphIdForRunLauncher();
   const payload = runLauncherPayload();
   const preflight = livePreflightStatus(null, payload.mode);
@@ -2824,15 +2844,23 @@ async function startRuntimeGraphFromIde() {
     log(`${payload.mode} run blocked: ${preflight.issues.join("; ")}`, "warn");
     return;
   }
+  launchPending = true;
   setRunLauncherStatus("warn", "starting", `<div>Starting ${escapeHtml(payload.mode)} run for ${escapeHtml(graphId)}...</div>`);
   try {
-    const result = await requestJson(`/api/graphs/${graphId}/run`, { method: "POST", body: JSON.stringify(payload) });
-    setRunLauncherStatus(result.ok ? "ok" : "warn", result.ok ? "run started" : "run failed", runStartResultMarkup(result, payload.mode));
-    await loadRunContext();
-  } catch (err) {
-    const message = String(err?.message || err);
-    setRunLauncherStatus("warn", "run blocked", `<div><strong>Run blocked</strong></div><pre>${escapeHtml(message)}</pre>`);
-    log(message, "error");
+    const {result,error} = await operator.submit(() => fetch(`/api/graphs/${encodeURIComponent(graphId)}/run`, {
+      method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(60000),
+    }));
+    if (error) {
+      setRunLauncherStatus("warn", "run not confirmed", `<div role="alert">${escapeHtml(error)} Review the launcher before retrying.</div>`);
+      log(error, "error");
+    } else {
+      setRunLauncherStatus("ok", "run started", runStartResultMarkup(result, payload.mode));
+    }
+    await loadRunContext().catch(() => log("Refresh runtime status before retrying.", "warn"));
+  } finally {
+    launchPending = false;
+    syncRunLauncherControls();
   }
 }
 
@@ -9109,6 +9137,7 @@ async function loadRunContext(options = {}) {
   const changed = currentRunId !== run;
   if (changed) {
     currentRunId = run;
+    controlFeedback.textContent = "";
     artifactLoopFilter = "";
     currentArtifacts = [];
     currentApprovals = { approvals: [], pending: [], resolved: [] };
@@ -9845,13 +9874,29 @@ async function resolveApproval(approvalId, decision) {
 }
 
 async function controlRuntimeRun(action) {
-  if (!currentRunId) {
-    log("No active run id is available.", "error");
-    return;
+  // These global actions belong only to the controller, never to the editor or a recorded event.
+  const run = latestStateSnapshot?.state?.run_id;
+  if (!run || run !== currentRunId || !["pause", "resume", "stop"].includes(action)) return;
+  const key = run + "/" + action;
+  if (pendingControls.has(key)) return;
+  pendingControls.add(key);
+  const label = `Run ${run} · ${action}`;
+  const pending = label + " pending…";
+  controlFeedback.textContent = pending;
+  syncGlobalControls(latestStateSnapshot);
+  try {
+    const {error} = await operator.submit(() => fetch(`/api/runs/${encodeURIComponent(run)}/${action}`, {
+      method: "POST", signal: AbortSignal.timeout(30000),
+    }));
+    if (currentRunId !== run) return;
+    const message = label + (error ? ": " + error + (/check runtime status/i.test(error) ? "" : " Check runtime status.") : " accepted.");
+    if (controlFeedback.textContent === pending) controlFeedback.textContent = message;
+    log(message, error ? "error" : "ok");
+    await loadRunContext().catch(() => log("Refresh runtime status before retrying.", "warn"));
+  } finally {
+    pendingControls.delete(key);
+    syncGlobalControls(latestStateSnapshot);
   }
-  const result = await requestJson(`/api/runs/${currentRunId}/${action}`, { method: "POST" });
-  log(`Runtime ${action}: ${result.ok === false ? "failed" : "ok"}`, result.ok === false ? "error" : "ok");
-  await loadRunContext();
 }
 
 function handleRuntimeIdeKeydown(event) {
