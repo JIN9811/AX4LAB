@@ -2103,7 +2103,9 @@ class MainController:
 
     def display_snapshot(self) -> dict[str, Any]:
         """Read-only UI projection; never serialize the full experiment state."""
+        graph = self._state.run_metadata.get("runtime_graph") or {}
         return {
+            "run_graph": {k: graph[k] for k in ("graph_id", "graph_hash", "graph_version") if k in graph},
             "state": self._planning_state_payload(),
             "runtime": self._runtime_profile(),
             "logs": {"run_dir": str(self._logger_bundle.run_dir),

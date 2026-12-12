@@ -4411,8 +4411,11 @@ def _runtime_ide_contract_payload(snapshot: dict[str, Any] | None = None) -> dic
     state = snapshot.get("state", {}) if isinstance(snapshot.get("state"), dict) else {}
     run_metadata = state.get("run_metadata", {}) if isinstance(state.get("run_metadata"), dict) else {}
     try:
-        config = _load_runtime_graph_config(PRIMARY_RUNTIME_GRAPH_ID)
+        config = (controller._active_graph_config() if snapshot.get("is_running")
+                  else _load_runtime_graph_config(PRIMARY_RUNTIME_GRAPH_ID))
         graph_payload = config.model_dump(mode="json")
+        pinned = snapshot.get("run_graph") or run_metadata.get("runtime_graph") or {}
+        matches = (not pinned.get("graph_hash") or pinned["graph_hash"] == _graph_config_digest(config))
         graph_metadata = graph_payload.get("metadata", {}) if isinstance(graph_payload.get("metadata"), dict) else {}
     except Exception as exc:
         return {"ok": False, "error": str(exc), "graph_id": PRIMARY_RUNTIME_GRAPH_ID}
@@ -4460,6 +4463,8 @@ def _runtime_ide_contract_payload(snapshot: dict[str, Any] | None = None) -> dic
         "ok": True,
         "graph_id": graph_payload.get("id", PRIMARY_RUNTIME_GRAPH_ID),
         "graph_version": graph_payload.get("version", ""),
+        "stage_handlers": {n.stage: n.handler for n in config.nodes
+                           if matches and n.stage and config.stage_dispatch.get(n.stage) == n.id},
         "runtime_planes": graph_metadata.get("runtime_planes", []),
         "device_bridges": normalized_bridges,
         "runtime_contract_map": graph_metadata.get("runtime_contract_map", {}),
@@ -19881,7 +19886,7 @@ async def emergency_reset_runtime_compat() -> dict[str, object] | JSONResponse:
 
 
 @app.get("/api/runs/{run_id}")
-async def get_runtime_run(run_id: str) -> dict[str, object]:
+async def get_runtime_run(run_id: str, tasks_only: bool = False) -> dict[str, object]:
     """Return run metadata and observational task attempts, not execution outcomes."""
     from agents.harness.projection import project_run_tasks
     from app.printer_wait_recovery import recorded_wait
@@ -19900,6 +19905,8 @@ async def get_runtime_run(run_id: str) -> dict[str, object]:
     # the leaf unresolved, and never scan an invalid or unknown run's journal.
     tasks = await project_run_tasks(run_id, coordinator=controller._deps.agent_context.harness_coordinator,
                                     journal_directory=run_dir / "harness")
+    if tasks_only:
+        return {"ok": True, "run_id": run_id, "task_snapshots": tasks}
     fields = {"ok": True, "run_id": run_id, "run_dir": str(run_dir), "task_snapshots": tasks}
     if run_id != _current_run_id():
         if run_dir.is_symlink() or not run_dir.is_dir():

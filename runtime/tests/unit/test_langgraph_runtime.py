@@ -2505,7 +2505,7 @@ def test_runtime_ide_page_and_main_entry_render() -> None:
     assert "data-mm-config-jump" in management.text
     assert "edit config below, then validate/dry-run before Save Version" in management.text
     assert "/static/module_management.js" in management.text
-    assert "module_management.js?v=atr-ui-20260526-82" in management.text
+    assert 'module_management.js?v=' in management.text
 
     js = Path("web/static/runtime_ide.js").read_text(encoding="utf-8")
     module_js = Path("web/static/module_management.js").read_text(encoding="utf-8")
@@ -2683,10 +2683,13 @@ def test_runtime_ide_page_and_main_entry_render() -> None:
     assert "renderModuleTraceMarkup" in js
     assert "moduleTraceEventsForStage" in js
     assert "mergeRuntimeEventState" in js
-    assert "activeEvent = recentRuntimeEvents.find((event) => eventUpdatesActiveStage(event))" in js
+    assert "activeRuntimeStage = state.is_running" in js
+    assert "request !== runContextRequest" in js
+    assert "ide-task-panel" in ide.text
+    assert "ide-edge-layer" in ide.text
     assert "if (activeGraph) renderGraph(parseGraphEditor())" in js
     assert "eventUpdatesActiveStage" in js
-    assert "type.startsWith(\"graph.\")" in js
+    assert "graph|ide|execution" in js
     assert "Module Step Trace" in js
     assert "active module step" in js
     assert "nodeSchemaStatus" in js
@@ -2738,9 +2741,9 @@ def test_runtime_ide_page_and_main_entry_render() -> None:
     assert "runLiveBtn.disabled" in js
     assert "recordLiveGateBtn.disabled = !canRecordGate" in js
     assert "Run is only available from the Main System graph tab." in js
-    assert "Unsaved draft route/config changes are present. Validate and Save Version first." in js
+    assert "Unsaved draft route/config changes are present. Validate and Save & Apply first." in js
     assert "Run will execute the saved active graph config, not unsaved editor drafts." in js
-    assert "Run buttons never execute unsaved editor JSON. Save Version first when the draft changes." in js
+    assert "Run buttons never execute unsaved editor JSON. Save & Apply first when the draft changes." in js
     assert "deepLinkGraphId" in js
     assert "deepLinkNodeRef" in js
     assert "focusGraphNodeInCanvas" in js
@@ -2774,7 +2777,7 @@ def test_runtime_ide_page_and_main_entry_render() -> None:
     assert "Open Run Launcher" in js
     assert "Record Gate" in js
     assert "draftSafetyStripStatus" in js
-    assert "Validate + Dry Run, then Save Version" in js
+    assert "Validate + Dry Run, then Save & Apply" in js
     assert "Record Active Dry-run Gate before live" in js
     assert "runtime-draft-safety-strip" in css
     assert "keep the graph canvas above the fold" in css

@@ -154,7 +154,7 @@ test('Package Manager owner controls validate drafts and explicitly apply only t
    packageCompositionOutput:{querySelector:()=>status},cloneConfig:structuredClone,
    modulePayloadFingerprint:JSON.stringify,markModulePreflightDirty:()=>{},renderPackageComposition:()=>{},log:()=>{},
    requestJson:async(url,options)=>{requests.push({url,options});return url.endsWith('/validate')
-     ?{ok:true,errors:[]}:{ok:true,errors:[],activated:true,version:{version_id:'plan-version'}};},
+     ?{ok:true,errors:[]}:{ok:true,errors:[],activated:true,applied_module:JSON.parse(options.body).module,version:{version_id:'plan-version'}};},
  };
  for(const name of ['moduleRequestFingerprint','captureModuleRequest','moduleRequestDraftState','ownerPlanRequestDraftState','ownerPlanModulePayload','storeOwnerPlanDraft','setOwnerPlanControlStatus','updateOwnerPlanDraftFromControls','validateOwnerPlanControl','applyOwnerPlanControl'])runtimeFunction(name,context);
  context.ownerPlanControlValues=()=>({mode:'configured',id:'knowledge_reference',version:'1.0.0',contractVersion:'1.0.0',settingsText:'{"corpora":["markdown"]}'});
@@ -169,6 +169,8 @@ test('Package Manager owner controls validate drafts and explicitly apply only t
  await context.applyOwnerPlanControl('knowledge');
  assert.equal(requests[1].url,'/api/modules/knowledge');
  assert.equal(JSON.parse(requests[1].options.body).activate,true);
+ assert.equal(JSON.parse(requests[1].options.body).owner_plan_only,true);
+ assert.equal(JSON.parse(requests[1].options.body).module.module.notes,undefined);
  assert.match(status.textContent,/Applied/);
 
  context.ownerPlanControlValues=()=>({mode:'configured',id:'knowledge_reference',version:'1.0.0',contractVersion:'1.0.0',settingsText:'[]'});
@@ -207,7 +209,10 @@ function ownerPlanRequestHarness({withTab=true}={}) {
    markModulePreflightDirty:()=>{},renderPackageComposition:()=>{},renderGraphTabs:()=>{},log:()=>{},
    moduleEvidenceRecord:()=>({}),rememberExecutionContract:()=>{},setModuleJson:()=>{},updateModuleSummary:()=>{},
    renderModuleGraph:()=>{},renderModuleTabs:()=>{},renderGraph:()=>{},moduleSelect:null,
-   requestJson:(url,options)=>new Promise(resolve=>pending.push({url,options,resolve})),
+   requestJson:(url,options)=>new Promise(resolve=>pending.push({url,options,resolve:result=>{
+     const applied = {module:{...initial.module,...JSON.parse(options.body).module.module}};
+     resolve({...result,applied_module:applied});
+   }})),
  };
  for(const name of ['moduleRequestFingerprint','captureModuleRequest','moduleRequestOwnsView','moduleRequestDraftState','ownerPlanRequestDraftState',
    'ownerPlanModulePayload','storeOwnerPlanDraft','setOwnerPlanControlStatus','updateOwnerPlanDraftFromControls',

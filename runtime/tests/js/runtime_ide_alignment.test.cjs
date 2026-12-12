@@ -28,3 +28,55 @@ test('module history requests module versions; error clears loading',async()=>{
   assert.equal(ctx.url,'/api/modules/design/versions');
   assert.match(ctx.graphVersionOutput.innerHTML,/missing history/);
 });
+
+test('observations never adopt another run or advance from internal task/node events',()=>{
+  const ctx=load({currentRunId:'a',consumeAgentReviewEvent(){}, requestRunSync(){ctx.sync=true;},
+    activeRuntimeStage:'design',recentRuntimeEvents:[],selectedTimelineEventIndex:-1,
+    visitedRuntimeStages:new Set(),scheduleRuntimeIdeLiveRender(){}},'eventTypeName','eventUpdatesRuntimeState',
+    'eventUpdatesActiveStage','consumeRuntimeEvent');
+  ctx.consumeRuntimeEvent({run_id:'b',timestamp_stage:'manipulation',type:'run.started'});
+  assert.equal(ctx.sync,true);
+  assert.equal(ctx.activeRuntimeStage,'design');
+  assert.equal(ctx.recentRuntimeEvents.length,0);
+  assert.equal(ctx.eventUpdatesActiveStage({type:'execution.task.running'}),false);
+  assert.equal(ctx.eventUpdatesActiveStage({type:'execution.node.started'}),false);
+});
+test('an older state response cannot change the newly observed run',async()=>{
+  let finish;
+  const ctx=load({selectedTimelineEvent:()=>null,runContextRequest:0,currentRunId:'b',
+    requestJson:()=>new Promise(resolve=>{finish=resolve;})},'loadRunContext');
+  const pending=ctx.loadRunContext();
+  ctx.runContextRequest++;
+  finish({state:{run_id:'a'}});
+  await pending;
+  assert.equal(ctx.currentRunId,'b');
+});
+test('task attempts are scoped to the run and cannot regress to an older sequence',()=>{
+  const ctx=load({currentRunId:'b',runtimeTasks:new Map()},'mergeRuntimeTask');
+  const task={run_id:'b',task_id:'t',module_id:'design',sequence:3,status:'completed'};
+  ctx.mergeRuntimeTask(task);
+  ctx.mergeRuntimeTask({...task,sequence:1,status:'running'});
+  ctx.mergeRuntimeTask({...task,run_id:'a',task_id:'other'});
+  assert.deepEqual([...ctx.runtimeTasks.values()],[task]);
+});
+test('layout filters affect only the displayed links; stage owner is from the run contract',()=>{
+  const ctx=load({latestStateSnapshot:{runtime_ide_contract:{stage_handlers:{design:'agent.design_agent'}}}},
+    'stageAgentLabel','visibleRuntimeEdge');
+  assert.equal(ctx.stageAgentLabel('design'),'design_agent');
+  assert.equal(ctx.visibleRuntimeEdge({runtimeEdgeType:'logical_transition',isDefault:true},'execution'),true);
+  assert.equal(ctx.visibleRuntimeEdge({runtimeEdgeType:'runtime_sidecar'},'execution'),false);
+  assert.equal(ctx.visibleRuntimeEdge({runtimeEdgeType:'runtime_sidecar'},'control'),true);
+  assert.equal(ctx.visibleRuntimeEdge({runtimeEdgeType:'device_bridge'},'devices'),true);
+  assert.equal(ctx.visibleRuntimeEdge({runtimeEdgeType:'evidence_flow'},'all'),true);
+});
+
+test('historical replay envelopes remain inspectable without taking over active stage or controls',()=>{
+  const ctx=load({currentRunId:'current',latestStateSnapshot:{is_running:true,state:{mode:'replay'}},
+    recentRuntimeEvents:[], selectedTimelineEventIndex:-1, activeRuntimeStage:'idle',
+    scheduleRuntimeIdeLiveRender(){}, consumeAgentReviewEvent(){}, requestRunSync(){ctx.sync=true;}},
+    'eventTypeName','consumeRuntimeEvent','observedTransition','eventUpdatesActiveStage','eventUpdatesRuntimeState');
+  ctx.consumeRuntimeEvent({run_id:'past',timestamp_stage:'equipment',event_type:'replay_event',type:'run.started'});
+  assert.equal(ctx.recentRuntimeEvents[0]?.run_id,'past');
+  assert.equal(ctx.activeRuntimeStage,'idle');
+  assert.equal(ctx.sync,undefined);
+});

@@ -26,7 +26,7 @@ Modification guide:
     <title>{{ title }}</title>
     <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
     <link rel="stylesheet" href="/static/styles.css?v=20260915-banner-small-3" />
-    <link rel="stylesheet" href="/static/runtime_ide.css?v=20261126-contract-replay" />
+    <link rel="stylesheet" href="/static/runtime_ide.css?v=20261212-layers" />
   </head>
   <body class="runtime-ide-body">
     <div id="live-boot-cover" data-boot-mode="ide" role="status" aria-label="Loading AX4LAB Runtime IDE">
@@ -92,7 +92,7 @@ Modification guide:
           <button id="ide-import-yaml-btn" class="btn">Import YAML</button>
           <button id="ide-export-package-btn" class="btn" type="button" title="Export the current graph and retained module drafts as a detached Experimental Package">Export Package</button>
           <button id="ide-import-package-btn" class="btn" type="button" title="Validate and load an Experimental Package as an unsaved draft">Import Package</button>
-          <button id="ide-save-btn" class="btn warning">Save Version</button>
+          <button id="ide-save-btn" class="btn warning" title="Version and activate this configuration for future runs">Save &amp; Apply</button>
           <button id="ide-versions-btn" class="btn">Versions</button>
         </div>
         <input id="ide-yaml-import-file" type="file" accept=".yaml,.yml,text/yaml,text/plain" hidden />
@@ -165,7 +165,7 @@ Modification guide:
         <div id="ide-version-output" role="status" class="runtime-ide-output runtime-version-output"></div>
       </details>
 
-      <details class="panel runtime-top-handlers-panel runtime-ide-compact-drawer" aria-label="Runtime handlers" open>
+      <details class="panel runtime-top-handlers-panel runtime-ide-compact-drawer" aria-label="Runtime handlers">
         <summary>
           <div>
             <h2>Handlers</h2>
@@ -208,10 +208,17 @@ Modification guide:
               <div class="panel-title-row">
                 <div>
                   <h2>Graph Canvas</h2>
-                  <small class="hint">Main System is fixed. Double-click an agent to open its internal graph tab.</small>
+                  <small class="hint">Open module: double-click or Enter</small>
                 </div>
                 <div class="runtime-ide-canvas-actions">
-                  <button id="ide-agent-watch" class="btn tiny" type="button">에이전트 설계</button>
+                  <select id="ide-edge-layer" class="text-input" aria-label="Graph connections">
+                    <option value="execution">Execution</option>
+                    <option value="control">+ Control</option>
+                    <option value="devices">+ Devices</option>
+                    <option value="evidence">+ Evidence</option>
+                    <option value="all">All links</option>
+                  </select>
+                  <button id="ide-agent-watch" class="btn tiny" type="button">Agent design</button>
                   <button id="ide-zoom-out-btn" class="btn tiny" type="button">Zoom -</button>
                   <button id="ide-zoom-in-btn" class="btn tiny" type="button">Zoom +</button>
                   <button id="ide-zoom-reset-btn" class="btn tiny" type="button">100%</button>
@@ -295,7 +302,7 @@ Modification guide:
               <button id="ide-module-load-btn" class="btn">Load</button>
               <button id="ide-module-validate-btn" class="btn">Validate</button>
               <button id="ide-module-dry-run-btn" class="btn">Dry Run</button>
-              <button id="ide-module-save-btn" class="btn warning">Save Version</button>
+              <button id="ide-module-save-btn" class="btn warning">Save &amp; Apply</button>
             </div>
           </div>
         </div>
@@ -380,6 +387,10 @@ Modification guide:
             <span class="badge idle">readiness to event log</span>
           </summary>
           <div class="runtime-runtime-panels-body">
+            <details id="ide-task-panel">
+              <summary>Harness tasks <span id="ide-task-summary" aria-live="polite"></span></summary>
+              <div id="ide-task-list" class="runtime-ide-output"></div>
+            </details>
             <article class="runtime-readiness-panel">
               <div class="panel-title-row">
                 <h2>Runtime Readiness</h2>
@@ -485,8 +496,8 @@ Modification guide:
     <script src="/static/equipment_computer_use_settings.js?v=20261026-shared-1"></script>
     <script src="/static/module_control_view.js?v=20260913-llm-call-label"></script>
     <script src="/static/module_execution_editor.js?v=20260913-internal-relations-2"></script>
-    <script src="/static/experimental_packages.js?v=20260914-owner-plans-1"></script>
+    <script src="/static/experimental_packages.js?v=20261212-bindings"></script>
     <script src="/static/runtime_agent_review.js?v=20261126-authored-guards" defer></script>
-    <script src="/static/runtime_ide.js?v=20261129-sequential-wires" defer></script>
+    <script src="/static/runtime_ide.js?v=20261212-layers" defer></script>
   </body>
 </html>
