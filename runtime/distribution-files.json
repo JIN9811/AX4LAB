@@ -52,6 +52,8 @@
   ],
   "wheel": [
     "agents/manipulation/saved_task.py",
+    "app/live_canvas.py",
+    "app/live_card_registry.py",
     "app/live_presentation.py",
     "app/live_slot_registry.py",
     "device_bridges/lerobot/console_transport.py",
@@ -1130,6 +1132,8 @@
   ],
   "sdist": [
     "agents/manipulation/saved_task.py",
+    "app/live_canvas.py",
+    "app/live_card_registry.py",
     "app/live_presentation.py",
     "app/live_slot_registry.py",
     "device_bridges/lerobot/console_transport.py",
