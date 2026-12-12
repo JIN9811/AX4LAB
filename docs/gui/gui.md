@@ -210,6 +210,27 @@ Terminal launcher:
 - CLI mirrors the main GUI control plane for status, run control, backend switching, model load/unload, GPU clear, recent events, and Live GUI chat/bootstrap calls.
 - Detailed command usage lives in [Installation](../../runtime/install/README.md).
 
+### Live Canvas
+
+Open **Live Canvas** next to Runtime IDE on the main dashboard, or choose
+**Modules → Live Canvas** in the IDE. The graph editor defines what runs;
+Live Canvas only arranges the reports.
+
+1. Choose an agent above the grid. Select a card or search its title in the library.
+2. Drag a card to reorder it, or use **Earlier** and **Later**. Drag its right edge
+   or choose a width out of 12 columns. The phone view stacks cards. The eye
+   toggles visibility; the lock identifies a fixed card.
+3. **Preview** shows a schematic, not experimental measurements. Check the
+   source and refresh policy in **Inspector**. **View recorded layout** opens
+   read-only Replay with the recorded layout, never the draft.
+4. Use **+** to copy a profile. **Validate** checks without writing. **Save**
+   activates the profile on this server for the next run. The current run and
+   resumed runs keep their original layouts. If another window saved first,
+   reload before editing again.
+
+The history button lists the 12 previous revisions. Restoring a revision or
+resetting an agent page changes the draft only. Save to apply it.
+
 ### Live conversations
 
 Live opens in **Chat**. Select **Orchestrator** in the agent list to see its report alongside **Experimental Setup**. Use **Chat** on the report toolbar to open the runtime conversation, then **Hide** to return to Setup. Your draft stays in the chat. The **Chat** button above the agent list returns to the full-page conversation.

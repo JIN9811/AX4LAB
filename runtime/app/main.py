@@ -3114,6 +3114,11 @@ def save_live_canvas(body: dict = Depends(_canvas_body)):
     return _canvas_request(body, save=True)
 
 
+@app.get("/ide/live-canvas", response_class=HTMLResponse)
+async def live_canvas_manager(request: Request) -> HTMLResponse:
+    return templates.TemplateResponse(request=request, name="live_canvas.html", context={})
+
+
 @app.get("/ide", response_class=HTMLResponse)
 async def runtime_ide(request: Request) -> HTMLResponse:
     """Serve config-driven LangGraph Runtime IDE."""

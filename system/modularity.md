@@ -127,6 +127,30 @@ import remains browser-memory draft state until an existing save/apply route is
 used; credentials, local connection values, executable/file payloads, and live
 runtime snapshots are outside the portable contract.
 
+### Live card and layout contract
+
+- Use the shared `renderDashboardCard` host. Give a native report card an
+  owner-local `cardId`; a validated `liveSlot` is already an ID. Never use a
+  translated label, list index or CSS selector as a persistence key.
+- Declare built-in title, kind, width and protection in
+  `runtime/app/live_card_registry.py`. An installed `ui.live` slot must pass
+  `validate_live` and be registered in `app/live_slot_registry.py`. Slots
+  without a specialized card definition appear as custom cards. A profile
+  cannot add renderers, change inputs, create subscriptions or grant actions.
+  Keep Guardian, recovery, approval and mandatory controls fixed.
+- Use `live_cards.js` and `live_cards.css` for shell and layout. The desktop
+  grid has 12 columns, 10 px gap, 10 px surface corners, 6 px control corners,
+  1 px outlines, 12 px body inset (8 compact), 14 px title, 13 px values and
+  11–12 px supporting labels. Keep plot, camera and chat internals native.
+  Preserve selected sections, focus, scroll and mounted evidence on refresh.
+- `GET /api/live-canvas` returns capabilities and profiles. POST a candidate to
+  `/api/live-canvas/validate`; PUT it to `/api/live-canvas` to activate for the
+  next run (revision conflict: 409). An ordered page contains editable rows
+  only: `id`, `span`, `label`, `density` and `hidden`. Storage is server-local
+  in the memory root, limited to 12 profiles and 12 previous revisions.
+  After graph and Setup filtering, the optional canvas is part of the frozen
+  presentation digest. An old run without a canvas retains its native report.
+
 ## IDE, Package, and Owner-Plan Lifecycle
 
 ![Module Management library and designer](../docs/gui/assets/screenshots/2026-09-29/module-management.png)

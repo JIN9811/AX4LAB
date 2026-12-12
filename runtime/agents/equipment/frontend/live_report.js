@@ -724,17 +724,17 @@
       const cycleAvailable = equipmentCycleContext(ctx).available;
       return `
         ${cycleAvailable ? renderEquipmentCycleHeader(ctx) : ""}
-        ${renderDashboardCard("Bridge / Runtime", renderEquipmentBridgeRuntime(ctx), { span: 4, variant: "controls", tone: /connected|ready|healthy|ok/i.test(equipmentBridgeState(ctx)) ? "success" : "equipment", eyebrow: "device bridge", action: renderEquipmentLiveHeaderActions() })}
-        ${renderDashboardCard("Active Program / Skill", renderEquipmentActiveExecution(ctx), { span: 4, tone: "equipment", eyebrow: "Equipment Skill Execution" })}
-        ${renderDashboardCard("Recovery Boundary", renderEquipmentRecoveryBoundary(ctx), { span: 4, variant: "recovery", tone: failed ? "warning" : "equipment", eyebrow: "exception only" })}
-        ${renderDashboardCard("Agentic Progress", renderEquipmentAgenticProgress(ctx), { span: 12, tone: failed ? "warning" : "equipment", eyebrow: "resolve to handoff", className: "ar-equipment-agentic-card" })}
+        ${renderDashboardCard("Bridge / Runtime", renderEquipmentBridgeRuntime(ctx), { span: 4, cardId:"bridge", variant: "controls", tone: /connected|ready|healthy|ok/i.test(equipmentBridgeState(ctx)) ? "success" : "equipment", eyebrow: "device bridge", action: renderEquipmentLiveHeaderActions() })}
+        ${renderDashboardCard("Active Program / Skill", renderEquipmentActiveExecution(ctx), { span: 4, cardId:"program", tone: "equipment", eyebrow: "Equipment Skill Execution" })}
+        ${renderDashboardCard("Recovery Boundary", renderEquipmentRecoveryBoundary(ctx), { span: 4, cardId:"recovery", variant: "recovery", tone: failed ? "warning" : "equipment", eyebrow: "exception only" })}
+        ${renderDashboardCard("Agentic Progress", renderEquipmentAgenticProgress(ctx), { span: 12, cardId:"stages", tone: failed ? "warning" : "equipment", eyebrow: "resolve to handoff", className: "ar-equipment-agentic-card" })}
         ${cycleAvailable ? `
-          ${renderDashboardCard("Method Values", renderEquipmentMethodValues(ctx), { span: 4, tone: "equipment", eyebrow: "observed / configured" })}
-          ${renderDashboardCard("Screen Transitions", renderEquipmentScreenTransitions(ctx), { span: 4, tone: "equipment", eyebrow: "step completion evidence" })}
-          ${renderDashboardCard("Raw Data / Next Specimen", renderEquipmentRawDataReadiness(ctx), { span: 4, tone: "equipment", eyebrow: "CSV + clearance" })}
+          ${renderDashboardCard("Method Values", renderEquipmentMethodValues(ctx), { span: 4, cardId:"method", tone: "equipment", eyebrow: "observed / configured" })}
+          ${renderDashboardCard("Screen Transitions", renderEquipmentScreenTransitions(ctx), { span: 4, cardId:"transitions", tone: "equipment", eyebrow: "step completion evidence" })}
+          ${renderDashboardCard("Raw Data / Next Specimen", renderEquipmentRawDataReadiness(ctx), { span: 4, cardId:"raw", tone: "equipment", eyebrow: "CSV + clearance" })}
         ` : ""}
         ${renderDashboardCard("Execution Evidence", renderEquipmentExecutionEvidence(ctx), { liveSlot:"execution_evidence", span: 8, tone: equipmentEvidenceVerified(ctx) ? "success" : "equipment", eyebrow: "screen + data" })}
-        ${renderDashboardCard("Handoff", renderEquipmentHandoff(ctx), { span: 4, tone: ctx.result.failure_code ? "warning" : "equipment", eyebrow: "analysis contract" })}
+        ${renderDashboardCard("Handoff", renderEquipmentHandoff(ctx), { span: 4, cardId:"handoff", tone: ctx.result.failure_code ? "warning" : "equipment", eyebrow: "analysis contract" })}
       `;
     }
 

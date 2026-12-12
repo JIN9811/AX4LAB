@@ -61,6 +61,7 @@ Modification guide:
     <link rel="stylesheet" href="/static/live_frame.css?v=8" />
     {% endif %}
     {% if replay %}<link rel="stylesheet" href="/static/run_review.css?v=3" />{% endif %}
+    <link rel="stylesheet" href="/static/live_cards.css?v=1" />
   </head>
   <body class="planning-live-body{% if replay %} run-replay-mode{% endif %}">
     <div id="live-boot-cover" role="status" aria-label="Loading AX4LAB">
@@ -437,12 +438,13 @@ Modification guide:
     <script src="/static/bo_posterior_surface.js?v=20260919-history-2"></script>
     <script src="/static/bo_visualization.js?v=20260917-surface-1"></script>
     <script src="/static/equipment_agentic_task_model.js?v=20260903-passive-vision-1"></script>
-    <script src="/static/live_presentation.js?v=2" defer></script>
+    <script src="/static/live_cards.js?v=1" defer></script>
+    <script src="/static/live_presentation.js?v=3" defer></script>
     <script src="/static/experimental_setup.js?v=20261212-live" defer></script>
     <script src="/static/knowledge_workspace.js?v=20260913-wiki-memory-1" defer></script>
     <script src="/static/knowledge_live.js?v=20260913-wiki-memory-1" defer></script>
     <script src="/static/knowledge_panels.js?v=20260914-7" defer></script>
-    <script src="/static/agent_module_host.js?v=20260914-loading-1" data-asset-revision="20261212-presentation" defer></script>
+    <script src="/static/agent_module_host.js?v=20260914-loading-1" data-asset-revision="20261213-canvas" defer></script>
     <script src="/static/artifact_explorer.js?v=20260918-replay-1" defer></script>
     <script src="/static/loop_chat_history.js?v=20260919-loop-history-1" defer></script>
     <script src="/static/live_chat_attachment.js?v=20261212-compose" defer></script>
@@ -470,7 +472,7 @@ Modification guide:
     <script src="/static/live_conversation.js?v=11" defer></script>
     {% endif %}
     <script src="/static/experimental_route_planning.js?v=20261213-review" defer></script>
-    <script src="/static/planning.js?v=20261213-chat-memory" defer></script>
+    <script src="/static/planning.js?v=20261213-canvas" defer></script>
     {% if virtual_review_enabled and not replay %}<script src="/static/offline_airless.js" defer></script>{% endif %}
   </body>
 </html>

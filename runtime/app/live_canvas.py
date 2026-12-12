@@ -128,17 +128,22 @@ def projection(memory_root, owners):
 
 
 def read_profiles(memory_root, catalog):
-    data = _read(memory_root / "live_canvas.json")
+    return _view(_read(memory_root / "live_canvas.json"), catalog)
+
+
+def _view(data, catalog):
+    profiles = {}
+    history = []
     for name, pages in data["profiles"].items():
         if not _text(name):
             raise ValueError("Invalid stored profile name")
-        data["profiles"][name] = _project(pages, catalog)
+        profiles[name] = _project(pages, catalog)
     for entry in data["history"]:
         if (not isinstance(entry, dict) or set(entry) != {"name", "revision", "pages"}
                 or not _revision(entry["revision"]) or not _text(entry["name"])):
             raise ValueError("Invalid profile history")
-        entry["pages"] = _project(entry["pages"], catalog)
-    return {**data, "catalog": catalog}
+        history.append({**entry, "pages": _project(entry["pages"], catalog)})
+    return {**data, "profiles": profiles, "history": history, "catalog": catalog}
 
 
 def edit(memory_root, catalog, request, *, save):
@@ -157,14 +162,14 @@ def edit(memory_root, catalog, request, *, save):
             raise Conflict("Layout changed in another window. Reload before saving.")
         if name not in data["profiles"] and len(data["profiles"]) >= _MAX_PROFILES:
             raise ValueError("Profile limit reached. Choose an existing profile.")
-        if data["revision"]:
-            active = data["active"]
-            previous = {"name": active, "revision": data["revision"], "pages": data["profiles"][active]}
-            data["history"] = [previous, *data["history"][:_HISTORY - 1]]
+        active = data["active"]
+        previous = {"name": active, "revision": data["revision"], "pages": data["profiles"][active]}
+        data["history"] = [previous, *data["history"][:_HISTORY - 1]]
         data["revision"] += 1
         data["active"] = name
         data["profiles"][name] = request["pages"]
         if len(json.dumps(data).encode()) > _MAX_BYTES:
             raise ValueError("Canvas storage limit reached")
+        response = _view(data, catalog)
         atomic_write_json(memory_root / "live_canvas.json", data)
-        return read_profiles(memory_root, catalog)
+        return response

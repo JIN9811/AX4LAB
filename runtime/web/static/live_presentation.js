@@ -47,7 +47,9 @@
     if (!visible || !matches(layout,context) || layout.source !== "run") return false;
     const provider = providers[name];
     if (!provider || fact(layout,context,provider) !== true) return false;
-    return Boolean(owner(layout,id)?.slots?.some(entry => entry.subscriptions?.includes(name)
+    const page = layout.canvas?.pages?.[id];
+    return Boolean(owner(layout,id)?.slots?.some(entry => !page?.some(row => row.id === entry.id && row.hidden)
+      && entry.subscriptions?.includes(name)
       && slot(layout,context,id,entry.id)?.status === "ready"));
   }
   function attention(layout, id, checkpoint) {

@@ -123,11 +123,11 @@
         ${renderDashboardCard("Camera / Runtime", `
           ${renderVisionCameraRuntimeSummary(screenReport, visionReport, liveFrame, liveProfile)}
           ${renderVisionCardDetails("Runtime graph details", `${renderVisionCameraHealthBoard(screenReport, visionReport, liveFrame, liveProfile)}${renderVisionRuntimeNodeFlow()}`)}
-        `, { span: 4, tone: (visionRuntimeStatus() && visionRuntimeStatus().status) === "running" ? "success" : "vision", eyebrow: "device bridge" })}
+        `, { span: 4, cardId:"camera", tone: (visionRuntimeStatus() && visionRuntimeStatus().status) === "running" ? "success" : "vision", eyebrow: "device bridge" })}
         ${renderDashboardCard("Handoff Signal", `
           ${renderVisionHandoffSignal(screenReport, packet)}
           ${renderVisionCardDetails("Evidence and signal details", `${renderVisionEvidenceReviewBoard(evidence, liveFrame, packet)}${dashboardList(signalItems, "No bounded vision signals recorded.", 5)}`)}
-        `, { span: 4, tone: /ready/i.test(String((screenReport.handoff_recommendations || {}).status || packet.status || "")) ? "success" : "warning", eyebrow: "bounded signal" })}
+        `, { span: 4, cardId:"handoff", tone: /ready/i.test(String((screenReport.handoff_recommendations || {}).status || packet.status || "")) ? "success" : "warning", eyebrow: "bounded signal" })}
         ${renderDashboardCard("Agentic Progress", `
           ${renderVisionAgenticProgress(screenReport, visionReport, packet, liveFrame)}
           ${renderVisionCardDetails("Quality and evidence details", `
@@ -161,7 +161,7 @@
           ${dashboardList(artifactRows, "No visual evidence artifacts recorded.", 6)}
           ${calibrationRows.length ? renderMiniBarChart(calibrationRows, { label: "vision calibration trend", compact: true, emptyText: "No calibration trend data recorded." }) : ""}
           `)}
-        `, { span: 4, tone: defectSummary.anomaly || !quality.transfer_ready ? "warning" : "success", eyebrow: "runtime steps" })}
+        `, { span: 4, cardId:"stages", tone: defectSummary.anomaly || !quality.transfer_ready ? "warning" : "success", eyebrow: "runtime steps" })}
       `;
     }
     function dispose() {}

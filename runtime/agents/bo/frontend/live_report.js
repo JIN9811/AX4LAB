@@ -270,7 +270,7 @@
         ? renderer.renderPlot(visualization, {preferArtifact: true, mode: "parameter_slice", parameter: visualization.view?.selected_parameter || ""})
         : '<div class="bo-viz-empty">Waiting for a completed BO step.</div>';
       const visualizationCards = `
-        ${renderDashboardCard("Objective Equation", `<div data-live-bo-equation>${equationBody}</div>`, {span: 12, tone: "bo", eyebrow: "optimization objective", className: "bo-objective-summary-card"})}
+        ${renderDashboardCard("Objective Equation", `<div data-live-bo-equation>${equationBody}</div>`, {span: 12, cardId:"objective", tone: "bo", eyebrow: "optimization objective", className: "bo-objective-summary-card"})}
         ${renderDashboardCard(seriesOnly ? "Observed coordinates" : "Live Posterior", `<div data-live-bo-posterior data-history-pinned="${!history.status('posterior').latest}">${history.status('posterior').latest && (seriesOnly || global.BOPosteriorSurface?.valid(visualization)) ? posteriorBody : historyBody('posterior', posteriorBody, visualization?.step, visualization?.artifacts?.png_url)}</div>`, {liveSlot:"posterior", span: 6, tone: "bo", eyebrow: seriesOnly ? "recorded observations" : "uncertainty + acquisition", className: "bo-posterior-card", action: historyAction('posterior')})}
         ${renderDashboardCard("Initial Design / LHS", historyBody('lhs', seriesOnly ? view.series(layout, initialPoints || (sameRun(boResult) && boResult.initial_design?.points) || []) : renderBoInitialDesignBoard(report), lhsVisualization?.step, lhsVisualization?.artifacts?.png_url), { liveSlot:"initial_design", data:{"history-pinned":!history.status("lhs").latest}, span: 6, tone: "bo", eyebrow: "experimental design space", className: "ar-bo-lhs-card", action: historyAction('lhs')})}
       `;
@@ -317,7 +317,7 @@
             ["Schema", next.schema || "—"], ["Candidate", next.candidate_id || "—"],
             ["Priority", next.priority || "—"], ["Source", recommendation.source_strategy || "—"],
           ]))}
-        `, {span:4, tone:"bo", eyebrow:"selected design"})}
+        `, {span:4, cardId:"next", tone:"bo", eyebrow:"selected design"})}
         ${renderDashboardCard("Optimization Status", renderDashboardRows([
           ["Phase", boResult.optimization_phase || "Waiting"],
           ["Strategy", boResult.strategy || "—"],
@@ -329,7 +329,7 @@
           ["Budget", boResult.budget ?? "—"], ["Benchmark", boResult.benchmark_strategy || "—"],
           ["Constraints", boResult.constraints || "—"], ["Quality warnings", quality.warnings || []],
           ["Failure penalty", boResult.failure_penalty ?? "—"],
-        ])), {span:4,tone:"bo",eyebrow:"inputs + optimizer"})}
+        ])), {span:4, cardId:"optimization",tone:"bo",eyebrow:"inputs + optimizer"})}
         ${renderDashboardCard("Selection Evidence", `
           ${renderDashboardRows([
             ["Decision", decision.status || "Not recorded"], ["Candidates", ranking.length],
@@ -341,11 +341,11 @@
             ["Combined score", recommendation.combined_score ?? "—"],
             ["Constraint count", prior.constraint_count ?? "—"],
           ]))}
-        `, {span:4,tone:"bo",eyebrow:"ranking + reasoning"})}
+        `, {span:4, cardId:"selection",tone:"bo",eyebrow:"ranking + reasoning"})}
         ${renderDashboardCard("Agentic Progress", progress +
           (decision.schema === "bo_decision.v1" && renderer?.renderDecision
             ? details("Tool call details", renderer.renderDecision(decision)) : ""),
-          {span:12,tone:"bo",eyebrow:"workflow stages · click for details",className:"bo-agentic-progress-card"})}
+          {span:12, cardId:"stages",tone:"bo",eyebrow:"workflow stages · click for details",className:"bo-agentic-progress-card"})}
       `;
     }
 

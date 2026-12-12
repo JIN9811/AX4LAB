@@ -184,7 +184,7 @@
               </div></div>
             </section>
           </div>
-        `, { span: 12, tone: "manipulation", eyebrow: "home / moving + grasping / ungrasping", data: { "live-preserve": "manipulation-motion" } })}
+        `, { span: 12, cardId:"grasp", tone: "manipulation", eyebrow: "home / moving + grasping / ungrasping", data: { "live-preserve": "manipulation-motion" } })}
       `;
     }
 
@@ -283,10 +283,10 @@
           </div>`;
       return renderDashboardCard("Completion & Handoff", `
         <div class="ar-man-completion-summary">${completion}${result}</div>
-      `, {span:12, tone:"manipulation", eyebrow:"verification + outcome", data:{"live-preserve":"manipulation-completion-summary"}})
-      + renderDashboardCard("Run Metrics", metrics, {span:4, tone:"metrics", eyebrow:"run statistics", className:"ar-man-small-metrics", data:{"live-preserve":"manipulation-metrics"}})
-      + renderDashboardCard("Runtime Execution", execution, {span:4, tone:"manipulation", eyebrow:"task + process", data:{"live-preserve":"manipulation-execution"}})
-      + renderDashboardCard("Interlocks", interlocksBody, {span:4, tone:"manipulation", eyebrow:"readiness", data:{"live-preserve":"manipulation-interlocks"}});
+      `, {span:12, cardId:"completion", tone:"manipulation", eyebrow:"verification + outcome", data:{"live-preserve":"manipulation-completion-summary"}})
+      + renderDashboardCard("Run Metrics", metrics, {span:4, cardId:"metrics", tone:"metrics", eyebrow:"run statistics", className:"ar-man-small-metrics", data:{"live-preserve":"manipulation-metrics"}})
+      + renderDashboardCard("Runtime Execution", execution, {span:4, cardId:"execution", tone:"manipulation", eyebrow:"task + process", data:{"live-preserve":"manipulation-execution"}})
+      + renderDashboardCard("Interlocks", interlocksBody, {span:4, cardId:"interlocks", tone:"manipulation", eyebrow:"readiness", data:{"live-preserve":"manipulation-interlocks"}});
     }
 
     function renderDashboard(report, status, agentLabel, profile) {

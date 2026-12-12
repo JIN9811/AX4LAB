@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Live Canvas · AX4LAB</title>
+  <link rel="icon" href="/static/favicon.svg">
+  <link rel="stylesheet" href="/static/live_cards.css?v=1">
+  <link rel="stylesheet" href="/static/live_canvas.css?v=1">
+  <script defer src="/static/live_cards.js?v=1"></script>
+  <script defer src="/static/live_canvas.js?v=1"></script>
+</head>
+<body class="canvas-manager" data-pane="canvas">
+  <header class="bar">
+    <span class="brand" aria-label="AX4LAB"></span>
+    <h1>Live Canvas</h1>
+    <div class="group profiles">
+      <select id="profile" aria-label="Layout profile"></select>
+      <button id="new" title="Copy to new profile" aria-label="New profile" data-icon="plus"></button>
+      <button id="history" title="Revision history" aria-label="Revision history" data-icon="history"></button>
+    </div>
+    <span class="spacer"></span>
+    <div class="group actions">
+      <button id="undo" aria-label="Undo" title="Undo" data-icon="undo" disabled></button>
+      <button id="redo" aria-label="Redo" title="Redo" data-icon="redo" disabled></button>
+      <button id="preview" data-icon="eye" aria-pressed="false">Preview</button>
+      <button id="validate" data-icon="check">Validate</button>
+      <button id="save" data-icon="save" class="primary">Save</button>
+    </div>
+  </header>
+  <section class="switcher" aria-label="Workspace panels">
+    <button data-pane="library">Library</button><button data-pane="canvas">Canvas</button><button data-pane="inspector">Inspector</button>
+  </section>
+  <main>
+    <aside id="library" aria-label="Card library">
+      <div class="section-head"><h2>Card library</h2><span id="count"></span></div>
+      <div class="filter"><input type="search" id="search" placeholder="Find a card" aria-label="Find a card"></div>
+      <div id="list"></div>
+      <div class="library-footer"><button id="reset" data-icon="reset">Reset this page</button></div>
+    </aside>
+    <section class="work">
+      <div class="page-head">
+        <div class="group"><img id="agent-icon" alt="" width="28" height="28"><select id="agent" aria-label="Agent report"></select></div>
+        <div class="group modes" aria-label="Viewport">
+          <button id="desktop" aria-label="Desktop" title="Desktop" data-icon="desktop" aria-pressed="true"></button>
+          <button id="mobile" aria-label="Mobile" title="Mobile" data-icon="mobile" aria-pressed="false"></button>
+        </div>
+      </div>
+      <div class="surface">
+        <div id="canvas-grid" class="ar-report-grid" aria-label="Report layout"></div>
+      </div>
+    </section>
+    <aside id="inspector" aria-label="Card inspector">
+      <div class="section-head"><h2>Inspector</h2><span id="kind"></span></div>
+      <div class="inspector-body">
+        <h3 id="selection"></h3>
+        <small id="key"></small>
+        <fieldset id="properties">
+          <label>Display title<input id="label" maxlength="48" autocomplete="off"></label>
+          <div class="row">
+            <label>Width<select id="width"></select></label>
+            <label>Density<select id="density"><option value="normal">Normal</option><option value="compact">Compact</option></select></label>
+          </div>
+          <div class="row">
+            <button id="earlier" data-icon="up">Earlier</button>
+            <button id="later" data-icon="down">Later</button>
+          </div>
+          <button id="hide" data-icon="hide">Hide card</button>
+        </fieldset>
+        <p id="locked" hidden>Fixed by the module</p>
+        <h4>Data contract</h4>
+        <dl id="contract"></dl>
+      </div>
+      <a class="replay" href="/replay" target="_blank" rel="noopener" data-icon="external">View recorded layout</a>
+    </aside>
+  </main>
+  <footer><span id="message" role="status" aria-live="polite">Loading cards…</span>
+    <button id="reload" hidden>Reload</button><span class="spacer"></span>
+    <span id="dimensions"></span><span id="revision"></span></footer>
+  <dialog id="versions" aria-labelledby="versions-title">
+    <div class="section-head"><h2 id="versions-title">Revision history</h2><button data-close aria-label="Close" data-icon="close"></button></div>
+    <div id="version-list"></div>
+  </dialog>
+  <dialog id="copy" aria-labelledby="copy-title">
+    <form>
+      <div class="section-head"><h2 id="copy-title">New layout profile</h2><button type="button" data-close aria-label="Close" data-icon="close"></button></div>
+      <label>Profile name<input id="name" maxlength="48" required></label>
+      <button type="submit" class="primary">Create draft</button>
+    </form>
+  </dialog>
+</body>
+</html>

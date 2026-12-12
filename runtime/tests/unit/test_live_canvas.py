@@ -36,6 +36,7 @@ async def test_save_validates_without_mutation_and_rejects_lost_updates(client, 
         assert (await client.get(url)).json()["revision"] == 0
         saved = (await client.put(url, json=draft())).json()
         assert saved["active"] == "Research" and saved["revision"] == 1
+        assert saved["history"] == [{"name":"Default", "revision":0, "pages":{}}]
         assert (await client.put(url, json=draft())).status_code == 409
         second = dict(draft(), revision=1, pages={})
         assert (await client.put(url, json=second)).status_code == 200
@@ -55,6 +56,21 @@ async def test_illegal_card_never_persists(change, client):
     async with client:
         assert (await client.put("/api/live-canvas", json=data)).status_code == 422
         assert (await client.get("/api/live-canvas")).json()["revision"] == 0
+
+
+@pytest.mark.asyncio
+async def test_workspace_serves_editor_and_includes_all_assets_in_packages(client):
+    from pathlib import Path
+    async with client:
+        response = await client.get("/ide/live-canvas")
+        assert response.status_code == 200
+        manifest = json.loads((Path(__file__).parents[2] / "distribution-files.json").read_text())
+        for name in ["live_canvas.css", "live_canvas.js", "live_cards.css", "live_cards.js"]:
+            assert f"/static/{name}" in response.text
+            assert "web/static/" + name in manifest["bound_resources"]
+        for source in ["app/live_card_registry.py", "app/live_canvas.py"]:
+            assert source in manifest["wheel"]
+        assert "web/templates/live_canvas.html" in manifest["bound_resources"]
 
 
 @pytest.mark.asyncio
@@ -104,3 +120,43 @@ def test_unreadable_profile_does_not_break_admission(runtime, controller):
         path.write_text(garbage)
         pin_presentation(controller)
         assert "canvas" not in controller._state.run_metadata.pop("live_presentation")
+
+
+def test_bad_history_rejected_before_writing(tmp_path):
+    from app.live_canvas import edit
+    path = tmp_path / "live_canvas.json"
+    before = json.dumps({"version": 1, "revision": 1, "active": "Default",
+                         "profiles": {"Default": {}}, "history": [False]})
+    path.write_text(before)
+    with pytest.raises(ValueError):
+        edit(tmp_path, {}, dict(draft(), revision=1, pages={}), save=True)
+    assert path.read_text() == before
+
+
+def test_replay_serves_the_original_recorded_profile_after_a_new_save(tmp_path, runtime, controller):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.live_canvas import catalog_for, edit
+    from app.live_presentation import pin_presentation
+    from app.run_review_routes import review_router
+    from utils.run_review import RunReviewRecorder
+    root = controller._paths.memory_root
+    catalog = catalog_for(runtime.RUNTIME_MODULE_ROOT.parent)
+    edit(root, catalog, draft(), save=True)
+    pin_presentation(controller)
+    run = controller._state.run_id
+    layout = controller._state.run_metadata["live_presentation"]
+    archive = tmp_path / "archive"
+    (archive / run).mkdir(parents=True)
+    recorder = RunReviewRecorder(archive, "test")
+    recorder.record(dict(run_id=run, event_type="agent_result", agent="design",
+                         state={"run_id":run,"loop_count":0}, _review_layout=layout))
+    edit(root, catalog, dict(draft(), revision=1, pages={}), save=True)
+    app = FastAPI()
+    app.include_router(review_router(archive, None))
+    with TestClient(app) as browser:
+        result = browser.get(f"/api/review/{run}/layout/{layout['layout_digest']}")
+        assert result.status_code == 200
+        recorded = result.json()["presentation"]
+        assert recorded["source"] == "recorded"
+        assert recorded["canvas"]["pages"] == draft()["pages"]

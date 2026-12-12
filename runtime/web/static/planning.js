@@ -7200,15 +7200,19 @@ function renderDashboardCard(title, body, options = {}) {
   const sectionTitle = String(options.sectionTitle || title || "Section");
   const selected = sectionTitle === liveSelectedReportSectionTitle;
   const sectionKey = reportSectionKey(sectionTitle);
+  const cardId = options.liveSlot || options.cardId;
+  const page = cardId && view?.current?.()?.canvas?.pages?.[liveSelectedAgent];
+  const preference = page && page.find(item => item.id === cardId);
+  const displayTitle = preference?.label || title;
   const variant = options.variant;
   const roleCard = variant === "controls" || variant === "recovery" || variant === "decision";
-  const selectionLabel = escapeHtml(`Select report section: ${sectionTitle}`);
+  const selectionLabel = escapeHtml(`Select report section: ${preference?.label || sectionTitle}`);
   const semantics = roleCard
-    ? `data-card-variant="${variant}" aria-label="${escapeHtml(sectionTitle)}"`
+    ? `data-card-variant="${variant}" aria-label="${escapeHtml(preference?.label || sectionTitle)}"`
     : `tabindex="0" role="button" aria-selected="${selected}" aria-label="${selectionLabel}"`;
   const heading = roleCard
-    ? `<button type="button" class="ar-card-title-select" aria-label="${selectionLabel}" aria-pressed="${selected}">${escapeHtml(title)}</button>`
-    : escapeHtml(title);
+    ? `<button type="button" class="ar-card-title-select" aria-label="${selectionLabel}" aria-pressed="${selected}">${escapeHtml(displayTitle)}</button>`
+    : escapeHtml(displayTitle);
   const eyebrow = options.eyebrow ? `<span class="ar-report-card-eyebrow">${escapeHtml(options.eyebrow)}</span>` : "";
   const meta = options.meta ? `<small>${escapeHtml(options.meta)}</small>` : "";
   let action = options.action || "";
@@ -7227,21 +7231,16 @@ function renderDashboardCard(title, body, options = {}) {
       return ` data-${escapeHtml(safeKey)}="${escapeHtml(value)}"`;
     }).join("")
     : "";
-  return `
-    <section class="ar-report-card live-report-section ${dashboardSectionClass(options.span, options.tone)}${extraClass}${selected ? " selected" : ""}" data-report-section-title="${escapeHtml(sectionTitle)}" data-report-section-key="${escapeHtml(sectionKey)}"${dataAttrs} ${semantics}>
-      <div class="ar-report-card-head">
-        <div>
-          ${eyebrow}
-          <h4>${heading}</h4>
-          ${meta}
-        </div>
-        ${action}
-      </div>
-      <div class="ar-report-card-body">
-${String(body || `<p class="hint">No evidence.</p>`)}
-      </div>
-    </section>
-  `;
+  const span = preference?.span ?? Number(options.span);
+  const attributes = `data-report-section-title="${escapeHtml(sectionTitle)}" data-report-section-key="${escapeHtml(sectionKey)}"${dataAttrs} ${semantics}`;
+  const content = String(body || '<p class="hint">No evidence.</p>');
+  const cards = typeof window !== "undefined" && window.AX4LABLiveCards;
+  if (!cards) {
+    return `<section class="ar-report-card live-report-section ${dashboardSectionClass(span, options.tone)}${extraClass}" ${attributes}><div class="ar-report-card-head"><div>${eyebrow}<h4>${heading}</h4>${meta}</div>${action}</div><div class="ar-report-card-body">${content}</div></section>`;
+  }
+  return cards.shell({id:cardId, title:displayTitle, span, density:preference?.density, body:content,
+    attributes, headingHtml:heading, eyebrowHtml:eyebrow, metaHtml:meta, actionHtml:action,
+    className:`${options.tone ? "tone-" + escapeHtml(options.tone) : ""}${extraClass}${selected ? " selected" : ""}`});
 }
 
 function renderDashboardValue(value, limit = 96) {
@@ -11575,11 +11574,11 @@ function renderOrchestratorDashboardCards(report, status, agentLabel, profile) {
   const ctx = orchestratorContext(report, status);
   const model = buildOrcBriefingModel(report, status, ctx);
   return `
-    ${renderDashboardCard("Experiment Contract", renderOrcReferenceMissionContract(model), { span: 4, tone: model.verdict.tone, eyebrow: "orchestrator contract", className: "ar-orc-reference-card ar-orc-mission-contract-card" })}
-    ${renderDashboardCard("Decision Register (Today)", renderOrcReferenceDecisionRegister(report, model), { span: 8, tone: ctx.missingCount ? "warning" : "orchestrator", eyebrow: "decisions + input impact", className: "ar-orc-reference-card ar-orc-decision-register-card" })}
-    ${renderDashboardCard("Orchestration Plan / Handoff Route", renderOrcReferenceRoute(model), { span: 7, tone: "route", eyebrow: "execution graph", className: "ar-orc-reference-card ar-orc-route-card" })}
-    ${renderDashboardCard("Next Action / Audit", renderOrcReferenceActionEvidence(model), { span: 5, tone: model.riskTone, eyebrow: "operator focus", className: "ar-orc-reference-card ar-orc-action-card" })}
-    ${renderDashboardCard("Response Evidence", `<div data-live-knowledge-body="orc">${renderLiveKnowledgeSummary('orc')}</div>`, {span:12,tone:"knowledge",eyebrow:"selected response · knowledge / memory evidence"})}
+    ${renderDashboardCard("Experiment Contract", renderOrcReferenceMissionContract(model), { span: 4, cardId:"contract", tone: model.verdict.tone, eyebrow: "orchestrator contract", className: "ar-orc-reference-card ar-orc-mission-contract-card" })}
+    ${renderDashboardCard("Decision Register (Today)", renderOrcReferenceDecisionRegister(report, model), { span: 8, cardId:"decisions", tone: ctx.missingCount ? "warning" : "orchestrator", eyebrow: "decisions + input impact", className: "ar-orc-reference-card ar-orc-decision-register-card" })}
+    ${renderDashboardCard("Orchestration Plan / Handoff Route", renderOrcReferenceRoute(model), { span: 7, cardId:"route", tone: "route", eyebrow: "execution graph", className: "ar-orc-reference-card ar-orc-route-card" })}
+    ${renderDashboardCard("Next Action / Audit", renderOrcReferenceActionEvidence(model), { span: 5, cardId:"audit", tone: model.riskTone, eyebrow: "operator focus", className: "ar-orc-reference-card ar-orc-action-card" })}
+    ${renderDashboardCard("Response Evidence", `<div data-live-knowledge-body="orc">${renderLiveKnowledgeSummary('orc')}</div>`, {span:12, cardId:"response",tone:"knowledge",eyebrow:"selected response · knowledge / memory evidence"})}
   `;
 }
 
@@ -15283,7 +15282,7 @@ async function refreshKnowledgeActivity(options = {}) {
 }
 
 function renderKnowledgeActivityCard() {
-  return renderDashboardCard("Recorded Knowledge Activity", `<div data-live-knowledge-body="activity">${renderLiveKnowledgeSummary('activity')}</div>`, {span:8,tone:"knowledge",eyebrow:"run-scoped ledger · cycle comparison"});
+  return renderDashboardCard("Recorded Knowledge Activity", `<div data-live-knowledge-body="activity">${renderLiveKnowledgeSummary('activity')}</div>`, {span:8, cardId:"activity",tone:"knowledge",eyebrow:"run-scoped ledger · cycle comparison"});
 }
 
 function renderLegacyKnowledgeActivityCard() {
@@ -15784,7 +15783,7 @@ function renderLiveDashboardReportSections(session, report, status, agentLabel) 
   const specializedCards = renderAgentSpecializedDashboardSections(session, report, status, agentLabel);
   if (String(liveSelectedAgent || "").toLowerCase() === "orchestrator") return specializedCards;
   const needsAttention = report.warnings.length || (liveApprovals.pending || []).length;
-  const supportCards = renderDashboardCard("Runtime Support", renderRuntimeSupportCard(report, status), {
+  const supportCards = renderDashboardCard("Runtime Support", renderRuntimeSupportCard(report, status), { cardId:"runtime_support",
     span: 12, tone: needsAttention ? "warning" : "metrics", eyebrow: "runtime + trace summary",
   });
   return `
@@ -15939,6 +15938,9 @@ function updateLiveReportPanel(reportHtml, reportContextKey) {
   if (!nextRoot) return { fullRender: false, structureChanged: false, chartChanged: false };
   nextRoot.setAttribute("data-live-report-context", reportContextKey);
   orderLiveReportSlots(nextRoot);
+  if (liveReportPage !== "attention") {
+    window.AX4LABLiveCards?.applyPage(nextRoot, window.AX4LABLivePresentation?.current()?.canvas?.pages?.[liveSelectedAgent]);
+  }
   const currentRoot = liveReportPanel.querySelector(":scope > [data-live-report-context]");
   if (!currentRoot || currentRoot.getAttribute("data-live-report-context") !== reportContextKey) {
     liveReportPanel.replaceChildren(nextRoot);
