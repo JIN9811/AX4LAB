@@ -605,6 +605,30 @@ async function bootHarness(actions = ["preview", "generate"], descriptorOverride
     release: () => release(), close: () => {global.setTimeout=timeout;}};
 }
 
+test('returning to a module restores its unsaved edits without selecting a saved write target', async () => {
+  const h = await bootHarness();
+  const select = i => h.node('design-modules').children[i].children[0].onclick();
+  try {
+    assert.match(h.node('selection-state').textContent, /select.*module/i);
+    assert.ok(h.node('generate-design').disabled);
+    await select(0);
+    const input=all(h.node('design-fields')).find(n=>n.name==='a_value');
+    input.value='146'; input.oninput();
+    h.node('profile-name').value='Edited';
+    h.node('profile-name').oninput();
+    await select(1);
+    assert.notEqual(h.node('save-state').textContent,'Unsaved');
+    await select(0);
+    assert.equal(h.node('save-state').textContent,'Unsaved');
+    assert.equal(h.node('profile-name').value,'Edited');
+    assert.equal(Number(all(h.node('design-fields')).find(n=>n.name==='a_value').value),146);
+    await h.node('save-profile').onclick();
+    assert.equal(h.sent.at(-1).method,'POST');
+    await select(1); await select(0);
+    assert.notEqual(h.node('save-state').textContent,'Unsaved');
+  } finally { h.close(); }
+});
+
 test('a failed profile switch cannot write the old draft to the new profile', async () => {
   const h = await bootHarness();
   try {

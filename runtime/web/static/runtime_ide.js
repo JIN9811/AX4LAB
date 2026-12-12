@@ -2582,7 +2582,7 @@ function runPreflightTargetStripMarkup(status = livePreflightStatus()) {
   const targetState = status.moduleTab
     ? "Module tab selected"
     : status.draftClean
-      ? "Saved active graph"
+      ? status.mode === "replay" ? "Last runtime trace" : "Saved active graph"
       : "Unsaved editor draft present";
   const gateState = status.gateOk
     ? `gate ${digest}`
@@ -2606,10 +2606,10 @@ function runTargetSummaryMarkup(status = livePreflightStatus()) {
   const targetLabel = status.moduleTab
     ? "Module tab cannot launch runs"
     : status.draftClean
-      ? "Saved active graph"
+      ? status.mode === "replay" ? "Last runtime trace" : "Saved active graph"
       : "Blocked by unsaved editor draft";
   const requiredAction = status.ready
-    ? `Run Saved ${modeLabel}`
+    ? status.mode === "replay" ? "Replay last trace" : `Run Saved ${modeLabel}`
     : status.moduleTab
       ? "Return to Main System tab"
       : !status.draftClean
@@ -2619,7 +2619,9 @@ function runTargetSummaryMarkup(status = livePreflightStatus()) {
           : status.liveMode && !status.confirmed
             ? "Confirm live device execution"
             : "Resolve run preflight issues";
-  const issueText = status.issues.length ? status.issues.join("; ") : "Ready. This will execute the saved active graph config, not the editor draft.";
+  const issueText = status.issues.length ? status.issues.join("; ")
+    : status.mode === "replay" ? "Checks the last completed runtime trace at launch. To open a recorded session, use Replay on the main page."
+    : "Ready. This will execute the saved active graph config, not the editor draft.";
   return `
     <div class="runtime-run-target-summary-card ${status.ready ? "ok" : "warn"}">
       <div class="runtime-run-target-summary-head">
@@ -2627,7 +2629,7 @@ function runTargetSummaryMarkup(status = livePreflightStatus()) {
           <strong>Saved active graph execution</strong>
           <small>Run buttons never execute unsaved editor JSON. Save & Apply first when the draft changes.</small>
         </span>
-        <em>${escapeHtml(status.ready ? "ready" : "blocked")}</em>
+        <em>${escapeHtml(status.ready ? status.mode === "replay" ? "config ready" : "ready" : "blocked")}</em>
       </div>
       <div class="runtime-run-target-summary-grid">
         <span><small>Execution Target</small><strong>${escapeHtml(targetLabel)}</strong></span>
@@ -2665,7 +2667,7 @@ function livePreflightMarkup(status = livePreflightStatus()) {
   return `
     <div class="runtime-live-preflight-card ${status.ready ? "ok" : "warn"}">
       <div class="runtime-live-preflight-head">
-        <strong>${escapeHtml(status.ready ? "Run preflight ready" : "Run preflight blocked")}</strong>
+        <strong>${escapeHtml(status.ready ? status.mode === "replay" ? "Trace checked at launch" : "Run preflight ready" : "Run preflight blocked")}</strong>
         <span>${escapeHtml(status.graphId || "graph")}</span>
       </div>
       ${runPreflightTargetStripMarkup(status)}
@@ -2678,7 +2680,7 @@ function livePreflightMarkup(status = livePreflightStatus()) {
           </span>
         `).join("")}
       </div>
-      ${status.issues.length ? `<ul>${status.issues.map((issue) => `<li>${escapeHtml(issue)}</li>`).join("")}</ul>` : `<p>${escapeHtml(status.liveMode ? "Live run will execute the saved active graph config after the recorded active dry-run gate." : "Run will execute the saved active graph config, not unsaved editor drafts.")}</p>`}
+      ${status.issues.length ? `<ul>${status.issues.map((issue) => `<li>${escapeHtml(issue)}</li>`).join("")}</ul>` : `<p>${escapeHtml(status.mode === "replay" ? "Replays the last completed runtime trace, not a recording selected on the main page." : status.liveMode ? "Live run will execute the saved active graph config after the recorded active dry-run gate." : "Run will execute the saved active graph config, not unsaved editor drafts.")}</p>`}
     </div>
   `;
 }
@@ -2688,14 +2690,14 @@ function syncRunLauncherControls() {
   const selectedStatus = livePreflightStatus(null, selectedMode);
   const liveStatus = livePreflightStatus(null, "live");
   if (runLauncherBadge) {
-    const label = selectedStatus.ready ? "ready" : "blocked";
+    const label = selectedStatus.ready ? selectedMode === "replay" ? "config ready" : "ready" : "blocked";
     runLauncherBadge.textContent = selectedMode === "live" ? `live ${label}` : label;
     runLauncherBadge.className = `badge ${selectedStatus.ready ? "ok" : "warn"}`;
   }
   if (runTestBtn) {
     runTestBtn.hidden = selectedMode === "live";
     runTestBtn.disabled = runTestBtn.hidden || !selectedStatus.ready;
-    runTestBtn.textContent = ({test:"Run Saved Test", replay:"Replay Last Run", "fault-injection":"Run Fault Injection"})[selectedMode] || "Run";
+    runTestBtn.textContent = ({test:"Run Saved Test", replay:"Replay last trace", "fault-injection":"Run Fault Injection"})[selectedMode] || "Run";
     runTestBtn.title = selectedStatus.issues.join("; ");
   }
   for (const field of [runFaultInput, runFaultStageInput]) {

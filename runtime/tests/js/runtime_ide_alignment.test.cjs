@@ -10,6 +10,13 @@ function load(ctx,...names) {
   }
   return ctx;
 }
+test('IDE trace replay distinguishes a valid graph from a playable archive',()=>{
+  const ctx=load({graphTabs:[],latestStateSnapshot:{},escapeHtml:String},'runTargetSummaryMarkup');
+  const view=ctx.runTargetSummaryMarkup({mode:'replay',draftClean:true,issues:[],ready:true});
+  assert.match(view,/last.*trace/i);
+  assert.doesNotMatch(view,/Run Saved replay|Ready. This will execute/);
+});
+
 test('run mode controls send selected mode, suppress irrelevant fault values and bind revision',()=>{
   const tab={kind:'main',graphDigest:'abc',moduleDigests:{design:'def'}};
   const ctx=load({runModeSelect:{value:'replay'},activeGraphTab:()=>tab,runBackendSelect:{},runGoalInput:{},

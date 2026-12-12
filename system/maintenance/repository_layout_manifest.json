@@ -53860,8 +53860,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "adf4ba29759d422541e3d7fb089065ae3c70e9175a65106c9d200c4a41ec561a",
-          "size": 515462,
+          "sha256": "5750980f519ea08017053c0b5e00ef7ba39be69b372def84d9ad39ed83bef02e",
+          "size": 516020,
           "mode": "100644"
         }
       },
@@ -53884,8 +53884,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "28016d5367b2e51b439804b0d7c1b598222b71778475c277253bdb5fe8f620e1",
-          "size": 26903,
+          "sha256": "20375435345c4531efb68c7419501c64af3a0fddb7693910cf034d8f04d5edec",
+          "size": 26924,
           "mode": "100644"
         }
       },
@@ -54956,8 +54956,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "224f1c31a22117c86ecceadbd95a689d1855ae8a5690a8c4bb042d9205490760",
-          "size": 757301,
+          "sha256": "3efe427d0049b64d2b8b94e274813eeedd5887b5b042dc2451d89cfda95c8d6f",
+          "size": 758410,
           "mode": "100644"
         }
       },
@@ -55632,8 +55632,8 @@
       "runtime/web/static/design_workspace.js": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "847090324af2c1f3666a939b0d6c9470a6bde058151f4ce8e88f763e9915e10f",
-          "size": 60040,
+          "sha256": "1cca02fce25f9055d6cff599e4c2545ffd2855687cf1a88dcacce13a57a1f407",
+          "size": 61131,
           "mode": "100644"
         }
       },
@@ -55652,8 +55652,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "164aa4806693d12350768a47cd117c0bcea4b3fbe17266eae82d8605215d97f2",
-          "size": 1023942,
+          "sha256": "04719acf81e5a8a5e7b1376445340f57930b0bd29f8ee371938e24b4014bb25c",
+          "size": 1024037,
           "mode": "100644"
         }
       },
@@ -55704,8 +55704,8 @@
       "runtime/web/templates/design.html": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "5c0a4f48a3bab7e0ae54e8e2147a9c5ccea2744616252d6e6147d4ee41ec4c40",
-          "size": 8701,
+          "sha256": "f8245d4d46d87da90d9bc2d7e5a94a89ce361a6d4af5cc5b1a257e9c7cfda63d",
+          "size": 8729,
           "mode": "100644"
         }
       },
@@ -55716,8 +55716,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "a564a461fc107729f11dea13948f443035b5584233d3d107c59e4ebdea55103e",
-          "size": 26628,
+          "sha256": "a2d9ec2695001abb17e1c78bc124057b2c000359775faa40d1c9abcd3afed70f",
+          "size": 26613,
           "mode": "100644"
         }
       },
@@ -57780,8 +57780,8 @@
       "runtime/tests/js/design_workspace.test.cjs": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "e8768e3704009031d1c137af413cdb6ab01faa491a8b9ca0a51c23c4af2563d8",
-          "size": 38262,
+          "sha256": "2b16f99a7f54ef9072d4eca0093d2c7fd85fe3ac795f8ec9f520d3f4a4283eff",
+          "size": 39384,
           "mode": "100644"
         }
       },
@@ -61916,8 +61916,8 @@
       "runtime/tests/js/runtime_ide_alignment.test.cjs": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "f12745d7f8fc58baffdd55f0fd6dd4d678855c3dda45aa867db959a1f23b8cb3",
-          "size": 6058,
+          "sha256": "4669f77e65baf0f506dcdcd7d9f8c43e254fc806e905203cc602970e102121a2",
+          "size": 6450,
           "mode": "100644"
         }
       },

@@ -9,7 +9,7 @@
   <link rel="stylesheet" href="/static/design_workspace.css?v=9">
   <script src="/static/vendor/vtk-34.15.4.js" defer></script>
   <script src="/static/workspace_fields.js?v=2" defer></script>
-  <script src="/static/design_workspace.js?v=17" defer></script>
+  <script src="/static/design_workspace.js?v=18" defer></script>
 </head>
 <body>
 <main id="design-page" class="page equipment-setup-page serial-page design-page device-workspace">
@@ -19,7 +19,7 @@
   </header>
   <div id="design-message" class="serial-message" role="status" hidden></div>
   <section class="panel" aria-label="Design modules">
-    <div class="panel-title-row"><h2>Modules</h2><span id="selection-state" class="hint"></span></div>
+    <div class="panel-title-row"><h2>Modules</h2><span id="selection-state" role="status" class="hint"></span></div>
     <div id="design-modules" class="workspace-grid"></div>
   </section>
   <section class="panel serial-toolbar" aria-label="Profiles">
@@ -28,7 +28,7 @@
     <button id="new-profile" class="btn">New</button>
     <button id="save-profile" class="btn" disabled>Save profile</button>
     <a id="profile-to-live" class="btn" hidden>Plan with saved revision</a>
-    <button id="delete-profile" class="btn danger">Delete</button><span id="save-state" class="hint"></span>
+    <button id="delete-profile" class="btn danger">Delete</button><span id="save-state" role="status" class="hint"></span>
     <button id="expand-inputs" class="btn mini" aria-expanded="false" aria-controls="design-editor tire-editor" hidden>Show all parameters</button>
   </section>
   <details id="sea-design-evidence" hidden>

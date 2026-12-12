@@ -192,10 +192,11 @@
       invalidateSelection() {
         selection++;
       },
-      async selectModule(id, fetcher) {
+      async selectModule(id, fetcher, beforeSwitch) {
         const token = ++selection;
         const data = await fetcher(id);
         if (token !== selection) return false;
+        beforeSwitch?.();
         const same = this.moduleId === id;
         this.moduleId = id;
         this.geometries = data.geometries;
@@ -677,22 +678,44 @@
           : "Manual only · no agent handoff"
         : model.moduleId
           ? "Module unavailable"
-          : "";
+          : modules.some(m => m.state.enabled) ? "Select a module to begin." : "Enable a module first.";
+    }
+    // Module drafts are tab-local. Never restore a saved profile's write target.
+    const moduleEdits = new Map();
+    function acceptsDraft(geometries, request) {
+      return geometries.some(g => g.id === request.geometry_id &&
+        g.version === request.provider_version && g.representations.includes(request.representation));
     }
     async function selectModule(id) {
-      readIfPresent();
+      if (id === model.moduleId && !loadingProfile) {
+        model.invalidateSelection();
+        return;
+      }
+      const accepted = await model.selectModule(
+        id, moduleId => api(`/modules/${encodeURIComponent(moduleId)}/geometries`),
+        () => {
+          readIfPresent();
+          if (model.draft && editGeneration) {
+            moduleEdits.set(model.moduleId, {request: clone(model.draft), name: $("profile-name").value});
+          }
+        },
+      );
+      if (!accepted) return;
       changeProfileContext();
       profile = null;
       $("profile-select").value = "";
       $("profile-name").value = "";
-      if (
-        await model.selectModule(id, (id) =>
-          api(`/modules/${encodeURIComponent(id)}/geometries`),
-        )
-      ) {
-        renderFields();
-        renderModules();
+      const edited = moduleEdits.get(id);
+      moduleEdits.delete(id);
+      if (edited && acceptsDraft(model.geometries, edited.request)) {
+        model.selectGeometry(edited.request.geometry_id);
+        model.draft = edited.request;
+        $("profile-name").value = edited.name;
+        editGeneration = 1;
+        $("save-state").textContent = "Unsaved";
       }
+      renderFields();
+      renderModules();
     }
     function readIfPresent() {
       if (model.draft && fields) readDraft();
@@ -812,12 +835,12 @@
         const request = chosen.request;
         const accepted = await model.selectModule(request.module_id, async moduleId => {
           const data = await api(`/modules/${encodeURIComponent(moduleId)}/geometries`);
-          if (!data.geometries.some(g => g.id === request.geometry_id &&
-              g.version === request.provider_version && g.representations.includes(request.representation)))
+          if (!acceptsDraft(data.geometries, request))
             throw Error("Profile provider unavailable");
           return data;
         });
         if (!accepted || context !== profileContext) return;
+        moduleEdits.delete(request.module_id);
         model.selectGeometry(request.geometry_id);
         const upgrade = request.quality !== 'final' || request.resolution < 96;
         model.draft = {...clone(request), quality: 'final', resolution: upgrade ? 128 : request.resolution};

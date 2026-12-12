@@ -4865,7 +4865,11 @@ function setLiveView(view, options = {}) {
     timeline: "live-timeline-detail-panel",
   };
   document.querySelectorAll(".live-center-view").forEach((panel) => panel.classList.toggle("active", panel.id === panelByView[liveCurrentView]));
-  liveViewTabs.forEach((button) => button.classList.toggle("active", button.dataset.liveView === liveCurrentView));
+  liveViewTabs.forEach((button) => {
+    const active = button.dataset.liveView === liveCurrentView;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-pressed", String(active));
+  });
   renderLiveReportToolbar();
   applyLiveAgentLayoutMode();
   renderLiveChatContextStrip();

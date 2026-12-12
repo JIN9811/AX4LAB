@@ -15888,10 +15888,13 @@ body.planning-live-body .live-chat-panel {
   row-gap: 6px !important;
 }
 
+body.planning-live-body .live-chat-header {
+  height: 36px !important;
+}
+
 body.planning-live-body .live-panel-title-row,
 body.planning-live-body .live-chat-header {
   min-height: 36px !important;
-  height: 36px !important;
   margin: 0 !important;
   padding-top: 0 !important;
   padding-bottom: 0 !important;
@@ -27358,9 +27361,47 @@ body.planning-live-body #btn-live-emergency-reset {
   box-shadow: none !important;
 }
 
-/* The report fills the space directly below runtime focus. */
+/* The chat drawer changes the available panel width independently of the viewport. */
 body.planning-live-body .live-center-panel.panel {
-  grid-template-rows: 36px 26px minmax(0, 1fr) !important;
+  container: live-center / inline-size;
+  grid-template-rows: minmax(36px, auto) 26px minmax(0, 1fr) !important;
+}
+
+body.planning-live-body .live-center-panel.panel .live-panel-title-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.live-center-panel .live-panel-title-row > div:first-child,
+.live-center-panel #live-center-title {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+@container live-center (max-width: 790px) {
+  body.planning-live-body .live-center-panel.panel .live-panel-title-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .live-center-panel .live-panel-title-row > div:first-child {
+    grid-column: 1 / -1;
+  }
+  .live-center-panel .live-panel-title-row .eyebrow {
+    display: none;
+  }
+  .live-center-panel .live-panel-title-row .live-view-tabs {
+    min-width: 0;
+    width: auto;
+  }
+}
+
+@container live-center (max-width: 445px) {
+  body.planning-live-body .live-center-panel.panel .live-panel-title-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 body.planning-live-body .live-center-panel.panel .live-center-view {
