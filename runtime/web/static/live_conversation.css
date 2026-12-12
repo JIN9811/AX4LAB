@@ -325,3 +325,38 @@
 @media (prefers-reduced-motion: reduce) {
   #live-chat-page button:not(.btn) { transition:none; }
 }
+
+#orc-brief {
+  position:fixed; inset: max(82px,12vh) 0 auto; z-index:105;
+  box-sizing:border-box; margin:auto; width:min(540px,calc(100vw - 28px));
+  max-height:calc(100dvh - max(100px,15vh)); padding:20px;
+  overflow:auto; color:#dae9f8; background:#122134; border:1px solid #405b73;
+  border-radius:14px; box-shadow:0 16px 58px #020611c9;
+}
+#orc-brief form, #orc-brief label {display:grid;gap:10px;font-size:13px}
+#orc-brief header, #orc-brief footer, #orc-review .orc-controls {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#orc-brief h2 {font-size:18px;margin:0 auto 0 0}
+#orc-brief textarea {box-sizing:border-box;resize:vertical;width:100%;min-width:0;padding:8px 10px;
+  font:inherit;line-height:1.45;color:inherit;background:#091525;border:1px solid #354b61;border-radius:7px}
+#orc-brief textarea:focus {outline:1px solid #55d8f3}
+#orc-brief button, #orc-review button, #live-chat-page .conversation-user button.orc-action {
+  background:#1c354c;color:#c1eafa; padding:6px 11px; border:1px solid #365670;
+  font:inherit;cursor:pointer;border-radius:7px;
+}
+#orc-brief button[type=submit] {margin-left:auto;background:#73dcf5;color:#07233b;font-weight:650}
+#orc-brief button:hover, #orc-review button:hover {border-color:#73dcf5}
+#orc-brief button:disabled, #orc-review button:disabled {opacity:.55;cursor:wait}
+#orc-brief p,#orc-brief [data-destination] {margin:0;color:#acbfd1;font-size:12px;overflow-wrap:anywhere}
+#orc-brief [role=status] {color:#ffd48e}
+#orc-brief [role=status]:empty {display:none}
+#live-chat-page .conversation-user button.orc-action {display:block;margin:6px 0 0 auto;font-size:12px}
+#orc-review {padding:10px 0;font-size:13px;line-height:1.5}
+#orc-review strong {margin-right:auto;color:#88e6f4}
+#orc-review details, #orc-review .orc-shelf {margin-top:9px}
+#orc-review .orc-value {color:#c8dcec;white-space:pre-wrap;padding:5px 0}
+#orc-review .orc-check small {display:block;color:#a4b9cd}
+#orc-review .orc-check button {margin:7px 7px 0 0}
+#orc-review .orc-table {overflow:auto}
+#orc-review .orc-table input {font:inherit;color:inherit;background:#101d2b;border:1px solid #456582;border-radius:5px;padding:5px;width:100px}
+#orc-review table {font-size:12px;width:100%;border-collapse:collapse;text-align:left}
+#orc-review :is(th,td) {padding:6px 10px;border-bottom:1px solid #30465c;white-space:nowrap}

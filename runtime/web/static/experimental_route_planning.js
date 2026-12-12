@@ -703,6 +703,7 @@
     mountAuthoredGraph,
     render(state, events) {
       const model = planningView(state);
+      window.ORCReview?.render(state);
       paintRoute(model);
       if (model.activity || model.draft) {
         const key = JSON.stringify([model.draft?.digest, model.phase, model.activity]);

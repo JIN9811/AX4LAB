@@ -9,6 +9,7 @@ const render = replay => execFileSync(process.env.AX4LAB_PYTHON || 'python3',['-
 ],{encoding:'utf8'});
 const html = render(false);
 assert.ok(!render(true).includes('id="live-chat-page"'));
+assert.ok(!render(true).includes('id="orc-brief"'));
 (async () => {
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE, args:['--disable-gpu']});
   try {
@@ -66,6 +67,20 @@ assert.ok(!render(true).includes('id="live-chat-page"'));
         if(req.method()==='POST'&&p.startsWith('/api/planning/')){
           const body=req.postDataJSON();
           posts.push({p,body});
+          if(p.endsWith('/brief')) {
+            if(posts.filter(x=>x.p===p).length===1)return route.fulfill({status:409,json:{detail:'Try review again'}});
+            const revision=body.alternative_to?2:1;
+            session.state.pending_request={purpose:'route_design',pending_id:'id'+revision,request:{draft:{
+              kind:'plan',language:'en',summary:'Compare the specimens',revision,stages:[],transitions:[],
+              digest:String(revision).repeat(64),setup_revision:3,
+              planning_brief:{initial_request:'Goal: '+body.goal+'\nConditions: '+body.conditions,clarifications:[]}
+            }}};
+            return route.fulfill({json:{ok:true,session}});
+          }
+          if(p.endsWith('/validate'))return route.fulfill({json:{...body,execution_enabled:false,holds:['installed_graph'],
+            author_ms:250,validation_ms:8,package_digest:'f'.repeat(64),task_digest:'a'.repeat(64),stage_path:['equipment','analysis'],
+            revision:session.state.pending_request.request.draft.revision,metrics:[{metric:'peak_force_n',unit:'N'}],
+            capabilities:{},setup:[],clarifications:0,provider:'vllm',graph_compiled:true,installed_match:false}});
           if(p==='/api/planning/chat'){
             if(body.message==='slow chat')return new Promise(resolve=>{
               releaseChat=()=>resolve(route.fulfill({json:{answer:'slow answer'}}));
@@ -482,6 +497,76 @@ assert.ok(!render(true).includes('id="live-chat-page"'));
         await pick('#conversation-memory[data-enabled=false]').waitFor();
         await pick('#chat-memory-close').click();
         assert.equal(await pick('#conversation-chat-log').getByText('slow answer').count(),0);
+        const toOrc = () => page.getByRole('button',{name:'Plan with ORC'}).last();
+        session.is_running=false;
+        Object.assign(session.state,{stage:'idle',setup:{revision:3,blocks:[]}});
+        await page.evaluate(()=>refreshPlanningState({force:true}));
+        await chat.fill('Compare peak force');
+        await chat.press('Enter');
+        await toOrc().click();
+        const form = pick('#orc-brief');
+        assert.equal(await form.locator('[name=goal]').inputValue(),'Compare peak force');
+        await form.getByText('Cancel').click();
+        assert.equal(posts.at(-1).p,'/api/planning/chat');
+        await toOrc().click();
+        await form.locator('[name=conditions]').fill('30 mm');
+        const saveBrief = page.waitForEvent('download');
+        page.once('dialog',d=>d.accept());
+        await form.getByText('Save brief').click();
+        await form.locator('[name=conditions]').fill('other');
+        await form.locator('[data-file]').setInputFiles(await (await saveBrief).path());
+        await form.getByText('Loaded text only.',{exact:false}).waitFor();
+        assert.equal(await form.locator('[name=conditions]').inputValue(),'30 mm');
+        await shot('planning-brief');
+        const create = form.getByRole('button',{name:'Create draft'});
+        await create.click();
+        await form.getByText('Try review again').waitFor();
+        assert.equal(await form.locator('[name=conditions]').inputValue(),'30 mm');
+        await create.evaluate(b=>{b.click();b.click()});
+        const check = pick('#orc-review').getByText('Recheck');
+        await check.waitFor();
+        const sent = posts.filter(x=>x.p.endsWith('/brief'));
+        assert.equal(sent.length,2);
+        assert.deepEqual(Object.keys(sent[1].body).sort(),['conditions','confirmed','goal','references','route_revision','run_id','session_id','setup_revision','unknowns']);
+        await check.click();
+        await pick('#orc-review').getByText('Installed graph differs',{exact:false}).waitFor();
+        await shot('planning-review');
+        const reportBtn = pick('#orc-review').getByText('Export review');
+        const savedReport = page.waitForEvent('download');
+        await reportBtn.click();
+        const jsonPath = await (await savedReport).path();
+        const savedData = JSON.parse(fs.readFileSync(jsonPath,'utf8'));
+        assert.equal(savedData.execution_enabled,false);
+        assert.ok(!JSON.stringify(savedData).includes('Compare peak force'));
+        await pick('#orc-review').getByText('Keep alternative').click();
+        await pick('#orc-review [aria-label="Alternative name"]').fill('Original');
+        await pick('#orc-review').getByText('New alternative').click();
+        assert.match(await form.locator('[name=goal]').inputValue(),/Compare peak force/);
+        await create.click();
+        await pick('#orc-review').getByText('Revision 2',{exact:false}).waitFor();
+        await check.click();
+        await pick('#orc-review').getByText('Keep alternative').click();
+        const rpt=page.waitForEvent('download');
+        await pick('#orc-review').getByText('Export RPT').click();
+        const reportText=fs.readFileSync(await (await rpt).path(),'utf8');
+        assert.match(reportText,/Matched/);
+        assert.match(reportText,/250/);
+        assert.match(reportText,/Original/);
+        assert.doesNotMatch(reportText,/Compare peak force/);
+        await shot('planning-compare');
+        session.state.route_design_stale = true;
+        await page.evaluate(()=>refreshPlanningState({force:true}));
+        assert.equal(await reportBtn.isVisible(),false);
+        await page.reload();
+        await pick('#live-boot-cover').waitFor({state:'hidden'});
+        await reports.click();
+        await page.evaluate(()=>setLiveView('graph'));
+        await pick('#orc-review').getByText('Revision 2',{exact:false}).waitFor();
+        assert.equal(await reportBtn.isVisible(),false);
+        await pick('#orc-review [data-review-file]').setInputFiles(jsonPath);
+        await pick('#orc-review').getByText('Imported · Revision 1').waitFor();
+        assert.equal(await reportBtn.isVisible(),false);
+        await pick('#live-tab-chat').click();
         await mode('orc');
         const previousCount=posts.length;
         await page.evaluate(s=>window.LiveConversation.sync({...s,chat_options:{available:false}}),session);

@@ -398,6 +398,7 @@
     if (!session.chat_options && !session.attachment_options && scope?.session_id === id && scope.run_id === run) return;
     chatOptions = session.chat_options || session.attachment_options || {};
     const next = {session_id:id, run_id:run, route_revision:chatOptions.route_revision};
+    window.ORCReview?.sync(next, chatOptions, session);
     if (JSON.stringify(next) !== JSON.stringify(scope)) {
       scope = next;
       files.clear();
@@ -497,6 +498,7 @@
         ...(publicOnly ? {public_question:true} : {history:file && memoryRevision ? [] : thread.history})});
       if (destination !== scope || thread !== threads[current]) return;
       if (!data.answer) throw new Error('Empty response. Try again.');
+      if (current === 'chat') window.ORCReview?.offer(outgoing, message);
       if (current === 'chat' && !data.source) window.setLiveOrchestratorReady?.(true);
       file?.sent();
       thread.draft = '';

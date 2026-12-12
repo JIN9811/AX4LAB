@@ -57,7 +57,7 @@ Modification guide:
     <link rel="stylesheet" href="/static/artifact_explorer.css?v=20260914-3" />
     <link rel="stylesheet" href="/static/knowledge_panels.css?v=20260914-8" />
     {% if not replay %}
-    <link rel="stylesheet" href="/static/live_conversation.css?v=11" />
+    <link rel="stylesheet" href="/static/live_conversation.css?v=12" />
     <link rel="stylesheet" href="/static/live_frame.css?v=8" />
     {% endif %}
     {% if replay %}<link rel="stylesheet" href="/static/run_review.css?v=3" />{% endif %}
@@ -194,6 +194,7 @@ Modification guide:
         <div id="live-graph-panel" class="live-center-view">
           <section id="live-route-planning" aria-labelledby="live-route-planning-heading">
             <header><h3 id="live-route-planning-heading">Experimental route planning</h3><small data-route-phase></small></header>
+            {% if not replay %}<section id="orc-review" hidden aria-label="Review workspace"></section>{% endif %}
             <div data-route-trace></div>
             <div data-route-map><p class="erp-note">Waiting for the planning session.</p></div>
           </section>
@@ -447,9 +448,28 @@ Modification guide:
     <script src="/static/live_chat_attachment.js?v=20261212-compose" defer></script>
     {% if not replay %}
     <script src="/static/live_frame.js?v=3" defer></script>
-    <script src="/static/live_conversation.js?v=10" defer></script>
+    <dialog id="orc-brief" aria-labelledby="orc-brief-title">
+      <form>
+        <header><h2 id="orc-brief-title">Research brief</h2><button type="button" data-cancel>Cancel</button></header>
+        <div data-destination></div>
+        <label>Research question<textarea name="goal" maxlength="2000" required rows="3"></textarea></label>
+        <label>Conditions &amp; units<textarea name="conditions" maxlength="1200" rows="2"></textarea></label>
+        <label>References · unverified<textarea name="references" maxlength="600" rows="2"></textarea></label>
+        <label>Open questions<textarea name="unknowns" maxlength="600" rows="2"></textarea></label>
+        <p data-notice>Only these fields enter the ORC record. No run will start.</p>
+        <div role="status"></div>
+        <footer>
+          <button type="button" data-import>Load brief</button>
+          <input type="file" hidden accept=".json,application/json" data-file>
+          <button type="button" data-save>Save brief</button>
+          <button type="submit">Create draft</button>
+        </footer>
+      </form>
+    </dialog>
+    <script src="/static/route_review.js?v=1" defer></script>
+    <script src="/static/live_conversation.js?v=11" defer></script>
     {% endif %}
-    <script src="/static/experimental_route_planning.js?v=20261129-unit-cell" defer></script>
+    <script src="/static/experimental_route_planning.js?v=20261213-review" defer></script>
     <script src="/static/planning.js?v=20261213-chat-memory" defer></script>
     {% if virtual_review_enabled and not replay %}<script src="/static/offline_airless.js" defer></script>{% endif %}
   </body>
