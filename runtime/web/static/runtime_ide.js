@@ -91,6 +91,7 @@ const runStatusLabel = document.getElementById("ide-run-status");
 const operator = window.AX4LABOperator;
 const controlFeedback = document.getElementById("ide-control-feedback");
 const pendingControls = new Set();
+const pendingDecisions = new Set();
 let launchPending = false;
 const runIdLabel = document.getElementById("ide-run-id");
 const elapsedLabel = document.getElementById("ide-elapsed");
@@ -1713,7 +1714,8 @@ function edgeLabelPoint(edge) {
 
 
 function setGraphJson(graph) {
-  graphJson.value = activeGraphTab()?.unfinishedJson ?? JSON.stringify(graph, null, 2);
+  const value = activeGraphTab()?.unfinishedJson ?? JSON.stringify(graph, null, 2);
+  if (graphJson.value !== value) graphJson.value = value;
 }
 
 function setModuleJson(payload) {
@@ -1781,7 +1783,7 @@ function renderRuntimeHeader(snapshot = latestStateSnapshot) {
   if (!snapshot) return;
   latestStateSnapshot = snapshot;
   const state = snapshot.state || {};
-  const stage = activeRuntimeStage || state.stage || "idle";
+  const stage = activeRuntimeStage || state.stage || "unknown";
   const runId = state.run_id || currentRunId || "n/a";
   const status = statusFromSnapshot(snapshot);
   syncGlobalControls(snapshot);
@@ -1797,7 +1799,8 @@ function renderRuntimeHeader(snapshot = latestStateSnapshot) {
   if (elapsedLabel) elapsedLabel.textContent = formatElapsed(runId);
   if (ideCycleLabel) ideCycleLabel.textContent = formatRuntimeIdeCycleLabel(state, Boolean(snapshot.is_running));
   if (objectiveSummary) objectiveSummary.textContent = `objective: ${state.active_goal || "not set"}`;
-  if (activeAgentLabel) activeAgentLabel.textContent = snapshot.is_running ? stageAgentLabel(stage) : "none";
+  if (activeAgentLabel) activeAgentLabel.textContent = snapshot.is_running === false ? "none" :
+    snapshot.is_running && stage !== "unknown" ? stageAgentLabel(stage) : "unknown";
   if (currentStageLabel) currentStageLabel.textContent = status === "IDLE" && stage !== "idle" ? "Last: " + stage : stage;
   if (runtimeHealthLabel) {
     const health = state.device_health || {};
@@ -2798,6 +2801,12 @@ function graphIdForRunLauncher() {
   return graph.id || activeGraph?.id || graphSelect?.value || "atr_closed_loop";
 }
 
+function launchRejection(result, fallback) {
+  const reason = result?.run?.message || result?.errors?.[0];
+  if (typeof reason !== "string" || /<[^>]*>|traceback|exception|error: |\bBearer\b/i.test(reason)) return fallback;
+  return operator.actionError({ok:true}, {ok:false, message:reason});
+}
+
 function runStartResultMarkup(result, mode) {
   const dryRunRecord = result.dry_run_record || {};
   const run = result.run || {};
@@ -2805,10 +2814,9 @@ function runStartResultMarkup(result, mode) {
     <div class="runtime-run-result ${escapeHtml(result.ok ? "ok" : "warn")}">
       <strong>${escapeHtml(mode)} run ${escapeHtml(result.ok ? "started" : "failed")}</strong>
       <span>graph=${escapeHtml(result.graph_id || graphIdForRunLauncher())}</span>
-      <span>run_id=${escapeHtml(run.run_id || run.id || currentRunId || "n/a")}</span>
+      <span>run_id=${escapeHtml(run.run_id || run.id || "not reported")}</span>
       <small>dry_run_gate=${escapeHtml(dryRunRecord.dry_run_at || "not required/none")}</small>
     </div>
-    <pre>${escapeHtml(JSON.stringify(result, null, 2).slice(0, 1800))}</pre>
   `;
 }
 
@@ -2859,8 +2867,9 @@ async function startRuntimeGraphFromIde() {
       signal: AbortSignal.timeout(60000),
     }));
     if (error) {
-      setRunLauncherStatus("warn", "run not confirmed", `<div role="alert">${escapeHtml(error)} Review the launcher before retrying.</div>`);
-      log(error, "error");
+      const reason = launchRejection(result, error);
+      setRunLauncherStatus("warn", "run not confirmed", `<div role="alert">${escapeHtml(reason)} Review the launcher before retrying.</div>`);
+      log(reason, "error");
     } else {
       setRunLauncherStatus("ok", "run started", runStartResultMarkup(result, payload.mode));
     }
@@ -6873,6 +6882,7 @@ async function loadGraphVersionDraft(versionId) {
     if (payload.module?.id !== graphId) throw Error("Module version does not match this tab.");
     tab.modulePayload = {module:cloneConfig(payload.module)};
     tab.graph = modulePayloadToGraph(tab.modulePayload);
+    delete tab.unfinishedJson;
     tab.dirty = true;
     setModuleJson(tab.modulePayload);
     markModulePreflightDirty(graphId, "version loaded into draft");
@@ -6887,6 +6897,7 @@ async function loadGraphVersionDraft(versionId) {
   canvasAutoSelectNode = true;
   activeRuntimeEdge = null;
   if (draft.id !== graphId) throw Error("Graph version does not match this tab.");
+  delete tab.unfinishedJson;
   setGraphJson(draft);
   tab.graph = draft;
   tab.dirty = true;
@@ -8627,6 +8638,7 @@ function selectedEventActionMarkup(event = null, node = null, stage = "") {
 function renderRelatedArtifactsForSelectedEvent(event = null) {
   const related = relatedArtifactsForEvent(event);
   if (!artifactPreviewOutput) return;
+  globalThis.AX4LABWorkbench?.dock("artifacts");
   if (!related.length) {
     artifactPreviewOutput.innerHTML = `<div>No artifacts are linked to the selected event.</div>`;
     return;
@@ -8872,7 +8884,7 @@ async function inspectTimelineEvent(index) {
   }
   renderRunTimeline();
   renderSelectedEventDetail();
-  if (activeGraph) renderGraph(parseGraphEditor());
+  if (activeGraph) renderGraph(activeGraph);
   replayOutput.textContent = "Select Replay to request a dry run from this stage.";
   globalThis.AX4LABWorkbench?.dock("detail");
 }
@@ -9190,7 +9202,7 @@ async function loadRunContext(options = {}) {
   const base = "/api/runs/" + encodeURIComponent(run);
   const previousHead = recentRuntimeEvents[0];
   const [events, approvals, artifacts, attempts] = await Promise.all([
-    requestJson(base + "/events?limit=40"), requestJson(base + "/approvals"), requestJson(base + "/artifacts"),
+    requestJson(base + "/events?limit=40"), requestJson(base + "/approvals").catch(() => null), requestJson(base + "/artifacts"),
     requestJson(base + "?tasks_only=true").catch(() => null),
   ]);
   if (request !== runContextRequest || run !== currentRunId) return;
@@ -9209,11 +9221,8 @@ async function loadRunContext(options = {}) {
   }
   observedRuntimeEdge = recentRuntimeEvents.map(observedTransition).find(Boolean) || observedRuntimeEdge;
   for (const row of attempts?.task_snapshots || []) mergeRuntimeTask(row);
-  currentApprovals = {
-    approvals: Array.isArray(approvals.approvals) ? approvals.approvals : [],
-    pending: Array.isArray(approvals.pending) ? approvals.pending : [],
-    resolved: Array.isArray(approvals.resolved) ? approvals.resolved : [],
-  };
+  currentApprovals = approvals?.ok === true && approvals.run_id === run && Array.isArray(approvals.pending)
+    ? approvals : {};
   currentArtifacts = Array.isArray(artifacts.artifacts) ? artifacts.artifacts : [];
   renderRuntimeIdeLivePanels({ graph: true });
   renderArtifactLineage();
@@ -9230,7 +9239,7 @@ function renderAgentStatusPanel(snapshot = latestStateSnapshot) {
   agentStatusOutput.innerHTML = agents
     .map((agent) => {
       const status = agentStatus[agent] || {};
-      const state = status.state || status.status || "idle";
+    const state = status.state || status.status || "unknown";
       const summary = status.summary || status.message || status.last_error || "no recent output";
       return `
         <div class="runtime-status-row ${statusBadgeClass(state)}">
@@ -9267,8 +9276,7 @@ function renderDeviceStatusPanel(snapshot = latestStateSnapshot) {
       })
     : [];
   const backendRows = [
-    { name: "vLLM / backend", status: backend.active ? "ready" : "idle", detail: backend.label || backend.name || "not selected" },
-    { name: "Ollama / NemoClaw", status: backend.name === "ollama" || backend.name === "nemoclaw" ? "ready" : "idle", detail: backend.name || "inactive" },
+    { name: "Model backend", status: backend.active === true ? "active" : backend.active === false ? "idle" : "unknown", detail: backend.label || backend.name || "not reported" },
     { name: "Host RAM", status: ram.status || "unknown", detail: formatRamDetail(ram) },
     { name: "GPU / VRAM", status: gpu.status || "unknown", detail: formatGpuDetail(gpu) },
   ];
@@ -9337,41 +9345,12 @@ function renderMetricsPanel(snapshot = latestStateSnapshot) {
 }
 
 function derivedPendingApprovalItems() {
-  if (Array.isArray(currentApprovals.pending) && currentApprovals.pending.length) {
-    return currentApprovals.pending.map((item) => ({
-      approval_id: item.approval_id,
-      title: item.title,
-      stage: item.stage,
-      reason: item.reason,
-      status: item.status || "pending",
-    }));
-  }
-  const requested = recentRuntimeEvents.filter((event) => {
-    const type = event.type || event.event_type || "";
-    const payload = event.payload || {};
-    return type === "approval.requested" || payload.requires_human_approval || payload.requires_approval || payload.status === "waiting_approval";
-  });
-  const resolvedIds = new Set(
-    recentRuntimeEvents
-      .filter((event) => (event.type || event.event_type) === "approval.resolved")
-      .map((event) => event.payload?.approval_id || event.payload?.id || event.event_id)
-      .filter(Boolean),
-  );
-  return requested
-    .filter((event) => {
-      const id = event.payload?.approval_id || event.payload?.id || event.event_id;
-      return !id || !resolvedIds.has(id);
-    })
-    .map((event) => {
-      const payload = event.payload || {};
-      return {
-        approval_id: payload.approval_id || payload.id || event.event_id,
-        title: payload.title || event.message || "Approval required",
-        stage: payload.stage || event.state?.stage || event.node_id || "runtime",
-        reason: payload.reason || payload.failure_code || payload.status || "pending",
-        status: "pending",
-      };
-    });
+  // The server's current queue is authoritative, including an explicitly empty queue.
+  if (!currentRunId || currentRunId !== latestStateSnapshot?.state?.run_id ||
+      currentApprovals.run_id !== currentRunId || !Array.isArray(currentApprovals.pending)) return [];
+  return currentApprovals.pending.filter(item => item?.approval_id && item.status === "pending" &&
+    (!item.run_id || item.run_id === currentRunId) &&
+    (!item.payload?.run_id || item.payload.run_id === currentRunId));
 }
 
 function normalizeModuleIdRef(value = "") {
@@ -9477,12 +9456,14 @@ function runtimeReadinessStatus(graph = activeGraph, snapshot = latestStateSnaps
   const hardIssues = [...missingHandlers, ...invalidHandlers, ...missingModules, ...moduleHandlerIssues, ...moduleSignatureIssues, ...routeIssues];
   const warnings = [...pendingModules, ...deviceWarnings, ...catalogWarnings];
   const catalogsReady = handlerCatalogReady && moduleCatalogReady;
-  const readyForTest = catalogsReady && hardIssues.length === 0 && validationOk && dryRunOk && preflight.draftClean && !effectiveModuleTab;
+  const canLaunch = preflight.ready === true && snapshot?.is_running === false && !effectiveModuleTab &&
+    catalogsReady && !hardIssues.length && !warnings.length && validationOk && dryRunOk && preflight.draftClean;
+  const readyForTest = canLaunch && preflight.mode === "test";
   const moduleDraftReady = effectiveModuleTab && hardIssues.length === 0 && validationOk && dryRunOk;
-  const readyForLive = readyForTest && preflight.gateOk && (!preflight.liveMode || preflight.confirmed);
+  const readyForLive = canLaunch && preflight.liveMode && preflight.gateOk && preflight.confirmed;
   const status = effectiveModuleTab
     ? hardIssues.length ? "error" : warnings.length || !moduleDraftReady ? "warn" : "ok"
-    : hardIssues.length ? "error" : warnings.length || !readyForTest ? "warn" : "ok";
+    : hardIssues.length ? "error" : !canLaunch ? "warn" : "ok";
   return {
     status,
     moduleTab: effectiveModuleTab,
@@ -9545,6 +9526,9 @@ function runtimeReadinessIssueTitle(issue) {
 
 function runtimeReadinessIssueRows(status) {
   const rows = [];
+  if (!status.moduleTab && !status.preflight.ready) {
+    rows.push({level:"warn", action:"open-run-launcher", title:"Launcher blocked", detail:status.preflight.issues.join(" ")});
+  }
   status.missingHandlers.slice(0, 4).forEach((node) => rows.push({ level: "error", kind: "handler", node, title: "Unregistered graph handler", detail: `${node.id}: ${node.handler}` }));
   status.invalidHandlers.slice(0, 4).forEach((node) => rows.push({ level: "error", kind: "handler", node, title: "Invalid graph handler signature", detail: `${node.id}: ${handlerMetadataStatus(node.handler).detail}` }));
   status.missingModules.slice(0, 4).forEach((node) => rows.push({ level: "error", kind: "module", node, title: "Missing module config", detail: `${node.id}: ${node.module_id}` }));
@@ -9627,8 +9611,8 @@ function renderRuntimeReadinessPanel(snapshot = latestStateSnapshot) {
         : "Validate and dry-run this module draft before saving."
     : !status.preflight.draftClean
       ? "Save or discard the editor draft before running the saved active graph."
-      : status.status === "ok"
-        ? "Executable graph is ready for saved test execution."
+      : !status.preflight.ready ? status.preflight.issues[0] : status.status === "ok"
+        ? "Selected mode passed the IDE configuration checks."
         : status.status === "error"
           ? "Fix graph/module blocking issues before execution."
           : "Complete validation/dry-run evidence before relying on this graph.";
@@ -9702,17 +9686,12 @@ function renderApprovalQueue(snapshot = latestStateSnapshot) {
   if (!approvalQueueOutput) return;
   const openItems = derivedPendingApprovalItems();
   globalThis.AX4LABWorkbench?.approvals(openItems.length);
-  const state = snapshot?.state || {};
-  const liveUnsafe = state.mode === "live" && state.stage && state.stage !== "idle" && !state.is_paused;
+  if (!currentRunId || currentApprovals.run_id !== currentRunId || currentRunId !== snapshot?.state?.run_id) {
+    approvalQueueOutput.textContent = currentRunId ? "Approval queue unavailable. Refresh the runtime status." : "No controller run selected.";
+    return;
+  }
   if (!openItems.length) {
-    approvalQueueOutput.innerHTML = `
-      <div class="runtime-approval-empty">No pending human approval request.</div>
-      <div class="runtime-status-row ${liveUnsafe ? "warn" : "ok"}">
-        <span>Live safety gate</span>
-        <strong>${escapeHtml(liveUnsafe ? "monitor" : "clear")}</strong>
-        <small>${escapeHtml(liveUnsafe ? "live run is active; watch device gates" : "no unresolved approval event")}</small>
-      </div>
-    `;
+    approvalQueueOutput.textContent = "No pending human approval request.";
     return;
   }
   approvalQueueOutput.innerHTML = openItems
@@ -9729,6 +9708,7 @@ function renderApprovalQueue(snapshot = latestStateSnapshot) {
     `)
     .join("");
   approvalQueueOutput.querySelectorAll("[data-approval-id]").forEach((el) => {
+    el.disabled = isAuthoredReviewTab() || pendingDecisions.has(currentRunId + "/" + el.dataset.approvalId);
     el.addEventListener("click", () => resolveApproval(el.getAttribute("data-approval-id") || "", el.getAttribute("data-approval-decision") || "approved"));
   });
 }
@@ -9782,7 +9762,7 @@ function renderDashboardPanels(snapshot = latestStateSnapshot) {
 
 function renderLiveStatus() {
   const events = recentRuntimeEvents.slice(0, 8);
-  const current = activeRuntimeStage || latestStateSnapshot?.state?.stage || "idle";
+  const current = activeRuntimeStage || latestStateSnapshot?.state?.stage || "unknown";
   const activeModuleStep = latestStateSnapshot?.state?.run_metadata?.active_module_step || {};
   liveStatusOutput.innerHTML = `
     <div><strong>${latestStateSnapshot?.is_running ? "Active" : "Last"} stage:</strong> ${escapeHtml(current)}</div>
@@ -9823,7 +9803,7 @@ function renderRuntimeIdeLivePanels(options = {}) {
   renderLiveStatus();
   renderRunTimeline();
   renderEventLog();
-  if (options.graph && activeGraph) renderGraph(parseGraphEditor());
+  if (options.graph && activeGraph) renderGraph(activeGraph);
 }
 
 function scheduleRuntimeIdeLiveRender(options = {}) {
@@ -9882,25 +9862,32 @@ function consumeRuntimeEvent(event) {
 }
 
 async function resolveApproval(approvalId, decision) {
-  if (!currentRunId || !approvalId) {
-    log("Approval resolve failed: missing run or approval id.", "error");
-    return;
-  }
   const run = currentRunId;
-  const result = await requestJson(`/api/runs/${encodeURIComponent(run)}/approvals/${encodeURIComponent(approvalId)}/resolve`, {
-    method: "POST",
-    body: JSON.stringify({ decision, operator: "runtime_ide", note: "Resolved from Runtime IDE" }),
-  });
-  if (currentRunId !== run) return;
-  currentApprovals = {
-    approvals: Array.isArray(result.approvals) ? result.approvals : [],
-    pending: Array.isArray(result.pending) ? result.pending : [],
-    resolved: Array.isArray(result.resolved) ? result.resolved : [],
-  };
-  log(`Approval ${decision}: ${approvalId}`, result.ok ? "ok" : "error");
-  const selectedEventId = selectedTimelineEvent()?.event_id || result.approval_id || "";
-  await loadRunContext({ preserveSelectedEventId: selectedEventId });
-  renderSelectedEventDetail();
+  const key = run + "/" + approvalId;
+  if (isAuthoredReviewTab() || pendingDecisions.has(key) || !["approved","rejected"].includes(decision) ||
+      !derivedPendingApprovalItems().some(item => item.approval_id === approvalId)) return;
+  pendingDecisions.add(key);
+  renderApprovalQueue();
+  try {
+    const result = await requestJson(`/api/runs/${encodeURIComponent(run)}/approvals/${encodeURIComponent(approvalId)}/resolve`, {
+      method: "POST", signal: AbortSignal.timeout(30000),
+      body: JSON.stringify({ decision, operator: "runtime_ide", note: "Resolved from Runtime IDE" }),
+    });
+    if (currentRunId !== run) return;
+    if (!result.ok || result.run_id !== run || result.approval_id !== approvalId) throw Error();
+    currentApprovals = result;
+    log(`Approval ${decision}: ${approvalId}`, "ok");
+  } catch {
+    if (currentRunId !== run) return;
+    currentApprovals = {};
+    controlFeedback.textContent = "Decision not confirmed. Check the refreshed approval queue before retrying.";
+  } finally {
+    if (currentRunId === run) {
+      await loadRunContext().catch(() => log("Refresh the approval queue before retrying.", "warn"));
+    }
+    pendingDecisions.delete(key);
+    renderApprovalQueue();
+  }
 }
 
 async function controlRuntimeRun(action) {
@@ -10090,6 +10077,14 @@ designerCreateBtn?.addEventListener("click", () => createModuleFromDesigner().ca
   log(String(err), "error");
 }));
 graphJson.addEventListener("input", () => {
+  const tab = activeGraphTab();
+  if (!tab || graphJson.readOnly) return;
+  tab.unfinishedJson = graphJson.value;
+  if (!tab.dirty) {
+    tab.dirty = true;
+    renderGraphTabs();
+    renderLivePreflight();
+  }
   if (agentReviewWatch?.fromTab === activeGraphTabId) agentReviewWatch.localChanged = true;
   if (activeGraphTab()?.agentReview) { finishAgentReplay(); activeGraphTab().dirty = true; paintAgentReview(); }
 });

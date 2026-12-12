@@ -181,8 +181,10 @@
     label.textContent = [kind, version].filter(Boolean).join(" · ");
     label.title = tab?.graphDigest || label.textContent;
     label.classList.toggle("changed", !!dirty);
-    if (["bridges", "packages"].includes(tab?.kind)) {
+    if (tab?.kind === "packages") {
       if (["inspector","versions","settings","checks"].includes(pane)) showPane("explorer");
+    } else if (tab?.kind === "bridges") {
+      if (["versions","settings","checks"].includes(pane)) showPane("inspector");
     } else if (pane === "versions" && !byId("ide-version-panel").open) {
       byId("ide-versions-btn").click();
     }

@@ -2687,7 +2687,12 @@ def test_runtime_ide_page_and_main_entry_render() -> None:
     assert "request !== runContextRequest" in js
     assert "ide-task-panel" in ide.text
     assert "ide-edge-layer" in ide.text
-    assert "if (activeGraph) renderGraph(parseGraphEditor())" in js
+    inspection = js.split("async function inspectTimelineEvent(index) {", 1)[1].split("\n}", 1)[0]
+    assert "if (activeGraph) renderGraph(activeGraph)" in inspection
+    assert "parseGraphEditor(" not in inspection
+    assert "dryRunGraph(" not in inspection
+    assert 'data-dock="detail"' in ide.text
+    assert "/static/runtime_workbench.js" in ide.text
     assert "eventUpdatesActiveStage" in js
     assert "graph|ide|execution" in js
     assert "Module Step Trace" in js

@@ -11,6 +11,73 @@ function load(ctx,...names) {
   return ctx;
 }
 const operator=require('../../web/static/operator_interaction.js');
+test('recorded approvals cannot become current decisions; duplicate answers are suppressed',async()=>{
+  const calls=[];
+  const ctx=load({currentRunId:'now',latestStateSnapshot:{state:{run_id:'now'}},
+    recentRuntimeEvents:[{event_type:'replay_event',run_id:'past',payload:{requires_approval:true,id:'past'}}],
+    currentApprovals:{run_id:'now',pending:[]},isAuthoredReviewTab:()=>false,
+    pendingDecisions:new Set(),log(){},renderApprovalQueue(){},loadRunContext:async()=>{},
+    selectedTimelineEvent:()=>null,renderSelectedEventDetail(){},controlFeedback:{},AbortSignal,
+    requestJson:url=>new Promise(resolve=>calls.push({url,resolve}))},
+    'derivedPendingApprovalItems','resolveApproval');
+  assert.equal(ctx.derivedPendingApprovalItems().length,0);
+  ctx.currentApprovals.pending=[{approval_id:'a',status:'pending'},{approval_id:'z',run_id:'past'}];
+  assert.equal(ctx.derivedPendingApprovalItems().length,1);
+  await ctx.resolveApproval('past','approved');
+  const first=ctx.resolveApproval('a','approved');
+  const second=ctx.resolveApproval('a','rejected');
+  assert.equal(calls.length,1);
+  calls[0].resolve({ok:true,run_id:'now',approval_id:'a',pending:[]});
+  await Promise.all([first,second]);
+  assert.equal(ctx.derivedPendingApprovalItems().length,0);
+  assert.equal(ctx.pendingDecisions.size,0);
+});
+test('good graph evidence alone cannot imply execution readiness',()=>{
+  const ctx=load({availableHandlers:['h'],availableModules:[{}],moduleCatalogById:()=>new Map(),
+    logicalTransitionEdges:()=>[],nodeMapByStageOrId:()=>new Map(),runModeSelect:{value:'test'},
+    activationEvidence:{validation:{ok:true},dry_run:{ok:true},compile:{ok:true}},
+    livePreflightStatus:()=>({ready:false,gateOk:true,draftClean:true})},'runtimeReadinessStatus');
+  for (const snapshot of [{},{is_running:true}]) {
+    const status=ctx.runtimeReadinessStatus({},snapshot);
+    assert.equal(status.readyForTest,false);
+    assert.equal(status.readyForLive,false);
+  }
+});
+test('launch failures retain safe nested reasons and never inherit another run ID',()=>{
+  const ctx=load({operator,currentRunId:'earlier',escapeHtml:String},'runStartResultMarkup','launchRejection');
+  assert.equal(ctx.launchRejection({run:{message:'Trace unavailable'}},'failed'),'Trace unavailable');
+  assert.equal(ctx.launchRejection({errors:['Missing handler']},'failed'),'Missing handler');
+  assert.doesNotMatch(ctx.launchRejection({errors:['password=abc']},'failed'),/abc/);
+  assert.doesNotMatch(ctx.runStartResultMarkup({ok:true,graph_id:'g'},'test'),/earlier/);
+});
+test('live updates and evidence inspection leave unfinished JSON alone',async()=>{
+  const noop=()=>{};
+  let refreshed=0;
+  const ctx=load({activeGraph:{id:'g'},selectedTimelineEventIndex:-1,recentRuntimeEvents:[{}],
+    renderRuntimeTasks:noop,renderRuntimeHeader:noop,renderGraphExplorer:noop,renderDashboardPanels:noop,
+    renderLiveStatus:noop,renderRunTimeline:noop,renderEventLog:noop,renderSelectedEventDetail:noop,
+    eventStage:noop,replayOutput:{},parseGraphEditor(){throw Error('unfinished')},renderGraph:g=>{assert.equal(g.id,'g');refreshed++}},
+    'inspectTimelineEvent','renderRuntimeIdeLivePanels');
+  await ctx.inspectTimelineEvent(0);
+  ctx.renderRuntimeIdeLivePanels({graph:true});
+  assert.equal(refreshed,2);
+});
+test('explicitly loading a valid version replaces the unfinished text on that tab',async()=>{
+  const tab={id:'main',kind:'main',dirty:true,unfinishedJson:'{'};
+  const ctx=load({activeGraphTab:()=>tab,activeGraph:{id:'g'},graphJson:{value:'{'},moduleJson:{},
+    graphVersionOutput:{},window:{confirm:()=>true},requestJson:async()=>({version:{graph:{id:'g'}}}),
+    markActivationDirty(){},refreshExperimentalPackageRefs(){},renderGraph(){},setStatus(){},dryRunOutput:{},log(){}},
+    'loadGraphVersionDraft','setGraphJson');
+  await ctx.loadGraphVersionDraft('v2');
+  assert.equal(JSON.parse(ctx.graphJson.value).id,'g');
+});
+test('related files action reveals its destination even for an empty result',()=>{
+  let panel;
+  const ctx=load({AX4LABWorkbench:{dock:name=>panel=name},artifactPreviewOutput:{},relatedArtifactsForEvent:()=>[]},
+    'renderRelatedArtifactsForSelectedEvent');
+  ctx.renderRelatedArtifactsForSelectedEvent({});
+  assert.equal(panel,'artifacts');
+});
 test('switching documents preserves invalid JSON and closing a changed tab needs consent',()=>{
   const tab={kind:'module',id:'design',graph:{id:'design'},title:'Design'};
   const editor={value:'{"id":'};
