@@ -136,9 +136,12 @@ Independent tests also intersect serialized triangles along analytically
 known normals, with voxel-scale error bounds. No fabricated physical thickness
 measurement is promoted into the common mesh report.
 
-Gyroid `sheet` is the explicit compatibility exception: its original writer,
-adaptive resolution, anisotropy, defect/cap parameters, z-only rotation and
-STL bytes are unchanged. Its historical defaults remain L=5, wall=.8 mm;
+Gyroid `sheet` uses the original adaptive writer, anisotropy, defects and
+Z-only rotation. Direct legacy calls retain their compatibility behavior.
+Workspace requests keep detached components until the explicit cleanup check.
+Zero skin thickness disables caps. Positive cap thickness is sampled as given;
+the combined enabled caps must leave space for the core. A cap thinner than
+one grid interval is not guaranteed to be resolved. Historical defaults remain L=5, wall=.8 mm;
 the writer's existing adaptive limit is 256 samples per axis, separate from the
 public base-resolution range 96–160. Required grids above that limit are rejected
 before allocation rather than silently clamped. For example, a 50 mm cube with a

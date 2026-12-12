@@ -17,6 +17,11 @@ def test_actual_shell_wall_not_nominal_parameter(tmp_path, thickness, expected):
     report = inspect_wall_thickness(path)
     assert report["status"] == expected
     assert report["sample_count"] > 0
+    if expected == 'fail':
+        assert 1 <= len(report['thin_samples']) <= 128
+        for x,y,z,width in report['thin_samples']:
+            assert 4.6 < np.linalg.norm([x,y,z]) <= 5.0001
+            assert 0 < width < .4
     result = _check_manufacturability({"stl_path": str(path), "constraints": {
         "geometry_type": "gyroid", "wall_thickness_mm": 1.2,
         "cell_size_mm": 5, "relative_density": 0.3}})

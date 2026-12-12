@@ -81,6 +81,17 @@ def test_tiny_boundary_piece_removed_without_touching_the_main_mesh(tmp_path):
     assert meshing.validate_mesh(path, [10]*3)['ok']
 
 
+def test_cleanup_never_reuses_a_writer_check_for_different_stl_bytes(tmp_path):
+    from mcp_tools.mesh_quality import inspect_stl
+    path = fixture_mesh(tmp_path, 'small')
+    writer_check = inspect_stl(path, [10]*3)
+    path = fixture_mesh(tmp_path, 'open')
+    before = path.read_bytes()
+    with pytest.raises(ValueError, match='STL'):
+        meshing.cleanup_boundary_fragments(path, [10]*3, writer_check=writer_check)
+    assert path.read_bytes() == before
+
+
 @pytest.mark.parametrize('kind', ['large','interior','cavity','extent','open'])
 def test_cleanup_does_not_hide_nontrivial_or_invalid_geometry(tmp_path, kind):
     path = fixture_mesh(tmp_path, kind)

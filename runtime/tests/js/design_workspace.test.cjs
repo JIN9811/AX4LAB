@@ -8,6 +8,23 @@ const load = (name) => {
 };
 const Fields = load("workspace_fields.js"),
   Design = load("design_workspace.js");
+test("VF rows distinguish post-join sampling from historical estimates", () => {
+  const density = {mode:"volume_fraction", target:.3, sampled_achieved:.29};
+  const data = {provider_metadata:{density}, checks:{watertight:true}, volume_fraction:.22};
+  const rows = () => Object.fromEntries(Design.receiptMetrics(data));
+  assert.equal(rows()["Core VF · pre-join"], "29.00%");
+  assert.equal(rows()["Core VF · sampled"], undefined);
+  density.sampled_final_core = .3003;
+  assert.equal(rows()["Core VF · sampled"], "30.03%");
+  assert.equal(rows()["Core VF · target"], "30.00%");
+  assert.equal(rows()["Core VF · pre-join"], undefined);
+});
+test("sampled wall labels identify lower bounds and unavailable measurements", () => {
+  assert.match(Design.wallLabel({status:'pass',minimum_sampled_mm:1.6,search_limit_mm:1.6,
+    sample_count:128}),/≥ 1.600 mm.*128/);
+  assert.match(Design.wallLabel({status:'unverified'}),/Unverified/);
+  assert.match(Design.wallLabel({status:'fail',minimum_sampled_mm:.24,sample_count:128}),/0.240 mm.*128/);
+});
 class Element {
   set value(value) { this._value = String(value); }
   get value() { return this._value; }
@@ -176,6 +193,15 @@ test('first displayed mesh fits without scheduling or applying automatic rotatio
 test('reduced motion still frames the mesh but never starts animation', () => {
   const h=introHarness(true);h.motion.show();h.frame(0);
   assert.equal(h.fits(),1);assert.equal(h.angle(),0);assert.equal(h.frames.size,0);
+});
+test('restore a saved camera only for the matching view context', () => {
+  let fits = 0;
+  const motion = Design.createIntroMotion({fit:()=>fits++, savedContext:'cube-30'});
+  motion.show('cube-30');
+  assert.equal(fits,0);
+  motion.show('cube-50');
+  assert.equal(fits,1);
+  assert.equal(motion.context(), 'cube-50');
 });
 test('switching geometry fits the new object once without starting rotation', () => {
   const h=introHarness();h.motion.show('cell');
@@ -541,7 +567,7 @@ async function bootHarness(actions = ["preview", "generate"], descriptorOverride
   const timers = [];
   const sent = [];
   global.document = doc;
-  global.window = {addEventListener() {}};
+  global.window = {location:{search:""}, addEventListener() {}};
   global.WorkspaceFields = Fields;
   global.confirm = () => true;
   const timeout = global.setTimeout;
@@ -561,7 +587,7 @@ async function bootHarness(actions = ["preview", "generate"], descriptorOverride
       const job = {id:"created-job", state:"queued", ...JSON.parse(options.body)};
       jobs = [job]; data = job;
     }
-    else if (url.endsWith("/jobs")) data = {jobs};
+    else if (url.split('?')[0].endsWith("/jobs")) data = {jobs};
     else if (options.method === "POST" || options.method === "PUT") data = {id:"saved", ...JSON.parse(options.body)};
     else data = {profiles};
     return {ok:true, json:async () => data};
@@ -578,6 +604,58 @@ async function bootHarness(actions = ["preview", "generate"], descriptorOverride
     delay: (id) => delayed=id, deleteDelay: () => deletion=true,
     release: () => release(), close: () => {global.setTimeout=timeout;}};
 }
+
+test('a failed profile switch cannot write the old draft to the new profile', async () => {
+  const h = await bootHarness();
+  try {
+    await h.choose('a');
+    const fetch = global.fetch;
+    global.fetch = (url, options) => url.includes('/b/geometries')
+      ? Promise.reject(Error('Connection lost')) : fetch(url,options);
+    await h.choose('b');
+    assert.equal(h.node('profile-select').value, 'a');
+    assert.equal(h.node('profile-name').value, 'a');
+    assert.equal(h.node('geometry-select').value, 'ga');
+    await h.node('save-profile').onclick();
+    assert.equal(h.sent.at(-1).url, '/api/design/profiles/a');
+  } finally { h.close(); }
+});
+
+test('a pending profile switch blocks scripted writes and generation',async()=>{
+  const h=await bootHarness();
+  try {
+    await h.choose('a'); h.delay('b');
+    const load=h.choose('b'); await h.flush();
+    assert.equal(h.node('save-profile').disabled,true);
+    assert.equal(h.node('generate-design').disabled,true);
+    await h.node('save-profile').onclick();
+    await h.node('generate-design').onclick();
+    assert.equal(h.sent.length,0);
+    h.release();await load;
+    assert.equal(h.node('save-profile').disabled,false);
+  } finally { h.close(); }
+});
+
+test('geometry draft retains the crop, seed, resolution and explicit strict cleanup policy',async()=>{
+  const m=Design.createModel();
+  await m.selectModule('m', async()=>({geometries:[geometry,{...geometry,id:'second'}]}));
+  Object.assign(m.draft,{specimen_size_mm:[50,40,30],seed:0,resolution:145});
+  delete m.draft.boundary_cleanup;
+  m.selectGeometry('second');
+  m.selectGeometry(geometry.id);
+  assert.deepEqual(m.draft.specimen_size_mm,[50,40,30]);
+  assert.equal(m.draft.seed,0);
+  assert.equal(m.draft.resolution,145);
+  assert.ok(!m.draft.boundary_cleanup);
+});
+
+test('only present matching printer and STL evidence is shown',()=>{
+  const check = {current:true,identity:{profile_id:'A',geometry_sha256:'mesh'}};
+  assert.equal(Design.selectedPrintCheck([check],'B','mesh'),null);
+  assert.equal(Design.selectedPrintCheck([check],'A','old'),null);
+  assert.equal(Design.selectedPrintCheck([check],'A','mesh'),check);
+  assert.equal(Design.selectedPrintCheck([{...check,current:undefined}],'A','mesh'),null);
+});
 
 test('cleanup checkbox persists to profile and legacy profiles stay strict', async () => {
   const h = await bootHarness();
@@ -680,8 +758,8 @@ for (const actions of [["generate"], ["preview", "generate"]]) {
   test("new profile POST uses supported quality for " + actions.join("+"), async () => {
     const h = await bootHarness(actions);
     try {
-      // Select a module, not a saved profile: this draft has no quality yet.
       await h.node("design-modules").children[0].children[0].onclick();
+      h.node("final-resolution").value = "96";
       h.node("profile-name").value = "New supported draft";
       await h.node("save-profile").onclick();
       assert.equal(h.sent.at(-1).url, "/api/design/profiles");

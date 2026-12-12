@@ -119,7 +119,7 @@ class GuardianAgent(BaseAgent):
         retry_pressure = int(sum(max(0, int(v)) for v in state.retry_counters.values()))
 
         recent_failures = ctx.failure_memory.recent(limit=30)
-        design_validation = self._validate_design_spec(spec_payload, recent_failures)
+        design_validation = self._validate_design_spec(spec_payload, recent_failures, state=state)
         health_validation = self._resolve_device_health(state, ctx)
         consistency = self._consistency_check(
             spec=spec_payload,
@@ -395,10 +395,45 @@ class GuardianAgent(BaseAgent):
             "active_hardware_alerts": active_alerts,
         }
 
+    @staticmethod
+    def _catalog_parameters(spec: dict[str, Any], state: OrchestratorState | None) -> dict[str, Any]:
+        """Check the locked handoff; STL bytes and printability belong to Specimen."""
+        from agents.design.geometry_adapter import validate_constraints
+        from workspaces.design.agent_inputs import MIN_FINAL_RESOLUTION
+        from workspaces.design.catalog import DesignCatalog
+        from workspaces.design.engine import normalize_request, request_sha256
+
+        catalog = DesignCatalog()
+        request = normalize_request(spec["geometry_request"], catalog)
+        record = catalog.resolve(request["module_id"], request["geometry_id"], request["provider_version"])
+        if (record["descriptor"]["agent_handoff"] is not True or request["quality"] != "final"
+                or request["resolution"] < MIN_FINAL_RESOLUTION or request != spec["geometry_request"]):
+            raise ValueError("Expected a final normalized agent geometry_request.")
+        validate_constraints(spec["constraints"])
+        fingerprint = request_sha256(request)
+        if (spec.get("geometry_type") != request["geometry_id"]
+                or spec.get("specimen_size_mm") != request["specimen_size_mm"]
+                or spec.get("candidate_fingerprint") != fingerprint):
+            raise ValueError("Geometry identity, envelope or fingerprint differs from geometry_request.")
+        receipt = spec.get("geometry_receipt")
+        identity = {"candidate_id": spec["candidate_id"], "specimen_id": spec["specimen_id"]}
+        if state is not None:
+            identity.update(run_id=state.run_id, experiment_id=state.experiment_id)
+        if (not isinstance(receipt, dict) or receipt.get("schema") != "ax4lab.geometry_receipt.v1"
+                or receipt.get("quality") != "final" or receipt.get("ok") is not True
+                or receipt.get("final_geometry_valid") is not True or receipt["checks"].get("ok") is not True
+                or receipt.get("request") != request or receipt.get("request_sha256") != fingerprint
+                or receipt.get("source_fingerprint") != record["source_fingerprint"]
+                or any(receipt["identity"].get(key) != value for key, value in identity.items())):
+            raise ValueError("Missing, invalid or mismatched final geometry_receipt.")
+        return request["parameters"]
+
     def _validate_design_spec(
         self,
         spec: dict[str, Any],
         recent_failures: list[FailureRecord],
+        *,
+        state: OrchestratorState | None = None,
     ) -> dict[str, Any]:
         reject_reasons: list[str] = []
         warnings: list[str] = []
@@ -419,7 +454,14 @@ class GuardianAgent(BaseAgent):
             reject_reasons.append("candidate_id is missing.")
         if not specimen_id:
             reject_reasons.append("specimen_id is missing.")
-        if geometry_type not in self._SUPPORTED_GEOMETRIES:
+        catalog_design = "geometry_request" in spec or "geometry_receipt" in spec
+        parameters = spec
+        if catalog_design:
+            try:
+                parameters = self._catalog_parameters(spec, state)
+            except (AttributeError, KeyError, OSError, OverflowError, TypeError, ValueError) as exc:
+                return {"status": "fail", "reject_reasons": [f"Invalid catalog geometry: {exc}"], "warnings": []}
+        elif geometry_type not in self._SUPPORTED_GEOMETRIES:
             reject_reasons.append("geometry_type unsupported by current runtime.")
 
         size = self._vector3(spec.get("specimen_size_mm"), [0.0, 0.0, 0.0])
@@ -430,19 +472,25 @@ class GuardianAgent(BaseAgent):
         if any(size[idx] > fixture[idx] for idx in range(3)):
             reject_reasons.append("specimen_size_mm exceeds utm_fixture_limit_mm.")
 
-        wall = self._safe_float(spec.get("wall_thickness_mm"), -1.0)
-        cell = self._safe_float(spec.get("cell_size_mm"), -1.0)
         mass = self._safe_float(spec.get("expected_mass_g"), -1.0)
         print_time = self._safe_float(spec.get("expected_print_time_min"), -1.0)
 
         min_feature = self._safe_float(constraints.get("minimum_feature_size_mm"), 0.4)
-        min_wall = max(min_feature,
-                       self._safe_float(constraints.get("min_wall_thickness_mm"), 0.4),
-                       self._safe_float(constraints.get("fdm_min_wall_thickness_mm"), 0.4))
-        if wall < min_wall:
-            reject_reasons.append("wall_thickness_mm below nozzle/feature minimum.")
-        if cell < 3.0 * max(wall, 1e-6):
-            reject_reasons.append("cell_size_mm below 3x wall_thickness_mm.")
+        minimum = max(min_feature,
+                      self._safe_float(constraints.get("nozzle_diameter_mm"), 0.4),
+                      self._safe_float(spec.get("nozzle_diameter_mm"), 0.4),
+                      self._safe_float(constraints.get("min_wall_thickness_mm"), 0.4),
+                      self._safe_float(constraints.get("fdm_min_wall_thickness_mm"), 0.4))
+        if not catalog_design or "wall_thickness_mm" in parameters:
+            wall = self._safe_float(parameters.get("wall_thickness_mm"), -1.0)
+            if wall < minimum:
+                reject_reasons.append("wall_thickness_mm below nozzle/feature minimum.")
+            if not catalog_design or "cell_size_mm" in parameters:
+                cell = self._safe_float(parameters.get("cell_size_mm"), -1.0)
+                if cell < 3.0 * max(wall, 1e-6):
+                    reject_reasons.append("cell_size_mm below 3x wall_thickness_mm.")
+        if catalog_design and parameters.get("strut_diameter_mm", minimum) < minimum:
+            reject_reasons.append("strut_diameter_mm below nozzle/feature minimum.")
 
         max_mass = self._safe_float(constraints.get("max_mass_g"), 50.0)
         max_print_time = self._safe_float(constraints.get("max_print_time_min"), 120.0)
@@ -453,10 +501,11 @@ class GuardianAgent(BaseAgent):
             reject_reasons.append("expected_print_time_min exceeds max_print_time_min.")
 
         require_flat = bool(constraints.get("require_flat_compression_faces", False))
-        legacy_cap = bool(spec.get("top_bottom_cap", False))
-        top_cap = bool(spec.get("top_cap_enabled", legacy_cap))
-        bottom_cap = bool(spec.get("bottom_cap_enabled", legacy_cap))
-        if require_flat and not (top_cap and bottom_cap):
+        legacy_cap = bool(parameters.get("top_bottom_cap", False))
+        top_cap = bool(parameters.get("top_cap_enabled", legacy_cap))
+        bottom_cap = bool(parameters.get("bottom_cap_enabled", legacy_cap))
+        has_skin = not catalog_design or parameters.get("skin_thickness_mm", 0) > 0
+        if require_flat and not (top_cap and bottom_cap and has_skin):
             reject_reasons.append("top_cap_enabled and bottom_cap_enabled must both be true for flat compression fixtures.")
 
         failure_pattern = self._failure_pattern_match(

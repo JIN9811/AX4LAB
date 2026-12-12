@@ -21,7 +21,8 @@ network_negative: f <= L
 Positive and negative networks partition the core at the same level; selecting
 VF independently for each solves different levels. Equal-volume midpoint
 quadrature samples uniformly in `r²`, azimuth and axial position. Its quantile
-fit excludes rings and reports the achieved sampled fraction. It is not the
+fit excludes the ring domains but includes the blend inside the free core.
+It reports the achieved post-join sampled fraction. It is not the
 whole-STL fraction or a prediction of sliced mass. Network schemas deliberately
 exclude sheet width and band-grading controls. BCC/FCC/Octet use mapped graph
 edges and physical capsule diameters, rather than a TPMS threshold alias.
@@ -245,17 +246,30 @@ junctions. Host allocation budgets and serialized STL checks remain authoritativ
 CH and CR are millimetre periods and may leave partial boundary cells; no integer
 rounding changes their dimensions. AC stays integer for seam closure. The live
 wire mesh follows these coordinate boundaries, phases and radial warp; it is
-not a surface mesh or geometry certification. Other spoke families display only
-their tire envelope until final generation.
+not a surface mesh or geometry certification. Beam layouts can also show
+the placed graph; only final generation produces the accepted STL.
 
-`density_mode=volume_fraction` solves `iso_half_band` as the target quantile of
-`abs(f-level_offset)/band_scale` over bounded deterministic samples, uniform in
-`r²`, azimuth and Z in the free annular core. This volume weighting is important:
-uniform-r sampling would bias the cylindrical target. Cached values retain only
-small calibration records. The receipt reports the method, target and sampled
-achieved fraction. Rings are excluded; the serialized STL's envelope fraction
-uses another denominator. Grid discretization, closed cavities and final topology
-can still cause a request to fail the unchanged strict mesh checks.
+`density_mode=volume_fraction` samples the free annulus uniformly in `r²`,
+azimuth and Z. Uniform-r sampling would overweight the inner radius. For a
+positive ring blend, invert the same monotone ring union used by the generator
+at each radial midpoint (36 bisections). Multiply the occupied-distance cutoff
+by the nodal gradient bound to obtain the nodal shift `s(r)`; it is zero for
+sharp unions. For target fraction `v`, solve:
+
+| Representation | Calibrated parameter |
+| --- | --- |
+| Sheet | `half_band = quantile((abs(f - level_offset) - s) / band_scale, v)` |
+| Positive network | `level = quantile(f + s, 1 - v)` |
+| Negative network | `level = quantile(f - s, v)` |
+
+Reapply the union to evaluate `sampled_final_core` (also `sampled_achieved`).
+`sampled_pre_join_core` is the same design before blending. Their difference
+times `π(b²-a²)W` is `sampled_junction_added_volume_mm3`. Ring volume is
+reported separately. Older records with only `sampled_achieved` describe the
+pre-join field. Unattainable targets are rejected, not clamped. This is
+implicit-field quadrature, not STL metrology: the envelope fraction uses the
+serialized volume divided by the bounding-box volume. Topology and sampling
+checks still apply to the generated mesh.
 
 Kim et al.'s public figures identify CH, CR, AC and VF for cylindrical Primitive
 spokes. These names inform the interface; the implementation remains our nodal

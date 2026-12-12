@@ -69,8 +69,11 @@ Jobs additionally require the normal idempotency key. Agents use this same
 `geometry_request` with the existing Design adapter; there is no alternate mesh
 generator. Omitted placement/density modes preserve legacy counts/band defaults.
 CH/CR are exact periods, AC is integer angular repetition. VF is calibrated with
-bounded equal-volume sampling of the free annular spoke core, excluding rings;
-the receipt records target, sampled fraction, band, method and sample count.
+bounded equal-volume sampling of the free annular spoke core, excluding rings
+but counting their blend inside the core. Compare `target` to `sampled_final_core`
+in `provider_metadata.density`. The record also distinguishes `sampled_pre_join_core`,
+`sampled_junction_added_volume_mm3` and `ring_volume_mm3`. Older records with only
+`sampled_achieved` describe the pre-join field.
 The sampled fraction is not a measured STL or printed-material fraction.
 
 A third module needs no new hard-coded browser card. For example, install a
@@ -159,6 +162,27 @@ Missing hooks imply only common schema/resource checks, never geometric validity
 Data-dependent work, topology and calibration remain pending until the actual
 final mesh is verified. Relevant enabled descriptors/schemas are supplied to the
 bounded decision context for the explicit candidate pool, not as search authority.
+
+## Job history and inspection
+
+- `GET /api/design/jobs?limit=20&offset=0` returns newest-first summaries and
+  `total`. Limit: 1–100. Omit `limit` for the existing full-list response.
+  `GET /api/design/jobs/{job_id}` returns details including the receipt on success.
+  The GUI polls visible pages every 1.5 s while busy and 15 s when idle.
+- `POST /api/design/jobs/{job_id}/thickness` accepts only
+  `{"minimum_mm":0.4}` (finite number in (0,5]). The server resolves the verified
+  final STL; callers cannot supply a path. This read-only CPU job shares the
+  inspection slot with print checks, and runs separately from generation.
+  The size limit is the equivalent of four million binary STL triangles.
+- Compare `stl_sha256` with the receipt. Inspect `status` (pass/fail/unverified),
+  `sample_count`, `minimum_sampled_mm` and `search_limit_mm` when available.
+  `thin_samples` lists up to 128 `[x,y,z,chord]` points in mm from the first
+  failing batch. At most 4,096 normal rays are attempted. If the crop exclusion
+  leaves no faces, the check retries including crop faces. No global minimum,
+  printable verdict or manufacturing authorization follows from this diagnostic.
+- `GET /api/design/jobs/{job_id}/print-checks` returns historical evidence.
+  Match the selected printer and the artifact; never reuse one printer's
+  assessment after switching profiles. Checks do not rewrite geometry receipts.
 
 ## Boundary-fragment cleanup
 

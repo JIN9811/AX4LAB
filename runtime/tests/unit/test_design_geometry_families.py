@@ -166,9 +166,8 @@ def test_spinodoid_final_mesh_and_invalid_cones(tmp_path):
     receipt=generate_geometry(request('spinodoid',seed=42,quality='final',resolution=96),
                               tmp_path/'spin',identity={},catalog=catalog)
     assert .35 < receipt['volume_fraction'] < .75
-    req=normalize_request(request('spinodoid',seed=5,parameters={'cone_angles_deg':[0,0,0]}),catalog)
     with pytest.raises(ValueError,match='cone'):
-        provider('spinodoid').generate_field(create_grid(req),req)
+        normalize_request(request('spinodoid',seed=5,parameters={'cone_angles_deg':[0,0,0]}),catalog)
 
 
 @pytest.mark.parametrize('name,angle', [('hexagonal_honeycomb',30),('reentrant_honeycomb',-30)])
@@ -292,7 +291,9 @@ def test_family_schema_rejects_invalid_values(name,params):
 
 @pytest.mark.parametrize('name',TPMS+['simple_cubic','bcc','fcc','octet','spinodoid','hexagonal_honeycomb','reentrant_honeycomb','voronoi'])
 def test_descriptor_defaults_support_real_final_output(name,tmp_path):
-    receipt=generate_geometry(request(name,quality='final',seed=42 if name in ['spinodoid','voronoi'] else None),
+    # Exercise the GUI default. Strict (no cleanup) rejection is covered separately.
+    receipt=generate_geometry(request(name,quality='final',boundary_cleanup=True,
+                                      seed=42 if name in ['spinodoid','voronoi'] else None),
                               tmp_path/name,identity={},catalog=DesignCatalog())
     assert receipt['final_geometry_valid'] and .02<receipt['volume_fraction']<.85
 
@@ -305,7 +306,7 @@ def test_field_volume_coarse_fine_convergence(name,params,mode):
     p=provider('tpms' if name=='schwarz_p' else 'strut' if name=='octet' else 'spinodoid' if name=='spinodoid' else 'cellular')
     fractions=[]
     for resolution in [40,80]:
-        req=normalize_request(request(name,parameters=params,representation=mode,resolution=resolution,
+        req=normalize_request(request(name,parameters=params,representation=mode,resolution=resolution,quality='preview',
                                       seed=42 if name in ['spinodoid','voronoi'] else None),catalog)
         result=p.generate_field(create_grid(req),req)
         fractions.append(np.mean(result['field']<0))
@@ -329,19 +330,19 @@ def test_remaining_families_underresolved_final_rejected(name,tmp_path):
 
 def test_additional_numerical_resource_rejections():
     # Admission must fail before allocating an N-wave x full-grid array.
-    spin=provider('spinodoid')
-    req=normalize_request(request('spinodoid',seed=42,resolution=160,parameters={'wave_count':512}),DesignCatalog())
     with pytest.raises(ValueError,match='budget'):
-        spin.generate_field({'shape':(160,160,160)},req)
-    req=normalize_request(request('hexagonal_honeycomb',parameters={'inclined_length_mm':.1,
-        'vertical_length_mm':.1,'wall_thickness_mm':.1}),DesignCatalog())
+        normalize_request(request('spinodoid',seed=42,resolution=160,parameters={'wave_count':512}),DesignCatalog())
     with pytest.raises(ValueError,match='closes|budget'):
-        provider('cellular').generate_field(create_grid(req),req)
+        normalize_request(request('hexagonal_honeycomb',parameters={'inclined_length_mm':.1,
+            'vertical_length_mm':.1,'wall_thickness_mm':.1}),DesignCatalog())
 
 
 def test_voronoi_closed_void_shell_remains_a_rejection(tmp_path):
+    # Pin the wall size that actually forms a closed cavity; the default
+    # 2 mm strut leaves this 24-site realization connected.
     with pytest.raises(ValueError,match='disconnected'):
-        generate_geometry(request('voronoi',seed=42,parameters={'site_count':24},quality='final'),
+        generate_geometry(request('voronoi',seed=42,resolution=128,parameters={
+                          'site_count':24, 'strut_diameter_mm':2.5},quality='final',boundary_cleanup=True),
                           tmp_path/'void',identity={},catalog=DesignCatalog())
     assert not (tmp_path/'void'/'receipt.json').exists()
 

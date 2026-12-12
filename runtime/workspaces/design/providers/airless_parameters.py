@@ -30,6 +30,8 @@ def reference_radius(p):
 
 def resolved_parameters(request):
     p = dict(request['parameters'])
+    if 'axial_bays' in p and p['width_mm'] <= p['strut_diameter_mm']:
+        raise ValueError('Crossed struts require width above the strut diameter for positive axial pitch')
     if 'node_wall_width_mm' in p:
         p['spoke_thickness_mm']=min(p['node_wall_width_mm'],p['ligament_width_mm'])
     if p.get('placement_mode') == 'cylindrical_cells':

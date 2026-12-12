@@ -94,7 +94,7 @@ def mesh_field(grid, result, stl_path):
 BOUNDARY_FRAGMENT_MAX_FRACTION = .001
 
 
-def cleanup_boundary_fragments(stl_path, specimen_size_mm):
+def cleanup_boundary_fragments(stl_path, specimen_size_mm, *, writer_check=None):
     """Opt-in removal of tiny detached crop pieces, never a general mesh repair.
 
     Keep the retained body's triangles exactly as serialized. A closed internal
@@ -108,13 +108,24 @@ def cleanup_boundary_fragments(stl_path, specimen_size_mm):
                   max_removed_volume_fraction=BOUNDARY_FRAGMENT_MAX_FRACTION,
                   removed_components=0, removed_volume_mm3=0., removed_volume_fraction=0.,
                   removed_bounds_mm=[], status='unchanged')
-    checked = inspect_stl(stl_path)
+    if writer_check is None:
+        checked = inspect_stl(stl_path)
+    else:
+        # Only the engine supplies this result, from its own serialized Gyroid
+        # inspection. Never reuse checks for changed bytes or the final mesh.
+        import hashlib
+        with open(stl_path, "rb") as stream:
+            if hashlib.file_digest(stream, "sha256").hexdigest() != writer_check["stl_sha256"]:
+                raise ValueError("Original STL changed after writer validation")
+        checked = writer_check
     if checked['ok']:
         return report
     if set(checked['reject_reasons']) != {'disconnected_components'}:
         return {**report, 'status':'ineligible_mesh_checks'}
     mesh = trimesh.load_mesh(stl_path, process=True)
-    parts = mesh.split(only_watertight=False)
+    parts = mesh.split(only_watertight=False, repair=False)
+    original_bounds = mesh.bounds
+    del mesh
     # split() is edge-connected; the validator is vertex-connected. A mismatch
     # can mean a small part is attached at a vertex, not a detached crop speck.
     if len(parts) != checked['disconnected_components']:
@@ -128,7 +139,7 @@ def cleanup_boundary_fragments(stl_path, specimen_size_mm):
     # STL coordinates are float32; compare their exact serialized planes, not
     # a spatial tolerance which could classify an interior piece as boundary.
     boundary = np.array([-half,half], dtype=np.float32).astype(np.float64)
-    if not np.array_equal(retained.bounds, mesh.bounds):
+    if not np.array_equal(retained.bounds, original_bounds):
         return {**report, 'status':'would_change_envelope'}
     if any(not np.any(p.bounds == boundary) for p in fragments):
         return {**report, 'status':'interior_components'}

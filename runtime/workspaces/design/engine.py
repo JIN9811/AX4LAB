@@ -100,6 +100,9 @@ def normalize_request(request: dict, catalog: DesignCatalog, *, check_sampling=T
         wall, cell = parameters["wall_thickness_mm"], parameters["cell_size_mm"]
         if not 0 < wall < cell / 2:
             raise ValueError("wall_thickness_mm must be below half cell_size_mm")
+        cap_count = int(parameters["top_cap_enabled"]) + int(parameters["bottom_cap_enabled"])
+        if cap_count * parameters["skin_thickness_mm"] >= size[2]:
+            raise ValueError("Combined enabled skin_thickness_mm must be below specimen height")
         from mcp_tools.tpms_geometry import SMOOTH_GYROID_MAX_RESOLUTION
         # Base resolution is a GUI input, not the writer's adaptive-grid limit.
         # Use the writer's existing bounded capacity; never silently clamp a
@@ -246,9 +249,11 @@ def generate_geometry(request: dict, output_dir: Path, *, identity: dict, catalo
     output_dir.mkdir(parents=True, exist_ok=False)
     stl = output_dir / "geometry.stl"
     from .meshing import create_grid, mesh_field, validate_mesh
+    writer_check = None
     if record["descriptor"].get("engine") == "legacy_gyroid" and normalized["representation"] == "sheet":
         from .tool_adapter import write_legacy_gyroid
         metadata = write_legacy_gyroid(normalized, stl)
+        writer_check = metadata["legacy"]["serialized_mesh_cleanup"]["final_validation"]
     elif record['descriptor'].get('meshing_strategy') == 'planar_extrusion':
         from .planar_meshing import mesh_planar
         metadata = mesh_planar(normalized, _sampling_shape(record, normalized), _load_provider(record), stl)
@@ -274,7 +279,8 @@ def generate_geometry(request: dict, output_dir: Path, *, identity: dict, catalo
         import shutil
         from .meshing import cleanup_boundary_fragments
         shutil.copyfile(stl, output_dir / "geometry_original.stl")
-        metadata["boundary_cleanup"] = cleanup_boundary_fragments(stl, normalized["specimen_size_mm"])
+        metadata["boundary_cleanup"] = cleanup_boundary_fragments(
+            stl, normalized["specimen_size_mm"], writer_check=writer_check)
     checked = validate_mesh(stl, normalized["specimen_size_mm"])
     if not checked["ok"]:
         raise ValueError(f"Generated mesh failed checks: {checked['reject_reasons']}")

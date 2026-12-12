@@ -317,7 +317,7 @@ async def test_specimen_rejects_mutated_authoritative_request_without_generating
 
 @pytest.mark.asyncio
 async def test_explicit_gyroid_sheet_keeps_existing_manufacturing_checks(context):
-    state = state_for(request("gyroid"))
+    state = state_for(request("gyroid", boundary_cleanup=True))
     result = await DesignAgent().run(state, context)
     spec = deepcopy(result.data["experiment_spec"])
     state.current_experiment_spec = spec
@@ -482,7 +482,7 @@ async def test_shared_engine_candidate_images_render_same_final_stls_and_are_arc
 @pytest.mark.asyncio
 async def test_explicit_gyroid_existing_report_projection_retains_geometry_lineage(context):
     from agents.specimen.presentation import project_specimen_report
-    state = state_for(request("gyroid", specimen_size_mm=[10, 10, 10], resolution=96))
+    state = state_for(request("gyroid", specimen_size_mm=[10, 10, 10], resolution=96, boundary_cleanup=True))
     result = await DesignAgent().run(state, context)
     spec = result.data["experiment_spec"]
     report = SpecimenMakingAgent()._build_fabrication_report(

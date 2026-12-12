@@ -642,8 +642,13 @@ def write_smooth_gyroid_stl(
     bottom_cap_enabled: Any = None,
     tpms_thickness: Any = None,
     resolution: Any = None,
+    design_contract: bool = False,
 ) -> dict[str, Any] | None:
-    """Write a smooth marching-cubes gyroid STL when optional deps exist."""
+    """Write a smooth Gyroid, preserving the historical defaults for direct calls.
+
+    Design requests have prevalidated cap inputs and a separate, opt-in
+    boundary policy. They require the original crop, including all components.
+    """
     try:
         import numpy as np
         from skimage import measure
@@ -675,7 +680,9 @@ def write_smooth_gyroid_stl(
     xs = np.linspace(0.0, x_dim, n)
     ys = np.linspace(0.0, y_dim, n)
     zs = np.linspace(0.0, z_dim, n)
-    x_grid, y_grid, z_grid = np.meshgrid(xs, ys, zs, indexing="ij")
+    # Rotation is only in XY. Broadcast the XY plane against one Z axis,
+    # keeping the same float64 evaluation order without dense coordinate cubes.
+    x_grid, y_grid, z_grid = np.meshgrid(xs, ys, zs, indexing="ij", sparse=True)
     x_centered = x_grid - x_dim / 2.0
     y_centered = y_grid - y_dim / 2.0
     z_centered = z_grid - z_dim / 2.0
@@ -692,21 +699,28 @@ def write_smooth_gyroid_stl(
         + np.sin(ky * y_rot) * np.cos(kz * z_centered)
         + np.sin(kz * z_centered) * np.cos(kx * x_rot)
     )
-    levelset = np.abs(field) - thickness_level
+    levelset = np.abs(field, out=field)
+    levelset -= thickness_level
+    del field
     realized_density_without_caps = float(np.count_nonzero(levelset <= 0.0)) / float(levelset.size)
-    cap_skin, top_cap, bottom_cap = _cap_skin_config(
-        skin_thickness_mm=skin_thickness_mm,
-        top_bottom_cap=top_bottom_cap,
-        top_cap_enabled=top_cap_enabled,
-        bottom_cap_enabled=bottom_cap_enabled,
-        z_dim=z_dim,
-    )
+    if design_contract:
+        top_cap = bool(top_cap_enabled and skin_thickness_mm > 0)
+        bottom_cap = bool(bottom_cap_enabled and skin_thickness_mm > 0)
+        cap_skin = skin_thickness_mm if top_cap or bottom_cap else 0.0
+    else:
+        cap_skin, top_cap, bottom_cap = _cap_skin_config(
+            skin_thickness_mm=skin_thickness_mm,
+            top_bottom_cap=top_bottom_cap,
+            top_cap_enabled=top_cap_enabled,
+            bottom_cap_enabled=bottom_cap_enabled,
+            z_dim=z_dim,
+        )
     bottom_cap_mask = zs <= cap_skin if bottom_cap and cap_skin > 0.0 else np.zeros_like(zs, dtype=bool)
     top_cap_mask = zs >= z_dim - cap_skin if top_cap and cap_skin > 0.0 else np.zeros_like(zs, dtype=bool)
     if bottom_cap and cap_skin > 0.0:
-        levelset[:, :, zs <= cap_skin] = -thickness_level
+        levelset[:, :, bottom_cap_mask] = -thickness_level
     if top_cap and cap_skin > 0.0:
-        levelset[:, :, zs >= z_dim - cap_skin] = -thickness_level
+        levelset[:, :, top_cap_mask] = -thickness_level
     defect = _clamp(float(defect_ratio), 0.0, 0.35)
     if defect > 0.0:
         rng = np.random.default_rng(int(defect_seed))
@@ -716,10 +730,13 @@ def write_smooth_gyroid_stl(
         if top_cap and cap_skin > 0.0:
             void_mask[:, :, top_cap_mask] = False
         levelset[void_mask] = max(float(levelset.max()), 1.0)
+        del void_mask
 
     spacing = (x_dim / (n - 1), y_dim / (n - 1), z_dim / (n - 1))
+    solid_fraction = float(np.count_nonzero(levelset <= 0.0)) / float(levelset.size)
     outside_value = max(float(levelset.max()), 1.0)
     padded_levelset = np.pad(levelset.astype(np.float32), 1, mode="constant", constant_values=outside_value)
+    del levelset
     verts, faces, _normals, _values = measure.marching_cubes(
         padded_levelset,
         level=0.0,
@@ -729,7 +746,9 @@ def write_smooth_gyroid_stl(
     verts[:, 1] -= spacing[1] + y_dim / 2.0
     verts[:, 2] -= spacing[2] + z_dim / 2.0
     mesh = trimesh.Trimesh(vertices=verts, faces=faces, process=True)
-    components = mesh.split(only_watertight=False)
+    del padded_levelset, verts, faces, _normals, _values
+    # Only the historical direct writer may select a largest component.
+    components = [] if design_contract else mesh.split(only_watertight=False)
     component_count_before = len(components)
     removed_component_count = 0
     removed_triangle_count = 0
@@ -777,12 +796,24 @@ def write_smooth_gyroid_stl(
     mesh.remove_unreferenced_vertices()
     mesh.metadata["name"] = name
     mesh.export(stl_path)
+    del mesh, components, vertices, grid_vertices
     # Float32 STL serialization can collapse tiny triangles that were valid in
     # memory. Clean and inspect the serialized artifact used by SPC/slicers.
-    from mcp_tools.mesh_quality import finalize_generated_stl
-    serialized_cleanup = finalize_generated_stl(stl_path, size)
+    from mcp_tools.mesh_quality import finalize_generated_stl, inspect_stl
+    if design_contract:
+        # Faces were cleaned at STL precision before export. Inspect without
+        # changing these bytes; the engine archives them before any removal.
+        checked = inspect_stl(stl_path, size)
+        if set(checked["reject_reasons"]) - {"disconnected_components"}:
+            raise ValueError(f"Generated STL remains invalid: {checked['reject_reasons']}")
+        component_count_before = checked["disconnected_components"]
+        serialized_cleanup = {
+            "schema": "serialized_mesh_cleanup.v1", "faces_before": checked["triangle_count"],
+            "removed_degenerate_faces": 0, "removed_duplicate_faces": 0, "final_validation": checked,
+        }
+    else:
+        serialized_cleanup = finalize_generated_stl(stl_path, size)
     final_mesh = serialized_cleanup['final_validation']
-    solid_fraction = float(np.count_nonzero(levelset <= 0.0)) / float(levelset.size)
     return {
         "generator_backend": "tpms_gyroid_marching_cubes",
         "gyroid_parameterization": "wall_cell_v1",
@@ -805,7 +836,7 @@ def write_smooth_gyroid_stl(
         "serialized_mesh_cleanup": serialized_cleanup,
         "stl_sha256": final_mesh['stl_sha256'],
         "connected_component_count_before_cleanup": component_count_before,
-        "connected_component_count_after_cleanup": 1 if len(mesh.faces) else 0,
+        "connected_component_count_after_cleanup": final_mesh["disconnected_components"],
         "removed_disconnected_component_count": removed_component_count,
         "removed_disconnected_triangle_count": removed_triangle_count,
         "component_cleanup_action": "kept_largest_component" if removed_component_count else "none",
@@ -813,7 +844,7 @@ def write_smooth_gyroid_stl(
         "bottom_cap_enabled": bottom_cap,
         "top_bottom_cap": bool(top_cap or bottom_cap),
         "cap_skin_applied": bool((top_cap or bottom_cap) and cap_skin > 0.0),
-        "cap_skin_thickness_mm": round(cap_skin, 4),
+        "cap_skin_thickness_mm": cap_skin if design_contract else round(cap_skin, 4),
         "cap_voxel_layer_count": int(np.count_nonzero(bottom_cap_mask) + np.count_nonzero(top_cap_mask)) if cap_skin > 0.0 else 0,
         "bottom_cap_voxel_layer_count": int(np.count_nonzero(bottom_cap_mask)) if cap_skin > 0.0 else 0,
         "top_cap_voxel_layer_count": int(np.count_nonzero(top_cap_mask)) if cap_skin > 0.0 else 0,

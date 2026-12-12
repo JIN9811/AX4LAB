@@ -6,15 +6,15 @@
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/static/styles.css?v=20261121-workspace-width-2&amp;device-gutter-20261122=1">
   <link rel="stylesheet" href="/static/serial_workspace.css?v=4">
-  <link rel="stylesheet" href="/static/design_workspace.css?v=8">
+  <link rel="stylesheet" href="/static/design_workspace.css?v=9">
   <script src="/static/vendor/vtk-34.15.4.js" defer></script>
   <script src="/static/workspace_fields.js?v=2" defer></script>
-  <script src="/static/design_workspace.js?v=16" defer></script>
+  <script src="/static/design_workspace.js?v=17" defer></script>
 </head>
 <body>
 <main id="design-page" class="page equipment-setup-page serial-page design-page device-workspace">
   <header class="hero panel serial-header">
-    <div class="hero-copy"><p class="eyebrow">Design Workspace</p><h1>Design</h1></div>
+    <div class="hero-copy"><h1>Design Workspace</h1></div>
     <div class="equipment-header-actions"><button id="refresh-modules" class="btn">Refresh modules</button></div>
   </header>
   <div id="design-message" class="serial-message" role="status" hidden></div>
@@ -29,6 +29,7 @@
     <button id="save-profile" class="btn" disabled>Save profile</button>
     <a id="profile-to-live" class="btn" hidden>Plan with saved revision</a>
     <button id="delete-profile" class="btn danger">Delete</button><span id="save-state" class="hint"></span>
+    <button id="expand-inputs" class="btn mini" aria-expanded="false" aria-controls="design-editor tire-editor" hidden>Show all parameters</button>
   </section>
   <details id="sea-design-evidence" hidden>
     <summary id="sea-design-summary"></summary><pre id="sea-design-lineage" class="log-viewer"></pre>
@@ -75,24 +76,37 @@
         <progress id="generation-progress" aria-label="STL generation in progress"></progress>
         <div id="generation-detail"></div>
       </div>
-      <p id="result-stale" class="result-stale" role="status" hidden>Inputs changed · showing the previous STL</p>
-      <p id="result-title" class="hint">No result selected</p>
+      <p id="result-stale" class="result-stale" role="status" hidden>Inputs changed · previous STL in Jobs</p>
+      <p id="result-title" class="hint"></p>
+      <dl id="result-checks"></dl>
       </div>
       <div id="final-preview-pane" class="viewer-pane">
-        <div class="viewer-actions final-viewer-actions"><button id="reset-camera" class="btn mini">Fit</button><button id="expand-final-viewer" class="btn mini" aria-label="Expand final result">Expand</button></div>
+        <div class="viewer-actions final-viewer-actions"><h3>STL</h3><button id="reset-camera" class="btn mini">Fit</button><button id="expand-final-viewer" class="btn mini" aria-label="Expand final result">Expand</button></div>
         <div class="design-viewer-wrap"><div id="design-viewer" class="mesh-viewer" tabindex="0" role="img" aria-label="Final STL. Arrow keys rotate, plus and minus zoom, R resets."></div><span id="viewer-empty" class="viewer-empty hint">Generate STL to view the final result</span></div>
       </div>
-      <p id="result-checks" class="hint"></p>
+      <div class="result-files">
       <a id="result-download" class="btn" hidden>Download STL</a>
       <a id="result-original" class="btn" hidden>Original STL (before cleanup)</a>
+      </div>
       <details id="section-result" hidden><summary>2D section</summary><img id="section-image" alt="Accepted STL mid-width section"><a id="section-download" class="btn">Download SVG</a></details>
       <div id="print-check-controls" hidden>
+        <div class="design-actions"><label>Minimum wall (mm)<input id="wall-limit" type="number" min="0.001" max="5" step="any" value="0.4" required></label><button id="check-wall" class="btn">Check thickness</button></div>
+        <p id="wall-status" class="hint" role="status"></p>
         <div class="design-actions"><label>Printer profile<select id="printer-profile"></select></label><button id="check-print" class="btn">Check printability</button></div>
         <p id="print-check-status" class="hint" role="status">Not checked</p>
       </div>
     </section>
   </div>
-  <section class="panel" aria-label="Job history"><div class="panel-title-row"><h2>Jobs</h2><span class="hint">Latest 20</span></div><div id="design-jobs"></div></section>
+  <section class="panel" aria-label="Job history">
+    <div class="panel-title-row"><h2>Jobs</h2>
+      <nav class="viewer-actions" aria-label="Job pages">
+        <span class="hint" id="jobs-range"></span>
+        <button class="btn mini" id="jobs-newer" disabled>Newer</button>
+        <button class="btn mini" id="jobs-older" disabled>Older</button>
+      </nav>
+    </div>
+    <div id="design-jobs"></div>
+  </section>
 </main>
 <dialog id="viewer-dialog" aria-labelledby="expanded-viewer-title">
   <div class="panel-title-row"><h2 id="expanded-viewer-title">Preview</h2><div class="viewer-actions"><button id="expanded-fit" class="btn mini">Fit</button><button id="close-expanded-viewer" class="btn" autofocus>Close</button></div></div>

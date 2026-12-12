@@ -134,8 +134,10 @@ def test_agent_capability_is_conservative_and_validated(tmp_path, capability):
 
 
 def test_all_shipped_geometries_intentionally_support_agent_handoff(catalog):
-    assert len(catalog.geometries) == 20
-    assert sum(r["module_id"] == MODULE for r in catalog.geometries.values()) == 14
+    for module_id in (MODULE, 'airless_tire_designer'):
+        shipped = {p.parent.name for p in (Path(__file__).resolve().parents[2] /
+                   'workspaces/design/modules' / module_id / 'geometries').glob('*/module.yaml')}
+        assert shipped and shipped == {key[1] for key in catalog.geometries if key[0] == module_id}
     for record in catalog.geometries.values():
         # Read the declared contract, not a runtime permissive default.
         assert yaml.safe_load(record["descriptor_path"].read_text())["agent_handoff"] is True
@@ -404,7 +406,7 @@ def test_loaded_legacy_source_cannot_be_relabelled_with_changed_dependency(tmp_p
     import workspaces.design.catalog as catalog_module
     from workspaces.design.engine import generate_geometry
     cat = catalog_module.DesignCatalog()
-    generate_geometry(request(resolution=48), tmp_path / "first", identity={}, catalog=cat)
+    generate_geometry(request(resolution=48, boundary_cleanup=True), tmp_path / "first", identity={}, catalog=cat)
     record = cat.resolve(MODULE, "gyroid", "1.0.0")
     isolated_runtime = tmp_path / "runtime"
     for name in record["source_files"]:
@@ -418,7 +420,7 @@ def test_loaded_legacy_source_cannot_be_relabelled_with_changed_dependency(tmp_p
     changed = catalog_module.DesignCatalog()
     assert changed.resolve(MODULE, "gyroid", "1.0.0")["source_fingerprint"] != record["source_fingerprint"]
     with pytest.raises(ValueError, match="restart"):
-        generate_geometry(request(resolution=48), tmp_path / "second", identity={}, catalog=changed)
+        generate_geometry(request(resolution=48, boundary_cleanup=True), tmp_path / "second", identity={}, catalog=changed)
     assert not (tmp_path / "second").exists()
 
 
