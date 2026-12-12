@@ -295,6 +295,7 @@ const activeRobotCamEnabledInput = $("lerobot-active-robot-cam-enabled-input");
 const activeRobotCamRecordStartInput = $("lerobot-active-robot-cam-record-start-input");
 
 let lastSessions = [];
+let sessionListKnown = false;
 let lastSessionByWorkflow = {};
 const teleopHandoffQuery = new URLSearchParams(window.location.search);
 const teleopHandoffToken = teleopHandoffQuery.get("handoff_token") || "";
@@ -1966,6 +1967,11 @@ function renderResult(label, data) {
 
 function renderSessionBadge(update) {
   if (!sessionPillEl) return;
+  if (!sessionListKnown && !(update?.session_id && update.status && isActiveSession(update))) {
+    sessionPillEl.textContent = "SESSION STATUS UNKNOWN";
+    sessionPillEl.className = "badge warning";
+    return;
+  }
   // A successful config or list request is not evidence of a running session.
   const sessions = update?.session_id && update.status
     ? [...lastSessions.filter(item => item?.session_id !== update.session_id), update]
@@ -3067,6 +3073,7 @@ function renderConfig(data) {
     trainWandbBaseUrlInput.value = data.wandb.local_base_url || "http://127.0.0.1:8081";
   }
   renderDeviceMemory(data);
+  sessionListKnown = data.ok !== false && Array.isArray(data.sessions);
   renderSessions(data.sessions || []);
   restoreActiveTrainingStatus(data.sessions || []);
 }
@@ -3091,6 +3098,7 @@ async function refreshConfig() {
     await refreshManipulationProfile();
     return data;
   } catch (err) {
+    sessionListKnown = false;
     renderResult("config error", { ok: false, error: String(err) });
     setStatusDot(statusDotEl, "warn");
     return { ok: false };

@@ -53512,8 +53512,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "dc513c257585931472f445677d57a0cd65b6a337674db00123e380d668404cf8",
-          "size": 120334,
+          "sha256": "a9ef05f18865b48c3788d572235ed2d87eb6e436539451d322c2e698512ecf37",
+          "size": 120391,
           "mode": "100644"
         }
       },
@@ -53560,8 +53560,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "212f8d1c3be85395e566a6f65d727e1594af2f6c7f0cf02952226f214caa9c86",
-          "size": 57970,
+          "sha256": "f41166f74a0f432a61cbf7d8f0b60a607e166b7e7836d1793686ac8250b54496",
+          "size": 59243,
           "mode": "100644"
         }
       },
@@ -53588,8 +53588,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "2b112a91cd8d86ea893a795dd347f0a0bd83c15d94a66d0dd40bec03b0e29d13",
-          "size": 11245,
+          "sha256": "898fe5f865621f376ffaba7ef0ba1cd716e63e73daf7041fd7711cffd57c4826",
+          "size": 11249,
           "mode": "100644"
         }
       },
@@ -54944,8 +54944,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "70db22e797b5a3ce58297510d0d100c9c857ad36140b43130e3a9c9d5883fa6b",
-          "size": 292326,
+          "sha256": "cb806ebc4d63a618ebb803a304e8d35462e684196704d831c8f35110d8913185",
+          "size": 292675,
           "mode": "100644"
         }
       },
@@ -54980,7 +54980,7 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "1f5d5f3ddc4c4968715765bf820494238d15098f689f3513b3e703992cc71831",
+          "sha256": "be08f14b423b05b07b05dca90fd82b40ab805ed85d60e19b708d2de719231178",
           "size": 90023,
           "mode": "100644"
         }
@@ -55741,8 +55741,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "sha256": "280a411b98e1bec0bf8259932834dca3a020b57e9507d1f48d9c205ae57226f0",
-          "size": 32657
+          "sha256": "25852da3ae8534277e597c35660096e5bd864a0c2a9b58edc0a8e4032fef2375",
+          "size": 32654
         }
       },
       "runtime/web/templates/serial.html": {

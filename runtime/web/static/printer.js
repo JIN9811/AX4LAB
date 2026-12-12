@@ -198,6 +198,7 @@ let lastHttpArtifactUrl = "";
 let printerStatusManualOverride = false;
 let lastPrinterProvider = "";
 let lastFleetPayload = {};
+let checkedPublishTarget = "";
 let lastCameraSnapshotPath = "";
 let printerOperationLockDepth = 0;
 const printerOperationDisabledSnapshot = new Map();
@@ -293,9 +294,21 @@ function setBusy(button, busy) {
   button.textContent = busy ? "Working..." : button.dataset.originalText;
 }
 
-function setPublishEvidence(ready) {
+function publishTarget() {
+  return {
+    printer: lastFleetPayload.active_profile_id || lastFleetPayload.selected_printer?.profile_id || "",
+    material: materialInput ? materialInput.value.trim() : "PLA",
+    path: lastHttpArtifactUrl || `${lastWritableRemoteDir || "cache"}/specimen.gcode.3mf`.replace(/^\/+/, ""),
+  };
+}
+
+function publishCheckPassed(data) {
+  return data.ok === true && (data.ready_to_publish ?? data.start_gate?.ready_to_publish) === true;
+}
+
+function setPublishEvidence(ready, target) {
   if (!btnStartPublish) return;
-  btnStartPublish.dataset.startReady = String(ready === true);
+  checkedPublishTarget = ready === true ? JSON.stringify(target || publishTarget()) : "";
   applyStartPublishBedClearGate(btnStartPublish.dataset.bedClearBlocked === "true");
 }
 
@@ -304,7 +317,7 @@ function applyStartPublishBedClearGate(blocked) {
   btnStartPublish.dataset.bedClearBlocked = blocked ? "true" : "false";
   if (printerOperationLockDepth > 0) return;
   const reason = blocked ? "Verify bed clearance before publishing."
-    : btnStartPublish.dataset.startReady !== "true" ? "Run Start Gate Check before publishing." : "";
+    : checkedPublishTarget !== JSON.stringify(publishTarget()) ? "Run Start Gate Check before publishing." : "";
   btnStartPublish.disabled = Boolean(reason);
   if (reason) btnStartPublish.title = reason;
   else btnStartPublish.removeAttribute("title");
@@ -372,7 +385,10 @@ function fillProfile(profile) {
   if (placementXInput) placementXInput.value = data.specimen_placement?.center_x_mm ?? 128;
   if (placementYInput) placementYInput.value = data.specimen_placement?.center_y_mm ?? 128;
   syncPlacementFields();
-  if (materialInput) materialInput.value = data.material || "PLA";
+  if (materialInput && materialInput.value !== (data.material || "PLA")) {
+    materialInput.value = data.material || "PLA";
+    setPublishEvidence(false);
+  }
   if (modelInput) modelInput.value = data.printer_model || "Bambu Lab X2D";
   if (profileInput) profileInput.value = data.printer_profile || "bambulab_x2d_pla_0p4_nozzle";
   if (slicerProfileInput) slicerProfileInput.value = data.slicer_profile_hint || "0.2mm_quality";
@@ -454,6 +470,8 @@ function renderFleet(data) {
   }
   const selected = merged.selected_printer || {};
   const activeProfileId = merged.active_profile_id || selected.profile_id || "";
+  if (checkedPublishTarget && (selected.profile_id !== publishTarget().printer ||
+      checkedPublishTarget !== JSON.stringify(publishTarget()))) setPublishEvidence(false);
   const printers = Array.isArray(merged.available_printers) ? merged.available_printers : [];
   if (fleetProfileInput && printers.length) {
     const current = fleetProfileInput.value || activeProfileId;
@@ -927,9 +945,9 @@ function renderSpcReadiness(data) {
 
 function renderPrestartCheck(data) {
   const steps = Array.isArray(data.steps) ? data.steps : [];
-  const ready = Boolean(data.ready_to_publish || (data.start_gate && data.start_gate.ready_to_publish));
+  const ready = publishCheckPassed(data);
   if (prestartCheckSummary) {
-    prestartCheckSummary.textContent = data.ok
+    prestartCheckSummary.textContent = ready
       ? "Ready to publish, not started"
       : data.failure_code || data.status || "Blocked";
   }
@@ -1358,7 +1376,7 @@ function renderStatus(data) {
   }
   renderConfig(data);
   renderDeviceScreen(data);
-  setPublishEvidence(mode === "live" && ok && data.device_screen?.actions?.can_start_print === true);
+  if (mode !== "live" || !ok || data.device_screen?.actions?.can_start_print !== true) setPublishEvidence(false);
   if (statusLabel) {
     const selected = data.selected_printer || {};
     const label = selected.label || data.provider || "printer";
@@ -1737,6 +1755,7 @@ async function runUploadPathProbe() {
       gateDetail.textContent = `Upload path probe: ${selected}${candidates ? ` · ${candidates}` : ""}`;
     }
     lastWritableRemoteDir = data.selected_remote_dir || "";
+    if (!lastHttpArtifactUrl) setPublishEvidence(false);
     setBridgePill(ftpsPill, "FTPS", data.ok ? "connected" : "read_only");
     setBridgePill(uploadPill, "UPLOAD", data.ok ? "ready" : "blocked");
     writeLog(data);
@@ -1833,6 +1852,7 @@ async function runBambuAutoejectionPatchArtifact(options = {}) {
 }
 
 async function runHttpArtifactRoute() {
+  setPublishEvidence(false);
   setBusy(btnHttpArtifactRoute, true);
   setDotState(statusDot, "busy");
   try {
@@ -1890,6 +1910,7 @@ async function runBambuPrestartCheck() {
     }
     const sourceName = sourcePath.split(/[\\/]/).pop()?.replace(/\.(stl|3mf)$/i, "") || "";
     const artifactName = artifactPath.split(/[\\/]/).pop()?.replace(/\.(gcode\.3mf|gcode|3mf)$/i, "") || "";
+    const target = publishTarget();
     const data = await apiJson("/api/printer/bambu-prestart-check", {
       method: "POST",
       body: JSON.stringify({
@@ -1911,9 +1932,9 @@ async function runBambuPrestartCheck() {
     if (data.artifact_url) {
       lastHttpArtifactUrl = data.artifact_url;
     }
-    setDotState(statusDot, data.ready_to_publish ? "idle" : "warn");
+    setDotState(statusDot, publishCheckPassed(data) ? "idle" : "warn");
     renderPrestartCheck(data);
-    setPublishEvidence(data.ready_to_publish ?? data.start_gate?.ready_to_publish);
+    setPublishEvidence(publishCheckPassed(data) && Boolean(data.artifact_url), {...target, path:data.artifact_url});
     if (data.device_screen || (data.spc_readiness && data.spc_readiness.device_screen)) {
       renderDeviceScreen(data.spc_readiness || data);
     }
@@ -1931,7 +1952,7 @@ async function runBambuPrestartCheck() {
       const blockers = data.start_gate && Array.isArray(data.start_gate.blockers) && data.start_gate.blockers.length
         ? data.start_gate.blockers.join(", ")
         : "none";
-      gateDetail.textContent = `Pre-start: ready=${Boolean(data.ready_to_publish)} · blockers=${blockers} · no MQTT publish`;
+      gateDetail.textContent = `Pre-start: ready=${publishCheckPassed(data)} · blockers=${blockers} · no MQTT publish`;
     }
     writeLog(data);
   } catch (err) {
@@ -1980,6 +2001,7 @@ async function runStartGateCheck() {
   try {
     const baseDir = lastWritableRemoteDir || "cache";
     const defaultRemote = lastHttpArtifactUrl || `${baseDir}/specimen.gcode.3mf`.replace(/^\/+/, "");
+    const target = publishTarget();
     const data = await apiJson("/api/printer/start-gate", {
       method: "POST",
       body: JSON.stringify({
@@ -1990,7 +2012,7 @@ async function runStartGateCheck() {
         ...readStartGateOptions(),
       }),
     });
-    setPublishEvidence(data.ready_to_publish);
+    setPublishEvidence(publishCheckPassed(data), target);
     setDotState(statusDot, data.ready_to_publish ? "idle" : "warn");
     if (gateDetail) {
       const blockers = Array.isArray(data.blockers) && data.blockers.length ? data.blockers.join(", ") : "none";
@@ -2006,6 +2028,10 @@ async function runStartGateCheck() {
 }
 
 async function runStartPublish() {
+  if (checkedPublishTarget !== JSON.stringify(publishTarget())) {
+    setPublishEvidence(false);
+    return;
+  }
   if (!window.confirm("This can send the Bambu project_file start command if every gate is ready. Continue?")) {
     return;
   }
@@ -2106,6 +2132,8 @@ if (btnHttpArtifactRoute) btnHttpArtifactRoute.addEventListener("click", () => r
 if (btnBambuPrestartCheck) btnBambuPrestartCheck.addEventListener("click", () => runBambuPrestartCheck());
 if (btnStartCommandDraft) btnStartCommandDraft.addEventListener("click", () => runStartCommandDraft());
 if (btnStartGate) btnStartGate.addEventListener("click", () => runStartGateCheck());
+if (materialInput) materialInput.addEventListener("input", () => setPublishEvidence(false));
+if (fleetProfileInput) fleetProfileInput.addEventListener("change", () => setPublishEvidence(false));
 if (btnStartPublish) btnStartPublish.addEventListener("click", () => runStartPublish());
 if (btnSpcReadiness) btnSpcReadiness.addEventListener("click", () => runSpcReadiness());
 if (btnOpenLive) btnOpenLive.addEventListener("click", openLiveGui);

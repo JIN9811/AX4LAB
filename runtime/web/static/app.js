@@ -1012,7 +1012,7 @@ function updateIndicators(snapshot) {
 async function refreshRunState() {
   const read = ++runRead;
   try {
-    const res = await fetch("/api/state?view=display", {cache:"no-store"});
+    const res = await fetch("/api/state?view=display", {cache:"no-store", signal:AbortSignal.timeout(5000)});
     if (!res.ok) throw Error();
     const data = await res.json();
     if (!data?.state || typeof data.is_running !== "boolean") throw Error();
@@ -1223,13 +1223,40 @@ async function loadRecentEvents() {
 
 function connectEventStream() {
   const source = new EventSource("/api/events/stream");
+  // The broadcast queue sends compact envelopes without controller state.
+  // Coalesce bursts, and read again after a terminal event if the task was
+  // still unwinding when the first snapshot arrived.
+  let queued, settling, terminal = false, closed = false;
+  function scheduleRead(final) {
+    terminal ||= final;
+    if (queued) return;
+    queued = setTimeout(async () => {
+      queued = null;
+      const finishing = terminal;
+      terminal = false;
+      await refreshRunState();
+      if (!closed && finishing && runSnapshot.is_running !== false) {
+        clearTimeout(settling);
+        settling = setTimeout(refreshRunState, 650);
+      }
+    }, 80);
+  }
   source.addEventListener("update", (msg) => {
     const event = JSON.parse(msg.data);
     pushEvent(event);
-    if (!event.state && event.event_type === "run.created") refreshRunState();
+    const type = event.event_type || event.type || "";
+    const final = TERMINAL_EVENTS.has(type) || ["replay_empty", "run.completed", "run.failed",
+      "run.stopped", "planning.workflow_halted"].includes(type);
+    if (final || (!event.state && (/^run[._]/.test(type) ||
+        ["paused", "stage_transition", "edge.traversed", "stream.heartbeat"].includes(type)))) {
+      scheduleRead(final);
+    }
   });
   source.onopen = () => refreshRunState();
   source.onerror = () => {
+    closed = true;
+    clearTimeout(queued);
+    clearTimeout(settling);
     ++runRead;
     updateIndicators({});
     setTimeout(connectEventStream, 1200);
@@ -1249,13 +1276,18 @@ async function runCommand(button, path, body = {}) {
   try {
     const {error} = await operator.submit(() => fetch(path, {
       method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body),
+      signal:AbortSignal.timeout(30000),
     }));
-    const fresh = await refreshRunState();
     if (version === messageVersion) {
-      actionStatus.dataset.error = String(Boolean(error) || !fresh);
-      actionStatus.textContent = label + ": " + (error || (fresh ? "Accepted." : "Accepted. Status unavailable."));
+      actionStatus.dataset.error = String(Boolean(error));
+      actionStatus.textContent = label + ": " + (error || "Accepted.");
     }
-    if (button === btnGpuClear || button === backendSelect) await refreshModelStatuses();
+    const fresh = await refreshRunState();
+    if (version === messageVersion && !error && !fresh) {
+      actionStatus.dataset.error = "true";
+      actionStatus.textContent = label + ": Accepted. Status unavailable.";
+    }
+    if (button === btnGpuClear || button === backendSelect) void refreshModelStatuses();
   } finally {
     submitting.delete(button);
     syncControls();

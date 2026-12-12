@@ -24,10 +24,55 @@ function workspace(file, context, ...functions) {
   for (const name of functions) {
     const start = source.indexOf('function ' + name + '(');
     assert.notEqual(start,-1,name);
-    require('node:vm').runInNewContext(source.slice(start, source.indexOf('\n}',start)+2),context);
+    const from = source.slice(start-6,start)==='async ' ? start-6 : start;
+    require('node:vm').runInNewContext(source.slice(from, source.indexOf('\n}',start)+2),context);
   }
   return context;
 }
+
+test('compact SSE updates from another window reconcile control state and task completion',async()=>{
+  const timers=new Map(), reads=[];
+  const ctx=workspace('app',{EventSource:class { addEventListener(k,fn){ctx.receive=fn} },
+    pushEvent:()=>{},runSnapshot:{is_running:true},runRead:0,TERMINAL_EVENTS:new Set(['run_complete','run_error']),
+    setTimeout:fn=>{timers.set(fn,fn);return fn},clearTimeout:fn=>timers.delete(fn),
+    refreshRunState:async()=>reads.push('read')},'connectEventStream');
+  const flush=async()=>{for (const fn of [...timers.values()]){timers.delete(fn);await fn();}};
+  ctx.connectEventStream();
+  for(const event_type of ['run_pause','run_resume','run_error','run_complete','replay_empty','run_emergency_stop']){
+    const count=reads.length;
+    ctx.receive({data:JSON.stringify({run_id:'r',event_type,timestamp_stage:'design'})});
+    await flush();
+    assert.ok(reads.length>count,event_type);
+    if(event_type==='run_complete'){
+      const n=reads.length;
+      await flush();
+      assert.ok(reads.length>n,'final event may precede task completion');
+    }
+  }
+});
+
+test('reject feedback is visible before a stalled refresh and both waits are bounded',async()=>{
+  let release;
+  const read=new Promise(resolve=>{release=resolve});
+  const signals=[];
+  const button={textContent:'Start test'};
+  const ctx=workspace('app',{modeSelect:{value:'test'},submitting:new Set(),messageVersion:0,
+    backendSelect:{},btnGpuClear:{},actionStatus:{dataset:{}},runRead:0,runSnapshot:{},operator:ui,
+    syncControls(){},updateIndicators(){},AbortSignal,
+    fetch:async(path,options)=>{
+      signals.push(options.signal);
+      if(options.method==='POST')return {ok:true,json:async()=>({ok:false,message:'Check PLC'})};
+      return read;
+    }},'refreshRunState','runCommand');
+  const pending=ctx.runCommand(button,'/api/run/start');
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.match(ctx.actionStatus.textContent,/Check PLC/);
+  assert.equal(signals.length,2);
+  assert.ok(signals.every(s=>s instanceof AbortSignal));
+  release({ok:false});
+  await pending;
+  assert.equal(ctx.submitting.size,0);
+});
 
 test('a successful capability check alone cannot enable an incomplete equipment flow',()=>{
   const button={};
@@ -47,9 +92,31 @@ test('a successful capability check alone cannot enable an incomplete equipment 
   }
 });
 
+test('printer evidence belongs to the checked file, material and printer only',()=>{
+  const button={dataset:{},removeAttribute(){}};
+  const ctx=workspace('printer',{btnStartPublish:button,startGateModeDetail:null,printerOperationLockDepth:0,
+    materialInput:{value:'PLA'},fleetProfileInput:{value:'p1'},lastWritableRemoteDir:'cache',
+    lastFleetPayload:{active_profile_id:'p1'},lastHttpArtifactUrl:'a',checkedPublishTarget:''},
+    'applyStartPublishBedClearGate','setPublishEvidence','publishTarget','publishCheckPassed');
+  for (const change of [()=>ctx.materialInput.value='ABS',()=>ctx.lastHttpArtifactUrl='b',
+                        ()=>ctx.lastFleetPayload.active_profile_id='p2']){
+    const before=ctx.publishTarget();
+    ctx.setPublishEvidence(true,before);
+    assert.equal(button.disabled,false);
+    change();
+    ctx.applyStartPublishBedClearGate(false);
+    assert.ok(button.disabled);
+    ctx.setPublishEvidence(true,before);
+    assert.ok(button.disabled,'late result');
+  }
+  assert.equal(ctx.publishCheckPassed({ok:false,ready_to_publish:true}),false);
+  assert.equal(ctx.publishCheckPassed({ok:true,ready_to_publish:true}),true);
+});
+
 test('publish needs a start signal and bed clearance; neither replaces a pending operation',()=>{
   const button={dataset:{},removeAttribute(key){delete this[key]}};
-  const ctx=workspace('printer',{btnStartPublish:button,startGateModeDetail:null,printerOperationLockDepth:0},
+  const ctx=workspace('printer',{btnStartPublish:button,startGateModeDetail:null,printerOperationLockDepth:0,
+    checkedPublishTarget:'',publishTarget:()=>({material:'PLA'})},
     'applyStartPublishBedClearGate','setPublishEvidence');
   ctx.applyStartPublishBedClearGate(false);
   assert.ok(button.disabled);
@@ -77,9 +144,19 @@ test('calibration stop stays reachable on uncertain status but not a confirmed s
   }
 });
 
+test('unavailable robot status cannot be presented as an empty session list',()=>{
+  const ctx=workspace('lerobot',{sessionPillEl:{},lastSessions:[],sessionListKnown:false},
+    'isActiveSession','renderSessionBadge');
+  ctx.renderSessionBadge({ok:false});
+  assert.match(ctx.sessionPillEl.textContent,/unknown|unavailable/i);
+  ctx.sessionListKnown=true;
+  ctx.renderSessionBadge();
+  assert.match(ctx.sessionPillEl.textContent,/no active session/i);
+});
+
 test('a successful non-session response does not create or drop a robot session',()=>{
   const badge={};
-  const ctx=workspace('lerobot',{sessionPillEl:badge,lastSessions:[]},'isActiveSession','renderSessionBadge');
+  const ctx=workspace('lerobot',{sessionPillEl:badge,lastSessions:[],sessionListKnown:true},'isActiveSession','renderSessionBadge');
   ctx.renderSessionBadge({ok:true});
   assert.equal(badge.className,'badge idle');
   ctx.lastSessions=[{session_id:'s1',status:'RUNNING'}];
