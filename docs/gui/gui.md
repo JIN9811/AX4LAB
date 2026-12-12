@@ -231,6 +231,12 @@ Live Canvas only arranges the reports.
 The history button lists the 12 previous revisions. Restoring a revision or
 resetting an agent page changes the draft only. Save to apply it.
 
+From **Live → ORC → Graph**, choose **Recheck → Preview in Live Canvas**
+to inspect the current proposal. The read-only tab follows the proposed
+stage order using the active layout and installed report cards. A hold is
+not an approval. If Setup or the draft changes, recheck in ORC and reopen
+the preview. The preview never starts a run or opens a device feed.
+
 ### Live conversations
 
 Live opens in **Chat**. Select **Orchestrator** in the agent list to see its report alongside **Experimental Setup**. Use **Chat** on the report toolbar to open the runtime conversation, then **Hide** to return to Setup. Your draft stays in the chat. The **Chat** button above the agent list returns to the full-page conversation.

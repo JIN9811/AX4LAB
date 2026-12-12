@@ -34,6 +34,12 @@ test("Live Canvas edits the next view without contacting a device", async t=>{
     if (url.origin==="http://127.0.0.1") {
       if(p==="/ide/live-canvas")return route.fulfill({contentType:"text/html",body:html});
       if(p.startsWith("/static/"))return route.fulfill({path:path.resolve("web","."+p)});
+      if(p==='/api/planning/route-design/live-canvas/'+'a'.repeat(64) && req.method()==='GET'){
+        const data=JSON.parse(execFileSync(python,['-B','-c',script,memory,'GET'],{encoding:'utf8'}));
+        const stages=['equipment','analysis','guardian'].map(owner=>({owner,stage:owner}));
+        data.catalog=Object.fromEntries(stages.map(({owner})=>[owner,data.catalog[owner]]));
+        return route.fulfill({json:{...data,review:{revision:3,installed_match:false,holds:1,stages}}});
+      }
       if(["/api/live-canvas","/api/live-canvas/validate"].includes(p)){
         const payload=execFileSync(python,['-B','-c',script,memory,req.method()],{input:req.postData()||'',encoding:'utf8'});
         const json=JSON.parse(payload);
@@ -124,5 +130,22 @@ test("Live Canvas edits the next view without contacting a device", async t=>{
   await el('#reload').click();
   await page.getByText("Rev 2 · Active",{exact:true}).waitFor();
   assert.equal(await el('#reload').isVisible(),false);
+  await page.goto('about:blank');
+  await page.goto('http://127.0.0.1/ide/live-canvas#review='+'a'.repeat(64));
+  await el('#agent option').first().waitFor({state:'attached'});
+  assert.equal(await el('#agent').inputValue(),'equipment');
+  assert.equal(await el('#save').isVisible(),false);
+  assert.equal(await el('#preview').isVisible(),false);
+  assert.equal(await el('#agent option').count(),3);
+  assert.match(await el('#message').innerText(),/Review only/);
+  await el('#agent').selectOption('analysis');
+  await card('measured_response').waitFor();
+  assert.ok(await el('#route-stages').evaluate(n=>n.scrollWidth<=n.clientWidth));
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await shot('review-phone');
+  await page.setViewportSize({width:1920,height:1080});
+  await shot('review');
+  await el('[data-review-index="2"]').click();
+  await card('gates').waitFor();
   assert.deepEqual(errors.filter(message=>!message.includes('409 (Conflict)')),[]);
 });

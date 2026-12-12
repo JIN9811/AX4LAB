@@ -6,14 +6,16 @@
   <title>Live Canvas · AX4LAB</title>
   <link rel="icon" href="/static/favicon.svg">
   <link rel="stylesheet" href="/static/live_cards.css?v=1">
-  <link rel="stylesheet" href="/static/live_canvas.css?v=1">
+  <link rel="stylesheet" href="/static/live_canvas.css?v=2">
   <script defer src="/static/live_cards.js?v=1"></script>
-  <script defer src="/static/live_canvas.js?v=1"></script>
+  <script defer src="/static/live_canvas.js?v=2"></script>
 </head>
 <body class="canvas-manager" data-pane="canvas">
   <header class="bar">
     <span class="brand" aria-label="AX4LAB"></span>
     <h1>Live Canvas</h1>
+    <strong id="route-title" hidden></strong>
+    <nav id="route-stages" aria-label="Proposed stages" hidden></nav>
     <div class="group profiles">
       <select id="profile" aria-label="Layout profile"></select>
       <button id="new" title="Copy to new profile" aria-label="New profile" data-icon="plus"></button>

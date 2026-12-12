@@ -118,6 +118,12 @@ dialog label {margin:18px}
 dialog .primary {margin:0 18px 18px}
 .switcher,.preview aside,.preview .resize,.preview .grip {display:none}
 .preview main {grid-template-columns:minmax(0,1fr)}
+.route-preview :is(.profiles,.actions,.switcher,.bar .spacer) {display:none}
+.route-preview .bar {min-width:0}
+#route-title {color:var(--live-accent);font-size:13px;white-space:nowrap}
+#route-stages {display:flex;gap:6px;min-width:0;overflow:auto;scrollbar-width:thin}
+#route-stages[hidden] {display:none}
+#route-stages button {flex:none}
 #canvas-grid.narrow .ar-report-card {grid-column:1/-1}
 #canvas-grid.narrow .resize {display:none}
 @container (max-width: 740px) {
@@ -135,6 +141,10 @@ dialog .primary {margin:0 18px 18px}
   .grip {font-size:11px}
 }
 @media(max-width:900px){
+  #route-stages {width:100%}
+  #route-stages button {font-size:12px;padding:6px}
+  #route-title {margin-left:auto}
+  .route-preview #revision {display:none}
   .canvas-manager {grid-template-rows:auto auto minmax(0,1fr) auto}
   .preview main {grid-row:2/4}
   .bar {flex-wrap:wrap;gap:8px}

@@ -66,6 +66,33 @@ def _check_pages(pages, catalog):
             raise ValueError(f"{owner}: keep at least one card visible")
 
 
+def review_preview(controller, report):
+    """Project the checked itinerary onto installed cards, never onto a run."""
+    if (report.get("execution_enabled") is not False or not report.get("graph_compiled")
+            or set(report["holds"]) - {"installed_graph", "operation_unbound", "science"}):
+        raise Conflict("Recheck the current plan in ORC.")
+    installed = catalog_for(controller._paths.runtime_root / "graphs")
+    registry = controller._deps.agent_registry
+    stages, catalog = [], {}
+    for stage in report["stage_path"]:
+        agent = report["capabilities"].get(stage, {}).get("owner")
+        if not agent:
+            continue
+        module = registry.module_for_agent(agent)
+        key = module.module_id if module else agent.removesuffix("_agent")
+        if key in installed and agent in registry.names():
+            stages.append({"stage": stage, "owner": key})
+            catalog[key] = installed[key]
+    if not stages:
+        raise Conflict("No matching Live cards. Recheck the plan in ORC.")
+    data = _read(controller._paths.memory_root / "live_canvas.json")
+    name = data["active"]
+    return {"version":1, "revision":data["revision"], "active":name, "catalog":catalog,
+            "profiles":{name:_project(data["profiles"][name], catalog)}, "history":[],
+            "review":{"revision":report["revision"], "stages":stages, "holds":len(report["holds"]),
+                      "installed_match":report["installed_match"]}}
+
+
 def _read(path):
     try:
         with path.open("rb") as stream:

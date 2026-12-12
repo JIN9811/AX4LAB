@@ -82,7 +82,8 @@ assert.ok(!render(true).includes('id="orc-brief"'));
             conditions_digest:session.state.route_design_stale?'d'.repeat(64):'c'.repeat(64),
             author_ms:250,validation_ms:8,package_digest:'f'.repeat(64),task_digest:'a'.repeat(64),stage_path:['equipment','analysis'],
             revision:session.state.pending_request.request.draft.revision,metrics:[{metric:'peak_force_n',unit:'N'}],
-            capabilities:{},setup:[{field:'cell_size_bounds_mm',owner:'bo_agent',requested:[6,8],observed:[5,10],
+            capabilities:{equipment:{owner:'equipment_agent',operations:[],inputs:[],outputs:[],evidence_inputs:[],evidence_outputs:[]}},
+            setup:[{field:'cell_size_bounds_mm',owner:'bo_agent',requested:[6,8],observed:[5,10],
               units:'mm',status:'different'}],clarifications:0,provider:'vllm',graph_compiled:true,installed_match:false}});
           if(p==='/api/planning/chat'){
             if(body.message==='slow chat')return new Promise(resolve=>{
@@ -534,6 +535,9 @@ assert.ok(!render(true).includes('id="orc-brief"'));
         assert.deepEqual(Object.keys(sent[1].body).sort(),['conditions','confirmed','goal','references','route_revision','run_id','session_id','setup_revision','unknowns']);
         await check.click();
         await pick('#orc-review').getByText('Installed graph differs',{exact:false}).waitFor();
+        const canvasLink=pick('#orc-review a[href^="/ide/live-canvas"]');
+        assert.equal(await canvasLink.getAttribute('href'),'/ide/live-canvas#review='+'1'.repeat(64));
+        assert.equal(await canvasLink.getAttribute('target'),'_blank');
         await shot('planning-review');
         const reportBtn = pick('#orc-review').getByText('Export review');
         const savedReport = page.waitForEvent('download');

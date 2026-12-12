@@ -217,6 +217,15 @@
     });
     target.append(button('Export review',()=>download('review-'+report.review_digest.slice(0,10)+'.json',
       {schema:'ax4lab.review.v1', ...report})), keep);
+    if (report.graph_compiled && report.stage_path.some(stage=>report.capabilities[stage]?.owner)
+        && report.holds.every(h=>['installed_graph','operation_unbound','science'].includes(h))
+        && /^[a-f0-9]{64}$/.test(report.review_digest)) {
+      const link=node('a','Preview in Live Canvas ↗','orc-canvas-link');
+      link.href='/ide/live-canvas#review='+report.review_digest;
+      link.target='_blank';
+      link.rel='noopener noreferrer';
+      target.append(link);
+    }
     comparison(alternatives);
   }
   function render(state) {

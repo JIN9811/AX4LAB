@@ -195,6 +195,22 @@ def register(router, get_controller):
                 raise HTTPException(409, "Could not verify the current review. Reopen ORC.") from exc
             return {**report, "validation_ms":round((monotonic() - started) * 1000)}
 
+    @router.get("/api/planning/route-design/live-canvas/{digest}")
+    async def preview_canvas(digest: str):
+        from app import live_canvas
+        from fastapi.responses import JSONResponse
+        owner = get_controller()
+        pending = owner._planning_pending_request() or {}
+        try:
+            ref = ReviewRef(session_id=owner._planning_session_id, run_id=owner._state.run_id,
+                            pending_id=pending.get("pending_id"), review_digest=digest)
+            report = await validate(ref)
+            ref.resolve(owner)
+            preview = live_canvas.review_preview(owner, report)
+        except (KeyError, TypeError, ValueError, RecursionError, OSError) as exc:
+            raise HTTPException(409, "Recheck the current plan in ORC.") from exc
+        return JSONResponse(preview, headers={"Cache-Control":"no-store"})
+
     @router.post("/api/planning/route-design/brief")
     async def brief(request: Request, body: BriefRequest):
         owner = get_controller()

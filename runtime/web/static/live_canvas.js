@@ -32,6 +32,13 @@
     vision:"Vision", manipulation:"Manipulation", equipment:"Lab Equipment", analysis:"Analysis",
     knowledge:"Knowledge", bo:"Bayesian Optimization", guardian:"Guardian"};
   let data, profile, owner, selected, pages, original, preview = false, busy = false;
+  const review = new URLSearchParams(location.hash.slice(1)).get("review");
+  if (review !== null) {
+    preview = true;
+    document.body.classList.add("route-preview","preview");
+    $("route-title").hidden=false;
+    $("route-title").textContent="ORC review";
+  }
   const back = [], forward = [];
   let conflict = "";
   const media = matchMedia("(max-width: 900px)");
@@ -74,8 +81,25 @@
     $("profile").value=name;
     switchAgent(owner);
   }
-  function switchAgent(id) {
+  function switchAgent(id, index) {
     owner=id;
+    if(data.review){
+      const stages=data.review.stages;
+      const stageIndex=index ?? stages.findIndex(s=>s.owner===id);
+      const bar=$("route-stages");
+      bar.hidden=false;
+      bar.replaceChildren(...stages.map(({stage,owner},i)=>{
+        const button=document.createElement("button");
+        button.dataset.reviewIndex=String(i);
+        button.textContent=(i+1)+" · "+(agents[owner]||owner);
+        button.title=stage;
+        button.setAttribute("aria-pressed",String(stageIndex===i));
+        button.onclick=()=>switchAgent(owner,i);
+        return button;
+      }));
+      bar.children[stageIndex]?.scrollIntoView({block:"nearest",inline:"nearest"});
+      if(index != null)bar.children[index]?.focus({preventScroll:true});
+    }
     $("agent").value=owner;
     const icon=owner==="orchestrator"?"orchestrator":owner+"_agent";
     $("agent-icon").src="/static/live_gui_icons/"+(agents[owner]?icon:"artifact")+".svg";
@@ -281,6 +305,7 @@
     $("dimensions").textContent=width+" px · "+(width<=460?"1 column":columns+" columns");
   }).observe($("canvas-grid"));
   $("preview").onclick=()=>{
+    if(review!==null)return;
     preview=!preview;
     document.body.classList.toggle("preview",preview);
     pressed("preview",preview);
@@ -327,6 +352,7 @@
   document.querySelectorAll("[data-close]").forEach(b=>b.onclick=()=>b.closest("dialog").close());
 
   async function request(method){
+    if(review!==null && method!=="GET")return;
     if(busy || ((preview || conflict) && method==="PUT"))return;
     busy=true;
     const saving=method==="PUT", loading=method==="GET";
@@ -334,17 +360,21 @@
     frozen.forEach(el=>el.inert=true);
     status(loading?"Loading cards…":saving?"Saving…":"Validating…");
     try {
-      const response=await fetch("/api/live-canvas"+(method==="POST"?"/validate":""),{
+      if(review!==null && !/^[a-f0-9]{64}$/.test(review))throw new Error("Recheck the plan in ORC.");
+      const url=review!==null ? "/api/planning/route-design/live-canvas/"+review :
+        "/api/live-canvas"+(method==="POST"?"/validate":"");
+      const response=await fetch(url,{
         method,cache:"no-store",
         ...(loading?{}:{headers:{"Content-Type":"application/json"},body:JSON.stringify(draft())})
       });
       const payload=await response.json();
       if(!response.ok){
         const detail=typeof payload.detail==="string"?payload.detail:"Layout unavailable";
-        if(response.status===409)conflict=detail;
+        if(response.status===409&&review===null)conflict=detail;
         throw new Error(detail);
       }
       if(loading || saving) {
+        if(review!==null&&!payload.review?.stages?.length)throw new Error("Recheck the plan in ORC.");
         conflict="";
         data=payload;
         const ids=Object.keys(data.catalog);
@@ -355,7 +385,13 @@
         start(data.active,data.profiles[data.active]);
         if(saving&&list().some(c=>c.id===previous)){selected=previous;render();}
       }
-      status(loading?"Layout editor":saving?"Saved for next run":"Layout valid","ok");
+      if(data.review) {
+        const r=data.review;
+        $("route-title").textContent="ORC · Rev "+r.revision;
+        $("revision").textContent=profile+" · Layout rev "+data.revision;
+        status("Review only · "+(r.installed_match?"Installed match":"Proposed route")+
+          (r.holds?" · "+r.holds+(r.holds===1?" hold":" holds"):"")+" · No live data",r.holds?"":"ok");
+      } else status(loading?"Layout editor":saving?"Saved for next run":"Layout valid","ok");
     }catch(error){
       status(error.message||"Layout unavailable","error");
       $("reload").hidden=false;

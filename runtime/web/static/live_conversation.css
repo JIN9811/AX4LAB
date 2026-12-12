@@ -356,6 +356,7 @@
 #orc-review .orc-value {color:#c8dcec;white-space:pre-wrap;padding:5px 0}
 #orc-review .orc-check small {display:block;color:#a4b9cd}
 #orc-review .orc-check button {margin:7px 7px 0 0}
+#orc-review .orc-canvas-link {display:inline-flex;color:#88e6f4;padding:7px 2px;text-underline-offset:3px}
 #orc-review .orc-table {overflow:auto}
 #orc-review .orc-table input {font:inherit;color:inherit;background:#101d2b;border:1px solid #456582;border-radius:5px;padding:5px;width:100px}
 #orc-review table {font-size:12px;width:100%;border-collapse:collapse;text-align:left}

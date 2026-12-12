@@ -167,6 +167,30 @@ async def test_old_digest_is_not_rebased(monkeypatch, tmp_path, planning_clients
         assert len(live.packets) == 2
 
 
+async def test_canvas_reads_only_current_review_stages_without_admission(monkeypatch, tmp_path, planning_clients):
+    async with session(monkeypatch, tmp_path, planning_clients) as (live, body, client):
+        ref = await submit_review(client, body)
+        owner = live.controller
+        scope = owner._planning_intake_scope()
+        base = "/api/planning/route-design/live-canvas/"
+        assert (await client.get(base + "f"*64)).status_code == 409
+        url = base + ref["review_digest"]
+        response = await client.get(url)
+        assert response.status_code == 200, response.text[:160]
+        preview = response.json()
+        assert list(preview["catalog"]) == ["equipment","analysis","guardian"]
+        assert preview["review"]["stages"] == [
+            {"stage":s,"owner":s} for s in ("equipment","analysis","guardian")]
+        assert preview["review"]["installed_match"] is False
+        assert preview["review"]["holds"] > 0
+        assert preview["history"] == [] and len(preview["profiles"]) == 1
+        assert "table 7" not in response.text and "최대 압축력" not in response.text
+        assert owner._planning_intake_scope() == scope and len(live.packets) == 2
+        owner._setup_store().ensure_block("fixture", "equipment_agent", {"fixture": 1})
+        assert (await client.get(url)).status_code == 409
+        assert len(live.packets) == 2
+
+
 async def test_report_omits_echoed_evidence_from_held_metrics(monkeypatch, tmp_path, planning_clients):
     async with session(monkeypatch, tmp_path, planning_clients, explicit="echo") as (_, body, client):
         ref = await submit_review(client, body)
