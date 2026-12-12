@@ -110,6 +110,7 @@ from device_bridges.windows_pyautogui_bridge import (
     WindowsPyAutoGUIBridgeConfig,
     discover_windows_pyautogui_bridges,
 )
+from graphs.schema import GraphNode
 from orchestrator.state import Mode, OrchestratorState, Stage
 from orchestrator.runtime_defaults import TEST_MODE_LOOP_CYCLES
 from objectives.authoring import objective_authoring_manifest
@@ -1035,6 +1036,7 @@ class RuntimeGraphYamlImportRequest(BaseModel):
 class RuntimeModuleSaveRequest(BaseModel):
     """Request body for saving Runtime IDE module config."""
 
+    owner_plan_only: bool = False
     module: dict[str, object] = Field(default_factory=dict)
     reason: str = "runtime_module_save"
     author: str = "operator"
@@ -7827,10 +7829,25 @@ async def get_runtime_module_version(module_id: str, version_id: str) -> dict[st
     return {"ok": True, "module_id": module_id, "version": version}
 
 
+def _requested_module_payload(module_id: str, req: RuntimeModuleSaveRequest | None) -> dict:
+    if not req or not req.owner_plan_only:
+        return dict(req.module) if req and req.module else _module_config_payload(module_id)
+    proposed = req.module.get("module")
+    if (module_id not in {"knowledge", "guardian"} or not isinstance(proposed, dict)
+            or proposed.get("id") != module_id):
+        raise HTTPException(status_code=400, detail="Expected a matching Knowledge or Guardian plan.")
+    active = copy.deepcopy(_module_config_payload(module_id))
+    if "owner_plan" in proposed:
+        active["module"]["owner_plan"] = proposed["owner_plan"]
+    else:
+        active["module"].pop("owner_plan", None)
+    return active
+
+
 @app.post("/api/modules/{module_id}/validate")
 async def validate_runtime_module(module_id: str, req: RuntimeModuleSaveRequest | None = None) -> dict[str, object]:
     """Validate an active or draft module config without writing it."""
-    payload = dict(req.module) if req and req.module else _module_config_payload(module_id)
+    payload = _requested_module_payload(module_id, req)
     errors = _validate_module_payload(module_id, payload)
     return {"ok": not errors, "module_id": module_id, "errors": errors}
 
@@ -7838,7 +7855,7 @@ async def validate_runtime_module(module_id: str, req: RuntimeModuleSaveRequest 
 @app.post("/api/modules/{module_id}/dry-run")
 async def dry_run_runtime_module(module_id: str, req: RuntimeModuleSaveRequest | None = None) -> dict[str, object]:
     """Validate and enumerate structural paths without calling owner functions."""
-    payload = dict(req.module) if req and req.module else _module_config_payload(module_id)
+    payload = _requested_module_payload(module_id, req)
     errors = _validate_module_payload(module_id, payload)
     if errors:
         return {
@@ -7856,7 +7873,7 @@ async def save_runtime_module(module_id: str, req: RuntimeModuleSaveRequest) -> 
         raise HTTPException(status_code=409, detail="Cannot modify runtime module while a run is active.")
     if not req.module:
         raise HTTPException(status_code=400, detail="Missing module payload.")
-    payload = ModuleConfigStore.normalize_payload(dict(req.module))
+    payload = ModuleConfigStore.normalize_payload(_requested_module_payload(module_id, req))
     errors = _validate_module_payload(module_id, payload)
     if errors:
         return {
@@ -7872,6 +7889,7 @@ async def save_runtime_module(module_id: str, req: RuntimeModuleSaveRequest) -> 
         _module_config_store().write_active(module_id, payload)
     return {
         "module_digest": _module_file_digest(module_id) if req.activate else None,
+        **({"applied_module": payload} if req.activate and req.owner_plan_only else {}),
         "ok": True,
         "module_id": module_id,
         "errors": [],
@@ -7879,6 +7897,35 @@ async def save_runtime_module(module_id: str, req: RuntimeModuleSaveRequest) -> 
         "activated": req.activate,
         "dry_run": dry_run,
     }
+
+
+class RuntimeStageDraft(BaseModel):
+    graph: GraphConfig
+    node: GraphNode
+
+
+@app.post("/api/graphs/{graph_id}/attach-stage")
+async def attach_runtime_stage(graph_id: str, req: RuntimeStageDraft) -> dict:
+    """Return an editing draft only. Logical routes still require review and validation."""
+    graph, node = req.graph, req.node
+    module_id = _module_id_from_graph_node_module_id(node.module_id)
+    if not module_id or not node.id or not node.stage or graph.id != graph_id:
+        raise HTTPException(status_code=400, detail="Expected matching graph and a module stage.")
+    owner = _module_config_payload(module_id)["module"]
+    if owner.get("handler") != node.handler:
+        raise HTTPException(status_code=400, detail="Handler must match the installed module.")
+    if node.stage in graph.stage_dispatch or any(
+        n.id == node.id or n.stage == node.stage or
+        (n.stage and n.handler == node.handler and node.handler.startswith("agent.")) for n in graph.nodes
+    ):
+        raise HTTPException(status_code=409, detail="Stage or agent already attached. Edit the existing node.")
+    try:
+        graph.edges.extend(graph.stage_edges(node.stage, node.id))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    graph.nodes.append(node)
+    graph.stage_dispatch[node.stage] = node.id
+    return {"ok": True, "graph": graph.model_dump(mode="json")}
 
 
 @app.post("/api/graphs/{graph_id}/validate")

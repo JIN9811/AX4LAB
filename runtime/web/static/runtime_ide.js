@@ -1960,8 +1960,11 @@ function uniqueName(base, existing) {
   return `${clean}_${index}`;
 }
 
-function addCatalogModuleAsGraphNode(module, event) {
+async function addCatalogModuleAsGraphNode(module, event) {
   if (isAuthoredReviewTab() || activeGraph?.metadata?.read_only) return;
+  const tab = activeGraphTab();
+  if (tab?.kind !== "main") return;
+  const original = graphJson.value;
   const graph = parseGraphEditor();
   normalizeNodePositions(graph);
   graph.nodes = Array.isArray(graph.nodes) ? graph.nodes : [];
@@ -1987,8 +1990,14 @@ function addCatalogModuleAsGraphNode(module, event) {
       added_from_catalog: true,
     },
   };
-  graph.nodes.push(node);
-  graph.stage_dispatch[stage] = nodeId;
+  const result = await requestJson(`/api/graphs/${encodeURIComponent(graph.id)}/attach-stage`, {
+    method: "POST", body: JSON.stringify({ graph, node }),
+  });
+  if (tab !== activeGraphTab() || original !== graphJson.value) {
+    log("Draft changed. Drop the module again.", "warn");
+    return;
+  }
+  Object.assign(graph, result.graph);
   selectedNodeId = nodeId;
   setGraphJson(graph);
   markActiveTabDirty(graph);
@@ -2045,7 +2054,10 @@ function addCatalogModuleToCanvas(moduleId, event) {
   }
   const graph = parseGraphEditor();
   if (graph.metadata?.ide_tab_kind === "module") addCatalogModuleAsInternalStep(module, event);
-  else addCatalogModuleAsGraphNode(module, event);
+  else addCatalogModuleAsGraphNode(module, event).catch(error => {
+    setStatus("error", "Not attached", error.message);
+    log(error.message, "error");
+  });
 }
 
 function handleCanvasCatalogDrop(event) {
@@ -6935,14 +6947,9 @@ async function loadPackageCatalog() {
 }
 
 function packageBindingRows(composition) {
-  if (experimentalPackageBindings.length) return experimentalPackageBindings.map((binding) => ({ ...binding }));
-  const seen = new Set();
-  return composition.bridges.flatMap((bridge) => bridge.inDraft ? bridge.bindingRequirements : []).flatMap((binding) => {
-    const key = `${binding.id}:${binding.kind}:${binding.owner_id}`;
-    if (seen.has(key)) return [];
-    seen.add(key);
-    return [{ ...binding, status: "requires_local_configuration" }];
-  });
+  const graph = graphTabs.find(tab => tab.kind === "main")?.graph;
+  return AX4LABExperimentalPackages.compositionBindings(graph, composition, experimentalPackageBindings)
+    .map(binding => ({ ...binding, status: "requires_local_configuration" }));
 }
 
 function ownerPlanModulePayload(owner) {
@@ -7025,7 +7032,8 @@ async function validateOwnerPlanControl(owner) {
     const result = await requestJson(`/api/modules/${owner}/validate`, {
       method: "POST",
       body: JSON.stringify({
-        module: draft.modulePayload,
+        module: { module: { id: owner, owner_plan: draft.modulePayload.module.owner_plan } },
+        owner_plan_only: true,
         reason: "runtime_ide_owner_plan_validate",
         author: "runtime_ide",
         activate: false,
@@ -7055,7 +7063,8 @@ async function applyOwnerPlanControl(owner) {
     const result = await requestJson(`/api/modules/${owner}`, {
       method: "PUT",
       body: JSON.stringify({
-        module: draft.modulePayload,
+        module: { module: { id: owner, owner_plan: draft.modulePayload.module.owner_plan } },
+        owner_plan_only: true,
         reason: "runtime_ide_owner_plan_apply",
         author: "runtime_ide",
         activate: true,
@@ -7065,12 +7074,14 @@ async function applyOwnerPlanControl(owner) {
     const requestState = ownerPlanRequestDraftState(request);
     if (!requestState.owns) return result;
     if (result?.ok === true && result?.activated === true) {
-      const acknowledgedPayload = cloneConfig(draft.modulePayload);
+      if (result.module_digest) acknowledgeModuleRevision(owner, result.module_digest);
+      const acknowledgedPayload = normalizedModulePayload(result.applied_module);
       const tab = requestState.tab;
       if (tab) {
         tab.baselineModulePayload = cloneConfig(acknowledgedPayload);
         tab.baselineGraph = cloneConfig(modulePayloadToGraph(acknowledgedPayload));
-        tab.dirty = !requestState.unchanged;
+        tab.dirty = !requestState.unchanged ||
+          modulePayloadFingerprint(draft.modulePayload) !== modulePayloadFingerprint(acknowledgedPayload);
       }
       if (!requestState.unchanged) {
         log(`Applied ${owner} backend baseline; newer local owner plan edits are preserved.`, "warn");
@@ -7307,6 +7318,7 @@ async function exportExperimentalPackage() {
   });
   if (experimentalPackageRefs === null) setExperimentalPackageRefs(exportState.agentPackages);
   const payload = AX4LABExperimentalPackages.buildExportPayload({
+    catalogPayload: packageCatalogPayload,
     graph,
     agentPackages: exportState.agentPackages,
     moduleConfigurations: exportState.moduleConfigurations,
