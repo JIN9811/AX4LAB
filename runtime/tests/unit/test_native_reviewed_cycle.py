@@ -149,7 +149,7 @@ async def install_review(client, tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_actual_approved_dispatch_stops_without_attributed_mass(isolated,tmp_path):
+async def test_actual_approved_dispatch_stops_without_attributed_mass(isolated,tmp_path,monkeypatch):
     from app import main
     from orchestrator.approval_binding import fingerprint
     c=main.controller
@@ -197,6 +197,12 @@ async def test_actual_approved_dispatch_stops_without_attributed_mass(isolated,t
             body['reviewed_plan']['approval_id'] = aid
             resolve=f'/api/runs/{ids[0]}/approvals/{aid}/resolve'
             contract=fresh.json()['contract']
+            # Exercise the unavailable-provider path deterministically, without relying
+            # on the environment's fallback client or interpreting a non-JSON reply.
+            from agents.base_agent import AgentContext
+            async def unavailable(self, task_type, *args, **kwargs):
+                raise RuntimeError(f"{task_type} unavailable in the disconnected lab")
+            monkeypatch.setattr(AgentContext, "complete", unavailable)
             accepted=await client.post(resolve,json={'decision':'approved','operator':'fixture-operator'})
             assert accepted.status_code==200,accepted.text
             start=await client.post('/api/run/start',json=body)

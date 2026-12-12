@@ -65,7 +65,7 @@ async def test_chat_design_edit_environment_replan(monkeypatch, tmp_path):
     assert session
     reports = c._state.run_metadata.setdefault("availability_reports", {})
     now = time.time()
-    reports["equipment_agent"] = {"compression": {"owner": "equipment_agent", "capability": "compression",
+    reports["equipment_agent"] = {"utm_compression_cycle": {"owner": "equipment_agent", "capability": "utm_compression_cycle",
         "source": "synthetic", "run_id": c._state.run_id, "mode": c._state.mode.value, "cycle": c._state.loop_count,
         "observed_at": now-5, "expires_at": now+600, "evidence_refs": ["fixture:report"], "status": "ready"}}
     packets = []
@@ -77,25 +77,30 @@ async def test_chat_design_edit_environment_replan(monkeypatch, tmp_path):
         if p["operation"] == "classify_chat_request":
             msg = p["message"]
             intent = ("discard_route_draft" if msg == replies[5] else
-                      "confirm_pending" if msg in replies[2:5] else "design_experiment_route")
+                      "confirm_pending" if msg in replies[2:5] else "infer_experiment_route")
+            if msg == replies[1]:
+                intent = "revise_route_draft"
+            elif msg == replies[0] and p["pending_id"]:
+                intent = "new_route_draft"
             assert intent in p["response_schema"]["intent"]
-            data = {"intent":intent, "reason":"fixture", "pending_id": p["pending_id"] if intent == "confirm_pending" else None}
-        elif p["operation"] == "author_experiment_route":
+            bound = intent in {"revise_route_draft", "new_route_draft", "confirm_pending"}
+            data = {"intent":intent, "reason":"fixture", "pending_id": p["pending_id"] if bound else None}
+        elif p["operation"] == "interpret_experiment_behavior":
+            data = {"kind":"protocol_only", "language":"ko", "examples":[], "explanation":"시편 압축 비교"}
+        elif p["operation"] == "revise_experiment_graph":
             packets.append(p)
-            assert c.planning_snapshot()["state"]["route_design_activity"] == "awaiting_model"
-            status = p["catalog"]["owner_reports"]["equipment_agent"]["compression"]["status"]
-            if status == "ready":
-                data = authored("utm_test_flow", ["idle","equipment","analysis","knowledge","complete"],
-                                "기존 시편을 두 번 측정하는 계획입니다." if p["previous"] else "시편 압축 실험 계획입니다.")
-                if p["previous"]:
-                    data["protocol"]["replicates"] = 2
-                data["steps"][1].update(operation="compression", purpose=("두 번 측정한 힘–변위 곡선을 각각 보관합니다." if p["previous"] else "승인된 변위 구간에서 힘–변위 곡선을 기록합니다."))
-            else:
-                data = authored("printer_pipeline", ["idle","specimen","complete"], "압축 시험기는 사용 불가입니다. 대안으로 출력만 검토합니다.")
-            data["graph_edit"] = MODEL_GRAPHS[data["graph_id"]]
+            data = {"kind":"revise", "changes":[{"op":"protocol","field":"replicates","value":2}],
+                    "goals":[{"quote":"두 번", "changes":[0],"reason":"반복 수 조정"}]}
+        elif p["operation"] == "infer_experiment_graph":
+            from tests.unit.test_plan_revision_wire import fixed_plan
+            packets.append(p)
+            data = fixed_plan()
+            data["steps"][1]["operation"] = "utm_compression_cycle"
+            data["protocol"]["endpoints"][0]["method"] = "peak_force.v1"
         else:
             raise AssertionError(p.get("operation"))
-        return SimpleNamespace(text=json.dumps(data), model="recorded", raw={})
+        return SimpleNamespace(text=json.dumps(data), model="recorded",
+            raw={"ax4lab_delivery":{"provider":"vllm","model":"recorded","endpoint":"endpoint:local-main","response_id":"fixture"}})
     monkeypatch.setattr(AgentContext, "complete", model)
     def forbidden(*a, **kw): raise AssertionError("Route design must never dispatch")
     for fn in ("_plc_service_start_rejection","_handoff_planning_to_design","_run_test_mode_planning"):
@@ -121,22 +126,25 @@ async def test_chat_design_edit_environment_replan(monkeypatch, tmp_path):
         old = first["request"]["draft"]
         verify_draft(old)
         assert old["stages"][1]["report_source"] == "synthetic"
-        assert old["graph_id"] == "utm_test_flow" and len(old["transitions"]) == 4
+        assert old["authored_graph"]["execution_enabled"] is False
+        assert len(old["authored_graph"]["edges"]) == 4
         assert not (await post(1))["ok"]
         second = pending(await post(1, first["pending_id"]))
         revised = second["request"]["draft"]
         assert revised["parent_digest"] == old["digest"] and revised["digest"] != old["digest"]
-        assert revised["change"]["revised_steps"] == ["equipment"]
+        assert revised["inverse_design"]["proposed_protocol"]["replicates"] == 2
         assert not (await post(2, first["pending_id"]))["ok"]
         confirmed = pending(await post(2, second["pending_id"]))
         assert confirmed["request"]["reviewed_digest"] == revised["digest"]
         assert len(packets) == 2
-        reports["equipment_agent"]["compression"]["status"] = "unavailable"
+        reports["equipment_agent"]["utm_compression_cycle"]["status"] = "unavailable"
         assert c.planning_snapshot()["state"]["route_design_stale"]
-        third = pending(await post(3, second["pending_id"]))
+        assert not (await post(3, second["pending_id"]))["ok"]
+        assert c._planning_pending_request() == confirmed
+        third = pending(await post(0, second["pending_id"]))
         latest = third["request"]["draft"]
-        assert latest["graph_id"] == "printer_pipeline" and latest["trigger"] == "environment_changed"
-        assert "reviewed_digest" not in third["request"] and "equipment" in latest["change"]["removed"]
+        assert latest["trigger"] == "new_experiment"
+        assert "reviewed_digest" not in third["request"]
         assert latest["parent_digest"] == revised["digest"]
         if output := os.environ.get("AX4LAB_ROUTE_CAPTURE"):
             Path(output).write_text(json.dumps({"initial":first,"edited":second,"alternative":third},ensure_ascii=False))
@@ -154,7 +162,7 @@ async def test_chat_design_edit_environment_replan(monkeypatch, tmp_path):
         assert not (await post(4, third["pending_id"]))["ok"]
         assert "reviewed_digest" not in c._planning_pending_request()["request"]
         closed = await post(5, third["pending_id"])
-        assert closed["ok"] and closed["session"]["state"]["pending_request"] is None
+        assert closed["ok"] and closed["session"]["state"]["pending_request"] is None, closed.get("message")
 
 
 async def test_authored_branch_must_exist_and_retain_guard(monkeypatch):
@@ -195,20 +203,18 @@ async def test_report_changes_during_generation_discard_stale_reply(monkeypatch,
     reached = asyncio.Event()
     release = asyncio.Event()
     calls = []
-    async def model(**kwargs):
-        packet = json.loads(kwargs["prompt"])
-        calls.append(packet["reason"])
+    from agents.base_agent import AgentContext
+    async def model(self, task_type, prompt, **kwargs):
+        packet = json.loads(prompt)
+        calls.append(packet["operation"])
         reached.set()
         await release.wait()
-        if len(calls) == 2:
-            if changes_twice:
-                c._state.device_health["printer"] = "offline"
-            data = {"kind":"clarify","language":"ko","summary":"가용 장비 보고를 확인해 주세요.","graph_id":None,"steps":[]}
-        else:
-            data = authored("printer_pipeline",["idle","specimen","complete"],"제작 검토")
-            data["graph_edit"] = MODEL_GRAPHS["printer_pipeline"]
-        return SimpleNamespace(text=json.dumps(data), model="recorded"), "ok"
-    monkeypatch.setattr(c,"_complete_live_planning_prompt",model)
+        if changes_twice:
+            c._state.device_health["printer"] = "offline"
+        data = {"kind":"clarify","language":"ko","examples":[],"explanation":"가용 장비 보고를 확인해 주세요."}
+        return SimpleNamespace(text=json.dumps(data), model="recorded",
+            raw={"ax4lab_delivery":{"provider":"vllm","model":"recorded","endpoint":"endpoint:local-main","response_id":"fixture"}})
+    monkeypatch.setattr(AgentContext, "complete", model)
     task = asyncio.create_task(turn(c,"장비에 맞는 실험 경로를 설계해 줘","design_experiment_route",c._planning_intake_scope()))
     await asyncio.wait_for(reached.wait(), 8)
     now=time.time()
@@ -219,12 +225,10 @@ async def test_report_changes_during_generation_discard_stale_reply(monkeypatch,
     assert scoped_reports(c,["equipment_agent"])["equipment_agent"]["compression"]["status"] == "unknown"
     release.set()
     result = await task
-    assert calls == ["initial_request","environment_changed"]
-    if changes_twice:
-        assert not result["ok"] and c._planning_pending_request() is None
-    else:
-        draft = c._planning_pending_request()["request"]["draft"]
-        assert result["ok"] and draft["kind"] == "clarify" and draft["revision"] == 1 and not draft["stages"]
+    # Current v5 rejects stale evidence; it cannot silently re-author using different inputs.
+    assert calls == ["interpret_experiment_behavior"]
+    assert not result["ok"] and c._planning_pending_request() is None
+    assert "changed" in result["message"]
     assert "route_design_activity" not in result["session"]["state"]
     report["run_id"]="another-run"
     assert scoped_reports(c,["equipment_agent"]) == {}

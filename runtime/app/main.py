@@ -81,6 +81,7 @@ from agents.equipment.agent import LabEquipmentAgent
 from app.planning_recovery import ResearchRecoveryConflict
 from experiments.llambo import Study as LLAMBOStudy
 from app.live_presentation import manifest_presentation, validate_live
+from app import live_canvas
 from app.bootstrap import load_runtime
 from graphs import ATRLangGraphCompiler, GraphConfig, GraphVersionStore, HandlerRegistry, ModuleConfig, ModuleConfigStore, load_graph_config
 from graphs import review_catalog
@@ -785,6 +786,7 @@ from app import session_context
 from app.chat_attachment import AttachmentInput
 from app.chat_attachment_routes import LiveMessageRoute, submit_attachment
 from app.live_conversation import register as register_live_conversation
+from app.experimental_planning import register as register_experimental_planning
 
 live_messages = APIRouter(route_class=LiveMessageRoute)
 from device_bridges.serial_communication.host import install_serial_workspace
@@ -3063,6 +3065,53 @@ async def vision_utm_device_bridge_gui(request: Request) -> HTMLResponse:
         name="vision_utm_device_bridge.html",
         context={"title": "Vision Camera Device Bridge"},
     )
+
+
+def _canvas_request(body=None, *, save=False):
+    catalog = live_canvas.catalog_for(RUNTIME_MODULE_ROOT.parent)
+    root = controller._paths.memory_root
+    try:
+        if body is None:
+            return live_canvas.read_profiles(root, catalog)
+        return live_canvas.edit(root, catalog, body, save=save)
+    except live_canvas.Conflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except (OSError, RecursionError, TypeError, json.JSONDecodeError) as exc:
+        raise HTTPException(503, "Canvas storage unavailable") from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.get("/api/live-canvas")
+def get_live_canvas():
+    return _canvas_request()
+
+
+async def _canvas_body(request: Request):
+    if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+        raise HTTPException(415, "Expected a JSON layout")
+    raw = bytearray()
+    async for part in request.stream():
+        if len(raw) + len(part) > 65536:
+            raise HTTPException(413, "Canvas exceeds 64 KiB")
+        raw.extend(part)
+    try:
+        data = json.loads(raw)
+    except (ValueError, RecursionError) as exc:
+        raise HTTPException(422, "Invalid JSON layout") from exc
+    if not isinstance(data, dict):
+        raise HTTPException(422, "Expected a layout object")
+    return data
+
+
+@app.post("/api/live-canvas/validate")
+def validate_live_canvas(body: dict = Depends(_canvas_body)):
+    return _canvas_request(body)
+
+
+@app.put("/api/live-canvas")
+def save_live_canvas(body: dict = Depends(_canvas_body)):
+    return _canvas_request(body, save=True)
 
 
 @app.get("/ide", response_class=HTMLResponse)
@@ -19833,6 +19882,7 @@ async def post_planning_message(req: PlanningMessageRequest) -> dict[str, object
 
 
 register_live_conversation(live_messages, lambda: controller)
+register_experimental_planning(live_messages, lambda: controller)
 app.include_router(live_messages)
 
 
