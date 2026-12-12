@@ -14,8 +14,12 @@ scope:
   - isaac_sidecars
 summary: Current LeRobot bridge contract for profiles, devices, cameras, teleoperation, recording, training, rollout, visualization, and Isaac sidecars.
 source_of_truth:
+  - runtime/web/static/manipulation_bridge.js
+  - runtime/device_bridges/lerobot/task_workspace.py
+  - runtime/agents/manipulation/saved_task.py
   - runtime/device_bridges/lerobot/bridge.py
   - runtime/device_bridges/lerobot/module.py
+  - runtime/device_bridges/lerobot/manipulation_api.py
   - runtime/device_bridges/isaac_lab_synthetic.py
   - runtime/device_bridges/isaac_lab_hdf5.py
   - runtime/device_bridges/isaac_lab_joint_replay_mimic.py
@@ -24,8 +28,8 @@ source_of_truth:
   - runtime/app/main.py
   - runtime/scripts/lerobot_managed_replay.py
   - runtime/utils/utm_clear_cycle.py
-last_verified: 2026-09-29
-verified_against: dd0d772
+last_verified: 2026-12-12
+verified_against: c0eaebc + Manipulation Bridge integration working tree
 related_docs:
   - system/device_bridges/README.md
   - system/agents/manipulation_agent.md
@@ -35,15 +39,57 @@ related_docs:
 supersedes: []
 -->
 
-Verification scope: full-document read and static source/configuration inspection
+The serving checkout links to the consolidated provider outside this tree.
+Provider implementation files in that checkout include
+
+- `runtime/device_bridges/lerobot/providers/rebot/provider.py`
+
+Earlier verification scope: full-document read and static source/configuration inspection
 at `dd0d772`; no hardware, model-provider or service execution. Dated test and
 physical-evidence entries below retain their original scope and are not rerun claims.
 
-# LeRobot Bridge Reference
+# Manipulation Bridge Reference (LeRobot compatibility)
 
 <img src="../../runtime/web/static/workspace_icons/lerobot.webp" width="96" alt="Manipulation Workspace icon">
 
 Main GUI: **Manipulation · Workspace** opens the manipulation workspace in a separate window.
+
+## Consolidated Manipulation Boundary
+
+The display name is **Manipulation Bridge**. Package `lerobot@1.0.0`, resource
+`lerobot.bridge`, legacy APIs, configuration and agent dependencies remain intact.
+The LeRobot workspace adds **Tasks · Vision · Workcell**, driven by
+`GET /api/manipulation/capabilities`. It links to the existing task editor at
+`/manipulation/tasks/`, individual model/STL/camera managers and Virtual Lab.
+Browser code calls declared HTTP endpoints only; it cannot import a provider,
+read state files, launch processes or create another hardware owner.
+
+`/api/manipulation/*` relays task, revision, run, MTC, recovery, teaching, camera,
+model and STL operations to the existing console. Workcell aliases reuse the
+existing alignment handlers. A lost command acknowledgement returns an error;
+the adapter does not replay a command or switch from Isaac to physical.
+Service lifecycle operations are explicit `POST /api/manipulation/services/{id}/{action}`
+requests. Discovery and visiting the workspace never start a service or enable torque.
+
+Rebot source now lives under `runtime/device_bridges/lerobot/providers/rebot/`.
+The local profile chooses the active runtime; importing the source is not a
+physical runtime cutover. See the [migration runbook](../hardware/manipulation_bridge_migration.md).
+The 2026-12-11 verification covers the new boundary only; older hardware evidence
+below is historical and is not a claim that this migration ran a robot cycle.
+
+### Task selection and evidence
+
+Open **Tasks · Vision · Workcell** on `/lerobot`. Inspect the separate service
+states and select a saved revision and execution target. Copying a binding and
+exporting receipts are read-only. **Open selected task** follows the task ID and
+target to the editor. The binding pins the displayed revision for research.
+Check the current revision in the editor if the task changed. The editor uses English display labels for
+legacy templates. IDs, saved names, revisions, imported XML and user data
+retain their original values. The managed editor uses `/api/manipulation`.
+A standalone console uses its own `/api` on the configured task host.
+
+See the [operator guide](../hardware/manipulation_bridge_migration.md) for
+the saved-task contract, service ownership, evidence and rollback steps.
 
 ## Status at a Glance
 

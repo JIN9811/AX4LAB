@@ -53232,8 +53232,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "18b49aee4546716c934eb38b029432aee42ac929ee0cd8d5f33104a396899a2b",
-          "size": 9457,
+          "sha256": "63e3b86dac4bd31749a3d09043ab19078359c000d82ef0b8933e9041a85cd565",
+          "size": 10044,
           "mode": "100644"
         }
       },
@@ -53512,8 +53512,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "size": 117546,
-          "sha256": "98541026d3768eb8a8f3d352dbacf2254dc82f971632525b8e06d6af538ac9b2",
+          "sha256": "8262f480f4a0bfc2234d26ce426d30f6174838b4e19e403ae6a698fdeae48b24",
+          "size": 118451,
           "mode": "100644"
         }
       },
@@ -54944,8 +54944,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "764422b2b2d2d4a10c3d58e7952d3cde0e42f9a1dcb44929cba03f8a05ad391a",
-          "size": 288151,
+          "sha256": "5b346c3516b05622333cb12084a7fb712de4d89f9a1e3c032efa8b4fcb358e12",
+          "size": 289279,
           "mode": "100644"
         }
       },
@@ -54980,9 +54980,9 @@
           "mode": "100644"
         },
         "current_identity": {
-          "mode": "100644",
-          "sha256": "af479a9c5833ce2cd550e4405850740b7276b7587a9f9f9768d9c6e1036381b1",
-          "size": 86879
+          "sha256": "58df741b7262f9c1fd5dad20d37608d62f84d2132ab96a02fa825035f2765012",
+          "size": 89981,
+          "mode": "100644"
         }
       },
       "runtime/agents/analysis/loading_curve.py": {
@@ -56542,6 +56542,282 @@
         "current_identity": {
           "sha256": "5a8004047ee9f3416a399b47266aefc16052e3c5ccc6b305f9f510d34d3df3d3",
           "size": 15197,
+          "mode": "100644"
+        }
+      },
+      "system/agents/manipulation_agent.md": {
+        "previous_identity": {
+          "sha256": "0e2c7d36c5630dd7b5f2a884150beb20f5cdc18027df7ff63e2de16eb5b897f9",
+          "size": 41338,
+          "mode": "100644"
+        },
+        "current_identity": {
+          "sha256": "459068b9ce5f1292db1f7c63c063b32abe31c05d3cd83cfbb5a1bd04ee5340b0",
+          "size": 42270,
+          "mode": "100644"
+        }
+      },
+      "system/agents/analysis_agent.md": {
+        "previous_identity": {
+          "sha256": "5337a2e66829045faaec2161705a3c0904f69f6cdbcc1a21ecdcbe3f42b877de",
+          "size": 14654,
+          "mode": "100644"
+        },
+        "current_identity": {
+          "sha256": "b11a92a43d9dc61492b7e7030d5908dc9c120acf3259b5d4051b010a079c6ae7",
+          "size": 15622,
+          "mode": "100644"
+        }
+      },
+      "system/device_bridges/lerobot_bridge.md": {
+        "previous_identity": {
+          "sha256": "4865239cb2e1f3b59bd5a8d41eb912e63e7be7ed2fbecdd690bc1a3091e90c66",
+          "size": 20792,
+          "mode": "100644"
+        },
+        "current_identity": {
+          "sha256": "5105dd0052566149abea66452a494fe18d25e87e9e994a0ab9aa21e766c75744",
+          "size": 23680,
+          "mode": "100644"
+        }
+      },
+      "system/agents/agent_api_connection_matrix.md": {
+        "previous_identity": {
+          "sha256": "62306827b8e337bdbf2951380d9678348baad097c58ea8453c450bad01a6c025",
+          "size": 34361,
+          "mode": "100644"
+        },
+        "current_identity": {
+          "sha256": "3cfdf2a3fb30552f5be25b25e504eea7e92bbd67a612a579a9a3578b6d228de5",
+          "size": 35295,
+          "mode": "100644"
+        }
+      },
+      "system/device_bridges/bridge_api_connection_matrix.md": {
+        "previous_identity": {
+          "sha256": "6134bcd3f3f0f1495e85eb157b098f3de03415384e65ac9a46fa4eef49e02935",
+          "size": 18584,
+          "mode": "100644"
+        },
+        "current_identity": {
+          "sha256": "d7e148a4732c9e44c2fac4194b4ffda1257ad4dd1db7edd067893fc65dfdb625",
+          "size": 19639,
+          "mode": "100644"
+        }
+      },
+      "system/agents/assets/figures/analysis_01_closed_loop_handoffs.dot": {
+        "previous_identity": {
+          "sha256": "27594a892b47686093201eacdd40f28afc38fc5e4922e06b84f8dcc574b842cb",
+          "size": 1040,
+          "mode": "100644"
+        },
+        "current_identity": {
+          "sha256": "d6ba94dc323acfb6dec47178329fe57e5c4b58eee16cff8cd85c16d3a30dd4d6",
+          "size": 1168,
+          "mode": "100644"
+        }
+      },
+      "system/agents/assets/figures/analysis_01_closed_loop_handoffs.svg": {
+        "previous_identity": {
+          "sha256": "d56c2e748ec9e9173db706cc1569371cad3e3e887d2d73d101871a16316e34bd",
+          "size": 6944,
+          "mode": "100644"
+        },
+        "current_identity": {
+          "sha256": "a4f330db7ae397c695d4073e2a6d1394182569fb1e032cfdb06c6741db831609",
+          "size": 7762,
+          "mode": "100644"
+        }
+      },
+      "system/agents/assets/figures/analysis_02_execution_effect_boundary.dot": {
+        "previous_identity": {
+          "sha256": "fe5d6eb17e45d0639cb4d9cf65c8f1e6b9612399a2eeb204a70a16a22c395371",
+          "size": 1334,
+          "mode": "100644"
+        },
+        "current_identity": {
+          "sha256": "e12d2374cb116fcefb57b366a03e7131104e61aeb251499a59840bcb51447892",
+          "size": 1469,
+          "mode": "100644"
+        }
+      },
+      "system/agents/assets/figures/analysis_02_execution_effect_boundary.svg": {
+        "previous_identity": {
+          "sha256": "3d15f098a79596ac03cbd9ed66d698e6df4eb4383fbb0a1071d73d6945ee4449",
+          "size": 9406,
+          "mode": "100644"
+        },
+        "current_identity": {
+          "sha256": "340f0fc37e05e88dc4b504eaecde2a2384fbbae0954eb03216c5012bab5fa334",
+          "size": 10286,
+          "mode": "100644"
+        }
+      },
+      "system/agents/assets/figures/analysis_03_api_connection_architecture.dot": {
+        "previous_identity": {
+          "sha256": "373e6ebe7ebd244faded8f0aabe0b898b8e7a6d9cebd0bdb363c2993def8b27b",
+          "size": 1039,
+          "mode": "100644"
+        },
+        "current_identity": {
+          "sha256": "d9b270631af1ec570de7bf9d325ecad6aece5bf9e551ea2b013f0c851eab151c",
+          "size": 1195,
+          "mode": "100644"
+        }
+      },
+      "system/agents/assets/figures/analysis_03_api_connection_architecture.svg": {
+        "previous_identity": {
+          "sha256": "b3a27d418a9fd9155addbe5038a43a8e16d7508301aca24b7ebfe286805f5e97",
+          "size": 7298,
+          "mode": "100644"
+        },
+        "current_identity": {
+          "sha256": "db74a15b7dd0fbf7bc38f0a986d20e8e39b630cdbfec92b8b83e9ccb1ba6fd1c",
+          "size": 8245,
+          "mode": "100644"
+        }
+      },
+      "system/agents/assets/figures/manipulation_01_closed_loop_handoffs.dot": {
+        "previous_identity": {
+          "sha256": "28f6dd63773b713593bae7bf255650549ae52a229e7c587049fd06892c78623e",
+          "size": 2594,
+          "mode": "100644"
+        },
+        "current_identity": {
+          "sha256": "9f3771b51bed7fa8a9c88c73f8fbc26ef02eeb0acf5ea726a8ec75b43f1a9b6f",
+          "size": 2703,
+          "mode": "100644"
+        }
+      },
+      "system/agents/assets/figures/manipulation_01_closed_loop_handoffs.svg": {
+        "previous_identity": {
+          "sha256": "06066787d8b5399aa5a8cf3fc2a0a465845333d625aa124a6e4b0788ebc80e41",
+          "size": 17632,
+          "mode": "100644"
+        },
+        "current_identity": {
+          "sha256": "5d2df5a4b676c48844c7d027497f13888f81bce354c1f0760a0681b3a2cf758a",
+          "size": 19024,
+          "mode": "100644"
+        }
+      },
+      "system/agents/assets/figures/manipulation_02_execution_effect_boundary.dot": {
+        "previous_identity": {
+          "sha256": "553fec4dddbee8472eb241b01bc4cce479d18763ba91f00566f807d5a099ee87",
+          "size": 2153,
+          "mode": "100644"
+        },
+        "current_identity": {
+          "sha256": "125ec4d075799b90a9e3d91cc75a395a39ddc6e9c857d8ef6b8f08e105ecc9d4",
+          "size": 2253,
+          "mode": "100644"
+        }
+      },
+      "system/agents/assets/figures/manipulation_02_execution_effect_boundary.svg": {
+        "previous_identity": {
+          "sha256": "5fbf47613bef0d51dfc13ba2ae1db46c6ea8a021352e54905379dd90d1d5f6fb",
+          "size": 13909,
+          "mode": "100644"
+        },
+        "current_identity": {
+          "sha256": "fdb09173635339f7f650ee6bbca880fa1137295cc55e61176161384d88154379",
+          "size": 15026,
+          "mode": "100644"
+        }
+      },
+      "system/agents/assets/figures/manipulation_03_api_connection_architecture.dot": {
+        "previous_identity": {
+          "sha256": "861f73e30f7dde7e0d12b1642c8680d1d4289b0cf4f6836572487cc411ba06bc",
+          "size": 2221,
+          "mode": "100644"
+        },
+        "current_identity": {
+          "sha256": "1bd8df1e183d04837d153ea64238624a466f414db7940ced8ba61deee5e71524",
+          "size": 2334,
+          "mode": "100644"
+        }
+      },
+      "system/agents/assets/figures/manipulation_03_api_connection_architecture.svg": {
+        "previous_identity": {
+          "sha256": "1117f4b71fe6416be8a9b742b12a00920e976bb1a2b67f13a025c7bda4e79a3c",
+          "size": 13658,
+          "mode": "100644"
+        },
+        "current_identity": {
+          "sha256": "7018f2a57abf04f4dd85aebb15204b5853cc1ec4a5ba4943aadd412fc617ab96",
+          "size": 14806,
+          "mode": "100644"
+        }
+      },
+      "system/device_bridges/assets/figures/lerobot_01_system_handoffs.dot": {
+        "previous_identity": {
+          "sha256": "c20dc31d095e512ede775f73a0938560882a5004e5cd01e7c6d1dc4830620cd6",
+          "size": 2305,
+          "mode": "100644"
+        },
+        "current_identity": {
+          "sha256": "0b2709ca08ef5591cdfd0d7b549db4a5227058fe89c8ecd6b411061ea341f355",
+          "size": 2404,
+          "mode": "100644"
+        }
+      },
+      "system/device_bridges/assets/figures/lerobot_01_system_handoffs.svg": {
+        "previous_identity": {
+          "sha256": "77b40499d9f43c1f908c2c58a26899fcff40022db974a421536f831ac08c79e9",
+          "size": 13602,
+          "mode": "100644"
+        },
+        "current_identity": {
+          "sha256": "3597ff255f7f9d50abeeae2f3028793b2f4f9fbc060d4e1d5a52d2d862065ecc",
+          "size": 14820,
+          "mode": "100644"
+        }
+      },
+      "system/device_bridges/assets/figures/lerobot_02_execution_effect_boundary.dot": {
+        "previous_identity": {
+          "sha256": "ae0b599883e07fe8ddc75b011d8750782b52d13f8684f8231ac047fe3568fa86",
+          "size": 1871,
+          "mode": "100644"
+        },
+        "current_identity": {
+          "sha256": "c6c1223590dfdc826d774b92fe75f8c056a8509281a37cae5149659b6cfbf95c",
+          "size": 1975,
+          "mode": "100644"
+        }
+      },
+      "system/device_bridges/assets/figures/lerobot_02_execution_effect_boundary.svg": {
+        "previous_identity": {
+          "sha256": "df7b064402ac8890f5b97e588720493747841ac548c6fd4f86539e38ec347844",
+          "size": 11581,
+          "mode": "100644"
+        },
+        "current_identity": {
+          "sha256": "80f565d3fe8a95665b4f44e632257bec26c9f29b012f09479b6022db532e71f8",
+          "size": 12778,
+          "mode": "100644"
+        }
+      },
+      "system/device_bridges/assets/figures/lerobot_03_api_connection_architecture.dot": {
+        "previous_identity": {
+          "sha256": "b1f1c85d0063ffd1923a6c08017134cce091e878222515630cab13bf6298e85d",
+          "size": 1817,
+          "mode": "100644"
+        },
+        "current_identity": {
+          "sha256": "9beaeeadac38f45a8e291caca0ca2ad0dc5e603ff8c16ad773aac6faeddcf5ff",
+          "size": 1933,
+          "mode": "100644"
+        }
+      },
+      "system/device_bridges/assets/figures/lerobot_03_api_connection_architecture.svg": {
+        "previous_identity": {
+          "sha256": "7f80625b7f0846846ac556de2eddaa16f8cc5913c2d53ca4575ee3430c01608d",
+          "size": 10893,
+          "mode": "100644"
+        },
+        "current_identity": {
+          "sha256": "b81d90a2ead162e034c05f992ef43c6390a613fdc2cf032e3b8d8294e72a8b66",
+          "size": 12146,
           "mode": "100644"
         }
       }

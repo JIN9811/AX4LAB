@@ -190,6 +190,41 @@ class ObjectiveStore:
             run_path = self.run_objective_dir(run_id) / "evaluations.jsonl"
             self._append_jsonl(run_path, payload)
 
+    def record_evaluation_once(self, evaluation: ObjectiveEvaluation, *, run_id: str) -> ObjectiveEvaluation:
+        """Reconcile the existing global and Run journals without another ledger."""
+        import fcntl
+        payload = {**evaluation.model_dump(mode="json"), 'run_id': run_id}
+        def semantic(row):
+            return {k: v for k, v in row.items() if k not in {'created_at', 'evaluation_id'}}
+        def find(stream):
+            stream.seek(0)
+            found = None
+            for line in stream:
+                row = json.loads(line)  # An interrupted write requires reconciliation, never append through it.
+                if row.get('run_id') == run_id and row.get('observation_id') == evaluation.observation_id:
+                    if semantic(row) != semantic(payload):
+                        raise ObjectiveConflict('Observation already exists with different source evidence')
+                    found = row
+            return found
+        def append(stream, row):
+            stream.seek(0, os.SEEK_END)
+            stream.write(json.dumps(row, ensure_ascii=False) + '\n')
+            stream.flush()
+            os.fsync(stream.fileno())
+        with self.evaluations_path.open('a+', encoding='utf-8') as global_stream:
+            fcntl.flock(global_stream, fcntl.LOCK_EX)
+            saved = find(global_stream)
+            run_path = self.run_objective_dir(run_id) / 'evaluations.jsonl'
+            with run_path.open('a+', encoding='utf-8') as run_stream:
+                fcntl.flock(run_stream, fcntl.LOCK_EX)
+                mirrored = find(run_stream)
+                chosen = saved or mirrored or payload
+                if saved is None:
+                    append(global_stream, chosen)
+                if mirrored is None:
+                    append(run_stream, chosen)
+            return ObjectiveEvaluation.model_validate({k: v for k, v in chosen.items() if k != 'run_id'})
+
     def list_evaluations(self, *, objective_hash: str = "", run_id: str = "") -> list[dict[str, Any]]:
         records = self._read_jsonl(self.evaluations_path)
         if objective_hash:

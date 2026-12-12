@@ -33,6 +33,8 @@ async def request_attention(state, ctx, agent_id, checkpoint):
     try:
         result = callback({"type": "agent.attention_requested", "payload": {
             "schema": "agent_attention.v1", "run_id": state.run_id,
+            "specimen_id": spec.get("specimen_id") or "",
+            "layout_digest": state.run_metadata.get("live_presentation_id") or "",
             "loop_index": state.loop_count, "invocation_id": key,
             "attention_id": key, "module_id": agent_id, "agent_id": agent_id,
             "checkpoint": checkpoint, "view_action": action, "status": "attention",

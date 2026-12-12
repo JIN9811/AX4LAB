@@ -74,9 +74,12 @@ from mcp_tools.lerobot_schemas import IsaacLabSyntheticRequest
 
 from agents.manipulation.agent import ManipulationAgent
 from device_bridges.lerobot.task_console import CONSOLE_URL as B601_CONSOLE_URL, router as b601_console_router
+from device_bridges.lerobot.manipulation_api import router as manipulation_bridge_router
+from device_bridges.lerobot.task_workspace import router as manipulation_workspace_router
 from agents.bo.agent import BOAgent
 from agents.equipment.agent import LabEquipmentAgent
 from app.planning_recovery import ResearchRecoveryConflict
+from app.live_presentation import manifest_presentation, validate_live
 from app.bootstrap import load_runtime
 from graphs import ATRLangGraphCompiler, GraphConfig, GraphVersionStore, HandlerRegistry, ModuleConfig, ModuleConfigStore, load_graph_config
 from graphs import review_catalog
@@ -219,6 +222,8 @@ app.add_middleware(ViewerStreamShutdown)
 app.state.specimen_pose_server_started_at_ms = int(time.time() * 1000)
 templates = Jinja2Templates(directory=str(resolve_runtime_path("web/templates", paths=RUNTIME_PATHS)))
 app.include_router(b601_console_router)
+app.include_router(manipulation_bridge_router)
+app.include_router(manipulation_workspace_router)
 DISCONNECTED_LAB_ENABLED = verification_kit_enabled()
 if DISCONNECTED_LAB_ENABLED:
     from app.disconnected_lab import make_router as disconnected_lab_router
@@ -774,7 +779,8 @@ def _public_wandb_local_api_key_settings(settings: dict[str, Any]) -> dict[str, 
 from app.run_review_routes import review_router
 from utils.run_review import RunReviewRecorder
 
-app.include_router(review_router(controller._deps.run_root, templates, paths=RUNTIME_PATHS))
+app.include_router(review_router(controller._deps.run_root, templates, paths=RUNTIME_PATHS,
+                                 module_lookup=_installed_agent_module))
 from app.live_fullscreen import router as live_fullscreen_router
 app.include_router(live_fullscreen_router)
 from app import session_context
@@ -785,6 +791,7 @@ live_messages = APIRouter(route_class=LiveMessageRoute)
 from device_bridges.serial_communication.host import install_serial_workspace
 existing_serial_owner = install_serial_workspace(app, RUNTIME_PATHS, templates)
 controller._deps.agent_context.tools.register_resource("serial.equipment_owner", existing_serial_owner)
+controller._deps.agent_context.tools.register_resource("serial.existing_owner", existing_serial_owner)
 from app.sea_design_review import select_draft
 from workspaces.design.host import install_design_workspace
 install_design_workspace(app, RUNTIME_PATHS, templates,
@@ -2822,8 +2829,8 @@ async def lerobot_gui(request: Request) -> HTMLResponse:
         request=request,
         name="lerobot.html",
         context={
-            "title": "LeRobot ROBOTIS GUI",
-            "b601_console_url": B601_CONSOLE_URL,
+            "title": "Manipulation Bridge",
+            "b601_console_url": "/manipulation/tasks",
             "isaac_resources": _lerobot_bridge().isaac_resource_defaults(),
             "trace_run": _current_run_id() if DISCONNECTED_LAB_ENABLED else None,
         },
@@ -3489,8 +3496,13 @@ def _guardian_status_payload(run_id: str | None = None, *, snapshot: dict[str, o
     state = snapshot.get("state", {}) if isinstance(snapshot.get("state"), dict) else {}
     active_run_id = str(state.get("run_id") or _current_run_id() or "")
     requested_run_id = str(run_id or active_run_id)
-    if requested_run_id and requested_run_id != active_run_id and not _safe_run_dir(requested_run_id).exists():
+    historical = bool(requested_run_id and requested_run_id != active_run_id)
+    if historical and not _safe_run_dir(requested_run_id).exists():
         raise HTTPException(status_code=404, detail=f"Unknown run_id={requested_run_id}")
+    if historical:
+        # The current controller cannot attest to another run's instruments or gates.
+        state = {}
+        snapshot = {}
     metadata = state.get("run_metadata", {}) if isinstance(state.get("run_metadata"), dict) else {}
 
     gates = [dict(item) for item in metadata.get("guardian_gates", []) if isinstance(item, dict)] if isinstance(metadata.get("guardian_gates"), list) else []
@@ -3702,16 +3714,25 @@ def _guardian_status_payload(run_id: str | None = None, *, snapshot: dict[str, o
         "source": "run_metadata.safety_budget|current_experiment_spec.constraints|runtime_counts",
     }
 
-    now_iso = datetime.now(timezone.utc).isoformat()
     device_health = state.get("device_health", {}) if isinstance(state.get("device_health"), dict) else {}
+    observation = metadata.get("guardian_health_observation")
+    # Guardian samples before counting completion. Keep that sample in the final
+    # report, but never carry it into a subsequent Design cycle.
+    if not isinstance(observation, dict) or not (
+        observation.get("loop_id") == loop_count
+        or (state.get("stage") == "complete" and observation.get("completed_cycle") == loop_count)
+    ):
+        observation = {}
+    observed = observation.get("states") if isinstance(observation.get("states"), dict) else {}
     heartbeat_rows: list[dict[str, object]] = []
-    for device_id, bridge_state in sorted(device_health.items()):
+    for device_id, bridge_state in sorted({**observed, **device_health}.items()):
         device_key = str(device_id)
         latest_alert = next(
             (
                 item
                 for item in reversed(hardware_alerts)
-                if str(item.get("device_class") or item.get("device_id") or item.get("workspace") or "").lower() == device_key.lower()
+                if hardware_alert_is_active(item)
+                and str(item.get("device_class") or item.get("device_id") or item.get("workspace") or "").lower() == device_key.lower()
             ),
             {},
         )
@@ -3726,7 +3747,18 @@ def _guardian_status_payload(run_id: str | None = None, *, snapshot: dict[str, o
             ),
             {},
         )
-        status_text = str(bridge_state or "unknown")
+        measured_at = ""
+        if isinstance(bridge_state, dict):
+            measured_at = bridge_state.get("observed_at") or ""
+            status_text = ("failed" if bridge_state.get("ok") is False or bridge_state.get("failure_code")
+                           else str(bridge_state.get("state") or bridge_state.get("status") or "unknown"))
+        else:
+            status_text = str(bridge_state or "unknown")
+        if device_id in observed and (device_id not in device_health or status_text.lower() in {"ready", "ok", "healthy"}):
+            status_text = observed[device_id]
+            measured_at = observation.get("observed_at") or ""
+        elif observation and device_id not in observed and status_text.lower() in {"ready", "ok", "healthy"}:
+            status_text, measured_at = "unknown", ""
         alert_blocks = isinstance(latest_alert, dict) and bool(latest_alert.get("blocks_workflow"))
         heartbeat_status = (
             "blocked"
@@ -3740,7 +3772,7 @@ def _guardian_status_payload(run_id: str | None = None, *, snapshot: dict[str, o
                 "device_id": device_key,
                 "bridge_state": status_text,
                 "heartbeat_status": heartbeat_status,
-                "last_heartbeat": str(latest_alert.get("created_at") or latest_tool.get("created_at") or now_iso) if isinstance(latest_alert, dict) else now_iso,
+                "last_heartbeat": str(measured_at),
                 "last_command": str(latest_tool.get("tool") or latest_alert.get("tool") or latest_alert.get("component") or "runtime snapshot") if isinstance(latest_tool, dict) else "runtime snapshot",
                 "last_alert_id": str(latest_alert.get("alert_id") or "") if isinstance(latest_alert, dict) else "",
             }
@@ -3751,7 +3783,7 @@ def _guardian_status_payload(run_id: str | None = None, *, snapshot: dict[str, o
                 "device_id": "runtime",
                 "bridge_state": "unknown",
                 "heartbeat_status": "review",
-                "last_heartbeat": now_iso,
+                "last_heartbeat": "",
                 "last_command": "runtime snapshot",
                 "last_alert_id": "",
             }
@@ -3759,16 +3791,17 @@ def _guardian_status_payload(run_id: str | None = None, *, snapshot: dict[str, o
 
     safe_stop_gates = [gate for gate in gates if str(gate.get("decision") or "") in {"safe_stop", "safe_stop_verified"}]
     safe_stop_requested = bool(state.get("safe_stop_requested") or any(str(gate.get("decision") or "") == "safe_stop" for gate in safe_stop_gates))
-    explicit_safe_stop_verified = bool(metadata.get("safe_stop_verified") or metadata.get("safe_stop_confirmed"))
-    inferred_safe_stop_verified = bool(safe_stop_requested and not bool(snapshot.get("is_running")) and str(state.get("stage") or "").lower() in {"complete", "idle", "guardian", "error"})
-    safe_stop_verified = explicit_safe_stop_verified or inferred_safe_stop_verified or any(str(gate.get("decision") or "") == "safe_stop_verified" for gate in safe_stop_gates)
+    explicit_safe_stop_verified = metadata.get("safe_stop_verified") is True or metadata.get("safe_stop_confirmed") is True
+    latest_verified = bool(safe_stop_gates and safe_stop_gates[-1].get("decision") == "safe_stop_verified")
+    safe_stop_verified = safe_stop_requested and (explicit_safe_stop_verified or latest_verified)
     safe_stop_verification = {
         "schema": "guardian_safe_stop_verification.v1",
         "requested": safe_stop_requested,
         "verified": safe_stop_verified,
         "status": "verified" if safe_stop_requested and safe_stop_verified else "requested_unverified" if safe_stop_requested else "not_requested",
         "latest_gate": gate_row(safe_stop_gates[-1]) if safe_stop_gates else {},
-        "verification_basis": "explicit_metadata" if explicit_safe_stop_verified else "controller_not_running" if inferred_safe_stop_verified else "guardian_gate" if safe_stop_verified else "none",
+        "controller_running": snapshot.get("is_running"),
+        "verification_basis": ("explicit_metadata" if explicit_safe_stop_verified else "guardian_gate") if safe_stop_verified else "none",
     }
 
     latest_contract_artifacts = latest_contract.get("artifact_refs", []) if isinstance(latest_contract, dict) and isinstance(latest_contract.get("artifact_refs"), list) else []
@@ -3792,13 +3825,15 @@ def _guardian_status_payload(run_id: str | None = None, *, snapshot: dict[str, o
 
     open_incidents = [item for item in incidents if str(item.get("status") or "open").lower() not in {"resolved", "closed", "dismissed"}]
     status = "safe_stop" if any(row.get("decision") == "safe_stop" for row in blocked_gate_rows) else "blocked" if blocked_gate_rows or blocked_tool_rows or blocked_hardware_rows else "approval_required" if merged_pending else "warning" if open_incidents or max_score >= 0.35 else "allow"
+    if status == "allow" and observation.get("status") in {"unknown", "fail"}:
+        status = "warning"
     return {
-        "ok": True,
+        "ok": not historical,
         "schema": "guardian_status_report.v1",
         "run_id": requested_run_id or active_run_id,
         "experiment_id": state.get("experiment_id", ""),
         "stage": state.get("stage", ""),
-        "status": status,
+        "status": "unavailable" if historical else status,
         "summary": {
             "risk_score": round(max_score, 4),
             "dominant_risks": dominant_risks,
@@ -3840,6 +3875,7 @@ def _guardian_status_payload(run_id: str | None = None, *, snapshot: dict[str, o
         },
         "device_data_integrity": {
             "device_health": state.get("device_health", {}),
+            "last_observation": observation,
             "live_device_heartbeat": heartbeat_rows,
             "hardware_alert_count": len(hardware_alerts),
             "tool_call_counts": tool_counts,
@@ -4535,10 +4571,10 @@ def _module_ui_payload(module_id: str, *, module_root: Path | None = None) -> tu
         return {}, ""
     try:
         raw = read_yaml(ui_path) or {}
-    except (OSError, yaml.YAMLError):
+    except (OSError, yaml.YAMLError, ValueError, RecursionError):
         return {}, str(ui_path)
     ui = raw.get("ui", raw) if isinstance(raw, dict) else {}
-    return _normalize_module_ui_descriptor(ui if isinstance(ui, dict) else {}), str(ui_path)
+    return _normalize_module_ui_descriptor(ui if isinstance(ui, dict) else {}, owner=safe_module), str(ui_path)
 
 
 _UI_DESCRIPTOR_CHART_ALIASES = {
@@ -5026,9 +5062,16 @@ def _normalize_ui_descriptor_actions(actions: object) -> list[dict[str, Any]]:
     return normalized
 
 
-def _normalize_module_ui_descriptor(ui: dict[str, Any]) -> dict[str, Any]:
+def _normalize_module_ui_descriptor(ui: dict[str, Any], *, owner: str = "", strict: bool = False) -> dict[str, Any]:
     """Normalize module-local UI metadata while keeping it presentation-only."""
     normalized = copy.deepcopy(ui) if isinstance(ui, dict) else {}
+    if "live" in normalized:
+        try:
+            normalized["live"] = validate_live(owner, normalized["live"])
+        except ValueError as exc:
+            if strict:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            normalized.pop("live")
     renderer = _normalize_ui_descriptor_renderer(normalized)
     if renderer:
         normalized["renderer"] = renderer
@@ -5273,22 +5316,30 @@ def _runtime_agent_manifests_payload(graph_id: str | None = None, *, include_una
     from agents.core.orchestrator.capabilities import OwnerCatalog
 
     if graph_id is None:
-        catalog = controller._planning_setup_catalog()
-        config = catalog.graph_config
+        catalog = (getattr(controller, "_execution_owner_catalog", None)
+                   if getattr(controller, "_owner_catalog_run_id", None) == controller._state.run_id else None)
+        if catalog is None and "live_presentation" not in controller._state.run_metadata:
+            catalog = controller._planning_setup_catalog()
+        config = catalog.graph_config if catalog is not None else None
     else:
         config = _load_runtime_graph_config(graph_id)
         catalog = OwnerCatalog(controller._deps.agent_registry, config,
                                graph_root=RUNTIME_MODULE_ROOT.parent).snapshot()
-    bindings = catalog.bindings()
+    presentation = manifest_presentation(controller, catalog, preview=graph_id is not None)
+    # On process restore, only display identities survive. Never reconstruct an
+    # execution catalog (or borrow another graph) from a UI snapshot.
+    restored = {row["module_id"]: row for row in presentation.get("owners", [])} if catalog is None else {}
+    nodes = config.nodes if config else []
+    bindings = catalog.bindings() if catalog is not None else []
     # Presentation/generated adapters are graph modules too, even though they
     # do not register an agent.* owner in the capability catalog.
-    active_modules = {_module_id_from_graph_node_module_id(node.module_id) for node in config.nodes}
+    active_modules = {_module_id_from_graph_node_module_id(node.module_id) for node in nodes} | set(restored)
     bindings_by_node = {row["node_id"]: row for row in bindings if row["role"] != "pre_execution"}
-    module_root = catalog.graph_root / "modules"
+    module_root = catalog.graph_root / "modules" if catalog else RUNTIME_MODULE_ROOT
     modules = _module_payload_by_id(module_root)
-    nodes_by_stage = {str(node.stage): node for node in config.nodes if node.stage}
+    nodes_by_stage = {str(node.stage): node for node in nodes if node.stage}
     nodes_by_module: dict[str, Any] = {}
-    for node in config.nodes:
+    for node in nodes:
         module_id = _module_id_from_graph_node_module_id(node.module_id)
         if module_id and module_id not in nodes_by_module:
             nodes_by_module[module_id] = node
@@ -5302,10 +5353,13 @@ def _runtime_agent_manifests_payload(graph_id: str | None = None, *, include_una
         module = modules.get(module_id, {}) if module_id and module_id != "objective" else {}
         ui, ui_path = _module_ui_payload(module_id, module_root=module_root)
         node = nodes_by_module.get(module_id) or nodes_by_stage.get(stage)
+        if module_id in restored:
+            owner_binding = restored[module_id]["bindings"][0]
+            order = list(restored).index(module_id) + 2
         if owner_binding is not None:
-            node = next((value for value in config.nodes if value.id == owner_binding["node_id"]), node)
+            node = next((value for value in nodes if value.id == owner_binding["node_id"]), node)
         if agent_id not in {"objective", "orchestrator"} and node:
-            order = next(index for index, value in enumerate(config.nodes) if value.id == node.id) + 2
+            order = next(index for index, value in enumerate(nodes) if value.id == node.id) + 2
         metadata = module.get("metadata") if isinstance(module.get("metadata"), dict) else {}
         execution = module.get("execution") if isinstance(module.get("execution"), dict) else {}
         safety = module.get("safety") if isinstance(module.get("safety"), dict) else {}
@@ -5356,7 +5410,7 @@ def _runtime_agent_manifests_payload(graph_id: str | None = None, *, include_una
                            "owner": binding.get("owner", ""), "role": binding.get("role", "core")},
             "safety": safety,
             "editable": bool(module.get("editable", True)) if module else False,
-            "graph_node_id": node.id if node else "",
+            "graph_node_id": node.id if node else binding.get("node_id", ""),
             "graph_node_kind": node.kind if node else "",
             "graph_stage": node.stage if node else stage,
             "graph_position": node.position if node else {},
@@ -5394,7 +5448,7 @@ def _runtime_agent_manifests_payload(graph_id: str | None = None, *, include_una
             label=str(module.get("label") or module_id),
             stage=stage,
             module_id=module_id,
-            order=next((index for index, value in enumerate(config.nodes) if value.id == node.id), len(manifests)) if node else len(manifests),
+            order=next((index for index, value in enumerate(nodes) if value.id == node.id), len(manifests)) if node else len(manifests),
         )
         manifest["id"] = agent_id if agent_id not in seen_agents else f"{agent_id}_module"
         manifests.append(manifest)
@@ -5420,9 +5474,10 @@ def _runtime_agent_manifests_payload(graph_id: str | None = None, *, include_una
         categories[category] = categories.get(category, 0) + 1
     return {
         "ok": True,
-        "graph_id": config.id,
-        "graph_version": config.version,
+        "graph_id": config.id if config else presentation.get("graph_id", ""),
+        "graph_version": config.version if config else "",
         "agents": sorted(manifests, key=lambda item: item["order"]),
+        "presentation": presentation,
         "count": len(manifests),
         "categories": categories,
         "source_endpoints": ["/api/graphs/atr_closed_loop", "/api/modules", "/api/runtime/agent-manifests"],
@@ -5688,12 +5743,22 @@ def _normalized_bridge_manifests(metadata: dict[str, Any], health: dict[str, Any
     """Normalize graph bridge metadata into the shared GUI/IDE registry shape."""
     bridges = metadata.get("device_bridges") if isinstance(metadata.get("device_bridges"), list) else []
     health = health if isinstance(health, dict) else {}
+    from device_bridges.module_discovery import discover_bridge_modules
+    installed = {
+        runtime_id: module.describe()
+        for module in discover_bridge_modules()
+        for runtime_id in module.describe().get("runtime_bridge_ids", [])
+    }
     normalized: list[dict[str, object]] = []
     for index, item in enumerate(bridges):
         bridge = item if isinstance(item, dict) else {}
         bridge_id = str(bridge.get("id") or f"bridge_{index + 1}").strip()
         if not bridge_id:
             continue
+        descriptor = installed.get(bridge_id, {})
+        label = str(bridge.get("label") or bridge_id)
+        if label in descriptor.get("legacy_labels", []) or label == bridge_id:
+            label = descriptor.get("label", label)
         workspace = _bridge_workspace_path(str(bridge.get("workspace") or ""), bridge_id)
         tools = bridge.get("tools", []) if isinstance(bridge.get("tools"), list) else []
         health_default, preflight_default = _bridge_endpoint_defaults(bridge_id, workspace)
@@ -5718,7 +5783,8 @@ def _normalized_bridge_manifests(metadata: dict[str, Any], health: dict[str, Any
         normalized.append(
             {
                 "id": bridge_id,
-                "label": str(bridge.get("label") or bridge_id),
+                "label": label,
+                "module_ui": descriptor.get("ui", {}),
                 "workspace": workspace,
                 "tools": tools,
                 "config": str(bridge.get("config") or ""),
@@ -7444,7 +7510,8 @@ def _require_ide_revision(config: GraphConfig, req: IdeRevisionRequest) -> None:
 async def get_runtime_graph(graph_id: str) -> dict[str, object]:
     """Return one runtime graph config."""
     config = _load_runtime_graph_config(graph_id)
-    return {"ok": True, "graph": config.model_dump(mode="json"), **_ide_revision(config)}
+    revision = _ide_revision(config)
+    return {"ok": True, "graph": config.model_dump(mode="json"), "graph_hash": revision["graph_digest"], **revision}
 
 
 @app.get("/api/handlers")
@@ -7721,7 +7788,7 @@ async def save_runtime_module_ui(module_id: str, req: RuntimeModuleUiSaveRequest
         raise HTTPException(status_code=409, detail="Cannot modify runtime module UI while a run is active.")
     ui_path = _module_ui_path(module_id)
     safe_id = ModuleConfigStore.safe_module_id(module_id)
-    ui = _normalize_module_ui_descriptor(req.ui if isinstance(req.ui, dict) else {})
+    ui = _normalize_module_ui_descriptor(req.ui if isinstance(req.ui, dict) else {}, owner=safe_id, strict=True)
     payload = {"ui": ui}
     ui_path.parent.mkdir(parents=True, exist_ok=True)
     ui_path.write_text(yaml.safe_dump(payload, sort_keys=False, allow_unicode=True), encoding="utf-8")
@@ -19942,11 +20009,17 @@ async def resume_runtime_run(run_id: str) -> dict[str, object]:
     return await controller.resume()
 
 
+def _require_idle_admission() -> None:
+    if controller._admitting_execution:
+        raise HTTPException(status_code=409, detail="Execution admission already in progress.")
+
+
 @app.post("/api/runs/{run_id}/recovery/restore")
 async def restore_error_run_checkpoint(run_id: str) -> dict[str, object]:
     """Restore an integrity-checked error checkpoint without starting execution."""
     from app.run_recovery import restore_checkpoint
     async with controller._error_resume_lock:
+        _require_idle_admission()
         rejection = await controller._plc_service_start_rejection()
         if rejection:
             return rejection
@@ -19960,6 +20033,7 @@ async def restore_error_run_checkpoint(run_id: str) -> dict[str, object]:
 async def restore_printer_wait_checkpoint(run_id: str) -> dict[str, object]:
     from app.printer_wait_recovery import restore_checkpoint
     async with controller._error_resume_lock:
+        _require_idle_admission()
         try:
             return restore_checkpoint(controller, run_id)
         except (ValueError, OSError, KeyError) as exc:
@@ -19970,6 +20044,7 @@ async def restore_printer_wait_checkpoint(run_id: str) -> dict[str, object]:
 async def restore_equipment_selection_checkpoint(run_id: str) -> dict[str, object]:
     from app.equipment_selection_checkpoint import restore_checkpoint
     async with controller._error_resume_lock:
+        _require_idle_admission()
         try:
             return restore_checkpoint(controller, run_id)
         except (ValueError, OSError, KeyError) as exc:

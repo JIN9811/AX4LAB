@@ -213,6 +213,7 @@ function recoverAgentAttentionRequest(events, session = liveLastSession) {
 
 function selectAgentOnAttentionRequest(event) {
   if (String(event?.event_type || event?.type || "") !== "agent.attention_requested") return;
+  if (typeof window !== "undefined" && window.AX4LABReplay) return;
   const payload = event.payload || {};
   const runId = String(event.run_id || payload.run_id || "");
   if (!runId || runId !== liveCurrentRunId()) return;
@@ -223,16 +224,26 @@ function selectAgentOnAttentionRequest(event) {
     analysis: {handoff: "report"}, knowledge: {handoff: "report"}, bo: {handoff: "report"},
   };
   const agent = payload.agent_id;
-  const action = rules[agent]?.[payload.checkpoint];
+  const view = typeof window !== "undefined" && window.AX4LABLivePresentation;
+  const layout = view?.current?.();
+  const declared = layout ? view.attention(layout,agent,payload.checkpoint) : undefined;
+  const action = declared === undefined ? rules[agent]?.[payload.checkpoint] : declared;
   if (!action || action !== payload.view_action || payload.presentation_only !== true) return;
-  const key = String(payload.attention_id || "");
+  const digest = liveLastSession.state?.run_metadata?.live_presentation_id;
+  if ((layout || digest || payload.layout_digest) && (layout?.source !== "run" || !digest
+      || Number(payload.loop_index) !== Number(liveLastSession.state?.loop_count || 0)
+      || payload.specimen_id !== (liveLastSession.state?.current_experiment_spec?.specimen_id || "")
+      || payload.layout_digest !== digest || layout.layout_digest !== digest
+      || (payload.graph_hash && payload.graph_hash !== layout.graph_hash))) return;
+  const scope = typeof liveScopeKey === "function" ? liveScopeKey() : "";
+  const key = payload.attention_id ? scope + String(payload.attention_id) : "";
   if (!key || liveAttentionSeen.has(key)) return;
   const timestamp = Date.parse(event.timestamp || event.ts || "");
   if (Number.isFinite(timestamp) && Date.now() - timestamp > 30000) return;
   if (Number(payload.loop_index) < Number(liveLastSession.state?.loop_count || 0)) return;
   liveAttentionSeen.add(key);
   if (liveAttentionSeen.size > 128) liveAttentionSeen.delete(liveAttentionSeen.values().next().value);
-  livePendingAgentAttention = {runId, agent, action, selected: false, deadline: Date.now() + 10000};
+  livePendingAgentAttention = {runId, scope, agent, action, selected: false, deadline: Date.now() + 10000};
   applyPendingAgentAttention();
   refreshPlanningState({background: true}).then(applyPendingAgentAttention).catch(() => {});
 }
@@ -240,6 +251,17 @@ function selectAgentOnAttentionRequest(event) {
 function applyPendingAgentAttention() {
   const pending = livePendingAgentAttention;
   if (!pending) return;
+  if ((pending.scope && pending.scope !== liveScopeKey()) ||
+      (typeof document !== "undefined" && (document.activeElement?.matches?.("input,textarea,select,[contenteditable=true]")
+        || document.querySelector?.('[data-history-pinned="true"]')))) {
+    livePendingAgentAttention = null;
+    return;
+  }
+  if (typeof planningMessageInput !== "undefined" && planningMessageInput &&
+      (planningMessageInput.value.trim() || document.activeElement === planningMessageInput)) {
+    livePendingAgentAttention = null;
+    return;
+  }
   if (pending.runId !== liveCurrentRunId() || Date.now() > pending.deadline
       || (pending.selected && liveSelectedAgent !== pending.agent)) {
     livePendingAgentAttention = null;
@@ -285,6 +307,8 @@ let liveRunEvents = [];
 let liveRunArtifacts = [];
 let liveDesignEvidenceCache = { runId: "", records: {}, fetched: new Set(), pending: false };
 let liveGraphPayload = null;
+let liveDetailVersion = 0;
+let liveSessionRequestVersion = 0;
 let liveUtmRuntimeStatus = null;
 let liveUtmRuntimeGraph = null;
 let liveUtmRuntimeFrame = null;
@@ -646,6 +670,10 @@ function applyLiveAgentManifest(payload) {
     if (objective) normalized.unshift(objective);
   }
   LIVE_AGENTS = normalized;
+  if (typeof window !== "undefined" && window.AX4LABLivePresentation) {
+    window.AX4LABLivePresentation.sync(liveLastSession, payload.presentation || null);
+    invalidateLiveCenterRender("report");
+  }
   liveAgentManifestStatus = { ok: true, source: "/api/runtime/agent-manifests", error: "", graphId: payload.graph_id || "", stale: false };
   if (!knownLiveAgent(liveSelectedAgent)) liveSelectedAgent = "orchestrator";
   return true;
@@ -730,6 +758,7 @@ function liveAgentModuleHostServices() {
     renderDashboardMetric,
     renderAnalysisTrustScore,
     renderAnalysisCurveOverlay,
+    hasStressStrain: analysis => analysisStressStrainPoints(analysis).length >= 2,
     renderAnalysisMetricBars,
     renderAnalysisQualityDonut,
     renderAnalysisProvenance,
@@ -937,13 +966,20 @@ function scheduleLiveOwnerReportHydration(session) {
 async function refreshLiveAgentManifest(options = {}) {
   // Reconcile periodically, not ahead of every graph/state refresh. Explicit
   // refreshes and a new browser window still fetch the manifest immediately.
-  if (options.silent && options.skipRender && liveAgentManifestStatus.ok
+  if (!options.force && options.silent && options.skipRender && liveAgentManifestStatus.ok
       && Date.now() - (refreshLiveAgentManifest.fetchedAt || 0) < 30000) return;
   const requestGeneration = ++liveAgentManifestRequestGeneration;
+  const requestedScope = typeof liveScopeKey === "function" ? liveScopeKey() : null;
   try {
     const res = await fetch("/api/runtime/agent-manifests", { headers: { "Accept": "application/json" } });
     if (!res.ok) throw new Error(`agent manifest HTTP ${res.status}`);
     const payload = await res.json();
+    if (requestedScope !== null && requestedScope !== liveScopeKey()) return {ok:false,superseded:true};
+    const expected = typeof liveLastSession !== "undefined" && liveLastSession?.state?.run_metadata?.live_presentation_id;
+    if (expected && typeof window !== "undefined" && !window.AX4LABReplay && payload.presentation &&
+        !window.AX4LABLivePresentation?.matches(payload.presentation, liveLastSession)) {
+      return {ok:false,superseded:true};
+    }
     if (requestGeneration !== liveAgentManifestRequestGeneration) return { ok: false, superseded: true };
     if (!payload || payload.ok === false || !applyLiveAgentManifest(payload)) {
       throw new Error((payload && payload.error) || "agent manifest payload invalid");
@@ -951,6 +987,14 @@ async function refreshLiveAgentManifest(options = {}) {
     const moduleResult = await liveAgentModuleHost.reconcile(payload.agents, liveAgentModuleHostServices());
     if (requestGeneration !== liveAgentManifestRequestGeneration) return { ok: false, superseded: true };
     liveAgentManifestStatus.moduleErrors = moduleResult && Array.isArray(moduleResult.errors) ? moduleResult.errors : [];
+    if (typeof window !== "undefined" && window.AX4LABReplay) {
+      const failed = new Set(liveAgentManifestStatus.moduleErrors.map(error => error.agentId));
+      for (const agent of LIVE_AGENTS) {
+        if (failed.has(agent.id) || (agent.implementation?.frontend && !liveAgentModuleHost.get(agent.id))) {
+          agent.archive_fallback = true;
+        }
+      }
+    }
     refreshLiveAgentManifest.fetchedAt = Date.now();
     if (liveAgentManifestStatus.moduleErrors.length) console.warn("Live agent frontend activation failed", liveAgentManifestStatus.moduleErrors);
     if (liveLastSession && !options.skipRender) renderLiveRuntime(liveLastSession);
@@ -1556,6 +1600,8 @@ function resetLiveRunScopedStateForAuthoritativeSession(serverSession = {}) {
   liveRunEvents = [];
   liveRecentEvents = [];
   liveRunArtifacts = [];
+  liveGraphPayload = null;
+  liveDetailVersion++;
   liveApprovals = { approvals: [], pending: [], resolved: [] };
   liveResolvedApprovalIds = new Set();
   liveReadQuestionKeys = {};
@@ -2009,7 +2055,8 @@ function updateLiveConnectionChips() {
       : displayedSyncState === "error"
           ? "Sync issue"
           : "Sync waiting";
-  setRuntimeChip(liveSyncChip, syncLabel, syncClass, syncTitle);
+  const detail = liveSyncChip?.dataset?.lastError;
+  setRuntimeChip(liveSyncChip, syncLabel, syncClass, detail ? syncTitle + " " + detail : syncTitle);
 }
 
 function markLiveSyncRefreshStart() {
@@ -2019,6 +2066,7 @@ function markLiveSyncRefreshStart() {
 
 function markLiveSyncComplete() {
   liveSyncState = "ok";
+  if (liveSyncChip?.dataset) delete liveSyncChip.dataset.lastError;
   liveSyncFailureCount = 0;
   liveLastSyncAt = new Date().toISOString();
   updateLiveConnectionChips();
@@ -2029,6 +2077,7 @@ function markLiveSyncError(err) {
   liveSyncFailureCount += 1;
   if (err && liveSyncChip) liveSyncChip.dataset.lastError = String(err);
   updateLiveConnectionChips();
+  updateLiveFaultChip();
 }
 
 function liveSyncIsStale() {
@@ -4629,6 +4678,10 @@ function renderAgentBinder(session) {
   const attention = liveAttentionCounts();
   const attentionTone = attention.errors ? "error" : attention.total ? "warning" : "idle";
   const agentTabs = [];
+  const otherTabs = [];
+  const presentation = typeof window !== "undefined" && window.AX4LABLivePresentation;
+  const layout = presentation?.current?.();
+  const expanded = liveAgentBinderList.querySelector?.("[data-other-agents]")?.open;
   LIVE_AGENTS.filter((agent) => agent.id !== "objective").forEach((agent) => {
     const status = eventStatusForAgent(agent.id, state, running);
     const count = counts[agent.id] || 0;
@@ -4645,12 +4698,22 @@ function renderAgentBinder(session) {
         ${unread ? `<span class="binder-unread">${unread > 9 ? "9+" : unread}</span>` : ""}
       </button>
     `;
-    agentTabs.push(tabHtml);
+    const prominent = !layout || presentation.visible(layout, agent.id, {
+      selected: agent.id === liveSelectedAgent,
+      running: status === "running" || agent.id === agentIdFromStage(state.stage || ""),
+      alert: unread || ["warning","error","failed","waiting","blocked"].includes(status),
+      pending: (liveApprovals.pending || []).some(item => {
+        const owner = item.agent_id || item.owner || item.module_id || item.agent;
+        return !owner || String(owner).replace(/_agent$/, "") === agent.id;
+      }),
+    });
+    (prominent ? agentTabs : otherTabs).push(tabHtml);
   });
   liveAgentBinderList.innerHTML = `
     <div class="binder-agent-group">
       <div class="binder-title binder-title-inline" title="Agent group">AGENT</div>
       ${agentTabs.join("")}
+      ${otherTabs.length ? `<details data-other-agents${expanded ? " open" : ""}><summary>Other agents (${otherTabs.length})</summary>${otherTabs.join("")}</details>` : ""}
     </div>
     <div class="binder-attention-group">
       <div class="binder-title binder-title-att" title="Operator Attention">ATT</div>
@@ -4686,6 +4749,8 @@ function liveCenterRenderKey(session = liveLastSession) {
   return [
     runId,
     stage,
+    metadata.live_presentation_id,
+    JSON.stringify(metadata.live_presentation_facts || {}),
     Number(state.loop_count || 0),
     Number(boVisualization.step || 0),
     String(boVisualization.generated_at || ""),
@@ -4751,9 +4816,43 @@ function renderActiveLiveCenterPanel(session = liveLastSession, options = {}) {
   liveCenterRenderKeys.set(liveCurrentView, key);
 }
 
+function suspendLiveReportTelemetry({scopeChanged = false} = {}) {
+  liveUtmRuntimeRefreshSeq++;
+  liveUtmRuntimeRefreshInFlight = null;
+  if (scopeChanged) {
+    liveUtmRuntimeFrame = null;
+    liveUtmRuntimeStreamStats = null;
+    liveUtmRuntimeStatus = null;
+    liveUtmRuntimeGraph = null;
+    liveUtmRuntimeGraphHash = "";
+    livePrinterVideoOverride = null;
+    livePrinterVideoStatusInFlight = null;
+    livePrinterMonitorOverride = null;
+    livePrinterMonitorEvent = null;
+  }
+  stopSpecimenVideoPlayback("scope", {render:false});
+  liveReportPanel?.querySelectorAll('.ar-spm-video-stream, .ar-vis-live-frame img[src*="frame-stream.mjpeg"]')
+    .forEach(image => image.removeAttribute("src"));
+  // The viewer observes actual mount presence, not panel visibility. Discard its
+  // preserved sections too, or the report patcher may reuse stale telemetry.
+  liveReportPanel?.querySelectorAll('[data-live-preserve^="manipulation-"], [data-atr-robot-pose], [data-atr-policy-tracking]')
+    .forEach(node => node.remove());
+  window.ATRRobotTelemetryCards?.hydrate();
+  invalidateLiveCenterRender("report");
+}
+
+function handleLiveReportVisibility() {
+  if (liveCurrentView !== "report") return;
+  if (document.hidden) suspendLiveReportTelemetry();
+  else renderActiveLiveCenterPanel(liveLastSession, {force:true});
+}
+
 function setLiveView(view, options = {}) {
   const previousView = liveCurrentView;
   liveCurrentView = LIVE_VIEW_IDS.has(view) ? view : "report";
+  if (previousView === "report" && (liveCurrentView !== "report" || liveReportPage === "attention")) {
+    suspendLiveReportTelemetry();
+  }
   if (liveCurrentView === "graph" && previousView !== "graph") {
     syncLiveGraphSelectionFromAgent(liveSelectedAgent);
     liveGraphFocusPending = true;
@@ -5259,6 +5358,7 @@ function latestActiveCamArtifact(report) {
     : {};
   const artifact = metadata.latest_active_cam_artifact;
   if (!artifact || typeof artifact !== "object") return {};
+  if (typeof window !== "undefined" && window.AX4LABLivePresentation?.accepts("vision","active_cam",artifact) === false) return {};
   const specimen = metadata.specimen_result && typeof metadata.specimen_result === "object"
     ? metadata.specimen_result
     : {};
@@ -6562,6 +6662,7 @@ function renderLiveSetupEditContext() {
 function renderLiveExperimentSetupPanel() {
   if (!liveExperimentSetupPanel) return;
   ExperimentalSetup.renderBlocks(liveExperimentSetupPanel, liveSetupSnapshot, {
+    presentation: window.AX4LABLivePresentation?.current(),
     graph: (liveGraphPayload && liveGraphPayload.graph) || liveGraphPayload || {},
     onEdit: onEditSetupBlock,
     onConfirm: block => onSetupBlockAction("confirm", block),
@@ -7016,12 +7117,43 @@ function renderAcademicReportSections(session, report, status, agentLabel) {
 }
 
 function dashboardSectionClass(span = 4, tone = "") {
-  const allowed = new Set([3, 4, 5, 6, 7, 8, 9, 12]);
-  const safeSpan = allowed.has(Number(span)) ? Number(span) : 4;
+  const safeSpan = Number.isInteger(Number(span)) && span >= 1 && span <= 12 ? Number(span) : 4;
   return `ar-span-${safeSpan}${tone ? ` tone-${tone}` : ""}`;
 }
 
 function renderDashboardCard(title, body, options = {}) {
+  const view = typeof window !== "undefined" && window.AX4LABLivePresentation;
+  const slot = options.liveSlot && view?.currentSlot?.(liveSelectedAgent, options.liveSlot);
+  const visionControls = options.liveSlot === "observation" && options.action;
+  const robotMount = options.liveSlot === "robot_pose" || options.liveSlot === "tracking";
+  const stream = robotMount ? "robot.telemetry" : options.liveSlot === "observation" ? "vision.camera"
+    : options.liveSlot === "print_monitor" ? "printer.monitor" : "";
+  const replay = typeof window !== "undefined" && window.AX4LABReplay;
+  let waiting = false;
+  if (slot) {
+    if (slot.status === "omitted" && !visionControls) return "";
+    const checkpoint = options.checkpoint || options.liveSlot;
+    const binding = view.bindingFor(view.current(),liveSelectedAgent,checkpoint);
+    options = {...options, span:slot.span, data:{...options.data,"live-slot":slot.id,
+      "evidence-key":view.evidenceKey(liveLastSession,binding,checkpoint,slot.id)}};
+    const available = (slot.subscriptions || []).every(name =>
+      view.permits(liveSelectedAgent,name,liveSelectedAgent,liveCurrentView,liveReportPage));
+    waiting = !replay && (slot.status !== "ready" || !available);
+  }
+  const expected = typeof liveLastSession !== "undefined" && liveLastSession?.state?.run_metadata?.live_presentation_id;
+  if (stream && (view || replay || expected)) {
+    // No matching manifest is not permission to subscribe. permits() accepts
+    // visible legacy runs, but a v1 mount also needs its own declared slot.
+    waiting ||= replay ? robotMount : !view || document.hidden ||
+      !view.permits(liveSelectedAgent,stream,liveSelectedAgent,liveCurrentView,liveReportPage) ||
+      (view.current() && !slot?.subscriptions?.includes(stream));
+  }
+  if (waiting) {
+    body = replay ? '<p class="ar-report-muted">Live telemetry unavailable in replay.</p>'
+      : '<p class="ar-report-muted">Waiting for current-run evidence.</p>';
+    options = {...options,action:visionControls || "",data:{...options.data}};
+    delete options.data["live-preserve"];
+  }
   const sectionTitle = String(options.sectionTitle || title || "Section");
   const selected = sectionTitle === liveSelectedReportSectionTitle;
   const sectionKey = reportSectionKey(sectionTitle);
@@ -7036,7 +7168,14 @@ function renderDashboardCard(title, body, options = {}) {
     : escapeHtml(title);
   const eyebrow = options.eyebrow ? `<span class="ar-report-card-eyebrow">${escapeHtml(options.eyebrow)}</span>` : "";
   const meta = options.meta ? `<small>${escapeHtml(options.meta)}</small>` : "";
-  const action = options.action || "";
+  let action = options.action || "";
+  if (Array.isArray(slot?.actions)) {
+    const shortcuts = new Map([["open_artifacts", "artifacts"], ["open_timeline", "timeline"]]);
+    for (const name of slot.actions) {
+      const target = shortcuts.get(name);
+      if (target) action += `<button type="button" data-live-slot-view="${target}">${target === "artifacts" ? "Artifacts" : "Timeline"}</button>`;
+    }
+  }
   const extraClass = options.className ? ` ${escapeHtml(options.className)}` : "";
   const dataAttrs = options.data && typeof options.data === "object"
     ? Object.entries(options.data).map(([key, value]) => {
@@ -13061,6 +13200,8 @@ function stopSpecimenVideoPlayback(reason = "manual", options = {}) {
 }
 
 async function startSpecimenVideoPlayback() {
+  if (typeof window !== "undefined" && (window.AX4LABReplay || (window.AX4LABLivePresentation &&
+      !window.AX4LABLivePresentation.permits("specimen","printer.monitor",liveSelectedAgent,liveCurrentView,liveReportPage)))) return;
   const requestSeq = liveSpecimenVideoStartSeq + 1;
   liveSpecimenVideoStartSeq = requestSeq;
   liveSpecimenVideoPlaying = true;
@@ -14174,7 +14315,17 @@ function utmVerificationScope(report) {
     && verifications.run_id === scope.run_id
     && verifications.loop_id === scope.loop_id
     && verifications.specimen_id === scope.specimen_id);
-  return established ? { ...scope, ...verifications, scope_established: true } : { ...scope, scope_established: false };
+  if (!established) return { ...scope, scope_established: false };
+  const result = {...scope,...verifications,scope_established:true};
+  const view = typeof window !== "undefined" && window.AX4LABLivePresentation;
+  if (view?.current?.()) {
+    result.previews = {...verifications.previews};
+    for (const key of ["active_cam","verification_1","verification_2"]) {
+      if (!view.accepts("vision",key,result[key])) delete result[key];
+      if (!view.accepts("vision",key,result.previews[key])) delete result.previews[key];
+    }
+  }
+  return result;
 }
 
 function utmVerificationScopeKey(scope) {
@@ -15538,6 +15689,12 @@ function renderGuardianDashboardCards(report, status, agentLabel, profile) {
 function renderAgentSpecializedDashboardSections(session, report, status, agentLabel) {
   const profile = agentSpecificReportProfile(report, status, agentLabel);
   const agentId = String(liveSelectedAgent || "").toLowerCase();
+  if (typeof window !== "undefined" && window.AX4LABReplay && liveAgentById(agentId)?.archive_fallback) {
+    const sections = window.AX4LABReplay.recordedSections?.(agentId) || report.sections || {};
+    return renderDashboardCard("Recorded evidence", renderDashboardRows(Object.entries(sections)), {
+      span:12, eyebrow:"Original renderer unavailable · read-only",
+    });
+  }
   const controlSurface = liveAgentNeedsChatPanel(agentId);
   const cardsByAgent = {
     objective: () => renderObjectiveDashboardCards(report, status, agentLabel, profile),
@@ -15556,10 +15713,14 @@ function renderAgentSpecializedDashboardSections(session, report, status, agentL
   const moduleFrontend = rendererProfile.id === "module" ? liveAgentModuleHost.get(agentId) : null;
   const dashboardAgentId = rendererProfile.dashboardAgent && cardsByAgent[rendererProfile.dashboardAgent] ? rendererProfile.dashboardAgent : agentId;
   const hasBuiltInReferenceDashboard = Boolean(cardsByAgent[dashboardAgentId]);
-  const moduleDashboard = moduleFrontend && typeof moduleFrontend.renderDashboard === "function"
-    ? moduleFrontend.renderDashboard(report, status, agentLabel, profile)
-    : "";
-  const descriptorFallback = activeModuleDescriptorFallback(agentId, rendererProfile, moduleFrontend);
+  let moduleDashboard = "", failed = false;
+  try {
+    if (moduleFrontend?.renderDashboard) moduleDashboard = moduleFrontend.renderDashboard(report, status, agentLabel, profile);
+  } catch (error) {
+    failed = true;
+    console.warn("Report unavailable", agentId, error);
+  }
+  const descriptorFallback = failed || activeModuleDescriptorFallback(agentId, rendererProfile, moduleFrontend);
   const specialized = moduleDashboard || (descriptorFallback
     ? renderAgentWorkcellCard(profile, report, status, agentLabel)
     : hasBuiltInReferenceDashboard
@@ -15706,12 +15867,34 @@ function patchLiveReportNode(current, next, result) {
   }
 }
 
+function orderLiveReportSlots(root) {
+  const layout = window.AX4LABLivePresentation?.current();
+  const owner = layout?.owners.find(item => item.id === liveSelectedAgent && item.live_version === 1);
+  if (!owner?.slots?.length) return;
+  const order = new Map(owner.slots.map((slot, index) => [slot.id, index]));
+  const groups = new Map();
+  for (const card of root.querySelectorAll("[data-live-slot]")) {
+    if (!order.has(card.dataset.liveSlot)) continue;
+    const parent = card.parentElement;
+    if (!groups.has(parent)) groups.set(parent, []);
+    groups.get(parent).push(card);
+  }
+  for (const [parent, peers] of groups) {
+    if (peers.length < 2) continue;
+    const sorted = [...peers].sort((a,b) => order.get(a.dataset.liveSlot) - order.get(b.dataset.liveSlot));
+    if (peers.every((card,index) => card === sorted[index])) continue;
+    let index = 0;
+    parent.replaceChildren(...Array.from(parent.childNodes, node => peers.includes(node) ? sorted[index++] : node));
+  }
+}
+
 function updateLiveReportPanel(reportHtml, reportContextKey) {
   const template = document.createElement("template");
   template.innerHTML = String(reportHtml || "").trim();
   const nextRoot = template.content.firstElementChild;
   if (!nextRoot) return { fullRender: false, structureChanged: false, chartChanged: false };
   nextRoot.setAttribute("data-live-report-context", reportContextKey);
+  orderLiveReportSlots(nextRoot);
   const currentRoot = liveReportPanel.querySelector(":scope > [data-live-report-context]");
   if (!currentRoot || currentRoot.getAttribute("data-live-report-context") !== reportContextKey) {
     liveReportPanel.replaceChildren(nextRoot);
@@ -16311,7 +16494,7 @@ function liveGraphActionStatusHtml() {
 }
 
 function renderGraphGateControls(graph) {
-  const graphId = graph.id || "atr_closed_loop";
+  const graphId = graph.id || liveGraphBinding();
   return `
     <section class="runtime-card-section live-graph-gate-card">
       <div class="live-graph-gate-head">
@@ -16355,7 +16538,11 @@ async function refreshLiveStartedRun(runId) {
 
 async function runLiveGraphGateAction(action) {
   const graph = (liveGraphPayload && liveGraphPayload.graph) || liveGraphPayload || {};
-  const graphId = graph.id || "atr_closed_loop";
+  const graphId = liveGraphBinding();
+  if (graph.id !== graphId) {
+    setChatStatus("GRAPH UNAVAILABLE", "warning");
+    return;
+  }
   const labelMap = { validate: "Graph Validate", compile: "Graph Compile", save_version: "Graph Save Version", run_test: "Graph Run Test" };
   if (!Object.prototype.hasOwnProperty.call(labelMap, action)) return;
   if (action === "run_test" && firstPendingApproval()) {
@@ -16450,7 +16637,7 @@ function renderGraphMiniPanel(session) {
     const activeNode = nodes.find((node) => String(node.stage || node.id || "").toLowerCase() === activeStage) || nodes[0];
     liveSelectedGraphNodeId = activeNode ? activeNode.id : "";
   }
-  const graphId = graph.id || "atr_closed_loop";
+  const graphId = graph.id || liveGraphBinding();
   const ideNodeRef = liveSelectedGraphNodeId || state.stage || "";
   const runtimeIdeHref = `/ide?graph=${encodeURIComponent(graphId)}${ideNodeRef ? `&node=${encodeURIComponent(ideNodeRef)}` : ""}&source=live_graph`;
   const edges = LIVE_RUNTIME_MAP_GEOMETRY ? liveRuntimeMapEdges(graph) : [];
@@ -16760,10 +16947,25 @@ function isRuntimeFaultEvent(event) {
 }
 
 function liveFaultEvents(limit = 8) {
-  return timelineSourceEvents()
-    .filter(isRuntimeFaultEvent)
-    .slice(-limit)
-    .reverse();
+  // An alert and its workspace snapshot describe the same observation. Repeated
+  // printer polls must not crowd out other unresolved issues in the operator dock.
+  const issues = [];
+  const seen = new Set();
+  const events = liveEventSources();
+  for (let i = events.length - 1; i >= 0 && issues.length < limit; i--) {
+    const event = events[i];
+    if (!isRuntimeFaultEvent(event)) continue;
+    const payload = eventPayload(event);
+    const alert = payload.hardware_alert || {};
+    const printer = payload.monitor_snapshot?.selected_printer || {};
+    const key = payload.workflow === "printer_status_monitor" && alert.failure_code
+      ? JSON.stringify([event.run_id, payload.tool, alert.device_id, printer.profile_id, printer.name, alert.failure_code, alert.severity])
+      : alert.alert_id;
+    if (key && seen.has(key)) continue;
+    if (key) seen.add(key);
+    issues.push(event);
+  }
+  return issues;
 }
 
 function pendingRuntimeFaults() {
@@ -16825,6 +17027,10 @@ function renderFaultCard(event) {
 function updateLiveFaultChip() {
   const faults = liveFaultEvents(12);
   if (!faults.length) {
+    if (liveSyncState === "error" || liveSyncState === "idle") {
+      setRuntimeChip(liveFaultChip, "Unknown", "warning", "Waiting for current runtime evidence");
+      return;
+    }
     setRuntimeChip(liveFaultChip, "Clear", "idle", "No runtime faults detected");
     return;
   }
@@ -17284,13 +17490,16 @@ function renderLiveUtmRuntimeRefreshIfVisible(previousFrameSignature = "") {
   }
 }
 
-async function refreshLiveUtmRuntimeGraphSnapshot() {
+async function refreshLiveUtmRuntimeGraphSnapshot(current) {
+  if (!current()) return;
   const now = Date.now();
   const shouldRefreshGraph = !liveUtmRuntimeGraph || (now - liveUtmRuntimeGraphFetchedAt) >= LIVE_UTM_GRAPH_REFRESH_INTERVAL_MS;
   if (!shouldRefreshGraph) return liveUtmRuntimeGraph;
-  const graphResult = await fetch(`/api/equipment/utm-runtime/graph?previous_hash=${encodeURIComponent(liveUtmRuntimeGraphHash || "")}`);
+  const graphResult = await fetch(`/api/equipment/utm-runtime/graph?previous_hash=${encodeURIComponent(liveUtmRuntimeGraphHash || "")}`,
+    {signal: globalThis.AbortSignal?.timeout?.(5000)});
   if (graphResult.ok) {
     const graphPayload = await graphResult.json();
+    if (!current()) return;
     liveUtmRuntimeGraphFetchedAt = Date.now();
     if (graphPayload.changed !== false || !liveUtmRuntimeGraph) {
       liveUtmRuntimeGraph = graphPayload;
@@ -17302,7 +17511,8 @@ async function refreshLiveUtmRuntimeGraphSnapshot() {
   return liveUtmRuntimeGraph;
 }
 
-async function refreshLiveUtmRuntimeFrame(options = {}) {
+async function refreshLiveUtmRuntimeFrame(current, options = {}) {
+  if (!current()) return;
   if (liveUtmRuntimeFrameInFlight) return liveUtmRuntimeFrameInFlight;
   const previousSignature = liveUtmRuntimeFrameSignature(liveUtmRuntimeFrame);
   liveUtmRuntimeFrameInFlight = (async () => {
@@ -17312,10 +17522,12 @@ async function refreshLiveUtmRuntimeFrame(options = {}) {
         {},
         LIVE_UTM_FRAME_FETCH_TIMEOUT_MS
       );
+      if (!current()) return;
       liveUtmRuntimeFrame = framePayload;
       if (options.render) renderLiveUtmRuntimeRefreshIfVisible(previousSignature);
       return liveUtmRuntimeFrame;
     } catch (err) {
+      if (!current()) return;
       liveUtmRuntimeFrame = {
         ok: false,
         frame_available: false,
@@ -17334,41 +17546,45 @@ async function refreshLiveUtmRuntimeFrame(options = {}) {
 }
 
 async function refreshLiveUtmRuntimeStatus(options = {}) {
+  const permitted = () => !window.AX4LABReplay && !document.hidden && liveUtmRuntimeActionInFlight !== "stop"
+    && window.AX4LABLivePresentation?.permits("vision","vision.camera",liveSelectedAgent,liveCurrentView,liveReportPage);
+  if (!permitted()) return;
+  const scope = liveScopeKey();
   if (!options.force && liveUtmRuntimeRefreshInFlight) return liveUtmRuntimeRefreshInFlight;
   const refreshSeq = ++liveUtmRuntimeRefreshSeq;
+  const current = () => refreshSeq === liveUtmRuntimeRefreshSeq && scope === liveScopeKey() && permitted();
   liveUtmRuntimeRefreshInFlight = (async () => {
     try {
       const streamFrame = liveUtmRuntimeFrame && typeof liveUtmRuntimeFrame === "object" ? liveUtmRuntimeFrame : {};
       const streamProfile = visionLiveCameraProfile();
+      const read = async url => {
+        const response = await fetch(url, {signal: globalThis.AbortSignal?.timeout?.(5000)});
+        return response.ok ? response.json() : null;
+      };
       const [statusResult, cameraConfigResult, streamStatsResult] = await Promise.allSettled([
-        fetch("/api/equipment/utm-runtime/status"),
-        fetch("/api/equipment/utm-runtime/camera-config"),
-        fetch(utmRuntimeFrameStreamStatsUrl(streamFrame, streamProfile)),
+        read("/api/equipment/utm-runtime/status"),
+        read("/api/equipment/utm-runtime/camera-config"),
+        read(utmRuntimeFrameStreamStatsUrl(streamFrame, streamProfile)),
       ]);
-      const isLatestRefresh = refreshSeq === liveUtmRuntimeRefreshSeq;
-      if (isLatestRefresh && statusResult.status === "fulfilled" && statusResult.value.ok) {
-        liveUtmRuntimeStatus = await statusResult.value.json();
-      }
-      if (isLatestRefresh && cameraConfigResult.status === "fulfilled" && cameraConfigResult.value.ok) {
-        liveUtmCameraConfig = await cameraConfigResult.value.json();
-      }
-      if (isLatestRefresh && streamStatsResult.status === "fulfilled" && streamStatsResult.value.ok) {
-        liveUtmRuntimeStreamStats = await streamStatsResult.value.json();
+      if (!current()) return;
+      if (statusResult.value) liveUtmRuntimeStatus = statusResult.value;
+      if (cameraConfigResult.value) liveUtmCameraConfig = cameraConfigResult.value;
+      if (streamStatsResult.value) {
+        liveUtmRuntimeStreamStats = streamStatsResult.value;
         updateLiveUtmRuntimeStreamStats();
       }
-      refreshLiveUtmRuntimeGraphSnapshot()
+      refreshLiveUtmRuntimeGraphSnapshot(current)
         .then(() => {
-          if (refreshSeq === liveUtmRuntimeRefreshSeq && options.render && liveLastSession) renderLiveRuntime(liveLastSession);
+          if (current() && options.render && liveLastSession) renderLiveRuntime(liveLastSession);
         })
         .catch(() => {});
-      const diagnostics = liveUtmRuntimeGraph?.diagnostics || {};
       const shouldFetchFrame = !liveUtmRuntimeStreamVisible()
-        && (liveUtmRuntimeStatus?.status === "running" || diagnostics.camera_seen || diagnostics.topic_seen || !liveUtmRuntimeFrame);
+        && statusResult.value?.status === "running";
       if (shouldFetchFrame) {
-        refreshLiveUtmRuntimeFrame({ render: Boolean(options.render) }).catch(() => {});
+        refreshLiveUtmRuntimeFrame(current, { render: Boolean(options.render) }).catch(() => {});
       }
     } catch (err) {
-      if (refreshSeq === liveUtmRuntimeRefreshSeq) {
+      if (current()) {
         liveUtmRuntimeStatus = {
           ok: false,
           status: "error",
@@ -17404,12 +17620,15 @@ async function runLiveUtmRuntimeAction(action, button = null) {
     liveUtmRuntimeStatus = payload;
     liveUtmRuntimeGraphFetchedAt = 0;
     if (normalized === "stop") {
+      liveUtmRuntimeRefreshSeq++;
+      liveUtmRuntimeRefreshInFlight = null;
       liveUtmRuntimeFrame = null;
       liveUtmRuntimeStreamStats = null;
       liveUtmRuntimeStreamUrlCache = "";
       liveUtmRuntimeStreamUrlKey = "";
+    } else {
+      await refreshLiveUtmRuntimeStatus({ render: false, force: true });
     }
-    await refreshLiveUtmRuntimeStatus({ render: false, force: true });
     if (liveLastSession) renderLiveRuntime(liveLastSession);
     setChatStatus(`ROS ${String(liveUtmRuntimeStatus?.status || payload.status || "updated").toUpperCase()}`, "idle");
     return payload;
@@ -17841,10 +18060,24 @@ function renderLiveRuntime(session) {
   scheduleLiveMissionMarquee();
 }
 
+function liveGraphBinding(session = liveLastSession) {
+  return session?.state?.run_metadata?.runtime_graph?.graph_id || "atr_closed_loop";
+}
+
+function liveScopeKey(session = liveLastSession) {
+  const state = session?.state || {};
+  const meta = state.run_metadata || {};
+  return JSON.stringify([session?.planning_session_id, state.run_id, state.experiment_id,
+    state.loop_count, (meta.planning_resume_context || meta._planning_resume_context)?.cycle_index, state.current_experiment_spec?.specimen_id,
+    liveGraphBinding(session), meta.runtime_graph?.graph_hash, meta.runtime_graph?.graph_version_id, meta.live_presentation_id]);
+}
+
 async function requestLiveGuardianStatus(runId, options = {}) {
+  const scope = liveScopeKey();
   const endpoint = runId ? `/api/runs/${encodeURIComponent(runId)}/guardian/status` : "/api/guardian/status";
   try {
     const payload = await fetchJsonOrThrow(endpoint);
+    if (scope !== liveScopeKey() || (payload.run_id && payload.run_id !== liveCurrentRunId())) return null;
     liveGuardianStatus = normalizeGuardianStatusPayload(payload) || liveGuardianStatus;
     return liveGuardianStatus;
   } catch (err) {
@@ -17854,33 +18087,52 @@ async function requestLiveGuardianStatus(runId, options = {}) {
 }
 
 async function refreshLiveRunDetails(session) {
+  const scope = liveScopeKey(session);
+  if (scope !== liveScopeKey()) return;
+  const pending = refreshLiveRunDetails.pending;
+  if (pending?.scope === scope && pending.version === liveDetailVersion) return pending.promise;
+  const version = ++liveDetailVersion;
   const state = session.state || {};
   const runId = state.run_id || "";
   if (!runId) {
     renderLiveRuntime(session);
     return;
   }
-  const endpoints = [
-    fetch(`/api/runs/${encodeURIComponent(runId)}/events`).then((res) => (res.ok ? res.json() : { events: [] })).catch(() => ({ events: [] })),
-    fetch(`/api/runs/${encodeURIComponent(runId)}/artifacts`).then((res) => (res.ok ? res.json() : { artifacts: [] })).catch(() => ({ artifacts: [] })),
-    fetch(`/api/runs/${encodeURIComponent(runId)}/approvals`).then((res) => (res.ok ? res.json() : { approvals: [], pending: [], resolved: [] })).catch(() => ({ approvals: [], pending: [], resolved: [] })),
-    fetch(`/api/runs/${encodeURIComponent(runId)}/guardian/status`).then((res) => (res.ok ? res.json() : null)).catch(() => null),
-  ];
-  const [events, artifacts, approvals, guardianStatus] = await Promise.all(endpoints);
-  liveRunEvents = Array.isArray(events.events) ? events.events : [];
-  syncOperatorReportStateFromEvents({ preserveLocal: false });
-  liveRunArtifacts = Array.isArray(artifacts.artifacts) ? artifacts.artifacts : [];
-  liveApprovals = normalizedLiveApprovals({
-    approvals: Array.isArray(approvals.approvals) ? approvals.approvals : [],
-    pending: Array.isArray(approvals.pending) ? approvals.pending : [],
-    resolved: Array.isArray(approvals.resolved) ? approvals.resolved : [],
+  const current = () => version === liveDetailVersion && scope === liveScopeKey();
+  const endpoints = ["events", "artifacts", "approvals", "guardian/status"].map(async path => {
+    const response = await fetch(`/api/runs/${encodeURIComponent(runId)}/${path}`,
+      {signal: globalThis.AbortSignal?.timeout?.(5000)});
+    if (!response.ok) throw new Error(`${path} HTTP ${response.status}`);
+    const data = await response.json();
+    if (!current()) return;
+    if (!data || data.ok === false || (data.run_id && data.run_id !== runId)) throw new Error(`${path} unavailable`);
+    if (path === "approvals") {
+      if (!Array.isArray(data.pending)) throw new Error("Approval status unavailable");
+      liveApprovals = normalizedLiveApprovals(data);
+    } else if (path === "events") {
+      liveRunEvents = Array.isArray(data.events) ? data.events : [];
+      syncOperatorReportStateFromEvents({ preserveLocal: false });
+    } else if (path === "artifacts") {
+      liveRunArtifacts = Array.isArray(data.artifacts) ? data.artifacts : [];
+    } else {
+      liveGuardianStatus = normalizeGuardianStatusPayload(data) || normalizeGuardianStatusPayload(liveLastSnapshot.guardian_status) || liveGuardianStatus;
+    }
+    renderLiveRuntime(liveLastSession);
   });
-  liveGuardianStatus = normalizeGuardianStatusPayload(guardianStatus) || normalizeGuardianStatusPayload(liveLastSnapshot.guardian_status) || liveGuardianStatus;
-  renderLiveRuntime(session);
+  // Each good response paints immediately. Aggregate only for the sync warning.
+  const promise = Promise.allSettled(endpoints).then(results => {
+    const failure = results.find(result => result.status === "rejected");
+    if (failure && current()) throw failure.reason;
+  }).finally(() => {
+    if (refreshLiveRunDetails.pending?.version === version) refreshLiveRunDetails.pending = null;
+  });
+  refreshLiveRunDetails.pending = {scope, version, promise};
+  return promise;
 }
 
 async function resolveLiveApproval(runId, approvalId, decision) {
-  if (!runId || !approvalId) return;
+  if (!runId || !approvalId || runId !== liveCurrentRunId()) return;
+  const scope = liveScopeKey();
   setChatStatus("APPROVAL", "running");
   try {
     const res = await fetch(`/api/runs/${encodeURIComponent(runId)}/approvals/${encodeURIComponent(approvalId)}/resolve`, {
@@ -17892,6 +18144,8 @@ async function resolveLiveApproval(runId, approvalId, decision) {
     if (!res.ok || data.ok !== true || data.approval_id !== approvalId || data.run_id !== runId) {
       throw new Error(data.detail || data.message || `Approval not confirmed (HTTP ${res.status}). Refresh before retrying.`);
     }
+    if (scope !== liveScopeKey()) return;
+    liveDetailVersion++;
     liveResolvedApprovalIds.add(String(approvalId));
     liveApprovals = normalizedLiveApprovals(data);
     if (data.event) appendLiveRuntimeEvent(data.event);
@@ -18071,7 +18325,17 @@ function applyPlanningSession(session, options = {}) {
   if (options.setupVersion !== undefined && options.setupVersion < liveSetupAppliedVersion
       && session && session.planning_session_id !== liveSetupSessionId) return;
   const authoritativeSession = session || {};
+  if (typeof suspendLiveReportTelemetry === "function" && liveLastSession?.state?.run_id
+      && liveScopeKey(authoritativeSession) !== liveScopeKey()) suspendLiveReportTelemetry({scopeChanged:true});
   const runTransitionReset = resetLiveRunScopedStateForAuthoritativeSession(authoritativeSession);
+  if (!runTransitionReset && !options.fromBrowserCache && liveLastSession?.state?.run_id
+      && liveScopeKey(authoritativeSession) !== liveScopeKey()) {
+    // History belongs to the run; a pending decision belongs to the current scope.
+    liveDetailVersion++;
+    liveApprovals = { ...liveApprovals, pending: [] };
+    liveGuardianStatus = null;
+    liveLastSnapshot = { ...liveLastSnapshot, guardian_status: null };
+  }
   liveLastSession = runTransitionReset
     ? {
         ...authoritativeSession,
@@ -18081,6 +18345,23 @@ function applyPlanningSession(session, options = {}) {
         next_before: null,
       }
     : authoritativeSession;
+  const view = typeof window !== "undefined" && window.AX4LABLivePresentation;
+  if (view) {
+    const previous = view.current();
+    const active = view.sync(liveLastSession);
+    const requested = liveLastSession.state?.run_metadata?.live_presentation_id;
+    if (previous !== active) invalidateLiveCenterRender("report");
+    if (!window.AX4LABReplay && !options.fromBrowserCache && requested && !active &&
+        refreshLiveAgentManifest.pendingDigest !== requested) {
+      refreshLiveAgentManifest.pendingDigest = requested;
+      refreshLiveAgentManifest({force:true,silent:true}).finally(()=>{
+        if (refreshLiveAgentManifest.pendingDigest === requested) refreshLiveAgentManifest.pendingDigest=null;
+      });
+    }
+    if (liveSpecimenVideoPlaying && !view.permits("specimen","printer.monitor",liveSelectedAgent,liveCurrentView,liveReportPage)) {
+      stopSpecimenVideoPlayback("scope", {render:false});
+    }
+  }
   if (liveLastSession.planning_session_id) {
     persistPlanningSessionId(liveLastSession.planning_session_id);
   }
@@ -18144,10 +18425,19 @@ function applyPlanningSession(session, options = {}) {
 }
 
 async function refreshLiveGraphPayload() {
+  const scope = liveScopeKey();
+  const graphId = liveGraphBinding();
+  const hash = liveLastSession.state?.run_metadata?.runtime_graph?.graph_hash;
+  if (liveGraphPayload?.graph?.id !== graphId || (hash && hash !== liveGraphPayload?.graph_hash)) {
+    liveGraphPayload = null;
+  }
   try {
-    const graphRes = await fetch("/api/graphs/atr_closed_loop");
+    const graphRes = await fetch(`/api/graphs/${encodeURIComponent(graphId)}`);
     if (graphRes.ok) {
-      liveGraphPayload = await graphRes.json();
+      const payload = await graphRes.json();
+      if (scope === liveScopeKey()) {
+        liveGraphPayload = payload.graph?.id === graphId && (!hash || hash === payload.graph_hash) ? payload : null;
+      }
     }
   } catch (err) {
     // Keep the last known graph if a transient refresh fails.
@@ -18180,8 +18470,11 @@ function liveSpecimenAgentWorking(session = liveLastSession) {
 }
 
 async function refreshLivePrinterMonitorStatus(session = liveLastSession, options = {}) {
-  // Device observation is independent of an agent's running/error/idle state.
   if (window.AX4LABReplay) return null;
+  const permitted = () => !window.AX4LABLivePresentation || window.AX4LABLivePresentation.permits(
+    "specimen","printer.monitor",liveSelectedAgent,liveCurrentView,liveReportPage);
+  if (!permitted()) return null;
+  const scope = typeof liveScopeKey === "function" ? liveScopeKey(session) : null;
   if (livePrinterMonitorInFlight) return livePrinterMonitorInFlight;
   if (!options.force && Date.now() - livePrinterMonitorLastRefresh < 2000) return null;
   livePrinterMonitorLastRefresh = Date.now();
@@ -18189,7 +18482,7 @@ async function refreshLivePrinterMonitorStatus(session = liveLastSession, option
   livePrinterMonitorInFlight = (async () => {
     try {
       const status = await fetchJsonOrThrowWithTimeout("/api/printer/status?mode=live&emit=1", {}, 15000);
-      if (requestedRunId !== liveCurrentRunId()) return null;
+      if (!permitted() || requestedRunId !== liveCurrentRunId() || (scope !== null && scope !== liveScopeKey())) return null;
       applyLivePrinterMonitorStatus(status, requestedRunId);
       renderLiveRuntime(liveLastSession);
       return status;
@@ -18203,10 +18496,17 @@ async function refreshLivePrinterMonitorStatus(session = liveLastSession, option
 }
 
 async function refreshLivePrinterVideoStatus() {
-  if (livePrinterVideoStatusInFlight) return livePrinterVideoStatusInFlight;
-  livePrinterVideoStatusInFlight = (async () => {
+  if (typeof window !== "undefined" && (window.AX4LABReplay || (window.AX4LABLivePresentation &&
+      !window.AX4LABLivePresentation.permits("specimen","printer.monitor",liveSelectedAgent,liveCurrentView,liveReportPage)))) return null;
+  const scope = typeof liveScopeKey === "function" ? liveScopeKey() : null;
+  if (livePrinterVideoStatusInFlight?.scope === scope) return livePrinterVideoStatusInFlight.promise;
+  const request = {scope};
+  livePrinterVideoStatusInFlight = request;
+  request.promise = (async () => {
     try {
-      return await fetchJsonOrThrowWithTimeout("/api/printer/video-status", {}, 15000);
+      const result = await fetchJsonOrThrowWithTimeout("/api/printer/video-status", {}, 15000);
+      if (request !== livePrinterVideoStatusInFlight || (scope !== null && scope !== liveScopeKey())) return null;
+      return result;
     } catch (err) {
       return {
         ok: false,
@@ -18215,14 +18515,20 @@ async function refreshLivePrinterVideoStatus() {
         error: err && err.message ? err.message : String(err || "video status failed"),
       };
     } finally {
-      livePrinterVideoStatusInFlight = null;
+      if (livePrinterVideoStatusInFlight === request) livePrinterVideoStatusInFlight = null;
     }
   })();
-  return livePrinterVideoStatusInFlight;
+  return request.promise;
 }
 
 async function refreshPlanningAuxiliaryState(session) {
-  if (liveAuxRefreshInFlight) return liveAuxRefreshInFlight;
+  const scope = liveScopeKey(session);
+  if (scope !== liveScopeKey()) return;
+  // An older graph/Guardian refresh may still be pending after a scope change.
+  const details = session?.state?.run_id && refreshLiveRunDetails(session).catch(err => {
+    if (scope === liveScopeKey()) markLiveSyncError(err);
+  });
+  if (liveAuxRefreshInFlight) return Promise.all([liveAuxRefreshInFlight, details]);
   // Printer telemetry renders as soon as it arrives, independently of graph,
   // Guardian and run-detail requests (and vice versa).
   refreshLivePrinterMonitorStatus(session);
@@ -18236,29 +18542,34 @@ async function refreshPlanningAuxiliaryState(session) {
       let guardianPayload = null;
       if (guardianResult.status === "fulfilled" && guardianResult.value.ok) {
         guardianPayload = await guardianResult.value.json();
+        if (scope !== liveScopeKey() || (guardianPayload.run_id && guardianPayload.run_id !== liveCurrentRunId())) return;
         liveGuardianStatus = normalizeGuardianStatusPayload(guardianPayload) || liveGuardianStatus;
       }
       if (eventsResult.status === "fulfilled" && eventsResult.value.ok) {
         const recentPayload = await eventsResult.value.json();
+        if (scope !== liveScopeKey()) return;
         liveRecentEvents = Array.isArray(recentPayload.events) ? recentPayload.events : [];
         recoverAgentAttentionRequest(liveRecentEvents, session);
         if (livePrinterMonitorEvent && livePrinterMonitorEvent.run_id === liveCurrentRunId()) {
           liveRecentEvents = dedupeRuntimeEvents([...liveRecentEvents, livePrinterMonitorEvent]).slice(-160);
         }
       }
+      if (scope !== liveScopeKey()) return;
       liveLastSnapshot = {
         system_resources: liveLastSnapshot.system_resources,
-        state: (session && session.state) || (liveLastSession && liveLastSession.state) || {},
-        runtime: (session && session.runtime) || (liveLastSession && liveLastSession.runtime) || {},
+        state: liveLastSession.state || {},
+        runtime: liveLastSession.runtime || {},
         guardian_status: guardianPayload || liveGuardianStatus,
       };
       refreshLiveUtmRuntimeStatus({ render: true });
       await refreshLiveGraphPayload();
-      await refreshLiveRunDetails(session || liveLastSession || {});
+      if (scope !== liveScopeKey()) return;
+      await details;
+      if (scope !== liveScopeKey()) return;
       renderLiveRuntime(liveLastSession);
       persistLivePlanningCache(liveLastSession);
     } catch (err) {
-      markLiveSyncError(err);
+      if (scope === liveScopeKey()) markLiveSyncError(err);
     } finally {
       liveAuxRefreshInFlight = null;
     }
@@ -18310,19 +18621,25 @@ async function refreshPlanningState(options = {}) {
   const background = Boolean(options.background);
   if (background && !options.reconnect && shouldFreezeCompletedTestRun(liveLastSession)) return liveLastSession;
   markLiveSyncRefreshStart();
+  const requestVersion = ++liveSessionRequestVersion;
   liveRefreshInFlight = (async () => {
     try {
       const setupVersion = ++liveSetupTransportVersion;
       await refreshLiveAgentManifest({ silent: background, skipRender: true });
       const sessionId = encodeURIComponent(liveSetupSessionId || ensurePlanningSessionId());
       const sessionRes = await fetch(`/api/planning/session?session_id=${sessionId}`);
-      if (!sessionRes.ok) throw new Error(`session HTTP ${sessionRes.status}`);
+      if (!sessionRes.ok) {
+        const problem = await sessionRes.json().catch(() => ({}));
+        throw new Error(`session HTTP ${sessionRes.status}: ${problem.detail || "Sync failed"}`);
+      }
       const session = await sessionRes.json();
+      if (requestVersion !== liveSessionRequestVersion || (setupVersion < liveSetupAppliedVersion
+          && session.planning_session_id !== liveSetupSessionId)) return liveLastSession;
       liveLastSnapshot = {
         system_resources: liveLastSnapshot.system_resources,
         state: session.state || {},
         runtime: session.runtime || {},
-        guardian_status: liveGuardianStatus,
+        guardian_status: liveScopeKey(session) === liveScopeKey() ? liveGuardianStatus : null,
       };
       if (!session.state && liveLastSnapshot.state) session.state = liveLastSnapshot.state;
       if (!session.runtime && liveLastSnapshot.runtime) session.runtime = liveLastSnapshot.runtime;
@@ -18334,11 +18651,12 @@ async function refreshPlanningState(options = {}) {
       if (!shouldFreezeCompletedTestRun(session)) refreshPlanningAuxiliaryState(session);
       return session;
     } catch (err) {
+      if (requestVersion !== liveSessionRequestVersion) return liveLastSession;
       markLiveSyncError(err);
       if (!background) throw err;
       return liveLastSession;
     } finally {
-      liveRefreshInFlight = null;
+      if (requestVersion === liveSessionRequestVersion) liveRefreshInFlight = null;
     }
   })();
   return liveRefreshInFlight;
@@ -18546,6 +18864,11 @@ function updateLiveBoVisualizationCards(visualization, expectedRunId = liveCurre
   liveBoVisualization = currentVisualization;
   invalidateLiveCenterRender("report");
   if (liveSelectedAgent !== "bo" || liveCurrentView !== "report") return true;
+  const presentation = window.AX4LABLivePresentation;
+  if (presentation && !presentation.nativePlot(presentation.current(),currentVisualization)) {
+    renderLiveRuntime(liveLastSession);
+    return true;
+  }
   const equation = liveReportPanel?.querySelector("[data-live-bo-equation]");
   const posterior = liveReportPanel?.querySelector("[data-live-bo-posterior]");
   // Do not overwrite the run-bound objective with a cached plot's objective.
@@ -19099,7 +19422,7 @@ async function runSelectedNodeTest(state) {
       { target_agent: selected, target_node_id: selectedModuleId, target_module_id: selectedModuleId, result: data }
     );
   } else {
-    const res = await fetch("/api/graphs/atr_closed_loop/dry-run", {
+    const res = await fetch(`/api/graphs/${encodeURIComponent(liveGraphBinding())}/dry-run`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ start_stage: state.stage || "idle", max_steps: 6 }),
@@ -19118,6 +19441,12 @@ async function runSelectedNodeTest(state) {
 async function runLiveQuickAction(action) {
   const state = liveLastSession.state || {};
   const pending = firstPendingApproval();
+  if (pending && ["approve_next_step", "reject_next_step"].includes(action) &&
+      (liveApprovals.pending.length !== 1 || pending.stage !== liveSelectedAgent ||
+       (pending.run_id && pending.run_id !== state.run_id) || liveSyncState === "error")) {
+    setChatStatus("REVIEW APPROVAL", "warning", "Select the specific request under Attention.");
+    return;
+  }
   if (action === "open_backend") {
     setLiveView("backend");
     renderLiveRuntime(liveLastSession);
@@ -19145,10 +19474,6 @@ async function runLiveQuickAction(action) {
     return;
   }
   if (action === "revise") {
-    if (pending && state.run_id) {
-      await resolveLiveApproval(state.run_id, pending.approval_id, "cancelled");
-      return;
-    }
     draftRuntimeChat(`${liveAgentLabel(liveSelectedAgent)}의 현재 보고서/계획을 다음 조건으로 수정해줘: `, "edit_report");
     return;
   }
@@ -19191,19 +19516,20 @@ ${sectionText}` : ""}`;
     setLiveView("graph");
     setChatStatus("DRY RUN", "running");
     const dryRunPayload = { start_stage: state.stage || "idle", max_steps: 12 };
-    await recordLiveIntentEvent("runtime_command_requested", "dry_run", "Live GUI graph dry-run command requested.", { command: "graph_dry_run", graph_id: "atr_closed_loop", ...dryRunPayload });
+    const graphId = liveGraphBinding();
+    await recordLiveIntentEvent("runtime_command_requested", "dry_run", "Live GUI graph dry-run command requested.", { command: "graph_dry_run", graph_id: graphId, ...dryRunPayload });
     try {
-      const res = await fetch("/api/graphs/atr_closed_loop/dry-run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(dryRunPayload) });
+      const res = await fetch(`/api/graphs/${encodeURIComponent(graphId)}/dry-run`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(dryRunPayload) });
       const data = await res.json();
       await recordLiveIntentEvent(
         "graph.dry_run",
         "graph_dry_run_result",
         data.ok ? `Dry-run ok: ${(data.sequence || []).length} steps` : `Dry-run failed: ${(data.errors || []).join(", ")}`,
-        { command: "graph_dry_run", graph_id: "atr_closed_loop", result: data }
+        { command: "graph_dry_run", graph_id: graphId, result: data }
       );
       setChatStatus(data.ok ? "READY" : "ERROR", data.ok ? "idle" : "warning");
     } catch (err) {
-      await recordLiveIntentEvent("graph.dry_run", "graph_dry_run_failed", String(err), { command: "graph_dry_run", graph_id: "atr_closed_loop", error: String(err) }).catch(() => {});
+      await recordLiveIntentEvent("graph.dry_run", "graph_dry_run_failed", String(err), { command: "graph_dry_run", graph_id: graphId, error: String(err) }).catch(() => {});
       setChatStatus("ERROR", "warning");
     }
     return;
@@ -19426,7 +19752,18 @@ function updateVisionSpecimenCountdowns() {
   });
 }
 
+function openLiveSlotView(view) {
+  if (view === "artifacts" || view === "timeline") setLiveView(view);
+}
+
 document.addEventListener("click", (event) => {
+  const shortcut = event.target.closest("[data-live-slot-view]");
+  if (shortcut && liveReportPanel?.contains(shortcut)) {
+    event.preventDefault();
+    event.stopPropagation();
+    openLiveSlotView(shortcut.dataset.liveSlotView);
+    return;
+  }
   const boHistoryButton = event.target.closest("[data-bo-history]");
   const analysisHistoryButton = event.target.closest("[data-anl-history]");
   if (analysisHistoryButton && liveReportPanel?.contains(analysisHistoryButton)) {
@@ -19925,15 +20262,13 @@ async function refreshLivePLCStatus(options = {}) {
 
 async function confirmOrRequestLiveEmergencyStop() {
   resetLiveEmergencyStopArm();
+  let result;
   try {
     const endpoint = liveEmergencyEndpoint("emergency-stop", "/api/run/emergency-stop");
     setChatStatus("EMERGENCY STOP", "warning");
-    const result = await fetchJsonOrThrow(endpoint, { method: "POST" });
+    result = await fetchJsonOrThrow(endpoint, { method: "POST" });
     // Audit must never delay or prevent the emergency command.
     recordLiveIntentEvent("runtime_command_requested", "emergency_stop", "Live GUI emergency stop requested immediately.", { command: "emergency_stop", confirmation: "single_click", endpoint }).catch(() => {});
-    if (result && result.state) applyPlanningSession({ ...(liveLastSession || {}), state: result.state });
-    await refreshPlanningState({ force: true });
-    setChatStatus("EMERGENCY STOPPED", "warning");
   } catch (err) {
     appendLiveRuntimeEvent({
       event_type: "run_emergency_stop_failed",
@@ -19943,6 +20278,16 @@ async function confirmOrRequestLiveEmergencyStop() {
       payload: { error: String(err) },
     });
     setChatStatus("EMERGENCY ERROR", "warning");
+    return;
+  }
+  try {
+    if (result?.state && result.state.run_id === liveCurrentRunId()) {
+      applyPlanningSession({ ...liveLastSession, state: result.state });
+    }
+    await refreshPlanningState({ force: true });
+    setChatStatus("E-STOP ACCEPTED", "warning", "Controller acknowledged. Check device stop evidence.");
+  } catch (err) {
+    setChatStatus("E-STOP ACCEPTED · SYNC ERROR", "warning", String(err));
   }
 }
 
@@ -20162,13 +20507,15 @@ document.addEventListener('change',event=>{
   liveKnowledgeSelectedResponseId=String(selector.value || '');
   if(liveLastSession) renderLiveRuntime(liveLastSession);
 });
+document.addEventListener("visibilitychange", handleLiveReportVisibility);
 window.addEventListener('ax4lab:knowledge-changed',()=>{if(!liveKnowledgePollingStopped){window.clearTimeout(liveKnowledgeTimer);refreshLiveKnowledgeSummary();}});
 window.addEventListener('pagehide',()=>{liveKnowledgePollingStopped=true;window.clearTimeout(liveKnowledgeTimer);liveKnowledgeReceipts.clear();liveKnowledgeSummary=null;});
 window.addEventListener('pageshow',()=>{if(liveKnowledgePollingStopped){liveKnowledgePollingStopped=false;refreshLiveKnowledgeSummary();}});
 if (window.AX4LABReplay) {
   window.AX4LABReplay.start({
+    layout: () => refreshLiveAgentManifest({silent:true,skipRender:true,force:true}),
     initialize: async () => {
-      await refreshLiveAgentManifest({silent:true,skipRender:true});
+      await refreshLiveAgentManifest({silent:true,skipRender:true,force:true});
       initializeLiveAgentLanding();
       setupOrcChartHydrationMonitor();
     },

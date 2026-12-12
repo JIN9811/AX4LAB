@@ -1,5 +1,6 @@
 """Read-only archive routes: deliberately no controller/device dependency."""
 import json
+import re
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request
@@ -7,7 +8,7 @@ from fastapi.responses import FileResponse
 from utils.run_review import safe_child
 
 
-def review_router(root: Path, templates, *, paths=None):
+def review_router(root: Path, templates, *, paths=None, module_lookup=None):
     router = APIRouter()
     root = Path(root).resolve()
 
@@ -37,7 +38,6 @@ def review_router(root: Path, templates, *, paths=None):
     @router.get("/api/review/layout")
     def layout():
         # Same installed frontend packages, not live runtime state or devices.
-        import re
         from utils.run_review import AGENTS
         agents = []
         package_root = (paths.runtime_root if paths is not None else Path(__file__).resolve().parents[1]) / "agents"
@@ -51,6 +51,39 @@ def review_router(root: Path, templates, *, paths=None):
                         "namespace": namespace[1], "factory": "createFrontend", "report_api": f"/api/agents/{owner}/report"}}
             agents.append(item)
         return {"ok": True, "agents": agents}
+
+    @router.get("/api/review/{run_id}/layout/{digest}")
+    def recorded_layout(run_id: str, digest: str):
+        from app.live_presentation import valid_layout
+        if not re.fullmatch(r"[0-9a-f]{64}", digest):
+            raise HTTPException(404, "Not recorded")
+        try:
+            path = safe_child(archive(run_id), f"layout-{digest}.json")
+            if path.stat().st_size > 65536:
+                raise ValueError()
+            saved = read(path)
+            if not valid_layout(saved, run_id) or saved["layout_digest"] != digest:
+                raise ValueError()
+        except (OSError, ValueError, RecursionError):
+            raise HTTPException(404, "Not recorded")
+        # Resolve code from the installation, never from an archive. No graph
+        # activation or runtime checks are needed to show historical evidence.
+        owners = {item["id"]: item for item in saved["owners"]}
+        agents = []
+        for owner in dict.fromkeys(["orchestrator", *owners, "knowledge", "guardian"]):
+            item = {"id": owner, "stage": owner, "module_id": owner, "enabled": True, "order": len(agents)}
+            installed = module_lookup(owner) if module_lookup else None
+            record = owners.get(owner)
+            if installed and installed.frontend_root and (not record or record["version"] == installed.version):
+                description = installed.describe()
+                if description.get("frontend"):
+                    item["implementation"] = {"frontend": description["frontend"], "version": installed.version}
+                    item["renderer"] = {"dashboard":"module", "report":"module", "fallback":"descriptor"}
+            if record and "implementation" not in item:
+                item["archive_fallback"] = True
+            agents.append(item)
+        return {"ok": True, "agents": agents, "read_only": True,
+                "presentation": {**saved, "source": "recorded"}}
 
     @router.get("/api/review/runs")
     def runs():
@@ -78,7 +111,10 @@ def review_router(root: Path, templates, *, paths=None):
         if len(point_id) != 6 or not point_id.isdigit():
             raise HTTPException(404, "Not recorded")
         try:
-            return read(safe_child(archive(run_id), f"{point_id}.json"))
+            data = read(safe_child(archive(run_id), f"{point_id}.json"))
+            if data.get("run_id") != run_id or data.get("id") != point_id:
+                raise ValueError()
+            return data
         except ValueError:
             raise HTTPException(404, "Not recorded")
 

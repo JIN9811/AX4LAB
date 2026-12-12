@@ -1,15 +1,18 @@
 ---
 doc_type: design
 subtype: architecture
-status: review
+status: active
 authority: proposal
 audience: [developer, operator]
 scope: [runtime, live_gui, module_contracts, replay]
 summary: Derive a deterministic Live presentation from applied Setup and graph-bound module UI contracts without granting execution authority.
-decision_status: proposed
+decision_status: approved
 source_of_truth:
   - runtime/app/controller.py
   - runtime/app/main.py
+  - runtime/app/live_presentation.py
+  - runtime/app/live_slot_registry.py
+  - runtime/web/static/live_presentation.js
   - runtime/orchestrator/setup_application.py
   - runtime/web/static/planning.js
   - runtime/web/static/run_review.js
@@ -61,7 +64,7 @@ historical runs appear to use today's Setup.
 3. **Selected direction:** existing Setup assigns intent; graph-bound modules
    declare presentation; a deterministic resolver composes the run view.
    This adds a small versioned contract but keeps every render reproducible.
-   The operator selected this direction; the detailed v1 contract is for review.
+   The operator approved this direction and the v1 module contract.
 
 ## Architecture and contracts
 
@@ -128,6 +131,10 @@ ui:
   its presentation subscription. Missing predicate means unconditional.
   Capture dynamic states per review point; never use present-day availability
   for Replay. Only runtime policy and the existing bridge decide access.
+- Slots follow declaration order within their existing group of sibling
+  cards. Unrelated cards keep their positions. The optional `open_artifacts`
+  and `open_timeline` shortcuts select existing views; neither sends a
+  control command or replaces a supervised button.
 - Validate on IDE read, preview, save and import as well as at admission.
   Invalid writes report the owner, slot and reason. An invalid installed
   declaration falls back for that owner alone. No new package activation step.

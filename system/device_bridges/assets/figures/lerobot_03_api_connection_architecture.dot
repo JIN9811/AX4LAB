@@ -14,4 +14,6 @@ digraph lerobot_connections {
   evidence [label="sessions / logs / telemetry\nHDF5 / checkpoints / previews", shape=note, fillcolor="#e7f6ec", color="#29733b"];
   api -> bridge; tools -> bridge; bridge -> gate; gate -> subprocess [label="allow"]; subprocess -> serial [label="hardware", style=dashed]; serial -> robot; bridge -> isaac [label="optional", style=dashed]; bridge -> stores;
   subprocess -> evidence [label="status/log", color="#29733b"]; serial -> evidence [label="joints/frames", color="#29733b"]; isaac -> evidence [label="summary/artifacts", color="#29733b"]; stores -> evidence [label="identity", color="#29733b"];
+  mtc [label="Manipulation API / task console", fillcolor="#E9F7EF", color="#2E7D59"];
+  bridge -> mtc -> evidence;
 }

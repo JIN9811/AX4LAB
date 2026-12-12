@@ -25,50 +25,46 @@ Modification guide:
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>{{ title }}</title>
     <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
+    <link rel="stylesheet" href="/static/manipulation_ui.css?v=1">
     <!-- Compatibility markers: /static/styles.css?v=20260715-camera-usb-link-1 /static/lerobot.js?v=20260903-background-train-1 -->
     <link rel="stylesheet" href="/static/styles.css?v=20261028-rebot-native-1&amp;device-gutter-20261122=1" />
     {% if trace_run %}<link rel="stylesheet" href="/static/disconnected_run_trace.css">{% endif %}
     <link rel="preload" as="image" href="/static/ax4lab-logo-transparent.png">
     <link rel="stylesheet" href="/static/workspace_boot.css?v=1">
+    <link rel="stylesheet" href="/static/manipulation_bridge.css?v=8">
   </head>
   <body>
     {% set workspace_title = "Manipulation Workspace" %}
     {% include "workspace_boot.html" %}
-    <main class="page lerobot-page device-workspace">
-      <section class="hero panel lerobot-hero">
+    <main class="page equipment-setup-page lerobot-page device-workspace">
+      <header class="hero panel lerobot-hero">
         <div class="hero-copy">
-          <p class="eyebrow">LeRobot / ROBOTIS Workspace</p>
-          <h1>Lerobot Framework GUI</h1>
-          <p class="subhead">
-            Unified local GUI for LeRobot device setup, teleoperation, recording, dataset visualization, policy training, and rollout through the installed <code>lerobot</code> conda environment.
-          </p>
-          <div class="hero-badges">
-            <span class="hero-badge">conda env: lerobot</span>
-            <span class="hero-badge">local dataset first</span>
-            <span class="hero-badge">live gates explicit</span>
+          <p class="eyebrow">Device Workspace</p>
+          <h1>Manipulation Bridge</h1>
+          <div class="lerobot-tab-bar" role="tablist" aria-label="Manipulation workspaces">
+            <button class="btn" type="button" role="tab" aria-selected="false" id="operations-tab-button" aria-controls="manipulation-operations-tab" data-lerobot-tab-target="manipulation-operations-tab">Tasks · Vision · Workcell</button>
+            <button id="lerobot-main-tab-button" class="btn active" type="button" role="tab" aria-selected="true" aria-controls="lerobot-main-tab" data-lerobot-tab-target="lerobot-main-tab">LeRobot</button>
+            <button id="dataset-manage-tab-button" class="btn" type="button" role="tab" aria-selected="false" aria-controls="dataset-manage-tab" data-lerobot-tab-target="dataset-manage-tab">Dataset Manage</button>
+            <button id="isaac-lab-tab-button" class="btn" type="button" role="tab" aria-selected="false" aria-controls="isaac-lab-tab" data-lerobot-tab-target="isaac-lab-tab">Isaac Lab</button>
           </div>
         </div>
-        <div class="hero-stack">
-          <article class="status-card">
-            <div class="status-head">
-              <span class="status-title">Bridge Status</span>
-              <span id="lerobot-status-dot" class="status-dot idle"></span>
-            </div>
+        <details class="status-card bridge-details">
+          <summary>
+            <span class="status-head">
+              <span class="status-title" id="bridge-lerobot-mode">LeRobot</span>
+              <i id="lerobot-status-dot" class="status-dot idle"></i>
+            </span>
             <strong id="lerobot-status-label">Reading config</strong>
-            <p id="lerobot-status-detail">Waiting for /api/lerobot/config.</p>
-          </article>
-          <article class="status-card">
-            <div class="status-head">
-              <span class="status-title">Default Paths</span>
-              <span id="lerobot-gate-dot" class="status-dot idle"></span>
-            </div>
-            <strong id="lerobot-gate-label">Gate summary unavailable</strong>
-            <p id="lerobot-gate-detail">Profile live gates are loaded from configs/lerobot.yaml.</p>
-          </article>
-        </div>
-      </section>
-
+            <span class="gate-state"><i id="lerobot-gate-dot" class="status-dot idle"></i><span id="lerobot-gate-label">Checking gates</span><span class="details-label">Details</span></span>
+          </summary>
+          <div class="bridge-info">
+            <p id="lerobot-status-detail">Loading profile…</p>
+            <p id="lerobot-gate-detail">Loading paths and live gates…</p>
+          </div>
+        </details>
+      </header>
       <nav class="panel lerobot-quick-nav" aria-label="LeRobot workspace navigation">
+        <label class="section-picker">Section <select id="lerobot-section-picker"></select></label>
         <a href="#profile-execution">Profile</a>
         <a href="#device-port-setup">Devices</a>
         <a href="#isaac-mirror-card">Isaac Link</a>
@@ -83,12 +79,35 @@ Modification guide:
         <a href="#session-output">Logs</a>
       </nav>
 
-      <div class="panel lerobot-tab-bar" role="tablist" aria-label="LeRobot workspace tabs">
-        <button id="lerobot-main-tab-button" class="btn active" type="button" role="tab" aria-selected="true" aria-controls="lerobot-main-tab" data-lerobot-tab-target="lerobot-main-tab">LeRobot</button>
-        <button id="dataset-manage-tab-button" class="btn" type="button" role="tab" aria-selected="false" aria-controls="dataset-manage-tab" data-lerobot-tab-target="dataset-manage-tab">Dataset Manage</button>
-        <button id="isaac-lab-tab-button" class="btn" type="button" role="tab" aria-selected="false" aria-controls="isaac-lab-tab" data-lerobot-tab-target="isaac-lab-tab">Isaac Lab</button>
+      <div id="manipulation-operations-tab" aria-labelledby="operations-tab-button" class="lerobot-tab-panel" role="tabpanel" tabindex="-1" data-capabilities-endpoint="/api/manipulation/capabilities">
+        <section class="panel">
+          <div class="panel-title-row"><h2>Manipulation Operations</h2>
+            <div class="button-row operations-actions">
+              <button type="button" class="btn" data-task-jump>Saved task</button>
+              <button type="button" class="btn" data-manipulation-refresh>Refresh status</button>
+            </div></div>
+          <div class="button-row" data-manipulation-workspaces></div>
+          <p class="hint">Tools open in a new tab. The LeRobot profile applies only to LeRobot workflows.</p>
+          <label>Task console mode <select data-manipulation-mode><option value="planning">Planning</option><option value="simulation">Simulation</option></select></label>
+          <div data-manipulation-services></div>
+          <p class="hint" data-manipulation-runtime></p>
+          <pre class="log-output" data-manipulation-status role="status" hidden></pre>
+        </section>
+        <section class="panel">
+          <div class="panel-title-row"><h2>Experiment task</h2>
+            <button class="btn" type="button" data-run-export disabled>Export recent runs · JSONL</button>
+          </div>
+          <div class="button-row">
+            <label class="task-picker">Saved revision <select data-task-list aria-describedby="task-selection" disabled></select></label>
+            <label>Target <select data-task-target><option value="physical">Local console</option><option value="isaac">Isaac Sim</option></select></label>
+            <a class="btn primary" data-task-open target="_blank" rel="noopener" hidden>Open selected task</a>
+            <button type="button" class="btn" data-task-copy disabled>Copy task binding</button>
+          </div>
+          <p id="task-selection" aria-live="polite"></p>
+          <p class="hint" data-task-hint role="status">Loading saved tasks…</p>
+          <details class="binding-preview"><summary>Task binding</summary><code data-task-binding></code></details>
+        </section>
       </div>
-
       <div id="lerobot-main-tab" class="lerobot-tab-panel active" role="tabpanel" tabindex="-1" aria-labelledby="lerobot-main-tab-button">
       <section id="profile-execution" class="panel lerobot-config-panel">
         <div class="panel-title-row">
@@ -360,7 +379,7 @@ Modification guide:
             <p class="eyebrow">Cycle-bound transfer</p>
             <h3>Teleop Handoff</h3>
             <div id="lerobot-teleop-handoff-context" class="test-mode-derived-flow">Loading handoff context.</div>
-            <p class="hint">이송 완료는 현재 텔레옵을 기존 Stop 경로로 종료하고 포트 반환을 확인한 뒤 UTM Vision 단계로 넘깁니다.</p>
+            <p class="hint">Complete transfer stops teleoperation and checks that the ports are free before starting UTM Vision.</p>
             <button id="btn-teleop-handoff-complete" class="btn primary" type="button" disabled>Teleop Complete</button>
             <div id="lerobot-teleop-handoff-status" class="lerobot-action-status idle">A matching teleop session has not started.</div>
           </section>
@@ -982,16 +1001,16 @@ Modification guide:
             <h2>11. Manipulation Agent Bridge</h2>
             <span class="hint">robot execution supervisor</span>
           </div>
-          <section id="b601-task-console" class="lerobot-report-card" aria-label="B601 작업 콘솔">
-            <div class="lerobot-report-card-title"><strong>B601 작업 콘솔</strong></div>
+          <section id="b601-task-console" class="lerobot-report-card" aria-label="B601 task console">
+            <div class="lerobot-report-card-title"><strong>B601 task console</strong></div>
             <div class="button-row compact">
-              <span>현재 파지 대상 · <strong id="b601-grasp-target" role="status"
-                data-url="{{ request.url_for('b601_grasp_target').path }}">확인 중…</strong></span>
+              <span>Current grasp target · <strong id="b601-grasp-target" role="status"
+                data-url="{{ request.url_for('b601_grasp_target').path }}">Loading…</strong></span>
               {% if request.url.hostname in ('localhost', '127.0.0.1', '::1') %}
-              <a class="btn" href="{{ b601_console_url }}/#grasp-stls" target="_blank" rel="noopener">STL 변경</a>
-              <a class="btn primary" href="{{ b601_console_url }}/" target="_blank" rel="noopener">B601 작업 콘솔 열기</a>
+              <a class="btn" href="{{ b601_console_url }}/#grasp-stls" target="_blank" rel="noopener">Manage STL</a>
+              <a class="btn primary" href="{{ b601_console_url }}/" target="_blank" rel="noopener">Open Tasks / MTC</a>
               {% else %}
-              <span class="hint">작업 콘솔과 STL 관리는 B601 PC의 로컬 AX4LAB에서 열 수 있습니다.</span>
+              <span class="hint">Open the task console and STL manager in AX4LAB on the B601 PC.</span>
               {% endif %}
             </div>
           </section>
@@ -1177,7 +1196,7 @@ Modification guide:
         <section class="panel lerobot-workflow-card">
           <div class="panel-title-row">
             <h2>Dataset Manage</h2>
-            <span class="hint">v2.1 core + AX4LAB sidecars</span>
+            <span class="hint">LeRobot v2.1 and v3 · AX4LAB sidecars</span>
           </div>
           <div class="lerobot-form-grid train-form-grid">
             <label>
@@ -1540,6 +1559,7 @@ val=48-59</textarea>
         </article>
       </section>
     </main>
-    <script src="/static/lerobot.js?v=20261028-rebot-native-1&amp;b601-console=1" defer></script>
+    <script src="/static/lerobot.js?v=20261028-rebot-native-1&amp;b601-console=1&amp;ui=20261212-3" defer></script>
+      <script src="/static/manipulation_bridge.js?v=6" defer></script>
   </body>
 </html>

@@ -17,6 +17,11 @@ scope:
   - recovery
 summary: Cross-bridge matrix of AX4LAB entry points, protocols, modes, external effects, evidence, and recovery rules.
 source_of_truth:
+  - runtime/experiments/source_mass.py
+  - runtime/device_bridges/serial_communication/api.py
+  - runtime/device_bridges/serial_communication/mass.py
+  - runtime/agents/manipulation/saved_task.py
+  - runtime/device_bridges/lerobot/manipulation_api.py
   - runtime/device_bridges
   - runtime/mcp_tools
   - runtime/app/bootstrap.py
@@ -26,8 +31,8 @@ source_of_truth:
   - runtime/configs/devices.yaml
   - runtime/configs/lerobot.yaml
   - runtime/graphs/configs/atr_closed_loop.yaml
-last_verified: 2026-09-29
-verified_against: dd0d772
+last_verified: 2026-12-12
+verified_against: c0eaebc + Manipulation Bridge integration working tree
 related_docs:
   - system/device_bridges/README.md
   - system/agents/agent_api_connection_matrix.md
@@ -83,6 +88,17 @@ Analysis uses no device bridge; its package consumes equipment-produced measurem
 - `utils/equipment_runtime_service.py` and `utils/plc_bridge_service.py`;
 - `configs/devices.yaml` and `configs/lerobot.yaml`;
 - `graphs/configs/atr_closed_loop.yaml` bridge projection.
+
+## Manipulation and serial connections
+
+| Surface | Owner | Effect |
+|---|---|---|
+| `GET /api/manipulation/capabilities`, `/services`, `/tasks` | Manipulation Bridge and task console | Inspect available workspaces, health and saved revisions |
+| `GET /api/manipulation/receipts?download=true` | Existing task console | Export recent run evidence as JSONL |
+| `POST /api/manipulation/services/{id}/{action}` | Selected service owner | Explicit lifecycle change |
+| `POST /api/serial/profiles/{profile_id}/mass-window` | Serial Communication Bridge | Evaluate existing CAS records without issuing a device command |
+
+[Manipulation Bridge](lerobot_bridge.md) preserves LeRobot endpoints and uses the same controller and task owner as the standalone console.
 
 ## Boundary and Entry Matrix
 

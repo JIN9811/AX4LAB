@@ -6,6 +6,7 @@
   const emptyState = {run_id:"",stage:"idle",mode:"replay",loop_count:0,run_metadata:{},current_experiment_spec:{}};
   let point = null, manifest = {ok:true,agents:[]}, hooks = null, generation = 0;
   let pointIndex = [];
+  let legacyManifest = null, layoutKey = "";
   let runArtifacts = [], resolveArtifact = () => '', artifactError = '';
   let session = {state:emptyState,messages:[],is_running:false,is_planning_busy:false};
   const requestedRun = new URLSearchParams(location.search).get("run_id");
@@ -66,7 +67,7 @@
     const stop=document.getElementById("btn-live-safe-stop"); if(stop && stop.textContent!=="READ ONLY") stop.textContent="READ ONLY";
     const stream=document.getElementById("live-stream-chip"); if(stream && stream.textContent!=="ARCHIVE") stream.textContent="ARCHIVE";
     const sync=document.getElementById("live-sync-chip");
-    const text=point ? `Cycle ${Number(point.cycle)+1} · ${point.timestamp}` : "Not recorded";
+    const text=point ? `Cycle ${Number(point.cycle)+1} · ${point.timestamp}${manifest.presentation ? "" : " · Legacy layout"}` : "Not recorded";
     if(sync && sync.textContent!==text) {sync.textContent=text;sync.title=text;}
     document.querySelectorAll("img[src]").forEach(img=>{
       const src=img.getAttribute("src") || "";
@@ -109,18 +110,60 @@
     points.value = target.point;
     loadPoint().catch(showError);
   }
+  function clearPoint() {
+    point=null;
+    resolveArtifact=()=>'';
+    session={state:{...emptyState},messages:[],is_running:false,is_planning_busy:false};
+    hooks.render(null,session);
+    enforceReadOnly();
+  }
   async function loadPoint() {
-    const revision=++generation, run=document.getElementById('replay-run-select').value;
+    const revision=++generation;
+    try {
+      await applyPoint(revision);
+    } catch {
+      if(revision===generation) clearPoint();
+    }
+  }
+  async function applyPoint(revision) {
+    const run=document.getElementById('replay-run-select').value;
     const id=document.getElementById('replay-point-select').value;
-    if(!run || !id) return;
+    if(!run || !id) return clearPoint();
     const data=await api(`${encodeURIComponent(run)}/points/${id}`);
     if(revision!==generation) return;
+    if(data.run_id!==run || data.id!==id || (data.state?.run_id && data.state.run_id!==run)) throw new Error("Mismatched archive");
+    const digest=data.layout_digest;
+    const stateDigest=data.state?.run_metadata?.live_presentation_id;
+    if((digest || stateDigest) && (digest!==stateDigest || !/^[0-9a-f]{64}$/.test(digest))) {
+      throw new Error("Mismatched archive layout");
+    }
+    const key=run+":"+(digest || "legacy");
+    if(layoutKey!==key) {
+      let saved=null;
+      if(digest) {
+        saved=await api(`${encodeURIComponent(run)}/layout/${digest}`).catch(()=>null);
+      }
+      if(revision!==generation) return;
+      // Reconciliation changes the active module list before it resolves.
+      // Never reuse A's cache key while B is being installed.
+      layoutKey="";
+      manifest=saved?.presentation?.run_id===run && saved.presentation.layout_digest===digest
+        && saved.presentation.source==="recorded" ? saved : legacyManifest;
+      const result=await hooks.layout();
+      if(revision!==generation) return;
+      if(result?.ok===false || result?.superseded) throw new Error("Layout unavailable");
+      if(!digest || manifest.presentation) layoutKey=key;
+    }
     point=data;
     resolveArtifact=window.AX4LABReplayFiles.mapper(runArtifacts,data.run_id,data.cycle,data.timestamp);
     data.run_artifacts=runArtifacts;
     data.artifact_error=artifactError;
     const state=rewrite(data.state || {...emptyState,run_id:data.run_id,loop_count:data.cycle,stage:data.stage});
     state.run_metadata ||= {};
+    state.run_id=run;
+    state.mode="replay";
+    state.loop_count=data.cycle;
+    if(!manifest.presentation) delete state.run_metadata.live_presentation_id;
     if(data.cards?.vision?.event?.payload?.preview){
       const event=data.cards.vision.event.payload;
       const scope={run_id:data.run_id,loop_id:data.cycle,specimen_id:state.current_experiment_spec?.specimen_id || ''};
@@ -133,11 +176,11 @@
   async function loadRun() {
     const revision=++generation, run=document.getElementById('replay-run-select').value;
     const select=document.getElementById('replay-point-select'); select.replaceChildren(); select.disabled=true;
-    point=null;pointIndex=[];runArtifacts=[];resolveArtifact=()=>'';artifactError='';session={state:{...emptyState},messages:[],is_running:false};hooks.render(null,session);
+    pointIndex=[];runArtifacts=[];artifactError='';clearPoint();
     if(!run){select.append(option('', 'Not recorded'));return;}
-    const [index,files]=await Promise.all([api(`${encodeURIComponent(run)}/points`),
+    const [index,files]=await Promise.all([api(`${encodeURIComponent(run)}/points`).catch(()=>null),
       api(`${encodeURIComponent(run)}/artifacts`).catch(()=>({artifacts:[],error:'Session files unavailable. Recorded points are still viewable.'}))]);
-    if(revision!==generation) return;
+    if(revision!==generation || !Array.isArray(index?.points)) return;
     pointIndex=index.points;
     runArtifacts=files.artifacts || [];artifactError=files.error || '';
     index.points.forEach(item=>select.append(option(item.id,`Cycle ${Number(item.cycle)+1} · ${item.event} · ${item.timestamp}`)));
@@ -145,7 +188,7 @@
     if(index.points.length) await loadPoint();
   }
   async function start(callbacks) {
-    hooks=callbacks; manifest=await api('layout'); await hooks.initialize();
+    hooks=callbacks; legacyManifest=manifest=await api('layout'); await hooks.initialize();
     const runSelect=document.getElementById('replay-run-select'), pointSelect=document.getElementById('replay-point-select');
     const data=await api('runs'); runSelect.replaceChildren();
     // Keep the session dropdown chronological; arrows navigate within the session.
@@ -172,5 +215,7 @@
     await loadRun();enforceReadOnly();window.dispatchEvent(new Event('ax4lab:live-ready'));
   }
   function showError(error){const node=document.getElementById('live-sync-chip');if(node)node.textContent=error.message;window.dispatchEvent(new Event('ax4lab:live-ready'));}
-  window.AX4LABReplay=Object.freeze({start,artifactError:()=>artifactError,refresh:async()=>{hooks?.render(point,session);enforceReadOnly();return session;},showError});
+  window.AX4LABReplay=Object.freeze({start,artifactError:()=>artifactError,
+    recordedSections:owner=>rewrite(point?.cards?.[owner]?.data),
+    refresh:async()=>{hooks?.render(point,session);enforceReadOnly();return session;},showError});
 })();

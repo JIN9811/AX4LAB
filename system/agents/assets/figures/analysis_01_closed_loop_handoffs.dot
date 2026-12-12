@@ -14,4 +14,6 @@ digraph analysis_handoffs {
  anl -> knw [label="metrics + provenance"];
  anl -> bo [label="bound objective + quality"];
  anl -> orc [label="owner result"];
+  cas [label="Received CAS windows", shape=note, fillcolor="#E9F7EF", color="#2E7D59"];
+  cas -> anl [label="reviewed source"];
 }

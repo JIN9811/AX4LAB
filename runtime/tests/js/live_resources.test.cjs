@@ -27,6 +27,8 @@ function harness() {
     liveResourceChip: {textContent: '', title: '', classList: {toggle: noop}},
     liveDeviceStrip: {innerHTML: '', dataset: {}, querySelectorAll: () => []}, liveLastSnapshot: {system_resources: resources()},
     liveLastSession: {}, liveGuardianStatus: null, liveRefreshInFlight: null,
+    window: {}, liveSessionRequestVersion: 0, liveSetupSessionId: 'fixture', liveSetupAppliedVersion: 0,
+    scheduleLiveOwnerReportHydration: noop,
     document: {hidden: false}, refreshLivePrinterMonitorStatus: async () => {},
     liveSetupTransportVersion: 0, liveAgentManifestRequestGeneration: 0,
     liveResourceRefreshInFlight: null, liveResourceRefreshedAt: 0, liveResourceRefreshFailed: false,
@@ -50,7 +52,7 @@ function harness() {
     setInterval: fn => {ctx.tick = fn;},
   });
   for (const name of ['renderRuntimeValue', 'setCompactTextWithTitle', 'renderLiveResourceStatus',
-    'refreshLiveResources', 'renderDeviceStrip', 'refreshPlanningState']) {
+    'refreshLiveResources', 'renderDeviceStrip', 'liveGraphBinding', 'liveScopeKey', 'refreshPlanningState']) {
     const start = source.search(new RegExp('(?:async )?function ' + name + '\\('));
     if (start >= 0) vm.runInContext(source.slice(start, source.indexOf('\n}', start) + 2), ctx);
   }

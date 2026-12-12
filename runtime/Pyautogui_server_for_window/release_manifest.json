@@ -1,6 +1,6 @@
 {
   "schema": "atr.windows_bridge_release.v1",
-  "version": "2026.12.04.30",
+  "version": "2026.12.09.1",
   "files": [
     "release_manifest.json",
     "bridge/windows_pyautogui_bridge_server.py",

@@ -98,6 +98,15 @@ def reviewed_context(run, plan, compiled, *, check_mesh=False):
             "stl_sha256": plan["design"]["stl_sha256"], "specification_sha256": hashlib.sha256(raw).hexdigest()}
 
 
+def source_context(run, state, compiled):
+    """Use the same archived geometry identity for execution review and Analysis."""
+    from experiments.disconnected_lab.provenance import planning_design
+    plan = {'run_id': state.run_id, 'experiment_id': state.experiment_id,
+            'specimen_id': state.current_experiment_spec.get('specimen_id'), 'cycle': state.loop_count}
+    plan['design'] = planning_design(run, plan)
+    return {'design': plan['design'], 'sea': reviewed_context(run, plan, compiled, check_mesh=True)}
+
+
 def loading_work(points, upper):
     if not 2 <= len(points) <= MAX_CURVE_ROWS or number(upper) <= 0:
         raise ValueError("Invalid SEA loading interval or curve length")

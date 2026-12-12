@@ -440,6 +440,21 @@ class ObjectiveService:
         self.store.append_evaluation(evaluation, run_id=run_id)
         return evaluation
 
+    def evaluate_received_sea(self, *, state, ctx, source_meta, equipment_result) -> ObjectiveEvaluation:
+        """Evaluate source-bound SEA from verified receipts, never a supplied scalar."""
+        from experiments import source_mass
+        from experiments.disconnected_lab import sea
+        compiled = self.compiled_for_run(state.run_id)
+        receipt = source_mass.received_mass(state, ctx, compiled)
+        _, checksum, work = source_mass.curve_evidence(receipt, source_meta, equipment_result, ctx.tools.resource("equipment_runtime"))
+        score = work / (receipt['mass']['net_kg'] * 1000.)
+        evaluation = evaluate_objective(compiled, {sea.METRIC: score},
+            f"{state.run_id}:{state.experiment_id}:loop-{state.loop_count}:analysis", None,
+            provenance_refs=['equipment:' + receipt['execution_id'], 'sha256:' + receipt['sha256'],
+                             'sha256:' + checksum, 'sha256:' + receipt['context']['design']['stl_sha256']],
+            fidelity='synthetic' if receipt['mass']['source'] == 'synthetic' or equipment_result.get('synthetic') or equipment_result.get('simulated') else 'measured')
+        return self.store.record_evaluation_once(evaluation, run_id=state.run_id)
+
     def compare(
         self,
         candidates: list[dict[str, Any]],

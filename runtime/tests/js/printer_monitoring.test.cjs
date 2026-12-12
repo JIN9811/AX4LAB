@@ -20,8 +20,8 @@ function context() {
     function fetch() { return new Promise(() => {}); }
     function refreshLiveObjectiveState() { return new Promise(() => {}); }
   `, ctx);
-  for (const name of ['refreshLivePrinterMonitorStatus', 'refreshPlanningAuxiliaryState']) {
-    const start = source.indexOf(`async function ${name}(`);
+  for (const name of ['liveGraphBinding', 'liveScopeKey', 'refreshLivePrinterMonitorStatus', 'refreshPlanningAuxiliaryState']) {
+    const start = source.search(new RegExp('(?:async )?function ' + name + '\\('));
     vm.runInContext(source.slice(start, source.indexOf('\n}', start) + 2), ctx);
   }
   return ctx;

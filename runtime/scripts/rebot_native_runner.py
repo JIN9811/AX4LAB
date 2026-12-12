@@ -43,8 +43,8 @@ def run(module):
     for name in ('make_robot_from_config', 'make_teleoperator_from_config'):
         original = getattr(module, name)
         originals[name] = original
-        def tracked(config, factory=original):
-            device = factory(config)
+        def tracked(*args, factory=original, **kwargs):
+            device = factory(*args, **kwargs)
             devices.append(device)
             return device
         setattr(module, name, tracked)

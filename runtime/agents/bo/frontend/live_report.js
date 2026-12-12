@@ -239,7 +239,10 @@
         const suffix = kind === 'posterior' ? `bo_step_${String(step).padStart(3, '0')}_posterior` : `lhs_design_step_${String(step).padStart(3, '0')}`;
         history.accept([{run_id: historyRun, name: `${historyRun}_${suffix}.png`, url: payload.artifacts.png_url}]);
       }
-      const hasVisualization = Boolean(renderer && renderer.isValid(visualization));
+      const view = global.AX4LABLivePresentation;
+      const layout = view?.current();
+      const seriesOnly = layout?.coordinates?.length && !view.nativePlot(layout, visualization);
+      const hasVisualization = !seriesOnly && Boolean(renderer && renderer.isValid(visualization));
       const objective = report.sections?.objective_display;
       const hasObjectiveReport = Object.prototype.hasOwnProperty.call(report.sections || {}, "objective_display");
       // Compact snapshots omit the run-bound objective. Do not alternate a
@@ -257,13 +260,19 @@
         }
       }
       const equationBody = equationCache?.body || '<div class="bo-viz-empty">Objective not configured for this run.</div>';
-      const posteriorBody = hasVisualization
+      const sameRun = payload => !payload?.run_id || payload.run_id === historyRun;
+      const training = sameRun(visualization) && visualization?.training_observations;
+      const initialPoints = sameRun(lhsVisualization)
+        && (lhsVisualization?.initial_design?.points || lhsVisualization?.points);
+      const posteriorBody = seriesOnly
+        ? view.series(layout, training?.length ? training : report.state?.experiment_evaluations || [])
+        : hasVisualization
         ? renderer.renderPlot(visualization, {preferArtifact: true, mode: "parameter_slice", parameter: visualization.view?.selected_parameter || ""})
         : '<div class="bo-viz-empty">Waiting for a completed BO step.</div>';
       const visualizationCards = `
         ${renderDashboardCard("Objective Equation", `<div data-live-bo-equation>${equationBody}</div>`, {span: 12, tone: "bo", eyebrow: "optimization objective", className: "bo-objective-summary-card"})}
-        ${renderDashboardCard("Live Posterior", `<div data-live-bo-posterior data-history-pinned="${!history.status('posterior').latest}">${history.status('posterior').latest && global.BOPosteriorSurface?.valid(visualization) ? posteriorBody : historyBody('posterior', posteriorBody, visualization?.step, visualization?.artifacts?.png_url)}</div>`, {span: 6, tone: "bo", eyebrow: "uncertainty + acquisition", className: "bo-posterior-card", action: historyAction('posterior')})}
-        ${renderDashboardCard("Initial Design / LHS", historyBody('lhs', renderBoInitialDesignBoard(report), lhsVisualization?.step, lhsVisualization?.artifacts?.png_url), {span: 6, tone: "bo", eyebrow: "experimental design space", className: "ar-bo-lhs-card", action: historyAction('lhs')})}
+        ${renderDashboardCard(seriesOnly ? "Observed coordinates" : "Live Posterior", `<div data-live-bo-posterior data-history-pinned="${!history.status('posterior').latest}">${history.status('posterior').latest && (seriesOnly || global.BOPosteriorSurface?.valid(visualization)) ? posteriorBody : historyBody('posterior', posteriorBody, visualization?.step, visualization?.artifacts?.png_url)}</div>`, {liveSlot:"posterior", span: 6, tone: "bo", eyebrow: seriesOnly ? "recorded observations" : "uncertainty + acquisition", className: "bo-posterior-card", action: historyAction('posterior')})}
+        ${renderDashboardCard("Initial Design / LHS", historyBody('lhs', seriesOnly ? view.series(layout, initialPoints || (sameRun(boResult) && boResult.initial_design?.points) || []) : renderBoInitialDesignBoard(report), lhsVisualization?.step, lhsVisualization?.artifacts?.png_url), { liveSlot:"initial_design", data:{"history-pinned":!history.status("lhs").latest}, span: 6, tone: "bo", eyebrow: "experimental design space", className: "ar-bo-lhs-card", action: historyAction('lhs')})}
       `;
       const recommendation = boResult.recommendation || boResult.selected || {};
       const reasoning = boResult.reasoning || {};

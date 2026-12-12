@@ -1,4 +1,25 @@
 ui:
+  live:
+    version: 1
+    slots:
+    - id: print_monitor
+      renderer: print_monitor
+      span: 4
+      inputs: [specimen.job]
+      when: {fact: printer.physical, equals: true}
+      subscriptions: [printer.monitor]
+    - id: printer_status
+      renderer: printer_status
+      span: 4
+      inputs: [specimen.job]
+      when: {fact: printer.physical, equals: true}
+    - id: print_connection
+      renderer: print_connection
+      span: 4
+      inputs: [specimen.job]
+      when: {fact: printer.physical, equals: true}
+    attention:
+    - {checkpoint: print_started, view: printer_video}
   short: SPC
   icon: /static/live_gui_icons/specimen_agent.svg
   report_title: Specimen Making Agent

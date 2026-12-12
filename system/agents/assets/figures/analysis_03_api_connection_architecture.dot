@@ -16,4 +16,6 @@ digraph analysis_api {
  owner -> archive;
  owner -> report [label="read-only evidence"];
  report -> live;
+  serialowner [label="Serial owner / existing frames", shape=note, fillcolor="#E9F7EF", color="#2E7D59"];
+  serialowner -> owner [label="reviewed source"];
 }

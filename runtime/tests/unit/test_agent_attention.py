@@ -7,6 +7,21 @@ from orchestrator.state import Mode, OrchestratorState, Stage
 
 
 @pytest.mark.asyncio
+async def test_attention_display_preserves_specimen_and_layout_identity():
+    from app.controller import MainController
+
+    events = []
+    state = OrchestratorState(run_id="r", experiment_id="test", mode=Mode.TEST,
+                              current_experiment_spec={"specimen_id": "current"},
+                              run_metadata={"live_presentation_id": "a"*64})
+    assert await request_attention(state, SimpleNamespace(emit_execution_event=events.append),
+                                   "specimen", "print_started")
+    compact = MainController._compact_event_payload_for_display(events[0]["payload"])
+    assert compact["specimen_id"] == "current"
+    assert compact["layout_digest"] == "a"*64
+
+
+@pytest.mark.asyncio
 async def test_checkpoint_scope_once_per_cycle_and_no_control_effects():
     events = []
     state = OrchestratorState(run_id="attention-test", experiment_id="test", mode=Mode.TEST, stage=Stage.DESIGN)

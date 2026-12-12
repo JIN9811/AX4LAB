@@ -50,6 +50,7 @@ test('ANL archive/report latency does not block fresh session paint, and old rea
   let serial = 0;
   const context = install({
     window: {}, liveSelectedAgent: 'analysis', liveRefreshInFlight: null, liveSetupTransportVersion: 0,
+    liveSessionRequestVersion: 0, liveSetupSessionId: 'session', liveSetupAppliedVersion: 0,
     liveLastSession: {}, liveLastSnapshot: {}, liveGuardianStatus: {}, liveAgentManifestRequestGeneration: 1,
     shouldFreezeCompletedTestRun: () => false, markLiveSyncRefreshStart: () => {},
     refreshLiveAgentManifest: async () => {}, ensurePlanningSessionId: () => 'session',
@@ -62,7 +63,7 @@ test('ANL archive/report latency does not block fresh session paint, and old rea
     invalidateLiveCenterRender: () => {}, renderLiveRuntime: session => paints.push(`full-${session.serial}`),
     markLiveSyncComplete: () => {}, refreshPlanningAuxiliaryState: () => {},
     markLiveSyncError: err => { throw err; },
-  }, ['scheduleLiveOwnerReportHydration', 'refreshPlanningState']);
+  }, ['liveGraphBinding', 'liveScopeKey', 'scheduleLiveOwnerReportHydration', 'refreshPlanningState']);
   await context.refreshPlanningState();
   assert.equal(releases.length, 1, 'report requests cannot pile up behind compact refreshes');
   assert.deepEqual(paints, ['compact-1']);

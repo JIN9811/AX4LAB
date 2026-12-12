@@ -1,5 +1,8 @@
 version: 1
 documents:
+  - docs/superpowers/specs/2026-12-12-setup-driven-live-gui-design.md
+  - docs/superpowers/plans/2026-12-12-setup-driven-live-gui.md
+  - system/specs/2026-12-11-rebot-manipulation-bridge-integration-design.md
   - system/specs/2026-12-07-all-agent-native-decisions.md
   - system/plans/2026-12-07-all-agent-native-kv.md
   - system/runtime/evidence/all_agent_native_kv_validation.md
@@ -56,6 +59,7 @@ documents:
   - system/device_bridges/bambu_x2d_bridge.md
   - system/device_bridges/prusa_mk4s_bridge.md
   - system/device_bridges/lerobot_bridge.md
+  - system/hardware/manipulation_bridge_migration.md
   - system/device_bridges/windows_pyautogui_bridge.md
   - system/device_bridges/utm_vision_bridge.md
   - system/device_bridges/base_simulator_bridges.md

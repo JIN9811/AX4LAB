@@ -733,7 +733,7 @@
           ${renderDashboardCard("Screen Transitions", renderEquipmentScreenTransitions(ctx), { span: 4, tone: "equipment", eyebrow: "step completion evidence" })}
           ${renderDashboardCard("Raw Data / Next Specimen", renderEquipmentRawDataReadiness(ctx), { span: 4, tone: "equipment", eyebrow: "CSV + clearance" })}
         ` : ""}
-        ${renderDashboardCard("Execution Evidence", renderEquipmentExecutionEvidence(ctx), { span: 8, tone: equipmentEvidenceVerified(ctx) ? "success" : "equipment", eyebrow: "screen + data" })}
+        ${renderDashboardCard("Execution Evidence", renderEquipmentExecutionEvidence(ctx), { liveSlot:"execution_evidence", span: 8, tone: equipmentEvidenceVerified(ctx) ? "success" : "equipment", eyebrow: "screen + data" })}
         ${renderDashboardCard("Handoff", renderEquipmentHandoff(ctx), { span: 4, tone: ctx.result.failure_code ? "warning" : "equipment", eyebrow: "analysis contract" })}
       `;
     }

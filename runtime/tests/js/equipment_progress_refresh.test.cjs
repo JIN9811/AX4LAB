@@ -130,9 +130,18 @@ test('authoritative session updates refresh equipment while another agent page i
     mergePlanningMessages: () => [], renderResearchReview: () => {},
   });
   for (const name of ['persistPlanningSessionId', 'syncLiveSetupSession', 'openPendingOperatorTeleopHandoff', 'syncLiveBoVisualizationFromState', 'setLiveBackendPlanningBusy', 'setPlanningDot', 'setCompactTextWithTitle', 'scheduleLiveMissionMarquee', 'renderSpecSummary', 'resetPlanningMessageDisplayState', 'renderPlanningMessages', 'persistLivePlanningCache']) c[name] = () => {};
-  load(c, ['liveContractStageLabel', 'applyPlanningSession']);
+  load(c, ['liveGraphBinding', 'liveScopeKey', 'liveContractStageLabel', 'applyPlanningSession']);
   c.applyPlanningSession(c.liveLastSession);
   assert.ok(c.liveEquipmentRuntimeRefreshInFlight, 'state receipt must initiate progress synchronization');
+  Object.assign(c, {
+    liveDetailVersion: 3, liveGuardianStatus: { status: 'allow' },
+    liveApprovals: { pending: [{ approval_id: 'prior' }], resolved: [{ approval_id: 'done' }] },
+  });
+  c.applyPlanningSession({ ...c.liveLastSession, state: { ...c.liveLastSession.state, loop_count: 2 } });
+  assert.equal(c.liveDetailVersion, 4);
+  assert.equal(c.liveGuardianStatus, null);
+  assert.equal(c.liveApprovals.pending.length, 0);
+  assert.equal(c.liveApprovals.resolved.length, 1);
 });
 
 test('running equipment checkpoints refresh independently of slow planning synchronization', async () => {

@@ -50,6 +50,18 @@ function sandbox() {
   return context;
 }
 
+test("FD-only measurements do not show a selected empty stress-strain chart",()=>{
+  const context=sandbox();
+  vm.runInContext(fs.readFileSync(asset, "utf8"), context);
+  const ui=context.window.AX4LABAnalysisUI.createFrontend({...services({}),
+    hasStressStrain:()=>false,renderAnalysisCurveOverlay:(_,mode)=>mode+" graph"});
+  const html=ui.renderDashboard({analysis:{utm_curve:{preview:[
+    {displacement_mm:0,force_N:2},{displacement_mm:1,force_N:8}]}}});
+  assert.match(html,/value="fd" checked/);
+  assert.match(html,/fd graph/);
+  assert.doesNotMatch(html,/ss graph/);
+});
+
 test("installed Analysis owner retains measured evidence without reviving historical FEM panels", async () => {
   assert.ok(fs.existsSync(asset), "Analysis must own its frontend composition");
   const context = sandbox();

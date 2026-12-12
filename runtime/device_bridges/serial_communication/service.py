@@ -263,6 +263,16 @@ class SerialService:
             s = self.sessions.get(identity)
         return s.events(after) if s else {'session_id':None,'cursor':0,'gap':False,'events':[]}
 
+    def mass_window(self, selection):
+        """Snapshot selected received frames without issuing a scale request."""
+        from .mass import received_mass
+        with self.lock:
+            profile = self.store.get(selection['profile_id'])
+            session = self._session(profile['id'])
+            with session.cv:
+                return received_mass(profile, session, selection,
+                                     synthetic=self.transport_factory is not open_transport)
+
     def read(self,identity,timeout_s=None):
         s = self._session(identity)
         value = timeout_s if timeout_s is not None else s.profile['settings']['timeout_s']

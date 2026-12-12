@@ -933,6 +933,9 @@ class AnalysisAgent(BaseAgent):
         requested_id = str(requested_objective.get("objective_id") or "")
         if requested and requested_id and requested_id != str(binding.get("objective_id") or ""):
             raise RuntimeError("OBJECTIVE_BINDING_MISMATCH: requested and active objective ids differ")
+        compiled = service.compiled_for_run(state.run_id)
+        if "sea_protocol" in compiled.spec.metadata:
+            return service.evaluate_received_sea(state=state, ctx=ctx, source_meta=source_meta, equipment_result=equipment_result).model_dump(mode="json")
         provenance_refs = [
             str(item.get("path") or item.get("source") or "")
             for item in self._artifact_refs(equipment_result, source_meta)
@@ -940,6 +943,7 @@ class AnalysisAgent(BaseAgent):
         ]
         if not provenance_refs:
             provenance_refs = [str(source_meta.get("source") or "analysis_agent")]
+        provenance_refs.extend("sha256:" + value for value in (source_meta.get("reference_hashes") or {}).values())
         fidelity = str(source_meta.get("fidelity") or "").strip() or (
             "synthetic" if str(source_meta.get("source") or "").startswith("synthetic") else "measured"
         )
@@ -1695,12 +1699,13 @@ class AnalysisAgent(BaseAgent):
         virtual = state.mode != Mode.LIVE and not getattr(ctx, "force_real_llm_in_test", True)
         equipment_result = self._equipment_result(state)
         from utils.compute_pool import compute_async, compute_enabled, ensure_current
+        objective_service = self._objective_service(ctx)
 
         def live_metric_inputs():
-            # Read the same active binding used by the existing objective evaluator.
+            # Snapshot the authoritative receipt before a possible asynchronous
+            # file read, and keep that same revision through both native phases.
             spec = state.current_experiment_spec or {}
-            service = self._objective_service(ctx)
-            binding = service.status(run_id=state.run_id).get("active_binding") if service else None
+            binding = objective_service.store.load_binding(state.run_id) if objective_service else None
             return (self._equipment_result(state), self._specimen_geometry(state), state.active_goal,
                     {key: spec.get(key) for key in ("specimen_id", "candidate_id", "relative_density",
                                                    "wall_thickness_mm", "execution_policy")},
@@ -1722,6 +1727,29 @@ class AnalysisAgent(BaseAgent):
                 analysis={"ok": False, "failure_code": code, "reason": reason, "decisions": decisions,
                           "source": source_meta, "specimen_geometry": geometry},
                 metrics={}, source_meta=source_meta, equipment_result=equipment_result)
+        sea_receipt = None
+        compiled = (objective_service.compiled_for_run(state.run_id)
+                    if objective_service and objective_service.store.load_binding(state.run_id) else None)
+        from experiments.disconnected_lab import sea
+        if compiled and sea.METRIC in compiled.validation.metric_ids and compiled.spec.metadata.get("sea_protocol"):
+            from experiments import source_mass
+            try:
+                sea_receipt = source_mass.received_mass(state, ctx, compiled)
+                curve, curve_sha, approved_work = source_mass.curve_evidence(sea_receipt, source_meta, self._equipment_result(state), ctx.tools.resource("equipment_runtime"))
+                mass_evidence = {"execution_id": sea_receipt["execution_id"], "sha256": sea_receipt["sha256"]}
+                if sea_receipt.get("transfer"):
+                    mass_evidence["transfer"] = sea_receipt["transfer"]
+                geometry = {**geometry, "mass_g": sea_receipt["mass"]["net_kg"] * 1000.,
+                            "mass_source": "cas_received_tare_corrected",
+                            "mass_evidence": mass_evidence,
+                            "gauge_length_mm": sea_receipt["context"]["sea"]["reference_height_mm"]}
+                source_meta.update(fidelity="synthetic" if sea_receipt["mass"]["source"] == "synthetic" else "measured",
+                    cas_mass=mass_evidence,
+                    sea_protocol=sea_receipt["context"]["sea"],
+                    reference_hashes={"cas_mass": sea_receipt["sha256"], "utm_csv": curve_sha,
+                                      "stl": sea_receipt["context"]["design"]["stl_sha256"]})
+            except (ValueError, KeyError, TypeError, OSError, RuntimeError) as exc:
+                return blocked_decision("Analysis held: scoped SEA evidence required", "SEA_SOURCE_EVIDENCE_REQUIRED", str(exc))
         equipment_preflight_requested = self._lab_equipment_preflight_requested(state)
         equipment_file_supplied = bool(source_meta.get("path") or source_meta.get("exists") or source_meta.get("source") not in {None, "", "none"})
         if not curve and state.mode != Mode.LIVE and not equipment_file_supplied and not equipment_preflight_requested:
@@ -1844,6 +1872,17 @@ class AnalysisAgent(BaseAgent):
             return blocked_decision("Analysis decision invalid", "ANALYSIS_DECISION_INVALID", str(exc))
         if selected["tool"] is None:
             return blocked_decision("Analysis validation held", "ANALYSIS_VALIDATION_HELD")
+        if sea_receipt is not None:
+            try:
+                current = objective_service.compiled_for_run(state.run_id)
+                _, _, binding = source_mass.scope(state, ctx, current)
+                _, current_sha, _ = source_mass.curve_evidence(sea_receipt, source_meta, self._equipment_result(state), ctx.tools.resource("equipment_runtime"))
+                if (binding != sea_receipt["binding"] or current_sha != source_meta["reference_hashes"]["utm_csv"]
+                        or not math.isclose(metrics["specific_energy_absorption_J_per_g"],
+                                            approved_work / geometry["mass_g"], rel_tol=1e-9, abs_tol=1e-12)):
+                    raise ValueError("SEA evidence or loading interval changed during Analysis")
+            except (ValueError, KeyError, TypeError, OSError, RuntimeError) as exc:
+                return blocked_decision("Analysis held: SEA evidence changed", "SEA_SOURCE_EVIDENCE_REQUIRED", str(exc))
         try:
             objective_evaluation = self._evaluate_compiled_objective(
                 state=state,

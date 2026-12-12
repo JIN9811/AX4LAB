@@ -26,6 +26,7 @@ import inspect
 from typing import Any
 
 from agents.base_agent import AgentContext, AgentResult, BaseAgent
+from agents.manipulation import saved_task
 from utils.agent_artifact_archive import archive_agent_run, current_execution
 from utils.test_mode_execution_profiles import is_resolved_all_virtual_bridge
 from orchestrator.state import Mode, OrchestratorState
@@ -321,6 +322,8 @@ class ManipulationAgent(BaseAgent):
 
     def _strategy(self, state: OrchestratorState, *, paths: RuntimePaths | None = None) -> str:
         spec = self._spec(state, paths=paths)
+        if saved_task.binding(state.current_experiment_spec) is not None:
+            return "saved_mtc"
         raw = str(
             spec.get("manipulation_strategy")
             or spec.get("robot_strategy")
@@ -343,6 +346,9 @@ class ManipulationAgent(BaseAgent):
         return "fixed_kinematic"
 
     def _task_id(self, state: OrchestratorState, spec: dict[str, Any]) -> str:
+        pinned = saved_task.binding(spec)
+        if pinned is not None:
+            return str(pinned.get("task_id") or "")
         raw = str(
             spec.get("manipulation_task_id")
             or spec.get("task_id")
@@ -460,6 +466,9 @@ class ManipulationAgent(BaseAgent):
 
     def _lerobot_payload(self, state: OrchestratorState, protocol_note: str, strategy: str, *, paths: RuntimePaths | None = None) -> dict[str, Any]:
         spec = self._spec(state, paths=paths)
+        if strategy == "saved_mtc":
+            return saved_task.payload_for(state, saved_task.binding(state.current_experiment_spec),
+                                          self._specimen_result(state), self._vision_observation(state))
         device_workspace_bridge = (
             isinstance(state.run_metadata, dict)
             and str(state.run_metadata.get("source") or "") == "lerobot_gui_manipulation_bridge"
@@ -747,6 +756,8 @@ class ManipulationAgent(BaseAgent):
         execution_policy = spec.get("execution_policy") if isinstance(spec.get("execution_policy"), dict) else {}
         preflight_only = (str(execution_policy.get("manipulation") or "").strip().lower() == "preflight_only"
                           and not is_resolved_all_virtual_bridge(spec, mode=state.mode))
+        if strategy == "saved_mtc":
+            preflight_only = payload["dry_run"]
         vision_preflight = metadata.get("vision_preflight") if isinstance(metadata.get("vision_preflight"), dict) else {}
         readiness = vision_context.get("transfer_readiness") if isinstance(vision_context.get("transfer_readiness"), dict) else {}
         vision_contract = ""
@@ -766,6 +777,10 @@ class ManipulationAgent(BaseAgent):
                 vision_contract = "vision_preflight.v1"
             else:
                 blocking.append("valid_vision_preflight_required")
+        if strategy == "saved_mtc":
+            blocking.extend(saved_task.blockers(state, payload))
+        if strategy == "fixed_kinematic" and (state.mode == Mode.LIVE or payload.get("runtime_mode") == "live"):
+            blocking.append("live_pick_place_requires_saved_task_or_policy")
         policy_ref = payload.get("policy_path") or payload.get("policy_checkpoint_path") or payload.get("policy_repo_id")
         physical_execution = payload.get("runtime_mode") == "live" or state.mode == Mode.LIVE
         valid_policy = bool(policy_ref) and not (physical_execution and str(policy_ref).startswith("fake://"))
@@ -803,7 +818,7 @@ class ManipulationAgent(BaseAgent):
             "profile_id": payload.get("profile_id", ""),
             "robot_ready": bool(payload.get("profile_id")) and not any(item == "robot_profile_required" for item in blocking),
             "camera_ready": bool(payload.get("camera_enabled")),
-            "policy_ready": valid_policy or not physical_execution or strategy == "fixed_kinematic",
+            "policy_ready": valid_policy or not physical_execution or strategy in {"fixed_kinematic", "saved_mtc"},
             "operator_confirmed": bool(payload.get("confirm_live_execute")) if physical_execution else True,
             "live_mode": physical_execution,
             "policy_ref": policy_ref or "",
@@ -1006,7 +1021,7 @@ class ManipulationAgent(BaseAgent):
                     "specimen_id": payload.get("specimen", {}).get("specimen_id", ""),
                     "terminal_pose": payload.get("terminal_pose", "standby_clear_of_utm"),
                 },
-                "grasp_score": float(previous.get("grasp_score", 0.86)),
+                "grasp_score": previous.get("grasp_score"),
             }
         )
         identity = self._completion_signal_identity(
@@ -1074,6 +1089,14 @@ class ManipulationAgent(BaseAgent):
         return emit_tool_event
 
     def _verification_status(self, task_id: str, vision_context: dict[str, Any], response: dict[str, Any]) -> dict[str, Any]:
+        if response.get("workflow") == "saved_mtc":
+            # Pre-execution camera observations cannot verify a subsequent placement.
+            if response.get("actuation_performed") is False:
+                return {"verified": False, "status": "not_started", "reason": "task_not_started",
+                        "verification_signal": "vision_manipulation_completion"}
+            return {"verified": False, "status": "required" if response.get("ok") else "not_started",
+                    "reason": "post_task_vision_required" if response.get("ok") else "task_not_completed",
+                    "verification_signal": "vision_manipulation_completion"}
         task_def = self._task_definition(task_id)
         completion = vision_context.get("manipulation_completion") if isinstance(vision_context.get("manipulation_completion"), dict) else {}
         if completion.get("detected") and completion.get("ready_to_stop_rollout"):
@@ -1144,6 +1167,13 @@ class ManipulationAgent(BaseAgent):
         }
 
     def _stage_machine(self, *, task_id: str, response: dict[str, Any], preflight: dict[str, Any], verification: dict[str, Any]) -> dict[str, Any]:
+        if response.get("strategy") == "saved_mtc":
+            nodes = response.get("node_states") or {}
+            return {"task_id": task_id, "current_stage": response.get("status", "preflight"),
+                    "completed_stages": [k for k, v in nodes.items() if v == "SUCCESS"],
+                    "blocked_stage": next((k for k, v in nodes.items() if v == "FAILURE"), ""),
+                    "next_expected_stage": "vision" if response.get("ok") else "review",
+                    "stage_taxonomy": list(nodes)}
         stages = list(self._task_definition(task_id).get("stages") or [])
         if preflight.get("status") == "fail":
             stale_block = any("stale_vision_signal" == str(item) for item in (preflight.get("blocking_reasons") or []))
@@ -1187,12 +1217,15 @@ class ManipulationAgent(BaseAgent):
             handoff = "execution_ready_pending_approval"
             completion = "preflight_complete"
             next_agent = "equipment_agent"
-            reason = "VLA payload and safety preflight are ready; actuation was not performed."
+            reason = "Manipulation preflight completed without actuation."
         elif not response.get("ok"):
             handoff = "blocked"
             completion = "not_complete"
             next_agent = "guardian_agent"
             reason = str(response.get("failure_code") or response.get("status") or "rollout_failed")
+        elif response.get("strategy") == "saved_mtc":
+            handoff, completion = "needs_post_place_vision", "reported_complete"
+            next_agent, reason = "vision_agent", "saved_task_finished_pending_vision"
         elif verification.get("verified"):
             handoff = str(task_def.get("verified_handoff") or "ready")
             completion = "verified_complete"
@@ -1249,6 +1282,8 @@ class ManipulationAgent(BaseAgent):
         }.get(str(decision.get("recommended_next_agent") or ""), "")
         return {
             "schema": "robot_task_result.v1",
+            **({key: response.get(key) for key in ("robot_run_id", "research", "mtc_task", "measurements",
+                "xml_sha256", "simulated", "plan_only")} if response.get("workflow") == "saved_mtc" else {}),
             "run_id": state.run_id,
             "loop_id": f"loop-{getattr(state, 'loop_count', 0)}",
             "specimen_id": payload.get("specimen", {}).get("specimen_id", ""),
@@ -1259,7 +1294,7 @@ class ManipulationAgent(BaseAgent):
             "task_id": task_id,
             "skill_id": task_id,
             "episode_id": response.get("session_id", payload.get("session_id", "")),
-            "rollout_session_id": response.get("session_id", ""),
+            "rollout_session_id": "" if response.get("workflow") == "saved_mtc" else response.get("session_id", ""),
             "location_after": payload.get("target_location", ""),
             "terminal_pose": payload.get("terminal_pose", "standby_clear_of_utm"),
             "handoff_status": decision.get("handoff_status", ""),
@@ -1489,15 +1524,16 @@ class ManipulationAgent(BaseAgent):
         runtime = manipulation_report.get("rollout_runtime") if isinstance(manipulation_report.get("rollout_runtime"), dict) else {}
         taxonomy = list(stage_machine.get("stage_taxonomy") or [])
         completed = set(str(item) for item in (stage_machine.get("completed_stages") or []))
+        if response.get("strategy") == "saved_mtc":
+            return saved_task.report(response, robot_task_result, payload)
         duration_s = self._safe_float(runtime.get("duration_s") or payload.get("max_duration_s"), 0.0)
         if duration_s <= 0:
             duration_s = 21.4 if response.get("ok") else 0.0
-        grasp_score = self._safe_float(response.get("grasp_score"), 0.0)
         blocker_count = len(preflight.get("blocking_reasons") or [])
         warning_count = len(preflight.get("warnings") or [])
         response_ok = bool(response.get("ok"))
         manipulation_success = 100 if response_ok and blocker_count == 0 else 0
-        grasp_success = int(round(max(0.0, min(1.0, grasp_score)) * 100))
+        grasp_success = response.get("grasp_success_pct")
         joint_velocity = int(round(max(0.0, min(1.0, 0.62 + (0.06 if policy.get("action_clamp_enabled") else 0.18))) * 100))
         safety_score = max(0, 100 - (blocker_count * 28) - (warning_count * 8))
         waypoint_rows: list[dict[str, Any]] = []
@@ -1571,14 +1607,9 @@ class ManipulationAgent(BaseAgent):
                 "safety_score_pct": safety_score,
             },
             "grasp_plan": {
-                "best_score": round(max(0.0, min(1.0, grasp_score)), 3),
-                "candidates": [
-                    {"label": "Top Grasp", "score": round(max(0.0, min(1.0, grasp_score)), 3)},
-                    {"label": "Grasp 2", "score": round(max(0.0, min(1.0, grasp_score - 0.06)), 3)},
-                    {"label": "Grasp 3", "score": round(max(0.0, min(1.0, grasp_score - 0.14)), 3)},
-                    {"label": "Others", "score": round(max(0.0, min(1.0, grasp_score - 0.28)), 3)},
-                ],
-                "scoring": "quality x reachability x stability",
+                "best_score": response.get("grasp_score"),
+                "candidates": response.get("grasp_candidates") or [],
+                "scoring": response.get("grasp_score_source", "unavailable"),
             },
             "waypoint_sequence": {"count": len(waypoint_rows), "rows": waypoint_rows},
             "motion_execution": {
@@ -1618,7 +1649,7 @@ class ManipulationAgent(BaseAgent):
                     {"frame": "grasp_tcp", "x_m": trajectory_points[3]["x_m"], "y_m": trajectory_points[3]["y_m"], "z_m": trajectory_points[3]["z_m"], "rx_deg": 180.0, "ry_deg": 0.0, "rz_deg": 90.0},
                     {"frame": "place_target", "x_m": trajectory_points[-1]["x_m"], "y_m": trajectory_points[-1]["y_m"], "z_m": trajectory_points[-1]["z_m"], "rx_deg": 180.0, "ry_deg": 0.0, "rz_deg": 0.0},
                 ],
-                "rotation_error_deg": round((1.0 - max(0.0, min(1.0, grasp_score))) * 1.6, 2),
+                "rotation_error_deg": response.get("rotation_error_deg"),
             },
             "motion_trajectory": {
                 "series": trajectory_points,
@@ -1683,6 +1714,10 @@ class ManipulationAgent(BaseAgent):
             "completion_status": "not_started",
             "grasp_score": 0.0,
         }
+        if strategy == "saved_mtc":
+            response.update(tool="lerobot.manipulation.start", workflow="saved_mtc",
+                            mtc_task=payload["mtc_task"], research=payload["research"], actuation_performed=False)
+            response.pop("grasp_score", None)
         if "stale_vision_signal" in preflight.get("blocking_reasons", []) or vision_context.get("freshness", {}).get("reason") == "stale_vision_signal":
             response["failure_code"] = "STALE_VISION_SIGNAL"
         verification = self._verification_status(task_id, vision_context, response)
@@ -1807,7 +1842,9 @@ class ManipulationAgent(BaseAgent):
         preflight_only = (str(execution_policy.get("manipulation") or "").strip().lower() == "preflight_only"
                           and not is_resolved_all_virtual_bridge(spec, mode=state.mode))
         existing_completion_response = None
-        if not preflight_only:
+        if strategy == "saved_mtc":
+            preflight_only = payload["dry_run"]
+        if not preflight_only and strategy != "saved_mtc":
             existing_completion_response = self._existing_rollout_response_for_completion(
                 state=state,
                 payload=payload,
@@ -1842,6 +1879,7 @@ class ManipulationAgent(BaseAgent):
 
         available_tools = set(ctx.tools.list_tools())
         would_execute_tool = (
+            "lerobot.manipulation.start" if strategy == "saved_mtc" else
             "lerobot.rollout.start"
             if strategy in {"lerobot_policy", "pi05_lerobot_policy"}
             else "robot.pick_place"
@@ -1896,6 +1934,9 @@ class ManipulationAgent(BaseAgent):
                 },
                 "grasp_score": 0.0,
             }
+            if strategy == "saved_mtc":
+                response.update(workflow="saved_mtc", mtc_task=payload["mtc_task"], research=payload["research"])
+                response.pop("grasp_score", None)
         if not preflight_only and existing_completion_response is not None:
             response = await self._refresh_existing_rollout_status(
                 state=state,
@@ -1911,6 +1952,8 @@ class ManipulationAgent(BaseAgent):
                 vision_context=vision_context,
             )
             self._merge_completion_stop_result(response, stop_response)
+        elif not preflight_only and strategy == "saved_mtc":
+            response = await saved_task.execute(self, state, ctx, payload)
         elif not preflight_only and strategy in {"lerobot_policy", "pi05_lerobot_policy"} and "lerobot.rollout.start" in available_tools:
             callback = self._tool_event_callback(state, ctx)
             tool_payload = dict(payload)
@@ -1937,7 +1980,7 @@ class ManipulationAgent(BaseAgent):
                 "specimen_id": payload.get("specimen", {}).get("specimen_id", ""),
                 "terminal_pose": payload.get("terminal_pose", "standby_clear_of_utm"),
             }
-            response["grasp_score"] = 0.86 if response.get("ok") else 0.2
+            response["grasp_score_source"] = "reported" if response.get("grasp_score") is not None else "unavailable"
             response["execution_evidence"] = self._rollout_execution_evidence(response)
             stop_response = await self._stop_rollout_for_completion(
                 state=state,
@@ -1951,7 +1994,7 @@ class ManipulationAgent(BaseAgent):
             response = ctx.tools.call(skill_decision["request"]["tool"], {"task": task_id, "source": payload.get("source_location"), "target": payload.get("target_location")})
             response = dict(response)
             response["strategy"] = "fixed_kinematic"
-            response.setdefault("grasp_score", 0.78 if response.get("ok") else 0.2)
+            response["grasp_score_source"] = "simulation"
             response["stop_rollout_on_completion"] = False
 
         if str(response.get("workflow") or "").lower() == "rollout" or str(response.get("tool") or "").startswith("lerobot.rollout."):
@@ -2032,7 +2075,7 @@ class ManipulationAgent(BaseAgent):
         } if preflight_only else None
         return AgentResult(
             success=bool(response.get("ok")),
-            summary="Manipulation bounded skill executed",
+            summary=("Manipulation preflight only" if preflight_only else "Manipulation bounded skill executed" if response.get("ok") else "Manipulation requires review"),
             data={
                 "manipulation": response,
                 "manipulation_report": report,

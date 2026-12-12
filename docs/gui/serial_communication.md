@@ -12,14 +12,30 @@ Each installed device module supplies its icon, fields, defaults and parser.
    supports periodic requests with **Start polling**.
 
 **Set** saves settings without connecting. If already connected, disconnect and
-reconnect to apply changed settings. Profiles persist across browser refresh and
-server restart; connections do not automatically resume after a server restart.
+reconnect to apply changed settings. Profiles persist across refresh and restart.
+After an explicit connection, eligible CAS and QM100T USB profiles can reconnect
+when automatic restore is enabled and the device identity and settings revision
+still match. A reused port name alone cannot identify a device. Disconnect to
+clear restore intent. An idle CAS stream between requests is normal.
 Use **Delete** to remove a disconnected profile, with confirmation.
 
 For CAS, **Read once** sends one `P` request. If the device does not reply before
 the timeout, it reports the timeout without automatically sending again. Press
 **Read once** to retry; only **Start polling** enables periodic requests. UTM
 reads remain passive and transmit no command.
+
+## Review received CAS frames
+
+`POST /api/serial/profiles/{profile_id}/mass-window` evaluates existing records
+without sending a print request. Supply `session_id`, the saved `revision`, ordered
+`tare` and `gross` arrays of 3–12 positive frame sequence numbers each and a
+positive `tolerance_kg`. Keep both windows in one session with tare before gross.
+A rejected evidence window returns a conflict. Review the captured frames and
+session identity before resubmitting.
+
+The CAS protocol does not identify a specimen. The response marks attribution
+as `not_provided_by_protocol`. Analysis needs a separately reviewed source
+binding to use net mass. See [Analysis](../../system/agents/analysis_agent.md).
 
 ## Record
 

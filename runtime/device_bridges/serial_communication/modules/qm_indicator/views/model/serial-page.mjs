@@ -17,17 +17,17 @@ function render(snapshot) {
   window.dispatchEvent(new CustomEvent('qm100t:serial-snapshot',{detail:structuredClone(snapshot)}));
   const fresh=snapshot.state==='connected' && snapshot.stale===false && !!snapshot.measurement;
   document.querySelector('.serial-source').dataset.stale=String(!fresh);
-  $('serialSourceState').textContent=snapshot.error ? '수신 상태 확인 실패' :
-    snapshot.state==='unbound' ? '프로필 미선택' :
-    snapshot.state!=='connected' ? '연결 안 됨' :
-    !snapshot.measurement ? '데이터 대기' : fresh ? '수신 중' : '수신 지연';
+  $('serialSourceState').textContent=snapshot.error ? 'Status unavailable' :
+    snapshot.state==='unbound' ? 'No profile selected' :
+    snapshot.state!=='connected' ? 'Disconnected' :
+    !snapshot.measurement ? 'Waiting for data' : fresh ? 'Receiving' : 'Stale data';
   for (const [key,id] of [['load','serialLoad'],['disp1','serialDisp1'],['disp2','serialDisp2']]) {
     const value=snapshot.measurement?.values?.[key], unit=snapshot.measurement?.units?.[key];
     $(id).textContent=value==null ? '—' : String(value)+(unit?' '+unit:'');
   }
   $('serialSourceNote').textContent=snapshot.error || (profileId
-    ? `실측 기준 |DISP2| ${calibration.referenceAbsMm} mm에서 간격 ${calibration.referenceGapMm} mm. 변위 절댓값이 증가하면 간격이 줄어듭니다.`
-    : 'QM100T 통신 화면에서 프로필을 선택하면 수신값을 연결할 수 있습니다.');
+    ? `Reference |DISP2| ${calibration.referenceAbsMm} mm · gap ${calibration.referenceGapMm} mm. The gap decreases as absolute displacement increases.`
+    : 'Select a profile on the QM100T serial page to link readings.');
   applyCalibration(snapshot);
 }
 
@@ -35,10 +35,10 @@ function applyCalibration(snapshot) {
   if (!window.qm100tModel) return;
   try {
     const gap=calibratedGapMm(snapshot, measurementToGapMm, window.qm100tModel.limits);
-    $('calibrationState').textContent=gap===null ? '위치 반영 대기' : 'DISP2 · 위치 반영 중';
+    $('calibrationState').textContent=gap===null ? 'Waiting for displacement' : 'DISP2 · Tracking displacement';
     if (gap!==null) window.qm100tModel.setGapMm(gap);
   } catch (error) {
-    $('calibrationState').textContent='캘리브레이션 오류';
+    $('calibrationState').textContent='Calibration error';
     console.error('QM100T calibration:',error);
   }
 }

@@ -87,9 +87,7 @@ def register_printer_tools(
         return {
             "ok": bool(printer.get("ok", True)),
             "printer": printer,
-            "camera": "ready",
-            "robot": "ready",
-            "utm": "ready",
+            "observed_devices": ["printer"],
             "simulator": "active" if str(printer.get("mode", "test")) != "live" else "mixed",
         }
 

@@ -1,4 +1,24 @@
 ui:
+  live:
+    version: 1
+    slots:
+    - id: observation
+      renderer: observation
+      span: 4
+      inputs: [vision.frame]
+      subscriptions: [vision.camera]
+    - id: active_cam
+      renderer: active_cam
+      span: 4
+      inputs: [vision.frame]
+    - id: verification
+      renderer: verification
+      span: 4
+      inputs: [vision.verification]
+    attention:
+    - {checkpoint: active_cam, view: active_cam}
+    - {checkpoint: placement_home, view: verification_1}
+    - {checkpoint: replay_complete, view: verification_2}
   short: VIS
   icon: /static/live_gui_icons/vision_agent.svg
   report_title: Vision Agent

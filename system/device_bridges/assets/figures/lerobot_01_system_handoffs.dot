@@ -19,4 +19,6 @@ digraph lerobot_handoffs {
   replay -> robot [label="Live only: recorded action", style=dashed];
   replay -> evidence [label="scoped result + measured return", color="#29733b"];
   evidence -> clearance [label="required before Analysis", color="#29733b"];
+  mtc [label="Saved MTC task", fillcolor="#E9F7EF", color="#2E7D59"];
+  bridge -> mtc -> evidence;
 }

@@ -16,6 +16,7 @@ _ALIASES = {
     "lerobot.rollout.start": "propose_configured_rollout",
     "lerobot.replay.start": "propose_configured_replay",
     "robot.pick_place": "propose_configured_pick_place",
+    "lerobot.manipulation.start": "propose_saved_task",
 }
 # Typed fields for non-frozen tools. Operational proposals instead supply exact
 # immutable values (including their JSON types) through their owner checkpoints.

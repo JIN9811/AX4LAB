@@ -1,4 +1,18 @@
 ui:
+  live:
+    version: 1
+    slots:
+    - id: design_space
+      renderer: design_space
+      span: 4
+      inputs: [design.coordinates, design.candidates]
+      when: {fact: design.enabled, equals: true}
+    - id: candidate_comparison
+      renderer: candidate_comparison
+      span: 4
+      inputs: [design.candidates]
+    attention:
+    - {checkpoint: handoff, view: report}
   short: DSN
   icon: /static/live_gui_icons/design_agent.svg
   report_title: Design Agent

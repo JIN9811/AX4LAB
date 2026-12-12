@@ -20,6 +20,7 @@ Modification guide:
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Any
 
 from agents.base_agent import AgentContext, AgentResult, BaseAgent
@@ -145,7 +146,9 @@ class GuardianAgent(BaseAgent):
 
         decision = "continue"
         action = "continue"
-        reason = "Safety checks passed."
+        reason = ("Device health unavailable; no new confirmation." if health_validation["status"] == "unknown"
+                  else "Safety checks passed.")
+        termination = {}
 
         if state.safe_stop_requested or state.stop_requested:
             decision = "stop"
@@ -198,6 +201,7 @@ class GuardianAgent(BaseAgent):
             )
         elif state.mode.value == "test" and state.loop_count >= self.TEST_LOOP_CYCLE_LIMIT - 1:
             decision = "stop"
+            termination = {"termination_kind": "cycle_budget"}
             action = "safe_stop"
             reason = f"Test run reached planned {self.TEST_LOOP_CYCLE_LIMIT}-cycle loop cap."
         elif graph_gate_pressure["status"] == "fail":
@@ -223,6 +227,7 @@ class GuardianAgent(BaseAgent):
             data={
                 "guardian": {
                     "decision": decision,
+                    **termination,
                     "reason": reason,
                     "policy_note": policy_note,
                     "action": action,
@@ -332,6 +337,8 @@ class GuardianAgent(BaseAgent):
 
     def _resolve_device_health(self, state: OrchestratorState, ctx: AgentContext) -> dict[str, Any]:
         snapshot = dict(state.device_health or {})
+        observed = set()
+        read_failed = True
         try:
             spec = state.current_experiment_spec if isinstance(state.current_experiment_spec, dict) else {}
             printer_test_path = str(
@@ -357,24 +364,34 @@ class GuardianAgent(BaseAgent):
             if isinstance(health_payload, dict):
                 from utils.hardware_alert_lifecycle import reconcile
                 reconcile(state, health_payload.get('printer') or {})
+                observed_devices = health_payload.get("observed_devices", health_payload)
                 for key in ("printer", "camera", "robot", "utm", "simulator"):
-                    if key in health_payload:
+                    if key in health_payload and key in observed_devices:
                         snapshot[key] = health_payload[key]
+                        observed.add(key)
+                read_failed = health_payload.get("ok") is False or not observed
         except Exception:
-            pass
+            read_failed = True
 
         unhealthy: list[str] = []
+        observed_states = {}
         for device, raw_status in snapshot.items():
             if isinstance(raw_status, dict):
                 status = str(raw_status.get("state") or raw_status.get("status") or "unknown").strip().lower()
                 if raw_status.get("ok") is False or raw_status.get("failure_code"):
                     unhealthy.append(f"{device}:{raw_status.get('failure_code') or status}")
+                    if device in observed:
+                        observed_states[device] = "failed"
                     continue
             else:
                 status = str(raw_status).strip().lower()
+            if device in observed:
+                observed_states[device] = status
             status_head = status.split(":", 1)[0]
             if status in self._UNHEALTHY_DEVICE_STATES or status_head in self._UNHEALTHY_DEVICE_STATES:
                 unhealthy.append(f"{device}:{status}")
+            elif device not in observed:
+                snapshot[device] = "unknown"
 
         active_alerts: list[dict[str, Any]] = []
         from utils.hardware_alert_lifecycle import active_alerts as current_alerts
@@ -388,8 +405,15 @@ class GuardianAgent(BaseAgent):
                     entry = f"{device}:{code}"
                     if entry not in unhealthy:
                         unhealthy.append(entry)
+        health_status = "fail" if unhealthy else "unknown" if read_failed else "pass"
+        state.run_metadata["guardian_health_observation"] = {
+            "source": "device.health", "status": health_status, "loop_id": state.loop_count,
+            "observed_at": datetime.now(timezone.utc).isoformat() if observed else None,
+            "devices": sorted(observed),
+            "states": observed_states,
+        }
         return {
-            "status": "fail" if unhealthy else "pass",
+            "status": health_status,
             "snapshot": snapshot,
             "unhealthy_devices": unhealthy,
             "active_hardware_alerts": active_alerts,

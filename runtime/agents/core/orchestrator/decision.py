@@ -190,6 +190,8 @@ async def decide_orchestration(state, ctx, *, context: dict, handlers: dict) -> 
             continue
         except Exception as exc:
             result['reason'] = f'{type(exc).__name__}: {exc}'
+            if isinstance(exc, TimeoutError) and not result['trace']:
+                result['review_timeout'] = True
             return result
         result.update(selected)
         result['knowledge_delivery'] = record_reference_use(ctx, reference, selected['reason'])

@@ -15,4 +15,6 @@ digraph lerobot_execution {
   unknown [label="EFFECT UNKNOWN\nprocess + robot + scene audit", style="filled,bold", fillcolor="#fde8e8", color="#a32929"];
   input -> resolve -> validate; validate -> confirm [label="valid"]; validate -> blocked [label="invalid", color="#a32929"]; confirm -> command [label="allow"]; confirm -> blocked [label="deny", color="#a32929"];
   command -> process; process -> effect [label="hardware workflow", style=dashed]; process -> observe [label="test/sidecar", style=dashed, color="#29733b"]; effect -> observe [label="evidence", color="#29733b"]; observe -> stop; process -> unknown [label="start timeout", color="#a32929"]; effect -> unknown [label="lost telemetry", color="#a32929"];
+  mtc [label="Authorized task run", fillcolor="#E9F7EF", color="#2E7D59"];
+  confirm -> mtc -> observe;
 }

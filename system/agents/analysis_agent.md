@@ -7,6 +7,9 @@ audience: [researcher, developer, reviewer, operator]
 scope: [agents, analysis, experimental_data, objective_evaluation]
 summary: Evidence-backed experimental postprocessing, physical metrics and bound-objective delivery to BO.
 source_of_truth:
+  - runtime/experiments/source_mass.py
+  - runtime/device_bridges/serial_communication/api.py
+  - runtime/device_bridges/serial_communication/mass.py
   - runtime/agents/analysis/agent.py
   - runtime/agents/analysis/decisions.py
   - runtime/agents/analysis/module.py
@@ -17,8 +20,8 @@ source_of_truth:
   - runtime/graphs/modules/analysis/module.yaml
   - runtime/graphs/modules/analysis/ui.yaml
   - runtime/packages/agents/analysis/package.yaml
-last_verified: 2026-09-29
-verified_against: dd0d772
+last_verified: 2026-12-12
+verified_against: c0eaebc + Manipulation Bridge integration working tree
 related_docs: [system/agents/README.md, system/agents/equipment_agent.md, system/agents/bo_agent.md, system/agents/knowledge_agent.md]
 supersedes: []
 -->
@@ -41,6 +44,19 @@ physical-evidence entries below retain their original scope and are not rerun cl
 | Primary handoff | `bo_observation.v1` and `analysis_bo_handoff_v2`, with provenance |
 | Verification scope | Numerical/contract regressions plus [15 retained observation sets](../runtime/evidence/2026-09-28-campaign-archive-audit.md): identity, canonical curve/metrics hashes and SEA normalization checked; no new physical test |
 | Known gap | No validated measurement-error estimator; observation uncertainty remains unset |
+
+## CAS evidence for a reviewed SEA objective
+
+For an approved source-bound protocol, Analysis reads the existing serial owner's
+tare and gross records and verifies the curve and approved work. The two windows
+use the same CAS profile, revision and connection session. A physical transfer can
+corroborate gross mass only when run, experiment, loop, specimen, device session
+and gross sequence IDs match. A plan, a simulation, a completed transfer or a
+missing weight cannot supply a measured value. Missing evidence stays unavailable.
+
+The [serial guide](../../docs/gui/serial_communication.md) describes the read-only
+window request. A matching transfer does not authorize a new measurement or an
+experiment. Approval and source selection remain separate prerequisites.
 
 ## Overview and Responsibilities
 
