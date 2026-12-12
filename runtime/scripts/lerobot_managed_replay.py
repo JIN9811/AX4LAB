@@ -18,13 +18,13 @@ import time
 def read_episode_info(dataset: Path) -> dict:
     with (dataset / "meta/info.json").open(encoding="utf-8") as stream:
         info = json.load(stream)
-    if not isinstance(info, dict) or not str(info.get("codebase_version", "")).startswith("v2."):
-        raise ValueError("Managed replay requires a local LeRobot v2 episode.")
+    if not isinstance(info, dict) or not str(info.get("codebase_version", "")).startswith(("v2.", "v3.")):
+        raise ValueError("Managed replay requires a local LeRobot v2 or v3 episode.")
     return info
 
 
 def load_episode(root: Path, episode_index: int) -> dict:
-    """Read and validate one local v2 episode; never download or alter the source."""
+    """Read one local v2/v3 episode; never download or alter the source."""
     import pyarrow.parquet as pq
 
     root = Path(root).expanduser().resolve()
@@ -34,16 +34,24 @@ def load_episode(root: Path, episode_index: int) -> dict:
     fps = float(info["fps"])
     if not math.isfinite(fps) or fps <= 0:
         raise ValueError("Dataset FPS must be finite and positive.")
-    episodes = [json.loads(line) for line in (root / "meta/episodes.jsonl").read_text().splitlines() if line.strip()]
+    modern = str(info['codebase_version']).startswith('v3.')
+    if modern:
+        import pyarrow.dataset as pads
+        episodes = pads.dataset(root / 'meta/episodes', format='parquet').to_table(
+            filter=pads.field('episode_index') == episode_index).to_pylist()
+    else:
+        episodes = [json.loads(line) for line in (root / "meta/episodes.jsonl").read_text().splitlines() if line.strip()]
     matches = [row for row in episodes if row.get("episode_index") == episode_index]
     if len(matches) != 1 or int(matches[0].get("length", 0)) <= 0:
         raise ValueError("Replay episode metadata is missing or incomplete.")
     template = info.get("data_path", "data/chunk-{episode_chunk:03d}/episode_{episode_index:06d}.parquet")
     path = (root / template.format(episode_chunk=episode_index // int(info.get("chunks_size", 1000)),
-                                  episode_index=episode_index)).resolve()
+        episode_index=episode_index, chunk_index=matches[0].get('data/chunk_index', 0),
+        file_index=matches[0].get('data/file_index', 0))).resolve()
     if not path.is_relative_to(root):
         raise ValueError("Episode data path must remain inside the local dataset.")
-    rows = pq.read_table(path, columns=["action", "observation.state", "episode_index", "frame_index"]).to_pylist()
+    rows = pq.read_table(path, columns=["action", "observation.state", "episode_index", "frame_index"],
+        filters=[('episode_index', '=', episode_index)] if modern else None).to_pylist()
     if len(rows) != int(matches[0]["length"]):
         raise ValueError("Replay episode frame count does not match its metadata.")
     features = info["features"]

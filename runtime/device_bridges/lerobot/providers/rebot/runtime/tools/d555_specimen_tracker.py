@@ -1,0 +1,326 @@
+"""Track red specimens on the five registered AX4LAB work surfaces."""
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+import sys
+import time
+from pathlib import Path
+import sys as _path_sys
+_path_sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from rebot_paths import resolve_paths
+_rebot_paths = resolve_paths()
+
+
+import cv2
+import numpy as np
+
+from rebot_vr_mock.bed_visual import BedVisualSamples
+from grasp_search_surfaces import (BedHeights, CameraGrid, NAMES, PRINTERS, bed_entities, display_surfaces,
+                                    read_json, search_surfaces)
+
+ROOT = Path(__file__).resolve().parents[1]
+OUT = ROOT / '.runtime/grasp-search'
+SERIAL = '262522301213'
+D555_TOPIC = '/grasp_search/d555_tracking'
+
+
+class Registration:
+    # Reference points spanning the bench, printers and UTM. Compare poses in
+    # world metres so an orientation change at the edges also counts.
+    REFERENCES = np.array([[0.,0.,0.], [.95,.45,.55], [.95,-.45,.55],
+                           [-.4,.45,0.], [-.4,-.45,0.]])
+
+    def __init__(self):
+        self.transform = None
+        self.candidate = None
+        self.ready = False
+
+    @classmethod
+    def distance(cls, old, new):
+        optical = (cls.REFERENCES - old[:3,3]) @ old[:3,:3]
+        projected = optical @ new[:3,:3].T + new[:3,3]
+        return np.linalg.norm(projected - cls.REFERENCES, axis=1).max()
+
+    def observe(self, measured):
+        if measured is None:
+            self.candidate = None
+            self.ready = False
+        elif self.transform is None:
+            self.transform = measured
+            self.ready = True
+        elif self.distance(self.transform, measured) <= .004:
+            self.candidate = None
+            self.ready = True
+        elif self.candidate is not None and self.distance(self.candidate, measured) <= .004:
+            self.transform = measured
+            self.candidate = None
+            self.ready = True
+        else:
+            self.candidate = measured
+            self.ready = False
+
+
+class PreviewPoints:
+    """Stabilize the displayed center of measured points on each surface."""
+    def __init__(self):
+        self.centers = {}
+
+    def update(self, clouds):
+        centers, display = {}, {}
+        for name, points in clouds.items():
+            if not len(points):
+                continue
+            center = np.median(points, axis=0)
+            previous = self.centers.get(name)
+            if previous is not None and np.linalg.norm(center - previous) <= .006:
+                centers[name] = previous + .35 * (center - previous)
+                display[name] = points + (centers[name] - center)
+            else:
+                centers[name] = center
+                display[name] = points
+        self.centers = centers
+        return display
+
+
+def table_transform(rs, profile, rgb, color, depth):
+    # Share the workcell's measured table-plane and three-edge registration.
+    from table_alignment import align_table
+    pc = rs.pointcloud()
+    pc.map_to(color)
+    points = pc.calculate(depth)
+    intr = color.profile.as_video_stream_profile().get_intrinsics()
+    extr = profile.get_stream(rs.stream.depth).get_extrinsics_to(profile.get_stream(rs.stream.color))
+    data = dict(rgb=rgb, xyz_m=np.asarray(points.get_vertices()).view(np.float32).reshape(-1,3),
+                uv=np.asarray(points.get_texture_coordinates()).view(np.float32).reshape(-1,2))
+    meta = dict(intrinsics={key:getattr(intr,key) for key in ('fx','fy','ppx','ppy','coeffs')},
+                depth_to_color=dict(rotation=extr.rotation,translation=extr.translation))
+    return align_table(data,meta)['world_from_color']
+
+
+def track():
+    import rclpy
+    import pyrealsense2 as rs
+    from geometry_msgs.msg import Point
+    from visualization_msgs.msg import Marker, MarkerArray
+    from rclpy.duration import Duration
+    cv2.setNumThreads(1)
+    sys.path.insert(0,os.environ.get('AX4LAB_WORKCELL', str(_rebot_paths.workcell_root)))
+    import table_alignment  # Fail at startup if the workcell package is unavailable.
+    rclpy.init()
+    node = rclpy.create_node('d555_specimen_tracker')
+    # Keep live D555 points separate from the search display's DELETEALL messages.
+    from rclpy.qos import QoSProfile, DurabilityPolicy
+    pub = node.create_publisher(MarkerArray, D555_TOPIC,
+                                QoSProfile(depth=1,durability=DurabilityPolicy.TRANSIENT_LOCAL))
+    # D555 is a DDS device. Never enumerate/open USB wrists owned by D405 workers.
+    settings = {'device-mask':int(rs.product_line.sw_only)|int(rs.product_line.D500),
+                'dds':{'enabled':True,'udp':{'whitelist':['192.168.11.70']}}}
+    config = rs.config()
+    config.enable_device(SERIAL)
+    for stream,fmt in [(rs.stream.color,rs.format.rgb8),(rs.stream.depth,rs.format.z16)]:
+        config.enable_stream(stream,896,504,fmt,30)
+    enabled = OUT/'tracking.enabled'
+    colors = [(0.2,.8,.95),(.97,.6,.18),(.55,.9,.35),(.64,.5,.95),(.96,.42,.70)]
+    def emit(surfaces, clouds):
+        markers = []
+        stamp = node.get_clock().now().to_msg()
+        for index,name in enumerate(NAMES):
+            for namespace, kind in [('d555_search_surfaces',Marker.LINE_STRIP),('d555_live_specimen',Marker.POINTS)]:
+                marker = Marker()
+                marker.header.frame_id = 'world'
+                marker.header.stamp = stamp
+                marker.ns, marker.id, marker.type = namespace, index, kind
+                marker.pose.orientation.w = 1.
+                marker.lifetime = Duration(seconds=1.5).to_msg()
+                if kind == Marker.LINE_STRIP:
+                    xyz = surfaces[name].outline() if name in surfaces else []
+                    marker.scale.x = .002
+                    marker.color.r,marker.color.g,marker.color.b = colors[index]
+                else:
+                    xyz = clouds.get(name, [])
+                    xyz = xyz[::max(1,(len(xyz)+799)//800)]
+                    marker.scale.x = marker.scale.y = .003
+                    marker.color.r,marker.color.g,marker.color.b = .10,.95,.85
+                marker.color.a = 1.
+                if len(xyz):
+                    marker.points = [Point(x=x,y=y,z=z) for x,y,z in xyz]
+                else:
+                    marker.action = Marker.DELETE
+                markers.append(marker)
+        pub.publish(MarkerArray(markers=markers))
+
+    table = json.loads((ROOT/'src/rebot_vr_mock/config/workcell.json').read_text())['table']
+    table_size = table['depth_m'], table['width_m']
+    kinematics = read_json(ROOT/'src/rebot_vr_mock/assets/qm100t/model.json')['kinematics']
+    scene = ROOT/'.runtime/workcell-scene'
+    report = OUT/'tracking-surfaces.json'
+    bed_preview = OUT/'bed-preview.json'
+    camera_report = OUT/'tracking-camera.json'
+
+    def report_camera(last_frame_at=None, error=''):
+        temp = camera_report.with_suffix('.tmp')
+        temp.write_text(json.dumps(dict(last_frame_at=last_frame_at, error=error)))
+        temp.replace(camera_report)
+
+    try:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            report_camera()
+            next_heartbeat = 0.
+            while rclpy.ok() and enabled.is_file():
+                started = False
+                ctx = pipe = profile = None
+                try:
+                    # A lost DDS device can leave stale sensor discovery cached.
+                    # Recreate discovery and the pipeline instead of retrying that device.
+                    ctx = rs.context(settings)
+                    pipe = rs.pipeline(ctx)
+                    if not any(d.get_info(rs.camera_info.serial_number)==SERIAL for d in ctx.query_devices()):
+                        report_camera(error='D555 device not discovered')
+                        time.sleep(.5)
+                        continue
+                    profile = pipe.start(config)
+                    started = True
+                    scale = profile.get_device().first_depth_sensor().get_depth_scale()
+                    align = rs.align(rs.stream.color)
+                    previous_frame = grid = pending = None
+                    registration = Registration()
+                    preview = PreviewPoints()
+                    next_registration = next_bed = next_confirmation = next_report = 0
+                    beds = BedHeights()
+                    preview_heights = BedVisualSamples(PRINTERS)
+                    preview_revision = None
+                    for _ in range(20):
+                        pipe.wait_for_frames(1500)
+                    while rclpy.ok() and enabled.is_file():
+                        tick = time.monotonic()
+                        fs = pipe.wait_for_frames(1200)
+                        color,depth = fs.get_color_frame(),fs.get_depth_frame()
+                        if not color or not depth or color.frame_number == previous_frame:
+                            continue
+                        previous_frame = color.frame_number
+                        if tick >= next_heartbeat:
+                            report_camera(time.time())
+                            next_heartbeat = tick + 1.
+                        rgb = np.asanyarray(color.get_data())
+                        if tick >= next_registration:
+                            old_transform = registration.transform
+                            try:
+                                measured = np.asarray(table_transform(rs,profile,rgb,color,depth))
+                            except (RuntimeError, ValueError) as exc:
+                                measured = None
+                                node.get_logger().warning(f'D555 table registration: {exc}', throttle_duration_sec=5.)
+                            registration.observe(measured)
+                            if registration.transform is not old_transform:
+                                beds = BedHeights()
+                                preview_heights = BedVisualSamples(PRINTERS)
+                                preview = PreviewPoints()
+                            delay = 15 if registration.ready else (1 if measured is None else .25)
+                            next_registration = time.monotonic() + delay
+                        if not registration.ready:
+                            # Let the last preview expire by its short RViz lifetime
+                            # if registration stays unavailable. A confirmation fit
+                            # must not erase a valid preview for a single cycle.
+                            report.unlink(missing_ok=True)
+                            bed_preview.unlink(missing_ok=True)
+                            time.sleep(max(0,.2-(time.monotonic()-tick)))
+                            continue
+                        transform = registration.transform
+                        if grid is None:
+                            grid = CameraGrid(color.profile.as_video_stream_profile().get_intrinsics())
+                        aligned = align.process(fs).get_depth_frame()
+                        d = np.asanyarray(aligned.get_data())
+                        # A single synchronized exposure for a waiting MTC plan.
+                        # The tracker remains the sole owner of the D555 stream.
+                        request = OUT/'overhead-frame.request'
+                        if request.exists():
+                            token = request.read_text().strip()
+                            if len(token) == 32 and all(c in '0123456789abcdef' for c in token):
+                                path = OUT/f'overhead-{token}.npz'
+                                if not path.exists():
+                                    tmp = path.with_suffix('.tmp')
+                                    with tmp.open('wb') as frame:
+                                        np.savez(frame, color=rgb, xyz=(grid.rays * (d[...,None]*scale)).astype('f4'),
+                                                 mask=d>0, world_camera=transform, timestamp=time.time(), serial=SERIAL)
+                                    tmp.replace(path)
+                        layout,live = read_json(scene/'layout.json'),read_json(scene/'live.json')
+                        revision = layout.get('revision')
+                        capture_revision = (revision, layout.get('bed_revision',0))
+                        beds.reset(capture_revision)
+                        if preview_revision != revision:
+                            preview_heights = BedVisualSamples(PRINTERS)
+                            preview_revision = revision
+                        if pending is not None and pending.done():
+                            observations = pending.result()
+                            if sample_revision == revision and sample_transform is transform:
+                                heights = preview_heights.update(observations)
+                                temp = bed_preview.with_suffix('.tmp')
+                                temp.write_text(json.dumps(dict(timestamp=time.time(), layout_revision=revision,
+                                                               bed_down_mm=heights), allow_nan=False))
+                                temp.replace(bed_preview)
+                                if tick >= next_confirmation:
+                                    expected = {entity['id']:entity.get('state',{}).get('bed_down_mm')
+                                                for entity in layout.get('entities',[]) }
+                                    beds.observe(observations,expected)
+                                    next_confirmation = tick + 1
+                            pending = None
+                        if tick >= next_bed and pending is None:
+                            poses = bed_entities(layout)
+                            if poses:
+                                sample_revision = revision
+                                sample_transform = transform
+                                pending = pool.submit(grid.measure_beds,rgb.copy(),d.copy(),scale,transform,poses)
+                            next_bed = tick + .25
+                        now = time.time()
+                        surfaces = search_surfaces(layout,live,beds.down,table_size,now,beds.pending)
+                        status = read_json(OUT/'status.json')
+                        clouds = {}
+                        if not status.get('busy') and not status.get('cloud_attached') and 0<=now-status.get('timestamp',0)<3:
+                            frame = grid.red_points(rgb,d,scale,transform)
+                            clouds = {name:frame.specimen(surface) for name,surface in surfaces.items()}
+                        outlines = display_surfaces(surfaces,layout,kinematics)
+                        emit(outlines,preview.update(clouds))
+                        if tick >= next_report:
+                            details = {}
+                            for name,surface in outlines.items():
+                                xyz = clouds.get(name, [])
+                                details[name] = dict(searchable=name in surfaces,center_m=surface.pose[:3,3].tolist(),size_m=surface.size,
+                                                     ceiling_m=surface.ceiling,points=len(xyz),
+                                                     target_center_m=np.median(xyz,axis=0).tolist() if len(xyz) else None)
+                            accepted = beds.fresh()
+                            data = dict(timestamp=now, layout_revision=revision, bed_revision=capture_revision[1], observed_bed_down_mm=accepted,
+                                        unconfirmed_beds=sorted(beds.pending),
+                                        frame='world', surfaces=details)
+                            tmp = report.with_suffix('.tmp')
+                            tmp.write_text(json.dumps(data,allow_nan=False))
+                            tmp.replace(report)
+                            # Preview observations stay available to RViz and the
+                            # explicit bed-refresh API. They must not silently
+                            # replace the saved planning/collision reference.
+                            next_report = tick+1
+                        time.sleep(max(0,.2-(time.monotonic()-tick)))
+                except (RuntimeError,ValueError,OSError) as exc:
+                    emit({},{})
+                    report.unlink(missing_ok=True)
+                    bed_preview.unlink(missing_ok=True)
+                    report_camera(error=str(exc))
+                    node.get_logger().warning(str(exc))
+                    time.sleep(2)
+                finally:
+                    if started:
+                        try:
+                            pipe.stop()
+                        except RuntimeError as exc:
+                            node.get_logger().warning(f'D555 stream cleanup: {exc}')
+                    profile = pipe = ctx = None
+    finally:
+        report.unlink(missing_ok=True)
+        bed_preview.unlink(missing_ok=True)
+        camera_report.unlink(missing_ok=True)
+        if rclpy.ok():
+            emit({},{})
+            node.destroy_node()
+            rclpy.shutdown()
+
+if __name__=='__main__':
+    try:track()
+    except KeyboardInterrupt:pass

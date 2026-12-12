@@ -12,6 +12,7 @@ def test_discovery_exposes_one_inactive_lerobot_bridge_package():
     modules = {module.module_id: module.describe() for module in discover_bridge_modules()}
     assert "lerobot" in modules
     descriptor = modules["lerobot"]
+    assert descriptor["label"] == "Manipulation Bridge"
     assert descriptor["version"] == "1.0.0"
     assert descriptor["runtime_bridge_ids"] == ["lerobot_bridge"]
     assert descriptor["root"] == "device_bridges/lerobot"
@@ -20,6 +21,7 @@ def test_discovery_exposes_one_inactive_lerobot_bridge_package():
         "workspace": "/lerobot",
         "api": "/api/lerobot/config",
         "assets": "web/static/lerobot.js",
+        "capabilities": "/api/manipulation/capabilities", "tasks": "/manipulation/tasks/",
     }
     assert {"rollout", "replay", "teleoperation", "recording", "active_robot_cam"} <= {
         component["id"] for component in descriptor["providers"]

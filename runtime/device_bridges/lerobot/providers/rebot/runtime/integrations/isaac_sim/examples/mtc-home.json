@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "id": "isaac_validation",
+  "name": "Isaac MTC Home",
+  "description": "Native MTC in ROS domain 75",
+  "layout": {},
+  "root": {
+    "id": "native",
+    "type": "MtcTask",
+    "label": "Home",
+    "children": [],
+    "params": {
+      "operation": "run",
+      "velocity": 0.25,
+      "acceleration": 0.25,
+      "mtc_task": {
+        "group": "right_arm",
+        "nodes": [
+          {
+            "id": "current",
+            "type": "FixedState",
+            "name": "Current",
+            "params": {
+              "state": "current"
+            }
+          },
+          {
+            "id": "connect",
+            "type": "Connect",
+            "name": "Plan",
+            "params": {
+              "solver": "joint"
+            }
+          },
+          {
+            "id": "goal",
+            "type": "FixedState",
+            "name": "Home",
+            "params": {
+              "state": "home"
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": "current",
+            "to": "connect"
+          },
+          {
+            "from": "connect",
+            "to": "goal"
+          }
+        ]
+      }
+    }
+  }
+}

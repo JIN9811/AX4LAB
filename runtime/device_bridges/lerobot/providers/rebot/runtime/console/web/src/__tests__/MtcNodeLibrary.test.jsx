@@ -1,0 +1,72 @@
+import {fireEvent,render,screen,within} from '@testing-library/react';
+import {beforeEach,expect,it,vi} from 'vitest';
+import printerWorkflow from '../../../examples/printer-pick.json';
+import {api} from '../api';
+import App from '../App';
+const printer={...printerWorkflow,root:printerWorkflow.root.children[0],layout:{}};
+
+vi.mock('../api',async importOriginal=>({...await importOriginal(),api:{
+ status:vi.fn(),catalog:vi.fn(),states:vi.fn(),trajectories:vi.fn(),tasks:vi.fn(),runs:vi.fn(),
+}}));
+
+const nodeTypes=['Sequence','Fallback','Repeat','Retry','MoveTo','GraspModel','GraspDetect','MtcMerge','MtcTransfer','MtcTask','GraspCandidate','ReplayTrajectory','Gripper','Wait'];
+const cached=()=>JSON.parse(localStorage.getItem('rebot-console-draft-v1')).task;
+const mountTask=task=>{
+ localStorage.setItem('rebot-console-draft-v1',JSON.stringify({task,revision:1,saved:JSON.stringify(task)}));
+ render(<App/>);
+};
+const button=name=>screen.getByRole('button',{name,exact:true});
+
+beforeEach(()=>{
+ localStorage.clear();
+ vi.clearAllMocks();
+ global.ResizeObserver=class {observe(){} unobserve(){} disconnect(){}};
+ api.status.mockResolvedValue({backend:{connected:true,mode:'simulation',ready:true},active_run:null});
+ api.catalog.mockResolvedValue({nodes:nodeTypes.map(type=>({type}))});
+ api.states.mockResolvedValue({states:[],available:true});
+ api.trajectories.mockResolvedValue({trajectories:[],available:true});
+ api.tasks.mockResolvedValue({tasks:[]});
+ api.runs.mockResolvedValue({runs:[]});
+});
+
+it('adds and deletes an existing task node directly from the printer stage editor',async()=>{
+ mountTask(printer);
+ const library=within(screen.getByRole('complementary',{name:'Task and node library'}));
+ expect(library.getByRole('button',{name:/FixedState/})).toBeVisible();
+ expect(library.getByRole('button',{name:/MoveTo/})).toBeVisible();
+ await library.findByTitle('Wait');
+ for(const type of nodeTypes)expect(library.getByTitle(new RegExp('(^| / )'+type+'( / |$)'))).toBeEnabled();
+ expect(library.queryByTitle('MtcPrinterPick')).toBeNull();
+ fireEvent.click(library.getByTitle('Wait'));
+ expect(cached().root.type).toBe('Sequence');
+ expect(cached().root.children[0]).toEqual(printer.root);
+ expect(cached().root.children[1]).toMatchObject({type:'Wait',params:{seconds:1}});
+ fireEvent.click(button('Delete subtree'));
+ expect(cached().root.children).toEqual([printer.root]);
+ fireEvent.click(button('Undo'));
+ expect(cached().root.children.map(node=>node.type)).toEqual(['MtcTask','Wait']);
+});
+
+it('opens the task tree from a native root and can return to its stages',async()=>{
+ mountTask(printer);
+ fireEvent.click(await screen.findByRole('button',{name:'Task tree'}));
+ expect(screen.getByRole('region',{name:'Tree editor canvas'})).toBeVisible();
+ fireEvent.click(button('Edit MTC stages'));
+ expect(screen.getByRole('region',{name:'MTC stage canvas'})).toBeVisible();
+ expect(cached()).toEqual(printer);
+});
+
+it('adds a sibling inside a decorator without breaking its one-child limit',async()=>{
+ const root={id:'repeat',type:'Repeat',label:'Repeat',params:{mode:'count',count:2,duration_s:10},children:[printer.root]};
+ mountTask({...printer,root});
+ const tree=within(screen.getByRole('region',{name:'Tree editor canvas'}));
+ fireEvent.click(tree.getByText('D405 observation pose at printer',{selector:'strong'}));
+ fireEvent.click(button('Edit MTC stages'));
+ const library=within(screen.getByRole('complementary',{name:'Task and node library'}));
+ fireEvent.click(await library.findByTitle('Gripper'));
+ const edited=cached().root;
+ expect(edited.children).toHaveLength(1);
+ expect(edited.children[0]).toMatchObject({type:'Sequence',children:[printer.root,{type:'Gripper'}]});
+ fireEvent.click(button('Undo'));
+ expect(cached().root).toEqual(root);
+});

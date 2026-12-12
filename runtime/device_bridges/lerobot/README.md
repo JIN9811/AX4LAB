@@ -1,4 +1,4 @@
-# LeRobot bridge
+# Manipulation Bridge
 
 This installed bridge packages AX4LAB's existing LeRobot runtime under one
 `lerobot@1.0.0` identity. It owns profile and port handling, ActiveCam,
@@ -76,3 +76,14 @@ objects. It is not an exact calibrated copy of the USD or a robot control target
 The original USD is retained as
 the overlay's sublayer, not replaced. These geometry changes do not recalibrate
 camera poses or robot control targets.
+
+## Consolidated Rebot provider
+
+`providers/rebot` owns the imported runtime, workcell, model sources, setup patch
+and provenance manifests. `provider.py` is loaded lazily by the same registered
+bridge. The GUI calls `/api/manipulation/capabilities` and the declared endpoints;
+`/manipulation/tasks/` serves the existing editor with a managed API base.
+The direct console and legacy `/api/lerobot/b601` endpoints remain available.
+
+See `system/hardware/manipulation_bridge_migration.md` at repository root for
+artifact preparation, local profiles, idle cutover, deployment limits and rollback.

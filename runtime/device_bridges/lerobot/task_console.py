@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from .workcell_alignment import router as alignment_router
+from .console_transport import ConsoleTransport
 
 CONSOLE_URL = "http://127.0.0.1:8787"
 API_PREFIX = "/api/lerobot/b601"
@@ -65,29 +66,15 @@ def _response(response: httpx.Response, *, command: bool = False) -> dict:
 
 
 async def _read(path: str, *, params: dict[str, str] | None = None) -> dict:
-    try:
-        async with _client() as client:
-            response = await client.get("/api" + path, params=params)
-    except httpx.HTTPError as exc:
-        raise HTTPException(503, "B601 task console unavailable") from exc
-    return _response(response)
+    query = '?' + str(httpx.QueryParams(params)) if params else ''
+    result = await ConsoleTransport(_client).request('GET', path + query)
+    return _response(result.as_httpx())
 
 
 async def _command(request: Request, path: str, payload: dict) -> dict:
     _local_operator(request)
-    async with _client() as client:
-        try:
-            session = _response(await client.get("/api/session"))
-        except httpx.HTTPError as exc:
-            raise HTTPException(503, "B601 task console unavailable") from exc
-        token = session.get("token")
-        if not isinstance(token, str) or not token.strip():
-            raise HTTPException(502, "Invalid B601 task console session")
-        try:
-            response = await client.post("/api" + path, json=payload, headers={"X-Rebot-Token": token})
-        except httpx.HTTPError as exc:
-            raise HTTPException(504, "B601 command outcome unavailable. Check run status before retrying.") from exc
-    return _response(response, command=True)
+    result = await ConsoleTransport(_client).request('POST', path, json_body=payload)
+    return _response(result.as_httpx(), command=True)
 
 
 @router.get("/grasp-target")

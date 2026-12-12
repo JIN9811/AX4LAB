@@ -1,0 +1,5 @@
+numpy>=1.26,<3
+Pillow>=10,<13
+usd-core==26.11
+manifold3d==3.3.2
+pytest>=8,<10

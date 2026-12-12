@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>X2D Combo · AX4LAB</title>
+<script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script>
+<link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f6fc;color:#101d35;font:14px Inter, "Segoe UI", system-ui,sans-serif}header{height:66px;background:#fff;display:flex;align-items:center;justify-content:space-between;padding:0 28px;border-bottom:1px solid #d9e1ef}header b{letter-spacing:2px;font-size:19px}header span{font-size:12px;color:#50627d}main{display:grid;grid-template-columns:minmax(0,1fr) 330px;height:calc(100dvh - 66px)}.viewport{position:relative;min-width:0;overflow:hidden}canvas{display:block;width:100%;height:100%;touch-action:none}aside{overflow:auto;background:#fff;border-left:1px solid #d9e1ef;padding:25px}h1{font-size:25px;margin:0 0 8px}h2{font-size:13px;margin:25px 0 14px}p{line-height:1.7;margin:7px 0;color:#50627d;font-size:12px}.title{position:absolute;left:28px;top:22px;pointer-events:none}.controls{position:absolute;left:20px;bottom:20px;display:flex;gap:6px;flex-wrap:wrap;right:20px}button,a.download{border:1px solid #d9e1ef;border-radius:6px;background:#fff;color:#101d35;padding:9px 12px;font:inherit;font-size:12px;cursor:pointer;text-decoration:none}button:hover,a:hover{background:#eaf1ff}button.active,button.primary{background:#184ac9;color:white;border-color:#184ac9}.input-head{display:flex;align-items:center;justify-content:space-between;margin:14px 0 8px}.input-head label{font-weight:550;font-size:13px}.number{display:flex;align-items:center;gap:5px;color:#50627d;font-size:11px}input[type=number]{width:77px;border:1px solid #d9e1ef;border-radius:5px;padding:5px 6px;text-align:right;font:14px ui-monospace,monospace;color:#101d35}input[type=range]{width:100%;accent-color:#184ac9}.row{display:flex;gap:7px;margin-top:13px}.row button{flex:1}.toggle{display:flex;justify-content:space-between;align-items:center;margin:13px 0;font-size:12px}input[type=checkbox]{accent-color:#184ac9}.readout{padding:13px;background:#f7f9fd;border-radius:6px;font:12px/1.9 ui-monospace,monospace;color:#101d35}.downloads{display:flex;flex-wrap:wrap;gap:6px}.note{font-size:11px;border-top:1px solid #d9e1ef;margin-top:19px;padding-top:13px}.loader{position:absolute;inset:0;display:grid;place-items:center;background:#f3f6fc;z-index:3}#status{display:block;font-size:11px;margin-top:10px;color:#50627d}button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #184ac9;outline-offset:3px}
+@media(max-width:800px){main{display:flex;flex-direction:column;height:auto}.viewport{height:65dvh;min-height:440px}aside{border-left:0;border-top:1px solid #d9e1ef}.title{left:18px;top:16px}header{padding:0 18px}}
+
+
+body { font-family: Inter, "Segoe UI", system-ui, sans-serif; font-variant-numeric: tabular-nums; }
+button, a.download, .downloads a, .back-link { min-height: 35px; border-radius: 7px; font-size: 13px; }
+.controls button.active, .toolbar button.active { color: #1436b3; background: #eaf1ff; border: 1px solid #99b7fe; }
+button.primary:hover { background: #1436b3; }
+button:focus-visible,input:focus-visible,a:focus-visible { outline: 2px solid #2461ee; outline-offset: 2px; }
+input { accent-color: #184ac9; }
+
+</style></head><body>
+<header><b>AX4LAB</b><span>BAMBU LAB · X2D COMBO</span></header>
+<main><section class="viewport" aria-label="3D X2D model"><canvas id="scene" aria-label="Rotate and zoom X2D Combo"></canvas>
+<div class="title"><h1>X2D Combo</h1><p>Head XY · Bed Z · Door · AMS</p></div>
+<div class="controls"><button data-view="iso" class="active">3D</button><button data-view="front">Front</button><button data-view="rear">Rear</button><button data-view="inside">Interior</button><button data-view="top">Top</button><button data-view="head-front">Head front</button><button data-view="head-rear">Head rear</button><button data-view="bed">Bed</button></div>
+<div class="loader" id="loading">Loading X2D geometry…</div></section>
+<aside><a href="http://127.0.0.1:8795/" style="color:inherit;font-size:12px">AX4LAB workcell layout ↗</a>
+<div id="jointControls"></div>
+<div class="row"><button id="play" class="primary" aria-pressed="false">Play motion</button><button id="reset">Initial position</button></div>
+<h2>Coordinates · mm</h2><div class="readout" id="readout" aria-live="off"></div>
+<h2>Display</h2>
+<label class="toggle">Show enclosure<input type="checkbox" id="enclosure" checked></label>
+<label class="toggle">Remove front door<input type="checkbox" id="doorRemoved"></label>
+<label class="toggle">Show AMS<input type="checkbox" id="ams" checked></label>
+<label class="toggle">Head cover<input type="checkbox" id="headCover" checked></label>
+<label class="toggle">Print volume<input type="checkbox" id="volume"></label>
+<label class="toggle">Collision geometry<input type="checkbox" id="collision"></label>
+<label class="toggle">Highlight moving parts<input type="checkbox" id="highlight"></label>
+<h2>File</h2><div class="downloads"><a class="download" href="exports/x2d_combo.blend" download>Blender</a><a class="download" href="exports/x2d_combo.usdc" download>USD</a><a class="download" href="exports/x2d_combo.glb" download>GLB</a><a class="download" href="exports/x2d_combo.urdf" download>URDF</a><button id="savePose">Current pose JSON</button></div>
+<span id="status"></span><p class="note">Enclosure 392 × 406 × 478 mm<br>AMS 372 × 280 × 226 mm<br>Parts based on X2D service photos<br>Dimensions reconstructed from photos and absolute nozzle height are estimates. Verify them against the machine before use.</p>
+<p><a href="README.md">Model details</a> · <a href="docs/assembly-photo-audit.md">Geometry comparison</a> · <a href="docs/photo-reconstruction.md">Part references</a> · <a href="docs/printer-position-telemetry.md">Position data notes</a> · <a href="SOURCES.md">Sources</a></p>
+</aside></main><script type="module">
+async function readRevision(){
+ const response=await fetch('./revision.json',{cache:'no-store'});
+ if(!response.ok)throw new Error('Cannot read model version file');
+ const data=await response.json();
+ if(!/^[a-f0-9]{16}$/.test(data.revision))throw new Error('Invalid model version');
+ return data.revision;
+}
+try{
+ const revision=await readRevision();document.documentElement.dataset.modelRevision=revision;
+ await import(`./viewer.js?v=${revision}`);
+ let checking=false,reloading=false;
+ async function checkUpdate(){
+  if(document.hidden||checking||reloading)return;
+  checking=true;
+  try{if(await readRevision()!==revision){reloading=true;const url=new URL(location.href);url.searchParams.set('v',Date.now());location.replace(url);}}
+  catch{}finally{checking=false;}
+ }
+ setInterval(checkUpdate,5000);
+ addEventListener('focus',checkUpdate);
+ document.addEventListener('visibilitychange',checkUpdate);
+}catch(error){document.getElementById('loading').textContent=`Could not open model: ${error.message}`;console.error(error);}
+</script></body></html>

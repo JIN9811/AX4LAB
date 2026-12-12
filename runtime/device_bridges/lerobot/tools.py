@@ -39,6 +39,11 @@ def register_lerobot_tools(
     """Register LeRobot tools and return the bridge instance."""
     bridge = LeRobotBridge(LeRobotBridgeConfig.from_config(lerobot_config or {}, repo_root=repo_root, paths=paths))
     registry.register_resource("lerobot.bridge", bridge)
+    registry.register("lerobot.manipulation.capabilities", lambda payload: bridge.rebot_provider.capabilities())
+    registry.register("lerobot.manipulation.services", lambda payload: bridge.rebot_provider.service_status())
+    registry.register("lerobot.manipulation.service_action", lambda payload: bridge.rebot_provider.service_action(
+        str(payload.get("service_id", "")), str(payload.get("action", "")), dict(payload or {})), device="robot:lerobot")
+
 
     registry.register("lerobot.profiles.list", lambda payload: bridge.profiles_list(dict(payload or {})))
     registry.register("lerobot.profiles.validate", lambda payload: bridge.profiles_validate(dict(payload or {})))

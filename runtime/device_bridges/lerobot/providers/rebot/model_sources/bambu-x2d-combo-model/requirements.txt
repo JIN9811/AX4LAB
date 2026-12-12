@@ -1,0 +1,6 @@
+numpy==2.5.4
+trimesh==5.2.0
+usd-core==26.11
+# Only required for converting the original F3D (not normal rebuilds):
+zstandard==0.25.0
+olefile==0.47

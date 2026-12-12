@@ -37,10 +37,10 @@ Modification guide:
     <main class="page lerobot-page device-workspace">
       <section class="hero panel lerobot-hero">
         <div class="hero-copy">
-          <p class="eyebrow">LeRobot / ROBOTIS Workspace</p>
-          <h1>Lerobot Framework GUI</h1>
+          <p class="eyebrow">Manipulation Bridge</p>
+          <h1>Manipulation Bridge</h1>
           <p class="subhead">
-            Unified local GUI for LeRobot device setup, teleoperation, recording, dataset visualization, policy training, and rollout through the installed <code>lerobot</code> conda environment.
+            Robot setup, teleoperation, data and learning workflows, with endpoint-connected motion tasks, vision and shared workcell management.
           </p>
           <div class="hero-badges">
             <span class="hero-badge">conda env: lerobot</span>
@@ -84,11 +84,22 @@ Modification guide:
       </nav>
 
       <div class="panel lerobot-tab-bar" role="tablist" aria-label="LeRobot workspace tabs">
+        <button class="btn" type="button" role="tab" aria-selected="false" aria-controls="manipulation-operations-tab" data-lerobot-tab-target="manipulation-operations-tab">Tasks · Vision · Workcell</button>
         <button id="lerobot-main-tab-button" class="btn active" type="button" role="tab" aria-selected="true" aria-controls="lerobot-main-tab" data-lerobot-tab-target="lerobot-main-tab">LeRobot</button>
         <button id="dataset-manage-tab-button" class="btn" type="button" role="tab" aria-selected="false" aria-controls="dataset-manage-tab" data-lerobot-tab-target="dataset-manage-tab">Dataset Manage</button>
         <button id="isaac-lab-tab-button" class="btn" type="button" role="tab" aria-selected="false" aria-controls="isaac-lab-tab" data-lerobot-tab-target="isaac-lab-tab">Isaac Lab</button>
       </div>
 
+      <div id="manipulation-operations-tab" class="lerobot-tab-panel" role="tabpanel" tabindex="-1" data-capabilities-endpoint="/api/manipulation/capabilities">
+        <section class="panel">
+          <div class="panel-title-row"><h2>Manipulation Operations</h2><button type="button" class="btn" data-manipulation-refresh>Refresh status</button></div>
+          <div class="button-row" data-manipulation-workspaces></div>
+          <p class="hint">Open Tasks for the shared node editor, camera connections, individual model loading, STL management, teaching and recovery. Workcell opens the existing Virtual Lab.</p>
+          <label>Task console mode <select data-manipulation-mode><option value="planning">Planning</option><option value="simulation">Simulation</option></select></label>
+          <div data-manipulation-services></div>
+          <pre class="log-output" data-manipulation-status role="status">Loading bridge endpoints…</pre>
+        </section>
+      </div>
       <div id="lerobot-main-tab" class="lerobot-tab-panel active" role="tabpanel" tabindex="-1" aria-labelledby="lerobot-main-tab-button">
       <section id="profile-execution" class="panel lerobot-config-panel">
         <div class="panel-title-row">
@@ -982,14 +993,14 @@ Modification guide:
             <h2>11. Manipulation Agent Bridge</h2>
             <span class="hint">robot execution supervisor</span>
           </div>
-          <section id="b601-task-console" class="lerobot-report-card" aria-label="B601 작업 콘솔">
+          <section id="b601-task-console" class="lerobot-report-card" aria-label="B601 task console">
             <div class="lerobot-report-card-title"><strong>B601 작업 콘솔</strong></div>
             <div class="button-row compact">
-              <span>현재 파지 대상 · <strong id="b601-grasp-target" role="status"
-                data-url="{{ request.url_for('b601_grasp_target').path }}">확인 중…</strong></span>
+              <span>Current grasp target · <strong id="b601-grasp-target" role="status"
+                data-url="{{ request.url_for('b601_grasp_target').path }}">Loading…</strong></span>
               {% if request.url.hostname in ('localhost', '127.0.0.1', '::1') %}
-              <a class="btn" href="{{ b601_console_url }}/#grasp-stls" target="_blank" rel="noopener">STL 변경</a>
-              <a class="btn primary" href="{{ b601_console_url }}/" target="_blank" rel="noopener">B601 작업 콘솔 열기</a>
+              <a class="btn" href="{{ b601_console_url }}/#grasp-stls" target="_blank" rel="noopener">Manage STL</a>
+              <a class="btn primary" href="{{ b601_console_url }}/" target="_blank" rel="noopener">Open Tasks / MTC</a>
               {% else %}
               <span class="hint">작업 콘솔과 STL 관리는 B601 PC의 로컬 AX4LAB에서 열 수 있습니다.</span>
               {% endif %}
@@ -1541,5 +1552,6 @@ val=48-59</textarea>
       </section>
     </main>
     <script src="/static/lerobot.js?v=20261028-rebot-native-1&amp;b601-console=1" defer></script>
+      <script src="/static/manipulation_bridge.js?v=1" defer></script>
   </body>
 </html>

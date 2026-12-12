@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>B601 양팔 · 모의 VR 조작</title>
+<style>
+body{font:18px system-ui;max-width:760px;margin:60px auto;padding:24px;background:#111b22;color:#eff4f6}
+button,input{font:inherit;padding:12px;margin:6px 4px;border-radius:8px;border:1px solid #718592}button{cursor:pointer}
+pre{white-space:pre-wrap;background:#20303c;padding:20px}small{color:#aabcc8}
+</style>
+<h1>B601 양팔 · 모의 VR 조작</h1>
+<p>실제 팔에 연결되지 않는 검증 환경입니다. RViz에서 움직임을 확인하세요.</p>
+<input id="token" type="password" placeholder="접속 토큰" autocomplete="off">
+<button id="connect">연결</button><button id="enter" disabled>Quest VR 시작</button>
+<button id="reset" disabled>정지 / 리셋</button><button id="arm" disabled>조작 활성화</button>
+<p>양쪽 grip: 누른 동안 해당 팔 이동 · trigger: 집게<br>추적 복구 후 grip을 놓았다 다시 누르세요.</p>
+<small>Quest 브라우저의 HTTPS 접속이 필요합니다. 머리 이동으로 팔을 제어하지 않습니다.</small>
+<pre id="status">연결 대기</pre><canvas id="canvas" hidden></canvas>
+<script>
+let socket,session,reference,offset=0,clockReady=false,seq=Date.now()*1000;
+const ui=id=>document.getElementById(id);
+function send(value){if(socket?.readyState===1)socket.send(JSON.stringify(value));}
+ui('connect').onclick=()=>{
+ socket?.close();clockReady=false;
+ socket=new WebSocket(`${location.protocol==='https:'?'wss':'ws'}://${location.host}`);
+ socket.onopen=()=>send({type:'auth',token:ui('token').value});
+ socket.onmessage=e=>{const m=JSON.parse(e.data);
+  if(m.ok&&m.backend==='mock'){ui('enter').disabled=false;ui('reset').disabled=false;ui('arm').disabled=false;send({type:'ping',client_time:Date.now()/1000});}
+  if(m.type==='pong'){const now=Date.now()/1000; if(now-m.client_time<0.1){offset=m.server_time-(now+m.client_time)/2;clockReady=true;}else{clockReady=false;ui('status').textContent='네트워크 왕복 지연이 큽니다.';} }
+  else ui('status').textContent=JSON.stringify(m,null,2);
+ };
+ socket.onclose=()=>{clockReady=false;['enter','reset','arm'].forEach(id=>ui(id).disabled=true);ui('status').textContent='연결 종료. 재연결 후 리셋과 grip 해제가 필요합니다.';};
+};
+ui('reset').onclick=()=>send({type:'reset'});
+ui('arm').onclick=()=>send({type:'arm'});
+setInterval(()=>{send({type:'status'});send({type:'ping',client_time:Date.now()/1000});},1000);
+ui('enter').onclick=async()=>{try{
+ if(!navigator.xr)throw Error('WebXR을 사용할 수 없습니다. Quest 브라우저와 HTTPS를 확인하세요.');
+ const gl=ui('canvas').getContext('webgl',{xrCompatible:true});
+ session=await navigator.xr.requestSession('immersive-vr',{optionalFeatures:['local-floor']});
+ session.updateRenderState({baseLayer:new XRWebGLLayer(session,gl)});
+ reference=await session.requestReferenceSpace('local');
+ reference.addEventListener('reset',()=>{clockReady=false;send({type:'reset'});});
+ session.addEventListener('end',()=>send({type:'reset'}));
+ const frame=(t,xr)=>{
+  for(const side of ['left','right']){
+   const source=Array.from(session.inputSources).find(s=>s.handedness===side&&s.gripSpace);
+   const p=source?xr.getPose(source.gripSpace,reference):null;
+   const visible=session.visibilityState==='visible';
+   const valid=!!p&&visible&&clockReady;
+   const tr=p?.transform;
+   send({type:'input',packet:{side,seq:++seq,timestamp:Date.now()/1000+offset,tracking_valid:valid,
+    grip:valid&&!!source.gamepad?.buttons[1]?.pressed,trigger:valid?(source.gamepad?.buttons[0]?.value||0):0,
+    position:tr?[tr.position.x,tr.position.y,tr.position.z]:[0,0,0],
+    quaternion:tr?[tr.orientation.x,tr.orientation.y,tr.orientation.z,tr.orientation.w]:[0,0,0,1],frame:'webxr'}});
+  }
+  gl.bindFramebuffer(gl.FRAMEBUFFER,session.renderState.baseLayer.framebuffer);gl.clearColor(.05,.08,.12,1);gl.clear(gl.COLOR_BUFFER_BIT);
+  session.requestAnimationFrame(frame);
+ };
+ session.requestAnimationFrame(frame);
+}catch(e){ui('status').textContent=e.message;}};
+</script></html>

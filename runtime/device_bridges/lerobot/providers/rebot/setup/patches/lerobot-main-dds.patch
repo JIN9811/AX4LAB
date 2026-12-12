@@ -1,0 +1,138 @@
+diff --git a/src/lerobot/cameras/realsense/camera_realsense.py b/src/lerobot/cameras/realsense/camera_realsense.py
+index 5b531b2..7477171 100644
+--- a/src/lerobot/cameras/realsense/camera_realsense.py
++++ b/src/lerobot/cameras/realsense/camera_realsense.py
+@@ -17,8 +17,11 @@ Provides the RealSenseCamera class for capturing frames from Intel RealSense cam
+ """
+ 
+ import logging
++import os
+ import sys
+ import time
++from functools import lru_cache
++from ipaddress import IPv4Address
+ from threading import Event, Lock, Thread
+ from typing import TYPE_CHECKING, Any
+ 
+@@ -45,6 +48,20 @@ logger = logging.getLogger(__name__)
+ pkg_name = "pyrealsense2-macosx" if sys.platform == "darwin" else "pyrealsense2"
+ 
+ 
++def _create_rs_context() -> Any:
++    """Enable PoE discovery only when a host DDS interface is explicitly configured."""
++    interface_ip = os.environ.get("LEROBOT_REALSENSE_DDS_IP", "").strip()
++    if not interface_ip:
++        return rs.context()
++    return _dds_context(rs, str(IPv4Address(interface_ip)))
++
++
++@lru_cache(maxsize=4)
++def _dds_context(sdk: Any, interface_ip: str) -> Any:
++    """Keep one SDK owner for all USB and network pipelines on the interface."""
++    return sdk.context({"dds": {"enabled": True, "udp": {"whitelist": [interface_ip]}}})
++
++
+ class RealSenseCamera(Camera):
+     """
+     Manages interactions with Intel RealSense cameras for frame and depth recording.
+@@ -180,7 +197,7 @@ class RealSenseCamera(Camera):
+ 
+     def _hardware_reset(self, wait_s: float = 5.0) -> None:
+         """Issue a USB hardware reset to recover an unresponsive device (common on D405)."""
+-        context = rs.context()
++        context = _create_rs_context()
+         for device in context.query_devices():
+             if device.get_info(rs.camera_info.serial_number) == self.serial_number:
+                 logger.info(f"{self} performing hardware reset.")
+@@ -198,7 +215,7 @@ class RealSenseCamera(Camera):
+             ConnectionError: If the camera is found but fails to start the pipeline or no RealSense devices are detected at all.
+             RuntimeError: If the pipeline starts but fails to apply requested settings.
+         """
+-        rs_pipeline = rs.pipeline()
++        rs_pipeline = rs.pipeline(_create_rs_context())
+         rs_config = rs.config()
+         self._configure_rs_pipeline_config(rs_config)
+ 
+@@ -319,7 +336,7 @@ class RealSenseCamera(Camera):
+             ImportError: If pyrealsense2 is not installed.
+         """
+         found_cameras_info = []
+-        context = rs.context()
++        context = _create_rs_context()
+         devices = context.query_devices()
+ 
+         for device in devices:
+@@ -328,7 +345,11 @@ class RealSenseCamera(Camera):
+                 "type": "RealSense",
+                 "id": device.get_info(rs.camera_info.serial_number),
+                 "firmware_version": device.get_info(rs.camera_info.firmware_version),
+-                "usb_type_descriptor": device.get_info(rs.camera_info.usb_type_descriptor),
++                "usb_type_descriptor": (
++                    device.get_info(rs.camera_info.usb_type_descriptor)
++                    if device.supports(rs.camera_info.usb_type_descriptor)
++                    else ""
++                ),
+                 "physical_port": device.get_info(rs.camera_info.physical_port),
+                 "product_id": device.get_info(rs.camera_info.product_id),
+                 "product_line": device.get_info(rs.camera_info.product_line),
+diff --git a/tests/cameras/test_realsense_dds.py b/tests/cameras/test_realsense_dds.py
+new file mode 100644
+index 0000000..a14bc7b
+--- /dev/null
++++ b/tests/cameras/test_realsense_dds.py
+@@ -0,0 +1,55 @@
++"""Opt-in network discovery without requiring connected hardware."""
++
++import os
++import unittest
++from unittest.mock import MagicMock, patch
++
++from lerobot.cameras.realsense import camera_realsense as cameras
++
++
++class DDSContextTest(unittest.TestCase):
++    def test_discovery_accepts_network_camera_without_usb_descriptor(self):
++        device = MagicMock()
++        usb_field = cameras.rs.camera_info.usb_type_descriptor
++        device.supports.side_effect = lambda field: field != usb_field
++
++        def info(field):
++            if field == usb_field:
++                raise RuntimeError("USB descriptor is unsupported")
++            return "network-camera"
++
++        device.get_info.side_effect = info
++        device.query_sensors.return_value = []
++        with patch.object(cameras, "_create_rs_context") as context:
++            context.return_value.query_devices.return_value = [device]
++            found = cameras.RealSenseCamera.find_cameras()
++        self.assertEqual(found[0]["usb_type_descriptor"], "")
++
++    def test_default_context_is_unchanged(self):
++        with patch.dict(os.environ, {}, clear=True), patch.object(cameras, "rs") as sdk:
++            cameras._create_rs_context()
++            sdk.context.assert_called_once_with()
++
++    def test_dds_context_uses_validated_interface_and_is_shared(self):
++        with (
++            patch.dict(os.environ, {"LEROBOT_REALSENSE_DDS_IP": "192.168.11.70"}),
++            patch.object(cameras, "rs") as sdk,
++        ):
++            first = cameras._create_rs_context()
++            self.assertIs(first, cameras._create_rs_context())
++            sdk.context.assert_called_once_with(
++                {"dds": {"enabled": True, "udp": {"whitelist": ["192.168.11.70"]}}}
++            )
++
++    def test_invalid_interface_fails_before_sdk(self):
++        with (
++            patch.dict(os.environ, {"LEROBOT_REALSENSE_DDS_IP": "not-an-ip"}),
++            patch.object(cameras, "rs") as sdk,
++        ):
++            with self.assertRaises(ValueError):
++                cameras._create_rs_context()
++            sdk.context.assert_not_called()
++
++
++if __name__ == "__main__":
++    unittest.main()

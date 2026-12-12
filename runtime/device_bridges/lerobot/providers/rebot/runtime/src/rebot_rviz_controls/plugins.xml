@@ -1,0 +1,5 @@
+<library path="rebot_home_panel">
+  <class name="rebot_rviz_controls/HomePanel" type="rebot_rviz_controls::HomePanel" base_class_type="rviz_common::Panel">
+    <description>Go Home through the existing checked MoveIt worker.</description>
+  </class>
+</library>

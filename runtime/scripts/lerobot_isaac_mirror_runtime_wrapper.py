@@ -1978,7 +1978,8 @@ def patch_record_loop(
     preflight_available = bool(updater.enabled or (active_robot_cam and active_robot_cam.enabled))
     if not (sidecar.enabled or attempt_enabled or publisher_enabled) or (not preflight_available and not publisher_enabled):
         return
-    import lerobot.record as record_module
+    from scripts.lerobot_runtime_compat import script_module
+    record_module = script_module("record")
 
     if getattr(record_module, "_atr_record_start_frame_patched", False):
         return
@@ -2313,9 +2314,11 @@ def main() -> None:
     patch_omx_observation(sidecar)
     patch_omx_send_action(publisher, active_robot_cam)
     if workflow == "teleoperate":
-        from lerobot.teleoperate import main as lerobot_main
+        from scripts.lerobot_runtime_compat import script_module
+        lerobot_main = script_module("teleoperate").main
     else:
-        import lerobot.record as record_module
+        from scripts.lerobot_runtime_compat import script_module
+        record_module = script_module("record")
 
         patch_record_loop(sidecar, updater, active_robot_cam, attempt_sidecar, publisher=publisher)
         lerobot_main = record_module.main

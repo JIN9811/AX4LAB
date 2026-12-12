@@ -1,0 +1,5 @@
+repository=https://github.com/BehaviorTree/BehaviorTree.ROS2.git
+revision=6c6aa078ee7bc52fec98984bed4964556abf5beb
+patch=runtime/btros2-lifecycle.patch
+ros_distro=jazzy
+base_image=rebot-planning-mtc-build:local

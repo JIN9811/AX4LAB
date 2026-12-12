@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "grasp_candidate_plan",
+  "name": "손목 카메라로 파지 접근 경로 계획",
+  "description": "왼팔 탐색 워커에서 인식 모델을 로드하고 손목 카메라로 새 후보를 검출합니다. MTC가 현재 자세에서 접근 준비 자세와 파지 자세까지 경로를 계획하면 모델을 해제합니다. 이 예제의 접근 노드는 계획 전용입니다.",
+  "root": {
+    "id": "perception_to_mtc", "type": "Sequence", "label": "검출 후 접근 경로 계획", "params": {},
+    "children": [
+      {"id": "load", "type": "GraspModel", "label": "파지 모델 로드", "params": {"operation": "load"}, "children": []},
+      {"id": "detect", "type": "GraspDetect", "label": "왼쪽 손목에서 새 후보 검출", "params": {"group": "left_arm"}, "children": []},
+      {"id": "approach", "type": "GraspCandidate", "label": "왼팔 접근 경로 계획", "params": {"group": "left_arm", "mode": "plan", "strategy": "selected", "velocity": 0.1, "acceleration": 0.1}, "children": []},
+      {"id": "unload", "type": "GraspModel", "label": "파지 모델 해제", "params": {"operation": "unload"}, "children": []}
+    ]
+  },
+  "layout": {}
+}

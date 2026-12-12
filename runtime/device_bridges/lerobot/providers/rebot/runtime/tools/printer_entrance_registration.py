@@ -1,0 +1,135 @@
+"""Register a D405 observation to visible fixed X2D entrance surfaces.
+
+The datum is the existing g00_b000 outer mouth (front Y=-203 mm,
+opening X=+/-163 mm), not the internal lead-screw posts or moving bed.
+Only a rigid planar correction is observable here; this never changes layout
+or bed revisions and never scales the point cloud to fit the opening width.
+"""
+import numpy as np
+
+FRONT_Y = -.203
+HALF_OPENING = .163
+METHOD = 'printer_bilateral_entrance_v1'
+
+
+def _single_front(groups, world_body, result, reason):
+    """A lone front patch constrains depth; retain tangential position/heading."""
+    observed = []
+    for side, points in zip(('left', 'right'), groups):
+        if len(points) < 80:
+            continue
+        counts, bins = np.histogram(points[:, 1], np.arange(FRONT_Y-.062, FRONT_Y+.016, .003))
+        center = (bins[counts.argmax()] + bins[counts.argmax()+1]) / 2
+        patch = points[abs(points[:, 1]-center) < .003]
+        if len(patch) >= 80 and np.ptp(patch[:, 2]) >= .060:
+            observed.append((len(patch), side, float(np.median(patch[:, 1]))))
+    if not observed:
+        return np.eye(4), {**result, 'reason': reason}
+    _, side, front = max(observed)
+    local = np.eye(4)
+    local[1, 3] = FRONT_Y-front
+    correction = world_body @ local @ np.linalg.inv(world_body)
+    return correction, {**result, 'method': 'printer_single_front_v1', 'accepted': True,
+        'observed_dof': ['y'], 'unobserved_dof': ['x', 'yaw'], 'observed_side': side,
+        'translation_body_m': [0., float(local[1, 3])], 'yaw_correction_deg': 0.,
+        'world_correction': correction.tolist(),
+        'reason': 'Visible entrance front depth applied; retained lateral position and heading'}
+
+
+def _front_fit(groups):
+    rng = np.random.default_rng(0)
+    best = None
+    for _ in range(200):
+        a, b = [p[rng.integers(len(p))] for p in groups]
+        slope = (b[1] - a[1]) / (b[0] - a[0])
+        intercept = a[1] - slope * a[0]
+        if abs(slope) > np.tan(np.deg2rad(10)):
+            continue
+        masks = [abs(p[:, 1] - slope*p[:, 0] - intercept) < .0025 for p in groups]
+        if min(int(m.sum()) for m in masks) < 40:
+            continue
+        # Equal weight for the two jambs: the nearer side has more pixels.
+        score = sum(float(m.mean()) for m in masks)
+        if best is None or score > best[0]:
+            best = score, masks
+    if best is None:
+        return None
+    masks = best[1]
+    for _ in range(3):
+        a = np.concatenate([np.c_[p[m, 0], np.ones(m.sum())] / np.sqrt(m.sum())
+                            for p, m in zip(groups, masks)])
+        b = np.concatenate([p[m, 1] / np.sqrt(m.sum()) for p, m in zip(groups, masks)])
+        slope, intercept = np.linalg.lstsq(a, b, rcond=None)[0]
+        masks = [abs(p[:, 1] - slope*p[:, 0] - intercept) < .0025 for p in groups]
+        if min(int(m.sum()) for m in masks) < 40:
+            return None
+    return slope, intercept, [p[m] for p, m in zip(groups, masks)]
+
+
+def register_entrance(xyz, valid, world_camera, world_body, bed_z):
+    """Return a full or partially observed world correction plus evidence.
+
+    Inputs may use nominal camera geometry or a measured bed leveling. Body-
+    local Z only selects fixed frame patches above the saved/measured bed;
+    no new height correction is inferred.
+    """
+    result = dict(method=METHOD, accepted=False, observed_dof=[],
+                  reference_front_y_m=FRONT_Y, reference_opening_width_m=2*HALF_OPENING)
+
+    def fallback(reason):
+        return np.eye(4), {**result, 'reason': reason}
+
+    body_camera = np.linalg.inv(world_body) @ world_camera
+    local = xyz @ body_camera[:3, :3].T + body_camera[:3, 3]
+    # Exclude internal posts at Y=-175 mm. Wide side bands allow the coarse
+    # D555/FK seed to be imperfect, but do not search arbitrary room planes.
+    crop = (valid & np.isfinite(local).all(axis=2)
+            & (abs(local[..., 0]) > .12) & (abs(local[..., 0]) < .245)
+            & (local[..., 1] > FRONT_Y-.062) & (local[..., 1] < FRONT_Y+.013)
+            & (local[..., 2] > bed_z+.045) & (local[..., 2] < .375))
+    groups = [local[crop & (local[..., 0]*side > 0)] for side in (-1, 1)]
+    if min(map(len, groups)) < 80:
+        return _single_front(groups, world_body, result, 'No supported entrance front visible')
+    groups = [p[::max(1, len(p)//2400)] for p in groups]
+    fit = _front_fit(groups)
+    if fit is None:
+        return _single_front(groups, world_body, result, 'No supported entrance front visible')
+    slope, intercept, patches = fit
+    spans = [float(np.ptp(p[:, 2])) for p in patches]
+    result['side_vertical_span_m'] = spans
+    if min(spans) < .060:
+        return _single_front(groups, world_body, result, 'Entrance fronts are cropped or occluded')
+    yaw = -np.arctan(slope)
+    c, s = np.cos(yaw), np.sin(yaw)
+    rotation = np.array([[c, -s], [s, c]])
+    patches = [np.c_[p[:, :2] @ rotation.T, p[:, 2]] for p in patches]
+    low = max(float(np.min(p[:, 2])) for p in patches)
+    high = min(float(np.max(p[:, 2])) for p in patches)
+    edges = []
+    for z in np.arange(low, high-.019, .020):
+        bands = [p[(p[:, 2] >= z) & (p[:, 2] < z+.020)] for p in patches]
+        if min(map(len, bands)) >= 12:
+            edges.append([np.quantile(bands[0][:, 0], .97), np.quantile(bands[1][:, 0], .03)])
+    if len(edges) < 3:
+        return _single_front(groups, world_body, result, 'Insufficient entrance front height')
+    edges = np.asarray(edges)
+    centers = edges.mean(axis=1)
+    widths = edges[:, 1] - edges[:, 0]
+    center, width = float(np.median(centers)), float(np.median(widths))
+    spread = float(np.max(np.median(abs(edges-np.median(edges, axis=0)), axis=0)))
+    result.update(opening_width_m=width, edge_spread_m=spread, shared_height_bins=len(edges))
+    if abs(width-2*HALF_OPENING) > .035 or spread > .005:
+        return fallback('Entrance edges do not match the fixed opening')
+    translation = np.array([-center, FRONT_Y-intercept*c])
+    if np.linalg.norm(translation) > .06 or abs(yaw) > np.deg2rad(10):
+        return fallback('Entrance fit exceeds the coarse observation envelope')
+    local_correction = np.eye(4)
+    local_correction[:2, :2] = rotation
+    local_correction[:2, 3] = translation
+    correction = world_body @ local_correction @ np.linalg.inv(world_body)
+    result.update(accepted=True, observed_dof=['x', 'y', 'yaw'],
+                  unobserved_dof=[],
+                  translation_body_m=translation.tolist(), yaw_correction_deg=float(np.rad2deg(yaw)),
+                  world_correction=correction.tolist(),
+                  reason='Both fixed entrance sides and their inner edges observed')
+    return correction, result

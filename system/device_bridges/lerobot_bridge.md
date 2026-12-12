@@ -16,6 +16,8 @@ summary: Current LeRobot bridge contract for profiles, devices, cameras, teleope
 source_of_truth:
   - runtime/device_bridges/lerobot/bridge.py
   - runtime/device_bridges/lerobot/module.py
+  - runtime/device_bridges/lerobot/manipulation_api.py
+  - runtime/device_bridges/lerobot/providers/rebot/provider.py
   - runtime/device_bridges/isaac_lab_synthetic.py
   - runtime/device_bridges/isaac_lab_hdf5.py
   - runtime/device_bridges/isaac_lab_joint_replay_mimic.py
@@ -24,8 +26,8 @@ source_of_truth:
   - runtime/app/main.py
   - runtime/scripts/lerobot_managed_replay.py
   - runtime/utils/utm_clear_cycle.py
-last_verified: 2026-09-29
-verified_against: dd0d772
+last_verified: 2026-12-11
+verified_against: caee55b + Manipulation Bridge integration working tree
 related_docs:
   - system/device_bridges/README.md
   - system/agents/manipulation_agent.md
@@ -35,15 +37,38 @@ related_docs:
 supersedes: []
 -->
 
-Verification scope: full-document read and static source/configuration inspection
+Earlier verification scope: full-document read and static source/configuration inspection
 at `dd0d772`; no hardware, model-provider or service execution. Dated test and
 physical-evidence entries below retain their original scope and are not rerun claims.
 
-# LeRobot Bridge Reference
+# Manipulation Bridge Reference (LeRobot compatibility)
 
 <img src="../../runtime/web/static/workspace_icons/lerobot.webp" width="96" alt="Manipulation Workspace icon">
 
 Main GUI: **Manipulation · Workspace** opens the manipulation workspace in a separate window.
+
+## Consolidated Manipulation Boundary
+
+The display name is **Manipulation Bridge**. Package `lerobot@1.0.0`, resource
+`lerobot.bridge`, legacy APIs, configuration and agent dependencies remain intact.
+The LeRobot workspace adds **Tasks · Vision · Workcell**, driven by
+`GET /api/manipulation/capabilities`. It links to the existing task editor at
+`/manipulation/tasks/`, individual model/STL/camera managers and Virtual Lab.
+Browser code calls declared HTTP endpoints only; it cannot import a provider,
+read state files, launch processes or create another hardware owner.
+
+`/api/manipulation/*` relays task, revision, run, MTC, recovery, teaching, camera,
+model and STL operations to the existing console. Workcell aliases reuse the
+existing alignment handlers. A lost command acknowledgement returns an error;
+the adapter does not replay a command or switch from Isaac to physical.
+Service lifecycle operations are explicit `POST /api/manipulation/services/{id}/{action}`
+requests. Discovery and visiting the workspace never start a service or enable torque.
+
+Rebot source now lives under `runtime/device_bridges/lerobot/providers/rebot/`.
+The local profile chooses the active runtime; importing the source is not a
+physical runtime cutover. See the [migration runbook](../hardware/manipulation_bridge_migration.md).
+The 2026-12-11 verification covers the new boundary only; older hardware evidence
+below is historical and is not a claim that this migration ran a robot cycle.
 
 ## Status at a Glance
 

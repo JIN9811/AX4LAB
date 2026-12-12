@@ -1,0 +1,148 @@
+/* Editor-only interactions. The workspace shell retains the shared 80% zoom. */
+.editor-divider { display: none; }
+@media (min-width: 1001px) {
+ .editor-area {
+  grid-template-columns: min(var(--left-pane), 28%) 7px minmax(0,1fr) 7px min(var(--right-pane), 32%);
+  grid-template-rows: minmax(0,1fr);
+ }
+ .editor-area > * { grid-row: 1; }
+ .editor-area > .library { grid-column: 1; }
+ .editor-area > .tree-canvas { grid-column: 3; }
+ .editor-area > .inspector { grid-column: 5; }
+ .editor-divider {
+  display: grid;
+  place-items: center;
+  cursor: col-resize;
+  touch-action: none;
+  background: var(--ax-panel);
+  outline-offset: -2px;
+ }
+ .library-divider { grid-column: 2; }
+ .inspector-divider { grid-column: 4; }
+ .editor-divider::after {
+  content: "";
+  height: 42px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--ax-control);
+ }
+ .editor-divider:is(:hover,:focus-visible,:active)::after { background: var(--ax-action); }
+}
+.execution-dock[data-compact=true] { height: auto; min-height: 0; }
+.execution-dock .dock-body[hidden] { display: none; }
+.execution-dock .dock-heading { min-height: 43px; }
+.execution-context { min-height: 34px; height: auto; font-size: 12px; flex-wrap: wrap; }
+.service-status, .service-status > * { display: flex; align-items: center; gap: 6px; }
+.service-status { gap: 20px; margin-left: auto; }
+.service-status a { color: inherit; text-decoration: none; }
+.service-status strong { color: var(--ax-ink); font-weight: 600; }
+.service-status a:hover strong, .service-link { color: var(--ax-action); }
+.service-status [data-health]::before {
+ content: "";
+ border-radius: 50%;
+ width: 8px;
+ height: 8px;
+ background: var(--ax-muted);
+}
+.service-status [data-health=ready]::before { background: var(--ax-ok); }
+.service-status [data-health=waiting]::before { background: var(--ax-warn); }
+.mtc-recovery .service-link { white-space: nowrap; }
+.library .node-palette { display: flex; flex-direction: column; gap: 7px; }
+.library .node-palette section { min-width: 0; flex-shrink: 0; }
+.library .node-palette .category-toggle {
+ gap: 7px;
+ padding: 3px 5px;
+ min-height: 30px;
+ border: 0;
+ font-size: 12px;
+ font-weight: 600;
+ color: var(--ax-muted);
+ background: transparent;
+ opacity: 1;
+}
+.category-toggle[aria-expanded=false] svg { transform: rotate(-90deg); }
+.category-toggle small { margin-left: auto; font-size: 11px; }
+.library .node-palette .category-toggle:hover { color: var(--ax-ink); }
+.node-choice { display: flex; position: relative; margin-top: 4px; }
+.library .node-choice button:first-child { min-width: 0; gap: 9px; padding: 6px 38px 6px 10px; }
+.node-choice button:first-child span { overflow-wrap: anywhere; }
+.library .node-choice .star-node {
+ position: absolute;
+ right: 1px;
+ width: 34px;
+ height: 100%;
+ min-height: 0;
+ padding: 0;
+ border: 0;
+ justify-content: center;
+ background: transparent;
+}
+.node-choice .star-node > svg:first-child { color: #8299be; }
+.node-choice .star-node:is([aria-checked=true],:hover) > svg:first-child { color: var(--ax-warn); }
+.library .palette .node-choice button:disabled { opacity: .65; }
+.bt-node .node-heading { align-items: flex-start; gap: 8px; }
+.bt-node .node-heading strong, .bt-node:not(.mtc-task-node) .node-heading strong {
+ min-width: 0;
+ display: block;
+ white-space: normal;
+ overflow-wrap: anywhere;
+ line-height: 1.25;
+ font-size: 14px;
+}
+.node-heading .state-dot { margin-top: 5px; }
+.bt-node .node-detail { font-size: 12px; margin-left: 27px; }
+.bt-node.status-running { border-color: var(--wire-active); background: #362c17; box-shadow: 0 0 0 1px var(--wire-active), 0 0 18px #ffd43840; }
+.bt-node.status-running .node-heading > svg { color: var(--wire-active); }
+.bt-node:is(.status-success,.status-succeeded):not(.selected) { border-color: var(--ax-ok); }
+.bt-node:is(.status-failed,.status-failure) { border-color: var(--danger); }
+.tree-canvas .route-running .react-flow__edge-path {
+ stroke: var(--wire-active);
+ stroke-width: 3.5;
+ stroke-dasharray: 10 5;
+}
+.route-complete .react-flow__edge-path { stroke: var(--ax-ok); }
+.route-error .react-flow__edge-path { stroke: var(--ax-error); }
+@media (prefers-reduced-motion:no-preference) {
+ .route-running .react-flow__edge-path { animation: route-motion 750ms linear infinite; }
+ @keyframes route-motion { to { stroke-dashoffset: -15; } }
+}
+@media(max-width:1000px) {
+ .node-palette section { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); column-gap: 7px; }
+ .category-toggle { grid-column: 1/-1; }
+ .execution-context { gap: 5px; }
+}
+@media(max-width:620px) {
+ .service-status { width: 100%; margin-left: 0; }
+ .execution-context { font-size: 11px; padding: 6px 12px; }
+ .mtc-recovery { flex-wrap: wrap; }
+ .mtc-recovery-text { flex-basis: 55%; }
+ .node-palette section { display: block; }
+}
+/* A second outline and a check distinguish the selection from run state. */
+.tree-canvas .multi-picked .bt-node {
+  outline: 2px solid var(--ax-focus); outline-offset: 3px;
+  background: var(--ax-selected);
+}
+.tree-canvas .multi-picked .bt-node::before {
+ content: "✓"; position: absolute; top: -10px; left: -10px;
+ color: var(--ax-bg); background: var(--ax-focus);
+ width: 20px; height: 20px; border-radius: 50%; text-align: center; font-weight: bold;
+}
+.canvas-controls [aria-pressed=true] svg { color: var(--ax-action); }
+.tree-canvas .zoom-label { left: 225px !important; }
+.canvas-controls [aria-label="Select multiple nodes"] svg { fill: none; }
+.selection-bar {
+ display: flex; flex-wrap: wrap; align-items: center; gap: 5px;
+ position: absolute; z-index: 8; bottom: 12px; right: 12px;
+ max-width: calc(100% - 24px);
+ background: var(--ax-panel); color: var(--ax-ink);
+ border: 1px solid var(--ax-active-line); border-radius: 9px;
+ padding: 5px; box-shadow: var(--ax-shadow);
+}
+.selection-bar span { padding-inline: 8px; }
+.selection-bar button { padding: 6px; min-height: 36px; width: 36px; }
+.tree-canvas:has(.selection-bar) :is(.canvas-status,.react-flow__attribution,.zoom-label) { display: none; }
+@container (max-width: 610px) {
+ .selection-bar { bottom: 58px; }
+}
+.tree-canvas { container-type: inline-size; }

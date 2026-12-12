@@ -1,0 +1,4 @@
+# Private runtime; do not install into the LeRobot or ROS system Python.
+placo==0.10.1
+numpy==2.3.5
+scipy==1.18.1

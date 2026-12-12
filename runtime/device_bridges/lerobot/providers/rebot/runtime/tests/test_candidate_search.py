@@ -1,0 +1,129 @@
+"""Remaining grasp/placement candidates must survive earlier planning failures."""
+from types import SimpleNamespace as NS
+import threading
+
+import numpy as np
+import pytest
+
+pytest.importorskip('moveit_msgs')
+
+
+@pytest.mark.parametrize('elapsed', [0., 120., 180.])
+def test_printer_reaches_fourth_placeable_grasp_without_a_global_deadline(monkeypatch, tmp_path, elapsed):
+    import mtc_printer_pick as pickup
+    from rebot_vr_mock.grasp_search import Region
+    region = Region(.8, -.3, 0., .256, surface='printer_right', z=.3)
+    choices = [dict(index=i) for i in range(4)]
+    targets = {}
+    for i in range(4):
+        pose = np.eye(4); pose[0, 3] = .8 + i * .001
+        from scipy.spatial.transform import Rotation
+        pose[:3,:3] = Rotation.from_euler('Y',10,degrees=True).as_matrix()
+        targets[i] = (i, pose, False, .08)
+    node = NS(run_dir=tmp_path, side='right', model=None, stop_event=threading.Event(),
+              specimen_world=np.eye(4), pick_object=NS(primitives=[NS(dimensions=[.05]*3)]),
+              route_scene=lambda: NS(robot_state=None), publish=lambda: None,
+              state=lambda _: (None, {}),
+              log=lambda *a, **kw: None)
+    view = NS(region=region, revision=1, bed_revision=1)
+    monkeypatch.setattr(pickup, '_checked_layout', lambda *a: {})
+    monkeypatch.setattr(pickup, '_printer', lambda *a: (np.eye(4), None))
+    monkeypatch.setattr(pickup, 'capture_frame', lambda *a: pytest.fail('Route must reuse its observation frame'))
+    monkeypatch.setattr(pickup, 'environment_snapshot', lambda *a: ())
+    monkeypatch.setattr(pickup, 'graspnet_observation', lambda *a: (None, choices, targets, 100))
+    clock = [101.]
+    monkeypatch.setattr(pickup.time, 'time', lambda: clock[0])
+    def solve(*a, candidates, **kw):
+        clock[0] += elapsed / 4
+        winner = candidates[0]['index']
+        return winner, [winner], {'arm_stages':['grasp'], 'mtc_graph':{}}
+    def continuation(node, job, specimen, scene, paths, report, closed):
+        if paths[0] != 3:
+            raise RuntimeError('MTC planning failed: no placement for this grasp')
+    monkeypatch.setattr(pickup, 'plan_segments', solve)
+    monkeypatch.setattr(pickup, 'prepare_continuation', continuation)
+    result = pickup.specimen_route(node, NS(printer='printer_right'), view, {}, (1.,1.),
+                                   capture=(tmp_path, {'joints': {}, 'time': 100.}),
+                                   physical=False, continuation={})
+    assert result[3]['grasp'] == 3
+
+
+def test_raw_grasp_candidates_after_sixty_are_retained():
+    from graspnet_mtc_pick import grasp_choices
+    candidates=[]
+    for i in range(40):
+        row=np.zeros(17); row[1]=.05
+        pose=np.eye(4); pose[0,3]=i*.001
+        candidates.append((row,pose,pose.copy(),{}))
+    choices,targets=grasp_choices(candidates)
+    assert any(targets[c['index']][0] == 39 for c in choices)
+
+
+def test_scale_candidates_include_late_supported_placement_headings():
+    from scale_transfer_geometry import scale_transfer_candidates
+    from rebot_vr_mock.grasp_search import Region
+    scale=Region(.6,-.2,0.,.13,surface='scale_pan',z=.083,circle=True)
+    utm=Region(-.2,-.01,0.,.15,surface='utm_platen',z=.086,circle=True,ceiling=.15)
+    choices,details=scale_transfer_candidates(np.eye(4),np.eye(4),[.05]*3,scale,utm,'right',.025)
+    assert any(np.isclose(v['utm']['yaw'],np.deg2rad(345)) for v in details.values())
+
+
+def test_weigh_rank_retains_all_candidates_and_uses_solved_seeds(monkeypatch):
+    import graspnet_mtc_pick as planner
+    candidates = [{'index': i} for i in range(121)]
+    ranked = [dict(candidates[-1], carry_seed=[.1]*6), *candidates[:-1]]
+    calls = []
+    def solve(node, phase, **goals):
+        calls.append(goals)
+        if goals.get('rank_only'):
+            assert goals['candidates'] == candidates
+            return dict(candidates=ranked, unique_goals=12, feasible_pairs=1)
+        assert goals['candidates'][0]['index'] == 120
+        assert goals['candidates'][0]['carry_seed'] == [.1]*6
+        return 'complete route'
+    monkeypatch.setattr(planner, '_plan_segments_once', solve)
+    node = NS(stop_event=threading.Event(), log=lambda *a, **k: None)
+    assert planner.plan_segments(node, 'weigh_transfer', candidates=candidates) == 'complete route'
+    assert len(calls) == 2 and len(calls[1]['candidates']) == 60
+
+
+def test_native_batches_continue_after_sixty_without_moving(monkeypatch):
+    import graspnet_mtc_pick as planner
+    def solve(node, phase, **goals):
+        for choice in goals['candidates']:
+            if choice['index'] == 64:
+                return 64, ['complete route'], {}
+        raise RuntimeError('MTC planning failed: no solution in this batch')
+    monkeypatch.setattr(planner,'_plan_segments_once',solve)
+    result=planner.plan_segments(NS(stop_event=threading.Event()),'transfer',
+                                 candidates=[{'index':i} for i in range(65)])
+    assert result[0] == 64
+
+
+def test_candidate_search_keeps_cancel_and_communication_errors(monkeypatch):
+    import graspnet_mtc_pick as planner
+    stopped=threading.Event(); stopped.set()
+    with pytest.raises(InterruptedError,match='canceled'):
+        planner.plan_segments(NS(stop_event=stopped),'transfer',candidates=[{'index':0}])
+    def disconnected(*a, **kw):
+        raise RuntimeError('Native planner disconnected')
+    monkeypatch.setattr(planner,'_plan_segments_once',disconnected)
+    with pytest.raises(RuntimeError,match='disconnected'):
+        planner.plan_segments(NS(stop_event=threading.Event()),'transfer',
+                              candidates=[{'index':i} for i in range(65)])
+
+
+def test_resident_planner_wait_accepts_reply_without_a_global_deadline(tmp_path):
+    import os
+    from pick_planner_worker import PickPlannerWorker
+    reader,writer=os.pipe()
+    worker=PickPlannerWorker(tmp_path/'unused.log')
+    with os.fdopen(reader,'rb',buffering=0) as stream:
+        worker._process=NS(stdout=stream)
+        try:
+            os.write(writer,b'REBOT_PICK_PLAN {"ok":true}\n')
+            assert worker._read_reply(None,lambda:False)=={'ok':True}
+            with pytest.raises(InterruptedError,match='canceled'):
+                worker._read_reply(None,lambda:True)
+        finally:
+            os.close(writer)

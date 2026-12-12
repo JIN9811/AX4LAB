@@ -1,0 +1,40 @@
+{
+  "schema": "ax4lab.rebot.dependencies.v1",
+  "lerobot": {
+    "upstream": "https://github.com/huggingface/lerobot.git",
+    "commit": "059f344f98de95cbe221819b7d62683f9a4a43c6",
+    "patch": "setup/patches/lerobot-active.patch",
+    "patch_sha256": "114b8145b0143d21a684b6c7b0fdf292fe8e2cef5b37967b884d71b6a6117325",
+    "version": "0.7.1"
+  },
+  "runtime": "runtime",
+  "workcell": "workcell",
+  "model_sources": "model_sources",
+  "environment": {
+    "python": "3.12",
+    "constraints": "lerobot_constraints.txt",
+    "extras": [
+      "core_scripts",
+      "training",
+      "pi",
+      "smolvla",
+      "xvla",
+      "rebot",
+      "dynamixel"
+    ],
+    "additional_packages": [
+      "wandb>=0.20,<1",
+      "h5py>=3,<4"
+    ],
+    "essential_tests": [
+      "tests/robots/test_rebot_b601_follower.py",
+      "tests/teleoperators/test_rebot_102_leader.py",
+      "tests/cameras/test_realsense_dds.py",
+      "tests/cameras/test_realsense_depth_units.py",
+      "tests/scripts/test_rebot_teleop_startup.py",
+      "tests/scripts/test_rebot_joint_trace.py",
+      "tests/scripts/test_b601_recording_times.py",
+      "tests/ax4lab"
+    ]
+  }
+}

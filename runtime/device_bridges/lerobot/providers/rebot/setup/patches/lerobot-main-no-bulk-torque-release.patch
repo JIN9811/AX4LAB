@@ -1,0 +1,242 @@
+diff --git a/src/lerobot/robots/rebot_b601_follower/config_rebot_b601_follower.py b/src/lerobot/robots/rebot_b601_follower/config_rebot_b601_follower.py
+index 5c41cd2..f929a0c 100644
+--- a/src/lerobot/robots/rebot_b601_follower/config_rebot_b601_follower.py
++++ b/src/lerobot/robots/rebot_b601_follower/config_rebot_b601_follower.py
+@@ -38,8 +38,8 @@ class RebotB601FollowerConfig:
+     # Damiao serial bridge baud rate.
+     dm_serial_baud: int = 921600
+ 
+-    # Disable motor torque before disconnecting.
+-    disable_torque_on_disconnect: bool = True
++    # Kept for configuration compatibility; bulk torque release is prohibited.
++    disable_torque_on_disconnect: bool = False
+ 
+     # Maximum position change per command in degrees. None disables the limit.
+     max_relative_target: float | dict[str, float] | None = None
+@@ -73,6 +73,8 @@ class RebotB601FollowerConfig:
+     joint_limits: dict[str, tuple[float, float]] | None = None
+ 
+     def __post_init__(self) -> None:
++        if self.disable_torque_on_disconnect:
++            raise ValueError("Automatic bulk torque release on disconnect is not supported")
+         self.motor_family = MotorFamily(self.motor_family)
+         self.control_mode = ArmControlMode(self.control_mode)
+         profile = MOTOR_PROFILES[self.motor_family]
+@@ -120,5 +122,7 @@ class RebotB601FollowerRobotConfig(RobotConfig, RebotB601FollowerConfig):
+     """Registered configuration for the reBot B601 follower robot."""
+ 
+     def __post_init__(self) -> None:
++        if self.disable_torque_on_disconnect:
++            raise ValueError("Automatic bulk torque release on disconnect is not supported")
+         RobotConfig.__post_init__(self)
+         RebotB601FollowerConfig.__post_init__(self)
+diff --git a/src/lerobot/robots/rebot_b601_follower/rebot_b601_follower.py b/src/lerobot/robots/rebot_b601_follower/rebot_b601_follower.py
+index ccc8c96..5978e01 100644
+--- a/src/lerobot/robots/rebot_b601_follower/rebot_b601_follower.py
++++ b/src/lerobot/robots/rebot_b601_follower/rebot_b601_follower.py
+@@ -190,42 +190,16 @@ class RebotB601Follower(Robot):
+                 logger.info(f"Using calibration file associated with the id {self.id}")
+                 return
+ 
+-        logger.info(f"\nRunning calibration of {self}")
+-        if self.bus is None:
+-            raise DeviceNotConnectedError(f"{self} motor bus is not initialized")
+-        self.bus.disable_all()
+-        print(
+-            "\nCalibration: set zero position.\n"
+-            "Manually move the reBot B601 to its ZERO POSITION and close the gripper.\n"
+-            "See the B601 manual for the zero pose (the default sit-down position).\n"
++        raise RuntimeError(
++            "Automatic zero calibration with bulk torque release has been removed. "
++            "Use an existing calibration or a separately supported individual-motor calibration procedure."
+         )
+-        input("Press ENTER when ready...")
+-
+-        for motor in self.motors.values():
+-            motor.set_zero_position()
+-            time.sleep(_ZERO_SETTLE_SEC)
+-        logger.info("Arm zero position set.")
+-
+-        self.calibration = {}
+-        for motor_name, (send_id, _recv_id) in self._motor_can_ids.items():
+-            range_min, range_max = self._public_to_motor_limits(motor_name, self._joint_limits[motor_name])
+-            self.calibration[motor_name] = MotorCalibration(
+-                id=send_id,
+-                drive_mode=0,
+-                homing_offset=0,
+-                range_min=int(range_min),
+-                range_max=int(range_max),
+-            )
+-
+-        self._save_calibration()
+-        print(f"Calibration saved to {self.calibration_fpath}")
+ 
+     def configure(self) -> None:
+         """Set each motor's control mode before enabling torque."""
+         if self.bus is None:
+             raise DeviceNotConnectedError(f"{self} motor bus is not initialized")
+         self._validate_control_config()
+-        self.bus.disable_all()
+         for motor_name, motor in self.motors.items():
+             if motor_name == GRIPPER_MOTOR:
+                 if self.config.gripper_control_mode is GripperControlMode.FORCE_POS:
+@@ -242,12 +216,12 @@ class RebotB601Follower(Robot):
+         self.bus.enable_all()
+ 
+     @check_if_not_connected
+-    def disable_torque(self) -> None:
+-        """Disable motor torque so the arm can be moved by hand (read-only debugging)."""
+-        if self.bus is None:
+-            raise DeviceNotConnectedError(f"{self} motor bus is not initialized")
+-        self.bus.disable_all()
+-        logger.info(f"{self} torque disabled.")
++    def disable_torque(self, motor_name: str | None = None) -> None:
++        """Release only an explicitly selected motor; bulk release is not available."""
++        if motor_name not in self.motors:
++            raise ValueError("Select one valid motor_name; bulk torque release is not available")
++        self.motors[motor_name].disable()
++        logger.info("%s: explicitly released motor %s", self, motor_name)
+ 
+     def _read_feedback(self) -> dict[str, Any]:
+         """Request and return the latest motor states from MotorBridge."""
+@@ -388,17 +362,9 @@ class RebotB601Follower(Robot):
+             )
+ 
+     def _stop_after_feedback_error(self) -> None:
+-        logger.warning("Motor feedback failed; disabling all motor torque.")
+-        motor = self.motors[GRIPPER_MOTOR]
+-        try:
+-            motor.send_mit(0.0, 0.0, 0.0, _GRIPPER_IMPEDANCE_DAMPING, 0.0)
+-        except Exception:
+-            logger.exception("Failed to command zero RS gripper torque after feedback loss.")
+-        try:
+-            if self.bus is not None:
+-                self.bus.disable_all()
+-        except Exception:
+-            logger.exception("Failed to disable reBot torque after RS gripper feedback loss.")
++        # Propagate the read error without sending disable or zero-effort commands.
++        # A stopped Python process is not a continuing position-hold controller.
++        logger.warning("Motor feedback failed; no torque release command sent.")
+ 
+     def _reset_gripper_impedance_state(self) -> None:
+         self._gripper_prev_target_pos = None
+@@ -445,12 +411,10 @@ class RebotB601Follower(Robot):
+         """Disconnect motors and cameras from the robot."""
+         if self.bus is None:
+             raise DeviceNotConnectedError(f"{self} motor bus is not initialized")
++        # Close transport FIRST: freeing SDK handles must not send stop frames.
++        self.bus.close_bus()
+         for motor in self.motors.values():
+-            if self.config.disable_torque_on_disconnect:
+-                motor.disable()
+-            motor.clear_error()
+             motor.close()
+-
+         self.bus.close()
+         self.bus = None
+         self.motors = {}
+diff --git a/tests/robots/test_rebot_b601_follower.py b/tests/robots/test_rebot_b601_follower.py
+index d722bbb..bbed3a6 100644
+--- a/tests/robots/test_rebot_b601_follower.py
++++ b/tests/robots/test_rebot_b601_follower.py
+@@ -397,19 +397,16 @@ def test_rs_asymmetric_joint_limits_use_public_coordinates(
+         assert motor_position == pytest.approx(expected_motor_position)
+ 
+ 
+-def test_rs_calibration_converts_public_joint_limits_to_motor_coordinates():
+-    with (
+-        _connected(MotorFamily.RS) as robot,
+-        patch("builtins.input", return_value=""),
+-        patch(f"{_MODULE}.time.sleep"),
+-        patch.object(robot, "_save_calibration"),
+-    ):
++def test_calibration_cannot_release_all_motors_or_write_zero():
++    robot = _build(MotorFamily.RS)
++    robot.bus = _make_bus_mock()
++    robot.motors = {name: _make_motor_mock() for name in robot.motor_names}
++    robot.calibration = {}
++    with pytest.raises(RuntimeError, match="bulk torque release"):
+         robot.calibrate()
+-
+-        assert robot.calibration["wrist_flex"].range_min == -80
+-        assert robot.calibration["wrist_flex"].range_max == 90
+-        assert robot.calibration["gripper"].range_min == 0
+-        assert robot.calibration["gripper"].range_max == 270
++    robot.bus.disable_all.assert_not_called()
++    for motor in robot.motors.values():
++        motor.set_zero_position.assert_not_called()
+ 
+ 
+ def test_rs_observation_can_be_sent_back_to_hold_position():
+@@ -471,32 +468,32 @@ def test_rs_gripper_reuses_relative_limit_feedback():
+         robot.bus.poll_feedback_once.assert_called_once()
+ 
+ 
+-def test_rs_gripper_disables_torque_after_feedback_failure():
++def test_rs_gripper_feedback_failure_never_releases_torque():
+     with _connected(MotorFamily.RS) as robot:
+         gripper = robot.motors["gripper"]
+         robot.bus.poll_feedback_once.side_effect = RuntimeError("temporary CAN error")
+         gripper.send_mit.side_effect = RuntimeError("CAN transmit failed")
+         with pytest.raises(RuntimeError, match="temporary CAN error"):
+             robot.send_action({"gripper.pos": -100.0})
+-        assert gripper.send_mit.call_args.args[4] == 0.0
+-        robot.bus.disable_all.assert_called()
++        gripper.send_mit.assert_not_called()
++        robot.bus.disable_all.assert_not_called()
+         assert robot.bus is not None
+ 
+ 
+-def test_rs_observation_disables_torque_after_feedback_failure(caplog):
++def test_rs_observation_feedback_failure_never_releases_torque(caplog):
+     with _connected(MotorFamily.RS) as robot:
+         robot.bus.poll_feedback_once.side_effect = RuntimeError("temporary CAN error")
+ 
+         with pytest.raises(RuntimeError, match="temporary CAN error"):
+             robot.get_observation()
+ 
+-        assert robot.motors["gripper"].send_mit.call_args.args[4] == 0.0
+-        robot.bus.disable_all.assert_called()
+-        assert "Motor feedback failed; disabling all motor torque." in caplog.messages
++        robot.motors["gripper"].send_mit.assert_not_called()
++        robot.bus.disable_all.assert_not_called()
++        assert "Motor feedback failed; no torque release command sent." in caplog.messages
+ 
+ 
+ @pytest.mark.parametrize("family", MotorFamily)
+-def test_mode_switching_happens_with_torque_disabled(family):
++def test_configuration_does_not_broadcast_torque_release(family):
+     with _connected(family) as robot:
+         events = []
+         robot.bus.disable_all.side_effect = lambda: events.append("disable")
+@@ -506,7 +503,7 @@ def test_mode_switching_happens_with_torque_disabled(family):
+ 
+         robot.configure()
+ 
+-        assert events == ["disable", *robot.motor_names, "enable"]
++        assert events == [*robot.motor_names, "enable"]
+ 
+ 
+ def test_configure_delegates_mode_errors_to_motorbridge():
+@@ -573,3 +570,21 @@ def test_bimanual_accepts_per_arm_motor_families():
+     assert robot.right_arm.config.max_relative_target == 5.0
+     assert robot.right_arm.config.gripper_torque_limit == 2.0
+     assert robot.right_arm.config.id == "pair_right"
++
++
++def test_disconnect_closes_transport_before_handles_without_torque_release():
++    with _connected(MotorFamily.RS) as robot:
++        bus=robot.bus;motors=list(robot.motors.values());events=[]
++        bus.close_bus.side_effect=lambda:events.append('bus_closed')
++        for m in motors:m.close.side_effect=lambda:events.append('handle_closed')
++        robot.disconnect()
++        assert events[0]=='bus_closed'
++        bus.disable_all.assert_not_called()
++        for m in motors:
++            m.disable.assert_not_called()
++            m.clear_error.assert_not_called()
++
++
++def test_bulk_release_setting_is_rejected():
++    with pytest.raises(ValueError,match='bulk torque'):
++        _build(MotorFamily.RS,disable_torque_on_disconnect=True)

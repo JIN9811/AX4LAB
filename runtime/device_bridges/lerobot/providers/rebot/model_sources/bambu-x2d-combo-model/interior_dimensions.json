@@ -1,0 +1,341 @@
+{
+  "status": "photo_proportioned_unmeasured",
+  "bed_support": {
+    "rod_axes_mm": [
+      [
+        -150,
+        -112
+      ],
+      [
+        150,
+        -112
+      ],
+      [
+        0,
+        148
+      ]
+    ],
+    "guide_axes_mm": [
+      [
+        -179,
+        -82
+      ],
+      [
+        179,
+        -82
+      ]
+    ],
+    "axis_basis": "Front axes estimated from bed-plane homography of user top view 20261128_205450.jpg: lead (152.13,-112.22), guide (181.49,-81.90) mm. Both guides are OUTBOARD and behind. Rounded/mirrored to both sides; rear axis retained. Not physical metrology.",
+    "source": "https://wiki.bambulab.com/en/x2d/maintenance/replace-heatbed",
+    "front_seat_size_mm": [
+      65,
+      65,
+      18
+    ],
+    "rear_seat_size_mm": [
+      24,
+      23,
+      18
+    ],
+    "topology": "X2D: three Z leadscrews; smooth guides only at front left/right. No rear smooth guide.",
+    "reference": "2026-12-02 dual D405 RGB/depth, measured image bed rectangle + rod depth samples; earlier top-view photo retained for topology",
+    "measurement_note": "Front screw pair half-spacing: left view 148.6 mm, right 152.0 mm; use rounded two-view mean 150 mm. Guide pairs follow the same 2 mm inward correction; original 29 mm screw-guide separation retained. Photo/depth estimate, not mechanical metrology.",
+    "front_post_clearance_mm": 1.0,
+    "front_post_clearance_note": "Model corner relief only: after the bed Y calibration, remove the unchanged front-post footprint plus 1 mm from the moving seats. Shaft, bed and bore positions remain unchanged. Modeling clearance, not a physical clearance measurement."
+  },
+  "purge_wiper": {
+    "housing_center_mm": [
+      -77,
+      188.5,
+      289
+    ],
+    "housing_size_mm": [
+      42,
+      29,
+      88
+    ],
+    "source": "https://wiki.bambulab.com/en/x2d/maintenance/replace-purge-wiper",
+    "note": "User 31103/31104: the cleaning receptacle is recessed into the flat rear panel; its broad front face is flush with the adjacent panel at estimated Y174 mm. Original Y159 center made the face protrude by 29.5 mm. Width, height, hidden depth and absolute datum remain unmeasured photo estimates.",
+    "front_plane_y_mm": 174.0
+  },
+  "chamber_camera": {
+    "center_mm": [
+      -166,
+      -133,
+      357.0
+    ],
+    "size_mm": [
+      32,
+      21,
+      15
+    ],
+    "source": "https://wiki.bambulab.com/en/x2d/maintenance/replace-live-view-camera",
+    "note": "Camera sits above the left hood; Z derives from hood/outlet alignment, not an independently retained old height. Visual estimate, not calibrated optical TF."
+  },
+  "lighting": {
+    "position_m": [
+      -0.162,
+      0.02,
+      0.444
+    ],
+    "rotation_x_deg": 0,
+    "blender_power_w": 1.0,
+    "usd_intensity": 1000,
+    "calibrated": false,
+    "note": "Two upper-side LED strips visible in user photos 205411 and 205420. Locations are photo estimates; powers, spectrum and exposure are uncalibrated renderer defaults.",
+    "emitters": [
+      {
+        "position_m": [
+          -0.162,
+          0.02,
+          0.444
+        ],
+        "rotation_xyz_deg": [
+          0,
+          -35,
+          0
+        ],
+        "width_m": 0.003,
+        "height_m": 0.14
+      },
+      {
+        "position_m": [
+          0.162,
+          0.02,
+          0.444
+        ],
+        "rotation_xyz_deg": [
+          0,
+          35,
+          0
+        ],
+        "width_m": 0.003,
+        "height_m": 0.14
+      }
+    ]
+  },
+  "z_end_hardware": {
+    "status": "X2D photograph shapes; all dimensions below are unmeasured estimates",
+    "sources": [
+      "https://wiki.bambulab.com/en/x2d/maintenance/periodic-maintenance",
+      "https://wiki.bambulab.com/en/x2d/manual/unboxing-x2d-combo",
+      "https://csm.bblcdn.com/hub/7c58718aaa2e40edab56efb87419a96a.pdf"
+    ],
+    "manual_pages": "printed 139\u2013140",
+    "thread_major_diameter_mm": 8,
+    "thread_minor_diameter_mm": 6.5,
+    "thread_pitch_mm": 2,
+    "thread_note": "Visual helix, not an identified manufacturing thread standard. STEP retains a cylindrical envelope.",
+    "upper_cover_size_mm": [
+      51,
+      101,
+      18
+    ],
+    "upper_cover_bottom_z_mm": 330.0,
+    "upper_cover_lip_thickness_mm": 6.5,
+    "floor_bearing_outer_diameter_mm": 18,
+    "floor_retainer_size_mm": [
+      27,
+      18,
+      1.8
+    ],
+    "guide_lower_socket_size_mm": [
+      17,
+      18,
+      14
+    ],
+    "front_guide_diameter_mm": 7.4,
+    "excluded": "Red transit protectors removed before operation. No unsupported rear upper bearing or rear guide.",
+    "frame_attachment": {
+      "status": "user_photo_reconstructed_unmeasured",
+      "source": "20261128_205425.jpg and 20261128_205411.jpg",
+      "note": "Visible folded front-frame flange and ribbed hood, rather than the previous invented solid bridge. Dimensions estimated; hidden fastener mechanism not modeled."
+    },
+    "glass_height_review": {
+      "status": "absolute_heights_unresolved",
+      "side_glass_z_mm": [
+        326.0,
+        424.0
+      ],
+      "cap_body_z_mm": [
+        330.0,
+        348.0
+      ],
+      "note": "2026-11-29: hood rim follows corrected side outlet/sill; fixed glass aperture and head/bed datums unchanged."
+    },
+    "upper_cover_plan_profile_u_y_mm": [
+      [
+        157,
+        -165
+      ],
+      [
+        179,
+        -165
+      ],
+      [
+        190,
+        -91
+      ],
+      [
+        190,
+        -64
+      ],
+      [
+        171,
+        -64
+      ],
+      [
+        139,
+        -112
+      ]
+    ],
+    "outlet_alignment": {
+      "reference": "side_liners.window_sill_z_mm",
+      "cover_feature": "flared rim upper edge",
+      "original_rim_top_mm": 357,
+      "offset_mm": -24.0,
+      "basis": "User photos 205411, 205420 and 31103: front Z hood rim continues the side outlet/sill line; chamber camera is above the left hood. Absolute levels are photo estimates."
+    },
+    "front_thread_top_z_mm": 344.5,
+    "front_guide_top_z_mm": 345.0
+  },
+  "user_photo_revision": {
+    "source": "sources/user-interior-reference/index.json",
+    "observed": [
+      "Both front guides are outboard and behind their leadscrews; confirmed in top view rather than perspective side-view projection",
+      "Broad opaque side chamber liners beneath side windows, with long narrow upper outlets",
+      "Front end covers join the opaque front framing; hollow ribbed underside and a flared chamber-facing rim",
+      "Tall vertical rear-right grille and open central leadscrew channel"
+    ],
+    "not_measured": [
+      "Absolute cap and window heights",
+      "Liner contour/thickness, rib spacing, cap envelope",
+      "Camera intrinsics; image reflections are not geometry"
+    ]
+  },
+  "side_liners": {
+    "status": "photo_proportioned_unmeasured",
+    "y_range_mm": [
+      -59,
+      179
+    ],
+    "inner_u_z_profile_mm": [
+      [
+        178,
+        43
+      ],
+      [
+        174,
+        70
+      ],
+      [
+        168,
+        110
+      ],
+      [
+        168,
+        261
+      ],
+      [
+        170,
+        291
+      ],
+      [
+        178,
+        313
+      ],
+      [
+        187,
+        333
+      ]
+    ],
+    "wall_thickness_mm": 3,
+    "window_sill_z_mm": 333.0,
+    "outlet_center_y_mm": 46,
+    "outlet_length_mm": 190,
+    "outlet_center_z_mm": 323.0,
+    "outlet_height_mm": 10,
+    "note": "U is absolute X. Opaque side liner ends at Z333, matching rear liner/cleaning rim. Outlet top Z330.5 is below the clear window lower edge Z335; the outer black perimeter overlaps the concealed liner edge. Absolute dimensions remain approximate.",
+    "front_return_panel": {
+      "center_u_y_z_mm": [
+        192,
+        -112,
+        196
+      ],
+      "size_mm": [
+        3,
+        106,
+        308
+      ],
+      "status": "photo_proportioned_unmeasured"
+    },
+    "outlet_mouth_u_mm": 178.0,
+    "outlet_back_u_mm": 193.0
+  },
+  "side_panel_details": {
+    "left": {
+      "vent_center_yz_mm": [
+        -30,
+        124
+      ],
+      "vent_size_yz_mm": [
+        32,
+        100
+      ],
+      "bars": 7,
+      "back_color": "#0b0f10"
+    },
+    "right": {
+      "vent_center_yz_mm": [
+        65,
+        243
+      ],
+      "vent_size_yz_mm": [
+        70,
+        22
+      ],
+      "bars": 19,
+      "back_color": "#80541e"
+    },
+    "basis": "User correction 2026-11-29 and photos 31099/31106: the tall LEFT grille is near the FRONT of its liner (negative Y), not near the rear. Estimated centre moved from Y90 to Y-30 mm while retaining its height/size. Right grille unchanged. Dimensions are unmeasured photo proportions; orange backing is appearance only, not heat or emission."
+  },
+  "side_window": {
+    "aperture_z_mm": [
+      325.0,
+      425.0
+    ],
+    "glass_z_mm": [
+      326.0,
+      424.0
+    ],
+    "status": "manual_ruler_photo_reading_approximate",
+    "basis": "User 31107: black window perimeter roughly 32.5-42.5 cm above supporting surface; clear portion roughly 33.5-41.5 cm. Manual rounded photo readings, not calibrated photogrammetry. Retain a ~100 mm outer window and ~80 mm clear opening instead of the incorrectly reduced 61.5 mm glass.",
+    "clear_z_mm": [
+      335.0,
+      415.0
+    ]
+  },
+  "rear_liner_top": {
+    "constraint": "same Z as purge_wiper housing upper rim",
+    "derived_top_mm": 333.0,
+    "previous_top_mm": 372.0,
+    "reference_photos": [
+      "31100.jpg",
+      "31104.jpg"
+    ],
+    "status": "photo_layout_constraint; absolute heights unmeasured",
+    "note": "The prior fix only changed the front/back offset and left 39 mm high wall shoulders. Rear liner and screw backing now stop at the receptacle rim. Side liner/window heights were subsequently revised from ruler photo 31107; nozzle axes are unchanged."
+  },
+  "floor": {
+    "top_z_mm": 47.0,
+    "thickness_mm": 12.0,
+    "status": "rgbd_photo_estimate",
+    "uncertainty_mm": 8.0,
+    "reference": "2026-12-02 D405 floor modal depth relative to observed bed; D555 bed heights 115.88/127.33 mm above support",
+    "observed_top_z_mm": [
+      44.9,
+      49.2
+    ],
+    "note": "Rounded two-view estimate. Reflective/dark floor depth has broad spread; not a contact calibration."
+  }
+}

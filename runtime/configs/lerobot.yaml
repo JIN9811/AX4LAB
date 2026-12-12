@@ -109,7 +109,7 @@ lerobot:
         allow_teleoperation: true
       command_templates:
         find_ports: ["lerobot-find-port"]
-        teleoperate: ["python", "-m", "lerobot.teleoperate"]
+        teleoperate: ["lerobot-teleoperate"]
         record: ["lerobot-record"]
         train: ["lerobot-train"]
         rollout: ["lerobot-rollout"]
