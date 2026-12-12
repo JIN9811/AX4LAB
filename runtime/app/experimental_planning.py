@@ -59,31 +59,48 @@ class ReviewRef(BaseModel):
         return pending["request"], draft
 
 
-def setup_comparison(owner, proposed):
-    """Only unit-declared numeric values may leave the owner readback boundary."""
-    from app.planning_setup import _numerical_offer
+def setup_comparison(owner, requested):
+    """Compare typed conversation inputs with declared numeric owner readbacks only."""
+    import math
+    from utils.gyroid_contract import BOUNDS
+
+    def numeric(value):
+        return type(value) in (float, int) and math.isfinite(value)
+
     catalog = owner._planning_setup_catalog()
     rows = []
+    seen = set()
     for row in catalog.describe(owner._state, None):
-        fields = (row.get("setup") or {}).get("fields", [])
-        selected = [field for field in fields if field["field"] in proposed]
-        if not selected:
+        name = row["owner"]
+        if name in seen:
             continue
-        current = catalog.readback(row["owner"], owner._state) or {}
-        for field in selected:
+        seen.add(name)
+        current = None
+        for field in (row.get("setup") or {}).get("fields", []):
             key = field["field"]
-            actual, value = current.get(key), proposed[key]
-            offer = _numerical_offer(field, value, actual)
-            if not offer:
-                continue
-            _, units = offer
-            if isinstance(units, dict):
-                actual = {k:actual[k] for k in value}
-            elif type(actual) not in (int, float):
-                actual = None
-            rows.append({"field":key, "owner":row["owner"], "units":units, "proposed":value,
-                         "observed":actual, "status":"unknown" if actual is None else
-                         "match" if value == actual else "different"})
+            domain = field.get("type") == "object" and key == "parameter_space"
+            units = field.get("units", {}) if domain else {key:field.get("unit")}
+            for source, value in requested.items():
+                parameter = BOUNDS.get(source, source) if domain else source
+                unit = units.get(parameter)
+                bounds = domain and source in BOUNDS
+                expected = value if bounds else [value]
+                if (not isinstance(unit, str) or not unit.strip() or not isinstance(expected, list)
+                        or len(expected) != (2 if bounds else 1) or not all(map(numeric, expected))):
+                    continue
+                if current is None:
+                    current = catalog.readback(name, owner._state) or {}
+                actual = current.get(key)
+                if domain:
+                    actual = actual.get(parameter) if isinstance(actual, dict) else None
+                    if not (isinstance(actual, list) and 1 <= len(actual) <= 2 and all(map(numeric, actual))):
+                        actual = None
+                elif not numeric(actual):
+                    actual = None
+                matches = actual == (expected if domain else value)
+                rows.append({"field":source, "owner":name, "units":unit, "requested":value,
+                             "observed":actual, "status":"unknown" if actual is None else
+                             "match" if matches else "different"})
     return rows
 
 
@@ -101,14 +118,18 @@ def review_summary(owner, ref):
     holds = []
     result = dict(review_digest=draft["digest"], revision=draft["revision"],
                   provider=(draft.get("delivery") or {}).get("provider"),
-                  author_ms=draft.get("author_ms"), stage_path=[s["stage"] for s in draft["stages"]],
+                  author_ms=draft.get("author_ms"), stage_path=[],
                   package_digest=record.get("inputs_digest"),
                   task_digest=fingerprint(brief.get("initial_request", "")),
+                  conditions_digest=fingerprint([brief, record.get("operator_request"),
+                      draft["parent_digest"] if draft["trigger"] not in ("initial_request", "new_experiment") else None]),
                   clarifications=len(brief.get("clarifications", [])),
                   reviewed=request.get("reviewed_digest") == draft["digest"],
                   execution_enabled=False, graph_compiled=bool(draft.get("authored_graph")),
                   installed_match=False, holds=holds, capabilities={}, setup=[],
-                  metrics=[{"metric":e["metric"], "unit":e["unit"]} for e in protocol.get("endpoints", [])])
+                  metrics=[])
+    if not planning_recovery._idle_for_research(owner):
+        holds.append("safety_state")
     if draft["kind"] == "clarify" or request.get("edit_question"):
         holds.append("clarification")
     if draft["kind"] == "unmatched":
@@ -132,6 +153,11 @@ def review_summary(owner, ref):
         holds.append("capabilities_changed")
         return result
     owners = {name:row["owner"] for graph in context["graphs"] for name,row in graph["stages"].items()}
+    # Even a held proposal can contain verbatim excerpts from the private brief.
+    # Only identifiers backed by the current catalog belong in portable evidence.
+    result["stage_path"] = [s["stage"] for s in draft["stages"] if s["stage"] in owners]
+    result["metrics"] = [{"metric":e["metric"], "unit":e["unit"]} for e in protocol.get("endpoints", [])
+                         if inputs["metric_protocols"].get(e["metric"], {}).get("unit") == e["unit"]]
     result["capabilities"] = {stage:{"owner":owners.get(stage), "availability":cap.get("availability", {}),
         **{k:cap.get(k, []) for k in ("operations", "inputs", "outputs", "evidence_inputs", "evidence_outputs")}}
         for stage, cap in inputs["capabilities"].items()}
@@ -139,9 +165,10 @@ def review_summary(owner, ref):
     result["connections"] = sum(d["connection"] == "connected" for d in equipment["devices"])
     result["registered_skills"] = len(equipment["skill_catalog"]["skills"])
     result["setup"] = setup_comparison(owner, inputs.get("setup", {}))
-    result["operations"] = [{"stage":step["stage"], "operation":step["operation"]}
-                            for step in record.get("proposed_itinerary", []) if step.get("operation")]
-    if result["operations"]:
+    operations = [s for s in record.get("proposed_itinerary", []) if s.get("operation")]
+    result["operations"] = [{"stage":s["stage"], "operation":s["operation"]} for s in operations
+                            if s["operation"] in inputs["capabilities"].get(s["stage"], {}).get("operations", [])]
+    if operations:
         holds.append("operation_unbound")
     if not holds:
         try:
@@ -191,6 +218,7 @@ def register(router, get_controller):
             started = monotonic()
             with (conversation(owner), lease(owner), live_destination(owner, body.route_revision),
                   primary_planning_backend(info["provider"])):
-                result = await route_conversation.turn(owner, text, intent, scope)
+                fields = body.model_dump(include={"goal", "conditions", "references", "unknowns"})
+                result = await route_conversation.turn(owner, text, intent, scope, brief_fields=fields)
             check(owner, request, body, system=False)
             return {**result, "author_ms": round((monotonic() - started) * 1000)}

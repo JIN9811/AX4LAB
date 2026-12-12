@@ -73,14 +73,17 @@ assert.ok(!render(true).includes('id="orc-brief"'));
             session.state.pending_request={purpose:'route_design',pending_id:'id'+revision,request:{draft:{
               kind:'plan',language:'en',summary:'Compare the specimens',revision,stages:[],transitions:[],
               digest:String(revision).repeat(64),setup_revision:3,
+              brief_fields:{goal:body.goal,conditions:body.conditions,references:body.references,unknowns:body.unknowns},
               planning_brief:{initial_request:'Goal: '+body.goal+'\nConditions: '+body.conditions,clarifications:[]}
             }}};
             return route.fulfill({json:{ok:true,session}});
           }
           if(p.endsWith('/validate'))return route.fulfill({json:{...body,execution_enabled:false,holds:['installed_graph'],
+            conditions_digest:session.state.route_design_stale?'d'.repeat(64):'c'.repeat(64),
             author_ms:250,validation_ms:8,package_digest:'f'.repeat(64),task_digest:'a'.repeat(64),stage_path:['equipment','analysis'],
             revision:session.state.pending_request.request.draft.revision,metrics:[{metric:'peak_force_n',unit:'N'}],
-            capabilities:{},setup:[],clarifications:0,provider:'vllm',graph_compiled:true,installed_match:false}});
+            capabilities:{},setup:[{field:'cell_size_bounds_mm',owner:'bo_agent',requested:[6,8],observed:[5,10],
+              units:'mm',status:'different'}],clarifications:0,provider:'vllm',graph_compiled:true,installed_match:false}});
           if(p==='/api/planning/chat'){
             if(body.message==='slow chat')return new Promise(resolve=>{
               releaseChat=()=>resolve(route.fulfill({json:{answer:'slow answer'}}));
@@ -510,6 +513,7 @@ assert.ok(!render(true).includes('id="orc-brief"'));
         assert.equal(posts.at(-1).p,'/api/planning/chat');
         await toOrc().click();
         await form.locator('[name=conditions]').fill('30 mm');
+        await form.locator('[name=goal]').fill('Compare peak force\nConditions: dry');
         const saveBrief = page.waitForEvent('download');
         page.once('dialog',d=>d.accept());
         await form.getByText('Save brief').click();
@@ -523,7 +527,7 @@ assert.ok(!render(true).includes('id="orc-brief"'));
         await form.getByText('Try review again').waitFor();
         assert.equal(await form.locator('[name=conditions]').inputValue(),'30 mm');
         await create.evaluate(b=>{b.click();b.click()});
-        const check = pick('#orc-review').getByText('Recheck');
+        const check = pick('#orc-review').getByRole('button',{name:'Recheck',exact:true});
         await check.waitFor();
         const sent = posts.filter(x=>x.p.endsWith('/brief'));
         assert.equal(sent.length,2);
@@ -541,7 +545,7 @@ assert.ok(!render(true).includes('id="orc-brief"'));
         await pick('#orc-review').getByText('Keep alternative').click();
         await pick('#orc-review [aria-label="Alternative name"]').fill('Original');
         await pick('#orc-review').getByText('New alternative').click();
-        assert.match(await form.locator('[name=goal]').inputValue(),/Compare peak force/);
+        const reusedGoal = await form.locator('[name=goal]').inputValue();
         await create.click();
         await pick('#orc-review').getByText('Revision 2',{exact:false}).waitFor();
         await check.click();
@@ -557,6 +561,11 @@ assert.ok(!render(true).includes('id="orc-brief"'));
         session.state.route_design_stale = true;
         await page.evaluate(()=>refreshPlanningState({force:true}));
         assert.equal(await reportBtn.isVisible(),false);
+        await check.click();
+        await pick('#orc-review').getByText('Keep alternative').click();
+        const reviewPanel = await pick('#orc-review').textContent();
+        assert.deepEqual([reusedGoal,reviewPanel.includes('descriptive comparison only'),reviewPanel.includes('[6,8] → [5,10]')],
+          ['Compare peak force\nConditions: dry',true,true]);
         await page.reload();
         await pick('#live-boot-cover').waitFor({state:'hidden'});
         await reports.click();

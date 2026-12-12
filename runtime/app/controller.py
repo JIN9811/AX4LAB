@@ -6036,6 +6036,12 @@ class MainController:
         current_request = self._planning_pending_request() or {}
         if current_request.get("purpose") == "route_design" and session_id and session_id != self._planning_session_id:
             return {"ok": False, "message": "Use the session that owns this experiment review."}
+        if current_request.get("purpose") == "route_design":
+            # Classifying even a short answer includes the pending route. Never pass
+            # a pinned brief to another endpoint (or to an unpinned legacy client).
+            origin = current_request["request"]["draft"].get("live_route_revision")
+            if origin and origin != (live_route() or {}).get("route_revision"):
+                raise HTTPException(409, "Return to the original ORC endpoint or confirm a fresh brief.")
         try:
             self._apply_inference_backend(backend)
         except Exception as exc:

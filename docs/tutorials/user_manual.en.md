@@ -106,6 +106,8 @@ workspace operation. Opening a page is not a stage-completion action.
 
 **Save brief** writes the four fields as plain text. With **Load brief**, review those fields and explicitly create a fresh draft. A brief never imports a graph, results or permissions.
 
+Keep the original endpoint for follow-up questions. A change of destination requires a new, explicit handoff. **Recheck** separates typed Setup requests from owner readbacks and proposed measurements. A fixed value is not a range. Different clarifications, edits, stale checks and imported files are for descriptive comparison only. Use **Keep alternative** again to update the same revision after a check.
+
 ## Exercise 2 — Move from virtual testing to hardware
 
 **Goal:** select the intended physical boundary before a new run.

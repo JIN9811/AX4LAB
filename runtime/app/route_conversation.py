@@ -3,6 +3,7 @@ import json
 from time import monotonic
 from uuid import uuid4
 
+from agents.base_agent import live_route
 from agents.core.orchestrator.decision_completion import DecisionHold
 from app import inverse_route, operator_question_evidence, planning_recovery
 from app.planning_dialogue import dialogue_for
@@ -64,7 +65,8 @@ def projection(controller, state):
             verify_draft(draft)
             availability = environment_evidence(controller, draft["owner_names"])
             activation = draft.get("inverse_design", {}).get("activation_digest")
-            state["route_design_stale"] = (bool(activation and activation != inverse_route.activation_digest(
+            state["route_design_stale"] = (not planning_recovery._idle_for_research(controller)
+                                          or bool(activation and activation != inverse_route.activation_digest(
                                               controller, draft["owner_names"]))
                                           or draft["availability_digest"] != fingerprint(availability)
                                           or draft["setup_revision"] != state["setup"]["revision"])
@@ -72,7 +74,7 @@ def projection(controller, state):
             state["route_design_stale"] = True
 
 
-async def turn(controller, message, intent, scope, *, edit_contract=None):
+async def turn(controller, message, intent, scope, *, edit_contract=None, brief_fields=None):
     c = controller
     dialogue = dialogue_for(c)
     pending = dialogue.pending
@@ -86,6 +88,12 @@ async def turn(controller, message, intent, scope, *, edit_contract=None):
     def unchanged():
         if scope != c._planning_intake_scope():
             raise ValueError("The conversation or pending review changed. Reopen the current plan.")
+
+    def begin_recording():
+        # Check the pinned model again after its last response, before invalidating
+        # the previous recovery checkpoint. No destination is pinned outside Live.
+        live_route()
+        return planning_recovery.start_turn(dialogue, route_review=True)
 
     async def progress(phase):
         c._route_design_activity = (owner, phase)
@@ -119,7 +127,7 @@ async def turn(controller, message, intent, scope, *, edit_contract=None):
             except ValueError:
                 stale = True
         if intent == "discard_route_draft" and prior:
-            if not planning_recovery.start_turn(dialogue, route_review=True):
+            if not begin_recording():
                 raise ValueError("Cannot discard a route outside its recoverable session.")
             c._record_planning_message({"role": "operator", "content": message, "conversation_input": True})
             answer = "경로 초안을 닫았습니다." if dialogue.language != "en" else "Route draft closed."
@@ -201,7 +209,7 @@ async def turn(controller, message, intent, scope, *, edit_contract=None):
                     question_context["resolution_receipt"] = question.resolution_receipt
                 if question.evidence is not None:
                     question_context["question_evidence"] = operator_question_evidence.save_receipt(c, question.evidence)
-                if not planning_recovery.start_turn(dialogue, route_review=True):
+                if not begin_recording():
                     raise ValueError("A recoverable Live session is required for a route edit.")
                 c._record_planning_message({"role": "operator", "content": message, "conversation_input": True})
                 answer = str(question)
@@ -221,6 +229,12 @@ async def turn(controller, message, intent, scope, *, edit_contract=None):
             draft["run_id"], draft["session_id"] = owner
             draft["setup_revision"] = revision
             draft["author_ms"] = round((monotonic() - started) * 1000)
+            if destination := live_route():
+                draft["live_route_revision"] = destination["route_revision"]
+            if brief_fields is not None:
+                draft["brief_fields"] = brief_fields
+            elif intent != "new_route_draft" and prior and "brief_fields" in prior:
+                draft["brief_fields"] = prior["brief_fields"]
             draft["digest"] = fingerprint(draft)
             from app.operator_canvas import pending_handoff_question
             handoff_question = pending_handoff_question(draft)
@@ -240,7 +254,7 @@ async def turn(controller, message, intent, scope, *, edit_contract=None):
                 inverse_route.verify_scope(c, draft, fresh_context, dialogue.values())
 
         verify_current()
-        persist = planning_recovery.start_turn(dialogue, route_review=True)
+        persist = begin_recording()
         if not persist:
             raise ValueError("A recoverable idle Live session is required for route review.")
         c._record_planning_message({"role": "operator", "content": message, "conversation_input": True})

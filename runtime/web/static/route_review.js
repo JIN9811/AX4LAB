@@ -124,6 +124,7 @@
   };
 
   const reasons = {
+    safety_state:'Review is on hold. Check the current run and safety state.',
     clarification:'Answer the pending question in ORC.',
     invalid_graph:'Revise the proposed graph in ORC.',
     legacy_contract:'Request an independent draft with the current planning contract.',
@@ -155,10 +156,12 @@
   function comparison(target) {
     target.replaceChildren();
     if (!shelf.length) return;
-    const matched = shelf.every(r => !r.imported && r.task_digest && r.package_digest &&
-      r.task_digest === shelf[0].task_digest && r.package_digest === shelf[0].package_digest);
+    const matched = shelf.every(r => !r.imported && r.task_digest && r.package_digest && r.conditions_digest &&
+      r.conditions_digest === shelf[0].conditions_digest && r.task_digest === shelf[0].task_digest &&
+      r.package_digest === shelf[0].package_digest && !r.holds.some(h =>
+        ['setup_changed','capabilities_changed','evidence_changed','legacy_contract','safety_state'].includes(h)));
     const label = shelf.length < 2 ? 'One review saved for this session' : matched
-      ? 'Matched initial brief and inputs' : 'Different briefs or inputs · descriptive comparison only';
+      ? 'Matched brief, conditions and inputs' : 'Unverified or different conditions · descriptive comparison only';
     target.append(node('strong', label));
     const table = node('table');
     const head = table.createTHead().insertRow();
@@ -193,16 +196,20 @@
     target.replaceChildren(node('p',summarize(report)));
     target.append(node('small', 'Author '+ms(report.author_ms)+' · Check '+ms(report.validation_ms)+
       ' · '+(report.connections ?? '—')+' connections · '+(report.registered_skills ?? '—')+' skills'));
-    if (report.setup.length) facts(target, 'Setup · proposed → owner readback', report.setup.map(row =>
-      row.owner+' / '+row.field+': '+JSON.stringify(row.proposed)+' → '+JSON.stringify(row.observed)+' '+
-      JSON.stringify(row.units)+' · '+row.status));
+    facts(target, 'Setup · requested → owner readback', report.setup.length ? report.setup.map(row =>
+      row.owner+' / '+row.field+': '+JSON.stringify(row.requested)+' → '+JSON.stringify(row.observed)+' '+
+      row.units+' · '+row.status) : ['No comparable typed Setup values for this review.']);
+    facts(target, 'Proposed measurements', [measures(report)]);
     const rows = Object.entries(report.capabilities);
     if (rows.length) facts(target,'Capabilities · '+rows.length+' stages',rows.map(([stage,c])=>
       stage+' / '+c.owner+' · '+c.operations.map(op=>op+' ('+(c.availability[op]?.status || 'unknown')+')').join(', ')+
       ' · Inputs: '+[...c.inputs,...c.evidence_inputs].join(', ')+' · Outputs: '+[...c.outputs,...c.evidence_outputs].join(', ')));
     const alternatives = host.querySelector('.orc-shelf');
     const keep = button('Keep alternative',()=>{
-      if (!shelf.some(r=>r.review_digest===report.review_digest)) {
+      const existing = shelf.findIndex(r=>r.review_digest===report.review_digest);
+      if (existing !== -1) {
+        shelf[existing] = {...report,name:shelf[existing].name};
+      } else {
         if (shelf.length >= 6) { keep.textContent = 'Remove an alternative first'; return; }
         shelf.push({...report,name:'Revision '+report.revision});
       }
@@ -246,12 +253,7 @@
     controls.append(title,check);
     if (draft.kind === 'plan' && !pending.request.edit_question) {
       controls.append(button('New alternative', ()=>{
-        const parts = original.split(/\n(?:Conditions|References \(unverified\)|Open questions): /);
-        const keys = {Conditions:'conditions','References (unverified)':'references','Open questions':'unknowns'};
-        const formData = {goal:parts.shift().replace(/^Goal: /,'')};
-        for (const match of original.matchAll(/\n(Conditions|References \(unverified\)|Open questions): /g)) {
-          formData[keys[match[1]]] = parts.shift();
-        }
+        const formData = draft.brief_fields || {goal:original};
         openBrief(formData, {alternative_to:draft.digest,expected_pending_id:pending.pending_id});
       }));
     }

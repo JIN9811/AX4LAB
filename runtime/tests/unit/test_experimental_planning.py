@@ -26,13 +26,17 @@ async def session(monkeypatch, tmp_path, clients, provider="openai", switch=Fals
     ctx.primary_backends["openai"]._api_routing_enabled = provider == "openai"
 
     def respond(packet, count):
-        if switch:
+        if switch is True or switch == count:
             ctx.primary_backends["openai"]._api_routing_enabled = False
         if packet["operation"] == "interpret_experiment_behavior":
             return {"kind":"protocol_only", "language":"ko", "examples":[], "explanation":"최대 힘 비교"}
         assert packet["operation"] == "infer_experiment_graph"
         plan = fixed_plan()
-        if explicit:
+        if explicit == "echo":
+            metric = plan["protocol"]["endpoints"][0]
+            metric.pop("method", None)
+            metric.update(metric="private table 7", unit="private unit")
+        elif explicit:
             plan["steps"][1]["operation"] = "utm_compression_cycle"
         return plan
 
@@ -75,6 +79,14 @@ async def test_handoff_rejects_implicit_context_and_stale_requests(monkeypatch, 
         assert not live.packets and not live.controller._planning_pending_request()
 
 
+async def test_exact_fields_sealed_without_parsing_multiline_labels(monkeypatch, tmp_path, planning_clients):
+    async with session(monkeypatch, tmp_path, planning_clients) as (live, body, client):
+        body.update(goal="Study\nConditions: dry", conditions="wet")
+        await submit_review(client, body)
+        draft = live.controller._planning_pending_request()["request"]["draft"]
+        assert draft["brief_fields"] == {key:body[key] for key in ("goal","conditions","references","unknowns")}
+
+
 async def test_endpoint_switch_does_not_publish_a_draft(monkeypatch, tmp_path, planning_clients):
     async with session(monkeypatch, tmp_path, planning_clients, switch=True) as (live, body, client):
         reply = await client.post(BRIEF, json=body)
@@ -90,6 +102,38 @@ async def submit_review(client, body):
                 review_digest=item["request"]["draft"]["digest"])
 
 
+async def test_late_switch_preserves_checkpoint_for_retry(monkeypatch, tmp_path, planning_clients):
+    from app.planning_recovery import CHECKPOINT
+    async with session(monkeypatch, tmp_path, planning_clients, switch=4) as (live, body, client):
+        ref = await submit_review(client, body)
+        path = live.controller._deps.run_root / CHECKPOINT
+        original = path.read_bytes()
+        alt = {**body, "alternative_to":ref["review_digest"], "expected_pending_id":ref["pending_id"]}
+        assert (await client.post(BRIEF, json=alt)).status_code == 409
+        assert len(live.packets) == 4
+        assert path.read_bytes() == original
+        planning_clients[0].primary_backends["openai"]._api_routing_enabled = True
+        assert (await submit_review(client, alt))["review_digest"] != ref["review_digest"]
+
+
+async def test_pending_handoff_cannot_be_retargeted_by_a_followup(monkeypatch, tmp_path, planning_clients):
+    from app.chat_attachment_routes import chat_options
+    async with session(monkeypatch, tmp_path, planning_clients, "vllm") as (live, body, client):
+        ref = await submit_review(client, body)
+        planning_clients[0].primary_backends["openai"]._api_routing_enabled = True
+        switched = chat_options(live.controller)
+        assert switched["provider"] == "openai"
+        for target in ({"route_revision": switched["route_revision"]}, {"backend":"openai"}):
+            response = await client.post("/api/planning/message", json={
+                "session_id":live.session,"expected_pending_id":ref["pending_id"],"message":"Revise the test.",**target})
+            assert response.status_code == 409
+        assert len(live.packets) == 2
+        assert live.controller._planning_pending_request()["pending_id"] == ref["pending_id"]
+        # Only an explicit, newly confirmed alternative can use a different destination.
+        draft = live.controller._planning_pending_request()["request"]["draft"]
+        assert draft["live_route_revision"] == body["route_revision"]
+
+
 async def test_review_is_not_authority(monkeypatch, tmp_path, planning_clients):
     async with session(monkeypatch, tmp_path, planning_clients) as (live, body, client):
         ref = await submit_review(client, body)
@@ -98,6 +142,7 @@ async def test_review_is_not_authority(monkeypatch, tmp_path, planning_clients):
         response = await client.post(VALIDATE, json=ref)
         assert response.status_code == 200
         report = response.json()
+        assert report["conditions_digest"]
         assert report["review_digest"] == ref["review_digest"] and report["execution_enabled"] is False
         assert report["graph_compiled"] and not report["installed_match"]
         assert "installed_graph" in report["holds"]
@@ -120,6 +165,46 @@ async def test_old_digest_is_not_rebased(monkeypatch, tmp_path, planning_clients
         report = (await client.post(VALIDATE, json=ref)).json()
         assert "setup_changed" in report["holds"] and not report["installed_match"]
         assert len(live.packets) == 2
+
+
+async def test_report_omits_echoed_evidence_from_held_metrics(monkeypatch, tmp_path, planning_clients):
+    async with session(monkeypatch, tmp_path, planning_clients, explicit="echo") as (_, body, client):
+        ref = await submit_review(client, body)
+        response = await client.post(VALIDATE, json=ref)
+        assert response.status_code == 200
+        assert "private" not in response.text
+        assert response.json()["metrics"] == []
+        assert "science" in response.json()["holds"]
+
+
+async def test_safety_change_invalidates_a_saved_review(monkeypatch, tmp_path, planning_clients):
+    async with session(monkeypatch, tmp_path, planning_clients) as (live, body, client):
+        ref = await submit_review(client, body)
+        owner = live.controller
+        owner._state.stop_requested = True
+        assert owner.planning_snapshot()["state"]["route_design_stale"]
+        report = (await client.post(VALIDATE, json=ref)).json()
+        assert "safety_state" in report["holds"]
+        assert report["installed_match"] is False
+        assert owner._state.stop_requested
+        assert len(live.packets) == 2
+
+
+async def test_scoped_setup_compares_fixed_and_bounds_to_real_bo(monkeypatch, tmp_path, planning_clients):
+    from app.experimental_planning import setup_comparison
+    from app.inverse_authoring import scoped_setup
+    async with session(monkeypatch, tmp_path, planning_clients) as (live, _, _):
+        owner = live.controller
+        values = scoped_setup({"cell_size_bounds_mm":[6,8], "wall_thickness_mm":0.8},
+                              ["cell_size_mm", "wall_thickness_mm"])
+        owner._state.run_metadata["bo_settings"] = {
+            "parameter_space":{"cell_size_mm":[5,10], "wall_thickness_mm":[0.8]}}
+        rows = {row["field"]:row for row in setup_comparison(owner, values)}
+        assert rows["cell_size_bounds_mm"] == {
+            "field":"cell_size_bounds_mm", "owner":"bo_agent", "units":"mm", "requested":[6,8],
+            "observed":[5,10], "status":"different"}
+        assert rows["wall_thickness_mm"]["status"] == "match"
+        assert rows["wall_thickness_mm"]["observed"] == [0.8]
 
 
 async def test_alternative_requires_explicit_parent_and_never_inherits_approval(monkeypatch, tmp_path, planning_clients):
