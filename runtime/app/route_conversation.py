@@ -1,5 +1,6 @@
 """Use the existing idle Live session, transcript and checkpoint for route design."""
 import json
+from time import monotonic
 from uuid import uuid4
 
 from agents.core.orchestrator.decision_completion import DecisionHold
@@ -79,6 +80,7 @@ async def turn(controller, message, intent, scope, *, edit_contract=None):
     session = c._planning_session_id
     owner = (c._state.run_id, session)
     published_digest = None
+    started = monotonic()
     handoff_question = None
 
     def unchanged():
@@ -218,6 +220,7 @@ async def turn(controller, message, intent, scope, *, edit_contract=None):
                         "session": c.planning_snapshot()}
             draft["run_id"], draft["session_id"] = owner
             draft["setup_revision"] = revision
+            draft["author_ms"] = round((monotonic() - started) * 1000)
             draft["digest"] = fingerprint(draft)
             from app.operator_canvas import pending_handoff_question
             handoff_question = pending_handoff_question(draft)
