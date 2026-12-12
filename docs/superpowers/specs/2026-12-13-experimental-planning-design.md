@@ -65,10 +65,11 @@ its existing revision lineage survive reload. Comparison uses that lineage
 and the current Setup, not parallel mutable sessions. Preserve the last good
 draft on error. A missing required measurement or capability remains a hold.
 
-The first release ends at review, offline evidence export and regression
-fixtures. Follow-up comparisons can measure clarification, validation and
-recovery rates and latency against the original ORC route on matched tasks.
-They do not install RPT in the experiment loop or imply a live success rate.
+The expanded release includes explicitly saved alternative reviews, editable
+brief files and an offline comparative RPT. It distinguishes matched initial
+questions and planning inputs from different conditions and unverified
+imports. It does not install RPT in the experiment loop, infer missing
+measurements, or imply a live success rate.
 
 ## Delivery order
 

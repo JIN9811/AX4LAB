@@ -1,5 +1,7 @@
 version: 1
 documents:
+  - docs/superpowers/specs/2026-12-13-experimental-planning-design.md
+  - docs/superpowers/plans/2026-12-13-experimental-planning.md
   - system/standards/operator_interaction.md
   - docs/superpowers/specs/2026-12-12-live-chat-design.md
   - docs/superpowers/plans/2026-12-12-live-chat.md

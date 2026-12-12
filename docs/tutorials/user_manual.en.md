@@ -97,6 +97,15 @@ for supported endpoints and troubleshooting. These actions do not start an exper
 **Checkpoint:** you can return to the same run in Live without launching another
 workspace operation. Opening a page is not a stage-completion action.
 
+### Plan an experiment from Chat
+
+1. While Live is idle, ask a question in **Chat**. Select **Plan with ORC** under your message. Check the model and edit the question, conditions, references and unknowns. Only these fields enter the ORC record. References you type are unverified.
+2. **Create draft** opens **ORC → Graph**. Answer outstanding questions in ORC. Use **Recheck** to compare the review with current capabilities and Setup. A compiled graph may still lack an installed handler. Review the same revision in Runtime IDE. Neither action runs equipment.
+3. Before changing the plan, choose **Keep alternative** and name it. **New alternative** starts an independent proposal and replaces the active draft. If Setup or evidence changes, recheck or request a fresh plan. Never reuse an earlier approval.
+4. **Export review** saves evidence without the question. **Compare file** imports it as unverified. Keep two to six reviews for **Export RPT** (Markdown). Times are for planning, not the experiment. Export before refreshing: the comparison tray is temporary; the latest checkpoint belongs to ORC.
+
+**Save brief** writes the four fields as plain text. With **Load brief**, review those fields and explicitly create a fresh draft. A brief never imports a graph, results or permissions.
+
 ## Exercise 2 — Move from virtual testing to hardware
 
 **Goal:** select the intended physical boundary before a new run.

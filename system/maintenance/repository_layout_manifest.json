@@ -53153,6 +53153,58 @@
   "source_maintenance": {
     "base_revision": "e3f1fdb4c083599758fdc2cb7d163d58f3d16452",
     "files": {
+      "runtime/app/experimental_planning.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "8aaad259d8b18b7f13f90c0b5be1e62c24f92a3413e12156fb076c23faa62e84",
+          "size": 10181,
+          "mode": "100644"
+        }
+      },
+      "runtime/knowledge/credential_guard.py": {
+        "previous_identity": {
+          "sha256": "96d73d6c64447ce667e07e52e26eeae96d50ab7d283032b1d0158f5cb78352b7",
+          "size": 893,
+          "mode": "100644"
+        },
+        "current_identity": {
+          "sha256": "f2dbc08cd0045d48fbcb853434c2453cad1421fcc1548e472126ce4448bc39da",
+          "size": 907,
+          "mode": "100644"
+        }
+      },
+      "runtime/tests/unit/test_experimental_planning.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "e2bc735f7ae9b5f9cc568d7b7eda2f0d81a145c66425aafdce2d9681d303ec4b",
+          "size": 8448,
+          "mode": "100644"
+        }
+      },
+      "runtime/web/static/route_review.js": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "39755f94cdacfc5bd498da20b364c340257b49522edfb1ab12ca4442d6add801",
+          "size": 15255,
+          "mode": "100644"
+        }
+      },
+      "docs/superpowers/specs/2026-12-13-experimental-planning-design.md": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "f7f0e57f821fe9044b803a095b316d1ce4e20db44ab198c51da1a274cf3858b3",
+          "size": 4754,
+          "mode": "100644"
+        }
+      },
+      "docs/superpowers/plans/2026-12-13-experimental-planning.md": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "fd9ab1793a42b2cbe1179b3c950a8ede138ef432892aa8689e19553d7b621410",
+          "size": 8240,
+          "mode": "100644"
+        }
+      },
       "docs/superpowers/plans/2026-12-12-operator-ux.md": {
         "previous_identity": null,
         "current_identity": {
@@ -53740,8 +53792,8 @@
       "runtime/tests/ui/live_conversation.cjs": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "dbc16d8f82cd3a44f98c70a2ec8337b7c14cdba1c1456b2572e69c41ffc45d67",
-          "size": 32823,
+          "sha256": "d4ab2949e8b1f928ca02548b435243ec46dc7bca2a01361bf9836169f8383f1f",
+          "size": 38264,
           "mode": "100644"
         }
       },
@@ -53756,16 +53808,16 @@
       "runtime/web/static/live_conversation.js": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "f2ce54715bb613e80e1e231d3ad691b604a264e2225c2626ed28da821ff1b899",
-          "size": 25263,
+          "sha256": "71d5cc66efaac784ecf370a81a0c0e85a974bc86c8b35bc9d26a4fabb2e2549e",
+          "size": 25393,
           "mode": "100644"
         }
       },
       "runtime/web/static/live_conversation.css": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "b674840f92e32fd5f23d4c3b9cb85d7f94b26f67fcb7934a548b1e7b8107ded7",
-          "size": 21122,
+          "sha256": "b475d3b0295802610851a443909e59e4a35f71f9527eae5544a9d4476511ec2a",
+          "size": 23470,
           "mode": "100644"
         }
       },
@@ -54056,8 +54108,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "bfc2b38f419410cff677afbcfa34408d70975b71df00021ddfd20a09f773701c",
-          "size": 147911,
+          "sha256": "281d10bde0f1f3fde4ffc7181be8b325b687b24c78df7971897de8208eed32de",
+          "size": 148099,
           "mode": "100644"
         }
       },
@@ -54180,8 +54232,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "53f99ad55aa3473e1d2b9f105ee115284613bebfbe6be15024dadbfd2f0c34bf",
-          "size": 957980,
+          "sha256": "c7492caa9ff6609d5b5552185133bfde6626e523c512bf22fbbe13af83b39187",
+          "size": 959803,
           "mode": "100644"
         }
       },
@@ -54280,9 +54332,9 @@
           "mode": "100644"
         },
         "current_identity": {
-          "mode": "100644",
-          "sha256": "a4a46d6759ee9d4255873fc805b3eea5a6af718d13ae46303bf57b419439f7fd",
-          "size": 20025
+          "sha256": "c52560963abf91c48a4617a5e8f3b95f167e69a182fe14352e7025cfb2f0a5cc",
+          "size": 21324,
+          "mode": "100644"
         }
       },
       "docs/tutorials/user_manual.ko.md": {
@@ -54292,9 +54344,9 @@
           "mode": "100644"
         },
         "current_identity": {
-          "mode": "100644",
-          "sha256": "929e49d4c45a67f28ead486b73d9f02df9a05ce5447fb7023284186aa1f794f5",
-          "size": 22492
+          "sha256": "f9a86a5a7d5d5fb5db74c8ece65dde1261449c8d146d56d57c26c2a3007afc3b",
+          "size": 24111,
+          "mode": "100644"
         }
       },
       "runtime/backends/vllm_client.py": {
@@ -56364,8 +56416,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "078b70157e77ef857a6c914e76721b3e31f140747d9bd4fec402185a1b9fd329",
-          "size": 33649,
+          "sha256": "18135a5838c2e02afebeeb37efc9e286af91aa6181b06a0c139fa261d62dcad5",
+          "size": 34928,
           "mode": "100644"
         }
       },
@@ -56592,8 +56644,8 @@
       "runtime/web/static/experimental_route_planning.js": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "0d2c32a4bf5fc838546d3671bf7177f93960760aa38661cbd7edb6b7d7e12524",
-          "size": 41958,
+          "sha256": "f4f1c65502730993ac8c897f853338b17cbe0e6ce1c6bd7363a713f7d134ee4e",
+          "size": 41997,
           "mode": "100644"
         }
       },
@@ -57228,8 +57280,8 @@
       "runtime/app/route_conversation.py": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "a8f0b5f1e2bc543f9b8fbc2bc56b4897a8e304ba6c70992d02b29b72c3ccca15",
-          "size": 17665,
+          "sha256": "821bfe90918899b78bfe6208388fbabeb9ce0ad32fc0bb146707a28b6cf7055c",
+          "size": 17789,
           "mode": "100644"
         }
       },
@@ -59412,8 +59464,8 @@
       "runtime/tests/unit/test_live_route_authoring.py": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "7ab2d2aaed1e66616542f9abb91c7e7eafc13de3a98f4c0b828c457bcc570df6",
-          "size": 18558,
+          "sha256": "7fc20c5171cac7c77a857d71ea7f7c8fed638c1ab9eda7445c3c47ad8de4cfaf",
+          "size": 18578,
           "mode": "100644"
         }
       },
@@ -59492,8 +59544,8 @@
       "runtime/tests/unit/test_native_reviewed_cycle.py": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "3a083994b8ed1a5a7dd53c01607c8e925fbb3d75705e4a2dca458cb1b86bfd6a",
-          "size": 17952,
+          "sha256": "675cf162a4aa58ceb0091e6e451f019518f7fb36206a3a551417c526d768b5d4",
+          "size": 18419,
           "mode": "100644"
         }
       },
@@ -61480,8 +61532,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "8e5da6f65e5bef8f9d1a32bd1e6637df00c242d1809d15a289c7b69c968c2683",
-          "size": 4612,
+          "sha256": "edee7d1a120125982a5ccf657c25a2d628699375c2a5a3eac4553b7f41f609ff",
+          "size": 4745,
           "mode": "100644"
         }
       },
