@@ -11,6 +11,44 @@ function load(ctx,...names) {
   return ctx;
 }
 const operator=require('../../web/static/operator_interaction.js');
+test('switching documents preserves invalid JSON and closing a changed tab needs consent',()=>{
+  const tab={kind:'module',id:'design',graph:{id:'design'},title:'Design'};
+  const editor={value:'{"id":'};
+  let prompted=false;
+  const ctx=load({graphTabs:[tab],activeGraphTabId:'main',activeGraphTab:()=>tab,
+    normalizeGraphTabId:x=>x,graphJson:editor,isAuthoredReviewTab:()=>false,renderGraphTabs(){},
+    showRuntimeEquipmentFlowWorkspace(){},window:{confirm(){prompted=true;return false;}}},
+    'setGraphJson','parseGraphEditor','rememberActiveGraphDraft','closeGraphTab');
+  ctx.rememberActiveGraphDraft();
+  editor.value='';
+  ctx.setGraphJson(tab.graph);
+  assert.equal(editor.value,'{"id":');
+  assert.equal(tab.dirty,true);
+  ctx.closeGraphTab('design');
+  assert.equal(prompted,true);
+  assert.equal(ctx.graphTabs.length,1);
+});
+test('inspect timeline evidence passively; only explicit replay submits a dry run',async()=>{
+  let calls=0;
+  const ctx=load({recentRuntimeEvents:[{stage:'design'}],selectedTimelineEventIndex:-1,
+    activeGraph:{stage_dispatch:{design:'design'}},eventStage:e=>e.stage,findNodeByStage:()=>null,
+    renderRunTimeline(){},renderSelectedEventDetail(){},parseGraphEditor(){},renderGraph(){},
+    eventTypeName:()=> 'entered',escapeHtml:String,replayOutput:{},dryRunGraph:async()=>calls++},
+    'inspectTimelineEvent','selectedTimelineEvent','replaySelectedTimelineEvent');
+  await ctx.inspectTimelineEvent(0);
+  assert.equal(ctx.selectedTimelineEventIndex,0);
+  assert.equal(calls,0);
+  await ctx.replaySelectedTimelineEvent();
+  assert.equal(calls,1);
+});
+test('timeline uses measured timestamp offsets and retains source indices, never invents times',()=>{
+  const {timelinePoints}=load({},'eventTimestamp','timelinePoints');
+  const events=[{ts:'2026-12-12T01:00:10Z'},{},{created_at:'invalid'},
+    {timestamp:'2026-12-12T01:00:02Z'},{ts:'2026-12-12T01:00:00Z'}];
+  assert.deepEqual(Array.from(timelinePoints(events),p=>[p.index,p.offset]),[[4,0],[3,2000],[0,10000]]);
+  assert.equal(timelinePoints([{}]).length,0);
+  assert.equal(timelinePoints(events.slice(0,1))[0].offset,0);
+});
 test('header distinguishes missing evidence, completed stops and emergency requests',()=>{
   const {statusFromSnapshot:status}=load({operator},'statusFromSnapshot');
   assert.equal(status({}),'UNKNOWN');

@@ -1120,6 +1120,7 @@ function moduleDryRunResultMarkup(result, moduleId = "") {
 }
 
 function setStatus(kind, label, detail) {
+  if (label !== "Loading" && label !== "Graph Loaded") globalThis.AX4LABWorkbench?.message(kind, label, detail);
   statusDot.className = `status-dot ${kind}`;
   statusLabel.textContent = label;
   statusDetail.textContent = detail;
@@ -1254,6 +1255,7 @@ async function requestJson(url, options = {}) {
   }
   const res = await fetch(url, {
     headers: { "Content-Type": "application/json" },
+    ...(!options.method ? {signal: AbortSignal.timeout(15000)} : {}),
     ...options,
   });
   const data = await res.json();
@@ -1711,7 +1713,7 @@ function edgeLabelPoint(edge) {
 
 
 function setGraphJson(graph) {
-  graphJson.value = JSON.stringify(graph, null, 2);
+  graphJson.value = activeGraphTab()?.unfinishedJson ?? JSON.stringify(graph, null, 2);
 }
 
 function setModuleJson(payload) {
@@ -1787,7 +1789,11 @@ function renderRuntimeHeader(snapshot = latestStateSnapshot) {
     runStatusLabel.textContent = status;
     runStatusLabel.className = `runtime-status-pill ${status.toLowerCase()}`;
   }
-  if (runIdLabel) runIdLabel.textContent = `run: ${runId}`;
+  if (runIdLabel) {
+    runIdLabel.textContent = `Run ${runId}`;
+    runIdLabel.title = runId;
+    globalThis.AX4LABWorkbench?.runId(runId);
+  }
   if (elapsedLabel) elapsedLabel.textContent = formatElapsed(runId);
   if (ideCycleLabel) ideCycleLabel.textContent = formatRuntimeIdeCycleLabel(state, Boolean(snapshot.is_running));
   if (objectiveSummary) objectiveSummary.textContent = `objective: ${state.active_goal || "not set"}`;
@@ -1958,6 +1964,7 @@ async function focusDeepLinkedModule() {
   }
   renderModuleCatalog();
   const target = moduleCatalogElement(moduleId);
+  globalThis.AX4LABWorkbench?.showPane("modules");
   target?.scrollIntoView?.({ behavior: "smooth", block: "center" });
   flashRuntimeElement(target, "deep-link-focus");
   if (deepLinkAction() === "attach") {
@@ -3673,6 +3680,7 @@ function renderDraftSafetyStrip(graph = null) {
 async function discardActiveDraft() {
   const tab = activeGraphTab();
   if (!tab) return;
+  delete tab.unfinishedJson;
   if (tab.kind === "module") {
     const moduleId = tab.moduleId || activeModuleId || activeGraph?.metadata?.module_id || "module";
     let payload = tab.baselineModulePayload ? cloneConfig(tab.baselineModulePayload) : null;
@@ -3744,6 +3752,7 @@ async function executeDraftSafetyAction(action) {
     return;
   }
   if (action === "open-run-launcher") {
+    globalThis.AX4LABWorkbench?.showPane("checks");
     if (runLauncherDrawer) runLauncherDrawer.open = true;
     runLauncherDrawer?.scrollIntoView?.({ behavior: "smooth", block: "center" });
     renderLivePreflight(runModeSelect?.value || "test");
@@ -4050,11 +4059,13 @@ function syncRuntimeIdeState() {
 
 function rememberActiveGraphDraft() {
   const tab = activeGraphTab();
-  if (!tab || ["bridges", "packages"].includes(tab.kind) || !graphJson.value.trim()) return;
+  if (!tab || isAuthoredReviewTab(tab) || ["bridges", "packages"].includes(tab.kind)) return;
   try {
     tab.graph = parseGraphEditor();
+    delete tab.unfinishedJson;
   } catch (_error) {
-    // Keep the last valid tab graph while the editor contains invalid JSON.
+    tab.unfinishedJson = graphJson.value;
+    tab.dirty = true;
   }
 }
 
@@ -4113,6 +4124,7 @@ function renderGraphTabs() {
     })
     .join("");
   syncRuntimeIdeState();
+  globalThis.AX4LABWorkbench?.revision(activeGraphTab(), graphTabsOutput.querySelector(".active.dirty"));
   graphTabsOutput.querySelectorAll("[data-graph-tab]").forEach((el) => {
     el.addEventListener("click", (event) => {
       if (event.target.closest("[data-close-graph-tab]")) return;
@@ -4193,6 +4205,7 @@ function closeGraphTab(tabId) {
   const targetTabId = normalizeGraphTabId(tabId);
   const tab = graphTabs.find((item) => item.id === targetTabId);
   if (!tab || tab.fixed) return;
+  if (tab.dirty && !window.confirm(`Discard unsaved changes to ${tab.title || tab.id}?`)) return;
   if (["bridges", "packages"].includes(tab.kind) && activeGraphTabId === targetTabId) closePackageCompositionView();
   const index = graphTabs.findIndex((item) => item.id === targetTabId);
   graphTabs.splice(index, 1);
@@ -5171,6 +5184,7 @@ function renderGraph(graph) {
         renderGraph(tab.graph);
         return;
       }
+      globalThis.AX4LABWorkbench?.inspect("routes", true);
       activeRuntimeEdge = { source, target, condition };
       updateEdgeEditStatus();
       renderGraph(parseGraphEditor());
@@ -6117,6 +6131,7 @@ function bindNodeRouteAuditActions() {
       activeRuntimeEdge = { source, target, condition: condition || "default" };
       updateEdgeEditStatus(`inspecting route ${source} -> ${target}`);
       renderGraph(parseGraphEditor());
+      globalThis.AX4LABWorkbench?.inspect("routes");
       edgeRoutePreview?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
     });
   });
@@ -6242,7 +6257,9 @@ function renderExecutionInspector(node) {
 
 function renderNodeInspector() {
   const node = findNodeById(selectedNodeId);
-  selectedNodeBadge.textContent = node?.id || "none";
+  selectedNodeBadge.textContent = node?.label || node?.id || "No selection";
+  selectedNodeBadge.title = node?.id || "";
+  globalThis.AX4LABWorkbench?.node(node, activeGraph);
   if (isAuthoredReviewTab()) {
     const contract = agentReviewWatch.contractReview;
     if (!node) {
@@ -6464,6 +6481,7 @@ function focusGraphNodeInCanvas(nodeId) {
 }
 
 function selectNode(nodeId, options = {}) {
+  globalThis.AX4LABWorkbench?.inspect(isAuthoredReviewTab() ? "config" : null, true);
   if (isAuthoredReviewTab()) agentReviewWatch.contractReview.selectedEdge = null;
   if (activeGraphTab()?.kind === "packages") closePackageCompositionView();
   if (!isAuthoredReviewTab() && activeGraphTab()?.kind !== "bridges" && findNodeById(nodeId)?.kind === "bridge") return openPackageCompositionView("bridges");
@@ -6482,6 +6500,7 @@ function flashRuntimeElement(element, className = "runtime-readiness-focus") {
 }
 
 function focusNodeInspectorSurface() {
+  globalThis.AX4LABWorkbench?.inspect("config");
   nodeInspector?.scrollIntoView?.({ behavior: "smooth", block: "center" });
   flashRuntimeElement(nodeInspector);
 }
@@ -6516,6 +6535,7 @@ function routeRepairTargetForStage(graph = activeGraph, stage = "") {
 }
 
 function focusTransitionEditorForNode(nodeId = "") {
+  globalThis.AX4LABWorkbench?.inspect("routes");
   const graph = (() => { try { return parseGraphEditor(); } catch { return activeGraph || {}; } })();
   const node = resolveGraphNodeRef(graph, nodeId) ? (graph.nodes || []).find((item) => item.id === resolveGraphNodeRef(graph, nodeId)) : findNodeById(nodeId);
   const stage = nodeStage(node);
@@ -6531,6 +6551,7 @@ function focusTransitionEditorForNode(nodeId = "") {
 }
 
 function focusModuleManagementEntryForNode(nodeId = "") {
+  globalThis.AX4LABWorkbench?.showPane("modules");
   const node = findNodeById(nodeId);
   const moduleId = normalizeModuleIdRef(node?.module_id || "");
   if (moduleId) {
@@ -6562,7 +6583,7 @@ function focusRuntimeReadinessIssue(nodeId = "", kind = "") {
 function parseGraphEditor() {
   const tab = activeGraphTab();
   if (isAuthoredReviewTab(tab)) return cloneConfig(tab.graph);
-  return JSON.parse(graphJson.value || "{}");
+  return JSON.parse(graphJson.value);
 }
 
 function parseModuleEditor() {
@@ -6756,6 +6777,7 @@ function replayValidationMarkup(event = null, startStage = "", result = {}) {
 async function dryRunGraph(startStage = "idle", targetOutput = dryRunOutput) {
   if (activeGraphTab()?.agentReview?.working) return;
   if (isAuthoredReviewTab() || activeGraph?.metadata?.read_only) return;
+  if (targetOutput === dryRunOutput) globalThis.AX4LABWorkbench?.dock("trace");
   const graph = parseGraphEditor();
   if (graph.metadata?.ide_tab_kind === "module") {
     applyModuleGraphDraftToEditor(graph);
@@ -8438,6 +8460,12 @@ function timelineStats(events) {
   return { ...counts, stages };
 }
 
+function timelinePoints(events) {
+  const points = events.map((event, index) => ({index, time: Date.parse(eventTimestamp(event))}))
+    .filter(point => Number.isFinite(point.time)).sort((a,b) => a.time - b.time);
+  return points.map(({index, time}) => ({index, offset: time - points[0].time}));
+}
+
 function renderRunTimeline() {
   const events = recentRuntimeEvents.slice(0, 40);
   if (!events.length) {
@@ -8449,7 +8477,11 @@ function renderRunTimeline() {
   }
   if (selectedTimelineEventIndex >= events.length) selectedTimelineEventIndex = -1;
   const stats = timelineStats(events);
+  const tracks = globalThis.AX4LABWorkbench?.timeline(timelinePoints(events), events, selectedTimelineEventIndex) || "";
+  const expanded = !tracks || runTimelineOutput.querySelector("details")?.open;
   runTimelineOutput.innerHTML = `
+    ${tracks}
+    <details ${expanded ? "open" : ""}><summary>Event list · ${events.length}</summary>
     <div class="runtime-timeline-summary">
       <span><strong>${escapeHtml(stats.total)}</strong><small>events</small></span>
       <span class="ok"><strong>${escapeHtml(stats.ok)}</strong><small>ok</small></span>
@@ -8478,6 +8510,7 @@ function renderRunTimeline() {
         })
         .join("")}
     </div>
+    </details>
   `;
   runTimelineOutput.querySelectorAll("[data-event-index]").forEach((el) => {
     el.addEventListener("click", () => inspectTimelineEvent(Number(el.getAttribute("data-event-index"))));
@@ -8647,6 +8680,7 @@ function approvalIdFromEvent(event = null) {
 }
 
 function focusApprovalQueueItem(approvalId = "") {
+  globalThis.AX4LABWorkbench?.dock("approvals");
   const clean = String(approvalId || "");
   if (!clean || !approvalQueueOutput) return false;
   renderApprovalQueue(latestStateSnapshot);
@@ -8839,15 +8873,8 @@ async function inspectTimelineEvent(index) {
   renderRunTimeline();
   renderSelectedEventDetail();
   if (activeGraph) renderGraph(parseGraphEditor());
-  if (stage && activeGraph?.stage_dispatch?.[stage]) {
-    replayOutput.innerHTML = `<div class="runtime-replay-preamble"><strong>Replay basis:</strong> ${escapeHtml(eventTypeName(event))} at stage ${escapeHtml(stage)}</div>`;
-    await dryRunGraph(stage, replayOutput);
-  } else {
-    replayOutput.innerHTML = `
-      <div class="runtime-replay-preamble"><strong>Replay basis:</strong> ${escapeHtml(eventTypeName(event))}</div>
-      <pre>${escapeHtml(eventJsonPreview(event.state || event.payload || event, 2200))}</pre>
-    `;
-  }
+  replayOutput.textContent = "Select Replay to request a dry run from this stage.";
+  globalThis.AX4LABWorkbench?.dock("detail");
 }
 
 function artifactStageFromPath(path = "") {
@@ -9010,6 +9037,7 @@ function renderArtifactLineage() {
 }
 
 async function previewArtifact(index) {
+  globalThis.AX4LABWorkbench?.dock("artifacts");
   const artifact = currentArtifacts[index];
   if (!artifact) return;
   const url = artifact.url || artifact.download_url || "";
@@ -9663,6 +9691,7 @@ function executeRuntimeReadinessAction(action = "") {
   if (action === "save-module") return saveModule({ enforcePreflight: true }).catch((err) => log(String(err), "error"));
   if (action === "record-gate") return recordActiveDryRunGate().catch((err) => log(String(err), "error"));
   if (action === "open-run-launcher" && runLauncherDrawer) {
+    globalThis.AX4LABWorkbench?.showPane("checks");
     runLauncherDrawer.open = true;
     runLauncherDrawer.scrollIntoView({ behavior: "smooth", block: "start" });
   }
@@ -9672,6 +9701,7 @@ function executeRuntimeReadinessAction(action = "") {
 function renderApprovalQueue(snapshot = latestStateSnapshot) {
   if (!approvalQueueOutput) return;
   const openItems = derivedPendingApprovalItems();
+  globalThis.AX4LABWorkbench?.approvals(openItems.length);
   const state = snapshot?.state || {};
   const liveUnsafe = state.mode === "live" && state.stage && state.stage !== "idle" && !state.is_paused;
   if (!openItems.length) {
@@ -9950,6 +9980,7 @@ document.addEventListener("click", (event) => {
 document.addEventListener("keydown", handleRuntimeIdeKeydown);
 
 function openSettingsFocus() {
+  globalThis.AX4LABWorkbench?.showPane("settings");
   graphJson.scrollIntoView({ behavior: "smooth", block: "center" });
   graphJson.focus();
   log("Settings focus moved to graph/module config editors.", "ok");
@@ -10063,13 +10094,19 @@ graphJson.addEventListener("input", () => {
   if (activeGraphTab()?.agentReview) { finishAgentReplay(); activeGraphTab().dirty = true; paintAgentReview(); }
 });
 graphJson.addEventListener("change", () => {
+  const tab = activeGraphTab();
+  if (!tab || graphJson.readOnly) return;
   try {
     const graph = parseGraphEditor();
+    delete tab.unfinishedJson;
     if (graph.metadata?.ide_tab_kind === "module") applyModuleGraphDraftToEditor(graph);
     markActiveTabDirty(graph);
     renderGraph(graph);
   } catch (err) {
-    log(`Graph JSON parse failed: ${err}`, "error");
+    tab.unfinishedJson = graphJson.value;
+    tab.dirty = true;
+    renderGraphTabs();
+    setStatus("error", "Invalid graph draft", "Correct the JSON in Settings before applying changes.");
   }
 });
 moduleJson.addEventListener("change", () => {

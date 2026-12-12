@@ -6,7 +6,7 @@ authority: execution
 audience: [developer, maintainer]
 scope: [operator_interaction, runtime_ide]
 summary: Apply the approved operator interaction design to the IDE shell.
-execution_status: in_progress
+execution_status: completed
 governing_design: docs/superpowers/specs/2026-12-12-operator-ux-design.md
 related_docs: [system/standards/operator_interaction.md, system/runtime/runtime_ide.md]
 supersedes: []
@@ -14,7 +14,7 @@ supersedes: []
 
 # Runtime IDE workbench Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Inspect an agent and a run together without confusing draft, review, and live authority.
 
@@ -42,10 +42,10 @@ No backend, equipment, experiment policy or graph engine changes. No new depende
 
 **Interfaces:** statusFromSnapshot(snapshot) returns a label; controlRuntimeRun(action) addresses the current run.
 
-- [ ] Assert missing → UNKNOWN, emergency → E-STOP, inactive stop → STOPPED, duplicate pending submissions suppressed, review and run targets separated.
-- [ ] Run `node --test runtime/tests/js/runtime_ide_alignment.test.cjs`; expect the old IDLE fallback to fail.
-- [ ] Reuse AX4LABOperator and surface confirmed/rejected/unknown actions in a live region.
-- [ ] Rerun the focused tests; expect zero failures. Commit by path.
+- [x] Assert missing → UNKNOWN, emergency → E-STOP, inactive stop → STOPPED, duplicate pending submissions suppressed, review and run targets separated.
+- [x] Run `node --test runtime/tests/js/runtime_ide_alignment.test.cjs`; expect the old IDLE fallback to fail.
+- [x] Reuse AX4LABOperator and surface confirmed/rejected/unknown actions in a live region.
+- [x] Rerun the focused tests; expect zero failures. Commit by path.
 
 ### Task 2: Workbench and event navigation
 
@@ -53,10 +53,10 @@ No backend, equipment, experiment policy or graph engine changes. No new depende
 
 **Interfaces:** Keep existing tab state and Task 1 controls. inspectTimelineEvent(index) selects evidence only.
 
-- [ ] Test event selection without a request and time placement with missing timestamps.
-- [ ] Run the focused tests; expect the old automatic dry run to fail.
-- [ ] Implement the approved responsive shell, accessible disclosure and evidence controls. Document how to navigate.
-- [ ] Check tabs, drawers, keyboard and dock with isolated fixtures at 1920×1080 and 1280×720, compare the JS suite with baseline and run the IDE page regression. Commit by path.
+- [x] Test event selection without a request and time placement with missing timestamps.
+- [x] Run the focused tests; expect the old automatic dry run to fail.
+- [x] Implement the approved responsive shell, accessible disclosure and evidence controls. Document how to navigate.
+- [x] Check tabs, drawers, keyboard and dock with isolated fixtures at 1920×1080 and 1280×720, compare the JS suite with baseline and run the IDE page regression. Commit by path.
 
 ## Acceptance
 

@@ -320,7 +320,7 @@ Important boundaries:
 
 ![Runtime IDE graph canvas and explorer](../../docs/gui/assets/screenshots/2026-09-29/ide-graph.png)
 
-*Runtime IDE graph canvas and explorer.*
+*Graph canvas before the workbench layout. Explorer now opens from the left rail.*
 
 ![Module Management library and designer](../../docs/gui/assets/screenshots/2026-09-29/module-management.png)
 
@@ -330,12 +330,12 @@ Runtime IDE is the composition/editor surface, not the Live report. Graph drafts
 validation/dry-run gates and activation remain distinct; opening either page does
 not activate a draft.
 Captured on 2026-09-29 at 1920 × 1080; private values are redacted.
-See the [GUI structure guide](gui/visual_structure.md) for navigation and capture conditions.
+See the [GUI structure guide](gui/visual_structure.md) for capture conditions and [GUI reference](../../docs/gui/gui.md) for current navigation.
 
 
 | Surface | Operator purpose | Primary API/state | Persisted change | Highest possible effect |
 |---|---|---|---|---|
-| Header and top bar | Identify run, stage, agent, elapsed time, health; pause/resume/stop | `/api/state`, `/api/runs/{run_id}`, run-control endpoints | Runtime events/state; no config write | Active run control |
+| Header and Runtime tab | Identify controller run, stage, agent, elapsed time, health; pause/resume/stop independently of the graph document | `/api/state`, `/api/runs/{run_id}`, run-control endpoints | Runtime events/state; no config write | Active run control |
 | Main System tab and graph canvas | Inspect and edit node positions, logical transitions, routes, and module attachment in a draft | `/api/graphs`, `/api/graphs/{graph_id}` | None until Save & Apply | Draft configuration only |
 | Validate / Compile | Check schema, registry, handler signature, route, dispatch, and safety consistency | `POST /api/graphs/{graph_id}/validate-draft` (current Validate and Compile buttons), dedicated `/validate` and `/compile` APIs also exist | `graph.compiled` or `graph.validation_failed` event | No stage/device execution |
 | Dry Run | Simulate transition sequence and expose effective graph/module handlers | `POST /api/graphs/{graph_id}/dry-run` | Draft evidence only for supplied drafts; in-memory gate record for active config | Non-device simulation |
@@ -343,7 +343,7 @@ See the [GUI structure guide](gui/visual_structure.md) for navigation and captur
 | Activation checklist and run launcher | Show validation/compile/dry-run/save readiness and select mode/backend/fault inputs | dry-run gate, graph run, runtime model/backend APIs | Run record and runtime events | Test or explicitly gated live run |
 | Module editor | Edit module step order, handlers, prompts, tools, LLM hints, retry/timeout, and safety config | `/api/modules/{module_id}/*` | `memory/module_versions/`; active `module.yaml` when activated | Alters module behavior on an attached future run |
 | Infra and bridge descriptor editor | Inspect normalized bridge contracts and add a custom action descriptor | `GET /api/bridges`, `POST /api/bridges/{bridge_id}/actions` | Versioned graph metadata | Descriptor/workspace handoff only |
-| Bottom dock inspector | Inspect node, agent, device, metrics, readiness, approvals, timeline, artifacts, replay, and logs | run/state/event/artifact/approval APIs and SSE | Approval/event records; no config unless a separate edit is applied | Observation plus bounded run/approval control |
+| Inspector and independent evidence dock | Inspect node, agent, device, metrics, readiness, approvals, timeline, artifacts, replay, and logs | run/state/event/artifact/approval APIs and SSE | Approval/event records; no config unless a separate edit is applied | Observation plus bounded run/approval control |
 | Import / Export YAML | Exchange a graph draft | export/import APIs | Import stays a checked draft until Save & Apply | No activation on import |
 
 The visible graph selector and `Load Graph` button are intentionally hidden.
@@ -868,11 +868,14 @@ The module canvas still derives node status and its scoped node event list from
 `ax4lab.execution_trace.v1` graph traces for the current revision and invocation.
 The ten installed graph owners emit `execution.task.*` for bound invocations;
 an admitted Design decision child also carries a receipt in the Design report.
-After refresh, Runtime Panels → Harness tasks uses
+After refresh, the Tasks tab uses
 `GET /api/runs/{run_id}?tasks_only=true` for redacted `task_snapshots`.
 The IDE shows up to 200 recent attempts, grouped in the summary by status.
 The expanded list identifies the cycle, owner, node, task and parent.
 Selecting a timeline entry changes the inspection target, not the live stage.
+Markers use offsets from the earliest timestamp in the current event window.
+Rows without valid times remain in the event list. Only an explicit replay
+action can request a dry run from the inspected stage.
 Live metadata takes precedence over durable rows. After restart an unfinished
 durable row is reported as interrupted; inspection schedules no work. This
 run read is not a task control, durable SSE cursor or equipment-stop indicator.
