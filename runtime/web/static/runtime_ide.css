@@ -8786,3 +8786,30 @@ html[data-scratch-pending] :is(#ide-graph-canvas, #ide-minimap, #ide-graph-json,
 #ide-graph-canvas[data-authored-scratch] [data-authored-role]:not([data-authored-role="capability"]) {
   border-style: dashed;
 }
+
+/* Runtime observations do not participate in draft layout or activation. */
+#ide-run-launcher-drawer [hidden], #ide-edge-layer[hidden] { display: none !important; }
+body.runtime-ide-body .runtime-ide-canvas-actions {
+  min-width: 0 !important;
+  max-width: 100% !important;
+  flex: 1 1 auto !important;
+  flex-wrap: wrap !important;
+  align-items: center;
+}
+#ide-edge-layer { width: auto; min-height: 30px; padding: 3px 8px; font-size: 12px; }
+#ide-graph-canvas button:focus-visible, #ide-edge-layer:focus-visible {
+  outline: 3px solid #36cfe5; outline-offset: 3px;
+}
+#ide-task-panel { padding: 10px 12px; border: 1px solid #789ac349; border-radius: 8px; }
+#ide-task-panel summary { cursor: pointer; font-weight: 600; font-size: 13px; }
+#ide-task-summary { margin-left: 12px; font-size: 12px; font-weight: 400; }
+#ide-task-list { max-height: 255px; overflow: auto; margin-top: 8px; }
+#ide-task-list table { width: 100%; border-collapse: collapse; font-size: 12px; }
+#ide-task-list :is(th,td,caption) { text-align: left; padding: 5px 8px; overflow-wrap: anywhere; }
+#ide-task-list tr { border-bottom: 1px solid #789ac349; }
+
+@media (min-width: 1280px) {
+  body.runtime-ide-body .runtime-ide-topbar-metrics {
+    grid-template-columns: .7fr .7fr 1.15fr 1fr 1.65fr;
+  }
+}

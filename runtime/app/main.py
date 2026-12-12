@@ -110,6 +110,7 @@ from device_bridges.windows_pyautogui_bridge import (
     WindowsPyAutoGUIBridgeConfig,
     discover_windows_pyautogui_bridges,
 )
+from graphs.schema import GraphNode
 from orchestrator.state import Mode, OrchestratorState, Stage
 from orchestrator.runtime_defaults import TEST_MODE_LOOP_CYCLES
 from objectives.authoring import objective_authoring_manifest
@@ -896,7 +897,13 @@ async def shutdown_lerobot_subprocesses() -> None:
         _KNOWLEDGE_RECONCILIATION_KNOWLEDGE_SERVICE.close()
 
 
-class StartRunRequest(BaseModel):
+class IdeRevisionRequest(BaseModel):
+    """Optional for legacy clients; IDE actions carry the entire reviewed baseline."""
+    expected_graph_digest: str | None = None
+    expected_module_digests: dict[str, str] | None = None
+
+
+class StartRunRequest(IdeRevisionRequest):
     """Request body for run start endpoint."""
 
     mode: Literal["live", "test", "replay", "fault-injection"] = "test"
@@ -1006,7 +1013,7 @@ class BackendSwitchRequest(BaseModel):
     backend: Literal["openai", "vllm"]
 
 
-class RuntimeGraphSaveRequest(BaseModel):
+class RuntimeGraphSaveRequest(IdeRevisionRequest):
     """Request body for saving a validated Runtime IDE graph config."""
 
     graph: dict[str, object] = Field(default_factory=dict)
@@ -1033,6 +1040,7 @@ class RuntimeGraphYamlImportRequest(BaseModel):
 class RuntimeModuleSaveRequest(BaseModel):
     """Request body for saving Runtime IDE module config."""
 
+    owner_plan_only: bool = False
     module: dict[str, object] = Field(default_factory=dict)
     reason: str = "runtime_module_save"
     author: str = "operator"
@@ -4407,8 +4415,11 @@ def _runtime_ide_contract_payload(snapshot: dict[str, Any] | None = None) -> dic
     state = snapshot.get("state", {}) if isinstance(snapshot.get("state"), dict) else {}
     run_metadata = state.get("run_metadata", {}) if isinstance(state.get("run_metadata"), dict) else {}
     try:
-        config = _load_runtime_graph_config(PRIMARY_RUNTIME_GRAPH_ID)
+        config = (controller._active_graph_config() if snapshot.get("is_running")
+                  else _load_runtime_graph_config(PRIMARY_RUNTIME_GRAPH_ID))
         graph_payload = config.model_dump(mode="json")
+        pinned = snapshot.get("run_graph") or run_metadata.get("runtime_graph") or {}
+        matches = (not pinned.get("graph_hash") or pinned["graph_hash"] == _graph_config_digest(config))
         graph_metadata = graph_payload.get("metadata", {}) if isinstance(graph_payload.get("metadata"), dict) else {}
     except Exception as exc:
         return {"ok": False, "error": str(exc), "graph_id": PRIMARY_RUNTIME_GRAPH_ID}
@@ -4456,6 +4467,8 @@ def _runtime_ide_contract_payload(snapshot: dict[str, Any] | None = None) -> dic
         "ok": True,
         "graph_id": graph_payload.get("id", PRIMARY_RUNTIME_GRAPH_ID),
         "graph_version": graph_payload.get("version", ""),
+        "stage_handlers": {n.stage: n.handler for n in config.nodes
+                           if matches and n.stage and config.stage_dispatch.get(n.stage) == n.id},
         "runtime_planes": graph_metadata.get("runtime_planes", []),
         "device_bridges": normalized_bridges,
         "runtime_contract_map": graph_metadata.get("runtime_contract_map", {}),
@@ -7407,10 +7420,31 @@ async def get_runtime_graphs() -> dict[str, object]:
     return {"ok": True, "active_graph_id": PRIMARY_RUNTIME_GRAPH_ID, "graphs": graphs}
 
 
+def _module_file_digest(module_id: str) -> str:
+    path = _module_config_store().module_path(module_id)
+    return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else "missing"
+
+
+def _ide_revision(config: GraphConfig) -> dict:
+    ids = {_module_id_from_graph_node_module_id(node.module_id) for node in config.nodes if node.module_id}
+    return {"graph_digest": _graph_config_digest(config),
+            "module_digests": {name: _module_file_digest(name) for name in sorted(ids) if name}}
+
+
+def _require_ide_revision(config: GraphConfig, req: IdeRevisionRequest) -> None:
+    if req.expected_graph_digest is None and req.expected_module_digests is None:
+        return
+    actual = _ide_revision(config)
+    if (req.expected_graph_digest != actual["graph_digest"]
+            or req.expected_module_digests != actual["module_digests"]):
+        raise HTTPException(status_code=409, detail="Graph or module configuration changed. Reload and review the active version.")
+
+
 @app.get("/api/graphs/{graph_id}")
 async def get_runtime_graph(graph_id: str) -> dict[str, object]:
     """Return one runtime graph config."""
-    return {"ok": True, "graph": _graph_config_payload(graph_id)}
+    config = _load_runtime_graph_config(graph_id)
+    return {"ok": True, "graph": config.model_dump(mode="json"), **_ide_revision(config)}
 
 
 @app.get("/api/handlers")
@@ -7813,10 +7847,25 @@ async def get_runtime_module_version(module_id: str, version_id: str) -> dict[st
     return {"ok": True, "module_id": module_id, "version": version}
 
 
+def _requested_module_payload(module_id: str, req: RuntimeModuleSaveRequest | None) -> dict:
+    if not req or not req.owner_plan_only:
+        return dict(req.module) if req and req.module else _module_config_payload(module_id)
+    proposed = req.module.get("module")
+    if (module_id not in {"knowledge", "guardian"} or not isinstance(proposed, dict)
+            or proposed.get("id") != module_id):
+        raise HTTPException(status_code=400, detail="Expected a matching Knowledge or Guardian plan.")
+    active = copy.deepcopy(_module_config_payload(module_id))
+    if "owner_plan" in proposed:
+        active["module"]["owner_plan"] = proposed["owner_plan"]
+    else:
+        active["module"].pop("owner_plan", None)
+    return active
+
+
 @app.post("/api/modules/{module_id}/validate")
 async def validate_runtime_module(module_id: str, req: RuntimeModuleSaveRequest | None = None) -> dict[str, object]:
     """Validate an active or draft module config without writing it."""
-    payload = dict(req.module) if req and req.module else _module_config_payload(module_id)
+    payload = _requested_module_payload(module_id, req)
     errors = _validate_module_payload(module_id, payload)
     return {"ok": not errors, "module_id": module_id, "errors": errors}
 
@@ -7824,7 +7873,7 @@ async def validate_runtime_module(module_id: str, req: RuntimeModuleSaveRequest 
 @app.post("/api/modules/{module_id}/dry-run")
 async def dry_run_runtime_module(module_id: str, req: RuntimeModuleSaveRequest | None = None) -> dict[str, object]:
     """Validate and enumerate structural paths without calling owner functions."""
-    payload = dict(req.module) if req and req.module else _module_config_payload(module_id)
+    payload = _requested_module_payload(module_id, req)
     errors = _validate_module_payload(module_id, payload)
     if errors:
         return {
@@ -7842,7 +7891,7 @@ async def save_runtime_module(module_id: str, req: RuntimeModuleSaveRequest) -> 
         raise HTTPException(status_code=409, detail="Cannot modify runtime module while a run is active.")
     if not req.module:
         raise HTTPException(status_code=400, detail="Missing module payload.")
-    payload = ModuleConfigStore.normalize_payload(dict(req.module))
+    payload = ModuleConfigStore.normalize_payload(_requested_module_payload(module_id, req))
     errors = _validate_module_payload(module_id, payload)
     if errors:
         return {
@@ -7857,6 +7906,8 @@ async def save_runtime_module(module_id: str, req: RuntimeModuleSaveRequest) -> 
     if req.activate:
         _module_config_store().write_active(module_id, payload)
     return {
+        "module_digest": _module_file_digest(module_id) if req.activate else None,
+        **({"applied_module": payload} if req.activate and req.owner_plan_only else {}),
         "ok": True,
         "module_id": module_id,
         "errors": [],
@@ -7864,6 +7915,35 @@ async def save_runtime_module(module_id: str, req: RuntimeModuleSaveRequest) -> 
         "activated": req.activate,
         "dry_run": dry_run,
     }
+
+
+class RuntimeStageDraft(BaseModel):
+    graph: GraphConfig
+    node: GraphNode
+
+
+@app.post("/api/graphs/{graph_id}/attach-stage")
+async def attach_runtime_stage(graph_id: str, req: RuntimeStageDraft) -> dict:
+    """Return an editing draft only. Logical routes still require review and validation."""
+    graph, node = req.graph, req.node
+    module_id = _module_id_from_graph_node_module_id(node.module_id)
+    if not module_id or not node.id or not node.stage or graph.id != graph_id:
+        raise HTTPException(status_code=400, detail="Expected matching graph and a module stage.")
+    owner = _module_config_payload(module_id)["module"]
+    if owner.get("handler") != node.handler:
+        raise HTTPException(status_code=400, detail="Handler must match the installed module.")
+    if node.stage in graph.stage_dispatch or any(
+        n.id == node.id or n.stage == node.stage or
+        (n.stage and n.handler == node.handler and node.handler.startswith("agent.")) for n in graph.nodes
+    ):
+        raise HTTPException(status_code=409, detail="Stage or agent already attached. Edit the existing node.")
+    try:
+        graph.edges.extend(graph.stage_edges(node.stage, node.id))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    graph.nodes.append(node)
+    graph.stage_dispatch[node.stage] = node.id
+    return {"ok": True, "graph": graph.model_dump(mode="json")}
 
 
 @app.post("/api/graphs/{graph_id}/validate")
@@ -8051,6 +8131,10 @@ async def save_runtime_graph(graph_id: str, req: RuntimeGraphSaveRequest) -> dic
     compiled_graph = compiler.summary()
     dry_run = _graph_dry_run_evidence(config=config, compiled_graph=compiled_graph, record_live_gate=False)
     await _emit_graph_compiled(graph_id=graph_id, action="save", compiled_graph=compiled_graph, graph_evidence=_graph_version_evidence(graph_id, config))
+    if req.activate and controller.snapshot().get("is_running"):
+        raise HTTPException(status_code=409, detail="A run started while validating the draft.")
+    if req.activate and (req.expected_graph_digest is not None or req.expected_module_digests is not None):
+        _require_ide_revision(_load_runtime_graph_config(graph_id), req)
     payload = config.model_dump(mode="json")
     version = _graph_version_store(graph_id).save_version(graph_id, payload, reason=req.reason, author=req.author)
     if req.activate:
@@ -8062,6 +8146,7 @@ async def save_runtime_graph(graph_id: str, req: RuntimeGraphSaveRequest) -> dic
             compiled_graph=compiled_graph,
         )
     return {
+        **(_ide_revision(config) if req.activate else {}),
         "ok": True,
         "graph_id": graph_id,
         "errors": [],
@@ -8178,6 +8263,7 @@ async def run_runtime_graph(graph_id: str, req: StartRunRequest) -> dict[str, ob
     """Compile-check one graph config and start it through the shared LangGraph run loop."""
     config_path = _graph_config_path(graph_id)
     config = load_graph_config(config_path)
+    _require_ide_revision(config, req)
     compiler = _runtime_graph_compiler(config)
     errors = compiler.validate()
     if errors:
@@ -19811,7 +19897,7 @@ async def emergency_reset_runtime_compat() -> dict[str, object] | JSONResponse:
 
 
 @app.get("/api/runs/{run_id}")
-async def get_runtime_run(run_id: str) -> dict[str, object]:
+async def get_runtime_run(run_id: str, tasks_only: bool = False) -> dict[str, object]:
     """Return run metadata and observational task attempts, not execution outcomes."""
     from agents.harness.projection import project_run_tasks
     from app.printer_wait_recovery import recorded_wait
@@ -19830,6 +19916,8 @@ async def get_runtime_run(run_id: str) -> dict[str, object]:
     # the leaf unresolved, and never scan an invalid or unknown run's journal.
     tasks = await project_run_tasks(run_id, coordinator=controller._deps.agent_context.harness_coordinator,
                                     journal_directory=run_dir / "harness")
+    if tasks_only:
+        return {"ok": True, "run_id": run_id, "task_snapshots": tasks}
     fields = {"ok": True, "run_id": run_id, "run_dir": str(run_dir), "task_snapshots": tasks}
     if run_id != _current_run_id():
         if run_dir.is_symlink() or not run_dir.is_dir():

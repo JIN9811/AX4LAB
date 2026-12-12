@@ -25,6 +25,7 @@ from __future__ import annotations
 from experiments.disconnected_lab import verification_kit_enabled
 
 import asyncio
+from functools import wraps
 import hashlib
 import inspect
 import json
@@ -166,6 +167,21 @@ class PlanningModuleApprovalPending(RuntimeError):
     """The execution loop produced a pending gate for the current stage."""
 
 
+def _reserve_run_start(method):
+    """Claim the single controller before the first await, including setup and PLC checks."""
+    @wraps(method)
+    async def admit(self, *args, **kwargs):
+        if self._run_starting or (self._run_task and not self._run_task.done()):
+            return {"ok": False, "message": "Run already active."}
+        # The scheduled planning task already owns the controller for its lifetime.
+        self._run_starting = asyncio.current_task() is not self._planning_handoff_task
+        try:
+            return await method(self, *args, **kwargs)
+        finally:
+            self._run_starting = False
+    return admit
+
+
 class MainController:
     """Stateful controller for orchestrator execution and event fanout."""
 
@@ -214,6 +230,7 @@ class MainController:
         self._trace = RunTrace(max_events=int(deps.system_config.get("event_buffer_size", 300)))
         self._event_queues: set[asyncio.Queue[dict[str, Any]]] = set()
         self._run_task: asyncio.Task[None] | None = None
+        self._run_starting = False
         self._active_graph_id = "atr_closed_loop"
         self._active_graph_config_path: Path | None = None
         self._deps.agent_registry.bind_activation(
@@ -2081,19 +2098,21 @@ class MainController:
                 "json": str(self._logger_bundle.json_log_path),
                 "summary": str(self._logger_bundle.summary_log_path),
             },
-            "is_running": bool(self._run_task and not self._run_task.done()) or self._planning_handoff_active(),
+            "is_running": self._run_starting or bool(self._run_task and not self._run_task.done()) or self._planning_handoff_active(),
             "agents": self._deps.agent_registry.active_names(),
         }
 
     def display_snapshot(self) -> dict[str, Any]:
         """Read-only UI projection; never serialize the full experiment state."""
+        graph = self._state.run_metadata.get("runtime_graph") or {}
         return {
+            "run_graph": {k: graph[k] for k in ("graph_id", "graph_hash", "graph_version") if k in graph},
             "state": self._planning_state_payload(),
             "runtime": self._runtime_profile(),
             "logs": {"run_dir": str(self._logger_bundle.run_dir),
                      "json": str(self._logger_bundle.json_log_path),
                      "summary": str(self._logger_bundle.summary_log_path)},
-            "is_running": bool(self._run_task and not self._run_task.done()) or self._planning_handoff_active(),
+            "is_running": self._run_starting or bool(self._run_task and not self._run_task.done()) or self._planning_handoff_active(),
             "agents": self._deps.agent_registry.active_names(),
         }
 
@@ -4805,6 +4824,7 @@ class MainController:
             }
         )
 
+    @_reserve_run_start
     async def start(
         self,
         *,
@@ -4821,7 +4841,7 @@ class MainController:
         graph_version_path: str = "",
     ) -> dict[str, Any]:
         """Start a new run if idle."""
-        if self._run_task and not self._run_task.done():
+        if self._planning_handoff_active():
             return {"ok": False, "message": "Run already active."}
         plc_rejection = await self._plc_service_start_rejection()
         if plc_rejection is not None:
@@ -6895,6 +6915,7 @@ class MainController:
             )
         return await self._handoff_planning_to_design(goal=goal, constraints=design_constraints, new_series=False)
 
+    @_reserve_run_start
     async def _start_planning_handoff_background(self, *, goal: str | None, constraints: dict[str, Any], new_series: bool = True) -> dict[str, Any]:
         """Return the Live GUI request before the full test/live planning loop blocks fetch."""
         if self._planning_handoff_active():
@@ -9056,6 +9077,7 @@ class MainController:
 
         return last_tail
 
+    @_reserve_run_start
     async def _handoff_planning_to_design(
         self,
         *,
@@ -9064,6 +9086,8 @@ class MainController:
         new_series: bool = True,
     ) -> dict[str, Any]:
         """Call DesignAgent for planning-only candidate generation and emit handoff chat messages."""
+        if self._planning_handoff_active() and asyncio.current_task() is not self._planning_handoff_task:
+            return {"ok": False, "message": "Planning handoff already active."}
         constraints = deepcopy(constraints)  # Pin caller-owned inputs before any await.
         if "design_agent" not in {row["owner"] for row in self._planning_setup_catalog().bindings()}:
             return {"ok": False, "status": "blocked", "failure_code": "DESIGN_MODULE_INACTIVE",
