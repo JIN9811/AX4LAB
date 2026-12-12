@@ -32,4 +32,6 @@ digraph manipulation_closed_loop_handoffs {
   verify -> review [label="failed / uncertain"];
   manipulation -> evidence [label="evidence", color="#2E7D59"];
   robot -> evidence [label="evidence", color="#2E7D59"];
+  mtc [label="Bound MTC transfer", fillcolor="#E9F7EF", color="#2E7D59"];
+  manipulation -> mtc -> evidence;
 }

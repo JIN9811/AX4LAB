@@ -1,0 +1,123 @@
+/* Inherit the same equipment shell, hero, cards and actions as Printer and Serial. */
+.lerobot-page { grid-template-columns: minmax(0, 1fr); }
+.lerobot-page .panel { min-width: 0; }
+.lerobot-page .lerobot-hero h1 { max-width: none; margin: 6px 0 16px; }
+.lerobot-page .hero-copy { min-width: 0; }
+.bridge-details {
+  width: 360px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.bridge-details summary { list-style: none; cursor: pointer; }
+.bridge-details summary::-webkit-details-marker { display: none; }
+.bridge-details .status-title { color: var(--primary); }
+.bridge-details .gate-state, .details-label {
+  display: flex; align-items: center; gap: 8px; font-size: .875rem;
+}
+.bridge-details .gate-state { margin-top: 8px; color: var(--muted); }
+.gate-state .status-dot { width: 8px; height: 8px; box-shadow: none; flex: none; }
+.details-label { margin-left: auto; color: var(--primary); font-weight: 600; }
+.details-label::after { content: ""; width: 6px; height: 6px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.bridge-details[open] .details-label::after { transform: rotate(225deg); }
+.bridge-info { border-top: 1px solid var(--line); margin-top: 10px; }
+.lerobot-page .lerobot-tab-bar { padding: 0; flex-wrap: wrap; }
+.lerobot-page .lerobot-tab-bar .btn.active {
+  background: linear-gradient(120deg, var(--primary), var(--secondary));
+  color: white;
+  border-color: transparent;
+}
+.lerobot-page .lerobot-quick-nav { overflow-x: auto; flex-wrap: nowrap; scrollbar-width: thin; }
+.lerobot-quick-nav:not(:has(~ #lerobot-main-tab.active)), .lerobot-quick-nav .section-picker { display: none; }
+.lerobot-quick-nav a { white-space: nowrap; }
+.lerobot-quick-nav a[aria-current=location] { background: var(--primary); color: white; }
+.lerobot-page :is(button, input, select, textarea) { font-family: inherit; }
+.lerobot-page .lerobot-tab-panel :is(input, select, textarea, .btn) { max-width: 100%; }
+.lerobot-page .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; text-decoration: none; }
+.lerobot-page .btn[hidden] { display: none; }
+.lerobot-page .hint { overflow-wrap: anywhere; }
+@media (max-width: 980px) {
+  .lerobot-page > .lerobot-hero { grid-template-columns: minmax(0, 1fr); }
+  .lerobot-page .bridge-details { width: 100%; }
+}
+.lerobot-page :is(.lerobot-tab-panel, .lerobot-workflow-grid, .panel-title-row, label, .button-row, .control-grid > *) { min-width: 0; }
+.lerobot-page .lerobot-tab-panel { scroll-margin-top: 240px; }
+.lerobot-page .lerobot-tab-panel :is(select, textarea, input), .lerobot-page .control-grid label { min-width: 0; }
+.lerobot-page .control-grid label { grid-template-columns: minmax(0, 1fr); }
+.lerobot-page .control-grid select { width: 100%; }
+.lerobot-page .lerobot-tab-panel:focus { outline: none; }
+.lerobot-page .lerobot-tab-panel > .panel + .panel { margin-top: 18px; }
+.lerobot-page .btn:focus-visible, .lerobot-page .lerobot-quick-nav a:focus-visible { outline: 2px solid var(--ax-focus); outline-offset: 1px; }
+#manipulation-operations-tab .button-row { align-items: end; flex-wrap: wrap; gap: 8px; }
+#manipulation-operations-tab [data-manipulation-workspaces] a::after { content: "↗"; font-size: 14px; }
+#manipulation-operations-tab [data-manipulation-mode] { max-width: 260px; }
+#manipulation-operations-tab [data-manipulation-services] { margin: 12px 0; border-top: 1px solid var(--ax-line); }
+.service-line {
+  display: grid;
+  grid-template-columns: minmax(140px, 18%) minmax(140px, 1fr) auto;
+  gap: 12px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--ax-line);
+}
+.service-line strong { font-weight: 600; }
+.service-health { font-size: 13px; color: var(--ax-muted); overflow-wrap: anywhere; }
+.service-health::before {
+  display: inline-block; content: ""; width: 8px; height: 8px; border-radius: 50%;
+  background: var(--ax-warn); margin-right: 8px;
+}
+.service-health[data-connected=true]::before { background: var(--ax-ok); }
+.service-health[data-warning=true]::before { background: var(--ax-warn); }
+#manipulation-operations-tab .service-line .button-row { margin: 0; }
+.service-line .btn { min-width: 68px; font-size: 13px; }
+.service-line [data-action=stop] { color: var(--ax-error); }
+#manipulation-operations-tab .task-picker { flex: 1 1 320px; max-width: 490px; }
+#manipulation-operations-tab [data-task-list] { width: 100%; min-width: 0; }
+.binding-preview { color: var(--muted); font-size: 13px; }
+.binding-preview summary { cursor: pointer; color: var(--ax-action); }
+.binding-preview code { display: block; background: var(--ax-soft); padding: 10px; margin-top: 6px; overflow-wrap: anywhere; }
+[data-manipulation-status] { max-height: 9rem; white-space: pre-wrap; }
+@media (max-width: 900px) {
+  .service-line { grid-template-columns: minmax(108px, 1fr) minmax(0, 2fr); gap: 6px; }
+  .service-line .button-row { grid-column: 1/-1; }
+  .service-line .button-row:empty { display: none; }
+}
+@media (max-width: 760px) {
+  .lerobot-page .lerobot-tab-panel { scroll-margin-top: 305px; }
+  .lerobot-page { gap: 8px; padding-block-start: 8px; grid-template-columns: minmax(0,1fr); }
+  .lerobot-page .panel:not(.lerobot-quick-nav,.lerobot-tab-bar) { padding: 14px; }
+  .lerobot-page .lerobot-hero { gap: 12px; }
+  .lerobot-page .lerobot-hero h1 { font-size: clamp(1.65rem, 7vw, 2.2rem); line-height: 1.1; }
+  .lerobot-page .lerobot-tab-bar { display: grid; grid-template-columns: 1fr 1fr; }
+  .lerobot-page .lerobot-tab-bar button { padding: 5px 4px; font-size: 13px; min-height: 38px; white-space: normal; }
+  .lerobot-page .lerobot-quick-nav a { display: none; }
+  .lerobot-quick-nav .section-picker { display: flex; align-items: center; width: 100%; gap: 12px; padding-left: 8px; font-weight: 600; }
+  .section-picker select { flex: 1; min-width: 0; }
+  .lerobot-page #lerobot-main-tab .compact-hidden, .lerobot-page:has(#lerobot-main-tab.active) #session-output.compact-hidden,
+  #lerobot-main-tab .lerobot-workflow-grid:not(:has(> :not(.compact-hidden))) { display: none; }
+  .lerobot-page .lerobot-workflow-grid { grid-template-columns: minmax(0,1fr); }
+  .lerobot-page .panel-title-row { flex-wrap: wrap; align-items: center; gap: 8px; }
+  .lerobot-page .panel-title-row :is(h2,.hint) { max-width: 100%; overflow-wrap: anywhere; }
+  .lerobot-page h2 { font-size: 16px; }
+  .lerobot-page .btn { white-space: normal; overflow-wrap: anywhere; min-height: 40px; }
+  .lerobot-page .lerobot-output-split article { max-height: 360px; overflow: auto; }
+  #manipulation-operations-tab [data-manipulation-workspaces] { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); align-items: stretch; }
+  #manipulation-operations-tab [data-manipulation-workspaces] a { font-size: 12px; padding: 6px 4px; }
+  #manipulation-operations-tab .task-picker { max-width: 100%; }
+  #manipulation-operations-tab .service-line .button-row:not(:empty) { display: flex; flex-direction: row; gap: 6px; }
+  #manipulation-operations-tab .service-line .button-row .btn { width: auto; flex: 1 1 58px; }
+  #manipulation-operations-tab .panel-title-row > .btn { width: auto; }
+  .lerobot-page label { grid-template-columns: minmax(0,1fr); overflow-wrap: anywhere; }
+  .lerobot-page :is(input,textarea,select) { min-width: 0; }
+  #lerobot-profile-select { width: 100%; min-width: 0; }
+  #profile-execution .button-row { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
+  #profile-execution .btn { padding-inline: 6px; font-size: 13px; }
+  #profile-execution .lerobot-control-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  #profile-execution label:has(:is(select,[type=checkbox],#lerobot-device-input)) { grid-column: 1/-1; }
+  #manipulation-operations-tab [data-task-list] { font-size: 13px; padding-inline: 6px; }
+  .service-line .btn { min-width: 60px; padding-inline: 9px; }
+  .lerobot-page .lerobot-control-grid { grid-template-columns: minmax(0,1fr); }
+}
+
+#task-selection { display: none; }
+#manipulation-operations-tab .operations-actions { display: flex; margin: 0; flex-direction: row; }
+#manipulation-operations-tab .operations-actions .btn { width: auto; }
+@media (max-width: 760px) {
+  #task-selection:not(:empty) { display: block; margin-bottom: 4px; overflow-wrap: anywhere; color: var(--ax-hover); font-size: 13px; font-weight: 600; }
+}

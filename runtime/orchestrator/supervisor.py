@@ -926,7 +926,13 @@ def build_orchestrator_followup(
     options: list[dict[str, Any]] = []
     supervisor_policy = _supervisor_policy_from_payload(data)
 
-    if trigger == "operator_followup":
+    if trigger == "fatal_error":
+        status = "error"
+        next_stage_text = ""
+        concerns.append("stage_execution_failed")
+        opinion = f"{stage_text} 단계에서 실행이 종료됐습니다."
+        recommendation = f"{stage_text} 오류 기록과 마지막 실행 결과를 확인하세요. 다음 단계로 넘기지 않았습니다."
+    elif trigger == "operator_followup":
         operator_followup = _first_dict(data.get("operator_followup"))
         target_agent = str(operator_followup.get("target_agent") or "orchestrator")
         chat_mode = str(operator_followup.get("chat_mode") or "ask")
@@ -1086,7 +1092,7 @@ def build_orchestrator_followup(
         "question_to_operator": "승인 또는 대안 선택이 필요합니다." if requires_response else None,
         "requires_response": bool(requires_response),
         "next_agent": STAGE_AGENT.get(next_stage_text, next_stage_text),
-        "status": "warning" if concerns else "ok",
+        "status": "error" if trigger == "fatal_error" else "warning" if concerns else "ok",
         "created_at": now_iso(),
     }
     if trigger == "operator_followup" and isinstance(data.get("operator_followup"), dict):

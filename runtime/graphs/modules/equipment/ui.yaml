@@ -1,4 +1,13 @@
 ui:
+  live:
+    version: 1
+    slots:
+    - id: execution_evidence
+      renderer: execution_evidence
+      span: 8
+      inputs: [equipment.execution]
+    attention:
+    - {checkpoint: handoff, view: report}
   short: EQP
   icon: /static/live_gui_icons/equipment_agent.svg
   report_title: Lab Equipment Agent

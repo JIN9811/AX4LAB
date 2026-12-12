@@ -212,6 +212,11 @@ def restore_review(c, requested_session, *, limit):
     if not record:
         return
     session = record["session_id"]
+    # A closed review cannot own a different, newly allocated server session.
+    # Keep rejecting the closed ID itself and arbitrary foreign IDs.
+    if (record["status"] == "closed" and requested_session != session
+            and requested_session == (c._planning_session_id or state.active_session_id)):
+        return
     if requested_session and requested_session != session and not requested_session.startswith("live-"):
         raise ResearchRecoveryConflict("This session does not own the current research decision.")
     if record["status"] == "closed":

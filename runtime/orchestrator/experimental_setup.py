@@ -370,6 +370,10 @@ class SetupStore:
             self._refresh()
             return self._state["revision"]
 
+    def preview_snapshot(self) -> dict:
+        """Read one atomically published revision without touching the writer lock or cache."""
+        return self._result(self._load())
+
     def snapshot(self) -> dict:
         with self._lock, self._file_lock():
             self._refresh()

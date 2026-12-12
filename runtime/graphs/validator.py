@@ -126,11 +126,18 @@ def _validate_stage_dispatch_contract(config: GraphConfig, node_ids: set[str]) -
         if node.stage != stage:
             errors.append(f"stage_dispatch[{stage}] points to node={node_id} with stage={node.stage}")
 
+    agent_stages: dict[str, str] = {}
     for node in config.nodes:
         if node.stage and node.stage not in config.stage_dispatch:
             errors.append(f"node={node.id} declares stage={node.stage} but stage is not in stage_dispatch")
         if _is_non_executable_node(node):
+            if node.stage:
+                errors.append(f"non-executable node={node.id} cannot own a dispatch stage")
             continue
+        if node.handler.startswith("agent.") and node.stage:
+            if node.handler in agent_stages:
+                errors.append(f"duplicate executable handler {node.handler}: {agent_stages[node.handler]} and {node.stage}")
+            agent_stages[node.handler] = node.stage
         if node.kind == "agent":
             if not node.stage:
                 errors.append(f"agent node={node.id} must declare a stage")

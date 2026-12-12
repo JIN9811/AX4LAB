@@ -172,6 +172,34 @@ class Cycle:
             await asyncio.sleep(.1)
         raise ValueError("QM return did not settle within the timeout")
 
+    async def wait_zero(self, after, *, timeout_s=5., stable_s=.3):
+        """Wait for the already-issued Zero to take effect; never dispatch it again."""
+        started, samples, readings, last = time.monotonic(), [], 0, None
+        while time.monotonic()-started < timeout_s:
+            self.current()
+            m = await self.read()
+            readings += 1
+            last = {key: deepcopy(m.get(key)) for key in
+                    ("source", "session_id", "received_at", "values", "units")}
+            stamp = m["received_at"]
+            if stamp > after:
+                if self.approach is None or abs(m["values"]["disp2"]-self.approach) > .1:
+                    raise QMInterlock("QM_ZERO_POSITION_CHANGED", "QM approach position changed during zero verification",
+                                      {"last_measurement": last, "approach_mm": self.approach})
+                if m["units"].get("load") == "kgf" and abs(m["values"]["load"]) <= .1:
+                    if not samples or stamp > samples[-1]["received_at"]:
+                        samples.append(last)
+                    if len(samples) >= 3 and samples[-1]["received_at"]-samples[0]["received_at"] >= stable_s:
+                        return {"verified": True, "elapsed_s": time.monotonic()-started,
+                                "read_count": readings, "samples": samples[-3:],
+                                "load_tolerance_kgf": .1, "timeout_s": timeout_s}
+                else:
+                    samples = []
+            await asyncio.sleep(.1)
+        raise QMInterlock("QM_ZERO_NOT_CONFIRMED", "QM zero did not stabilize within 5 seconds",
+                          {"last_measurement": last, "read_count": readings, "timeout_s": timeout_s,
+                           "elapsed_s": time.monotonic()-started, "load_tolerance_kgf": .1})
+
     def check_contact(self, measurement):
         if self.contact_confirmed:
             return
@@ -297,6 +325,7 @@ class Cycle:
                 self.return_requests[key] = dict(req)
             self.current()
             stamp=time.time()
+            zero_verification = None
             if key=="qm100t_observe_start_flash":
                 self.approach=await self.settled(stamp)
                 self.motion_pending = False
@@ -304,10 +333,8 @@ class Cycle:
                 await self.fresh(stamp)
                 self.check_range(await self.read())
             elif key=="qm100t_zero_before_start":
-                await self.fresh(stamp)
-                reading=await self.read()
-                if reading["units"].get("load")!="kgf" or abs(reading["values"]["load"])>.1:
-                    raise ValueError("QM zero readback is unconfirmed")
+                zero_verification = await self.wait_zero(stamp)
+                result.data["qm_zero_verification"] = zero_verification
             elif key=="qm100t_start":
                 raw=result.data.get("tool_results",[])[-1]["result"]
                 self.started=raw.get("worker_started_at_unix")
@@ -347,7 +374,8 @@ class Cycle:
             self.store.transition(record["execution_id"],"VERIFYING")
             self.store.transition(record["execution_id"],"COMPLETED",completion={"status":"skill_step_complete",
                 "experiment_id":self.state.experiment_id, "test_no":self.values["test_no"],
-                "sample_no":self.values["sample_no"]})
+                "sample_no":self.values["sample_no"],
+                **({"zero_verification": zero_verification} if zero_verification else {})})
             return result
         except Exception as error:
             recovery = {}

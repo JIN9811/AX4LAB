@@ -81,7 +81,7 @@
           ["Artifact coverage", evidenceQuality.artifact_link_coverage ?? "No record"],
           ["Agent report coverage", evidenceQuality.agent_report_coverage ?? "No record"],
         ]), {span:4,tone:"knowledge",eyebrow:"recorded report"})}
-        ${renderDashboardCard("Learned Patterns", window.AX4LABKnowledgePanels.patterns(knowledgeReport), {span:4,tone:"knowledge",eyebrow:"failure / success"})}
+        ${renderDashboardCard("Learned Patterns", window.AX4LABKnowledgePanels.patterns(knowledgeReport), { liveSlot:"learned_patterns", span:4,tone:"knowledge",eyebrow:"failure / success"})}
         `;
     }
 

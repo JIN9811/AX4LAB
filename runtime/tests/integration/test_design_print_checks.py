@@ -30,7 +30,8 @@ def test_print_receipt_immutable_idempotent_and_stale_profile_rejected(tmp_path)
     assert store.results(stl)[0]['current']
     checker.revision = 2
     assert not store.results(stl)[0]['current']
-    with pytest.raises(DesignError, match='changed'): store.check(stl, 'lab', 'key')
+    with pytest.raises(DesignError, match='changed') as conflict: store.check(stl, 'lab', 'key')
+    assert conflict.value.code == 'revision_conflict'
     second = store.check(stl, 'lab', 'next')
     assert second['id'] != result['id'] and checker.calls == 2
     with pytest.raises(DesignError): store.check(stl, '../invalid', 'next')

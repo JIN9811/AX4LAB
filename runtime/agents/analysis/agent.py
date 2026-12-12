@@ -1736,12 +1736,15 @@ class AnalysisAgent(BaseAgent):
             try:
                 sea_receipt = source_mass.received_mass(state, ctx, compiled)
                 curve, curve_sha, approved_work = source_mass.curve_evidence(sea_receipt, source_meta, self._equipment_result(state), ctx.tools.resource("equipment_runtime"))
+                mass_evidence = {"execution_id": sea_receipt["execution_id"], "sha256": sea_receipt["sha256"]}
+                if sea_receipt.get("transfer"):
+                    mass_evidence["transfer"] = sea_receipt["transfer"]
                 geometry = {**geometry, "mass_g": sea_receipt["mass"]["net_kg"] * 1000.,
                             "mass_source": "cas_received_tare_corrected",
-                            "mass_evidence": {"execution_id": sea_receipt["execution_id"], "sha256": sea_receipt["sha256"]},
+                            "mass_evidence": mass_evidence,
                             "gauge_length_mm": sea_receipt["context"]["sea"]["reference_height_mm"]}
                 source_meta.update(fidelity="synthetic" if sea_receipt["mass"]["source"] == "synthetic" else "measured",
-                    cas_mass={"execution_id": sea_receipt["execution_id"], "sha256": sea_receipt["sha256"]},
+                    cas_mass=mass_evidence,
                     sea_protocol=sea_receipt["context"]["sea"],
                     reference_hashes={"cas_mass": sea_receipt["sha256"], "utm_csv": curve_sha,
                                       "stl": sea_receipt["context"]["design"]["stl_sha256"]})

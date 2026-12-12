@@ -14,6 +14,9 @@ scope:
   - isaac_sidecars
 summary: Current LeRobot bridge contract for profiles, devices, cameras, teleoperation, recording, training, rollout, visualization, and Isaac sidecars.
 source_of_truth:
+  - runtime/web/static/manipulation_bridge.js
+  - runtime/device_bridges/lerobot/task_workspace.py
+  - runtime/agents/manipulation/saved_task.py
   - runtime/device_bridges/lerobot/bridge.py
   - runtime/device_bridges/lerobot/module.py
   - runtime/device_bridges/lerobot/manipulation_api.py
@@ -26,8 +29,8 @@ source_of_truth:
   - runtime/app/main.py
   - runtime/scripts/lerobot_managed_replay.py
   - runtime/utils/utm_clear_cycle.py
-last_verified: 2026-12-11
-verified_against: caee55b + Manipulation Bridge integration working tree
+last_verified: 2026-12-12
+verified_against: c0eaebc + Manipulation Bridge integration working tree
 related_docs:
   - system/device_bridges/README.md
   - system/agents/manipulation_agent.md
@@ -36,6 +39,11 @@ related_docs:
   - system/hardware/isaac_sim_robotis_omx_mirror_mode.md
 supersedes: []
 -->
+
+The serving checkout links to the consolidated provider outside this tree.
+Provider implementation files in that checkout include
+
+- `runtime/device_bridges/lerobot/providers/rebot/provider.py`
 
 Earlier verification scope: full-document read and static source/configuration inspection
 at `dd0d772`; no hardware, model-provider or service execution. Dated test and
@@ -69,6 +77,20 @@ The local profile chooses the active runtime; importing the source is not a
 physical runtime cutover. See the [migration runbook](../hardware/manipulation_bridge_migration.md).
 The 2026-12-11 verification covers the new boundary only; older hardware evidence
 below is historical and is not a claim that this migration ran a robot cycle.
+
+### Task selection and evidence
+
+Open **Tasks · Vision · Workcell** on `/lerobot`. Inspect the separate service
+states and select a saved revision and execution target. Copying a binding and
+exporting receipts are read-only. **Open selected task** follows the task ID and
+target to the editor. The binding pins the displayed revision for research.
+Check the current revision in the editor if the task changed. The editor uses English display labels for
+legacy templates. IDs, saved names, revisions, imported XML and user data
+retain their original values. The managed editor uses `/api/manipulation`.
+A standalone console uses its own `/api` on the configured task host.
+
+See the [operator guide](../hardware/manipulation_bridge_migration.md) for
+the saved-task contract, service ownership, evidence and rollback steps.
 
 ## Status at a Glance
 

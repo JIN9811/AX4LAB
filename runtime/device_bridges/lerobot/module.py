@@ -12,6 +12,7 @@ MODULE = BridgeModule("lerobot", "1.0.0", json.dumps({
     "registration": "device_bridges.lerobot.tools.register_lerobot_tools",
     "runtime_bridge_ids": ["lerobot_bridge"],
     "tools": [
+        "lerobot.manipulation.start", "lerobot.manipulation.status", "lerobot.manipulation.cancel",
         "lerobot.manipulation.capabilities", "lerobot.manipulation.services", "lerobot.manipulation.service_action",
         "lerobot.profiles.list", "lerobot.profiles.validate",
         "lerobot.mirror.joint_mapping", "lerobot.mirror.state_probe",
@@ -61,7 +62,7 @@ MODULE = BridgeModule("lerobot", "1.0.0", json.dumps({
            "capabilities": "/api/manipulation/capabilities", "tasks": "/manipulation/tasks/"},
     "apis": [
         "/api/manipulation/capabilities", "/api/manipulation/services", "/api/manipulation/tasks",
-        "/api/manipulation/runs", "/api/manipulation/grasp/cameras", "/api/manipulation/grasp/models/status",
+        "/api/manipulation/runs", "/api/manipulation/receipts", "/api/manipulation/grasp/cameras", "/api/manipulation/grasp/models/status",
         "/api/manipulation/grasp/stls", "/api/manipulation/workcell/scene",
         "/api/lerobot/b601/grasp-target",
         "/api/lerobot/b601/workcell-alignment",

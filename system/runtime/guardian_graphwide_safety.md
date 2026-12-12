@@ -123,7 +123,8 @@ Additional Guardian monitor sections are normalized in the backend so all agents
 
 - `safety_budget` (`guardian_safety_budget.v1`): loop count, expected print time, expected load, robot live rollout count, and physical print count against `run_metadata.safety_budget`, `run_metadata.risk_budget`, or experiment constraints.
 - `device_data_integrity.live_device_heartbeat`: per-device bridge state, latest command, latest alert id, and heartbeat status derived from `device_health`, hardware alerts, and tool-call records.
-- `safe_stop_verification` (`guardian_safe_stop_verification.v1`): `safe_stop requested -> safe_stop verified` state, with explicit metadata, controller stopped state, or Guardian gate evidence as the verification basis.
+- `device_data_integrity.last_observation`: the devices actually observed in the current loop. A printer check does not establish robot or UTM readiness. Missing observations have no synthetic heartbeat.
+- `safe_stop_verification` (`guardian_safe_stop_verification.v1`): a stop request needs explicit confirmation metadata or a subsequent Guardian verification gate. An idle controller is not proof of a physical stop.
 - `evidence_completeness` (`guardian_evidence_completeness.v1`): current gate/contract/artifact/provenance/tool/incident evidence coverage score.
 
 ## Live GUI Behavior

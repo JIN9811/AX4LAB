@@ -20,6 +20,17 @@ function snapshot(overrides = {}) {
     event_seq:9, projection_id:'projection-a', blocks:[block()], owners:[], ...overrides};
 }
 
+test('pinned run parameters remain read-only alongside draft values',()=>{
+  const el=root();
+  Setup.renderBlocks(el,snapshot(),{presentation:{source:'run',fields:[
+    {key:'spoke_count',owner:'bo',value:[8,24],unit:'count',role:'variable',source:'resolved',mismatch:true}
+  ]}});
+  const card=find(el,e=>e.dataset.blockId==='__live_fields__');
+  assert.ok(card);
+  find(card,e=>e.className==='setup-block-toggle').onclick();
+  assert.match(visibleText(card),/Current run.*Mismatch.*8 – 24 count.*variable.*resolved/);
+  assert.doesNotMatch(visibleText(card),/Confirm|Discard/);
+});
 test('experimental package stays first and follows the supplied active graph without changing setup', () => {
   const el=root(); const input=snapshot();
   const before=JSON.stringify(input);

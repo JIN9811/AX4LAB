@@ -17,6 +17,10 @@ supersedes: []
 
 ## Summary and approval
 
+This records the original source-checkout decision and was ported from
+`2d1ad55` on 2026-12-07 KST. The approval and exclusions below refer to that
+original task, not additional operational authority in this checkout.
+
 The owner requested implementation after reviewing the native-tool proposal on
 2026-12-07, then explicitly requested a real Gemma4 startup and test. Native
 calls use the existing registered model routes and Design operations. They do

@@ -46,7 +46,9 @@ def inspect_wall_thickness(stl_path, minimum_mm=0.4, *, max_samples=4096, exclud
         raise ValueError("minimum wall thickness must be positive and finite")
     report = {"schema": "mesh_wall_thickness.v1", "status": "unverified",
               "required_minimum_mm": minimum_mm, "method": "interior_normal_ray_chords",
-              "limitation": "Deterministic surface sampling; not a certified global minimum. Crop faces excluded. No hit within search limit is a lower bound.",
+              "limitation": "Deterministic surface sampling; not a certified global minimum. "
+                            + ("Crop faces excluded. " if exclude_crop else "Crop faces included. ")
+                            + "No hit within search limit is a lower bound.",
               "search_limit_mm": max(4*minimum_mm, 1.6)}
     try:
         import numpy as np
@@ -80,6 +82,9 @@ def inspect_wall_thickness(stl_path, minimum_mm=0.4, *, max_samples=4096, exclud
                 valid = measured_values[np.isfinite(measured_values) & (measured_values > 0)]
                 return {**report, "status": "fail", "minimum_sampled_mm": float(valid.min()),
                         "sample_count": len(measured_values), "early_rejection": True,
+                        "thin_samples": [centers[idx].tolist() + [float(width)]
+                                         for idx, width in zip(batch, current)
+                                         if 0 < width < minimum_mm][:128],
                         "fraction_below_minimum": float(np.mean(valid < minimum_mm))}
         values = np.concatenate(chunks)
         if not np.all(np.isfinite(values) & (values > 0)):

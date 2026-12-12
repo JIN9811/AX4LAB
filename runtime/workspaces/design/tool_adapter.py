@@ -42,7 +42,8 @@ def write_legacy_gyroid(request, stl_path):
         anisotropy_ratio=parameters["anisotropy_ratio"], orientation_deg=request["orientation_deg"][2],
         defect_seed=1 if request["seed"] is None else request["seed"], defect_ratio=parameters["defect_ratio"],
         skin_thickness_mm=parameters["skin_thickness_mm"], top_cap_enabled=parameters["top_cap_enabled"],
-        bottom_cap_enabled=parameters["bottom_cap_enabled"], resolution=request["resolution"])
+        bottom_cap_enabled=parameters["bottom_cap_enabled"], resolution=request["resolution"],
+        design_contract=True)
     if report is None:
         raise ValueError("Legacy Gyroid requires numpy, scikit-image and trimesh; no fallback allowed")
     return {"method": "legacy_gyroid_writer", "legacy": report,

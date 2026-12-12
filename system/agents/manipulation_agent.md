@@ -7,6 +7,8 @@ audience: [researcher, operator, developer, maintainer]
 scope: [agents, manipulation, robotics, lerobot]
 summary: Manipulation-owned bounded LLM skill selection and post-Vision result judgment over existing robot executors.
 source_of_truth:
+  - runtime/agents/manipulation/saved_task.py
+  - runtime/device_bridges/lerobot/manipulation_api.py
   - runtime/agents/manipulation/agent.py
   - runtime/agents/manipulation/decision.py
   - runtime/agents/manipulation/startup_retry.py
@@ -19,8 +21,8 @@ source_of_truth:
   - runtime/packages/agents/manipulation/package.yaml
   - runtime/app/main.py
   - runtime/utils/utm_clear_cycle.py
-last_verified: 2026-09-29
-verified_against: dd0d772
+last_verified: 2026-12-12
+verified_against: c0eaebc + Manipulation Bridge integration working tree
 related_docs:
   - system/agents/README.md
   - system/agents/agent_api_connection_matrix.md
@@ -49,7 +51,7 @@ Physical test profiles use the same policy-reference and execution-confirmation 
 |---|---|
 | Runtime status | Implemented on the existing transfer and post-test clearance paths |
 | LLM decision layer | Bounded skill selection and post-Vision result review; non-actuating evidence below |
-| Physical effect | Possible only through existing rollout, fixed-skill and managed-replay executors |
+| Physical effect | Existing rollout, fixed-skill, managed replay or an explicitly authorized saved MTC task |
 | Primary handoff | `robot_task_result.v1` → Vision → Equipment; verified clearance → Analysis |
 | Live hardware validation | The [campaign archive](../runtime/evidence/2026-09-28-campaign-archive-audit.md) retains transfer/clearance attempts; invocation completion is not a measured grasp-success rate |
 | Known gap | No new pose-to-policy routing; failures after motion still require explicit recovery review |
@@ -82,6 +84,20 @@ when same-session policy actions are first observed; polling does not renew it.
 first-motor-command timestamp. Original image timestamps and producer expiry fields
 remain unchanged. A stopped/cancelled scope, changed specimen/configuration, or new
 conflicting observation cannot reuse the retained admission.
+
+## Saved MTC transfer
+
+A bound `mtc_task` resolves an exact task ID, revision, target and backend mode.
+The agent adds the research run, experiment, loop and specimen identity. It calls
+`lerobot.manipulation.start` once and uses `.status` and `.cancel` on that robot
+run. A missing acknowledgement requires reconciliation with the owner. A retry
+must never produce a second physical transfer. Preflight cannot dispatch motion.
+
+Physical planning requires LIVE and explicit confirmation. Local simulation and
+Isaac Sim planning use TEST. A successful plan alone cannot establish placement.
+The owner keeps the existing motion definition. Vision still verifies placement.
+The [operator guide](../hardware/manipulation_bridge_migration.md) shows the binding
+and receipt format.
 
 ## Summary
 

@@ -67,7 +67,7 @@ def claim_skill_execution(state, task, payload):
 
 def _evidence(value):
     # Historical grasp_score values are heuristics, not measured probabilities.
-    fields = {"session_id", "run_id", "loop_id", "specimen_id", "task", "task_id", "source", "target",
+    fields = {"mtc_task", "research", "robot_run_id", "session_id", "run_id", "loop_id", "specimen_id", "task", "task_id", "source", "target",
         "source_location", "target_location", "task_instruction", "profile_id", "policy_type", "policy_path",
         "policy_checkpoint_path", "policy_repo_id", "policy_pretrained_path", "required_visual_effect",
         "dataset_repo_id", "replay_episode", "terminal_pose", "pickup_pose", "pickup_target", "observation",
@@ -232,7 +232,7 @@ async def _decide(state, ctx, tool, payload, *, checkpoint, capture=None, eligib
     try:
         if _stopped(state) or not eligible:
             raise ValueError("existing execution/verification gates do not permit this decision")
-        if tool not in {"lerobot.rollout.start", "lerobot.replay.start", "robot.pick_place", "accept_task_result"}:
+        if tool not in {"lerobot.rollout.start", "lerobot.replay.start", "robot.pick_place", "lerobot.manipulation.start", "accept_task_result"}:
             raise ValueError("unsupported bounded skill")
         if capture is not None:
             for k, expected in {"run_id": state.run_id, "loop_id": state.loop_count,
@@ -267,6 +267,7 @@ async def _decide(state, ctx, tool, payload, *, checkpoint, capture=None, eligib
                 "executor": tool,
                 "kind": {"lerobot.replay.start": "recorded_episode_replay",
                          "lerobot.rollout.start": "trained_policy_rollout",
+                         "lerobot.manipulation.start": "saved_mtc_task",
                          "robot.pick_place": "configured_pick_place"}[tool],
                 "configured_parameters": _evidence(frozen),
                 "task_contract": _evidence(task_context or {}),

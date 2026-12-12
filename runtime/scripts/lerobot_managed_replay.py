@@ -66,7 +66,9 @@ def load_episode(root: Path, episode_index: int) -> dict:
         if row["episode_index"] != episode_index or row["frame_index"] != index:
             raise ValueError("Replay episode frames are missing, unordered, or from another episode.")
         for key, joint_names in names.items():
-            if len(row[key]) != len(joint_names) or not all(math.isfinite(float(v)) for v in row[key]):
+            if len(joint_names) == 1 and isinstance(row[key], (int, float)):
+                row[key] = [row[key]]
+            if not isinstance(row[key], list) or len(row[key]) != len(joint_names) or not all(math.isfinite(float(v)) for v in row[key]):
                 raise ValueError(f"Invalid replay values: {key}")
         actions.append(dict(zip(names["action"], map(float, row["action"]))))
     return {"dataset_path": str(root), "replay_episode": episode_index, "fps": fps,

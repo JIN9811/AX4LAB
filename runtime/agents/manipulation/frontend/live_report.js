@@ -119,7 +119,7 @@
             <span><i class="measured"></i>Measured follower</span>
             <span><i class="target"></i>Policy target ghost</span>
           </div>
-        `, { span: 6, tone: "manipulation", eyebrow: "measured joints + policy target", action: poseFitAction, data: { "live-preserve": "manipulation-pose" } })}
+        `, { liveSlot:"robot_pose", span: 6, tone: "manipulation", eyebrow: "measured joints + policy target", action: poseFitAction, data: { "live-preserve": "manipulation-pose" } })}
         ${renderDashboardCard("Policy Tracking", `
           <div class="ar-man-telemetry-head">
             <label class="ar-man-joint-selector">Joint selector
@@ -135,7 +135,7 @@
             <a data-atr-policy-artifact="jsonl" aria-disabled="true">JSONL</a>
             <a data-atr-policy-artifact="summary" aria-disabled="true">Summary</a>
           </footer>
-        `, { span: 6, tone: "metrics", eyebrow: "actual versus requested action", data: { "live-preserve": "manipulation-policy" } })}
+        `, { liveSlot:"tracking", span: 6, tone: "metrics", eyebrow: "actual versus requested action", data: { "live-preserve": "manipulation-policy" } })}
         ${renderDashboardCard("Motion & Grasp", `
           <div class="ar-man-motion-state" data-atr-motion-state>
             <section class="ar-man-motion-unified">
@@ -290,6 +290,12 @@
     }
 
     function renderDashboard(report, status, agentLabel, profile) {
+      const layout = global.AX4LABLivePresentation?.current();
+      if (layout && global.AX4LABLivePresentation.currentFact("motion.policy") === false) {
+        const source = layout.fields.find(field=>field.key === "motion_source")?.value || "Recorded motion";
+        return renderDashboardCard("Motion source", escapeHtml(source), {span:12,tone:"manipulation"})
+          + renderManipulationGroundedRuntimeCards();
+      }
       return `${renderManipulationTelemetryCards()}${renderManipulationGroundedRuntimeCards()}`;
     }
     function dispose() {}

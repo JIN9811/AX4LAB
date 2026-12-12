@@ -3,7 +3,7 @@ import ipaddress
 import re
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
@@ -103,6 +103,10 @@ class ModuleState(Payload):
     enabled: StrictBool
 
 
+class Thickness(Payload):
+    minimum_mm: float = Field(gt=0, le=5, strict=True)
+
+
 class PrintCheck(Payload):
     profile_id: str = Field(min_length=1, max_length=128, pattern=r'^[A-Za-z0-9_-]+$')
     idempotency_key: str = Field(min_length=1, max_length=128, pattern=r'^[A-Za-z0-9_-]+$')
@@ -194,12 +198,17 @@ def create_router(service, templates=None, *, select_sea_proposal=None):
         return call(lambda s:s.layout(body.request))
 
     @router.get('/api/design/jobs')
-    def jobs():
-        return call(lambda s:{'jobs':s.jobs()})
+    def jobs(limit: int | None = Query(None, ge=1, le=100), offset: int = Query(0, ge=0)):
+        # Preserve the full, unpaged contract for existing clients.
+        return call(lambda s: {'jobs': s.jobs()} if limit is None else s.job_page(limit, offset))
 
     @router.get('/api/design/printer-profiles')
     def printer_profiles():
         return call(lambda s:{'profiles':s.printer_profiles()})
+
+    @router.post('/api/design/jobs/{job_id}/thickness')
+    def thickness(job_id: str, body: Thickness):
+        return call(lambda s:s.thickness(job_id, body.minimum_mm))
 
     @router.get('/api/design/jobs/{job_id}/print-checks')
     def print_checks(job_id: str):

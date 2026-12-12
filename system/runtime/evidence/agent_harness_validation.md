@@ -29,6 +29,11 @@ checks, 36 additional owner/archive checks, and two package checks. The Runtime
 IDE JavaScript suite passed 33 tests. These results do not constitute a full
 repository test pass or a deployed-system benchmark.
 
+This source-checkout evidence was ported into the operating checkout on
+2026-12-07 KST from documentation revision `2d1ad55`. Porting the record does
+not rerun its tests, activate a module, or verify the operating service.
+The results below retain their original revisions and isolated environment.
+
 ## Question and scope
 
 Can two independent tasks use the shared runtime without changing disabled

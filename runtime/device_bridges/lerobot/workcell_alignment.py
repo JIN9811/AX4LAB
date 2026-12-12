@@ -34,18 +34,18 @@ async def _request(client, method, path, **kwargs):
         response = await client.request(method, path, **kwargs)
     except httpx.RequestError as exc:
         if method == "POST":
-            raise HTTPException(504, "측정 접수 결과를 확인할 수 없습니다. 상태를 확인하세요.") from exc
-        raise HTTPException(503, "Virtual Lab 환경 서비스에 연결할 수 없습니다.") from exc
+            raise HTTPException(504, "Could not confirm the measurement request. Check its status before retrying.") from exc
+        raise HTTPException(503, "Cannot connect to the Virtual Lab scene service.") from exc
     try:
         value = response.json()
         if isinstance(value, dict):
             if response.is_success:
                 return value
             if response.status_code in (400, 409):
-                raise HTTPException(response.status_code, value.get("error", "측정 요청이 거절됐습니다."))
+                raise HTTPException(response.status_code, value.get("error", "Measurement request rejected."))
     except ValueError:
         pass
-    raise HTTPException(502, "Virtual Lab 환경 서비스의 응답을 확인할 수 없습니다.")
+    raise HTTPException(502, "Invalid Virtual Lab scene response.")
 
 
 def _layout(value):
@@ -54,7 +54,7 @@ def _layout(value):
         not isinstance(layout, dict) or type(layout.get("revision")) is not int
         or not isinstance(value.get("etag"), str) or not isinstance(layout.get("entities"), list)
     ):
-        raise HTTPException(502, "Virtual Lab 배치 응답을 확인할 수 없습니다.")
+        raise HTTPException(502, "Invalid Virtual Lab layout response.")
     return layout
 
 
@@ -63,7 +63,7 @@ def _scene(value):
         value.get("schema") != "ax4lab.scene.v1" or value.get("frame") != "world"
         or type(value.get("revision")) is not int or not isinstance(value.get("entities"), list)
     ):
-        raise HTTPException(502, "Virtual Lab 월드 좌표를 확인할 수 없습니다.")
+        raise HTTPException(502, "Virtual Lab world coordinates are unavailable.")
     return value
 
 
@@ -145,6 +145,6 @@ async def start_alignment(payload: AlignmentRequest):
         layout = _layout(stored)
         if (layout["revision"] != payload.revision or payload.bed_revision is not None
                 and layout.get("bed_revision", 0) != payload.bed_revision):
-            raise HTTPException(409, "배치 또는 베드가 변경됐습니다. 최신 상태를 확인한 뒤 측정하세요.")
+            raise HTTPException(409, "The layout or bed changed. Refresh before measuring again.")
         return await _request(client, "POST", "/api/position-update",
                               json={"targets": payload.targets, "etag": stored["etag"]})

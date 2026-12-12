@@ -25,4 +25,6 @@ digraph manipulation_execution_effect_boundary {
   rollout -> evidence [label="evidence", color="#2E7D59"];
   monitor -> evidence [label="evidence", color="#2E7D59"];
   report -> evidence [label="evidence", color="#2E7D59"];
+  mtc [label="One saved task run", fillcolor="#E9F7EF", color="#2E7D59"];
+  gate -> mtc -> monitor;
 }

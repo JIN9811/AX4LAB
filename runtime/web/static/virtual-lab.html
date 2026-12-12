@@ -1,10 +1,32 @@
-<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AX4LAB · Virtual Lab</title>
-<style>*{box-sizing:border-box}body{margin:0;background:#eaf0eb;color:#203d30;font:14px system-ui}header{height:62px;background:#fbfdfb;border-bottom:1px solid #d8e2da;display:flex;align-items:center;gap:24px;padding:0 24px}strong{letter-spacing:.12em}header small{font-size:11px;color:#789081;letter-spacing:.12em}nav{display:flex;gap:5px;margin-left:20px}button,a{font:inherit;color:inherit}button{border:0;background:transparent;padding:9px 14px;border-radius:6px;cursor:pointer}button.active{background:#dceee1;color:#17613e}a{text-decoration:none}#open{margin-left:auto;font-size:12px}iframe{border:0;width:100%;height:calc(100dvh - 62px);display:block}#unavailable{position:absolute;inset:150px 30px auto;padding:24px;background:white;border:1px solid #ccdacd;border-radius:12px;max-width:480px;margin:auto;display:none}@media(max-width:700px){header{height:auto;min-height:100px;gap:8px;flex-wrap:wrap;padding:10px}nav{order:3;margin:0;width:100%;overflow:auto}iframe{height:calc(100dvh - 100px)}header small{margin-right:auto}}</style>
-<header><a href="/"><strong>AX4LAB</strong></a><small>VIRTUAL LAB</small><nav aria-label="Virtual Lab"><button data-tab="scene">환경</button><button data-tab="models">모델</button><button data-tab="utm">UTM</button><button data-tab="printer">X2D</button><button data-tab="alignment">정렬</button></nav><a id="open" target="_blank" rel="noopener">새 창 ↗</a></header>
-<iframe id="viewer" title="AX4LAB Virtual Lab"></iframe><div id="unavailable"><strong>환경 뷰어 연결 대기</strong><p><code>ax4lab-scene start</code> 실행 후 다시 열어주세요.</p><button onclick="location.reload()">다시 연결</button></div>
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AX4LAB · Virtual Lab</title>
+<link rel="stylesheet" href="/static/manipulation_ui.css?v=1">
+<style>
+* { box-sizing: border-box; }
+body { display: flex; flex-direction: column; margin: 0; height: 100dvh; font-size: 14px; }
+header { display: flex; align-items: center; gap: 14px; padding: 6px 20px; background: var(--ax-panel); border-bottom: 1px solid var(--ax-line); }
+header strong { font-size: 18px; letter-spacing: -.04em; }
+header small { color: var(--ax-muted); font-size: 13px; font-weight: 600; }
+header a { color: inherit; text-decoration: none; }
+header .ax-tabs { min-width: 0; overflow-x: auto; }
+#open { margin-left: auto; font-size: 13px; font-weight: 600; color: var(--ax-action); white-space: nowrap; }
+iframe { border: 0; width: 100%; flex: 1; min-height: 0; }
+#unavailable { position: absolute; inset: 150px 30px auto; padding: 24px; background: white; border: 1px solid var(--ax-line); border-radius: var(--ax-radius); max-width: 480px; margin: auto; display: none; }
+@media (max-width: 820px) {
+  header { gap: 4px 12px; flex-wrap: wrap; padding: 10px 12px 4px; }
+  header .ax-tabs { order: 3; padding-inline: 0; width: 100%; gap: 2px; }
+  header .ax-tabs button { flex: 1; padding-inline: 5px; font-size: 12px; }
+  #open { font-size: 12px; }
+}
+</style>
+<header><a href="/"><strong>AX4LAB</strong></a><small>Virtual Lab</small><nav class="ax-tabs" aria-label="Virtual Lab"><button data-tab="scene">Scene</button><button data-tab="models">Models</button><button data-tab="utm">UTM</button><button data-tab="printer">X2D</button><button data-tab="alignment">Alignment</button></nav><a id="open" target="_blank" rel="noopener">Open in new tab ↗</a></header>
+<iframe id="viewer" title="AX4LAB Virtual Lab"></iframe><div id="unavailable"><strong>Waiting for the scene viewer</strong><p><code>ax4lab-scene start</code> must be running. Start the service and reconnect.</p><button onclick="location.reload()">Reconnect</button></div>
 <script type="module">
 const p=new URLSearchParams(location.search),profile=p.get('profile_id'),host=location.hostname==='localhost'?'localhost':'127.0.0.1',origin='http://'+host;
 const urls={scene:origin+':8795/',models:origin+':8795/library.html',utm:origin+':7861/serial/modules/qm_indicator/views/model'+(profile?'?profile_id='+encodeURIComponent(profile):''),printer:origin+':8795/printer/',alignment:'/static/workcell-alignment.html'};
-function show(tab){if(tab==='tasks'||tab==='isaac'){location.replace(origin+':8787/'+(tab==='isaac'?'?target=isaac':''));return;}if(!urls[tab])tab='scene';const url=urls[tab];for(const b of document.querySelectorAll('[data-tab]'))b.classList.toggle('active',b.dataset.tab===tab);document.getElementById('viewer').src=url;document.getElementById('open').href=url;history.replaceState(null,'','#'+tab);}
+function show(tab){if(tab==='tasks'||tab==='isaac'){location.replace(origin+':8787/'+(tab==='isaac'?'?target=isaac':''));return;}if(!urls[tab])tab='scene';const url=urls[tab];for(const b of document.querySelectorAll('[data-tab]')){
+  const selected=b.dataset.tab===tab;
+  b.classList.toggle('active',selected);
+  b.setAttribute('aria-pressed',String(selected));
+ }document.getElementById('viewer').src=url;document.getElementById('open').href=url;history.replaceState(null,'','#'+tab);}
 for(const b of document.querySelectorAll('[data-tab]'))b.onclick=()=>show(b.dataset.tab);show(location.hash.slice(1)||p.get('tab')||'scene');
 </script></html>

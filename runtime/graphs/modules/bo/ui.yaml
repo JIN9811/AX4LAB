@@ -1,4 +1,17 @@
 ui:
+  live:
+    version: 1
+    slots:
+    - id: posterior
+      renderer: posterior
+      span: 6
+      inputs: [bo.coordinates, bo.observations]
+    - id: initial_design
+      renderer: initial_design
+      span: 6
+      inputs: [bo.coordinates, bo.observations]
+    attention:
+    - {checkpoint: handoff, view: report}
   short: BO
   icon: /static/live_gui_icons/bo_agent.svg
   report_title: BO Agent

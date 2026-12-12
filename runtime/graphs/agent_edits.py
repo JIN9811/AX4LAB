@@ -205,8 +205,7 @@ def materialize(config: GraphConfig, program, *, agent_names, module_ids, catalo
 
     for stage, node in by_stage.items():
         if node.id not in originals:
-            retained.extend([GraphEdge(source=edited.entry_node, target=node.id, condition=stage),
-                             GraphEdge(source=node.id, target=edited.finish_nodes[0])])
+            retained.extend(edited.stage_edges(stage, node.id))
     edge_indices = {}
     for action in [*defaults.values(), *alternatives.values()]:
         a, b = action.source, action.target

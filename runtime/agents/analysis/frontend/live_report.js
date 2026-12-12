@@ -146,9 +146,17 @@
       const interval=strain===null?'Evaluation interval not recorded':`0–${fmt(strain*100)}% strain`;
       const quality=a.quality_gate||a.data_quality_gate||{}, allowed=h.ok_for_bo??a.ok_for_bo??quality.ok_for_bo;
       const gate=allowed===true?'Ready for BO':allowed===false?'Blocked':'Awaiting data';
-      const card=(title,body,eyebrow)=>s.renderDashboardCard(title,body,{span:12,tone:'analysis',eyebrow, action:title==='Measured Response'?history.action():''});
+      const card=(title,body,eyebrow)=>s.renderDashboardCard(title,body,{liveSlot:title==='Measured Response'?'measured_response':null,span:12,tone:'analysis',eyebrow, action:title==='Measured Response'?history.action():''});
       const objective=`<div class="anl-objective"><div><span class="anl-kicker">${esc(o.direction||'Configured objective')}</span><h3>${esc(metricLabel)}</h3><p>${esc(formula)}${formula?' · ':''}${esc(interval)}</p></div><div class="anl-objective-value"><strong>${fmt(score)}</strong><span>${esc(o.unit||evaluation.unit||'')}</span></div></div>`;
-      const curve=`<div class="anl-curves"><label><input data-anl-curve-mode type="radio" name="anl-curve-view" value="ss" ${mode==='ss'?'checked':''}> SS curve</label><label><input data-anl-curve-mode type="radio" name="anl-curve-view" value="fd" ${mode==='fd'?'checked':''}> FD curve</label><span>${esc(interval)} · shaded evaluation region</span><div class="anl-ss">${s.renderAnalysisCurveOverlay(a,'ss')}</div><div class="anl-fd">${s.renderAnalysisCurveOverlay(a,'fd')}</div></div>`;
+      const ssAvailable = !s.hasStressStrain || s.hasStressStrain(a);
+      const selected = ssAvailable ? mode : 'fd';
+      const curve=`<div class="anl-curves" data-history-pinned="${Boolean(archived)}">
+        <label><input data-anl-curve-mode type="radio" name="anl-curve-view" value="ss" ${ssAvailable ? (selected==='ss'?'checked':'') : 'disabled'}> SS curve</label>
+        <label><input data-anl-curve-mode type="radio" name="anl-curve-view" value="fd" ${selected==='fd'?'checked':''}> FD curve</label>
+        <span>${esc(interval)}${strain === null ? '' : ' · shaded evaluation region'}</span>
+        ${ssAvailable ? '<div class="anl-ss">'+s.renderAnalysisCurveOverlay(a,'ss')+'</div>' : ''}
+        <div class="anl-fd">${s.renderAnalysisCurveOverlay(a,'fd')}</div>
+      </div>`;
       const energy=num(m.energy_absorption_50pct_mJ);
       const metrics=`<div class="anl-metrics ar-report-metrics">${[
         ['Peak load',m.peak_force_N,'N'],['Peak stress',m.compressive_strength_MPa,'MPa'],

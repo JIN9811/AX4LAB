@@ -1,5 +1,6 @@
 """Durable single-host Design workspace; expensive work uses the existing CPU pool."""
 from concurrent.futures import TimeoutError as FutureTimeout
+from contextlib import contextmanager
 from copy import deepcopy
 from pathlib import Path
 import re
@@ -286,11 +287,28 @@ class DesignService:
                 result['artifact_urls'] = {key:f'/api/design/jobs/{job_id}/artifacts/{key}' for key in result['receipt']['artifacts']}
             return result
 
+    def _ordered_jobs(self):
+        return sorted(self.store.data['jobs'].values(),
+                      key=lambda job: (job.get('created_sequence', 0), job['id']), reverse=True)
+
     def jobs(self):
         with self.lock:
-            ordered = sorted(self.store.data['jobs'].values(),
-                             key=lambda job: (job.get('created_sequence', 0), job['id']), reverse=True)
-            return [self.job(job['id']) for job in ordered]
+            return [self.job(job['id']) for job in self._ordered_jobs()]
+
+    def job_page(self, limit, offset):
+        """Build a bounded display list without copying completed receipts."""
+        with self.lock:
+            ordered = self._ordered_jobs()
+            rows = []
+            for job in ordered[offset:offset + limit]:
+                row = {key: deepcopy(job[key]) for key in ('id', 'state', 'error') if key in job}
+                row['request'] = {key: job['request'][key] for key in
+                                  ('module_id', 'geometry_id', 'representation', 'quality', 'resolution')}
+                if job['state'] == 'succeeded':
+                    row['artifact_urls'] = {'stl': f"/api/design/jobs/{job['id']}/artifacts/stl"}
+                    row['grid_shape'] = deepcopy(job['receipt'].get('provider_metadata', {}).get('grid_shape'))
+                rows.append(row)
+            return {'jobs': rows, 'total': len(ordered)}
 
     def cancel(self, job_id):
         with self.condition:
@@ -310,8 +328,10 @@ class DesignService:
             from .jobs import ARTIFACTS
             if job['state'] != 'succeeded' or artifact_id not in job.get('expected_artifacts', ['stl']) or artifact_id not in ARTIFACTS:
                 raise DesignError('not_found', 'Artifact not available')
-            stl = verify_receipt(job, self.artifact_root/job_id, job['receipt'])
-            return stl.parent / ARTIFACTS[artifact_id][0]
+            snapshot = deepcopy(job)
+        # Completed jobs are immutable. Large STL digests must not hold up polling.
+        stl = verify_receipt(snapshot, self.artifact_root/job_id, snapshot['receipt'])
+        return stl.parent / ARTIFACTS[artifact_id][0]
 
     def printer_profiles(self):
         if self.print_checker is None: return []
@@ -323,17 +343,45 @@ class DesignService:
         with self.lock:
             store = self.print_stores.setdefault(job_id, PrintCheckStore(stl.parent.parent/'print_checks', self.print_checker))
         if profile_id is None: return store.results(stl)
-        if not self.print_lock.acquire(blocking=False): raise DesignError('queue_full', 'Print check already running')
+        with self._inspection_slot():
+            return store.check(stl, profile_id, idempotency_key)
+
+    def thickness(self, job_id, minimum_mm):
+        from utils.compute_pool import compute_submit
+        with self._inspection_slot():
+            stl = self.artifact(job_id, 'stl')
+            expected = self.job(job_id)['receipt']['artifacts']['stl']['sha256']
+            # Binary STL: header plus 50 bytes per triangle. Bound the ray index.
+            if stl.stat().st_size > 84 + 50 * 4_000_000:
+                raise DesignError('invalid_request', 'Thickness sampling supports up to 4 million triangles')
+            submit = self.executor.submit if self.executor is not None else compute_submit
+            try:
+                future, _ = submit('geometry.wall_sample',
+                                   {'stl_path': str(stl), 'minimum_mm': minimum_mm}, timeout=300)
+                result = future.result()
+            except (RuntimeError, OSError, ValueError, FutureTimeout) as exc:
+                raise DesignError('inspection_unavailable', 'Thickness sampling unavailable') from exc
+            if result.get('stl_sha256') != expected:
+                raise DesignError('artifact_mismatch', 'Could not verify sampled STL')
+            return result
+
+    @contextmanager
+    def _inspection_slot(self):
+        if not self.print_lock.acquire(blocking=False): raise DesignError('queue_full', 'Another check is running')
         try:
             with self.lock:
                 if self.active is not None: raise DesignError('queue_full', 'Wait for geometry generation')
-            return store.check(stl, profile_id, idempotency_key)
-        finally: self.print_lock.release()
+            yield
+        finally:
+            with self.condition:
+                self.print_lock.release()
+                self.condition.notify_all()
 
     def _run(self):
         while True:
             with self.condition:
-                self.condition.wait_for(lambda: self.closed or any(j['state'] == 'queued' for j in self.store.data['jobs'].values()))
+                self.condition.wait_for(lambda: self.closed or (
+                    not self.print_lock.locked() and any(j['state'] == 'queued' for j in self.store.data['jobs'].values())))
                 if self.closed:
                     return
                 job = deepcopy(next(j for j in self.store.data['jobs'].values() if j['state'] == 'queued'))
@@ -383,7 +431,8 @@ class DesignService:
                     data = deepcopy(self.store.data)
                     current = data['jobs'][job['id']]
                     if current['state'] != 'cancelled':
-                        message = 'Artifact I/O failed' if isinstance(exc, OSError) else str(exc)
+                        message = ('Geometry computation timed out' if isinstance(exc, TimeoutError)
+                                   else 'Artifact I/O failed' if isinstance(exc, OSError) else str(exc))
                         for private in (str(self.artifact_root), str(self.store.path.parent), job['catalog_root']):
                             message = message.replace(private, '[private]')
                         current.update(state='failed', error={'code':getattr(exc, 'code', 'job_failed'), 'message':message[:1000]})

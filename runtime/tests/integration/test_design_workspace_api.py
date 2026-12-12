@@ -201,6 +201,12 @@ def test_public_fake_worker_queue_and_cancel_contract(tmp_path):
             assert c.post('/api/design/jobs', json=body).json()['id'] == a['id']
             assert c.post('/api/design/jobs', json={**body,'request':request(resolution=96)}).status_code == 409
             b = c.post('/api/design/jobs', json={**body,'idempotency_key':'two'}).json()
+            page = c.get('/api/design/jobs?limit=1&offset=1').json()
+            assert [j['id'] for j in page['jobs']] == [a['id']]
+            assert page['total'] == 2
+            assert 'parameters' not in page['jobs'][0]['request']
+            assert 'parameters' in c.get('/api/design/jobs').json()['jobs'][0]['request']
+            assert c.get('/api/design/jobs?limit=101').status_code == 422
             assert c.post('/api/design/jobs', json={**body,'idempotency_key':'three'}).status_code == 429
             assert c.post(f"/api/design/jobs/{b['id']}/cancel").json()['state'] == 'cancelled'
             assert c.post(f"/api/design/jobs/{a['id']}/cancel").json()['state'] == 'cancelled'
@@ -242,13 +248,21 @@ def test_real_api_generation_download_and_receipt_restart(tmp_path, monkeypatch)
             assert receipt['final_geometry_valid'] is True
             assert receipt['manufacturing_ready'] is False
             assert receipt['checks']['watertight'] is True
+            url = f"/api/design/jobs/{job['id']}/thickness"
+            assert c.post(url, json={'minimum_mm':0}).status_code == 422
+            measured = c.post(url, json={'minimum_mm':.4})
+            assert measured.status_code == 200, measured.text
+            wall = measured.json()
+            assert wall['stl_sha256'] == receipt['artifacts']['stl']['sha256']
+            assert wall['sample_count'] > 0 and wall['minimum_sampled_mm'] > 0
+            assert c.get(f"/api/design/jobs/{job['id']}").json()['receipt'] == receipt
             data = c.get(job['artifact_urls']['stl'])
             assert data.status_code == 200
             assert re.fullmatch(r'attachment; filename="simple_cubic_strut_30x30x30mm_[0-9a-f]{12}\.stl"',
                                 data.headers['content-disposition'])
             assert len(data.content) == receipt['artifacts']['stl']['size_bytes']
             assert c.post('/api/design/jobs', json=body).json()['id'] == job['id']
-            assert pool.status()['completed'] == 1
+            assert pool.status()['completed'] == 2  # one generation and one read-only wall sample
             assert c.post(f"/api/design/jobs/{job['id']}/cancel").json()['state'] == 'succeeded'
             slow = c.post('/api/design/jobs', json={'request':request(geometry_id='spinodoid', seed=42,
                 quality='final', resolution=160), 'idempotency_key':'real-cancel'}).json()

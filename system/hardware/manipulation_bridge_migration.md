@@ -10,14 +10,27 @@ source_of_truth:
   - runtime/device_bridges/lerobot/providers/rebot/setup/install.py
   - runtime/device_bridges/lerobot/providers/rebot/setup/cli_manifest.json
   - runtime/device_bridges/lerobot/providers/rebot/setup/lerobot_update.py
+  - runtime/experiments/source_mass.py
+  - runtime/device_bridges/serial_communication/api.py
+  - runtime/device_bridges/serial_communication/mass.py
   - runtime/device_bridges/lerobot/manipulation_api.py
-last_verified: 2026-12-11
-verified_against: 40b1d10 + LeRobot 0.7.1 integration working tree
+  - runtime/device_bridges/lerobot/saved_runs.py
+  - runtime/agents/manipulation/saved_task.py
+last_verified: 2026-12-12
+verified_against: c0eaebc + Manipulation Bridge integration working tree
 related_docs:
   - system/device_bridges/lerobot_bridge.md
   - system/specs/2026-12-11-rebot-manipulation-bridge-integration-design.md
 supersedes: []
 -->
+
+The serving checkout links to the consolidated provider outside this tree.
+Provider implementation files in that checkout include
+
+- `runtime/device_bridges/lerobot/providers/rebot/setup/install.py`
+- `runtime/device_bridges/lerobot/providers/rebot/setup/cli_manifest.json`
+- `runtime/device_bridges/lerobot/providers/rebot/setup/lerobot_update.py`
+- `runtime/device_bridges/lerobot/providers/rebot/runtime/console/rebot_tasks/run_evidence.py`
 
 # Manipulation Bridge Migration
 
@@ -135,7 +148,69 @@ inspection. Physical per-arm acceptance belongs to the idle operational cutover,
 not to a web-only deployment. No extra per-task checks, captures, waits or motion
 conditions are added by this integration.
 
-## Current Deployment Scope — 2026-12-11
+## Use a saved MTC task in a research run
+
+In **Tasks · Vision · Workcell**, select the saved revision and execution target.
+**Copy task binding** produces an experiment field such as the one below.
+
+```json
+{
+  "mtc_task": {
+    "task_id": "printer-scale-utm-right",
+    "revision": 12,
+    "target": "physical",
+    "mode": "planning"
+  }
+}
+```
+
+Use **Open selected task** to open the current saved task on the chosen target.
+The copy action pins a revision. Opening the editor alone never starts motion.
+Keep the exact ID, including hyphens and arm suffix. Supply the specimen ID in
+the experiment or specimen handoff. The owner supplies the experiment ID, run
+ID and cycle. A binding alone never approves motion. Physical planning requires
+LIVE mode and explicit live confirmation. TEST supports the local console in
+simulation mode, or Isaac Sim in planning mode. A workflow simulation only
+exercises control flow. It cannot confirm reachability or a successful grasp.
+
+The agent uses the same console run as the editor through
+`lerobot.manipulation.start`, `.status` and `.cancel`. The console attaches
+research context to the robot run without changing task definitions or motion
+XML. A repeated start for the same task and research identity resolves to the
+existing run or a conflict. For an unknown result, review the existing run
+before another action. Plan-only results never establish execution. Successful
+execution awaits fresh vision evidence for placement.
+
+**Export recent runs · JSONL** reads up to 100 receipts for the selected target
+through `GET /api/manipulation/receipts?download=true`. Each row identifies a
+robot run and may contain a research identity and weight samples. Older runs
+retain their original evidence. The export is a review index and does not
+contain camera recordings or training episodes.
+
+A missing weight remains unavailable even when transport succeeds. The worker
+forwards the existing scale samples, timestamps, profile, connection and sequence
+numbers. Analysis links a physical transfer to the approved CAS receipt only for
+matching run, specimen, cycle and gross frames. The serial owner still supplies
+the reviewed tare and gross evidence for net mass. No extra scale commands,
+robot movements or camera captures are requested.
+
+## Service status and datasets
+
+`GET /api/manipulation/services` reports the console, MoveIt scene, controller,
+vision, workcell and Isaac scene separately. Inspect the execution source, layout
+revision and bed revision. A stale heartbeat is not evidence that a device is
+ready. If the console has exited while planning remains connected, use **Task
+console → Start** with its prior mode. Offline task names are read-only. A console
+restart neither enables torque nor resolves an unknown motion outcome.
+
+The host service tools use the system Python and process-bound termination.
+LeRobot teleoperation and recording are probed up to the device factory during
+manual updates. Dataset Manage accepts v2.1 or v3 sources. Use the same format
+within one merge. V3 edits run offline through the configured LeRobot environment.
+Delete Episodes creates a compacted copy. Data verification reads each shared
+Parquet shard once.
+
+## Current Deployment Scope — 2026-12-12
 
 The consolidated source and endpoint-based GUI are implemented. The existing
 AX4LAB web process serves the new workspace/API. The local active profile still
@@ -144,6 +219,19 @@ calibration and motion algorithms were retained. CLI/control-container cutover
 and physical per-arm acceptance have **not** been performed while that control
 session remains active. Repository integration must not be reported as physical
 runtime replacement.
+
+The web checkout on port 7861 serves the bridge, task workspace, CAS
+`mass-window` endpoint and Analysis source reader. The endpoint reads existing
+frames from the serial owner. Only an already approved, scoped source can feed
+an SEA objective. This deployment does not add a production approval path.
+The matching logic was tested with isolated fixtures. No physical transfer or
+new scale reading was used to verify deployment.
+
+The managed workspace and standalone task console use the same English UI
+build. After a UI update, check the asset names and API base on each host.
+English display mappings preserve stored task definitions and revisions.
+See the [workspace guide](../../docs/gui/gui.md) and
+[serial guide](../../docs/gui/serial_communication.md).
 
 ## Shared LeRobot Environment and Manual Updates
 

@@ -1,4 +1,20 @@
 ui:
+  live:
+    version: 1
+    slots:
+    - id: robot_pose
+      renderer: robot_pose
+      span: 6
+      inputs: [manipulation.joints]
+      subscriptions: [robot.telemetry]
+    - id: tracking
+      renderer: tracking
+      span: 6
+      inputs: [manipulation.targets]
+      when: {fact: motion.policy, equals: true}
+      subscriptions: [robot.telemetry]
+    attention:
+    - {checkpoint: inference_started, view: report}
   short: MAN
   icon: /static/live_gui_icons/manipulation_agent.svg
   report_title: Manipulation Agent

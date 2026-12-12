@@ -4,8 +4,9 @@ const submit = form.querySelector('button');
 const revision = document.querySelector('#revision');
 const measurement = document.querySelector('#measurement');
 const results = document.querySelector('#results');
+const columns = Array.from(document.querySelectorAll('thead th'), th => th.textContent);
 const error = document.querySelector('#error');
-const names = {scale: '저울', printer_left: '왼쪽 프린터', printer_right: '오른쪽 프린터'};
+const names = {scale: 'Scale', printer_left: 'Left printer', printer_right: 'Right printer'};
 const active = new Set(['queued', 'capturing', 'measuring', 'saving']);
 let status;
 let submitting = false;
@@ -15,7 +16,7 @@ async function request(options) {
   const response = await fetch(url, options);
   const value = await response.json();
   if (!response.ok) {
-    throw Error(typeof value.detail === 'string' ? value.detail : '정렬 요청을 처리할 수 없습니다.');
+    throw Error(typeof value.detail === 'string' ? value.detail : 'Could not process alignment request.');
   }
   return value;
 }
@@ -39,19 +40,27 @@ function format(value, unit) {
   return Number.isFinite(value) ? `${value.toFixed(1)} ${unit}` : '—';
 }
 
+// Older scene owners and stored alignments can return Korean diagnostics.
+function alignmentText(value) {
+  if (!value) return value;
+  return value.replaceAll('프린터 RGB-D 정합 후보가 하단 본체와 일치하지 않습니다', 'RGB-D alignment does not match the lower printer housing')
+    .replaceAll('책상 높이 갱신', 'Desk height updated').replaceAll('베드 높이', 'Bed height')
+    .replaceAll('위치', 'Position').replaceAll('베드', 'Bed');
+}
+
 function render(value) {
   const {job, devices, environments} = value;
   const sceneStatus = Object.entries(environments).map(([name, scene]) => {
     const label = name === 'moveit' ? 'MoveIt' : 'Isaac Sim';
-    if (scene.current) return `${label} 배치 반영 · 베드 ${scene.beds_current ? '반영' : '대기'}`;
-    const applied = scene.state === 'pending' ? '반영 중' : '미반영';
+    if (scene.current) return `${label} layout applied · bed ${scene.beds_current ? 'applied' : 'pending'}`;
+    const applied = scene.state === 'pending' ? 'applying' : 'not applied';
     return `${label} ${applied}`;
   });
-  revision.textContent = [`배치 r${value.revision}`, `베드 b${value.bed_revision}`, ...sceneStatus].join(' · ');
+  revision.textContent = [`Layout r${value.revision}`, `Bed b${value.bed_revision}`, ...sceneStatus].join(' · ');
   measurement.textContent = job
-    ? [job.revision ? `최근 측정 배치 r${job.revision}` : '',
-      Number.isInteger(job.bed_revision) ? `베드 b${job.bed_revision}` : '', job.message].filter(Boolean).join(' · ')
-    : '저장된 측정 결과가 없습니다.';
+    ? [job.revision ? `Last measurement r${job.revision}` : '',
+      Number.isInteger(job.bed_revision) ? `Bed b${job.bed_revision}` : '', alignmentText(job.message)].filter(Boolean).join(' · ')
+    : 'No saved measurements.';
   results.replaceChildren(...Object.entries(names).map(([id, label]) => {
     const row = document.createElement('tr');
     const entity = devices[id];
@@ -63,20 +72,23 @@ function render(value) {
     let position = '—';
     if (fit) {
       const accepted = fit.pose_accepted ?? fit.accepted;
-      position = accepted ? '채택' : '기존 위치 유지';
+      position = accepted ? 'Accepted' : 'Previous position retained';
       if (accepted && Number.isFinite(fit.fit?.rmse_mm)) {
         position += ` · RMSE ${format(fit.fit.rmse_mm, 'mm')}`;
       } else if (!accepted && (fit.reason || fit.fit?.issues?.length)) {
-        position += ` · ${(fit.reason || fit.fit.issues[0]).split(';')[0]}`;
+        position += ` · ${alignmentText(fit.reason || fit.fit.issues[0]).split(';')[0]}`;
       }
     }
     const tracking = entity?.bed_tracking;
     const bed = id === 'scale' ? '—' : tracking?.state === 'tracking'
-      ? `관측 중 · ${format(tracking.observed_down_mm, 'mm 하강')}`
-      : '마지막 베드 높이 유지';
-    for (const [index, text] of [label, saved, format(entity?.bed_down_mm, 'mm 하강'), position, bed].entries()) {
+      ? `Tracking · ${format(tracking.observed_down_mm, 'mm down')}`
+      : 'Last bed height retained';
+    for (const [index, text] of [label, saved, format(entity?.bed_down_mm, 'mm down'), position, bed].entries()) {
       const cell = document.createElement(index === 0 ? 'th' : 'td');
       if (index === 0) cell.scope = 'row';
+      else cell.dataset.label = columns[index];
+      if (index === 3 && fit) cell.dataset.result = (fit.pose_accepted ?? fit.accepted) ? 'accepted' : 'held';
+      if (index === 4 && id !== 'scale') cell.dataset.result = tracking?.state === 'tracking' ? 'accepted' : 'held';
       cell.textContent = text;
       row.append(cell);
     }

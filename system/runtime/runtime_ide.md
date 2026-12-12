@@ -197,7 +197,7 @@ routes are separate from the module-owned Live report.
 Validate and Compile display **Applied**, **Draft**, **Add** and **Remove**
 owner lists before a graph is applied. The preview uses the same graph-linked
 owner catalog as ORC; it neither queries equipment nor activates the draft.
-Save Version uses the validated graph activation path.
+Save & Apply uses the validated graph activation path.
 
 | State/action | Result |
 |---|---|
@@ -336,15 +336,15 @@ See the [GUI structure guide](gui/visual_structure.md) for navigation and captur
 | Surface | Operator purpose | Primary API/state | Persisted change | Highest possible effect |
 |---|---|---|---|---|
 | Header and top bar | Identify run, stage, agent, elapsed time, health; pause/resume/stop | `/api/state`, `/api/runs/{run_id}`, run-control endpoints | Runtime events/state; no config write | Active run control |
-| Main System tab and graph canvas | Inspect and edit node positions, logical transitions, routes, and module attachment in a draft | `/api/graphs`, `/api/graphs/{graph_id}` | None until Save Version | Draft configuration only |
+| Main System tab and graph canvas | Inspect and edit node positions, logical transitions, routes, and module attachment in a draft | `/api/graphs`, `/api/graphs/{graph_id}` | None until Save & Apply | Draft configuration only |
 | Validate / Compile | Check schema, registry, handler signature, route, dispatch, and safety consistency | `POST /api/graphs/{graph_id}/validate-draft` (current Validate and Compile buttons), dedicated `/validate` and `/compile` APIs also exist | `graph.compiled` or `graph.validation_failed` event | No stage/device execution |
 | Dry Run | Simulate transition sequence and expose effective graph/module handlers | `POST /api/graphs/{graph_id}/dry-run` | Draft evidence only for supplied drafts; in-memory gate record for active config | Non-device simulation |
-| Save Version / Versions | Create immutable graph version and activate current IDE graph | `PUT /api/graphs/{graph_id}` with `activate=true`; version list/read APIs | `memory/graph_versions/<graph_id>/*.yaml`; active `graphs/configs/*.yaml` | Changes next run target; no run by itself |
+| Save & Apply / Versions | Create immutable graph version and activate current IDE graph | `PUT /api/graphs/{graph_id}` with `activate=true`; version list/read APIs | `memory/graph_versions/<graph_id>/*.yaml`; active `graphs/configs/*.yaml` | Changes next run target; no run by itself |
 | Activation checklist and run launcher | Show validation/compile/dry-run/save readiness and select mode/backend/fault inputs | dry-run gate, graph run, runtime model/backend APIs | Run record and runtime events | Test or explicitly gated live run |
 | Module editor | Edit module step order, handlers, prompts, tools, LLM hints, retry/timeout, and safety config | `/api/modules/{module_id}/*` | `memory/module_versions/`; active `module.yaml` when activated | Alters module behavior on an attached future run |
 | Infra and bridge descriptor editor | Inspect normalized bridge contracts and add a custom action descriptor | `GET /api/bridges`, `POST /api/bridges/{bridge_id}/actions` | Versioned graph metadata | Descriptor/workspace handoff only |
 | Bottom dock inspector | Inspect node, agent, device, metrics, readiness, approvals, timeline, artifacts, replay, and logs | run/state/event/artifact/approval APIs and SSE | Approval/event records; no config unless a separate edit is applied | Observation plus bounded run/approval control |
-| Import / Export YAML | Exchange a graph draft | export/import APIs | Import stays a checked draft until Save Version | No activation on import |
+| Import / Export YAML | Exchange a graph draft | export/import APIs | Import stays a checked draft until Save & Apply | No activation on import |
 
 The visible graph selector and `Load Graph` button are intentionally hidden.
 The fixed `Main System` tab is the normal entry. Workspace graph configs remain
@@ -452,7 +452,7 @@ dependencies before any dispatch. Accepted and review branches have distinct
 prerequisites; each terminal must produce a fresh owner result. Existing stage-level admission, Guardian,
 handoff and archive policies stay outside and around the internal graph.
 
-Save Version uses the existing module API; busy activation remains rejected.
+Save & Apply uses the existing module API; busy activation remains rejected.
 Running definitions are pinned. GET/reload obtains backend edits and protects
 dirty local drafts. The structural Dry Run previews declared routes without
 calling the owner functions; execution verification is a separate test.
@@ -639,6 +639,29 @@ not proof that any live run or safety gate is effective.
 
 ## Versioning, Save, and Activation
 
+**Open** identifies the selected editor, not the running configuration.
+**Draft** marks local edits. In Run Launcher compare the loaded graph revision
+with the recorded run revision. The IDE sends the full loaded graph digest
+and attached module digests when starting a run. If another window changed
+the target, reload and review it. Test, Replay, Fault Injection, and Live use
+the selected mode; only Live asks for device confirmation. Replay reads the
+last completed trace. It never makes the historical run the control target.
+
+**Versions** follows the selected graph or module. Opening a version replaces
+only the draft. Applying a Knowledge or Guardian plan writes only the plan
+to the installed module; other edits require their own Save & Apply.
+Exporting an edited package recalculates owned bindings and retains shared
+bridge requirements until the last owner is removed.
+
+On Main System, **Execution** shows default routes and branches for selected
+or active stages. Add control, device or evidence links, or choose **All links**.
+These are view filters. Select a module and press Enter to open it.
+Dropping an installed module calls `POST /api/graphs/{id}/attach-stage` to
+prepare the dispatch and step-complete edges in memory. Connect the logical
+routes before validating. An executable agent handler owns one stage;
+non-executing sidecars do not register a second handler. A valid catalog
+signature alone does not verify a physical action.
+
 ### Experimental Package drafts
 
 The toolbar's **Export Package** and **Import Package** controls exchange an
@@ -704,7 +727,7 @@ of the inspected tab; bridge browsing does not disable operator stop controls.
 
 `GraphVersionStore` writes immutable snapshots under
 `memory/graph_versions/<graph_id>/` and atomically replaces the selected active
-graph YAML when `activate=true`. The current IDE `Save Version` control sends
+graph YAML when `activate=true`. The current IDE `Save & Apply` control sends
 `PUT /api/graphs/{graph_id}` with `activate=true`.
 
 The backend:
@@ -761,7 +784,7 @@ Use this order for a normal graph change:
    the intended canvas.
 6. **Dry-run the draft.** Check the sequence, next-stage decisions, module
    runtime, tools, and handlers. This is evidence for the draft only.
-7. **Save Version.** The main IDE control validates again, creates a version,
+7. **Save & Apply.** The main IDE control validates again, creates a version,
    activates the graph, and records the exact active digest. Recheck the
    activation checklist and version result.
 8. **Choose run mode.** Prefer test for configuration exercise. Replay or
@@ -845,7 +868,11 @@ The module canvas still derives node status and its scoped node event list from
 `ax4lab.execution_trace.v1` graph traces for the current revision and invocation.
 The ten installed graph owners emit `execution.task.*` for bound invocations;
 an admitted Design decision child also carries a receipt in the Design report.
-After refresh, `GET /api/runs/{run_id}` returns redacted `task_snapshots`.
+After refresh, Runtime Panels → Harness tasks uses
+`GET /api/runs/{run_id}?tasks_only=true` for redacted `task_snapshots`.
+The IDE shows up to 200 recent attempts, grouped in the summary by status.
+The expanded list identifies the cycle, owner, node, task and parent.
+Selecting a timeline entry changes the inspection target, not the live stage.
 Live metadata takes precedence over durable rows. After restart an unfinished
 durable row is reported as interrupted; inspection schedules no work. This
 run read is not a task control, durable SSE cursor or equipment-stop indicator.

@@ -42,6 +42,8 @@ class PrintCheckStore:
             with record_path.open('x', encoding='utf-8') as stream:
                 json.dump(record, stream, indent=2, allow_nan=False)
             return record
+        except DesignError:
+            raise
         except (OSError, ValueError, KeyError, TypeError) as exc:
             raise DesignError('unavailable', str(exc)) from exc
         finally:
@@ -49,12 +51,20 @@ class PrintCheckStore:
 
     def results(self, stl):
         records = []
+        sha256 = None
         for path in sorted(self.root.glob('*.json'), key=lambda p:p.stat().st_mtime, reverse=True)[:20]:
-            record = json.loads(contained(self.root,path).read_text())
             try:
-                current = bool(self.checker and record['identity']['geometry_sha256'] == file_digest(stl)
+                record = json.loads(contained(self.root,path).read_text())
+                if not isinstance(record, dict):
+                    continue
+            except (ValueError, OSError):
+                continue
+            try:
+                if sha256 is None:
+                    sha256 = file_digest(stl)
+                current = bool(self.checker and record['identity']['geometry_sha256'] == sha256
                     and record['identity']['profile_fingerprint'] == self.checker.fingerprint(record['identity']['profile_id']))
-            except (OSError, ValueError, KeyError): current = False
+            except (OSError, ValueError, KeyError, TypeError): current = False
             records.append({**record, 'current':current})
         return records
 

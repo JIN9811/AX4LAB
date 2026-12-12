@@ -25,6 +25,12 @@ the same synthetic candidate through both protocols: native used two model
 responses and JSON used three. No specimen finalization, experiment run,
 printer, robot or UTM action was invoked.
 
+This source-checkout evidence was ported into the operating checkout on
+2026-12-07 KST from documentation revision `2d1ad55`. The measurements below
+belong to the dedicated 4096-context, 2 GiB KV-cache probe described here;
+they are not measurements of the current full-capacity operating model or
+proof that the operating service has loaded the native implementation.
+
 ## Question and scope
 
 Can the existing Design owner use provider-native calls, batch independent

@@ -144,6 +144,12 @@ It performs no polling, subscriptions, DOM mutation, or hardware actions.
     }
 
     function renderDesignSpace(screenReport, selected = {}, plannedPoints = [], report = {}) {
+      const view = global.AX4LABLivePresentation;
+      const layout = view?.current();
+      if (layout?.coordinates?.length && !view.nativePlot(layout, null)) {
+        return view.series(layout, [...(report.state?.experiment_evaluations || []),
+          ...plannedPoints, ...(screenReport.candidate_board?.candidate_ledger || []), selected]);
+      }
       const geometryRequest = geometryRequestFrom(selected, screenReport, report);
       if (geometryRequest) {
         const rows = [
@@ -227,11 +233,10 @@ It performs no polling, subscriptions, DOM mutation, or hardware actions.
       evaluations.forEach(item=>merge(item, true));
       if (fallback) merge(fallback, true);
       if (selectedId) merge({...selected,candidate_id:selectedId});
-      const rows = [...byId.values()];
       const roleGeometryRequest = geometryRequestFrom(selected, screenReport, designReport, report);
-      const rowGeometryRequest = row => geometryRequestFrom(row) ||
-        (roleGeometryRequest && (row.candidate_id === selectedId || rows.length === 1) ? roleGeometryRequest : null);
-      const catalogGeometry = rows.some(row => rowGeometryRequest(row));
+      const view = global.AX4LABLivePresentation;
+      const layout = view?.current();
+      const axes = layout?.coordinates?.length && !view.nativePlot(layout, null) ? layout.coordinates : null;
       const state = report.state || {};
       const observations = (state.experiment_evaluations || []).filter(item => item &&
         (!item.run_id || item.run_id === state.run_id) &&
@@ -239,13 +244,20 @@ It performs no polling, subscriptions, DOM mutation, or hardware actions.
         item.ok !== false && item.status !== 'analysis_blocked' &&
         item.objective?.metric_name && item.objective?.unit &&
         finiteNumber(item.objective_score) !== null);
+      // A compact point can carry measurements before the owner ledger is available.
+      if (axes && !byId.size) observations.forEach(item => merge({...item, status:"measured"}));
+      const rows = [...byId.values()];
+      const rowGeometryRequest = row => geometryRequestFrom(row) ||
+        (roleGeometryRequest && (row.candidate_id === selectedId || rows.length === 1) ? roleGeometryRequest : null);
+      const catalogGeometry = rows.some(row => rowGeometryRequest(row));
       const measuredObservation = row => {
         const ids = new Set([row.specimen_id, row.candidate_id].filter(Boolean));
         let measured = [...observations].reverse().find(item=>ids.has(item.candidate_id) || ids.has(item.specimen_id));
         // Planned LHS/BO IDs differ from fabricated specimen IDs. Match only
         // a unique, same-run observation at the exact two-variable point.
         if (!measured && /^(lhs|bo)-candidate-/.test(row.candidate_id || '')) {
-          const matches = observations.filter(item=>['cell_size_mm','wall_thickness_mm'].every(key=>{
+          const keys = axes ? axes.map(a=>a.key) : ['cell_size_mm','wall_thickness_mm'];
+          const matches = observations.filter(item=>keys.every(key=>{
             const a=finiteNumber(row.parameters?.[key] ?? row[key]);
             const b=finiteNumber(item.parameters?.[key] ?? item.metrics?.[key]);
             return a !== null && b !== null && Math.abs(a-b) <= 1e-6;
@@ -279,7 +291,9 @@ It performs no polling, subscriptions, DOM mutation, or hardware actions.
         const counts = checks.reduce((acc, item) => {const key=item.status || 'unassessed'; acc[key]=(acc[key]||0)+1; return acc;}, {});
         return `${e.validity?.status || 'Not evaluated'} · ${Object.entries(counts).map(([key,count])=>`${count} ${key}`).join(', ')}${e.constraint_margins?.length ? '' : ' · selection-time checks'}`;
       };
-      const headers = catalogGeometry
+      const headers = axes
+        ? ["Candidate", ...axes.map(view.label), "Progress", "Constraints", "Mass", "Performance evidence"]
+        : catalogGeometry
         ? ["Candidate", "Geometry", "Representation", "Size XYZ (mm)", "Parameters", "Progress", "Constraints", "Mass", "Performance evidence"]
         : ["Candidate", "Cell size (mm)", "Wall (mm)", "Progress", "Constraints", "Mass", "Performance evidence"];
       return '<div class="dsn-comparison-scroll" tabindex="0" role="region" aria-label="Candidate comparison">' + evidenceTable(headers, rows.map(row=>{
@@ -291,6 +305,7 @@ It performs no polling, subscriptions, DOM mutation, or hardware actions.
           mass(row),
           performance(row)
         ];
+        if (axes) return [identity, ...view.values(axes,{...row,geometry_request:rowGeometryRequest(row)}), ...evidence];
         if (catalogGeometry) {
           const request = rowGeometryRequest(row) || {};
           return [
@@ -321,14 +336,17 @@ It performs no polling, subscriptions, DOM mutation, or hardware actions.
 
     function renderBriefCard(brief, objective, hypothesis, spec, prior, material = {}, manufacturability = {}, selected = {}) {
       const constraints = Array.isArray(brief.success_criteria) ? brief.success_criteria.slice(0, 3) : [];
-      const goal = brief.hypothesis || hypothesis.statement || objective.statement || spec.objective || "Objective pending.";
+      const layout = global.AX4LABLivePresentation?.current();
+      const current = key => ["run", "recorded"].includes(layout?.source)
+        ? layout.fields?.find(field => field.key === key)?.value : null;
+      const goal = brief.hypothesis || hypothesis.statement || objective.statement || spec.objective || current("active_goal") || "Objective pending.";
       return `
     <div class="ar-design-brief-layout">
       ${renderDashboardRows([
-        ["Metric", brief.primary_metric || objective.primary_metric || spec.objective_type || "-"],
-        ["Test", spec.specimen_type || spec.specimen_kind || "compression"],
+        ["Metric", brief.primary_metric || objective.primary_metric || spec.objective_type || current("metric_name") || "-"],
+        ["Test", spec.specimen_type || spec.specimen_kind || "-"],
         ["Standard", spec.standard || spec.test_standard || "-"],
-        ["Material", material.material || brief.material || spec.material || spec.material_family || "-"],
+        ["Material", material.material || brief.material || spec.material || spec.material_family || current("material") || "-"],
         ["Printer", manufacturability.printer_model || spec.printer_model || "-"],
         ["Selected", selected.candidate_id || spec.candidate_id || "-"],
         ["Priors", prior.prior_count || 0],
@@ -384,17 +402,18 @@ It performs no polling, subscriptions, DOM mutation, or hardware actions.
 
     function renderHandoffCard(handoff, selected, material, spec, artifactLedger = []) {
       const missing = Array.isArray(handoff.missing_required_fields) ? handoff.missing_required_fields : [];
-      const ready = handoff.required_fields_present !== false && !missing.length;
+      const ready = handoff.required_fields_present === true && !missing.length;
+      const unknown = handoff.required_fields_present == null && !missing.length;
       return `
     <div class="ar-design-handoff-layout">
       <div class="ar-design-handoff-main">
-        <span class="tone-${ready ? "success" : "warning"}">${ready ? "Ready" : "Needs Input"}</span>
+        <span class="tone-${ready ? "success" : "warning"}">${ready ? "Ready" : unknown ? "Not recorded" : "Needs Input"}</span>
         <strong>${escapeHtml(compactText(handoff.authoritative_candidate_id || selected.candidate_id || spec.candidate_id || "-", 34))}</strong>
         <em>${escapeHtml(compactText(handoff.authoritative_specimen_id || selected.specimen_id || spec.specimen_id || "-", 44))}</em>
       </div>
       <div class="ar-design-metric-strip">
         <span><b>Next</b>SPC</span>
-        <span><b>Status</b>${escapeHtml(handoff.packet_status || (ready ? "ready" : "blocked"))}</span>
+        <span><b>Status</b>${escapeHtml(handoff.packet_status || (ready ? "ready" : unknown ? "unknown" : "blocked"))}</span>
         <span><b>Profile</b>${escapeHtml(compactText(material.printer_profile || spec.printer_profile || "-", 18))}</span>
         <span><b>Evidence</b>${escapeHtml(`${Array.isArray(artifactLedger) ? artifactLedger.length : 0} files`)}</span>
       </div>
@@ -513,8 +532,8 @@ It performs no polling, subscriptions, DOM mutation, or hardware actions.
       return `
     ${services.renderDashboardCard("Experiment Contract", renderer.renderBriefCard(brief, objective, hypothesis, spec, prior, material, manufacturability, selected), { span: 3, tone: "design", eyebrow: "mission input", className: "ar-design-reference-card ar-design-brief-card" })}
     ${services.renderDashboardCard("Generated Specimens", services.renderDesignCandidateCards(screenReport, designReport, report, { renderEvidence: renderer.renderEvidence }), { span: 9, tone: "design", eyebrow: "built specimen log", className: "ar-design-reference-card ar-design-candidates-card", meta: `${services.renderRuntimeValue(generatedCount)} built / ${services.renderRuntimeValue(validCount)} usable / ${services.renderRuntimeValue(previewCount)} previews` })}
-    ${services.renderDashboardCard("Design Space", renderer.renderDesignSpace(screenReport, selected, plannedPoints, report), { span: 4, tone: "metrics", eyebrow: "recorded variables", className: "ar-design-reference-card ar-design-sweep-card" })}
-    ${services.renderDashboardCard("Candidate Comparison", renderer.renderExpectedPerformance(screenReport, designReport, selected, [...plannedPoints.map((point,index)=>({...point,candidate_id:point.candidate_id || point.id || `LHS ${index+1}`,status:point.status || 'planned'})), ...candidateRows, ...specimenRows], report), { span: 4, tone: "metrics", eyebrow: "recorded candidate evidence", className: "ar-design-reference-card ar-design-performance-card" })}
+    ${services.renderDashboardCard("Design Space", renderer.renderDesignSpace(screenReport, selected, plannedPoints, report), { liveSlot:"design_space", span: 4, tone: "metrics", eyebrow: "recorded variables", className: "ar-design-reference-card ar-design-sweep-card" })}
+    ${services.renderDashboardCard("Candidate Comparison", renderer.renderExpectedPerformance(screenReport, designReport, selected, [...plannedPoints.map((point,index)=>({...point,candidate_id:point.candidate_id || point.id || `LHS ${index+1}`,status:point.status || 'planned'})), ...candidateRows, ...specimenRows], report), { liveSlot:"candidate_comparison", span: 4, tone: "metrics", eyebrow: "recorded candidate evidence", className: "ar-design-reference-card ar-design-performance-card" })}
     ${services.renderDashboardCard("Constraint Check", renderer.renderManufacturabilityCard(screenReport, designReport, selected, spec, material, specimenRows.length ? specimenRows : candidateRows), { span: 4, tone: (spec.design_evaluation || screenReport.design_evaluation || designReport.design_evaluation)?.validity?.status === "pass" ? "success" : "warning", eyebrow: "design checks", className: "ar-design-reference-card ar-design-manufacturing-card" })}
     ${services.renderDashboardCard("Active Handoff", renderer.renderHandoffCard(handoff, selected, material, spec, artifactLedger), { span: 12, tone: handoff.required_fields_present === false || rejected.length ? "warning" : "success", eyebrow: "dsn -> spc", className: "ar-design-reference-card ar-design-handoff-card" })}
   `;

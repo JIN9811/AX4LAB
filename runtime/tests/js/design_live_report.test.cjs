@@ -39,6 +39,21 @@ const renderer = api.createLiveReportRenderer({
   designCandidateDirectCaptureUrl: () => "",
 });
 
+const presentation = require('../../web/static/live_presentation.js');
+context.window.AX4LABLivePresentation = {...presentation,current:()=>({
+  run_id:'run-a', source:'recorded',coordinates:[{key:'spoke_count',unit:'count'}],
+  fields:[{key:'active_goal',value:'Minimize mass'},{key:'metric_name',value:'SEA'}]})};
+const recordedBrief = renderer.renderBriefCard({}, {}, {}, {}, {});
+assert.match(recordedBrief, /Minimize mass/);
+assert.match(recordedBrief, /SEA/);
+assert.doesNotMatch(recordedBrief, /compression/);
+const recordedComparison = renderer.renderExpectedPerformance({}, {}, {}, [], {state:{
+  run_id:'run-a',experiment_evaluations:[{candidate_id:'sample',parameters:{spoke_count:12},
+    source:'analysis_agent',objective:{unit:'J/g',metric_name:'SEA'},objective_score:5.6}]}});
+assert.match(recordedComparison, /sample/);
+assert.match(recordedComparison, /5.6 J\/g/);
+delete context.window.AX4LABLivePresentation;
+
 const adaptedEvidence = {
   schema: "design_evaluation.v1",
   scope: "adapted_spec_unassessed",

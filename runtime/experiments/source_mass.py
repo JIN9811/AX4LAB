@@ -34,6 +34,27 @@ def scope(state, ctx, compiled):
                            'contract_digest': saved['contract_digest'], 'selection': window['selection']}
 
 
+def matching_transfer(execution, identity, mass):
+    """Link matching gross frames only. The reviewed CAS receipt owns the net mass."""
+    if not isinstance(execution, dict) or mass.get('source') != 'received':
+        return None
+    run = execution.get('receipt') or {}
+    research = run.get('research') or {}
+    if (not run.get('robot_run_id') or run['robot_run_id'] != execution.get('robot_run_id')
+            or run.get('mode') != 'planning' or run.get('plan_only') or run.get('status') != 'SUCCEEDED'
+            or research.get('target') != 'physical' or research.get('loop_id') != f"loop-{identity['loop_count']}"
+            or any(research.get(k) != identity[k] for k in ('run_id', 'experiment_id', 'specimen_id'))):
+        return None
+    selection = mass['selection']
+    for sample in (run.get('measurements') or {}).values():
+        if (sample.get('measurement_state') == 'measured' and sample.get('job_id')
+                and sample.get('weight_sequences') == selection['gross']
+                and all(sample.get('scale_' + key) == selection[key] for key in ('profile_id', 'session_id', 'revision'))):
+            return {**{k: run[k] for k in ('robot_run_id', 'task_id', 'revision', 'xml_sha256')},
+                    'job_id': sample['job_id'], 'gross_sequences': selection['gross']}
+    return None
+
+
 def received_mass(state, ctx, compiled):
     root, context, binding = scope(state, ctx, compiled)
     runtime = ctx.tools.resource('equipment_runtime')
@@ -71,7 +92,9 @@ def received_mass(state, ctx, compiled):
     if mass.get('selection') != binding['selection'] or mass.get('unit') != 'kg' or sea.number(mass.get('net_kg')) <= 0:
         raise ValueError('Invalid source-specific CAS mass receipt')
     state.run_metadata['analysis_mass_receipt'] = record['execution_id']
+    transfer = matching_transfer(state.run_metadata.get('mtc_execution'), binding['identity'], mass)
     return {'context': context, 'binding': binding, 'mass': mass, 'execution_id': record['execution_id'],
+            'transfer': transfer,
             'sha256': record['completion']['sha256'], 'root': root}
 
 

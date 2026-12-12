@@ -33,6 +33,7 @@ import re
 import shutil
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from functools import wraps
 from datetime import datetime, timezone
 from itertools import islice
 from pathlib import Path
@@ -58,6 +59,7 @@ from app import session_context, session_context_window
 from app.planning_evidence import EvidenceRecall, document_span, recent_origins
 from fastapi import HTTPException
 from app.planning_setup import project_setup, propose_from_chat, planning_decision_settings
+from app.live_presentation import current_facts, observation_axes, observation_parameters, pin_presentation
 from orchestrator.experimental_setup import SetupStore, SetupConflict, SetupValidationError
 from orchestrator.setup_application import SetupApplication, pending_setup_blocks
 from orchestrator.handoff_boundary import review_handoff, authorization_scope, authorization_matches
@@ -166,6 +168,36 @@ class PlanningModuleApprovalPending(RuntimeError):
     """The execution loop produced a pending gate for the current stage."""
 
 
+def _execution_entry(method):
+    """Reserve one admission on the controller loop, never queue another start or a stop."""
+    @wraps(method)
+    async def enter(self, *args, **kwargs):
+        if self._admitting_execution or self._error_resume_lock.locked():
+            return {"ok": False, "status": "busy", "failure_code": "EXECUTION_ADMISSION_BUSY",
+                    "run_id": self._state.run_id, "message": "Execution admission already in progress."}
+        self._admitting_execution = True
+        try:
+            return await method(self, *args, **kwargs)
+        finally:
+            self._admitting_execution = False
+    return enter
+
+
+def _reserve_run_start(method):
+    """Claim the single controller before the first await, including setup and PLC checks."""
+    @wraps(method)
+    async def admit(self, *args, **kwargs):
+        if self._run_starting or (self._run_task and not self._run_task.done()):
+            return {"ok": False, "message": "Run already active."}
+        # The scheduled planning task already owns the controller for its lifetime.
+        self._run_starting = asyncio.current_task() is not self._planning_handoff_task
+        try:
+            return await method(self, *args, **kwargs)
+        finally:
+            self._run_starting = False
+    return admit
+
+
 class MainController:
     """Stateful controller for orchestrator execution and event fanout."""
 
@@ -214,6 +246,8 @@ class MainController:
         self._trace = RunTrace(max_events=int(deps.system_config.get("event_buffer_size", 300)))
         self._event_queues: set[asyncio.Queue[dict[str, Any]]] = set()
         self._run_task: asyncio.Task[None] | None = None
+        self._admitting_execution = False
+        self._run_starting = False
         self._active_graph_id = "atr_closed_loop"
         self._active_graph_config_path: Path | None = None
         self._deps.agent_registry.bind_activation(
@@ -266,7 +300,7 @@ class MainController:
             mode=mode,
             stage=Stage.IDLE,
             active_goal="",
-            device_health={"printer": "ready", "camera": "ready", "robot": "ready", "utm": "ready"},
+            device_health={},
             run_metadata=self._runtime_profile(),
             retry_counters={},
             fault_injection={"fault": "none", "stage": ""},
@@ -968,6 +1002,7 @@ class MainController:
             "agent", "agent_id", "node_id", "module_id", "stage", "status", "mode", "ok",
             "from_stage", "to_stage",
             "attention_id", "checkpoint", "view_action", "presentation_only", "loop_index", "invocation_id",
+            "specimen_id", "layout_digest",
             "workspace", "workflow", "step", "detail", "surface", "visibility",
             "tool", "tool_name", "requested_tool", "program_id", "check_id",
             "sequence_id",
@@ -1130,7 +1165,12 @@ class MainController:
         review_sink = getattr(self, "review_event_sink", None)
         if review_sink is not None:
             try:
-                review_sink(event)
+                state = self._state
+                layout = state.run_metadata.get("live_presentation")
+                if layout and (event.get("run_id") or (event.get("state") or {}).get("run_id")) == state.run_id:
+                    review_sink({**event, "_review_layout": layout, "_review_facts": current_facts(state)})
+                else:
+                    review_sink(event)
             except Exception:
                 pass  # Archival failure cannot change the experiment outcome.
         compact_event = self._compact_event_for_buffer(event)
@@ -2083,19 +2123,21 @@ class MainController:
                 "json": str(self._logger_bundle.json_log_path),
                 "summary": str(self._logger_bundle.summary_log_path),
             },
-            "is_running": bool(self._run_task and not self._run_task.done()) or self._planning_handoff_active(),
+            "is_running": self._run_starting or bool(self._run_task and not self._run_task.done()) or self._planning_handoff_active(),
             "agents": self._deps.agent_registry.active_names(),
         }
 
     def display_snapshot(self) -> dict[str, Any]:
         """Read-only UI projection; never serialize the full experiment state."""
+        graph = self._state.run_metadata.get("runtime_graph") or {}
         return {
+            "run_graph": {k: graph[k] for k in ("graph_id", "graph_hash", "graph_version") if k in graph},
             "state": self._planning_state_payload(),
             "runtime": self._runtime_profile(),
             "logs": {"run_dir": str(self._logger_bundle.run_dir),
                      "json": str(self._logger_bundle.json_log_path),
                      "summary": str(self._logger_bundle.summary_log_path)},
-            "is_running": bool(self._run_task and not self._run_task.done()) or self._planning_handoff_active(),
+            "is_running": self._run_starting or bool(self._run_task and not self._run_task.done()) or self._planning_handoff_active(),
             "agents": self._deps.agent_registry.active_names(),
         }
 
@@ -3885,6 +3927,7 @@ class MainController:
             "mesh_faces",
         }
         allow_keys = {
+            "live_presentation_id",
             "active_safety_sources",
             "pending_specimen_input",
             "printer_wait_recovery",
@@ -3949,6 +3992,7 @@ class MainController:
             "latest_guardian_gate_decision",
             "latest_guardian_decision",
             "safe_stop_verified",
+            "guardian_health_observation",
             "safe_stop_confirmed",
             "safety_budget",
             "risk_budget",
@@ -4113,6 +4157,10 @@ class MainController:
         if not isinstance(state_json, dict):
             return {}
         metadata = state_json.get("run_metadata") if isinstance(state_json.get("run_metadata"), dict) else {}
+        compact_metadata = cls._compact_planning_run_metadata(metadata)
+        if "live_presentation_id" in compact_metadata:
+            compact_metadata["live_presentation_facts"] = current_facts(state_json)
+        axes = observation_axes(metadata.get("live_presentation"), state_json.get("run_id"))
         evaluations = state_json.get("experiment_evaluations") if isinstance(state_json.get("experiment_evaluations"), list) else []
         agent_status = state_json.get("agent_status") if isinstance(state_json.get("agent_status"), dict) else {}
         return {
@@ -4132,8 +4180,7 @@ class MainController:
                     **cls._planning_scalar_summary(item, keys=("run_id", "source", "tool", "fidelity", "specimen_id")),
                     "objective": cls._select_runtime_fields(item.get("objective", {}), ("metric_name", "unit", "name")),
                     "specimen_geometry": cls._select_runtime_fields(item.get("specimen_geometry", {}), ("mass_g", "mass_source", "mass_evidence")),
-                    "parameters": cls._select_runtime_fields(item.get("parameters") or item.get("metrics") or {},
-                        ("cell_size_mm", "wall_thickness_mm")),
+                    "parameters": observation_parameters(item, axes),
                 }
                 for item in evaluations[-256:] if isinstance(item, dict)
             ],
@@ -4141,7 +4188,7 @@ class MainController:
             "latest_observations": cls._planning_scalar_summary(state_json.get("latest_observations", {})),
             "latest_analysis": cls._planning_scalar_summary(state_json.get("latest_analysis", {})),
             "retry_counters": compact_runtime_payload(state_json.get("retry_counters", {})),
-            "run_metadata": cls._compact_planning_run_metadata(metadata),
+            "run_metadata": compact_metadata,
             "agent_status": compact_runtime_payload(agent_status),
             "fault_injection": compact_runtime_payload(state_json.get("fault_injection", {})),
             "is_paused": bool(state_json.get("is_paused", False)),
@@ -4164,7 +4211,13 @@ class MainController:
             for key, value in self._state.agent_status.items()
         }
         compact = self._compact_planning_state_for_display(state_json)
-        compact["setup"] = self._planning_setup_projection()
+        try:
+            compact["setup"] = self._planning_setup_projection()
+        except Exception:
+            # The next-run planning graph may be absent after restoring a run.
+            # Keep display controls readable; setup actions still validate independently.
+            compact["setup"] = {"status": "unavailable", "session_id": self._planning_session_id,
+                                "revision": None, "owners": [], "blocks": [], "current_run_values": {}}
         compact["pending_request"] = self._planning_pending_request()
         if ((compact["pending_request"] or {}).get("purpose") == "route_design"
                 or getattr(self, "_route_design_activity", None)):
@@ -4209,7 +4262,7 @@ class MainController:
         reset: bool = False,
     ) -> dict[str, Any]:
         """Prepare the shared controller state for the live GUI without starting hardware."""
-        if (self._run_task and not self._run_task.done()) or self._planning_handoff_active():
+        if self._admitting_execution or (self._run_task and not self._run_task.done()) or self._planning_handoff_active():
             return self.planning_snapshot()
         self._apply_inference_backend(backend)
         from app.planning_recovery import planning_mode
@@ -4820,6 +4873,8 @@ class MainController:
             }
         )
 
+    @_reserve_run_start
+    @_execution_entry
     async def start(
         self,
         *,
@@ -4836,8 +4891,9 @@ class MainController:
         graph_version_path: str = "",
     ) -> dict[str, Any]:
         """Start a new run if idle."""
-        if self._run_task and not self._run_task.done():
+        if self._runtime_followup_is_active({}) or self._planning_request_lock.locked():
             return {"ok": False, "message": "Run already active."}
+        revision = self._test_input_revision
         plc_rejection = await self._plc_service_start_rejection()
         if plc_rejection is not None:
             return plc_rejection
@@ -4863,6 +4919,8 @@ class MainController:
             setup_rejection = await self._setup_admission_rejection(self._retained_setup_hold())
             if setup_rejection is not None:
                 return setup_rejection
+        if revision != self._test_input_revision or self._state.emergency_stop_requested or self._active_safety_sources():
+            return {"ok": False, "status": "blocked", "message": "Control changed during admission."}
         self._active_graph_id = graph_id or "atr_closed_loop"
         self._active_graph_config_path = self._resolve_graph_config_path(graph_config_path)
         self._trace = RunTrace(max_events=int(self._deps.system_config.get("event_buffer_size", 300)))
@@ -4889,6 +4947,7 @@ class MainController:
             goal_rejection = self._research_goal_rejection()
             if goal_rejection is not None:
                 return goal_rejection
+            pin_presentation(self)
 
         await self.emit_runtime_event(
             event_type="run.created",
@@ -4907,6 +4966,8 @@ class MainController:
             },
         )
 
+        if revision != self._test_input_revision or self._state.emergency_stop_requested or self._active_safety_sources():
+            return {"ok": False, "status": "blocked", "message": "Control changed during admission."}
         if mode == Mode.REPLAY:
             self._run_task = asyncio.create_task(self._run_replay())
         else:
@@ -4932,44 +4993,52 @@ class MainController:
 
     async def resume(self) -> dict[str, Any]:
         """Resume only an existing task or a scope-verified recovery boundary."""
-        from app.resume_routing import dispatch
-        routed = await dispatch(self)
-        if routed is not None:
-            return routed
-        if self._state.stage == Stage.ERROR:
-            async with self._error_resume_lock:
-                if self._planning_handoff_active():
-                    return {"ok": True, "status": "already_resuming", "run_id": self._state.run_id}
-                if any(getattr(self._state, k) for k in ("stop_requested", "safe_stop_requested", "emergency_stop_requested")) or self._active_safety_sources():
-                    return {"ok": False, "status": "blocked", "message": "Use the existing safety recovery controls first."}
-                rejection = await self._plc_service_start_rejection()
-                if rejection:
-                    return rejection
-                from app.run_recovery import prepare_error_resume
-                try:
-                    execution_id = prepare_error_resume(self)
-                except (ValueError, OSError, KeyError) as exc:
-                    return {"ok": False, "status": "blocked", "message": str(exc)}
-                self._state.run_metadata["equipment_terminal_review_retry"] = execution_id
-                self._state.retry_counters.pop("equipment", None)
-                self._state.is_paused = False
-                context = self._state.run_metadata.get(PLANNING_RESUME_CONTEXT_KEY) or {}
-                cycle = int(context.get("cycle_index") or self._state.loop_count + 1)
-                async def continue_error_run():
+        # The hot loader stages this method alone, without decorators or new globals.
+        if getattr(self, "_admitting_execution", False) or self._error_resume_lock.locked():
+            return {"ok": False, "status": "busy", "failure_code": "EXECUTION_ADMISSION_BUSY",
+                    "run_id": self._state.run_id, "message": "Execution admission already in progress."}
+        self._admitting_execution = True
+        try:
+            from app.resume_routing import dispatch
+            routed = await dispatch(self)
+            if routed is not None:
+                return routed
+            if self._state.stage == Stage.ERROR:
+                async with self._error_resume_lock:
+                    if self._planning_handoff_active():
+                        return {"ok": True, "status": "already_resuming", "run_id": self._state.run_id}
+                    if any(getattr(self._state, k) for k in ("stop_requested", "safe_stop_requested", "emergency_stop_requested")) or self._active_safety_sources():
+                        return {"ok": False, "status": "blocked", "message": "Use the existing safety recovery controls first."}
+                    rejection = await self._plc_service_start_rejection()
+                    if rejection:
+                        return rejection
+                    from app.run_recovery import prepare_error_resume
                     try:
-                        return await self._run_planning_cycle_series(
-                            first_spec=self._state.current_experiment_spec,
-                            design_constraints=context.get("design_constraints") or {},
-                            start_cycle=cycle, resume_tail_stage=Stage.EQUIPMENT)
-                    finally:
-                        self._state.run_metadata.pop("equipment_terminal_review_retry", None)
-                self._set_planning_handoff_task(asyncio.create_task(continue_error_run()))
-                await self._emit_control_event("run_resume", "Operator resumed completed Equipment terminal review; no Skill replay",
-                    {"status": "resuming", "workflow_execution_id": execution_id, "recovery_scope": "terminal_review_only"})
-                return {"ok": True, "status": "resuming", "run_id": self._state.run_id}
-        self._state.is_paused = False
-        await self._emit_control_event("run_resume", "Run resumed by operator", {"status": "resumed", "control": "resume", "operator_action": True})
-        return {"ok": True, "message": "Resumed", "state": self._state.model_dump(mode="json")}
+                        execution_id = prepare_error_resume(self)
+                    except (ValueError, OSError, KeyError) as exc:
+                        return {"ok": False, "status": "blocked", "message": str(exc)}
+                    self._state.run_metadata["equipment_terminal_review_retry"] = execution_id
+                    self._state.retry_counters.pop("equipment", None)
+                    self._state.is_paused = False
+                    context = self._state.run_metadata.get(PLANNING_RESUME_CONTEXT_KEY) or {}
+                    cycle = int(context.get("cycle_index") or self._state.loop_count + 1)
+                    async def continue_error_run():
+                        try:
+                            return await self._run_planning_cycle_series(
+                                first_spec=self._state.current_experiment_spec,
+                                design_constraints=context.get("design_constraints") or {},
+                                start_cycle=cycle, resume_tail_stage=Stage.EQUIPMENT)
+                        finally:
+                            self._state.run_metadata.pop("equipment_terminal_review_retry", None)
+                    self._set_planning_handoff_task(asyncio.create_task(continue_error_run()))
+                    await self._emit_control_event("run_resume", "Operator resumed completed Equipment terminal review; no Skill replay",
+                        {"status": "resuming", "workflow_execution_id": execution_id, "recovery_scope": "terminal_review_only"})
+                    return {"ok": True, "status": "resuming", "run_id": self._state.run_id}
+            self._state.is_paused = False
+            await self._emit_control_event("run_resume", "Run resumed by operator", {"status": "resumed", "control": "resume", "operator_action": True})
+            return {"ok": True, "message": "Resumed", "state": self._state.model_dump(mode="json")}
+        finally:
+            self._admitting_execution = False
 
     @staticmethod
     def _vision_retry_response(
@@ -5815,6 +5884,7 @@ class MainController:
             return {"ok": False, "failure_code": "PLC_RESUME_CONTEXT_UNAVAILABLE"}
         return {"ok": True, "failure_code": None, "physical_safety": physical_safety}
 
+    @_execution_entry
     async def emergency_resume(
         self,
         source: str = "gui",
@@ -5847,7 +5917,7 @@ class MainController:
         self._reset_orchestrator_decision_layer()
         resume_payload: dict[str, Any] = {"started": False, "reason": "no_resume_context"}
         if isinstance(resume_context, dict):
-            if self._planning_handoff_active():
+            if self._runtime_followup_is_active({}):
                 resume_payload = {"started": False, "reason": "planning_handoff_already_active"}
             else:
                 task = asyncio.create_task(self._resume_planning_handoff_from_context(dict(resume_context)))
@@ -6919,9 +6989,12 @@ class MainController:
             )
         return await self._handoff_planning_to_design(goal=goal, constraints=design_constraints, new_series=False)
 
+    @_reserve_run_start
+    @_execution_entry
     async def _start_planning_handoff_background(self, *, goal: str | None, constraints: dict[str, Any], new_series: bool = True) -> dict[str, Any]:
         """Return the Live GUI request before the full test/live planning loop blocks fetch."""
-        if self._planning_handoff_active():
+        revision = self._test_input_revision
+        if self._runtime_followup_is_active({}):
             await self._append_planning_message(
                 {
                     "role": "system",
@@ -6978,6 +7051,8 @@ class MainController:
                 )
                 return {"ok": False, "message": "Background planning handoff failed.", "session": self.planning_snapshot()}
 
+        if revision != self._test_input_revision:
+            return {"ok": False, "status": "blocked", "message": "Control changed during admission."}
         task = asyncio.create_task(_runner())
         self._set_planning_handoff_task(task)
         if self._test_scenario.is_submitting():
@@ -8608,7 +8683,7 @@ class MainController:
         )
         self._state.stage = stage
         await loop.step()
-        while (self._state.run_metadata.get("orchestrator_pending_handoff")
+        while self._state.stage not in {Stage.COMPLETE, Stage.ERROR} and (self._state.run_metadata.get("orchestrator_pending_handoff")
                or self._state.run_metadata.get("orchestrator_waiting_entry")):
             if self._state.stop_requested or self._state.safe_stop_requested or self._state.emergency_stop_requested:
                 break
@@ -9092,6 +9167,7 @@ class MainController:
 
         return last_tail
 
+    @_reserve_run_start
     async def _handoff_planning_to_design(
         self,
         *,
@@ -9100,6 +9176,11 @@ class MainController:
         new_series: bool = True,
     ) -> dict[str, Any]:
         """Call DesignAgent for planning-only candidate generation and emit handoff chat messages."""
+        if self._admitting_execution or (self._run_task and not self._run_task.done()):
+            return {"ok": False, "status": "busy", "message": "Run already active."}
+        revision = self._test_input_revision
+        if self._planning_handoff_active() and asyncio.current_task() is not self._planning_handoff_task:
+            return {"ok": False, "message": "Planning handoff already active."}
         constraints = deepcopy(constraints)  # Pin caller-owned inputs before any await.
         if "design_agent" not in {row["owner"] for row in self._planning_setup_catalog().bindings()}:
             return {"ok": False, "status": "blocked", "failure_code": "DESIGN_MODULE_INACTIVE",
@@ -9121,6 +9202,8 @@ class MainController:
         setup_rejection = await self._setup_admission_rejection(self._retained_setup_hold())
         if setup_rejection is not None:
             return setup_rejection
+        if revision != self._test_input_revision or self._state.emergency_stop_requested or self._active_safety_sources():
+            return {"ok": False, "status": "blocked", "message": "Control changed during admission."}
         self._reset_planning_workflow_controls()
         if setup_proposals:
             # Only this explicit new-series entry allocates new execution inputs.
@@ -9169,6 +9252,8 @@ class MainController:
         # Existing planning caller bypasses Design's module pre-step. Review here
         # and pass the same incoming authorization through the actual RunLoop.
         catalog = self._run_owner_catalog()
+        if new_series:
+            pin_presentation(self)
         prepared_decision = None
         if any(binding["owner"] == self._deps.orchestrator_agent_name and binding.get("executable")
                for binding in catalog.describe(self._state, self._deps.agent_context)):
@@ -10531,10 +10616,14 @@ class MainController:
             PLANNING_RESUME_CONTEXT_KEY, "_planning_workflow_controls_reset",
         )
         authority = {key: metadata[key] for key in authority_keys if key in metadata}
+        # Retain the admission snapshot across compaction without polling it.
+        presentation = metadata.get("live_presentation")
         compact = self._compact_planning_run_metadata(metadata)
         metadata.clear()
         metadata.update(compact)
         metadata.update(authority)
+        if presentation is not None:
+            metadata["live_presentation"] = presentation
         self._state.current_experiment_spec = compact_runtime_payload(self._state.current_experiment_spec)
         self._state.current_experiment_objective = compact_runtime_payload(self._state.current_experiment_objective)
         self._state.latest_observations = compact_runtime_payload(self._state.latest_observations)
@@ -11194,7 +11283,7 @@ class MainController:
                     if self._state.emergency_stop_requested or self._state.safe_stop_requested or self._state.stop_requested:
                         return await halt_for_control_flag()
                     return {"ok": True, "decision": "pending_guardian_review", "message": guardian_wait["reason"]}
-                if (self._state.run_metadata.get("orchestrator_pending_handoff")
+                if self._state.stage not in {Stage.COMPLETE, Stage.ERROR} and (self._state.run_metadata.get("orchestrator_pending_handoff")
                         or self._state.run_metadata.get("orchestrator_waiting_entry")):
                     if self._state.emergency_stop_requested or self._state.safe_stop_requested or self._state.stop_requested:
                         return await halt_for_control_flag()
@@ -11301,7 +11390,7 @@ class MainController:
                 if decision not in ("continue", "stop", "error"):
                     decision = "error"
             planned_final_stop = (
-                bool(guardian_payload)
+                guardian_payload.get("termination_kind") == "cycle_budget"
                 and decision == "stop"
                 and effective_mode == Mode.TEST
                 and cycle_index >= total_cycles
@@ -11339,12 +11428,14 @@ class MainController:
                     message="Planning LangGraph tail preserved an early terminal completion.",
                     level="WARNING",
                 )
-            elif planned_final_stop or cycle_index >= total_cycles:
+            elif planned_final_stop or (decision == "continue" and cycle_index >= total_cycles):
                 self._state.stage = Stage.COMPLETE
+                health = guardian_payload.get("health_validation") or {}
+                completion_status = "health_unconfirmed" if health.get("status") == "unknown" else "passed_guardian"
                 await self._append_planning_message(
                     {
                         "role": "system",
-                        "content": f"SYSTEM_EVENT: WORKFLOW_COMPLETE\nstatus=passed_guardian\ncycle={cycle_index}\ntotal_cycles={total_cycles}",
+                        "content": f"SYSTEM_EVENT: WORKFLOW_COMPLETE\nstatus={completion_status}\ncycle={cycle_index}\ntotal_cycles={total_cycles}",
                         "timestamp": datetime.now(timezone.utc).isoformat(),
                         "ok": True,
                         **cycle_context,

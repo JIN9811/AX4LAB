@@ -42,13 +42,13 @@ async function init() {
   const grid = new THREE.GridHelper(5,50,0xc4d2c8,0xe1e7e2);grid.rotation.x=Math.PI/2;grid.position.z=-.0015;scene.add(grid);
 
   const response = await fetch('./scene.json.gz');
-  if (!response.ok) throw new Error(`모델 파일 로드 실패 (${response.status})`);
+  if (!response.ok) throw new Error(`Model file unavailable (${response.status})`);
   const decoded=response.body.pipeThrough(new DecompressionStream('gzip'));
   model = await new Response(decoded).json();k=model.kinematics;gap=calibration.referenceGapMm/1000;
   const dims=model.provenance.dimensions;
   $('bodyDimensions').textContent=['body_width','body_depth','body_height'].map(name=>dims[name].value.toLocaleString('en-US')).join(' × ');
   $('deckSurfaceHeight').textContent=dims.deck_height.value;
-  $('platenDimensions').textContent=`하부 Ø${dims.platen_diameter.value} × ${dims.platen_thickness.value} / 상부 Ø${dims.upper_platen_diameter.value} × ${dims.upper_platen_thickness.value} mm`;
+  $('platenDimensions').textContent=`Lower Ø${dims.platen_diameter.value} × ${dims.platen_thickness.value} / Upper Ø${dims.upper_platen_diameter.value} × ${dims.upper_platen_thickness.value} mm`;
   $('previewRange').textContent=`${k.min_gap*1000}–${k.max_gap*1000}`;
   const margin=(dims.body_depth.value-dims.column_depth.value)/2, offset=dims.frame_y_offset.value;
   $('frameDepthDimensions').textContent=[margin+offset,dims.column_depth.value,margin-offset].map(mm=>mm/10).join(' / ');
@@ -90,12 +90,12 @@ async function init() {
     $('upperReadout').textContent=((contactZ+gap)*1000).toFixed(1)+' mm';
     $('lowerReadout').textContent=(contactZ*1000).toFixed(1)+' mm';
     $('crossheadReadout').textContent=(top*1000).toFixed(1)+' mm';
-    $('gapLabel').textContent=`간격 ${(gap*1000).toFixed(1)} mm`;
+    $('gapLabel').textContent=`Gap ${(gap*1000).toFixed(1)} mm`;
     const x=.108,y=frameY-.026,z=contactZ,z1=z+gap;
     dimension.geometry.setAttribute('position',new THREE.Float32BufferAttribute([x,y,z,x,y,z1,x-.009,y,z,x+.009,y,z,x-.009,y,z1,x+.009,y,z1],3));
     dimension.geometry.computeBoundingSphere();
   }
-  function stop(){playing=false;$('play').setAttribute('aria-pressed','false');$('playText').textContent='움직임 재생';$('playIcon').textContent='▷';}
+  function stop(){playing=false;$('play').setAttribute('aria-pressed','false');$('playText').textContent='Play motion';$('playIcon').textContent='▷';}
   function cameraView(view) {
     const portrait=viewport.clientWidth/viewport.clientHeight < .8;
     const distance=portrait?1.25:1;
@@ -141,12 +141,12 @@ async function init() {
   $('referenceGapPreset').addEventListener('click',()=>setGap(calibration.referenceGapMm,true));
   document.querySelectorAll('[data-view]').forEach(b=>b.addEventListener('click',()=>cameraView(b.dataset.view)));
   const period=model.provenance.preview.animation_seconds;
-  $('play').addEventListener('click',()=>{if(playing){stop();return;}animationHigh=Math.min(k.max_gap,Math.max(model.provenance.preview.animation_max_gap_mm/1000,gap));clock=Math.acos(THREE.MathUtils.clamp(1-2*(gap-k.min_gap)/(animationHigh-k.min_gap),-1,1))*period/(2*Math.PI);playing=true;$('play').setAttribute('aria-pressed','true');$('playText').textContent='일시정지';$('playIcon').textContent='Ⅱ';});
+  $('play').addEventListener('click',()=>{if(playing){stop();return;}animationHigh=Math.min(k.max_gap,Math.max(model.provenance.preview.animation_max_gap_mm/1000,gap));clock=Math.acos(THREE.MathUtils.clamp(1-2*(gap-k.min_gap)/(animationHigh-k.min_gap),-1,1))*period/(2*Math.PI);playing=true;$('play').setAttribute('aria-pressed','true');$('playText').textContent='Pause';$('playIcon').textContent='Ⅱ';});
   $('highlight').addEventListener('change',e=>{objects.filter(o=>o.userData.group==='Crosshead').forEach(o=>{o.material.emissive.set(e.target.checked?0x0b5b43:0);o.material.emissiveIntensity=e.target.checked?.4:0;});});
   $('showFrame').addEventListener('change',e=>{objects.filter(o=>['Frame','Cabinet','Bellows','Indicator'].includes(o.userData.category)).forEach(o=>{o.visible=e.target.checked;});});
   $('showLabels').addEventListener('change',e=>{showLabels=e.target.checked;dimension.visible=showLabels;});
   setGap(gap*1000);
-  $('modelStatus').textContent=`${model.parts.length}개 부품 · 수직 1축 · 모델 미리보기`;
+  $('modelStatus').textContent=`${model.parts.length} parts · One vertical axis · Preview`;
   $('loading').style.display='none';document.body.dataset.ready='true';
   // Calibrated preview input in millimetres. Never sends commands to equipment.
   window.qm100tModel = Object.freeze({
@@ -169,4 +169,4 @@ async function init() {
   }
   requestAnimationFrame(render);
 }
-init().catch(error=>{console.error(error);$('loading').innerHTML='';const msg=document.createElement('div');msg.className='error';msg.textContent='모델을 열지 못했습니다: '+error.message+' · 페이지를 새로고침해 주세요.';$('loading').appendChild(msg);});
+init().catch(error=>{console.error(error);$('loading').innerHTML='';const msg=document.createElement('div');msg.className='error';msg.textContent='Could not open model: '+error.message+' · Reload this page.';$('loading').appendChild(msg);});

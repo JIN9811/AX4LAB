@@ -121,7 +121,13 @@ The registered graph accepts an opt-in nested `geometry_request` in
 It shares the workspace engine and existing geometry tool/CPU pool; selection
 locks the full normalized request, seed, representation and source fingerprint.
 Final STL receipts and separate actual-STL preview PNGs stay in run-owned archives.
-No-nested-request legacy/BO behavior is unchanged. See the
+Guardian verifies the normalized catalog request against its final receipt,
+candidate, specimen, run and experiment identity. It evaluates dimensions
+appropriate to that family (e.g. BCC strut diameter). Handoff is not approval
+to print. Flat Gyroid BO validates the fixed dimensions of historical observations
+before projection. A conflict is recorded in `observation_integrity.rejected`
+as `parameter_space_mismatch`; the measured score is not moved to another point.
+See the
 [Design Workspace contract](../../docs/gui/design_workspace.md) and
 [mathematical/source catalog](../references/metamaterial_geometry_catalog.md).
 

@@ -22,7 +22,10 @@ def observe_capture(state, slot, preview):
     if capture_sink is None:
         return
     try:
+        from app.live_presentation import current_facts
         capture_sink({"run_id": state.run_id, "event_type": "vision.capture_recorded",
+                      "_review_layout": getattr(state,"run_metadata",{}).get("live_presentation"),
+                      "_review_facts": current_facts(state),
                       "ts": preview.get("captured_at"), "agent": "vision",
                       "payload": {"checkpoint": slot, "preview": preview},
                       "state": {"run_id": state.run_id, "mode": str(getattr(state.mode, "value", state.mode)),
@@ -175,6 +178,8 @@ class RunReviewRecorder:
         safe_child(archive, "assets").mkdir(exist_ok=True)
         if run_id != self.run_id:
             self.run_id, self.index, self.cards, self.chat, self.cycle = run_id, [], {}, [], None
+            self.layout_digest = None
+            self.observation_axes = ()
             # Never overwrite an archive created by another recorder/restarted server.
             if (archive / "index.json").exists():
                 self.blocked_runs.add(run_id)
@@ -234,10 +239,54 @@ class RunReviewRecorder:
             self.chat.append(bounded({k: latest.get(k) for k in ("role", "content", "timestamp")}))
             self.chat = self.chat[-60:]
         point_id = f"{len(self.index) + 1:06d}"
-        self.events.append(bounded({key: value for key, value in event.items() if key not in {"state", "review_received_ns"}}))
+        self.events.append(bounded({key: value for key, value in event.items()
+                                    if key not in {"state", "review_received_ns", "_review_layout", "_review_facts"}}))
         self.events = self.events[-120:]
         summary = {"id": point_id, "timestamp": timestamp, "cycle": cycle, "stage": stage,
                    "agent": agent, "event": payload.get("checkpoint") or event_type}
+        # Only the bounded recorder worker serializes or writes a layout.
+        layout = event.get("_review_layout") or metadata.get("live_presentation")
+        if layout and not self.layout_digest:
+            from app.live_presentation import observation_axes, valid_layout
+            if valid_layout(layout, run_id):
+                digest = layout["layout_digest"]
+                path = safe_child(archive, f"layout-{digest}.json")
+                if not path.exists():
+                    atomic_json(path, layout)
+                    self.json_bytes += path.stat().st_size
+                    self.layout_digest = digest
+                    self.observation_axes = observation_axes(layout, run_id)
+        if self.layout_digest:
+            from app.live_presentation import observation_parameters
+            from app.live_slot_registry import FACTS
+            observations = state.get("experiment_evaluations")
+            if isinstance(observations, list):
+                rows = []
+                for row in observations[-60:]:
+                    if not isinstance(row, dict) or row.get("run_id") not in (None, "", run_id):
+                        continue
+                    result = {k: row[k] for k in ("candidate_id", "specimen_id", "objective_score", "score",
+                                                  "source", "tool", "fidelity", "ok", "status")
+                              if isinstance(row.get(k), (str, int, float))}
+                    geometry = row.get("specimen_geometry")
+                    if isinstance(geometry, dict):
+                        result["specimen_geometry"] = {k: geometry[k] for k in ("mass_source", "mass_g")
+                                                       if isinstance(geometry.get(k), (str, int, float))}
+                    result["parameters"] = observation_parameters(row, self.observation_axes)
+                    objective = row.get("objective")
+                    if isinstance(objective, dict):
+                        result["objective"] = {k: objective[k] for k in ("unit", "metric_name", "score")
+                                               if isinstance(objective.get(k), (str, int, float))}
+                    rows.append(result)
+                self.presentation_state["experiment_evaluations"] = bounded(rows)
+            summary["layout_digest"] = self.layout_digest
+            meta = self.presentation_state.setdefault("run_metadata", {})
+            meta["live_presentation_id"] = self.layout_digest
+            facts = event.get("_review_facts", metadata.get("live_presentation_facts", {}))
+            meta["live_presentation_facts"] = {
+                name: value for name, value in facts.items()
+                if name in FACTS and type(value) is FACTS[name][1]
+            } if isinstance(facts, dict) else {}
         point = {**summary, "run_id": run_id, "schema": "run_review.v1", "read_only": True,
                  "cards": self.cards, "chat": self.chat, "dropped_events": self.dropped, "write_errors": self.errors}
         point["state"] = self.presentation_state

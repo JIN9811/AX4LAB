@@ -84,25 +84,32 @@
     // The underlying versioned blocks remain intact for edits and audit.
     const sorted = [...originals].sort((a,b)=>Number(String(a.topic_key).startsWith('conversation.input.'))-Number(String(b.topic_key).startsWith('conversation.input.')));
     for (const block of sorted) {
-      const entries = block.topic_key === 'bo.parameter_space'
-        ? Object.entries(currentValues(block)['bo.parameter_space'] || {}).filter(([k])=>['cell_size_mm','wall_thickness_mm'].includes(k)).map(([k,v])=>[k==='cell_size_mm'?'cell_size_bounds_mm':'wall_thickness_bounds_mm',v])
-        : Object.entries(currentValues(block)).map(([k,v])=>[k==='research.goal'?'goal':k,v]);
-      let used = false;
+      const values = currentValues(block);
+      const space = values['bo.parameter_space'];
+      const legacy = space && Object.keys(space).length && Object.keys(space).every(k=>['cell_size_mm','wall_thickness_mm'].includes(k));
+      const entries = Object.entries(values).flatMap(([key,value]) =>
+        key === 'bo.parameter_space' && legacy
+          ? Object.entries(space).map(([k,v])=>[k==='cell_size_mm'?'cell_size_bounds_mm':'wall_thickness_bounds_mm',v])
+          : [[key==='research.goal'?'goal':key,value]]);
+      // Keep the original block intact for edits, including unknown fields in
+      // a mixed owner contract. Only group when every field can be represented.
+      if (!entries.length || entries.some(([key])=>!groups.some(g=>g.keys.includes(key)))) {
+        remaining.push(block);
+        continue;
+      }
       for (const [key,value] of entries) {
         const group = groups.find(g=>g.keys.includes(key));
-        if (!group) continue;
-        used = true;
         group.draft_values[key] = value;
         group.source_fields[key] = block;
         if (!group.source_blocks.includes(block)) group.source_blocks.push(block);
         if (Object.prototype.hasOwnProperty.call(snapshot.current_run_values || {},key)) group.current_run_values[key] = snapshot.current_run_values[key];
       }
-      if (!used) remaining.push(block);
     }
     return [...groups.filter(g=>g.source_blocks.length), ...remaining];
   }
 
   function shortStatus(block) {
+    if (block.live_fields) return block.live_fields.some(f=>f.mismatch) ? 'Mismatch' : 'Read-only';
     if (block.grouped) {
       if (block.source_blocks.some(b=>shortStatus(b)==='Needs attention')) return 'Needs attention';
       return Object.entries(block.current_run_values).some(([k,v])=>JSON.stringify(v)!==JSON.stringify(block.draft_values[k])) ? 'Differs from run' : 'Saved inputs';
@@ -183,10 +190,10 @@
     view.card.dataset.revision = String(block.revision);
     view.card.dataset.editable = String(writable);
     view.card.dataset.kind = block.package_summary ? 'package' : 'setting';
-    view.details.hidden = Boolean(block.package_summary);
+    view.details.hidden = Boolean(block.package_summary || block.live_fields);
     setText(view.title, title);
     const entries = Object.entries(currentValues(block));
-    const preview = block.package_summary ? readableValue(currentValues(block).package, 'package')
+    const preview = block.live_fields ? block.live_fields.length + ' fields' : block.package_summary ? readableValue(currentValues(block).package, 'package')
       : entries.map(([key,value])=>readableValue(value,key)).join(' · ') || 'Not set';
     setText(view.preview, preview);
     view.toggle.setAttribute('aria-label', `${title}: ${preview}`);
@@ -198,7 +205,12 @@
       view.readable.textContent = '';
       entries.forEach(([key, value])=>{
         const doc = view.card.ownerDocument;
-        const cell = element(doc, 'dd', '', readableValue(value,key));
+        const field = block.live_fields?.[Number(key)];
+        const bounds = field?.role === 'variable' && Array.isArray(field.value) && field.value.length === 2;
+        const text = field ? (bounds ? field.value.join(' – ') : readableValue(field.value,'')) : readableValue(value,key);
+        const cell = element(doc, 'dd', '', text + (field?.unit ? ' '+field.unit : ''));
+        if (field) cell.append(element(doc,'small','setup-run-value',
+          [field.owner,field.role,field.source,field.mismatch ? 'Differs from requested value' : ''].filter(Boolean).join(' · ')));
         if (block.grouped) {
           const applied = block.current_run_values;
           if (Object.prototype.hasOwnProperty.call(applied,key) && JSON.stringify(applied[key])!==JSON.stringify(value)) {
@@ -220,7 +232,7 @@
             }
           }
         }
-        view.readable.append(element(doc, 'dt', '', fieldLabel(key)),cell);
+        view.readable.append(element(doc, 'dt', '', fieldLabel(field?.key || key)),cell);
       });
       view.readableSignature = signature;
     }
@@ -256,7 +268,7 @@
       setText(button, retry ? `Retry ${label.toLowerCase()}` : label);
       button.disabled = !writable || busy || (label !== 'Edit' && !draft);
       if (block.conversation_input && label !== 'Edit') button.disabled = true;
-      button.hidden = Boolean(block.package_summary || block.grouped || (block.conversation_input && label !== 'Edit'));
+      button.hidden = Boolean(block.live_fields || block.package_summary || block.grouped || (block.conversation_input && label !== 'Edit'));
       button.setAttribute('aria-label', `${retry ? 'Retry ' : ''}${label} ${title}`);
       button.onclick = () => { if (!button.disabled && callbacks[callback]) callbacks[callback](block); };
     }
@@ -285,6 +297,13 @@
     setText(view.notice, callbacks.notice || ''); view.notice.hidden = !callbacks.notice;
     const ids = new Set();
     const blocks = [...groupedBlocks(snapshot)];
+    const presentation = callbacks.presentation;
+    if (presentation?.fields?.length) {
+      const title = {run:'Current run',recorded:'Recorded setup',preview:'Setup preview'}[presentation.source];
+      blocks.unshift({block_id:'__live_fields__', title, revision:presentation.setup_revision,
+        active:true, editable:false, live_fields:presentation.fields, effective_values:presentation.fields,
+        owners:[...new Set(presentation.fields.map(f=>f.owner))], readonly_reason:'Read-only'});
+    }
     if (callbacks.graph !== undefined) {
       const graph = callbacks.graph || {};
       const pkg = graph.metadata && graph.metadata.experimental_package;
@@ -325,5 +344,5 @@
     for (const [id, card] of view.ownerCards) if (!ownerIds.has(id)) { card.remove(); view.ownerCards.delete(id); }
   }
 
-  return {beginEdit, acceptSnapshot, renderBlocks};
+  return {beginEdit, acceptSnapshot, renderBlocks, groupedBlocks};
 });

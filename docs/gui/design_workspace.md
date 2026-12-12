@@ -2,7 +2,7 @@
 
 Open **Design** from the workspace launcher, or `/design`, on the server PC.
 Select **Metamaterial Unit Cell Designer**, a geometry and its representation.
-**Airless Tire Designer** is an independent module below it, with its own enable
+**Airless Tire Designer** is an independent module with its own enable
 state and **2D / Planar** and **3D / Spatial** pattern selectors.
 The installed descriptors supply the controls, units, defaults and available modes.
 The page separates **Design variables** from editable **Fixed / numerical settings**.
@@ -48,9 +48,10 @@ is not a strength guarantee; existing STL files need regeneration to use it.
    ID. Tire dimensions are outer diameter (`od`), bore diameter (`id`) and width
    (`w`), in mm. The 2D section uses the same name with `_section.svg`. Names come
    from the generated job, not unsaved edits; existing archive paths stay unchanged.
-   Tire input changes switch the viewer to a lightweight **Live layout**, without
-   creating another STL job. **STL** returns to the last viewed generated result;
-   its job ID and parameters remain unchanged.
+   Changing geometry inputs clears the previous result and its checks, even if
+   generation is still in progress. Open **Jobs → View STL** to inspect that
+   output without changing your inputs. A warning identifies a different draft.
+   History shows 20 jobs per page. Use **Older** and **Newer** to move between pages.
 3. **Color** changes the viewer color immediately and remembers it in this browser.
    It does not change the STL bytes, geometry hash or agent inputs. Standard STL
    does not provide a portable material-color field. Old preview jobs remain in
@@ -58,6 +59,29 @@ is not a strength guarantee; existing STL files need regeneration to use it.
 4. Cancel queued/running jobs when necessary. Profile deletion requires confirmation
    and does not delete generated artifacts. Refresh discovers installed modules;
    disabling/removing one makes its profiles unavailable without deleting history.
+5. **Plan with saved revision** uses the saved profile, not the current editor.
+   Save again after edits to restore the link. If another profile fails to load,
+   the previous selection and its draft stay together.
+
+### Review a generated STL
+
+**Remove tiny boundary fragments (≤0.1%)** is on for new GUI drafts. Only
+detached pieces touching the crop boundary qualify, and the limit applies to
+their combined share of material volume. The result shows the count and volume
+removed. **Original STL (before cleanup)** downloads the input to that cleanup;
+**Download STL** is the rechecked final file. Turn cleanup off for strict
+rejection. Existing requests without the option remain strict.
+
+**Check thickness** samples the actual STL against **Minimum wall (mm)**
+(default 0.4). Red markers show the first batch of thin points. Rotate the
+model to see points on other faces. Changing the threshold clears the markers.
+The test uses up to 4,096 inward normal rays, normally away from crop faces.
+It stops on the first failing batch. A ≥ sign indicates a search bound.
+This is a spot check, not proof of minimum thickness or printability.
+
+**Check printability** is separate. It uses the selected printer profile.
+After switching printers, **Not checked** means there is no matching evidence;
+it does not mean the STL failed. Neither check starts a print.
 
 The API is loopback/same-origin only. One active and one queued job are allowed;
 the worker timeout is 300 seconds. A configured existing CPU pool is required.
@@ -78,12 +102,17 @@ minimal surfaces. Spinodoid fraction is an ensemble target, not guaranteed finit
 density. Spinodoid and Voronoi receive seed 42 when omitted; nonzero random
 defects also require a seed. Explicit null is not a reproducible seed.
 
-Schema limits: dimensions 0.001–1000 mm (legacy Gyroid at least 1 mm), resolution
-16–160, seed 0–4294967295. These are admission bounds, **not a promise every
+Schema limits: dimensions 0.001–1000 mm (legacy Gyroid at least 1 mm), final resolution
+96–160, seed 0–4294967295. These are admission bounds, **not a promise every
 combination meshes**. Provider sampling, work budgets, physical-width calibration
 and actual serialized-STL topology must also pass. New sheets/struts/walls need
 four voxels across the feature; thin or disconnected final geometry fails closed.
-No crop adjustment, seed substitution or fragment removal hides that failure.
+The only optional cleanup is the bounded boundary-fragment rule above.
+For example, a 50 mm Gyroid sheet cube with a 10 mm cell, 0.8 mm wall
+and base resolution 128 uses a 189³ grid. A finer grid can be necessary for
+thin walls. If a sheet requires more than 256 samples per axis, increase
+wall thickness or reduce the specimen size. Lowering the base resolution
+alone cannot override the sampling requirement.
 Defaults are tested for a 30 mm cube, final 96, zero rotation and seed 42 where
 needed in the original generator validation. The new default sampling is 128;
 raising resolution does not certify every crop/seed combination. NumPy/SciPy/
@@ -141,10 +170,18 @@ Color changes the viewer only. These geometries do not predict tire mechanics.
 
 The editor uses three columns: **Unit cell**, **Tire**, and **Final result**.
 The first two pair their parameters with separate previews; the third contains
-STL generation, progress, validation and downloads. This grouping is also returned as `parameter_sections` in
+STL generation, progress, validation and downloads. Use **Show all parameters**
+to expand both input lists on desktop. Drag to rotate, scroll to zoom and
+choose **Fit** or **Expand** for each view independently. On narrow screens
+the columns stack. This grouping is also returned as `parameter_sections` in
 the agent input contract. Existing row-fitted honeycomb requests are converted
 to equivalent angle/length-ratio values when validated; new drafts use the
 expanded controls directly.
+
+![Primitive TPMS: reference cell, cylindrical layout and validated STL in the same workspace](assets/screenshots/2026-12-12/design-airless-primitive.png)
+
+In this example the sampled core VF is 30.00% while the envelope VF is 20.67%.
+The printer selector uses a test profile. No print was started.
 
 | Section | Controls |
 | --- | --- |
@@ -188,10 +225,12 @@ cell height, mm), **CR** (radial cell pitch, mm) and **AC** (cells around 360°)
 CH and CR remain exact; boundary cells are clipped rather than fitted to whole
 counts. AC sets angular pitch to `360 / AC`. Choose **volume_fraction** under
 Density control to set **VF**, e.g. `0.30` for 30% of the free spoke core.
-Rings and the bore are excluded from this target. VF is numerically calibrated
-for the selected sheet or signed network, not a physical wall-thickness or
-performance claim. A positive network and a negative network can require
-different levels for the same VF.
+Rings and the bore are excluded from this target. **Core VF · sampled**
+includes material added *inside the core* by the ring blend. Compare it with
+**Core VF · target**. Older results marked **pre-join** do not include this
+correction. **Envelope VF** divides the entire STL volume (including rings)
+by the bounding box volume. These are different quantities, not measurements
+of printed mass. Reduce the blend if the joints alone exceed your target.
 
 **Joint blend width** rounds ring connections through a smooth implicit union.
 Zero preserves the sharp union. It is a field-blending width, not an exact CAD
@@ -257,13 +296,10 @@ the limit. Mesh connectivity and watertightness checks are unchanged.
 
 Each viewer fits its first mesh automatically, with no automatic rotation.
 Drag to rotate, scroll to zoom, or use the camera keys. Parameter updates keep
-your view; selecting a different geometry fits the new object once. **Fit**
+your view when the geometry, structure and envelope match, including after
+reload. Changing these fits the new object once. **Fit**
 fits that viewer only. **Expand** opens that same viewer in a larger overlay;
 **Close** or Escape restores it without changing the camera.
-
-Editing parameters does not erase the last accepted STL. The result column
-marks it as **Inputs changed** until you generate or select the matching result.
-Downloads always refer to the accepted job, not the editable draft.
 
 The same fields and bounds are available to agents in the geometry contract.
 `POST /api/design/validate` with `{"request": <geometry request>}` returns
@@ -389,6 +425,13 @@ PyAuxetic are research references, not bundled dependencies or adopted licenses.
 
 ## API and existing agents
 
+Use `GET /api/design/jobs?limit=20&offset=0` for a page of summaries and
+`GET /api/design/jobs/{id}` for the full receipt. For a read-only wall sample,
+send `{"minimum_mm":0.4}` to `POST /api/design/jobs/{id}/thickness`.
+Check the response's `stl_sha256` against the receipt before displaying markers.
+See [job history and inspection](../../runtime/workspaces/design/README.md#job-history-and-inspection)
+for limits and return fields.
+
 `GET /api/design/modules` and
 `GET /api/design/modules/{module_id}/geometries` discover capabilities.
 `GET /api/design/modules/{module_id}/geometries/{geometry_id}/contract` returns the
@@ -462,6 +505,10 @@ are the verified final artifacts, not a second approximate geometry.
 
 These are fixed catalog requests, **not automatic multi-family BO**. Existing
 flat Gyroid wall-thickness/cell-size studies retain their established BO path.
+BO excludes observations with conflicting fixed dimensions instead of assigning
+their scores to new coordinates. Guardian checks the selected catalog request
+and its final receipt. For example, BCC uses its strut diameter, not a fictitious
+sheet thickness.
 Using `geometry_parameters` or `representation` explicitly selects the catalog
 path for Gyroid too. Geometry generation still does not authorize manufacturing.
 

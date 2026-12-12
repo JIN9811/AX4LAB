@@ -4,7 +4,7 @@ import re
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
-from . import task_console
+from . import task_console, saved_runs
 from .console_transport import ConsoleTransport
 from .workcell_alignment import router as alignment_router
 
@@ -61,6 +61,21 @@ for route in alignment_router.routes:
     router.add_api_route(route.path.replace('/workcell-alignment', '/workcell', 1), route.endpoint,
                          methods=list(route.methods), dependencies=[Depends(task_console._local_operator)],
                          status_code=route.status_code, name='manipulation_' + route.name)
+
+
+@router.get('/receipts')
+async def receipts(request: Request, download: bool = False):
+    """Compact, target-specific index for the console's recent run history."""
+    target = request.headers.get('X-AX4LAB-Target', 'physical')
+    result = await ConsoleTransport(_client).request('GET', '/runs', target=target)
+    runs = task_console._response(result.as_httpx())['runs']
+    items = [saved_runs.receipt(run) for run in runs]
+    if download:
+        import json
+        return Response(''.join(json.dumps(row, ensure_ascii=False) + '\n' for row in items),
+            media_type='application/x-ndjson', headers={'Cache-Control': 'no-store',
+                'Content-Disposition': f'attachment; filename="{target}-runs.jsonl"'})
+    return {'target': target, 'receipts': items}
 
 
 @router.api_route('/{path:path}', methods=['GET', 'POST', 'PUT', 'PATCH', 'DELETE'])

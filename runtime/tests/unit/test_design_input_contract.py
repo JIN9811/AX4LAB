@@ -38,7 +38,7 @@ def client(tmp_path):
 
 def test_shipped_metadata_describes_all_representation_inputs(catalog):
     assert not catalog.errors
-    assert len(catalog.geometries) == 14
+    assert {MODULE, 'airless_tire_designer'} <= {key[0] for key in catalog.geometries}
     for record in catalog.geometries.values():
         descriptor = record["descriptor"]
         fields = [field for mode in descriptor["representations"]
@@ -114,7 +114,7 @@ def test_stochastic_seed_defaults_only_when_omitted(catalog, geometry):
 
 def test_contract_templates_normalize_each_mode_without_inactive_inputs(client, catalog):
     for record in catalog.geometries.values():
-        path = f"/api/design/modules/{MODULE}/geometries/{record['id']}/contract"
+        path = f"/api/design/modules/{record['module_id']}/geometries/{record['id']}/contract"
         default = client.get(path)
         assert default.status_code == 200, default.text
         assert default.json()["representation"] == record["descriptor"]["default_representation"]
@@ -131,7 +131,7 @@ def test_contract_templates_normalize_each_mode_without_inactive_inputs(client, 
             assert all(field["default"] == template["parameters"][field["key"]]
                        and field["role"] in {"design", "fixed", "numerical"}
                        for field in contract["parameters"])
-            if mode.startswith("network"):
+            if record["module_id"] == MODULE and mode.startswith("network"):
                 assert set(template["parameters"]) == {"cell_size_mm", "iso_level"}
 
 

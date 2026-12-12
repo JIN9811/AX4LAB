@@ -16,6 +16,12 @@ supersedes: []
 
 # Native Design tools implementation plan
 
+This is the completed source-checkout execution record, ported from `2d1ad55`
+on 2026-12-07 KST. Its constraints and measurements describe that original
+task, not authorization to restart services or repeat live tests in this
+checkout. Current runtime behavior belongs to the
+[runtime reference](../runtime/agent_harness.md).
+
 **Goal:** Native Design tool calling on existing API/vLLM paths, followed by a
 real Gemma4 read-only test.
 

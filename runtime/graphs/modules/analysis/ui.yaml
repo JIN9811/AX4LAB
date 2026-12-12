@@ -1,4 +1,13 @@
 ui:
+  live:
+    version: 1
+    slots:
+    - id: measured_response
+      renderer: measured_response
+      span: 12
+      inputs: [analysis.force, analysis.displacement]
+    attention:
+    - {checkpoint: handoff, view: report}
   short: ANL
   icon: /static/live_gui_icons/analysis_agent.svg
   report_title: Analysis Agent

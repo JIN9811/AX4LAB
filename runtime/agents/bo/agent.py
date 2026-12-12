@@ -445,8 +445,6 @@ class BOAgent(BaseAgent):
             parameters = prior.get("parameters")
             if not isinstance(parameters, dict):
                 continue
-            if parameters.get("gyroid_parameterization") != "wall_cell_v1":
-                continue
             try:
                 observed.add(space.signature(cls._project_parameters_to_space(parameters, space)))
             except (KeyError, TypeError, ValueError):
@@ -502,32 +500,46 @@ class BOAgent(BaseAgent):
         density even though they are fixed BO dimensions. They must not make a
         valid two-variable observation appear unobserved.
         """
-        projected = dict(space.fixed_parameters)
-        for dimension in space.active_dimensions:
-            if dimension.name not in parameters:
-                raise KeyError(f"missing active BO parameter {dimension.name}")
-            value = parameters[dimension.name]
-            dimension.encode(value)
-            projected[dimension.name] = value
-        return {dimension.name: projected[dimension.name] for dimension in space.dimensions}
+        fixed = space.fixed_parameters
+        measured = dict(parameters)
+        names = {dimension.name for dimension in space.dimensions}
+        if "wall_thickness_mm" in names:
+            if measured.get("gyroid_parameterization") != "wall_cell_v1":
+                raise ValueError("wall_thickness_mm requires wall_cell_v1 measurements")
+            # These outputs are not independent inputs to a wall/cell design.
+            for key in ("tpms_thickness", "relative_density"):
+                if key in fixed:
+                    measured.pop(key, None)
+        for key in ("cell_size_mm", "wall_thickness_mm"):
+            if key in names and (key not in measured or isinstance(measured[key], bool)):
+                raise ValueError(f"missing or invalid measured {key}")
+        # Validate supplied fixed values *before* adding defaults. Otherwise a
+        # changed lock would move evidence to a point that was never measured.
+        space.encode(measured)
+        return {d.name: measured[d.name] if d.active else fixed[d.name] for d in space.dimensions}
 
     @classmethod
     def _project_priors_to_space(
         cls,
         priors: list[dict[str, Any]],
         parameter_space: dict[str, Any],
+        *,
+        rejected: list[dict[str, Any]] | None = None,
     ) -> list[dict[str, Any]]:
         """Normalize all prior records before LHS or BoTorch consumes them."""
         space = BOParameterSpace.from_mapping(parameter_space)
         normalized: list[dict[str, Any]] = []
         for prior in priors:
             parameters = prior.get("parameters") if isinstance(prior.get("parameters"), dict) else {}
-            if ("wall_thickness_mm" in {d.name for d in space.active_dimensions}
-                    and parameters.get("gyroid_parameterization") != "wall_cell_v1"):
-                continue  # Historical density-driven nominal walls are not measured coordinates.
             try:
                 projected = cls._project_parameters_to_space(parameters, space)
-            except (KeyError, TypeError, ValueError):
+            except (KeyError, TypeError, ValueError) as exc:
+                if rejected is not None and prior.get("source") != "current_specimen":
+                    rejected.append({
+                        "observation_id": str(prior.get("observation_id") or prior.get("candidate_id") or ""),
+                        "reason": "parameter_space_mismatch",
+                        "detail": str(exc),
+                    })
                 continue
             normalized.append({**prior, "parameters": projected})
         return normalized
@@ -1622,7 +1634,9 @@ class BOAgent(BaseAgent):
             rejected_observations = metric_rejections
         if objective_hash:
             rejected_observations = [*metric_rejections, *rejected_observations]
-        priors = self._project_priors_to_space(priors, normalized["parameter_space"])
+        priors = self._project_priors_to_space(
+            priors, normalized["parameter_space"], rejected=rejected_observations,
+        )
         compatible_observations = [
             item
             for item in priors

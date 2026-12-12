@@ -27,7 +27,7 @@ Modification guide:
     <title>{{ title }}</title>
     {% if replay %}
     <script src="/static/run_review_artifacts.js?v=1"></script>
-    <script src="/static/run_review.js?v=5"></script>
+    <script src="/static/run_review.js?v=6"></script>
     {% endif %}
     <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
     <!-- Compatibility markers for the imported Live GUI package contract:
@@ -52,7 +52,7 @@ Modification guide:
       /static/planning.js?v=20260904-bo-lhs-1
     -->
     <link rel="stylesheet" href="/static/styles.css?v=20261128-file-status" />
-    <link rel="stylesheet" href="/static/experimental_setup.css?v=20260916-grouped-1" />
+    <link rel="stylesheet" href="/static/experimental_setup.css?v=20261212-live" />
     <link rel="stylesheet" href="/static/live_runtime_dock.css?v=20260914-6" />
     <link rel="stylesheet" href="/static/artifact_explorer.css?v=20260914-3" />
     <link rel="stylesheet" href="/static/knowledge_panels.css?v=20260914-8" />
@@ -93,7 +93,7 @@ Modification guide:
           <section class="mission-status-cell mission-status-link" data-label="Sync" title="Runtime stream and synchronization state">
             <span id="live-stream-chip" class="runtime-chip warning" title="Runtime event stream is connecting">SSE ...</span>
             <span id="live-sync-chip" class="runtime-chip idle" title="No state sync completed yet">Sync -</span>
-            <span id="live-fault-chip" class="runtime-chip idle" title="No runtime faults detected">All clear</span>
+            <span id="live-fault-chip" class="runtime-chip idle" title="Waiting for current runtime evidence">Unknown</span>
           </section>
           <section class="mission-status-cell mission-status-resource" data-label="Resource" title="Runtime compute and token usage">
             <span id="live-resource-chip" class="runtime-chip" title="GPU and memory usage">Compute waiting</span>
@@ -197,7 +197,7 @@ Modification guide:
 
         <div id="live-quick-actions" class="live-quick-actions" aria-label="runtime chat quick actions">
           <button class="btn live-quick-action" data-quick-action="approve_next_step" title="Approve next step" aria-label="Approve next step"><span class="live-quick-icon" aria-hidden="true">OK</span><span class="live-quick-label">Approve</span></button>
-          <button class="btn live-quick-action" data-quick-action="revise" title="Revise current approval or report" aria-label="Revise"><span class="live-quick-icon" aria-hidden="true">RV</span><span class="live-quick-label">Revise</span></button>
+          <button class="btn live-quick-action" data-quick-action="revise" title="Draft a revision request" aria-label="Revise"><span class="live-quick-icon" aria-hidden="true">RV</span><span class="live-quick-label">Revise</span></button>
           <button class="btn live-quick-action" data-quick-action="reject_next_step" title="Reject next step" aria-label="Reject next step"><span class="live-quick-icon" aria-hidden="true">NO</span><span class="live-quick-label">Reject</span></button>
           <button class="btn warning live-quick-action" data-quick-action="pause_run" title="Pause Run (Alt+Shift+P)" aria-label="Pause Run" aria-keyshortcuts="Alt+Shift+P"><span class="live-quick-icon" aria-hidden="true">PA</span><span class="live-quick-label">Pause</span></button>
           <button class="btn live-quick-action" data-quick-action="resume_run" title="Resume Run (Alt+Shift+O)" aria-label="Resume Run" aria-keyshortcuts="Alt+Shift+O"><span class="live-quick-icon" aria-hidden="true">GO</span><span class="live-quick-label">Resume</span></button>
@@ -324,16 +324,17 @@ Modification guide:
     <script src="/static/bo_posterior_surface.js?v=20260919-history-2"></script>
     <script src="/static/bo_visualization.js?v=20260917-surface-1"></script>
     <script src="/static/equipment_agentic_task_model.js?v=20260903-passive-vision-1"></script>
-    <script src="/static/experimental_setup.js?v=20260916-initial-2" defer></script>
+    <script src="/static/live_presentation.js?v=1" defer></script>
+    <script src="/static/experimental_setup.js?v=20261212-live" defer></script>
     <script src="/static/knowledge_workspace.js?v=20260913-wiki-memory-1" defer></script>
     <script src="/static/knowledge_live.js?v=20260913-wiki-memory-1" defer></script>
     <script src="/static/knowledge_panels.js?v=20260914-7" defer></script>
-    <script src="/static/agent_module_host.js?v=20260914-loading-1" data-asset-revision="20260919-anl-history-bo-equation-3" defer></script>
+    <script src="/static/agent_module_host.js?v=20260914-loading-1" data-asset-revision="20261212-presentation" defer></script>
     <script src="/static/artifact_explorer.js?v=20260918-replay-1" defer></script>
     <script src="/static/loop_chat_history.js?v=20260919-loop-history-1" defer></script>
     <script src="/static/live_chat_attachment.js?v=20261128-file-status" defer></script>
     <script src="/static/experimental_route_planning.js?v=20261129-unit-cell" defer></script>
-    <script src="/static/planning.js?v=20261128-file-status" defer></script>
+    <script src="/static/planning.js?v=20261212-presentation" defer></script>
     {% if virtual_review_enabled and not replay %}<script src="/static/offline_airless.js" defer></script>{% endif %}
   </body>
 </html>

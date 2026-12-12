@@ -1,4 +1,4 @@
-"""Local LeRobot v2.1 dataset merge/split/delete helpers for ATR sidecars."""
+"""Local LeRobot v2.1/v3 dataset merge/split/delete helpers for ATR sidecars."""
 
 from __future__ import annotations
 
@@ -11,6 +11,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterable, Mapping
+
+from utils import lerobot_dataset_v3 as v3
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -149,8 +151,8 @@ def list_datasets(payload: Mapping[str, Any] | None = None) -> dict[str, Any]:
     }
 
 
-def merge_datasets(payload: Mapping[str, Any]) -> dict[str, Any]:
-    """Merge selected episodes from multiple v2.1 datasets into a new dataset."""
+def merge_datasets(payload: Mapping[str, Any], *, python_command=None) -> dict[str, Any]:
+    """Merge selected episodes from compatible datasets into a new dataset."""
     data = dict(payload or {})
     root = _dataset_root_from_payload(data)
     source_specs = list(data.get("sources") or [])
@@ -165,13 +167,14 @@ def merge_datasets(payload: Mapping[str, Any]) -> dict[str, Any]:
         output_path=output_path,
         sources_and_episodes=sources_and_episodes,
         overwrite=bool(data.get("overwrite", False)),
+        python_command=python_command,
         request_payload=data,
     )
     result["tool"] = "lerobot.dataset_manage.merge"
     return result
 
 
-def split_dataset(payload: Mapping[str, Any]) -> dict[str, Any]:
+def split_dataset(payload: Mapping[str, Any], *, python_command=None) -> dict[str, Any]:
     """Split one dataset into one or more newly materialized datasets."""
     data = dict(payload or {})
     root = _dataset_root_from_payload(data)
@@ -198,6 +201,7 @@ def split_dataset(payload: Mapping[str, Any]) -> dict[str, Any]:
                 output_path=output_path,
                 sources_and_episodes=[(source, episodes)],
                 overwrite=bool(data.get("overwrite", False) or split.get("overwrite", False)),
+                python_command=python_command,
                 request_payload={**data, "split": dict(split)},
             )
         )
@@ -209,7 +213,7 @@ def split_dataset(payload: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def delete_episodes(payload: Mapping[str, Any]) -> dict[str, Any]:
+def delete_episodes(payload: Mapping[str, Any], *, python_command=None) -> dict[str, Any]:
     """Create a compacted copy after deleting selected source episodes."""
     data = dict(payload or {})
     root = _dataset_root_from_payload(data)
@@ -229,6 +233,7 @@ def delete_episodes(payload: Mapping[str, Any]) -> dict[str, Any]:
         output_path=output_path,
         sources_and_episodes=[(source, keep_episodes)],
         overwrite=bool(data.get("overwrite", False)),
+        python_command=python_command,
         request_payload={**data, "deleted_episodes": delete_selection},
     )
     result["tool"] = "lerobot.dataset_manage.delete"
@@ -242,6 +247,8 @@ def verify_dataset_integrity(path: str | Path) -> dict[str, Any]:
     errors: list[str] = []
     warnings: list[str] = []
     info = _read_json(dataset_path / "meta" / "info.json", default={})
+    if v3.modern(info):
+        return v3.verify(dataset_path, info)
     episodes = _read_jsonl(dataset_path / "meta" / "episodes.jsonl")
     stats = _read_jsonl(dataset_path / "meta" / "episodes_stats.jsonl")
     features = info.get("features") if isinstance(info.get("features"), dict) else {}
@@ -303,9 +310,16 @@ def _materialize_dataset(
     sources_and_episodes: list[tuple[SourceDataset, list[int]]],
     overwrite: bool,
     request_payload: Mapping[str, Any],
+    python_command=None,
 ) -> dict[str, Any]:
     if not sources_and_episodes:
         raise ValueError("No source episodes selected.")
+    modern = v3.modern(sources_and_episodes[0][0].info)
+    for source, indices in sources_and_episodes:
+        if v3.modern(source.info) != modern:
+            raise ValueError("Convert legacy datasets before merging with LeRobot v3.")
+        if modern:
+            _validate_selected_episodes(source, indices)
     output_path = output_path.expanduser()
     backup_path: Path | None = None
     if output_path.exists():
@@ -327,55 +341,61 @@ def _materialize_dataset(
     info = copy.deepcopy(first_source.info)
     chunks_size = _safe_int(info.get("chunks_size"), 1000, minimum=1)
     try:
-        (tmp_path / "meta").mkdir(parents=True, exist_ok=True)
-        task_rows = _task_rows_from_maps(source_task_maps)
-        _write_jsonl(tmp_path / "meta" / "tasks.jsonl", task_rows)
-        episode_rows: list[dict[str, Any]] = []
-        stats_rows: list[dict[str, Any]] = []
-        new_episode_index = 0
-        for source, episode_indices in sources_and_episodes:
-            for old_episode_index in episode_indices:
-                table = pq.read_table(_episode_data_path(source.path, old_episode_index, source.chunks_size))
-                frame_count = table.num_rows
-                mapping = EpisodeMapping(
-                    source=source,
-                    old_episode_index=old_episode_index,
-                    new_episode_index=new_episode_index,
-                    frame_count=frame_count,
-                )
-                mappings.append(mapping)
-                reindexed = _reindex_table(
-                    table,
-                    source=source,
-                    new_episode_index=new_episode_index,
-                    frame_start=frame_cursor,
-                    task_index_map=source_task_maps[str(source.path)]["old_to_new"],
-                )
-                dst_parquet = _episode_data_path(tmp_path, new_episode_index, chunks_size)
-                dst_parquet.parent.mkdir(parents=True, exist_ok=True)
-                pq.write_table(reindexed, dst_parquet)
-                _copy_videos(source, tmp_path, old_episode_index, new_episode_index, first_source.video_keys, chunks_size, warnings)
-                episode_rows.append(_episode_metadata_row(source, old_episode_index, new_episode_index, frame_count, source_task_maps))
-                stats_rows.append(_episode_stats_row(source, old_episode_index, new_episode_index))
-                frame_cursor += frame_count
-                new_episode_index += 1
+        if modern:
+            v3.materialize(sources_and_episodes, tmp_path, output_repo_id, python_command)
+            for source, indices in sources_and_episodes:
+                for old in sorted(indices):
+                    mappings.append(EpisodeMapping(source, old, len(mappings), source.episodes[old]["length"]))
+        else:
+            (tmp_path / "meta").mkdir(parents=True, exist_ok=True)
+            task_rows = _task_rows_from_maps(source_task_maps)
+            _write_jsonl(tmp_path / "meta" / "tasks.jsonl", task_rows)
+            episode_rows: list[dict[str, Any]] = []
+            stats_rows: list[dict[str, Any]] = []
+            new_episode_index = 0
+            for source, episode_indices in sources_and_episodes:
+                for old_episode_index in episode_indices:
+                    table = pq.read_table(_episode_data_path(source.path, old_episode_index, source.chunks_size))
+                    frame_count = table.num_rows
+                    mapping = EpisodeMapping(
+                        source=source,
+                        old_episode_index=old_episode_index,
+                        new_episode_index=new_episode_index,
+                        frame_count=frame_count,
+                    )
+                    mappings.append(mapping)
+                    reindexed = _reindex_table(
+                        table,
+                        source=source,
+                        new_episode_index=new_episode_index,
+                        frame_start=frame_cursor,
+                        task_index_map=source_task_maps[str(source.path)]["old_to_new"],
+                    )
+                    dst_parquet = _episode_data_path(tmp_path, new_episode_index, chunks_size)
+                    dst_parquet.parent.mkdir(parents=True, exist_ok=True)
+                    pq.write_table(reindexed, dst_parquet)
+                    _copy_videos(source, tmp_path, old_episode_index, new_episode_index, first_source.video_keys, chunks_size, warnings)
+                    episode_rows.append(_episode_metadata_row(source, old_episode_index, new_episode_index, frame_count, source_task_maps))
+                    stats_rows.append(_episode_stats_row(source, old_episode_index, new_episode_index))
+                    frame_cursor += frame_count
+                    new_episode_index += 1
 
-        info.update(
-            {
-                "repo_id": output_repo_id,
-                "total_episodes": len(mappings),
-                "total_frames": frame_cursor,
-                "total_videos": len(mappings) * len(first_source.video_keys),
-                "total_chunks": max(1, (len(mappings) + chunks_size - 1) // chunks_size),
-                "chunks_size": chunks_size,
-                "splits": {"train": f"0:{len(mappings)}"},
-                "data_path": info.get("data_path") or "data/chunk-{episode_chunk:03d}/episode_{episode_index:06d}.parquet",
-                "video_path": info.get("video_path") or "videos/chunk-{episode_chunk:03d}/{video_key}/episode_{episode_index:06d}.mp4",
-            }
-        )
-        _write_json(tmp_path / "meta" / "info.json", info)
-        _write_jsonl(tmp_path / "meta" / "episodes.jsonl", episode_rows)
-        _write_jsonl(tmp_path / "meta" / "episodes_stats.jsonl", stats_rows)
+            info.update(
+                {
+                    "repo_id": output_repo_id,
+                    "total_episodes": len(mappings),
+                    "total_frames": frame_cursor,
+                    "total_videos": len(mappings) * len(first_source.video_keys),
+                    "total_chunks": max(1, (len(mappings) + chunks_size - 1) // chunks_size),
+                    "chunks_size": chunks_size,
+                    "splits": {"train": f"0:{len(mappings)}"},
+                    "data_path": info.get("data_path") or "data/chunk-{episode_chunk:03d}/episode_{episode_index:06d}.parquet",
+                    "video_path": info.get("video_path") or "videos/chunk-{episode_chunk:03d}/{video_key}/episode_{episode_index:06d}.mp4",
+                }
+            )
+            _write_json(tmp_path / "meta" / "info.json", info)
+            _write_jsonl(tmp_path / "meta" / "episodes.jsonl", episode_rows)
+            _write_jsonl(tmp_path / "meta" / "episodes_stats.jsonl", stats_rows)
         _copy_sidecars(mappings, tmp_path, output_path, warnings)
         _write_pipeline_metadata(tmp_path, output_repo_id, output_path, operation, request_payload, mappings)
         integrity = verify_dataset_integrity(tmp_path)
@@ -859,6 +879,8 @@ def _load_source_dataset(root: Path, spec: Mapping[str, Any]) -> SourceDataset:
         for index, row in enumerate(_read_jsonl(path / "meta" / "episodes.jsonl"))
         if isinstance(row, dict)
     }
+    if v3.modern(info):
+        episodes = v3.episode_index(path)
     stats = {
         _safe_int(row.get("episode_index"), index): row
         for index, row in enumerate(_read_jsonl(path / "meta" / "episodes_stats.jsonl"))
@@ -888,6 +910,8 @@ def _validate_selected_episodes(source: SourceDataset, episodes: list[int]) -> N
         parquet_path = _episode_data_path(source.path, episode_index, source.chunks_size)
         if episode_index not in source.episodes:
             raise ValueError(f"{source.repo_id} has no metadata for episode {episode_index}")
+        if v3.modern(source.info):
+            parquet_path = v3.shard(source.path, source.info, source.episodes[episode_index])
         if not parquet_path.is_file():
             raise FileNotFoundError(f"Missing parquet for {source.repo_id} episode {episode_index}: {parquet_path}")
 

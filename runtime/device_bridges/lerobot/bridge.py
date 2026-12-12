@@ -3143,18 +3143,18 @@ class LeRobotBridge:
             return self._dataset_manage_error("lerobot.dataset_manage.list", data, exc)
 
     def dataset_manage_merge(self, payload: dict[str, Any] | None = None) -> dict[str, Any]:
-        """Merge selected v2.1 LeRobot datasets, including AX4LAB sidecars, into a new dataset."""
+        """Merge selected compatible LeRobot datasets, including AX4LAB sidecars, into a new dataset."""
         data = self._dataset_manage_payload(payload)
         try:
-            return merge_lerobot_datasets(data)
+            return merge_lerobot_datasets(data, python_command=lambda: self._conda_python_command(self.config.conda_env_name))
         except Exception as exc:
             return self._dataset_manage_error("lerobot.dataset_manage.merge", data, exc)
 
     def dataset_manage_split(self, payload: dict[str, Any] | None = None) -> dict[str, Any]:
-        """Split one v2.1 LeRobot dataset into newly reindexed datasets."""
+        """Split one LeRobot dataset into newly reindexed datasets."""
         data = self._dataset_manage_payload(payload)
         try:
-            return split_lerobot_dataset(data)
+            return split_lerobot_dataset(data, python_command=lambda: self._conda_python_command(self.config.conda_env_name))
         except Exception as exc:
             return self._dataset_manage_error("lerobot.dataset_manage.split", data, exc)
 
@@ -3162,7 +3162,7 @@ class LeRobotBridge:
         """Create a compacted dataset while deleting selected episodes from the source."""
         data = self._dataset_manage_payload(payload)
         try:
-            return delete_lerobot_dataset_episodes(data)
+            return delete_lerobot_dataset_episodes(data, python_command=lambda: self._conda_python_command(self.config.conda_env_name))
         except Exception as exc:
             return self._dataset_manage_error("lerobot.dataset_manage.delete", data, exc)
 

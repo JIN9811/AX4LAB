@@ -5392,7 +5392,130 @@ def _window_selector_candidates(action: dict[str, Any], payload: dict[str, Any],
     return titles, regexes
 
 
-def _activate_window(window: Any) -> bool:
+class _WindowsFocusAPI:
+    """Bounded native foreground recovery; never inject keys or control clicks."""
+
+    def __init__(self):
+        import ctypes
+        from ctypes import wintypes
+        self.ctypes, self.wintypes = ctypes, wintypes
+        self.user = ctypes.WinDLL("user32", use_last_error=True)
+        self.kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        self.user.GetForegroundWindow.restype = wintypes.HWND
+        self.kernel.GetCurrentThreadId.restype = wintypes.DWORD
+        for name in ("IsWindow", "IsWindowVisible", "IsWindowEnabled", "IsHungAppWindow", "IsIconic",
+                     "BringWindowToTop", "SetForegroundWindow"):
+            getattr(self.user, name).argtypes = [wintypes.HWND]
+        self.user.SetActiveWindow.argtypes = [wintypes.HWND]
+        self.user.SetActiveWindow.restype = wintypes.HWND
+        self.user.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+        self.user.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+        self.user.GetWindowThreadProcessId.restype = wintypes.DWORD
+        self.user.ShowWindowAsync.argtypes = [wintypes.HWND, ctypes.c_int]
+        self.user.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
+
+    def foreground(self):
+        return int(self.user.GetForegroundWindow() or 0)
+
+    def thread_id(self, hwnd):
+        return int(self.user.GetWindowThreadProcessId(hwnd, None))
+
+    def snapshot(self, hwnd):
+        if not self.user.IsWindow(hwnd):
+            raise ValueError("target window no longer exists")
+        pid = self.wintypes.DWORD()
+        self.user.GetWindowThreadProcessId(hwnd, self.ctypes.byref(pid))
+        title = self.ctypes.create_unicode_buffer(1024)
+        self.user.GetWindowTextW(hwnd, title, len(title))
+        return {"pid": pid.value, "title": title.value,
+                "visible": bool(self.user.IsWindowVisible(hwnd)),
+                "enabled": bool(self.user.IsWindowEnabled(hwnd)),
+                "hung": bool(self.user.IsHungAppWindow(hwnd)),
+                "minimized": bool(self.user.IsIconic(hwnd))}
+
+    def restore(self, hwnd):
+        self.user.ShowWindowAsync(hwnd, 9)  # SW_RESTORE, only for an iconic target.
+
+    def recover(self, hwnd):
+        current = self.kernel.GetCurrentThreadId()
+        threads = dict.fromkeys((self.thread_id(self.foreground()), self.thread_id(hwnd)))
+        attached = []
+        try:
+            for tid in threads:
+                if tid and tid != current and self.user.AttachThreadInput(current, tid, True):
+                    attached.append(tid)
+            self.user.BringWindowToTop(hwnd)
+            self.user.SetForegroundWindow(hwnd)
+            self.user.SetActiveWindow(hwnd)
+        finally:
+            for tid in reversed(attached):
+                self.user.AttachThreadInput(current, tid, False)
+
+
+def _activate_windows_window(window, diagnostics, *, api=None) -> bool:
+    diagnostics.update(verified=False, recovery_attempts=0)
+    try:
+        api = api or _WindowsFocusAPI()
+        hwnd = int(window._hWnd)
+        initial = api.snapshot(hwnd)
+        diagnostics.update(target_hwnd=hwnd, target_pid=initial["pid"], target_title=initial["title"])
+
+        def validate():
+            state = api.snapshot(hwnd)
+            if (state["pid"], state["title"]) != (initial["pid"], initial["title"]):
+                raise ValueError("target window identity changed")
+            if not state["enabled"] or state["hung"] or not state["visible"]:
+                raise ValueError("target window disabled, unresponsive, or hidden")
+            return state
+
+        def verified():
+            # Native identity and foreground must agree on two consecutive reads.
+            streak = 0
+            for _ in range(8):
+                state = validate()
+                foreground = api.foreground()
+                diagnostics["foreground_hwnd"] = foreground
+                streak = streak + 1 if foreground == hwnd and not state["minimized"] else 0
+                if streak == 2:
+                    diagnostics["verified"] = True
+                    return True
+                time.sleep(0.05)
+            return False
+
+        state = validate()
+        if api.foreground() == hwnd and verified():
+            diagnostics["method"] = "already_foreground"
+            return True
+        if state["minimized"]:
+            api.restore(hwnd)
+            time.sleep(0.1)
+        try:
+            window.activate()
+        except Exception as exc:
+            diagnostics["activation_error"] = f"{type(exc).__name__}: {exc}"
+        if verified():
+            diagnostics["method"] = "activate"
+            return True
+        for attempt in range(1, 3):
+            validate()
+            diagnostics["recovery_attempts"] = attempt
+            try:
+                api.recover(hwnd)
+            except Exception as exc:
+                diagnostics["recovery_error"] = f"{type(exc).__name__}: {exc}"
+            if verified():
+                diagnostics["method"] = "native_recovery"
+                return True
+        diagnostics["error"] = "Windows did not grant foreground to the target window"
+    except Exception as exc:
+        diagnostics["error"] = f"{type(exc).__name__}: {exc}"
+    return False
+
+
+def _activate_window(window: Any, diagnostics: dict[str, Any] | None = None) -> bool:
+    diagnostics = diagnostics if diagnostics is not None else {}
+    if sys.platform == "win32":
+        return _activate_windows_window(window, diagnostics)
     try:
         if bool(getattr(window, "isMinimized", False)) and hasattr(window, "restore"):
             window.restore()
@@ -5404,7 +5527,8 @@ def _activate_window(window: Any) -> bool:
             return False
         time.sleep(0.2)
         return True
-    except Exception:
+    except Exception as exc:
+        diagnostics["error"] = f"{type(exc).__name__}: {exc}"
         return False
 
 
@@ -5455,6 +5579,19 @@ def _focus_linux_window(titles: list[str], regexes: list[str]) -> tuple[bool, st
 
 def _focus_window(pyautogui: Any, action: dict[str, Any], payload: dict[str, Any], program: dict[str, Any]) -> tuple[bool, str]:
     titles, regexes = _window_selector_candidates(action, payload, program)
+    failures = []
+    attempted = set()
+
+    def activate(window):
+        identity = getattr(window, "_hWnd", id(window))
+        if identity in attempted:
+            return False, {}
+        attempted.add(identity)
+        detail = {"title": str(getattr(window, "title", ""))}
+        ok = _activate_window(window, diagnostics=detail)
+        if not ok:
+            failures.append(detail)
+        return ok, detail
 
     if BRIDGE_PLATFORM == "linux" and (titles or regexes):
         return _focus_linux_window(titles, regexes)
@@ -5474,8 +5611,10 @@ def _focus_window(pyautogui: Any, action: dict[str, Any], payload: dict[str, Any
                 continue
             for window in windows:
                 title = str(getattr(window, "title", "") or "")
-                if compiled.search(title) and _activate_window(window):
-                    return True, f"regex={pattern}; title={title or '<untitled>'}"
+                if compiled.search(title):
+                    ok, detail = activate(window)
+                    if ok:
+                        return True, f"regex={pattern}; title={title or '<untitled>'}; focus={json.dumps(detail, ensure_ascii=False)}"
         if last_error:
             return False, f"window enumeration failed: {last_error}"
 
@@ -5487,8 +5626,12 @@ def _focus_window(pyautogui: Any, action: dict[str, Any], payload: dict[str, Any
                 return False, f"window lookup failed for {title}: {exc.__class__.__name__}"
             for window in windows:
                 window_title = str(getattr(window, "title", "") or title)
-                if _activate_window(window):
-                    return True, f"title={window_title}"
+                ok, detail = activate(window)
+                if ok:
+                    return True, f"title={window_title}; focus={json.dumps(detail, ensure_ascii=False)}"
+
+    if failures:
+        return False, "window activation failed: " + json.dumps(failures, ensure_ascii=False)
 
     keys = action.get("hotkey") or action.get("keys")
     if isinstance(keys, list) and keys:
@@ -5499,6 +5642,22 @@ def _focus_window(pyautogui: Any, action: dict[str, Any], payload: dict[str, Any
         selectors = titles + [f"regex:{pattern}" for pattern in regexes]
         return False, "window not found: " + ", ".join(selectors)
     return False, "No window selector or hotkey configured; focus assumed by operator"
+
+
+def _window_focus_response(payload):
+    """Isolated focus diagnostic using the same implementation as Skill macros."""
+    title = payload.get("title")
+    if (set(payload) != {"title"} or not isinstance(title, str) or not title.strip()
+            or len(title) > 256 or title.strip().lower() in _WINDOW_SELECTOR_PLACEHOLDERS):
+        return {"ok": False, "failure_code": "PYAUTOGUI_FOCUS_TITLE_REQUIRED"}
+    gui, error = _load_pyautogui()
+    if gui is None:
+        return {"ok": False, "failure_code": "PYAUTOGUI_NOT_INSTALLED", "message": error}
+    ok, detail = _focus_window(gui, {"title": title.strip()}, {}, {})
+    return {"ok": ok, "status": "focused" if ok else "blocked", "message": detail,
+            "failure_code": None if ok else ("PYAUTOGUI_WINDOW_FOCUS_FAILED" if detail.startswith("window activation failed:")
+                                               else "PYAUTOGUI_WINDOW_NOT_FOUND"),
+            "equipment_actions": 0, "desktop_input": _desktop_input_diagnostics()}
 
 
 def _dpi_scaling_hint(payload: dict[str, Any]) -> str:
@@ -5701,7 +5860,8 @@ def _execute_protocol_sequence_impl(
                 add(step_name, "ok", detail)
             elif action.get("required") is True or payload.get("require_window_focus") is True:
                 add(step_name, "blocked", detail)
-                return {"ok": False, "failure_code": "PYAUTOGUI_WINDOW_NOT_FOUND", "message": detail}
+                code = "PYAUTOGUI_WINDOW_FOCUS_FAILED" if detail.startswith("window activation failed:") else "PYAUTOGUI_WINDOW_NOT_FOUND"
+                return {"ok": False, "failure_code": code, "message": detail}
             else:
                 add(step_name, "warning", detail)
             continue
@@ -7811,7 +7971,10 @@ INDEX_HTML = r"""
 
     <details id="diagnosticsPanel">
       <summary>Diagnostics</summary>
-      <div class="panel-body"><div class="row"><button id="diagnosticHealth" class="secondary" type="button">Health JSON</button><button id="diagnosticRequestLog" class="secondary" type="button">Request Log</button></div><pre id="diagnosticOutput">Diagnostics are loaded only on request.</pre></div>
+      <div class="panel-body"><div class="row"><button id="diagnosticHealth" class="secondary" type="button">Health JSON</button><button id="diagnosticRequestLog" class="secondary" type="button">Request Log</button></div>
+        <div class="row"><label>Window title <input id="diagnosticFocusTitle" placeholder="Exact application window title" /></label><button id="diagnosticFocus" class="secondary" type="button">Restore Window Focus</button></div>
+        <p class="muted">Activates and verifies the selected window without running an equipment program.</p>
+        <pre id="diagnosticOutput">Diagnostics are loaded only on request.</pre></div>
     </details>
   </main>
   <script>
@@ -7950,6 +8113,13 @@ INDEX_HTML = r"""
     async function recordingAction(id,action) { if(action==="preview") await openRecordingPreview(id); if(action==="export"){const detail=await recordingDetail(id);downloadJson(`${id}.json`,detail);} if(action==="delete"){const data=await call(`/recordings/${encodeURIComponent(id)}`,{method:"DELETE"});showResult(data,"Recording delete");await refreshRecordings();} }
 
     $("health").addEventListener("click",()=>refreshHealth().then((d)=>showResult(d,"Health")));
+    $("diagnosticFocus").addEventListener("click",async()=>{
+      const button=$("diagnosticFocus");button.disabled=true;
+      try { const result=await call("/window/focus",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({title:$("diagnosticFocusTitle").value})});
+        $("diagnosticOutput").textContent=JSON.stringify(result,null,2);showResult(result,"Window focus");
+      } catch(error) { $("diagnosticOutput").textContent=String(error); }
+      finally { button.disabled=false; }
+    });
     $("refreshAll").addEventListener("click",()=>Promise.all([refreshHealth(),refreshPairing(),refreshPrograms(),refreshRecordings()]));
     $("newPairingCode").addEventListener("click",async()=>{const d=await call("/pairing/new-code",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});showResult(d,"New pairing code");await refreshPairing();});
     $("resetPairing").addEventListener("click",async()=>{if(!confirm("Reset this bridge pairing and issue a new code?"))return;const d=await call("/pairing/reset",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});showResult(d,"Pairing reset");await refreshPairing();});
@@ -8334,13 +8504,25 @@ class Handler(BaseHTTPRequestHandler):
             return
         recording_save = path.startswith("/recordings/") and path.endswith("/save")
         if path not in {
-            "/execute", "/screenshot", "/locators/capture", "/programs/validate", "/programs/register",
+            "/execute", "/screenshot", "/locators/capture", "/programs/validate", "/programs/register", "/window/focus",
             "/recordings/start", "/recordings/checkpoint", "/recordings/stop",
         } and not recording_save:
             self._send(404, {"ok": False, "status": "not_found"})
             return
         body_ok, payload = self._read_json_body(max_bytes=2 * 1024 * 1024)
         if not body_ok:
+            return
+        if path == "/window/focus":
+            controller = _computer_use_controller()
+            # This request itself occupies one legacy slot. Do not interrupt a
+            # running macro or another recovery request through the diagnostic UI.
+            if controller is not None and controller.legacy_active > 1:
+                self._send(409, {"ok": False, "failure_code": "PYAUTOGUI_WORKER_BUSY"})
+                return
+            result = _window_focus_response(payload)
+            self._write_audit_event({"auth_ok": True, "status": "window_focus",
+                                    "result_ok": result["ok"], "focus_result": result})
+            self._send(200, result)
             return
         if path == "/recordings/start":
             result = RECORDING_MANAGER.start(

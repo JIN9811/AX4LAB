@@ -110,16 +110,22 @@ async def review_handoff(*, state, ctx, registry, catalog, key: str,
                     "operator_followups": deepcopy(metadata.get("operator_followup_context", [])[-20:])}}
     handlers = {"prepare_handoff": prepare, "defer": defer, "inspect_context": inspect_context,
                 "inspect_availability": inspect_availability, "request_owner_review": request_review}
-    try:
-        result = await registry.get(agent_name).run(state, ctx, context=context, handlers=handlers)
-        decision = result.data["orchestration_decision"]
-        agent_data = result.data
-    except asyncio.CancelledError:
-        handoff_checkpoint(metadata, key, action="defer", payload={"revision": revision, "condition": "cancelled"})
-        raise
-    except Exception as exc:
-        decision = {"status": "failed", "reason": type(exc).__name__}
-        agent_data = {}
+    # Retry the review of the already completed owner only. A genuine defer,
+    # changed input, stop or cancellation must never reissue that owner's work.
+    for attempt in range(2):
+        try:
+            result = await registry.get(agent_name).run(state, ctx, context=context, handlers=handlers)
+            decision = result.data["orchestration_decision"]
+            agent_data = result.data
+        except asyncio.CancelledError:
+            handoff_checkpoint(metadata, key, action="defer", payload={"revision": revision, "condition": "cancelled"})
+            raise
+        except Exception as exc:
+            decision = {"status": "failed", "reason": type(exc).__name__, "review_timeout": isinstance(exc, TimeoutError)}
+            agent_data = {}
+        if (attempt or decision.get("status") != "failed" or not decision.get("review_timeout")
+                or scope["stop"] or current_scope() != scope):
+            break
     handoff_checkpoint(metadata, key, action="prepare", payload={"decision": decision, "agent_data": agent_data,
         "authorization_scope": admitted_scope, "authorization_request": request_input})
     if decision.get("status") != "prepared":

@@ -67,7 +67,7 @@
     ? value.toLowerCase() : "#3d94b8";
   const colorRGB = (value) => normalizeColor(value).slice(1).match(/../g).map(v => parseInt(v, 16) / 255);
   function samplingLabel(job) {
-    const shape = job.receipt?.provider_metadata?.grid_shape;
+    const shape = job.receipt?.provider_metadata?.grid_shape || job.grid_shape;
     return shape?.length === 3 && shape.some(n => n !== job.request.resolution)
       ? ` · Grid ${shape.join('×')}` : '';
   }
@@ -164,6 +164,8 @@
     let selection = 0,
       poll = 0;
     const representations = new Map();
+    const crops = new Map();
+    const cropKey = draft => JSON.stringify([draft.module_id,draft.geometry_id,draft.provider_version]);
     const representationKey = (draft, representation = draft.representation) =>
       JSON.stringify([
         draft.module_id,
@@ -210,11 +212,15 @@
         return true;
       },
       rememberRepresentation() {
-        if (this.draft)
-          representations.set(representationKey(this.draft), {
-            parameters: clone(this.draft.parameters),
-            orientation_deg: clone(this.draft.orientation_deg),
-          });
+        if (!this.draft) return;
+        const d = this.draft;
+        representations.set(representationKey(d), {
+          parameters: clone(d.parameters), orientation_deg: clone(d.orientation_deg),
+        });
+        crops.set(cropKey(d), {
+          specimen_size_mm: clone(d.specimen_size_mm), seed: d.seed,
+          resolution: d.resolution, boundary_cleanup: Boolean(d.boundary_cleanup),
+        });
       },
       selectRepresentation(representation) {
         this.rememberRepresentation();
@@ -248,6 +254,7 @@
         if (this.draft)
           Object.assign(
             this.draft,
+            crops.get(cropKey(this.draft)),
             stateFor(this.draft, g, g.default_representation),
           );
         if (this.draft && derivedSize(g, this.draft.parameters))
@@ -263,6 +270,11 @@
       },
     };
   }
+  function selectedPrintCheck(records, profileId, sha256) {
+    if (!profileId || !sha256) return null;
+    return records.find(r => typeof r.current === 'boolean' &&
+      r.identity?.profile_id === profileId && r.identity.geometry_sha256 === sha256) || null;
+  }
   function printCheckLabel(record) {
     if (!record) return 'Not checked';
     if (record.current === false) return 'Stale — run a new check';
@@ -270,9 +282,10 @@
     if (!r) return result.error || result.failure_code || 'Unavailable';
     return `${r.printable === true ? 'Passed' : r.printable === false ? 'Failed' : 'Unassessed'} · Support: ${r.support_required === true ? 'Required' : r.support_required === false ? 'Not required' : 'Unassessed'}${r.reasons?.length ? ' · ' + r.reasons.join(', ') : ''}`;
   }
-  function createIntroMotion({fit}) {
-    let fitted=false, context;
+  function createIntroMotion({fit, savedContext}) {
+    let fitted=Boolean(savedContext), context=savedContext;
     return {
+      context: () => context,
       show(key) {
         if (!fitted || key !== context) {fit(); fitted=true; context=key;}
       },
@@ -286,6 +299,30 @@
     return profile;
   }
 
+  function receiptMetrics(receipt) {
+    const {checks, provider_metadata: meta} = receipt;
+    const rows = [['Watertight', checks.watertight ? 'Yes' : 'No']];
+    const percent = x => (100*x).toFixed(2) + '%';
+    if (checks.component_count != null) rows.push(['Bodies', checks.component_count]);
+    if (Number.isFinite(receipt.volume_mm3)) rows.push(['Volume', receipt.volume_mm3.toFixed(1) + ' mm³']);
+    if (Number.isFinite(receipt.volume_fraction)) rows.push(['Envelope VF', percent(receipt.volume_fraction)]);
+    const d = meta?.density, c = meta?.boundary_cleanup;
+    if (d?.mode === 'volume_fraction') {
+      rows.push(['Core VF · target', percent(d.target)]);
+      if (Number.isFinite(d.sampled_final_core)) rows.push(['Core VF · sampled', percent(d.sampled_final_core)]);
+      else if (Number.isFinite(d.sampled_achieved)) rows.push(['Core VF · pre-join', percent(d.sampled_achieved)]);
+    }
+    if (c?.removed_components) rows.push(['Fragments removed', c.removed_components],
+      ['Volume removed', c.removed_volume_mm3.toFixed(4) + ' mm³']);
+    return rows;
+  }
+  function wallLabel(result) {
+    if (!Number.isFinite(result.minimum_sampled_mm)) return 'Unverified · ' + (result.reason || 'No measurement');
+    const bound = result.minimum_sampled_mm >= result.search_limit_mm ? '≥ ' : '';
+    const prefix = result.status === 'fail' ? 'Below limit · ' : '';
+    return prefix + 'Sampled min ' + bound + result.minimum_sampled_mm.toFixed(3) +
+      ' mm · ' + result.sample_count + ' rays · not a global minimum';
+  }
   function boot() {
     const $ = (id) => document.getElementById(id);
     if (!$("design-page")) return;
@@ -304,12 +341,11 @@
       profileContext = 0,
       editGeneration = 0,
       fieldGeneration = 0,
-      viewer = null,
-      noticeJob = null;
-    let lastStl = null;
+      viewer = null;
+    let lastStl = null, loadingProfile = false, printToken = 0, jobOffset = 0;
+    let wallToken = 0, wallMarkers = null;
     const viewers = new Map();
-    const message = (text, error = false, jobId = null) => {
-      noticeJob = jobId;
+    const message = (text, error = false) => {
       const el = $("design-message");
       el.textContent = text;
       el.hidden = !text;
@@ -317,12 +353,13 @@
     };
     function renderGeneration() {
       const status = generation.view();
-      $('generation-feedback').hidden = !status;
+      $('generation-feedback').hidden = !status || (!status.busy && status.state === 'succeeded'
+        && status.id !== loadedJob && status.id !== desiredJob);
       if (status) {
         $('generation-feedback').dataset.state = status.state;
         $('generation-status').textContent = status.label;
         $('generation-elapsed').textContent = status.elapsed ? `Elapsed ${status.elapsed}` : '';
-        $('generation-detail').textContent = [status.request?.geometry_id,
+        $('generation-detail').textContent = status.id === loadedJob && !status.busy && !status.error ? '' : [status.request?.geometry_id,
           status.id?.slice(0, 8), status.error].filter(Boolean).join(' · ');
         // Indeterminate: the worker reports lifecycle states, not a measured percentage.
         $('generation-progress').hidden = !status.busy;
@@ -378,12 +415,33 @@
       }, 250);
     }
     function markResultCurrent() {
-      let current = false;
-      try {
-        current = sameDesign(lastStl?.request, {...readDraft(), quality:'final',
-          resolution:Number($('final-resolution').value)});
-      } catch {}
-      $('result-stale').hidden = !lastStl || current;
+      if (!lastStl || sameDesign(lastStl.request, model.draft && {...readDraft(), quality:'final',
+          resolution:Number($('final-resolution').value)})) return;
+      clearResult();
+      $('result-stale').textContent = 'Inputs changed · previous STL in Jobs';
+      $('result-stale').hidden = false;
+    }
+    function clearResult() {
+      resetWall();
+      printToken++;
+      loadedJob = lastStl = null;
+      const view = viewers.get('design-viewer');
+      if (view) {
+        view.actor.setVisibility(false);
+        view.win.getRenderWindow().render();
+      }
+      delete $('design-viewer').dataset.jobId;
+      $('viewer-empty').hidden = false;
+      $('result-title').textContent = '';
+      $('result-checks').replaceChildren();
+      for (const id of ['result-download','result-original','section-download']) {
+        $(id).hidden = true;
+        $(id).removeAttribute('href');
+      }
+      $('section-image').removeAttribute('src');
+      $('section-result').hidden = $('print-check-controls').hidden = true;
+      $('print-check-status').textContent = 'Not checked';
+      $('generation-feedback').hidden = !generation.view()?.busy;
     }
     const action = (fn) => async (event) => {
       try {
@@ -412,6 +470,7 @@
     }
     function readDraft() {
       if (!model.draft) throw Error("Select an available geometry");
+      model.draft.resolution = numberValue('final-resolution');
       if ($('boundary-cleanup').checked) model.draft.boundary_cleanup = true;
       else delete model.draft.boundary_cleanup;
       if (fields) model.draft.parameters = fields.read();
@@ -425,19 +484,27 @@
         model.draft.specimen_size_mm = derivedSize(model.geometry, model.draft.parameters);
       return clone(model.draft);
     }
-    function dirty() {
+    function dirty(event) {
       editGeneration++;
       $("save-state").textContent = "Unsaved";
-      scheduleLayout();
+      updateAvailability();
+      if (event?.target?.id !== 'profile-name') scheduleLayout();
     }
     function changeProfileContext() {
       model.invalidateSelection();
+      loadingProfile = false;
       profileContext++;
       editGeneration = 0;
       $("save-state").textContent = "";
     }
     for (const id of ["profile-name", "final-resolution", "boundary-cleanup"])
       $(id).addEventListener("input", dirty);
+    $('expand-inputs').onclick = () => {
+      const all = $('design-columns').dataset.expanded !== 'true';
+      $('design-columns').dataset.expanded = String(all);
+      $('expand-inputs').setAttribute('aria-expanded', String(all));
+      $('expand-inputs').textContent = all ? 'Compact parameters' : 'Show all parameters';
+    };
     function renderFields() {
       clearTimeout(layoutTimer); layoutValidator.invalidate();
       $('effective-layout').hidden = true;
@@ -449,10 +516,12 @@
       const annular = g?.dimension_mode === 'annular';
       $('design-columns').dataset.annular = String(Boolean(annular));
       $('tire-editor').hidden = !annular;
+      $('expand-inputs').hidden = !annular;
       $('unit-preview-pane').hidden = !annular;
       $('editor-title').textContent = annular ? 'Unit cell' : 'Geometry';
       $(annular ? 'tire-common-slot' : 'result-common-slot').append($('design-common'));
       if (!g) return;
+      $('final-resolution').value = d.resolution;
       const types = designTypes(model.geometries);
       $('design-type-row').hidden = !types.length;
       options($('design-type'), types.map(t => [t, t === '2d' ? '2D / Planar' : '3D / Spatial']), g.design_dimension);
@@ -570,12 +639,12 @@
     }
     function updateAvailability() {
       const module = modules.find((m) => m.id === model.moduleId);
-      const available =
+      const available = !loadingProfile &&
         module?.state.enabled &&
         Boolean(model.geometry);
       $("save-profile").disabled = !available || !module.actions?.includes("generate");
       const progress = generation.view();
-      $("generate-design").disabled = !available || !module.actions?.includes("generate")
+      $("generate-design").disabled = !available || profile?.available === false || !module.actions?.includes("generate")
         || Boolean(profile?.review_pending || progress?.busy);
       $("generate-design").textContent = progress?.busy ? progress.label : 'Generate STL';
       $("generate-design").setAttribute('aria-busy', String(Boolean(progress?.busy)));
@@ -588,7 +657,9 @@
         ? `Synthetic SEA proposal · ${source.value_mm} mm spoke · proposed ${source.source.toUpperCase()}` : "";
       $("save-profile").textContent = profile?.review_pending ? "Save reviewed profile" : "Save profile";
       const handoff = $("profile-to-live");
-      const canPlan = profile?.planning_url && selectedProfile?.available && profile.revision === selectedProfile.revision;
+      $('delete-profile').disabled = !profile || loadingProfile;
+      const canPlan = available && editGeneration === 0 && profile?.planning_url &&
+        selectedProfile?.available && profile.revision === selectedProfile.revision;
       handoff.hidden = !canPlan;
       if (canPlan) {
         handoff.href = profile.planning_url;
@@ -598,7 +669,7 @@
       }
       if (selectedProfile?.available === false)
         $("save-profile").disabled = true;
-      $("selection-state").textContent = available
+      $("selection-state").textContent = loadingProfile ? 'Loading profile…' : available
         ? model.geometry.agent_handoff === true
           ? module.actions?.includes("generate")
             ? "Agent handoff supported · geometry checks required"
@@ -722,40 +793,53 @@
       dirty();
     };
     $("profile-select").onchange = action(async () => {
-      changeProfileContext();
       const id = $("profile-select").value;
-      if (!id) {
-        profile = null;
-        $("profile-name").value = "";
-        updateAvailability();
-        return;
-      }
-      const chosen = profiles.find((p) => p.id === id);
-      profile = chosen;
-      $("profile-name").value = chosen.name;
-      if (!chosen.available) {
-        updateAvailability();
-        message(chosen.unavailable_reason || "Profile unavailable", true);
-        return;
-      }
+      const prevDirty = editGeneration, prevState = $('save-state').textContent;
+      changeProfileContext();
       const context = profileContext;
-      if (
-        await model.selectModule(chosen.request.module_id, (id) =>
-          api(`/modules/${id}/geometries`),
-        )
-      ) {
-        if (context !== profileContext || profile?.id !== id) return;
-        model.selectGeometry(chosen.request.geometry_id);
-        if (model.geometry?.version !== chosen.request.provider_version)
-          throw Error("Profile provider unavailable");
-        model.draft = {...clone(chosen.request), quality: "final",
-          resolution: chosen.request.quality === "final" && chosen.request.resolution >= 96
-            ? chosen.request.resolution : 128};
-        $("final-resolution").value = model.draft.resolution;
+      const chosen = profiles.find((p) => p.id === id);
+      if (!id || !chosen?.available) {
+        profile = chosen || null;
+        $("profile-name").value = chosen?.name || "";
+        if (id) message(chosen?.unavailable_reason || "Profile unavailable", true);
+        updateAvailability();
+        return;
+      }
+      // Do not change the write target until the entire draft can be bound.
+      loadingProfile = true;
+      updateAvailability();
+      try {
+        const request = chosen.request;
+        const accepted = await model.selectModule(request.module_id, async moduleId => {
+          const data = await api(`/modules/${encodeURIComponent(moduleId)}/geometries`);
+          if (!data.geometries.some(g => g.id === request.geometry_id &&
+              g.version === request.provider_version && g.representations.includes(request.representation)))
+            throw Error("Profile provider unavailable");
+          return data;
+        });
+        if (!accepted || context !== profileContext) return;
+        model.selectGeometry(request.geometry_id);
+        const upgrade = request.quality !== 'final' || request.resolution < 96;
+        model.draft = {...clone(request), quality: 'final', resolution: upgrade ? 128 : request.resolution};
+        profile = chosen;
+        $("profile-select").value = chosen.id;
+        $("profile-name").value = chosen.name;
+        editGeneration = upgrade ? 1 : 0;
+        $('save-state').textContent = upgrade ? 'Unsaved' : 'Saved';
         renderFields();
         renderModules();
-        message(chosen.request.quality !== "final" || chosen.request.resolution < 96
-          ? "Loaded as high-resolution STL draft. Save to update profile." : "");
+        message(upgrade ? "Loaded as high-resolution STL draft. Save to update profile." : "");
+      } catch (error) {
+        if (context !== profileContext) return;
+        $("profile-select").value = profile?.id || "";
+        editGeneration += prevDirty;
+        $('save-state').textContent = editGeneration ? 'Unsaved' : prevState;
+        throw error;
+      } finally {
+        if (context === profileContext) {
+          loadingProfile = false;
+          updateAvailability();
+        }
       }
     });
     $("new-profile").onclick = () => {
@@ -768,6 +852,7 @@
       updateAvailability();
     };
     $("save-profile").onclick = action(async () => {
+      if (loadingProfile || profile?.available === false) return;
       const context = profileContext,
         generation = editGeneration;
       const request = readDraft();
@@ -785,13 +870,13 @@
       profile = saved;
       await refreshProfiles();
       if (context !== profileContext) return;
+      if (generation === editGeneration) editGeneration = 0;
+      $("save-state").textContent = editGeneration ? "Unsaved" : "Saved";
       updateAvailability();
-      $("save-state").textContent =
-        generation === editGeneration ? "Saved" : "Unsaved";
-      if (generation === editGeneration) message("");
+      if (!editGeneration) message("");
     });
     $("delete-profile").onclick = action(async () => {
-      if (!profile) return;
+      if (!profile || loadingProfile) return;
       if (!confirm(`Delete profile “${profile.name}”?`)) return;
       const target = profile, context = profileContext;
       await api(`/profiles/${target.id}`, "DELETE", {
@@ -825,13 +910,18 @@
       }), () => viewRevision === assetToken && context === profileContext,
       id => { desiredJob = id; });
       generation.accept(job);
+      jobOffset = 0;
       renderGeneration();
-      message("STL generation queued", false, job.id);
+      message("");
+      clearTimeout(timer);
+      timer = setTimeout(tick, 1500);
       try { await pollJobs(); }
       catch (error) { generation.disconnected(); renderGeneration(); message(error.message, true); }
     }
       $("generate-design").onclick = action(async () => {
-        if (generation.view()?.busy) return;
+        if (generation.view()?.busy || loadingProfile || profile?.available === false || profile?.review_pending) return;
+        if (lastStl) clearResult();
+        $('result-stale').hidden = true;
         generation.begin(model.draft);
         renderGeneration();
         try {
@@ -902,27 +992,40 @@
           .find((e) => e.dataset.jobAction === focused)
           ?.focus({ preventScroll: true });
     }
+    $('jobs-newer').onclick = action(async () => {
+      jobOffset = Math.max(0, jobOffset - 20);
+      await pollJobs();
+    });
+    $('jobs-older').onclick = action(async () => {
+      jobOffset += 20;
+      await pollJobs();
+    });
+    let lastPage = '';
     async function pollJobs() {
       const token = model.beginJobs();
-      const { jobs } = await api("/jobs");
-      if (!model.acceptJobs(jobs, token)) return;
-      renderJobs();
+      const { jobs, total = jobs.length } = await api(`/jobs?limit=20&offset=${jobOffset}`);
       const tracked = generation.view();
-      const progressJob = tracked?.id ? jobs.find(j => j.id === tracked.id)
+      const watched = tracked?.busy && tracked.id && !jobs.some(j => j.id === tracked.id)
+        ? await api('/jobs/' + tracked.id) : null;
+      if (!model.acceptJobs(jobs, token)) return;
+      $('jobs-range').textContent = total ? `${jobOffset + 1}–${jobOffset + jobs.length} of ${total}` : '0 jobs';
+      $('jobs-newer').disabled = jobOffset === 0;
+      $('jobs-older').disabled = jobOffset + jobs.length >= total;
+      const signature = JSON.stringify(model.jobs);
+      if (signature !== lastPage) { renderJobs(); lastPage = signature; }
+      const progressJob = tracked?.id ? watched || jobs.find(j => j.id === tracked.id)
         : !tracked ? jobs.find(j => ['queued', 'running'].includes(j.state)) : null;
       if (progressJob) {
         generation.accept(progressJob);
         if (!tracked && !model.moduleId) desiredJob = progressJob.id;
       }
       renderGeneration();
-      const notice = jobs.find((j) => j.id === noticeJob);
-      if (notice && !["queued", "running"].includes(notice.state))
-        message(
-          `STL generation ${notice.state}${notice.error ? `: ${notice.error.message}` : ""}`,
-          ["failed", "interrupted"].includes(notice.state),
-        );
-      const selected = jobs.find((j) => j.id === desiredJob);
-      if (selected?.state === "succeeded") await showJob(selected);
+      if (progressJob?.state === 'succeeded' && !desiredJob && !lastStl && tracked?.busy) {
+        $('result-stale').textContent = 'Previous inputs finished · view STL in Jobs';
+        $('result-stale').hidden = false;
+      }
+      const selected = watched?.id === desiredJob ? watched : jobs.find((j) => j.id === desiredJob);
+      if (selected?.state === "succeeded" && !tracked?.loading) await showJob(selected);
     }
     function savedCamera(key) {
       try {
@@ -962,7 +1065,10 @@
       const camera = renderer.getActiveCamera();
       const cameraKey = id === 'design-viewer' ? 'ax4lab.design.camera' : `ax4lab.design.camera.${id}`;
       const saved = savedCamera(cameraKey);
-      if (saved) camera.set(saved);
+      if (saved) {
+        const {position, focalPoint, viewUp, parallelScale} = saved;
+        camera.set({position, focalPoint, viewUp, parallelScale});
+      }
       else {
         camera.setPosition(1, -1, 1);
         camera.setViewUp(0, 0, 1);
@@ -972,6 +1078,7 @@
           localStorage.setItem(
             cameraKey,
             JSON.stringify({
+              geometryKey: motion.context(),
               position: camera.getPosition(),
               focalPoint: camera.getFocalPoint(),
               viewUp: camera.getViewUp(),
@@ -984,6 +1091,7 @@
       window.addEventListener("pagehide", save);
       const element=$(id);
       const motion=createIntroMotion({
+        savedContext:saved?.geometryKey,
         fit:()=>{win.resize(); renderer.resetCamera();},
       });
       const resize=new ResizeObserver(()=>win.resize());
@@ -1022,7 +1130,7 @@
       view.poly = poly;
       if (previous && previous !== poly) previous.delete();
       view.actor.setVisibility(true);
-      view.motion.show(JSON.stringify([request.module_id,request.geometry_id,request.representation]));
+      view.motion.show(JSON.stringify([request.module_id,request.geometry_id,request.representation,request.specimen_size_mm]));
       view.renderer.resetCameraClippingRange();
       view.win.resize(); view.win.getRenderWindow().render();
       $(id === 'design-viewer' ? 'viewer-empty' : id+'-empty').hidden = true;
@@ -1070,17 +1178,21 @@
         throw error;
       } finally { renderGeneration(); }
     }
-    async function displayJob(job) {
+    async function displayJob(summary) {
       const token = ++assetToken;
+      const job = summary.receipt ? summary : await api('/jobs/' + summary.id);
+      if (token !== assetToken || desiredJob !== job.id) return;
       const data = await loadArtifact(job.artifact_urls.stl);
       if (token !== assetToken || desiredJob !== job.id) return;
       const reader = vtk.IO.Geometry.vtkSTLReader.newInstance();
       reader.parseAsArrayBuffer(data);
       const poly = reader.getOutputData();
       if (!poly?.getNumberOfPoints()) throw Error("Empty STL");
+      resetWall();
       viewer = displayPoly(poly, job.request);
       lastStl = job;
-      markResultCurrent();
+      $('result-stale').textContent = 'Viewing a saved STL · differs from current inputs';
+      $('result-stale').hidden = !model.draft || sameDesign(job.request,{...readDraft(),quality:'final'});
       $('design-viewer').dataset.view = 'stl';
       delete $('design-viewer').dataset.requestHash;
       viewer.save();
@@ -1090,40 +1202,106 @@
       $("design-viewer").dataset.jobId = job.id;
       $("result-download").href = job.artifact_urls.stl;
       $("result-download").hidden = false;
-      const original = job.artifact_urls.original_stl;
+      const original = job.receipt.provider_metadata?.boundary_cleanup?.removed_components
+        ? job.artifact_urls.original_stl : null;
       $('result-original').href = original || '';
       $('result-original').hidden = !original;
       const section = job.artifact_urls.section_svg;
       $('section-result').hidden = !section;
+      $('section-download').hidden = !section;
       $('section-image').src = section || '';
       $('section-download').href = section || '';
       $("viewer-empty").hidden = true;
-      const receipt = job.receipt,
-        checks = receipt.checks;
-      $("result-checks").textContent =
-        `${receipt.final_geometry_valid ? "Final geometry valid" : "Preview only"} · Watertight: ${checks.watertight ? "Yes" : "No"} · Envelope volume fraction: ${(receipt.volume_fraction * 100).toFixed(1)}% · Manufacturing ready: No`;
-      const density = receipt.provider_metadata?.density;
-      const cleanup = receipt.provider_metadata?.boundary_cleanup;
-      if (cleanup) $('result-checks').textContent += cleanup.removed_components
-        ? ` · Removed ${cleanup.removed_components} tiny boundary fragment(s): ${cleanup.removed_volume_mm3.toFixed(4)} mm³ (${(cleanup.removed_volume_fraction*100).toFixed(4)}%)`
-        : ' · Boundary cleanup: no change';
-      if (density?.mode === 'volume_fraction') $('result-checks').textContent +=
-        ` · Core VF target ${(density.target*100).toFixed(1)}% / sampled ${(density.sampled_achieved*100).toFixed(1)}%`;
+      $('result-checks').replaceChildren(...receiptMetrics(job.receipt).map(([name, value]) => {
+        const row = document.createElement('div');
+        const term = document.createElement('dt'), detail = document.createElement('dd');
+        term.textContent = name;
+        detail.textContent = value;
+        row.append(term,detail);
+        return row;
+      }));
       $('print-check-controls').hidden = false;
       $('print-check-status').textContent = 'Not checked';
-      const savedChecks = await api(`/jobs/${job.id}/print-checks`);
-      if (loadedJob === job.id) $('print-check-status').textContent = printCheckLabel(savedChecks.checks[0]);
+      await refreshPrintCheck();
     }
+    function resetWall() {
+      wallToken++;
+      $('wall-status').textContent = '';
+      $('wall-status').dataset.state = '';
+      $('check-wall').disabled = false;
+      if (!wallMarkers) return;
+      const {actor, mapper, poly} = wallMarkers;
+      viewer.renderer.removeActor(actor);
+      actor.delete(); mapper.delete(); poly.delete();
+      wallMarkers = null;
+      viewer.win.getRenderWindow().render();
+    }
+    function markThinSamples(samples) {
+      const poly = vtk.Common.DataModel.vtkPolyData.newInstance();
+      poly.getPoints().setData(new Float32Array(samples.flatMap(x => x.slice(0,3))),3);
+      poly.getVerts().setData(new Uint32Array(samples.flatMap((_,i) => [1,i])));
+      const mapper = vtk.Rendering.Core.vtkMapper.newInstance();
+      mapper.setScalarVisibility(false); mapper.setInputData(poly);
+      const actor = vtk.Rendering.Core.vtkActor.newInstance();
+      actor.setMapper(mapper);
+      actor.getProperty().setColor(1,.06,.12);
+      actor.getProperty().setPointSize(8);
+      actor.getProperty().setLighting(false);
+      wallMarkers = {actor, mapper, poly};
+      viewer.renderer.addActor(actor);
+      viewer.win.getRenderWindow().render();
+    }
+    $('wall-limit').oninput = resetWall;
+    $('check-wall').onclick = async () => {
+      if (!lastStl || !$('wall-limit').reportValidity()) return;
+      resetWall();
+      const token = wallToken, job = lastStl, el = $('wall-status');
+      $('check-wall').disabled = true;
+      el.textContent = 'Sampling STL…';
+      try {
+        const result = await api('/jobs/' + job.id + '/thickness', 'POST',
+          {minimum_mm:Number($('wall-limit').value)});
+        if (token !== wallToken || job !== lastStl) return;
+        if (result.stl_sha256 !== job.receipt.artifacts.stl.sha256) throw Error('STL mismatch');
+        el.dataset.state = result.status;
+        el.textContent = wallLabel(result);
+        if (result.thin_samples?.length) markThinSamples(result.thin_samples);
+      } catch (error) {
+        if (token === wallToken) el.textContent = error.message;
+      } finally {
+        if (token === wallToken) $('check-wall').disabled = false;
+      }
+    };
+    async function refreshPrintCheck() {
+      const token = ++printToken, jobId = loadedJob, profileId = $('printer-profile').value;
+      $('print-check-status').textContent = 'Not checked';
+      $('check-print').disabled = !jobId || !profileId;
+      if (!jobId || !profileId) return;
+      try {
+        const {checks} = await api(`/jobs/${jobId}/print-checks`);
+        if (token !== printToken) return;
+        const record = selectedPrintCheck(checks,profileId,lastStl?.receipt.artifacts.stl.sha256);
+        $('print-check-status').textContent = printCheckLabel(record);
+      } catch (error) {
+        if (token === printToken) $('print-check-status').textContent = 'Check history unavailable';
+      }
+    }
+    $('printer-profile').onchange = action(refreshPrintCheck);
     $('check-print').onclick = action(async () => {
       const jobId = loadedJob, profileId = $('printer-profile').value;
       if (!jobId || !profileId) throw Error('Select a printer profile');
+      const token = ++printToken;
       $('check-print').disabled = true;
       $('print-check-status').textContent = 'Checking local slice…';
       try {
         const result = await api(`/jobs/${jobId}/print-checks`, 'POST', {
           profile_id:profileId, idempotency_key:crypto.randomUUID()});
-        if (loadedJob === jobId) $('print-check-status').textContent = printCheckLabel(result);
-      } finally { $('check-print').disabled = false; }
+        if (token === printToken && result.identity?.profile_id === profileId &&
+            result.identity.geometry_sha256 === lastStl?.receipt.artifacts.stl.sha256)
+          $('print-check-status').textContent = printCheckLabel(result);
+      } catch (error) {
+        if (token === printToken) $('print-check-status').textContent = error.message;
+      } finally { if (token === printToken) $('check-print').disabled = false; }
     });
     function fitView(id) {
       const view = viewers.get(id);
@@ -1198,6 +1376,7 @@
       await pollJobs();
       const printers = await api('/printer-profiles');
       options($('printer-profile'), printers.profiles.map(p=>[p.id,p.label]), printers.profiles[0]?.id);
+      await refreshPrintCheck();
       if (data.errors.length)
         message(data.errors.map((e) => e.message).join("; "), true);
     })();
@@ -1210,7 +1389,8 @@
         renderGeneration();
         message(error.message, true);
       }
-      timer = setTimeout(tick, 1500);
+      clearTimeout(timer);
+      timer = setTimeout(tick, generation.view()?.busy || model.jobs.some(j=>['running','queued'].includes(j.state)) ? 1500 : 15000);
     }
     timer = setTimeout(tick, 1500);
     let progressTimer;
@@ -1228,7 +1408,7 @@
     createIntroMotion,
     layoutLabel, placementPreviewLabel, createLayoutValidator, selectSubmittedJob,
     samplingLabel,
-    printCheckLabel,
+    printCheckLabel, selectedPrintCheck, receiptMetrics, wallLabel,
     designTypes, geometriesForType, derivedSize,
     parameterGroups,
     parameterSections,

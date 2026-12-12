@@ -212,7 +212,22 @@
     ));
   }
 
-  function buildExportPayload({ graph, agentPackages, moduleConfigurations, sourcePackage, id, version, displayName, bindings } = {}) {
+  function compositionBindings(graph, composition, previous) {
+    if (!composition?.ok) return portableBindings(previous);
+    const owners = new Set((graph?.nodes || []).map(node => moduleIdFromRef(node.module_id)).filter(Boolean));
+    for (const pkg of composition.packages) if (pkg.inDraft) owners.add(pkg.id);
+    const bridges = composition.bridges.filter(bridge => bridge.inDraft);
+    for (const bridge of bridges) owners.add(bridge.id);
+    const bindings = portableBindings(previous).filter(binding => owners.has(binding.owner_id));
+    const seen = new Set(bindings.map(binding => binding.id));
+    for (const binding of portableBindings(bridges.flatMap(bridge => bridge.bindingRequirements))) {
+      if (!seen.has(binding.id)) bindings.push(binding);
+      seen.add(binding.id);
+    }
+    return bindings;
+  }
+
+  function buildExportPayload({ graph, agentPackages, moduleConfigurations, sourcePackage, id, version, displayName, bindings, catalogPayload } = {}) {
     const source = sourcePackage && typeof sourcePackage === "object" ? sourcePackage : {};
     return {
       schema: PACKAGE_SCHEMA,
@@ -223,7 +238,8 @@
       graph: clone(graph || {}),
       agent_packages: uniqueRefs(agentPackages),
       module_configurations: clone(moduleConfigurations && typeof moduleConfigurations === "object" ? moduleConfigurations : {}),
-      bindings: portableBindings(bindings === undefined ? source.bindings : bindings),
+      bindings: compositionBindings(graph, catalogPayload && projectComposition(catalogPayload, agentPackages),
+        bindings === undefined ? source.bindings : bindings),
     };
   }
 
@@ -338,6 +354,7 @@
     projectBridgeTopology,
     projectBridgeInternal,
     buildExportPayload,
+    compositionBindings,
     parsePackageJson,
     ownerPlanControlState,
     buildOwnerPlanDraft,

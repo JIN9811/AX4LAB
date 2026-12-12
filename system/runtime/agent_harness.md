@@ -114,6 +114,18 @@ Equipment releases its slot for a non-effect recovery timer. A normal
 a late callback or unknown effect requires reconciliation, not automatic replay.
 The single-writer guard protects the same mutable state in this process only.
 
+The controller reserves admission before awaiting start, resume or planning
+preflight. A competing request is rejected, not queued. Stop requests bypass
+admission. A timed-out handoff review may be retried once for an unchanged
+scope; this does not retry the device command. A saved manipulation task with
+a known run ID is polled on resume. An ambiguous start without an ID requires
+reconciliation. A late success receipt is retained but cannot override a stop.
+
+Controller-owned Live loops that call `step()` directly also run the Guardian
+preflight before their first dispatch. Waiting for a handoff never overrides
+pause or stop. A terminal error has no next agent. Current-cycle retries are
+archived under `run_metadata.completed_cycle_retries` on cycle advancement.
+
 Specimen binds the typed spec that produced the evaluation command before it
 notifies preparation observers. It checks that intent through callback return
 and owner handoff. Equipment also binds the incoming specimen and UTM

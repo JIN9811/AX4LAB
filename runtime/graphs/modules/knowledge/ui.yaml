@@ -1,4 +1,13 @@
 ui:
+  live:
+    version: 1
+    slots:
+    - id: learned_patterns
+      renderer: learned_patterns
+      span: 4
+      inputs: [knowledge.patterns]
+    attention:
+    - {checkpoint: handoff, view: report}
   short: KNW
   icon: /static/live_gui_icons/knowledge_agent.svg
   report_title: Knowledge Agent

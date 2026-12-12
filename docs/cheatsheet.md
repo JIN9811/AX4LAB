@@ -12,8 +12,8 @@ source_of_truth:
   - runtime/install/run_local.sh
   - runtime/utils/launcher_settings.py
   - runtime/app/main.py
-last_verified: 2026-10-24
-verified_against: working-tree
+last_verified: 2026-12-12
+verified_against: c0eaebc + Manipulation Bridge integration working tree
 related_docs:
   - runtime/install/README.md
   - docs/tutorials/first_autonomous_run.en.md
@@ -77,6 +77,15 @@ Default address: **http://127.0.0.1:7861**. Replace the host and port below if c
 | Installed core dependencies and paths | `ax4lab doctor --core-only` |
 | Configured integration diagnostics | `ax4lab doctor` |
 | Machine-readable diagnostics | `ax4lab doctor --json` |
+
+### Inspect a saved manipulation task
+
+Open **Manipulation → Tasks · Vision · Workcell** at `/lerobot`. Use
+**Refresh status**, inspect the target and revision, then choose **Open selected task**. **Tasks / MTC** opens the general editor.
+**Vision / Grasp / STL** and **Virtual Lab / Workcell** open the related tools.
+Use **Export recent runs · JSONL** to review recent receipts. See the
+[Manipulation Bridge guide](../system/hardware/manipulation_bridge_migration.md)
+for task bindings and the difference between planning and executing.
 
 ## Backend and model selection
 

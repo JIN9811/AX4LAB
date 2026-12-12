@@ -291,6 +291,15 @@ class GraphConfig(BaseModel):
         """Return configured node id for a runtime stage."""
         return self.stage_dispatch.get(stage)
 
+    def stage_edges(self, stage: str, node_id: str) -> list[GraphEdge]:
+        """Wire a new dispatch step without inventing a logical successor."""
+        if (len(self.finish_nodes) != 1
+                or not any(n.id == self.entry_node and n.handler == "runtime.dispatch" for n in self.nodes)
+                or not any(n.id == self.finish_nodes[0] and n.handler == "runtime.step_complete" for n in self.nodes)):
+            raise ValueError("Stage attachment requires a dispatch entry and one step-complete exit.")
+        return [GraphEdge(source=self.entry_node, target=node_id, condition=stage),
+                GraphEdge(source=node_id, target=self.finish_nodes[0])]
+
     def transition_candidates(self, stage: str) -> list[dict[str, Any]]:
         """Return logical transition candidates for one runtime stage.
 

@@ -432,7 +432,7 @@ function activateLeRobotGuiTab(targetId) {
     button.setAttribute("aria-selected", active ? "true" : "false");
   });
   target.scrollIntoView({ block: "start" });
-  target.focus({ preventScroll: false });
+  target.focus({ preventScroll: true });
 }
 
 function trainExtraArgs() {
@@ -3322,6 +3322,7 @@ function renderTeleopHandoff(message = "") {
 async function loadTeleopHandoff() {
   if (!teleopHandoffToken || !teleopHandoffRunId) return;
   if (modeSelect) modeSelect.value = "live";
+  showWorkspaceMode();
   try {
     const response = await fetch(`/api/planning/runs/${encodeURIComponent(teleopHandoffRunId)}/teleop-handoff?handoff_token=${encodeURIComponent(teleopHandoffToken)}`);
     const data = await response.json();
@@ -5469,9 +5470,69 @@ function bind(id, handler) {
   if (el) el.addEventListener("click", handler);
 }
 
-lerobotTabButtons.forEach((button) => {
-  button.addEventListener("click", () => activateLeRobotGuiTab(button.dataset.lerobotTabTarget || "lerobot-main-tab"));
+// A narrow workspace displays one section at a time. Keep the actual forms
+// mounted so changing sections never resets inputs, sessions or device state.
+function showWorkspaceMode() {
+  $("bridge-lerobot-mode").textContent = "LeRobot · " + modeSelect.selectedOptions[0].textContent;
+}
+modeSelect.addEventListener("change", showWorkspaceMode);
+showWorkspaceMode();
+const sectionPicker = $("lerobot-section-picker");
+const sectionLinks = Array.from(document.querySelectorAll(".lerobot-quick-nav a"));
+const narrowWorkspace = window.matchMedia("(max-width: 760px)");
+function showLeRobotSection(id) {
+  const all = id === "all";
+  sectionPicker.value = id;
+  sectionLinks.forEach(link => {
+    const panel = $(link.hash.slice(1));
+    const selected = link.hash === "#" + id;
+    if (selected) link.setAttribute("aria-current", "location");
+    else link.removeAttribute("aria-current");
+    if (!panel) return;
+    panel.classList.toggle("compact-hidden", !selected && !all);
+    if (selected && panel.tagName === "DETAILS") panel.open = true;
+  });
+}
+function showWorkspaceHash() {
+  const id = location.hash.slice(1);
+  if (lerobotTabPanels.some(panel => panel.id === id)) {
+    activateLeRobotGuiTab(id);
+  } else if (sectionLinks.some(link => link.hash === location.hash)) {
+    activateLeRobotGuiTab("lerobot-main-tab");
+    showLeRobotSection(id);
+    if (!narrowWorkspace.matches) $(id).scrollIntoView({block:"start"});
+  }
+}
+for (const link of sectionLinks) {
+  sectionPicker.add(new Option(link.textContent, link.hash.slice(1)));
+  link.addEventListener("click", () => showLeRobotSection(link.hash.slice(1)));
+}
+sectionPicker.add(new Option("All sections", "all"));
+showLeRobotSection("profile-execution");
+sectionPicker.addEventListener("change", () => {
+  showLeRobotSection(sectionPicker.value);
+  const id = sectionPicker.value === "all" ? "lerobot-main-tab" : sectionPicker.value;
+  history.replaceState(history.state, "", "#" + id);
+  window.scrollTo({top:0, behavior:"instant"});
 });
+lerobotTabButtons.forEach((button, index) => {
+  button.addEventListener("click", () => {
+    const id = button.dataset.lerobotTabTarget || "lerobot-main-tab";
+    activateLeRobotGuiTab(id);
+    history.replaceState(history.state, "", "#" + id);
+  });
+  button.addEventListener("keydown", event => {
+    const count = lerobotTabButtons.length;
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    const next = {ArrowLeft:(index+count-1)%count, ArrowRight:(index+1)%count, Home:0, End:count-1}[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    lerobotTabButtons[next].click();
+    lerobotTabButtons[next].focus({preventScroll:true});
+  });
+});
+window.addEventListener("hashchange", showWorkspaceHash);
+showWorkspaceHash();
 
 if (isaacLabDomainMimicRgbdInput) {
   isaacLabDomainMimicRgbdInput.addEventListener("change", () => {
@@ -5940,13 +6001,13 @@ function watchB601GraspTarget() {
     try {
       const response = await fetch(target.dataset.url, {cache: "no-store", signal: AbortSignal.timeout(5000)});
       if (!response.ok) {
-        target.textContent = response.status === 503 ? "콘솔 연결 안 됨" : "조회 실패";
+        target.textContent = response.status === 503 ? "Console disconnected" : "Could not load status";
         return;
       }
       const {name} = await response.json();
-      target.textContent = name ?? "선택된 STL 없음";
+      target.textContent = name ?? "No STL selected";
     } catch {
-      target.textContent = "조회 실패";
+      target.textContent = "Could not load status";
     } finally {
       pending = false;
     }

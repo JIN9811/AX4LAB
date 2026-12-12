@@ -100,6 +100,22 @@ function sandbox() {
   return context;
 }
 
+test('catalog coordinates read nested LHS points and measurements without a fitted posterior',()=>{
+  const context=sandbox();
+  const presentation=require('../../web/static/live_presentation.js');
+  context.window.AX4LABLivePresentation={...presentation,current:()=>({run_id:'r',coordinates:[{key:'spoke_count',unit:'count'}]})};
+  vm.runInContext(fs.readFileSync(asset,'utf8'),context);
+  const ui=context.window.AX4LABBOUI.createFrontend(services());
+  const report={state:{run_id:'r',experiment_evaluations:[{candidate_id:'measured-1',parameters:{spoke_count:12},objective_score:5.6}]},
+    bo_result:{visualization:{training_observations:[]},lhs_visualization:{run_id:'r',
+      initial_design:{points:[{candidate_id:'planned-2',parameters:{spoke_count:16}}]}}}};
+  const rendered=ui.renderDashboard(report);
+  assert.match(rendered,/planned-2/);
+  assert.match(rendered,/measured-1/);
+  report.bo_result.lhs_visualization.run_id='different';
+  assert.doesNotMatch(ui.renderDashboard(report),/planned-2/);
+});
+
 test('Objective Equation stays stable through compact hydration and resets only with its run', () => {
   const context=sandbox();
   vm.runInContext(fs.readFileSync(asset,'utf8'),context);

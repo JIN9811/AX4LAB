@@ -1,5 +1,11 @@
 """Explicit numerical entry points; never submit an AgentContext or device registry."""
 def execute(job, payload):
+    if job == 'geometry.wall_sample':
+        from mcp_tools.wall_thickness import inspect_wall_thickness
+        result = inspect_wall_thickness(payload['stl_path'], payload['minimum_mm'])
+        if result.get('reason') == 'no_interior_sheet_faces':
+            return inspect_wall_thickness(payload['stl_path'], payload['minimum_mm'], exclude_crop=False)
+        return result
     if job == 'geometry.printability':
         from mcp_tools.printability import assess_mesh_printability
         return assess_mesh_printability(payload['stl_path'], payload['process'])

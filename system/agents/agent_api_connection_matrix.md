@@ -16,6 +16,11 @@ scope:
   - safety
 summary: Cross-agent matrix of responsibilities, contracts, APIs, services, external effects, and recovery boundaries.
 source_of_truth:
+  - runtime/experiments/source_mass.py
+  - runtime/device_bridges/serial_communication/api.py
+  - runtime/device_bridges/serial_communication/mass.py
+  - runtime/agents/manipulation/saved_task.py
+  - runtime/device_bridges/lerobot/manipulation_api.py
   - runtime/agents
   - runtime/graphs/modules
   - runtime/graphs/configs/atr_closed_loop.yaml
@@ -30,8 +35,8 @@ source_of_truth:
   - runtime/agents/core/knowledge/plan.py
   - runtime/agents/core/guardian/plan.py
   - runtime/packages/service.py
-last_verified: 2026-09-29
-verified_against: dd0d772
+last_verified: 2026-12-12
+verified_against: c0eaebc + Manipulation Bridge integration working tree
 related_docs:
   - system/agents/README.md
   - system/runtime/three_level_control_model.md
@@ -149,6 +154,16 @@ validation does not persist; explicit apply changes only future-run module
 configuration. Each new run pins the matching declaration, while the existing
 graph remains the Orchestration Plan. Package exchange carries declarations only
 through `module_configurations`. See the [Modularity Reference](../modularity.md).
+
+## Saved-task and measurement handoffs
+
+| Caller | Owner and interface | Result |
+|---|---|---|
+| Manipulation | Task console via `lerobot.manipulation.start`, `.status`, `.cancel` | One robot run for the selected task revision and research identity |
+| Analysis | Existing serial owner via `serial.existing_owner` | Received CAS samples within one connection session |
+| Analysis | Equipment evidence and approved experiment protocol | Attributed measurement only after the source and scope match |
+
+See [Manipulation](manipulation_agent.md) and [Analysis](analysis_agent.md) for the independent execution and measurement conditions.
 
 ## Closed-Loop Responsibility Matrix
 

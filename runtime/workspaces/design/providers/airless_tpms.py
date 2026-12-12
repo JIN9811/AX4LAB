@@ -5,15 +5,11 @@ attest_module_source(__file__)
 import math
 import numpy as np
 from .tpms import nodal
-from .airless_parameters import resolved_parameters, effective_layout, warp_fraction, attachment_radii, free_core_radii
-from .airless_density import density, coordinates, band_scale
-from .airless_junctions import join_fields
+from .airless_parameters import resolved_parameters, effective_layout, attachment_radii, free_core_radii
+from .airless_density import density, coordinates, band_scale, gradient_bound, phase_rates, attach_rings
 
 FAMILIES = dict(primitive='schwarz_p', gyroid='gyroid', diamond='schwarz_d',
                 iwp='iwp', neovius='neovius', fischer_koch_s='fischer_koch_s')
-# Conservative per-phase partial derivative bounds from the shared equations.
-PARTIAL_BOUNDS = dict(schwarz_p=1, gyroid=2, schwarz_d=math.sqrt(2), iwp=6,
-                      neovius=7, fischer_koch_s=4)
 
 
 def _layout(request):
@@ -22,35 +18,34 @@ def _layout(request):
     a,b = free_core_radii(p)
     if b <= a:
         raise ValueError('Diameters/rings leave insufficient radial TPMS gap')
-    n=p['circumferential_repeats']
-    reference=(inner+outer)/2
-    shear=abs(math.tan(math.radians(p.get('cell_tilt_deg',0))))
-    twist=abs(math.radians(p.get('cell_twist_deg',0)))
-    rates = (n/inner, n*shear/reference+2*math.pi*p['radial_cells']*(1+abs(p.get('radial_cell_bias',0)))/(b-a),
-             (n*twist+2*math.pi*p['axial_cells'])/p['width_mm'])
-    # Each Primitive partial derivative is <=1; each Gyroid partial is <=2.
-    bound = math.sqrt(sum(v*v for v in rates))*PARTIAL_BOUNDS[_family(request)]
+    bound = gradient_bound(p, _family(request), a, b)
     return inner, outer, a, b, bound
 
 
-def _spacing(request):
+def _spacing_limits(request):
     p = resolved_parameters(request)
     _,_,a,b,bound = _layout(request)
+    axial_limit = math.inf
     if request['representation'].startswith('network_'):
-        # Network sampling resolves each mapped period, not a nonexistent band.
-        features=[min(2*math.pi*(p['inner_diameter_mm']/2)/p['circumferential_repeats'],
-                      (b-a)/p['radial_cells'],p['width_mm']/p['axial_cells'])/8]
+        # Preserve 24 intervals per mapped period. Twist contributes extra
+        # cycles only in Z, so it need not multiply the XY slab footprint.
+        angular, radial, axial = phase_rates(p, a, b)
+        features = [min(2*math.pi/max(angular, radial), p['width_mm']/p['axial_cells'])/8]
+        axial_limit = 2*math.pi/(24*axial)
     elif p.get('density_mode') == 'wall_thickness':
         features=[p['wall_thickness_mm']*.75]
     else:
         p['iso_half_band']=density(p,_family(request),a,b)['half_band']
         features = [2*_minimum_band(p)/bound]
     features += [p[k+'_ring_thickness_mm'] for k in ('inner','outer') if p[k+'_ring']]
-    return min(features)/3
+    spacing = min(features)/3
+    return spacing, spacing, min(spacing, axial_limit)
 
 
 def preflight(request):
-    _layout(request)
+    _, _, a, b, _ = _layout(request)
+    if request['parameters'].get('density_mode') == 'volume_fraction':
+        density(resolved_parameters(request), _family(request), a, b, request['representation'])
     if request['parameters'].get('density_mode') == 'wall_thickness':
         from .airless_material import wall_calibration
         wall_calibration(request)
@@ -65,15 +60,17 @@ def _family(request):
 
 
 def sampling_shape(request):
-    spacing = min(_spacing(request), max(request['specimen_size_mm'])/(request['resolution']-1))
-    return tuple(math.ceil(extent/spacing)+1 for extent in request['specimen_size_mm'])
+    size = request['specimen_size_mm']
+    requested = max(size)/(request['resolution']-1)
+    return tuple(math.ceil(extent/min(limit, requested))+1
+                 for extent, limit in zip(size, _spacing_limits(request)))
 
 
 def generate_field(grid, request):
     p = resolved_parameters(request)
-    inner, outer, a, b, bound = _layout(request)
-    if max(grid['spacing_mm']) > _spacing(request)*(1+1e-12):
-        raise ValueError('Sampling grid does not resolve the cylindrical nodal band')
+    _, _, a, b, bound = _layout(request)
+    if any(step > limit*(1+1e-12) for step, limit in zip(grid['spacing_mm'], _spacing_limits(request))):
+        raise ValueError('Sampling grid does not resolve the cylindrical nodal field')
     x,y,z = (grid[k] for k in ('x','y','z'))
     radial = np.hypot(x,y)
     name = _family(request)
@@ -104,13 +101,7 @@ def generate_field(grid, request):
         metadata.update(iso_half_band=p['iso_half_band'],minimum_band_width_bound_mm=2*_minimum_band(p)/bound)
     # Extend the unchanged free-core mapping into half of each ring. Keep
     # attachment depth separate from the cell phase/pitch and VF domain.
-    root,tip = attachment_radii(p)
-    field = np.maximum(field,np.maximum(root-radial,radial-tip))
-    if p['inner_ring']:
-        field = join_fields(field, np.maximum(inner-radial, radial-a),p.get('joint_blend_mm',0))
-    if p['outer_ring']:
-        field = join_fields(field, np.maximum(b-radial, radial-outer),p.get('joint_blend_mm',0))
-    field = np.maximum(field, np.maximum(inner-radial, radial-outer))
+    field = attach_rings(field, p, radial, a, b)
     return dict(field=field, units='mm', bounds_mm=grid['bounds_mm'],
                 regularize_nodal_zero_level=True,
                 method='cylindrical_tpms_nodal_band' if mode=='cylindrical_sheet' and p.get('density_mode')!='wall_thickness' else 'cylindrical_tpms_'+mode, family=name, design_dimension='3d',

@@ -46,6 +46,10 @@ def portable_value(
         result = {}
         for key, child in value.items():
             normalized = re.sub(r"(?<!^)(?=[A-Z])", "_", key).lower().replace("-", "_")
+            if normalized == "live_presentation" or (
+                normalized == "ui" and isinstance(child, dict) and "live" in child
+            ):
+                raise ValueError("Reference the installed module instead of embedding a Live presentation")
             child_owner_plan = owner_plan or normalized == "owner_plan"
             private = normalized in PRIVATE_KEYS or any(
                 token in normalized

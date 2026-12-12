@@ -15,4 +15,6 @@ digraph analysis_execution {
  gate -> hold [style=dashed,label="invalid"];
  high1 -> hold [style=dashed,label="hold"];
  high2 -> hold [style=dashed,label="hold"];
+  mass [label="Scoped net mass evidence", shape=note, fillcolor="#E9F7EF", color="#2E7D59"];
+  mass -> gate [label="reviewed source"];
 }

@@ -405,8 +405,13 @@ BO Workspace GUI route:
 - During acquisition, Live GUI BO Agent messages render surrogate/acquisition graphs in a collapsed state by default. During LHS initialization, the card instead shows deterministic sample progress and does not imply that a GP or acquisition function has selected the point.
 - Live GUI Analysis Agent messages with `fem_artifacts` render the FEM/CAE contour card directly in the agent chat bubble and in report/artifact views. If a saved session or browser audit injects an existing transcript, the transcript hydrates immediately; only new live updates after the surface is initialized use the staged reveal queue.
 
-LeRobot GUI route:
-- Main dashboard button: `Open LeRobot GUI`
+Manipulation Bridge workspace (LeRobot compatibility)
+- The device workspace uses the common header, status card and section navigation. On narrow screens, use the section selector to jump to a panel.
+- The task editor keeps the dark Runtime IDE theme. Star a node in the library, resize the side panels or Shift-click nodes to copy, align or group compatible selections. Panel and library preferences are local to the browser.
+- Open **Manipulation** and select **Tasks · Vision · Workcell** for service health, saved task bindings and receipt export.
+- **Tasks / MTC** opens `/manipulation/tasks/`. **Open selected task** follows the selected ID and target. **Vision / Grasp / STL** opens the STL manager with links to cameras and grasp models. **Virtual Lab / Workcell** opens the scene and D555 alignment tools.
+- Task and service operations use the HTTP endpoints declared by `GET /api/manipulation/capabilities`. Selecting a revision or copying its binding does not start a run.
+- Use English for all interface text, including errors, empty states, default task names, node labels, tooltips and accessible names. Preserve user input, recorded evidence and stored task IDs. Use display translations for known legacy labels. Test a browser with an existing locale preference after changing the editor.
 - Route: `/lerobot`
 - API surface: `/api/lerobot/config`, `/api/lerobot/ports`, `/api/lerobot/ports/*`, `/api/lerobot/camera/test`, `/api/lerobot/mirror/*`, `/api/lerobot/teleoperate/*`, `/api/lerobot/record/*`, `/api/lerobot/train/*`, `/api/lerobot/rollout/*`, `/api/lerobot/manipulation-agent/*`, `/api/lerobot/dataset/inspect`, `/api/lerobot/sessions`.
 - The route is a control/configuration workspace for ROBOTIS/LeRobot manipulation workflows.

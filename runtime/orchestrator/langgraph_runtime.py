@@ -885,6 +885,7 @@ class LangGraphRunLoop:
         if decision_settings is not None:
             self._orchestrator_settings = deepcopy(decision_settings)
         self._pause_notice_emitted = False
+        self._pre_run_gate: dict[str, Any] | None = None
         self._handler_registry = self._build_handler_registry()
         module_ids = {str(module.get("id") or stage) for stage, module in self._module_configs.items()}
         self._compiled_graph = ATRLangGraphCompiler(self._graph_config, self._handler_registry, module_ids=module_ids).compile()
@@ -3762,7 +3763,8 @@ class LangGraphRunLoop:
                 self._state.stage = Stage.ERROR
                 await self._emit(
                     event_type="fatal_error",
-                    message=f"Stage={stage.value} exceeded retry budget: {exc}",
+                    message=(f"Stage={stage.value} exceeded retry budget: {exc}" if automatic_retry_allowed
+                             else f"Stage={stage.value} failed; automatic retry suppressed: {exc}"),
                     payload={
                         "agent": agent_name,
                         "node_id": stage.value,
@@ -3787,6 +3789,20 @@ class LangGraphRunLoop:
 
     async def step(self) -> None:
         """Invoke the compiled LangGraph graph for exactly one runtime step."""
+        # Live planning drives a controller-owned loop with step() rather than run().
+        # A pending handoff may poll many times; do not re-check or dispatch on pause.
+        if self._is_current_state and not self._is_current_state(self._state):
+            raise RuntimeError("Execution state was replaced before dispatch")
+        if self._planning_publication and self._pre_run_gate is None and not (
+            self._state.is_paused or self._state.safe_stop_requested
+            or self._state.stop_requested or self._state.emergency_stop_requested
+        ):
+            self._pre_run_gate = await self._emit_pre_run_guardian_gate()
+            if self._is_current_state and not self._is_current_state(self._state):
+                raise RuntimeError("Execution state was replaced during preflight")
+        if self._pre_run_gate and gate_blocks_execution(self._pre_run_gate):
+            self._state.stage = Stage.COMPLETE if self._pre_run_gate.get("decision") == "safe_stop" else Stage.ERROR
+            return
         if self._state.safe_stop_requested or self._state.stop_requested or self._state.emergency_stop_requested:
             self._state.stage = Stage.COMPLETE
             await self._emit(
@@ -3794,6 +3810,8 @@ class LangGraphRunLoop:
                 message=safe_stop_reason("safe_stop_requested flag"),
                 payload={"node_id": "guardian", "status": "done"},
             )
+            return
+        if self._state.is_paused:
             return
         if self._planning_publication and await self._planning_publication(self):
             return
@@ -3806,6 +3824,7 @@ class LangGraphRunLoop:
     async def run(self) -> OrchestratorState:
         """Run until complete/error/stop_requested using the compiled LangGraph runtime."""
         pre_run_gate = await self._emit_pre_run_guardian_gate()
+        self._pre_run_gate = pre_run_gate
         await self._emit(
             event_type="run_start",
             message="LangGraph orchestration run started",
