@@ -1073,8 +1073,8 @@ async function loadConfig({reconnect = false} = {}) {
   showCatalogSetup(data.catalog_setup);
   applyDefaults(data);
   applySettings(data.saved || {});
-  setDot(boStatusDot, data.ok ? "busy" : "warn");
-  boStatusLabel.textContent = data.ok ? "Ready" : "Unavailable";
+  setDot(boStatusDot, data.ok ? "idle" : "warn");
+  boStatusLabel.textContent = data.ok ? "Settings loaded" : "Unavailable";
   const savedNote = data.saved && Object.keys(data.saved).length ? ` · saved=${data.settings_path || "memory"}` : "";
   boStatusDetail.textContent = data.recent && data.recent.recommendation ? `Latest: ${data.recent.recommendation.candidate_id}${savedNote}` : `No recent BO Agent run.${savedNote}`;
   if (data.recent && data.recent.recommendation) {

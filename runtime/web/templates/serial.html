@@ -30,7 +30,7 @@
     <div class="serial-columns">
       <section class="panel"><h2>Connection</h2><form id="serial-settings"><div id="serial-fields" class="serial-fields"></div>
         <div class="button-row"><button id="refresh-ports" type="button" class="btn">Refresh ports</button><button id="save-settings" type="submit" class="btn primary">Set</button><span id="save-state" class="hint"></span></div>
-      </form><div class="button-row serial-connect"><button id="connect" class="btn primary">Connect</button><button id="disconnect" class="btn">Disconnect</button><span id="connection-state" class="serial-status">Disconnected</span></div>
+      </form><div class="button-row serial-connect"><button id="connect" class="btn primary">Connect</button><button id="disconnect" class="btn">Disconnect</button><span id="connection-state" role="status" class="serial-status">Disconnected</span></div>
       <p id="reconnect-note" class="serial-message" hidden>Saved. Reconnect to apply changes.</p></section>
       <section class="panel"><div class="panel-title-row"><h2>Communication</h2><span id="receive-state" class="serial-status">No data</span></div>
         <div id="serial-values" class="serial-values"></div>

@@ -211,6 +211,7 @@ let equipmentFlowDigest = "";
 let equipmentBranchDraft = null;
 let equipmentBranchDraftDigest = "";
 let agenticLiveRunActive = false;
+let equipmentRunnerAvailable = false;
 let agenticLiveResetRequested = false;
 
 const EQUIPMENT_PROGRESS_ORDER = ["recording", "transfer", "annotation", "skill", "preflight", "execute", "verify", "handoff"];
@@ -243,7 +244,17 @@ function equipmentFlowAvailability(flow, readiness) {
   return {ready, label, rows, detail};
 }
 
+function syncAgenticRunButton() {
+  if (!btnAgenticRun) return;
+  const flow = equipmentFlowAvailability(equipmentSkillFlow, equipmentSkillFlowReadiness);
+  btnAgenticRun.disabled = agenticLiveRunActive || !equipmentRunnerAvailable || !flow.ready;
+  btnAgenticRun.title = agenticLiveRunActive ? "Run in progress"
+    : !equipmentRunnerAvailable ? "Runner not confirmed"
+    : !flow.ready ? flow.detail : "Check the profile before confirming live execution";
+}
+
 function renderEquipmentSkillFlow() {
+  syncAgenticRunButton();
   if (!equipmentSkillFlow) return;
   const qmTrial = document.getElementById("qm100t-trial-settings");
   if (qmTrial) qmTrial.hidden = selectedEquipmentProfileId !== "utm_6db4e847e56c439a";
@@ -275,6 +286,7 @@ function renderEquipmentSkillFlow() {
   }
   if (equipmentFlowReadiness) {
     equipmentFlowReadiness.textContent = availability.label;
+    equipmentFlowReadiness.title = availability.detail;
     equipmentFlowReadiness.className = `badge ${availability.ready ? "ready" : "idle"}`;
   }
   if (selectedEquipmentProfileId === "utm_6db4e847e56c439a") updateProofDashboard();
@@ -307,7 +319,7 @@ async function refreshEquipmentSkillFlowRuntime() {
   equipmentFlowDigest = payload.flow_digest;
   equipmentSkillFlowCatalog = Array.isArray(payload.skills) ? payload.skills : equipmentSkillFlowCatalog;
   equipmentVisionTasks = Array.isArray(payload.vision_tasks) ? payload.vision_tasks : equipmentVisionTasks;
-  equipmentSkillFlowReadiness = payload.readiness && typeof payload.readiness === "object" ? payload.readiness : equipmentSkillFlowReadiness;
+  equipmentSkillFlowReadiness = payload.readiness && typeof payload.readiness === "object" ? payload.readiness : {};
   equipmentSkillFlowExecution = agenticLiveResetRequested
     ? {}
     : payload.execution && typeof payload.execution === "object"
@@ -416,13 +428,15 @@ async function refreshAgenticRunCapability() {
     const capability = await apiJson(`/api/equipment/profiles/${encodeURIComponent(profileId)}/agentic-run`);
     equipmentAgenticBridgeApis.set(profileId, capability.bridge_api || "");
     if (profileId !== selectedEquipmentProfileId) return false;
-    const available = capability.available === true;
-    btnAgenticRun.disabled = !available;
-    if (!available) setAgenticLiveRunStatus("blocked", "backend unavailable");
-    return available;
+    equipmentRunnerAvailable = capability.available === true;
+    syncAgenticRunButton();
+    if (!equipmentRunnerAvailable) setAgenticLiveRunStatus("blocked", "backend unavailable");
+    return equipmentRunnerAvailable;
   } catch (_error) {
-    btnAgenticRun.disabled = true;
-    setAgenticLiveRunStatus("idle", "backend update pending");
+    if (profileId !== selectedEquipmentProfileId) return false;
+    equipmentRunnerAvailable = false;
+    syncAgenticRunButton();
+    setAgenticLiveRunStatus("blocked", "runner unavailable · reload to retry");
     return false;
   }
 }
@@ -1108,10 +1122,10 @@ async function loadEquipmentProfileState() {
 }
 
 async function runEquipmentProfileAction(action, button) {
+  if (action === "agentic-live" && (agenticLiveRunActive || button.disabled)) return;
   setBusy(button, true);
   try {
     if (action === "agentic-live") {
-      if (agenticLiveRunActive) return;
       agenticLiveRunActive = true;
       agenticLiveResetRequested = false;
       setAgenticLiveRunStatus("running", "preflight");
@@ -1197,6 +1211,7 @@ async function runEquipmentProfileAction(action, button) {
   } finally {
     if (action === "agentic-live") agenticLiveRunActive = false;
     setBusy(button, false);
+    if (action === "agentic-live") syncAgenticRunButton();
   }
 }
 
@@ -1379,7 +1394,10 @@ function setActionStatus(label, detail = "", kind = "idle") {
   if (commandDetail) commandDetail.textContent = detail || "Scan, pair, and save a Windows worker, then run readiness, preflight, simulation, and evidence checks.";
   if (commandPill) {
     commandPill.className = `badge ${normalizedKind === "ok" ? "running" : normalizedKind === "blocked" ? "warning" : "idle"}`;
-    commandPill.textContent = normalizedKind;
+    commandPill.textContent = normalizedKind === "working" ? "Request pending"
+      : normalizedKind === "ok" ? "Last request: OK"
+      : normalizedKind === "blocked" ? "Last request: blocked" : "Request: idle";
+    commandPill.title = [label, detail].filter(Boolean).join(" · ");
   }
 }
 
@@ -2570,7 +2588,10 @@ Promise.all([
 window.setInterval(() => {
   if (document.hidden) return;
   refreshEquipmentRuntime().catch(() => {});
-  refreshEquipmentSkillFlowRuntime().catch(() => {});
+  refreshEquipmentSkillFlowRuntime().catch(() => {
+    equipmentSkillFlowReadiness = {};
+    renderEquipmentSkillFlow();
+  });
 }, 3000);
 
 window.setInterval(() => {

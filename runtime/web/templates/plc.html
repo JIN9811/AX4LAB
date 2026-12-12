@@ -13,7 +13,7 @@
   <body class="plc-workspace-body">
     {% set workspace_title = "PLC Safety Workspace" %}
     {% include "workspace_boot.html" %}
-    <main id="plc-workspace" class="page plc-workspace device-workspace" aria-live="polite">
+    <main id="plc-workspace" class="page plc-workspace device-workspace">
       <section class="panel plc-hero" data-plc-panel id="plc-overview">
         <div>
           <p class="eyebrow">Device Workspace / Manual Diagnostics</p>
@@ -22,7 +22,7 @@
         </div>
         <div class="plc-hero-status">
           <span id="plc-status-dot" class="status-dot idle"></span>
-          <strong id="plc-status-label">OFFLINE</strong>
+          <strong id="plc-status-label" role="status">OFFLINE</strong>
           <p id="plc-status-detail">Loading cached PLC status.</p>
         </div>
       </section>
@@ -48,7 +48,7 @@
             <button id="plc-connect" class="btn primary" type="button">Start Monitoring</button>
             <button id="plc-disconnect" class="btn" type="button">Stop Monitoring</button>
           </div>
-          <p id="plc-action-status" class="plc-action-status">No PLC action requested.</p>
+          <p id="plc-action-status" role="status" class="plc-action-status">No PLC action requested.</p>
         </article>
 
         <article class="panel plc-panel" data-plc-panel id="plc-register-state">

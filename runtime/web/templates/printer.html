@@ -67,7 +67,7 @@ Modification guide:
             <button id="btn-printer-bambu-prestart-check" class="btn primary">Pre-start Check</button>
             <button id="btn-printer-start-command-draft" class="btn">Print Command Draft</button>
             <button id="btn-printer-start-gate" class="btn">Start Gate Check</button>
-            <button id="btn-printer-start-publish" class="btn danger">Publish Start</button>
+            <button id="btn-printer-start-publish" class="btn danger" disabled aria-describedby="printer-start-gate-mode-detail">Publish Start</button>
             <button id="btn-printer-spc-readiness" class="btn primary">SPC Readiness</button>
             <button id="btn-printer-open-live" class="btn">Open Live GUI</button>
           </div>
@@ -106,6 +106,7 @@ Modification guide:
               <span id="printer-control-upload">upload: blocked</span>
               <span id="printer-control-start">start: guarded</span>
             </div>
+            <p id="printer-start-gate-mode-detail" class="hint" role="status">Run Start Gate Check before publishing.</p>
             <p id="printer-gate-detail" class="hint">Reading bridge gates.</p>
           </article>
         </div>
@@ -602,6 +603,6 @@ Modification guide:
     </main>
 
     <script src="/static/printer_video_visibility.js?v=20260923-reconnect-1" defer></script>
-    <script src="/static/printer.js?v=20260923-xyz-speed-scale-1" defer></script>
+    <script src="/static/printer.js?v=20261212-readiness" defer></script>
   </body>
 </html>

@@ -293,16 +293,22 @@ function setBusy(button, busy) {
   button.textContent = busy ? "Working..." : button.dataset.originalText;
 }
 
+function setPublishEvidence(ready) {
+  if (!btnStartPublish) return;
+  btnStartPublish.dataset.startReady = String(ready === true);
+  applyStartPublishBedClearGate(btnStartPublish.dataset.bedClearBlocked === "true");
+}
+
 function applyStartPublishBedClearGate(blocked) {
   if (!btnStartPublish) return;
   btnStartPublish.dataset.bedClearBlocked = blocked ? "true" : "false";
   if (printerOperationLockDepth > 0) return;
-  btnStartPublish.disabled = Boolean(blocked);
-  if (blocked) {
-    btnStartPublish.title = "Bambu bed-clear evidence is required before Start Publish.";
-  } else {
-    btnStartPublish.removeAttribute("title");
-  }
+  const reason = blocked ? "Verify bed clearance before publishing."
+    : btnStartPublish.dataset.startReady !== "true" ? "Run Start Gate Check before publishing." : "";
+  btnStartPublish.disabled = Boolean(reason);
+  if (reason) btnStartPublish.title = reason;
+  else btnStartPublish.removeAttribute("title");
+  if (startGateModeDetail) startGateModeDetail.textContent = reason || "Confirm to publish.";
 }
 
 function parseVector3(value, fallback = [30, 30, 30]) {
@@ -340,9 +346,6 @@ function readStartGateOptions() {
     release_surface_profile: "operator-admin-managed",
     first_ejection_supervised: true,
   };
-  if (startGateModeDetail) {
-    startGateModeDetail.textContent = "operator-admin-managed · publish enabled";
-  }
   return options;
 }
 
@@ -1355,6 +1358,7 @@ function renderStatus(data) {
   }
   renderConfig(data);
   renderDeviceScreen(data);
+  setPublishEvidence(mode === "live" && ok && data.device_screen?.actions?.can_start_print === true);
   if (statusLabel) {
     const selected = data.selected_printer || {};
     const label = selected.label || data.provider || "printer";
@@ -1465,6 +1469,7 @@ async function saveProfile() {
 }
 
 async function saveConnection() {
+  setPublishEvidence(false);
   setBusy(btnConnectionSave, true);
   setDotState(statusDot, "busy");
   try {
@@ -1485,6 +1490,7 @@ async function saveConnection() {
 }
 
 async function saveFleetSelection() {
+  setPublishEvidence(false);
   setBusy(btnFleetSave, true);
   setDotState(statusDot, "busy");
   try {
@@ -1866,6 +1872,7 @@ async function runHttpArtifactRoute() {
 }
 
 async function runBambuPrestartCheck() {
+  setPublishEvidence(false);
   setBusy(btnBambuPrestartCheck, true);
   setDotState(statusDot, "busy");
   try {
@@ -1906,6 +1913,7 @@ async function runBambuPrestartCheck() {
     }
     setDotState(statusDot, data.ready_to_publish ? "idle" : "warn");
     renderPrestartCheck(data);
+    setPublishEvidence(data.ready_to_publish ?? data.start_gate?.ready_to_publish);
     if (data.device_screen || (data.spc_readiness && data.spc_readiness.device_screen)) {
       renderDeviceScreen(data.spc_readiness || data);
     }
@@ -1966,6 +1974,7 @@ async function runStartCommandDraft() {
 }
 
 async function runStartGateCheck() {
+  setPublishEvidence(false);
   setBusy(btnStartGate, true);
   setDotState(statusDot, "busy");
   try {
@@ -1981,6 +1990,7 @@ async function runStartGateCheck() {
         ...readStartGateOptions(),
       }),
     });
+    setPublishEvidence(data.ready_to_publish);
     setDotState(statusDot, data.ready_to_publish ? "idle" : "warn");
     if (gateDetail) {
       const blockers = Array.isArray(data.blockers) && data.blockers.length ? data.blockers.join(", ") : "none";
@@ -1999,6 +2009,7 @@ async function runStartPublish() {
   if (!window.confirm("This can send the Bambu project_file start command if every gate is ready. Continue?")) {
     return;
   }
+  setPublishEvidence(false);
   setBusy(btnStartPublish, true);
   setDotState(statusDot, "busy");
   try {

@@ -13,9 +13,18 @@
     return snapshot.is_running ? "RUNNING" : "IDLE";
   }
 
+  function canRequestResume(snapshot) {
+    const state = snapshot?.state || {};
+    if (state.emergency_stop_requested || state.stop_requested || state.safe_stop_requested) return false;
+    if (state.is_paused) return true;
+    // The compact UI payload omits recovery records. Only the controller can
+    // match an inactive checkpoint, even after a completed cycle.
+    return snapshot?.is_running === false && Boolean(state.run_id && state.stage && state.stage !== "idle");
+  }
+
   function afterEvent(snapshot, event) {
     const state = event.state;
-    if (!state) return snapshot;
+    if (!state || event.event_type === "replay_event") return snapshot;
     const type = event.event_type;
     const changed = state.run_id && state.run_id !== snapshot.state?.run_id;
     if (changed && type !== "run.created") return snapshot;
@@ -64,7 +73,7 @@
     return summary;
   }
 
-  const ui = Object.freeze({runState, afterEvent, actionError, submit, profileSummary});
+  const ui = Object.freeze({runState, canRequestResume, afterEvent, actionError, submit, profileSummary});
   if (typeof module !== "undefined" && module.exports) module.exports = ui;
   else root.AX4LABOperator = ui;
 })(globalThis);

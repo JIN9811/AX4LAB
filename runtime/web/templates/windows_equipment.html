@@ -142,13 +142,13 @@ Modification guide:
             <span class="eyebrow">Agentic Progress</span>
             <div class="equipment-agentic-run-heading">
               <h2>Equipment execution projection</h2>
-              <button id="btn-equipment-agentic-run" class="btn mini primary" type="button">Agentic Progress Run</button>
+              <button id="btn-equipment-agentic-run" disabled aria-describedby="equipment-flow-readiness" class="btn mini primary" type="button">Agentic Progress Run</button>
               <button id="btn-equipment-agentic-stop" class="btn mini danger" type="button">Stop</button>
               <span id="equipment-agentic-run-status" class="badge idle" role="status">idle</span>
             </div>
           </div>
           <div class="button-row compact">
-            <span id="equipment-command-pill" class="badge idle">idle</span>
+            <span id="equipment-command-pill" class="badge idle" role="status">Request: idle</span>
           </div>
         </div>
         <div id="qm100t-trial-settings" class="panel-body" hidden>
@@ -475,6 +475,6 @@ Modification guide:
     <script src="/static/knowledge_source_upload.js?v=2" defer></script>
     <script src="/static/windows_equipment_selection.js?v=20261027-profile-name" defer></script>
     <script src="/static/equipment_computer_use_settings.js?v=20261026-shared-1" defer></script>
-    <script src="/static/windows_equipment.js?v=20261130-equipment-authoring" defer></script>
+    <script src="/static/windows_equipment.js?v=20261212-readiness" defer></script>
   </body>
 </html>

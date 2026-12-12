@@ -6,7 +6,7 @@ authority: execution
 audience: [developer, maintainer]
 scope: [operator_interaction, main_gui, live_gui, runtime_ide, device_workspaces]
 summary: Check operator actions, readiness and draft behavior against the operator interaction contract.
-execution_status: planned
+execution_status: completed
 governing_design: docs/superpowers/specs/2026-12-12-operator-ux-design.md
 related_docs: [system/standards/operator_interaction.md]
 supersedes: []
@@ -42,26 +42,26 @@ supersedes: []
 **Files:** web/templates/index.html, web/static/{app,run_review_picker,llm_connections,operator_interaction}.js, tests/js/operator_interaction.test.cjs.
 **Interfaces:** runState(snapshot) returns a label; actionError(response, result) returns a safe reason or empty string.
 
-- [ ] Test `assert.equal(runState({is_running:true,state:{is_paused:true}}),"PAUSED")`, HTTP failure, blocked JSON, failed network and stale picker response.
-- [ ] Run `node --test tests/js/operator_interaction.test.cjs` and confirm missing behavior.
-- [ ] Integrate status and response handling; isolate recorded review, name each mode action, expose saved test boundaries and separate model activity.
-- [ ] Re-run the focused test; verify no runtime requests from the picker.
+- [x] Test `assert.equal(runState({is_running:true,state:{is_paused:true}}),"PAUSED")`, HTTP failure, blocked JSON, failed network and stale picker response.
+- [x] Run `node --test tests/js/operator_interaction.test.cjs` and confirm missing behavior.
+- [x] Integrate status and response handling; isolate recorded review, name each mode action, expose saved test boundaries and separate model activity.
+- [x] Re-run the focused test; verify no runtime requests from the picker.
 
 ### Task 2: Navigation and drafts
 
 **Files:** web/static/{styles.css,runtime_ide.js,design_workspace.js}, web/templates/{planning,runtime_ide,design}.html, tests/js/{design_workspace,operator_interaction}.test.cjs.
 **Interfaces:** existing Live view buttons, IDE run-mode selector and per-module editor state.
 
-- [ ] Reproduce clipping at 1280×720, test empty selection and a 146 mm edited value after module switching. Confirm the missing dirty marker.
-- [ ] Make tab layout fit the actual panel width, distinguish trace replay and retain draft status. Leave report ownership and saved revision checks intact.
-- [ ] Run `node --test tests/js/{design_workspace,operator_interaction,runtime_ide_alignment}.test.cjs`; verify five tabs with chat open and closed.
+- [x] Reproduce clipping at 1280×720, test empty selection and a 146 mm edited value after module switching. Confirm the missing dirty marker.
+- [x] Make tab layout fit the actual panel width, distinguish trace replay and retain draft status. Leave report ownership and saved revision checks intact.
+- [x] Run `node --test tests/js/{design_workspace,operator_interaction,runtime_ide_alignment}.test.cjs`; verify five tabs with chat open and closed.
 
 ### Task 3: Workspace states and acceptance
 
 **Files:** web/static/{windows_equipment,printer,bo,vision_utm_device_bridge,lerobot,serial_workspace,plc}.js and corresponding templates including knowledge.html; tests/js/operator_interaction.test.cjs; ../docs/gui/gui.md.
 **Interfaces:** existing connection, session, activity and readiness evidence; no new actions.
 
-- [ ] Test offline, blocked and available states with fixtures; distinguish a successful last request from readiness.
-- [ ] Correct scope labels, next steps and availability in affected views. Check already-working PLC and Serial controls for regressions.
-- [ ] Run `node --test tests/js/*.test.cjs`, `python scripts/validate_documentation.py` and `git diff --check`. Report unrelated failures separately.
-- [ ] Check all nine entry pages and main flows offline at 1280×720 and 1920×1080; review only the intended changes on main.
+- [x] Test offline, blocked and available states with fixtures; distinguish a successful last request from readiness.
+- [x] Correct scope labels, next steps and availability in affected views. Check already-working PLC and Serial controls for regressions.
+- [x] Run `node --test tests/js/*.test.cjs`, `python scripts/validate_documentation.py` and `git diff --check`. Report unrelated failures separately.
+- [x] Check all nine entry pages and main flows offline at 1280×720 and 1920×1080; review only the intended changes on main.

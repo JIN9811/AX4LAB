@@ -2,6 +2,93 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const ui = require('../../web/static/operator_interaction.js');
 
+test('inactive checkpoints can request recovery without reopening stop or idle paths',()=>{
+  const snapshot = stage => ({is_running:false,state:{run_id:'a',stage}});
+  assert.equal(ui.canRequestResume(snapshot('idle')),false);
+  for (const stage of ['complete','design','error']) {
+    assert.equal(ui.canRequestResume(snapshot(stage)),true);
+  }
+  assert.equal(ui.canRequestResume({is_running:true,state:{stage:'design'}}),false);
+  assert.equal(ui.canRequestResume({is_running:true,state:{is_paused:true}}),true);
+  assert.equal(ui.canRequestResume({is_running:false,state:{stage:'error',safe_stop_requested:true}}),false);
+});
+
+test('a captured replay event does not change the controller status',()=>{
+  const snapshot={is_running:false,state:{run_id:'a',stage:'complete'}};
+  assert.equal(ui.afterEvent(snapshot,{event_type:'replay_event',state:{run_id:'a',is_paused:true}}),snapshot);
+});
+
+// Run the workspace's own render functions without connecting any devices.
+function workspace(file, context, ...functions) {
+  const source = require('node:fs').readFileSync(require.resolve('../../web/static/' + file + '.js'),'utf8');
+  for (const name of functions) {
+    const start = source.indexOf('function ' + name + '(');
+    assert.notEqual(start,-1,name);
+    require('node:vm').runInNewContext(source.slice(start, source.indexOf('\n}',start)+2),context);
+  }
+  return context;
+}
+
+test('a successful capability check alone cannot enable an incomplete equipment flow',()=>{
+  const button={};
+  const ctx=workspace('windows_equipment',{btnAgenticRun:button,agenticLiveRunActive:false,
+    equipmentRunnerAvailable:true,equipmentSkillFlow:{enabled:true,blocks:[{id:'load'}]},
+    equipmentSkillFlowReadiness:{ready:true,blocks:[{block_id:'other',ready:true}]}},
+    'equipmentFlowAvailability','syncAgenticRunButton');
+  ctx.syncAgenticRunButton();
+  assert.ok(button.disabled);
+  ctx.equipmentSkillFlowReadiness.blocks[0].block_id='load';
+  ctx.syncAgenticRunButton();
+  assert.equal(button.disabled,false);
+  for (const [available,active] of [[false,false],[true,true]]) {
+    ctx.equipmentRunnerAvailable=available;ctx.agenticLiveRunActive=active;
+    ctx.syncAgenticRunButton();
+    assert.ok(button.disabled);
+  }
+});
+
+test('publish needs a start signal and bed clearance; neither replaces a pending operation',()=>{
+  const button={dataset:{},removeAttribute(key){delete this[key]}};
+  const ctx=workspace('printer',{btnStartPublish:button,startGateModeDetail:null,printerOperationLockDepth:0},
+    'applyStartPublishBedClearGate','setPublishEvidence');
+  ctx.applyStartPublishBedClearGate(false);
+  assert.ok(button.disabled);
+  ctx.setPublishEvidence(true);
+  assert.equal(button.disabled,false);
+  ctx.applyStartPublishBedClearGate(true);
+  assert.ok(button.disabled);
+  ctx.printerOperationLockDepth=1;
+  ctx.applyStartPublishBedClearGate(false);
+  assert.ok(button.disabled);
+  ctx.printerOperationLockDepth=0;
+  ctx.setPublishEvidence(false);
+  assert.ok(button.disabled);
+  assert.match(button.title,/gate/i);
+});
+
+test('calibration stop stays reachable on uncertain status but not a confirmed stop',()=>{
+  const stop={},start={};
+  const ctx=workspace('vision_utm_device_bridge',{state:{busy:false},
+    el:id=>id.endsWith('-stop')?stop:start},'syncCalibrationControls');
+  for(const [status,disabled] of [['running',false],['stopped',true],['error',false]]){
+    ctx.state.calibrationStatus=status;ctx.syncCalibrationControls();
+    assert.equal(stop.disabled,disabled);
+    assert.equal(start.disabled,status==='running');
+  }
+});
+
+test('a successful non-session response does not create or drop a robot session',()=>{
+  const badge={};
+  const ctx=workspace('lerobot',{sessionPillEl:badge,lastSessions:[]},'isActiveSession','renderSessionBadge');
+  ctx.renderSessionBadge({ok:true});
+  assert.equal(badge.className,'badge idle');
+  ctx.lastSessions=[{session_id:'s1',status:'RUNNING'}];
+  ctx.renderSessionBadge({ok:true});
+  assert.match(badge.textContent,/s1/);
+  ctx.renderSessionBadge({session_id:'s1',status:'STOPPED',ok:true});
+  assert.equal(badge.className,'badge idle');
+});
+
 test('pause, error and emergency override task liveness; no snapshot is not idle', () => {
   const snapshot = state => ({is_running: true, state});
   assert.equal(ui.runState(snapshot({is_paused:true})), 'PAUSED');

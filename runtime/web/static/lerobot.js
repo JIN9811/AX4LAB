@@ -1961,11 +1961,19 @@ function renderResult(label, data) {
   if (!outputEl) return;
   outputEl.textContent = `${label}\n${JSON.stringify(data, null, 2)}`;
   rememberWorkflowSession(data);
-  if (sessionPillEl) {
-    const sessionId = data && data.session_id ? data.session_id : "NO SESSION";
-    sessionPillEl.textContent = sessionId;
-    sessionPillEl.className = data && data.ok ? "badge running" : "badge idle";
-  }
+  renderSessionBadge(data);
+}
+
+function renderSessionBadge(update) {
+  if (!sessionPillEl) return;
+  // A successful config or list request is not evidence of a running session.
+  const sessions = update?.session_id && update.status
+    ? [...lastSessions.filter(item => item?.session_id !== update.session_id), update]
+    : lastSessions;
+  const active = sessions.filter(isActiveSession);
+  sessionPillEl.textContent = !active.length ? "NO ACTIVE SESSION"
+    : active.length === 1 ? active[0].session_id : `${active.length} ACTIVE SESSIONS`;
+  sessionPillEl.className = active.length ? "badge running" : "badge idle";
 }
 
 function renderIsaacMirror(data) {
@@ -2077,6 +2085,7 @@ function rememberWorkflowSession(session) {
 
 function renderSessions(sessions) {
   lastSessions = Array.isArray(sessions) ? sessions : [];
+  renderSessionBadge();
   lastSessionByWorkflow = {};
   const fallbackByWorkflow = {};
   for (const session of lastSessions) {
@@ -5473,7 +5482,7 @@ function bind(id, handler) {
 // A narrow workspace displays one section at a time. Keep the actual forms
 // mounted so changing sections never resets inputs, sessions or device state.
 function showWorkspaceMode() {
-  $("bridge-lerobot-mode").textContent = "LeRobot · " + modeSelect.selectedOptions[0].textContent;
+  $("bridge-lerobot-mode").textContent = "LeRobot · Mode: " + modeSelect.selectedOptions[0].textContent;
 }
 modeSelect.addEventListener("change", showWorkspaceMode);
 showWorkspaceMode();

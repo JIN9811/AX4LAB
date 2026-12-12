@@ -58,6 +58,7 @@ async function fetchJson(url, options = {}) {
 function setBusy(busy, label = "working") {
   state.busy = busy;
   state.buttons.forEach((button) => { button.disabled = busy; });
+  syncCalibrationControls();
   updateFrameStreamControls();
   ["vision-camera-command-pill", "vision-pose-command-pill"].forEach((id) => {
     const pill = el(id);
@@ -322,8 +323,17 @@ function renderFrame(payload) {
   if (meta) meta.textContent = `${frame?.topic || "/image_utm"} · ${code}`;
 }
 
+function syncCalibrationControls() {
+  const start = el("btn-vision-camera-calibrate");
+  const stop = el("btn-vision-camera-calibrate-stop");
+  if (start) start.disabled = state.busy || state.calibrationStatus === "running";
+  if (stop) stop.disabled = state.busy || state.calibrationStatus === "stopped";
+}
+
 function renderCalibration(payload) {
-  const status = payload?.status || "stopped";
+  const status = payload?.status || "unknown";
+  state.calibrationStatus = payload?.ok === false ? "unknown" : status;
+  syncCalibrationControls();
   setDot(el("vision-camera-calibration-dot"), status === "running" ? "busy" : status === "error" ? "warn" : "idle");
   const label = el("vision-camera-calibration-label");
   const detail = el("vision-camera-calibration-detail");

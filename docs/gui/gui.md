@@ -29,13 +29,34 @@ Web dashboard panels:
 - global run metrics
 - run control buttons
 - registered local endpoint cards, with Loading/Unloading controls for configured managed servers
-- Device Workspaces panel with dedicated launchers for 3D Printer, Windows Automation, Manipulation, Bayesian Optimization, PLC Safety, Vision, Knowledge, and [Serial Communication](serial_communication.md); device evidence lives in those workspaces and run-owned Live reports
+- Device Workspaces panel with dedicated launchers for [Design](design_workspace.md), 3D Printer, Windows Automation, Manipulation, Bayesian Optimization, PLC Safety, Vision, Knowledge, and [Serial Communication](serial_communication.md); device evidence lives in those workspaces and run-owned Live reports
 - live loop timeline
 - agent status
 - device health
 - structured log viewer
 
 Real-time updates are streamed via SSE endpoint `/api/events/stream`.
+
+### Before you act
+
+- **Start test** can involve hardware. Expand **Saved test paths** to compare
+  the printer, robot, UTM and ejection settings. This is a list of saved paths,
+  not a selection or a guarantee of the path a run will use.
+- **Open Live** opens the operator view. **Open recording** opens a read-only
+  session in a separate window. Use **Live controls** for the current run.
+  In the IDE, **Replay last trace** uses the last completed runtime trace,
+  not the recording selected on the dashboard.
+- **Paused** is different from **Idle**. **Request resume** asks the controller
+  to match a recovery checkpoint. If a command's result is unconfirmed, check
+  the current run before retrying. The dashboard does not retry commands.
+- In **Design**, changing modules keeps the edited values and **Unsaved**
+  marker in this tab. Save a profile before refreshing or closing it.
+- In **Lab Equipment**, **Last request: OK** reports a response, not readiness.
+  Check the registered flow and its first blocked step before running it.
+  In **Manipulation**, **Mode: Live** is a selection; the session badge shows
+  activity. In **BO**, **Settings loaded** does not mean an objective is bound.
+- **Knowledge** counts memory records and revisions separately from Wiki pages.
+  In **Vision**, releasing camera ports is a recovery action, not calibration.
 
 ### LLM Connections window
 
@@ -59,7 +80,7 @@ window reuses the existing cards instead of introducing another run-control page
 - **Edit / Remove:** edits keep the endpoint ID stable. Remove only unregisters
   an endpoint; it does not stop its server or delete model files. Save replacement
   role and fallback assignments before removing an assigned endpoint.
-- **Runtime Backend / Agent Work:** show the selected runtime and **Ready** (or **Working**).
+- **Runtime Backend / Agent Work:** show the selected runtime and **Idle** or **Working**. Idle does not verify connectivity.
 - **Test Connection:** sends one short request to the chosen role's endpoint, without
   fallback, saving settings, loading models or starting an experiment. API tests
   can incur a small charge. Load a local model before testing it.
@@ -71,7 +92,7 @@ window reuses the existing cards instead of introducing another run-control page
   address, save its role assignments and explicitly register a key for the address
   shown in the dialog. A key belonging to another address is not sent to it.
   Per-endpoint tokens can instead be entered in Add/Edit Endpoint. Use API Key
-  Loading / Unloading to enable or disable API routing, including API endpoints
+  **Enable / Disable** to change API routing, including API endpoints
   with their own tokens.
 
 The window is also available at `/llm-connections`. Connection settings stay in
@@ -267,7 +288,7 @@ writable topics and recovery rules.
 - SPC Readiness also refreshes the top Bambu Device Screen from the same backend `device_screen` payload. This prevents stale virtual/test evidence from remaining after a live readiness check.
 - For Bambu Lab, native autoejection status is shown as G-code patch/validation evidence first: patched artifact path, validator blockers, internal plate path, and bed-clear gate. If the backend also returns `autoejection_handoff`, the SPC Readiness next-action area may render it as a recovery/downstream-transfer card only. That card is evidence display only; it must not start robot motion.
 - `readiness_levels` separate connection, sliced-artifact transfer, owner-managed publish defaults, MQTT publish command, and autoejection loop readiness. `technical_ready_for_start=true` means the printer/transfer/start-command technical gates are clear; actual publish still depends on backend start-gate evidence, camera/bed-clear evidence, safe printer state, and post-publish observation.
-  - **Check versus start:** `Start Gate Check` calls `/api/printer/start-gate` without publishing. `Publish Start` calls `/api/printer/start-publish` after browser confirmation.
+  - **Check versus start:** `Start Gate Check` calls `/api/printer/start-gate` without publishing. `Publish Start` needs a positive start check or live start signal and no known bed-clear block. After browser confirmation, `/api/printer/start-publish` rechecks the gates.
   - **Defaults:** `web/static/printer.js::readStartGateOptions()` sends `operator_confirmed=true`, `guardian_approved=true`, `dry_run=false`, true ejection-path fields and `release_surface_profile=operator-admin-managed`. The backend still checks the request, `project_file` draft, preprint gate, `can_start_print`, camera evidence for `.autoeject.*` and bed-clear state.
   - **Artifact:** Bambu `project_file` accepts plate-sliced `.gcode.3mf`, not plain `.gcode`. The backend verifies `Metadata/plate_<id>.gcode` before FTPS upload or HTTP export. A missing or mismatched plate path blocks readiness with `BAMBU_PROJECT_FILE_PARAM_MISMATCH`.
   - **Confirmation:** after publish, a fresh bridge observation supplies `post_publish_observation`, `post_publish_status` and `post_publish_failure_code`. An acknowledgement with `IDLE`/not-started reports `BAMBU_PROJECT_FILE_ACCEPTED_BUT_NOT_STARTED`, not print success.

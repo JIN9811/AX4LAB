@@ -541,7 +541,12 @@ function pushEvent(event) {
     events = events.slice(0, 250);
   }
   const next = operator.afterEvent(runSnapshot, event);
-  if (next !== runSnapshot) updateIndicators(next);
+  if (next !== runSnapshot) {
+    // A state read begun before a control event must not undo its transition.
+    if (event.event_type === "run.created" || event.event_type === "run_pause" ||
+        event.event_type === "run_resume" || TERMINAL_EVENTS.has(event.event_type)) ++runRead;
+    updateIndicators(next);
+  }
   renderTimeline();
   renderLogs();
 }
@@ -976,7 +981,8 @@ function syncControls() {
   btnStart.dataset.locked = String(busy || runSnapshot.is_running !== false || label === "E-STOP");
   window.AX4LABRunReviewPicker.syncStart();
   btnPause.disabled = review || busy || label !== "RUNNING";
-  btnResume.disabled = review || busy || !["PAUSED", "ERROR"].includes(label);
+  btnResume.disabled = review || busy || !operator.canRequestResume(runSnapshot);
+  btnResume.textContent = !btnResume.disabled && label !== "PAUSED" ? "Request resume" : "Resume";
   btnGpuClear.disabled = review || busy || runSnapshot.is_running !== false;
   for (const btn of [btnStop, btnSafeStop]) {
     btn.disabled = review || submitting.has(btn) || label === "IDLE";
@@ -1010,7 +1016,8 @@ async function refreshRunState() {
     if (!res.ok) throw Error();
     const data = await res.json();
     if (!data?.state || typeof data.is_running !== "boolean") throw Error();
-    if (read === runRead) updateIndicators(data);
+    if (read !== runRead) return typeof runSnapshot.is_running === "boolean";
+    updateIndicators(data);
   } catch {
     if (read === runRead) updateIndicators({});
     return false;
@@ -1219,8 +1226,7 @@ function connectEventStream() {
   source.addEventListener("update", (msg) => {
     const event = JSON.parse(msg.data);
     pushEvent(event);
-    if (event.state?.run_id && event.state.run_id !== runSnapshot.state?.run_id &&
-        event.event_type === "run.created") refreshRunState();
+    if (!event.state && event.event_type === "run.created") refreshRunState();
   });
   source.onopen = () => refreshRunState();
   source.onerror = () => {
