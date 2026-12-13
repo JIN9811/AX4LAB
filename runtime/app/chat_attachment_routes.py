@@ -97,7 +97,13 @@ def attachment_options(controller, *, provider=None, reference=None):
         return {"available": False, "reason": "The orchestrator needs a registered text-capable endpoint."}
     identity = [provider, ep["id"], ep["model"], ep["base_url"], ep.get("management_id"), ep["capabilities"]]
     revision = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
-    return {"available": True, "local_recall": provider == "vllm" and is_loopback_url(ep["base_url"]),
+    # The API route has already passed its credential and capability gate.
+    # A registered local endpoint may still be starting or offline.
+    ready = provider == "openai" or bool(
+        hasattr(backend, "is_serving") and backend.is_serving(reference or selection.primary)
+    )
+    return {"available": True, "ready": ready,
+            "local_recall": provider == "vllm" and is_loopback_url(ep["base_url"]),
             "remote_recall": provider == "openai" and (ep["base_url"].lower().startswith("https://")
                                                        or is_loopback_url(ep["base_url"])),
             "provider": provider, "model": ep["model"], "endpoint_id": ep["id"],

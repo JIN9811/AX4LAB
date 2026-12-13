@@ -38,7 +38,7 @@ function harness(response) {
   const source = fs.readFileSync(path.join(__dirname, '../../web/static/planning.js'), 'utf8');
   for (const name of ['createPlanningPendingMessage', 'finishPlanningPendingMessage', 'limitPlanningMessageCache',
     'messageSurfaces', 'parsePlanningSystemEvent', 'isPlanningSystemMessage',
-    'isChatSurfaceMessage', 'renderPlanningMessages', 'liveContractStageLabel', 'applyPlanningSession', 'sendPlanningMessage']) {
+    'isChatSurfaceMessage', 'renderPlanningMessages', 'liveContractStageLabel', 'syncLiveEndpointReady', 'applyPlanningSession', 'sendPlanningMessage']) {
     const start = source.search(new RegExp('(?:async )?function ' + name + '\\('));
     assert.ok(start >= 0);
     vm.runInContext(source.slice(start, source.indexOf('\n}', start) + 2), context);

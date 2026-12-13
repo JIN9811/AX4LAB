@@ -9,7 +9,7 @@ function setup() {
   const network=deferred();let calls=0;
   const c=vm.createContext({URLSearchParams,Set,Number,String,Boolean,
     window:{location:{search:'?auto=1'},performance:{getEntriesByType:()=>[{type:'navigate'}]}},liveLastSession:{message_total:0},
-    document:{body:{classList:new Set()}},liveRuntimeTitle:{classList:new Set()},
+    document:{body:{classList:classList()}},liveRuntimeTitle:{classList:classList()},
     liveOrchestratorReady:false,planningChatStatus:{},compactText:s=>s,liveHumanizeStatus:s=>s,
     planningBootstrapStarted:false,planningMessageSubmitInFlight:false,planningMessagesCache:[],
     planningPendingRequestSeq:0,planningPendingRequestIds:new Set(),PLANNING_RENDER_CACHE_LIMIT:240,
@@ -18,6 +18,7 @@ function setup() {
     collectPlanningContextPayload:()=>({}),collectPlanningPayload:()=>({}),setChatStatus:()=>{},
     updatePlanningControls:()=>{},renderLiveExperimentSetupPanel:()=>{},refreshLiveSetupState:async()=>{},
     fetch:()=>{calls++;return network.promise;}});
+  function classList(){ const list=new Set(); list.remove=list.delete.bind(list); return list; }
   c.renderPlanningMessages=messages=>{c.planningMessagesCache=c.limitPlanningMessageCache(messages);};
   c.applyPlanningSession=session=>{c.liveLastSession=session;c.renderPlanningMessages([...c.planningMessagesCache,...(session.messages||[])]);};
   c.pushPlanningThinking=()=>c.planningThinkingCount++;
@@ -49,6 +50,15 @@ test('restored busy run keeps bootstrap ready glow but clears only its response 
   assert.equal(c.planningMessagesCache.some(m=>m.pendingReasoning),false);
   assert.equal(c.liveBackendPlanningBusy,true);
   assert.equal(c.planningMessagesCache[0].content,'Original greeting');
+});
+test('a fresh idle tab reflects model readiness before chatting, including loss and recovery',()=>{
+  const {c}=setup();
+  for (const active of [true,false,true]) {
+    c.syncLiveEndpointReady({chat_options:{available:true,ready:active}});
+    assert.equal(c.liveRuntimeTitle.classList.has('orchestrator-ready'),active);
+  }
+  c.syncLiveEndpointReady({chat_options:{available:false}});
+  assert.equal(c.liveOrchestratorReady,false);
 });
 test('pending is local to active request; restored and old anonymous placeholders are dropped',()=>{
   const {c}=setup();const active=c.createPlanningPendingMessage('orchestrator','test');

@@ -1983,10 +1983,26 @@ function collectPlanningPayload(message, options = {}) {
 }
 
 function setLiveOrchestratorReady(isReady) {
-  if (!isReady || liveOrchestratorReady) return;
-  liveOrchestratorReady = true;
-  document.body?.classList.add("live-orchestrator-ready");
-  liveRuntimeTitle?.classList.add("orchestrator-ready");
+  if (window.AX4LABReplay || liveOrchestratorReady === isReady) return;
+  liveOrchestratorReady = isReady;
+  if (isReady) {
+    document.body?.classList.add("live-orchestrator-ready");
+    liveRuntimeTitle?.classList.add("orchestrator-ready");
+  } else {
+    document.body?.classList.remove("live-orchestrator-ready");
+    liveRuntimeTitle?.classList.remove("orchestrator-ready");
+  }
+}
+
+function syncLiveEndpointReady(session) {
+  const route = session.chat_options || session.attachment_options;
+  if (route?.available === false || typeof route?.ready === "boolean") {
+    setLiveOrchestratorReady(route.available === true && route.ready === true);
+  } else if (session.messages?.some(item =>
+    item.role === "orchestrator" && item.bootstrap && item.ok === true && item.model
+  )) {
+    setLiveOrchestratorReady(true);
+  }
 }
 
 function liveTopbarStatusText(label) {
@@ -2011,7 +2027,8 @@ function setChatStatus(label, cls = "idle", title = null) {
   planningChatStatus.className = `badge ${cls}`;
   planningChatStatus.title = title || label;
   const normalizedLabel = String(label || "").trim().toUpperCase();
-  if (normalizedLabel === "READY" && cls !== "warning" && cls !== "error") {
+  if (normalizedLabel === "READY" && cls !== "warning" && cls !== "error" &&
+      liveLastSession?.chat_options?.ready !== false) {
     setLiveOrchestratorReady(true);
   }
 }
@@ -2096,6 +2113,7 @@ function markLiveSyncComplete() {
 function markLiveSyncError(err) {
   liveSyncState = "error";
   liveSyncFailureCount += 1;
+  if (liveSyncFailureCount >= 2) setLiveOrchestratorReady(false);
   if (err && liveSyncChip) liveSyncChip.dataset.lastError = String(err);
   updateLiveConnectionChips();
   updateLiveFaultChip();
@@ -18419,9 +18437,7 @@ function applyPlanningSession(session, options = {}) {
     persistPlanningSessionId(liveLastSession.planning_session_id);
   }
   syncLiveSetupSession(liveLastSession, { version: options.setupVersion });
-  if (!options.fromBrowserCache && !window.AX4LABReplay && liveLastSession.messages?.some(
-    item => item.role === "orchestrator" && item.bootstrap && item.ok === true && item.model
-  )) setLiveOrchestratorReady(true);
+  if (!options.fromBrowserCache && !window.AX4LABReplay) syncLiveEndpointReady(liveLastSession);
   const snapshot = liveLastSnapshot || {};
   const state = liveLastSession.state || snapshot.state || {};
   if (options.setupVersion === undefined || options.setupVersion >= liveSetupAppliedVersion) {

@@ -35,6 +35,7 @@ def test_chat_uses_api_when_local_offline_without_retargeting_stale_turns(planni
 
     local = routes.attachment_options(owner)
     assert local["local_recall"]
+    assert local["ready"] is False
     cloud = routes.chat_options(owner)
     assert cloud["provider"] == "openai" and not cloud["local_recall"]
     assert cloud["remote_recall"] is True
@@ -66,6 +67,7 @@ async def test_shared_route_for_live_harness_knowledge_and_profile(planning_clie
     monkeypatch.setattr(local, "is_serving", lambda ref: ready and ref == "endpoint:local-main")
     options = routes.chat_options(owner)
     assert options["provider"] == "vllm"
+    assert options["ready"] is True
     assert decision_endpoint(ctx, "vllm", {}, "orchestrator_plan")[0] == "vllm"
     assert decision_endpoint(ctx, "vllm", {"backend":"openai"}, "orchestrator_plan")[0] == "openai"
     assert curation_context(ctx).active_backend == "vllm"

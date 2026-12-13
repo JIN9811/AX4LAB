@@ -130,7 +130,7 @@ test('authoritative session updates refresh equipment while another agent page i
     mergePlanningMessages: () => [], renderResearchReview: () => {},
   });
   for (const name of ['persistPlanningSessionId', 'syncLiveSetupSession', 'openPendingOperatorTeleopHandoff', 'syncLiveBoVisualizationFromState', 'setLiveBackendPlanningBusy', 'setPlanningDot', 'setCompactTextWithTitle', 'scheduleLiveMissionMarquee', 'renderSpecSummary', 'resetPlanningMessageDisplayState', 'renderPlanningMessages', 'persistLivePlanningCache']) c[name] = () => {};
-  load(c, ['liveGraphBinding', 'liveScopeKey', 'liveContractStageLabel', 'applyPlanningSession']);
+  load(c, ['liveGraphBinding', 'liveScopeKey', 'liveContractStageLabel', 'syncLiveEndpointReady', 'applyPlanningSession']);
   c.applyPlanningSession(c.liveLastSession);
   assert.ok(c.liveEquipmentRuntimeRefreshInFlight, 'state receipt must initiate progress synchronization');
   Object.assign(c, {
