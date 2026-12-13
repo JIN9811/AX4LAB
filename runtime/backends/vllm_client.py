@@ -62,6 +62,15 @@ DEFAULT_MAX_TOKENS_BY_TASK = {
 }
 
 
+def _reports_serving(payload, expected: str) -> bool:
+    rows = payload.get("data") if isinstance(payload, dict) else None
+    return isinstance(rows, list) and any(
+        isinstance(row, dict) and row.get("id") == expected and row.get("ready", True) is True
+        and str(row.get("status", "ready")).lower() in {"ready", "serving", "running", "loaded", "available"}
+        for row in rows
+    )
+
+
 class VLLMBackend(BaseLLMBackend):
     """LLM backend backed by a vLLM OpenAI-compatible server."""
 
@@ -110,7 +119,7 @@ class VLLMBackend(BaseLLMBackend):
                 row = deepcopy(resolve_endpoint(self, ref))
             except ValueError:
                 return
-            if not row or row.get("provider") != "vllm":
+            if not row or not row.get("id") or row.get("provider") != "vllm":
                 return
             ok = False
             try:
@@ -122,11 +131,7 @@ class VLLMBackend(BaseLLMBackend):
                     headers = {"Authorization": f"Bearer {token}"} if token else {}
                     response = await client.get(f"{url}/models", headers=headers)
                     response.raise_for_status()
-                    data = response.json()
-                    rows = data.get("data") if isinstance(data, dict) else None
-                    ok = isinstance(rows, list) and any(
-                        isinstance(item, dict) and item.get("id") == row["model"] for item in rows
-                    )
+                    ok = _reports_serving(response.json(), row["model"])
             except (httpx.HTTPError, ValueError, TimeoutError, RuntimeError, OSError):
                 pass
             if epoch == self._probe_epoch:
@@ -295,9 +300,7 @@ class VLLMBackend(BaseLLMBackend):
                     async with asyncio.timeout(remaining):
                         response = await client.get(f'{url}/models', headers=headers, timeout=min(10.0, remaining))
                     response.raise_for_status()
-                    payload = response.json()
-                    rows = payload.get('data', []) if isinstance(payload, dict) else []
-                    if isinstance(rows, list) and any(isinstance(row, dict) and row.get('id') == expected for row in rows):
+                    if _reports_serving(response.json(), expected):
                         return
                 except (httpx.HTTPError, ValueError, TimeoutError):
                     pass

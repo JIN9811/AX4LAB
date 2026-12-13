@@ -867,7 +867,12 @@ def test_recording_import_background_job_completes_real_transfer_build_and_valid
 
     monkeypatch.setattr(main_module, "_equipment_bridge", lambda: Bridge())
 
+    admitted = main_module._equipment_skill_model_snapshot()
+    snapshots = iter([admitted])
+    monkeypatch.setattr(main_module, "_equipment_skill_model_snapshot", lambda: next(snapshots))
+
     async def annotate(package, **_kwargs):
+        assert _kwargs["admitted"] == admitted
         annotation_calls.append(package)
         return (
             {

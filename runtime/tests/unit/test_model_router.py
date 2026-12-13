@@ -195,6 +195,26 @@ async def test_readiness_is_observed_per_role_and_expires(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("flags", [{"status":"loading"}, {"ready":False}, {"ready":True}])
+async def test_only_ready_local_registration_admitted_for_curation(monkeypatch, flags):
+    import httpx
+    from backends.vllm_client import VLLMBackend
+    backend = VLLMBackend()
+    backend._endpoint_routes = {"a": dict(id="a", provider="vllm", model="m", base_url=backend._base_url)}
+    router = ModelRouter({"models":{"worker":{"primary":"endpoint:a"}}})
+    ctx = AgentContext(router, backend, backend, None, None, None, None)
+    async def get(self, url, **kwargs):
+        return httpx.Response(200, json={"data":[{"id":"m", **flags}]}, request=httpx.Request("GET", url))
+    async def deployments():
+        return {"enabled":True, "models":[]}
+    monkeypatch.setattr(httpx.AsyncClient, "get", get)
+    monkeypatch.setattr(backend, "managed_model_statuses", deployments)
+    await backend.refresh_serving(["endpoint:a"])
+    assert backend.is_serving("endpoint:a") is (flags.get("ready") is True)
+    assert await ctx.selected_model_loaded("knowledge_query") is (flags.get("ready") is True)
+
+
+@pytest.mark.asyncio
 async def test_empty_openai_api_fallback_response_continues_to_local_model_fallback() -> None:
     calls: list[tuple[str, str]] = []
     vllm = _ModelBehaviorBackend(

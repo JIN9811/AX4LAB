@@ -59,10 +59,10 @@ def chat_options(controller):
     """Show the same destination admission and delivery will enforce."""
     ctx = controller._deps.agent_context
     try:
-        provider = inference_routes(ctx, "orchestrator_plan")[0].provider
+        route = inference_routes(ctx, "orchestrator_plan")[0]
     except (AttributeError, ValueError, KeyError, TypeError):
         return {"available": False, "reason": "No registered orchestrator route."}
-    return attachment_options(controller, provider=provider)
+    return attachment_options(controller, provider=route.provider, reference=route.reference)
 
 
 @contextmanager
@@ -80,13 +80,13 @@ def live_destination(owner, revision):
         yield
 
 
-def attachment_options(controller, *, provider=None):
+def attachment_options(controller, *, provider=None, reference=None):
     ctx = controller._deps.agent_context
     provider = provider or ctx.active_backend
     try:
         selection = ctx.model_routers[provider].select("orchestrator_plan")
         backend = ctx.primary_backends[provider]
-        ep = resolve_endpoint(backend, selection.primary)
+        ep = resolve_endpoint(backend, reference or selection.primary)
         if (not ep or provider not in {"openai", "vllm"} or ep["provider"] != provider
                 or not all(ep.get(key) for key in ("id", "model", "base_url"))
                 or ep["capabilities"].get("text") is not True):

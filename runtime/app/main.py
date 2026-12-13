@@ -71,7 +71,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from mcp_tools.lerobot_schemas import IsaacLabSyntheticRequest
-from backends.endpoint_routes import inference_routes, refresh_inference_routes
+from backends.endpoint_routes import inference_routes, refresh_inference_routes, resolve_endpoint
 
 from agents.manipulation.agent import ManipulationAgent
 from device_bridges.lerobot.task_console import CONSOLE_URL as B601_CONSOLE_URL, router as b601_console_router
@@ -11928,6 +11928,7 @@ def _run_equipment_skill_authoring_job(job_id: str) -> None:
             status_text="Transferring recording from selected Windows Worker",
         )
         sequence_id = f"recording-import-{job_id}"
+        admitted = _equipment_skill_model_snapshot()
         runtime = runtime_service.begin(
             sequence_id=sequence_id,
             run_id=sequence_id,
@@ -11942,7 +11943,7 @@ def _run_equipment_skill_authoring_job(job_id: str) -> None:
                 "version": job["version"],
                 "operation": "recording_import",
             },
-            model_snapshot=_equipment_skill_model_snapshot(),
+            model_snapshot=admitted,
             metadata={"agentic_progress": "TRANSFERRING", "recording_id": job["recording_id"]},
         )
         runtime = runtime_service.transition(
@@ -12008,7 +12009,7 @@ def _run_equipment_skill_authoring_job(job_id: str) -> None:
             skill_id=job["skill_id"],
             version=job["version"],
             target_profile=job["target_profile"],
-            model_snapshot=_equipment_skill_model_snapshot(),
+            model_snapshot=admitted,
         )
         manager.update(job_id, stage="ANNOTATING", progress=70, status_text="Annotating Skill steps with the selected LLM")
         try:
@@ -12024,6 +12025,7 @@ def _run_equipment_skill_authoring_job(job_id: str) -> None:
             annotations, model_snapshot = asyncio.run(
                 _annotate_equipment_skill_with_selected_model(
                     package,
+                    admitted=admitted,
                     progress_callback=update_annotation_progress,
                     stop_requested=lambda: bool(manager.get(job_id).get("stop_requested")),
                 )
@@ -12257,6 +12259,14 @@ def _equipment_skill_success(package: dict[str, Any]) -> dict[str, Any]:
     return {"ok": True, **package}
 
 
+def _equipment_destination_revision(backend, reference):
+    if getattr(backend, "_endpoint_routes", None) is None:
+        return ""
+    row = resolve_endpoint(backend, reference) or {}
+    identity = [row.get(k) for k in ("id", "model", "provider", "base_url", "management_id", "capabilities")]
+    return hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
+
+
 def _equipment_skill_model_snapshot() -> dict[str, Any]:
     """Snapshot the server-authoritative first inference route without secrets."""
     ctx = controller._deps.agent_context
@@ -12278,7 +12288,8 @@ def _equipment_skill_model_snapshot() -> dict[str, Any]:
     )
     return {
         "provider": provider,
-        "model": selection.primary,
+        "model": route.reference,
+        "route_revision": _equipment_destination_revision(route.backend, route.reference),
         "role": selection.role,
         "endpoint_profile": str(backend_profile.get("label") or provider),
         "capabilities": {
@@ -12473,13 +12484,14 @@ def _complete_equipment_annotation_payload(
 async def _annotate_equipment_skill_with_selected_model(
     package: dict[str, Any],
     *,
+    admitted: dict[str, Any] | None = None,
     progress_callback: Callable[[str, int, int], None] | None = None,
     stop_requested: Callable[[], bool] | None = None,
     expert_context: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Analyze bounded source-linked evidence with exactly one selected backend/model."""
     ctx = controller._deps.agent_context
-    snapshot = _equipment_skill_model_snapshot()
+    snapshot = copy.deepcopy(admitted) if admitted is not None else _equipment_skill_model_snapshot()
     provider = str(snapshot["provider"])
     model = str(snapshot["model"])
     if expert_context is not None:
@@ -12487,6 +12499,12 @@ async def _annotate_equipment_skill_with_selected_model(
     backend = ctx.primary_backends.get(provider)
     if backend is None:
         raise RuntimeError(f"selected backend unavailable: {provider}")
+    if snapshot.get("route_revision"):
+        # Registry edits must not redirect a recording in between storyboard chunks.
+        backend = copy.copy(backend)
+        backend._endpoint_routes = copy.deepcopy(backend._endpoint_routes)
+        if _equipment_destination_revision(backend, model) != snapshot["route_revision"]:
+            raise RuntimeError("Equipment model destination changed before annotation.")
     prepare_model = getattr(backend, "prepare_model", None)
     if callable(prepare_model):
         await prepare_model(model)
@@ -13351,7 +13369,7 @@ async def post_equipment_skill_annotation(
                     expert_context = teaching_context(teaching.source(req.teaching_session_id)) | {
                         'session_id': session['id'], 'revision': session['revision']}
                 annotations, snapshot = await _annotate_equipment_skill_with_selected_model(
-                    package, **({'expert_context': expert_context} if expert_context is not None else {}))
+                    package, admitted=snapshot, expert_context=expert_context)
             except HTTPException:
                 raise
             except Exception as exc:

@@ -134,6 +134,12 @@ async def test_source_job_native_uses_scoped_phase_and_atomic_publication(tmp_pa
     module, posts = route("knowledge", tmp_path, monkeypatch, choose)
     base = module._base
     base.paths = current_paths()
+    backend = base.primary_backend
+    backend._endpoint_routes["alpha"]["id"] = "alpha"
+    async def serving(self, url, **kwargs):
+        return httpx.Response(200, request=httpx.Request("GET", url), json={"data":[{"id":"same-model"}]})
+    monkeypatch.setattr(httpx.AsyncClient, "get", serving)
+    await backend.refresh_serving(["endpoint:alpha"])
     result = await curate_source(library, source, curation_context(base))
     assert result["ok"] and result["status"] == "ready", result
     assert result["model"]["real"] and len(posts) == 2

@@ -80,6 +80,23 @@ async def test_shared_route_for_live_harness_knowledge_and_profile(planning_clie
     assert [p for p, _, _ in requests] == ["vllm"]
 
 
+@pytest.mark.asyncio
+async def test_live_uses_only_credentialed_api_fallback(planning_clients):
+    from app import chat_attachment_routes as routes
+    ctx, requests, _ = planning_clients
+    api = ctx.primary_backends["openai"]
+    primary = api._endpoint_routes["api-main"]
+    primary.update(id="api-main", provider="openai", capabilities={"text": True}, access_token="")
+    api._endpoint_routes["second"] = dict(primary, id="second", model="other", access_token="test")
+    ctx.model_routers["openai"]._models["orchestrator"]["fallback"] = "endpoint:second"
+    owner = SimpleNamespace(_deps=SimpleNamespace(agent_context=ctx))
+    choice = routes.chat_options(owner)
+    assert choice["endpoint_id"] == "second"
+    with routes.live_destination(owner, choice["route_revision"]):
+        await ctx.complete("orchestrator_plan", "hello")
+    assert [r[2]["model"] for r in requests] == ["other"]
+
+
 @pytest.fixture
 def live(monkeypatch, tmp_path):
     context = SimpleNamespace(calls=[], replies=[])

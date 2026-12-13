@@ -124,11 +124,14 @@ def inference_routes(ctx, task, *, active=None, llm=None) -> list[InferenceRoute
     if not getattr(alternate, "_api_routing_enabled", True):
         return routes
     if getattr(alternate, "_endpoint_routes", None) is not None:
-        try:
-            row = resolve_endpoint(alternate, remote.primary)
-            if not endpoint_token(alternate, row) or not row.get("capabilities", {}).get("text", True):
-                return routes
-        except (ValueError, KeyError, AttributeError):
+        def usable(route):
+            try:
+                row = resolve_endpoint(alternate, route.reference)
+                return bool(endpoint_token(alternate, row) and row.get("capabilities", {}).get("text", True))
+            except (ValueError, KeyError, AttributeError):
+                return False
+        fallback = [route for route in fallback if usable(route)]
+        if not fallback:
             return routes
     # Registered providers never receive another provider's failed request.
     # Preserve legacy retry order for standalone, unregistered adapters.
