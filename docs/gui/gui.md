@@ -122,9 +122,10 @@ completions (`POST /v1/chat/completions`).
    if using the global API key, register it for the address shown by **API Key**.
 5. Choose each role in **Test role** and click **Test Connection**. Text replies
    confirm connectivity, not vision/task accuracy.
-6. Use `ax4lab backend vllm` for registered local endpoints. If API routing is enabled, use
-   **API Key → Unloading** to stop preferring the external API. Verify the selected
-   route in **Current Mode** before starting an experiment.
+6. Use `ax4lab backend vllm`. Check **Current Mode** for the orchestrator and worker.
+   Each uses its registered local model when the serving endpoint reports that model.
+   **API Key → Loading** allows API fallback for new requests when the local model
+   is unavailable. **Unloading** disables API routing. Explicit module pins take priority.
 
 **Checkpoint:** after reopening the window, the registrations and role assignments
 remain saved, and each selected endpoint returns a test reply. External endpoint cards
@@ -255,7 +256,7 @@ Live opens in **Chat**. Select **Orchestrator** in the agent list to see its rep
 
 Chat and System keep separate drafts in this tab and send at most four previous exchanges from the same mode. Changing the session, run or model destination clears those conversations. Reloading restores the server's ORC history, not the private Chat or System drafts. Use **Enter** to send or **Shift+Enter** for a new line in Chat and System.
 
-All three modes use the displayed endpoint. If API-first routing is enabled and the API is available, Live selects it before you send. If the destination changes, check the new model and resend. An in-flight request never silently switches providers. Two requests can use the model at once; a third waits.
+All three modes use the displayed endpoint. Live follows the orchestrator’s local-first route. If the destination changes, check the new model and resend. An in-flight request never silently switches providers. Two requests can use the model at once; a third waits.
 
 **Memory.** Open Live on localhost and select **Chat → Memory**. Memory starts off. Local Chat and each registered HTTPS API destination have separate preferences. When using an API, check the displayed model and endpoint before enabling: subsequent text questions include the preferences saved for that destination.
 

@@ -65,9 +65,10 @@ Main의 **Connection Settings ↗**에서 **Local LLM Connection** 또는
 이전 fallback 엔드포인트도 교체하거나 비운 뒤 **Save & Apply**로 저장하고 각 역할을 테스트합니다.
 **Edit**는 기존 ID를 유지하며, **Remove**는 역할과 fallback을 다른 엔드포인트로 바꾼 후에만
 가능합니다. 등록을 제거해도 모델 파일은 삭제되지 않고 서버도 중지되지 않습니다.
-`ax4lab backend vllm`을 선택하고 로컬 엔드포인트를 우선 사용하려면
-**API Key → Unloading**으로 API 우선 경로를 해제합니다. API를 사용할 때는
-**API Key → Loading**을 활성화하고, 공용 키는 대화상자에 표시된 주소용으로만 저장합니다.
+`ax4lab backend vllm`을 선택하고 **Current Mode**에서 오케스트레이터와 워커의 모델을 확인합니다.
+각 역할은 등록한 로컬 모델이 준비되면 해당 모델을 우선 사용합니다. **API Key → Loading**을
+켜면 로컬 모델을 사용할 수 없을 때 새 요청에 API를 사용합니다. **Unloading**은 API 사용을
+끕니다. 모듈에 직접 지정한 경로는 유지됩니다. 공용 키는 대화상자에 표시된 주소용으로만 저장합니다.
 엔드포인트별 토큰은 Add/Edit에서 입력할 수 있습니다.
 
 모델 서버는 다른 PC에 있어도 됩니다. 모델 파일을 AX4LAB PC로 복사할 필요는 없으며,

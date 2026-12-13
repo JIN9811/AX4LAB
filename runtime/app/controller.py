@@ -12340,7 +12340,7 @@ class MainController:
             await self._emit_control_event(
                 "runtime_api_key_load" if use_api_key else "runtime_api_key_unload",
                 (
-                    "OpenAI API key enabled as first inference route."
+                    "API enabled for roles without a serving local model."
                     if use_api_key
                     else "OpenAI API key disabled and local inference restored as first route."
                 ),
@@ -12349,7 +12349,9 @@ class MainController:
             "ok": True,
             "enabled": use_api_key,
             "updated_backends": touched,
-            "primary_backend": "openai" if use_api_key else self._deps.agent_context.active_backend,
+            "primary_backend": self._runtime_profile().get("effective_routes", {}).get(
+                "orchestrator", {}
+            ).get("provider", self._deps.agent_context.active_backend),
             "fallback_backend": active_fallback,
         }
 

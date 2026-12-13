@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 from agents.execution_graph import current_execution_identity
 from agents.harness.context import harness_request_budget, prepare_harness_request
 from agents.harness.tasks import TaskContext, TaskScope, TaskSpec, current_task_context
-from backends.endpoint_routes import resolve_endpoint
+from backends.endpoint_routes import inference_routes, resolve_endpoint
 
 
 _REVISION_KEY = secrets.token_bytes(32)
@@ -154,13 +154,8 @@ def prepare_backend_call(provider, backend, kwargs):
 
 def decision_endpoint(base, active_backend, llm, task_type):
     """Snapshot the first configured attempt; actual transport must independently match."""
-    router = base.model_routers.get(active_backend, base.model_router)
-    if (base.backend_fallbacks.get(active_backend) == "openai" and active_backend != "openai"
-            and not any(llm.get(key) for key in ("backend", "model", "primary", "fallback"))):
-        router = base.model_routers.get("openai", router)
-        return "openai", base.fallback_backends.get(active_backend, base.fallback_backend), router.select(task_type).primary
-    return (active_backend, base.primary_backends.get(active_backend, base.primary_backend),
-            str(llm.get("model") or llm.get("primary") or router.select(task_type).primary))
+    route = inference_routes(base, task_type, active=active_backend, llm=llm)[0]
+    return route.provider, route.backend, route.reference
 
 
 def _verify_identity(scope, ctx):

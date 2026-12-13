@@ -71,6 +71,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from mcp_tools.lerobot_schemas import IsaacLabSyntheticRequest
+from backends.endpoint_routes import inference_routes, refresh_inference_routes
 
 from agents.manipulation.agent import ManipulationAgent
 from device_bridges.lerobot.task_console import CONSOLE_URL as B601_CONSOLE_URL, router as b601_console_router
@@ -860,8 +861,24 @@ async def keep_startup_side_effect_free() -> None:
     _llm_connections()
     settings = _read_api_key_settings(import_env=True)
     await _apply_runtime_api_key_settings(settings, emit_event=False)
+    await refresh_inference_routes(controller._deps.agent_context)
+    app.state.route_observer = asyncio.create_task(_observe_inference_routes())
     controller._deps.agent_context.on_knowledge_ingest = None
     await _source_ingestion_service().start()
+
+
+async def _observe_inference_routes():
+    while True:
+        await asyncio.sleep(4)
+        await refresh_inference_routes(controller._deps.agent_context)
+
+
+@app.on_event("shutdown")
+async def stop_route_observer():
+    task = getattr(app.state, "route_observer", None)
+    if task:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
 
 
 @app.on_event("startup")
@@ -6352,47 +6369,12 @@ async def _transform_module_source_with_model(req: RuntimeModuleCreateRequest, s
     handlers = sorted(_runtime_graph_handler_registry().names())
     tools = sorted(_registered_tool_names())
     ctx = controller._deps.agent_context
-    active_router = ctx.model_routers.get(ctx.active_backend, ctx.model_router)
-    active_selection = active_router.select("module_designer")
     requested_model = str(req.transform_model or "").strip() or os.getenv(
         "AUTONOMOUS_MODULE_DESIGNER_MODEL",
         "",
     ).strip()
-    model = requested_model or active_selection.primary
-    active_backend = ctx.primary_backends.get(ctx.active_backend) or ctx.primary_backend
-    attempts: list[tuple[str, Any, str, str]] = []
-    fallback_backend_name = ctx.backend_fallbacks.get(ctx.active_backend, "")
-    backend_fallback_attempt: tuple[str, Any, str, str] | None = None
-    if fallback_backend_name and fallback_backend_name != ctx.active_backend:
-        fallback_router = ctx.model_routers.get(fallback_backend_name, ctx.model_router)
-        fallback_selection = fallback_router.select("module_designer")
-        backend_fallback_attempt = (
-            fallback_backend_name,
-            ctx.fallback_backends.get(ctx.active_backend, ctx.fallback_backend),
-            fallback_selection.primary,
-            f"{fallback_selection.role}:backend_fallback",
-        )
-    api_key_primary = fallback_backend_name == "openai" and backend_fallback_attempt is not None
-    if api_key_primary:
-        attempts.append(backend_fallback_attempt)
-
-    attempts.append((ctx.active_backend, active_backend, model, active_selection.role))
-    if (
-        not requested_model
-        and active_selection.fallback
-        and active_selection.fallback != active_selection.primary
-    ):
-        attempts.append(
-            (
-                ctx.active_backend,
-                active_backend,
-                active_selection.fallback,
-                f"{active_selection.role}:model_fallback",
-            )
-        )
-    if backend_fallback_attempt is not None and not api_key_primary:
-        attempts.append(backend_fallback_attempt)
-
+    attempts = inference_routes(ctx, "module_designer", llm={"model": requested_model})
+    model = attempts[0].reference
     last_error: Exception | None = None
     response = None
     used_model = model
@@ -12278,10 +12260,9 @@ def _equipment_skill_success(package: dict[str, Any]) -> dict[str, Any]:
 def _equipment_skill_model_snapshot() -> dict[str, Any]:
     """Snapshot the server-authoritative first inference route without secrets."""
     ctx = controller._deps.agent_context
-    api_settings = _read_api_key_settings(import_env=False)
-    provider = "openai" if api_settings.get("enabled") and "openai" in ctx.primary_backends else ctx.active_backend
-    router = ctx.model_routers.get(provider, ctx.model_router)
-    selection = router.select("tool_formatting")
+    route = inference_routes(ctx, "tool_formatting")[0]
+    provider = route.provider
+    selection = ctx.model_routers.get(provider, ctx.model_router).select("tool_formatting")
     runtime_profile = dict(ctx.runtime_profiles.get(provider, {}))
     backend_profile = runtime_profile.get("backend") if isinstance(runtime_profile.get("backend"), dict) else {}
     model_profiles = runtime_profile.get("models") if isinstance(runtime_profile.get("models"), dict) else {}

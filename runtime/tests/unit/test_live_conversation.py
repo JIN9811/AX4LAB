@@ -13,7 +13,7 @@ from app import live_conversation as api
 from tests.unit.test_primary_planning_backend import planning_clients
 
 
-def test_chat_uses_api_first_without_retargeting_local_system_or_stale_turns(planning_clients):
+def test_chat_uses_api_when_local_offline_without_retargeting_stale_turns(planning_clients):
     from app import chat_attachment_routes as routes
 
     ctx, requests, replies = planning_clients
@@ -46,6 +46,38 @@ def test_chat_uses_api_first_without_retargeting_local_system_or_stale_turns(pla
     assert routes.chat_options(owner) == local
     assert send(cloud["route_revision"]).status_code == 409
     assert [p for p, _, _ in requests] == ["openai"]
+
+
+@pytest.mark.asyncio
+async def test_shared_route_for_live_harness_knowledge_and_profile(planning_clients, monkeypatch):
+    from app import chat_attachment_routes as routes
+    from agents.harness.integration import decision_endpoint
+    from knowledge.source_runtime import curation_context
+    from fastapi import HTTPException
+
+    ctx, requests, replies = planning_clients
+    owner = SimpleNamespace(_deps=SimpleNamespace(agent_context=ctx))
+    for provider, adapter in ctx.primary_backends.items():
+        for name, row in adapter._endpoint_routes.items():
+            row.update(id=name, provider=provider, capabilities={"text": True})
+        ctx.model_routers[provider]._task_routes["knowledge_query"] = "orchestrator"
+    local = ctx.primary_backends["vllm"]
+    ready = True
+    monkeypatch.setattr(local, "is_serving", lambda ref: ready and ref == "endpoint:local-main")
+    options = routes.chat_options(owner)
+    assert options["provider"] == "vllm"
+    assert decision_endpoint(ctx, "vllm", {}, "orchestrator_plan")[0] == "vllm"
+    assert decision_endpoint(ctx, "vllm", {"backend":"openai"}, "orchestrator_plan")[0] == "openai"
+    assert curation_context(ctx).active_backend == "vllm"
+    assert ctx.runtime_profile()["effective_routes"]["orchestrator"] == {
+        "provider":"vllm", "endpoint_id":"local-main", "model":"gemma4:31b"}
+    with routes.live_destination(owner, options["route_revision"]):
+        await ctx.complete("orchestrator_plan", "hello")
+        ready = False
+        with pytest.raises(HTTPException, match="destination changed"):
+            await ctx.complete("orchestrator_plan", "private")
+    assert routes.chat_options(owner)["provider"] == "openai"
+    assert [p for p, _, _ in requests] == ["vllm"]
 
 
 @pytest.fixture

@@ -74,7 +74,7 @@
     const mismatch = key.endpoint_matches === false;
     el("api-key-status-text").textContent = key.has_key ? "Registered" : "Not registered";
     const detail = mismatch ? "Saved key belongs to another endpoint. Enter a key for this address."
-      : enabled ? "API primary · enabled" : "API disabled · local route retained";
+      : enabled ? "API enabled · fallback for offline local roles" : "API disabled · local route retained";
     el("api-key-detail").textContent = detail;
     el("connection-key-note").textContent = detail;
     if (!el("api-key-dialog").open) el("api-key-dialog-status").textContent = mismatch ? detail : "Saved keys are never displayed. A new key is bound to the saved API endpoint.";
@@ -99,10 +99,11 @@
     }
     const runtime = settings.runtime || {};
     const active = settings.active_backend;
-    const api = settings.api_key?.enabled;
-    el("connections-route").textContent = `${api ? "API primary" : `Local · ${active}`} · ${settings.busy ? "Busy" : "Idle"}`;
-    el("backend-status-label").textContent = runtime.backend?.label || active;
-    el("backend-status-detail").textContent = `Endpoint ${runtime.backend?.proxy_url || "unavailable"}`;
+    const {orchestrator, worker} = runtime.effective_routes || {};
+    const describe = route => route ? `${route.provider === "openai" ? "API" : "vLLM"} · ${route.model}` : "Unassigned";
+    el("connections-route").textContent = `${describe(orchestrator)} · ${settings.busy ? "Busy" : "Idle"}`;
+    el("backend-status-label").textContent = orchestrator ? describe(orchestrator) : runtime.backend?.label || active;
+    el("backend-status-detail").textContent = `Worker: ${describe(worker)}`;
     el("nemoclaw-status-label").textContent = settings.busy ? "Working" : "Idle";
     el("nemoclaw-status-detail").textContent = "Current Mode reads the existing runtime. No connection is changed by opening this view.";
     const localRows = (settings.endpoints || []).filter(item => item.provider === 'vllm').map(item => ({

@@ -738,11 +738,10 @@ function renderRuntimeStatus(snapshot, state, isRunning) {
   }
 
   setDotState(backendStatusDotEl, backendActive ? "active" : backend.active ? "busy" : "idle");
-  if (backendStatusLabelEl) backendStatusLabelEl.textContent = "vLLM";
+  const {orchestrator, worker} = runtime.effective_routes || {};
+  if (backendStatusLabelEl) backendStatusLabelEl.textContent = orchestrator?.provider || backend.label || backend.name || "—";
   if (backendStatusDetailEl) {
-    backendStatusDetailEl.textContent = backend.proxy_url
-      ? `Endpoint ${backend.proxy_url} routing ${backendActive ? "live" : "ready"} traffic.`
-      : "Backend metadata unavailable.";
+    backendStatusDetailEl.textContent = `ORC: ${orchestrator?.model || "—"} · Worker: ${worker?.model || "—"}`;
   }
 
   const stage = String(state.stage || "idle");
@@ -753,7 +752,7 @@ function renderRuntimeStatus(snapshot, state, isRunning) {
   if (nemoclawStatusLabelEl) nemoclawStatusLabelEl.textContent = isRunning ? "Working" : "Idle";
   if (nemoclawStatusDetailEl) {
     nemoclawStatusDetailEl.textContent = isRunning
-      ? `Stage ${stage} is currently routed through ${backend.label || "the selected backend"}.`
+      ? `Stage: ${stage}`
       : "Waiting for the next run to light up the stack.";
   }
 
@@ -846,7 +845,7 @@ function renderApiKeyStatus(payload) {
     apiKeyDetailEl.textContent = apiKeyState.endpoint_matches === false
       ? "Saved key belongs to another endpoint. Enter a key for this API address."
       : hasKey
-      ? `${enabled ? "API primary" : "API disabled"} · route=${primary} · source=${apiKeyState.source || "memory"}`
+      ? `${enabled ? "API enabled" : "API disabled"} · route=${primary} · source=${apiKeyState.source || "memory"}`
       : "OpenAI API key is missing. Click API Key to register one.";
   }
   if (apiKeyLoadBtn) apiKeyLoadBtn.disabled = !hasKey || enabled || apiKeyState.endpoint_matches === false;

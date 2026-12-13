@@ -51,6 +51,7 @@ from agents.core.orchestrator.capabilities import OwnerCatalog
 from utils.runtime_paths import current_paths, _resolve_reference
 from orchestrator.handoff_boundary import review_handoff, authorization_scope, incoming_authorization_matches
 from orchestrator.orchestrator_checkpoint import handoff_checkpoint
+from backends.endpoint_routes import inference_routes
 from backends.llm_backend import LLMImageInput, NativeToolRequest
 from backends.prompt_registry import get_system_prompt
 from graphs import ATRLangGraphCompiler, GraphConfig, HandlerRegistry, load_graph_config
@@ -704,11 +705,6 @@ class ModuleRuntimeContext:
         if effective_timeout is None and isinstance(self._timeout_s, (int, float)) and float(self._timeout_s) > 0:
             effective_timeout = float(self._timeout_s)
         backend_name = self.active_backend
-        router = self._base.model_routers.get(backend_name, self._base.model_router)
-        primary_backend = self._base.primary_backends.get(backend_name, self._base.primary_backend)
-        selection = router.select(effective_task)
-        primary_model = str(self._llm.get("model") or self._llm.get("primary") or selection.primary)
-        fallback_model = str(self._llm.get("fallback") or selection.fallback or primary_model)
         if tool_request is not None:
             system_prompt, routed_prompt = self.owner_native_prompt_frame(task_type, user_prompt)
         else:
@@ -743,52 +739,7 @@ class ModuleRuntimeContext:
                 return await asyncio.wait_for(coro, timeout=effective_timeout)
             return await coro
 
-        attempts: list[tuple[str, Any, str, str]] = [
-            (backend_name, primary_backend, primary_model, selection.role),
-        ]
-        if fallback_model and fallback_model != primary_model:
-            attempts.append(
-                (
-                    backend_name,
-                    primary_backend,
-                    fallback_model,
-                    f"{selection.role}:model_fallback",
-                )
-            )
-
-        fallback_backend_name = self._base.backend_fallbacks.get(backend_name, "")
-        if fallback_backend_name and fallback_backend_name != backend_name:
-            fallback_router = self._base.model_routers.get(fallback_backend_name, router)
-            fallback_selection = fallback_router.select(effective_task)
-            fallback_backend = self._base.fallback_backends.get(backend_name, self._base.fallback_backend)
-            attempts.append(
-                (
-                    fallback_backend_name,
-                    fallback_backend,
-                    fallback_selection.primary,
-                    f"{fallback_selection.role}:backend_fallback",
-                )
-            )
-            if fallback_selection.fallback and fallback_selection.fallback != fallback_selection.primary:
-                attempts.append(
-                    (
-                        fallback_backend_name,
-                        fallback_backend,
-                        fallback_selection.fallback,
-                        f"{fallback_selection.role}:backend_fallback_model_fallback",
-                    )
-                )
-        else:
-            fallback_backend = self._base.fallback_backends.get(backend_name, self._base.fallback_backend)
-            if fallback_backend is not primary_backend and fallback_model:
-                attempts.append((backend_name, fallback_backend, fallback_model, f"{selection.role}:fallback"))
-
-        # Modules inheriting the runtime route must honor the same API-key
-        # priority as AgentContext. Keep explicitly pinned module routes intact.
-        pinned_route = any(self._llm.get(key) for key in ("backend", "model", "primary", "fallback"))
-        if fallback_backend_name == "openai" and not pinned_route:
-            attempts.sort(key=lambda attempt: attempt[0] != "openai")
-
+        attempts = inference_routes(self._base, effective_task, active=backend_name, llm=self._llm)
         errors: list[tuple[str, str, str, Exception]] = []
         seen: set[tuple[int, str, str]] = set()
         for attempt_backend_name, backend, model, role in attempts:
@@ -824,7 +775,7 @@ class ModuleRuntimeContext:
         )
         raise RuntimeError(
             f"LLM call failed task={effective_task} active_backend={backend_name} "
-            f"fallback_backend={fallback_backend_name or backend_name}: {detail}"
+            f"provider={attempts[0].provider}: {detail}"
         ) from (errors[-1][3] if errors else None)
 
 

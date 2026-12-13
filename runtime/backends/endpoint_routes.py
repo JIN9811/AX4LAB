@@ -61,6 +61,22 @@ def role_endpoint_references(router):
             for reference in (selection.primary, selection.fallback) if reference]
 
 
+async def refresh_inference_routes(ctx) -> None:
+    """Refresh shared evidence for the two local roles, independently of UI polling."""
+    local = getattr(ctx, "primary_backends", {}).get("vllm")
+    router = getattr(ctx, "model_routers", {}).get("vllm")
+    if not router or not getattr(local, "_endpoint_routes", None) or not hasattr(local, "refresh_serving"):
+        return
+    references = set()
+    for task in ("orchestrator_plan", "design_reasoning"):
+        try:
+            references.add(router.select(task).primary)
+        except ValueError:
+            continue
+    if references:
+        await local.refresh_serving(references)
+
+
 class InferenceRoute(NamedTuple):
     provider: str
     backend: Any
@@ -71,12 +87,14 @@ class InferenceRoute(NamedTuple):
 def inference_routes(ctx, task, *, active=None, llm=None) -> list[InferenceRoute]:
     """Decide the provider once, before dispatch. No I/O or model startup here."""
     llm = llm or {}
-    active = llm.get("backend") or active or ctx.active_backend
+    active = str(llm.get("backend") or active or ctx.active_backend).strip()
+    if active != ctx.active_backend and active not in ctx.primary_backends:
+        raise ValueError("Pinned backend is not registered.")
     router = ctx.model_routers.get(active) or ctx.model_router
     backend = ctx.primary_backends.get(active) or ctx.primary_backend
     choice = router.select(task)
     primary = llm.get("model") or llm.get("primary") or choice.primary
-    secondary = llm.get("fallback") or choice.fallback
+    secondary = llm.get("fallback") or (None if llm.get("model") or llm.get("primary") else choice.fallback)
     routes = [InferenceRoute(active, backend, primary, choice.role)]
     if secondary and secondary != primary:
         routes.append(InferenceRoute(active, backend, secondary, choice.role + ":model_fallback"))

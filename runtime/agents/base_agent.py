@@ -28,7 +28,7 @@ import asyncio
 from abc import ABC, abstractmethod
 import inspect
 
-from backends.endpoint_routes import inference_routes
+from backends.endpoint_routes import inference_routes, resolve_endpoint
 import re
 from contextlib import AsyncExitStack, contextmanager
 from contextvars import ContextVar
@@ -197,6 +197,16 @@ class AgentContext:
                 }
             )
         profile["available_backends"] = available
+        effective = {}
+        for role, task in (("orchestrator", "orchestrator_plan"), ("worker", "design_reasoning")):
+            try:
+                route = inference_routes(self, task)[0]
+                row = resolve_endpoint(route.backend, route.reference)
+                if row:
+                    effective[role] = {"provider": route.provider, "endpoint_id": row["id"], "model": row["model"]}
+            except (KeyError, ValueError, AttributeError):
+                continue
+        profile["effective_routes"] = effective
         profile["backend_fallback"] = self.backend_fallbacks.get(self.active_backend, "")
         return profile
 

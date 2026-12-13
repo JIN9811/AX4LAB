@@ -10,7 +10,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 
 from app.chat_attachment import MAX_BODY, decode, formats
-from backends.endpoint_routes import endpoint_token, is_loopback_url, resolve_endpoint
+from backends.endpoint_routes import endpoint_token, inference_routes, is_loopback_url, resolve_endpoint
 from knowledge.credential_guard import admit_credential_free_text
 
 
@@ -56,13 +56,13 @@ class LiveMessageRoute(APIRoute):
 
 
 def chat_options(controller):
-    """Choose the enabled API-first route before composing a turn, never during delivery."""
+    """Show the same destination admission and delivery will enforce."""
     ctx = controller._deps.agent_context
-    if getattr(ctx, "backend_fallbacks", {}).get(ctx.active_backend) == "openai":
-        api = attachment_options(controller, provider="openai")
-        if api["available"]:
-            return api
-    return attachment_options(controller)
+    try:
+        provider = inference_routes(ctx, "orchestrator_plan")[0].provider
+    except (AttributeError, ValueError, KeyError, TypeError):
+        return {"available": False, "reason": "No registered orchestrator route."}
+    return attachment_options(controller, provider=provider)
 
 
 @contextmanager

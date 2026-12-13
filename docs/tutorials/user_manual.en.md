@@ -64,9 +64,10 @@ status does not start the cluster.
 Assign the orchestrator and worker roles to endpoint IDs, replace or clear obsolete
 fallback endpoint assignments, then **Save & Apply** and test each role.
 **Edit** retains the endpoint ID; **Remove** requires replacement role assignments
-and never deletes weights or stops a server. Use `ax4lab backend vllm`; disable API
-routing with **API Key → Unloading** if you intend to use these local endpoints instead.
-For the API route, enable **API Key → Loading** and save any global key only for
+and never deletes weights or stops a server. Use `ax4lab backend vllm` and check both roles in **Current Mode**.
+Each role prefers its local model when it is serving. **API Key → Loading** enables
+API fallback for new requests when that model is unavailable. **Unloading** disables
+API routing. Explicit module pins take priority. Save any global key only for
 the address shown in its dialog; endpoint-specific tokens can be entered in Add/Edit.
 
 The model service may run on another PC; its weights do not need to be copied

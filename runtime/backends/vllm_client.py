@@ -95,7 +95,7 @@ class VLLMBackend(BaseLLMBackend):
             row = resolve_endpoint(self, reference)
         except ValueError:
             return False
-        if not row:
+        if not row or not row.get("id"):
             return False
         saved, expires = self._serving.get(row["id"], (None, 0))
         return monotonic() < expires and saved == row
