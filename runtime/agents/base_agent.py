@@ -27,6 +27,8 @@ from __future__ import annotations
 import asyncio
 from abc import ABC, abstractmethod
 import inspect
+
+from backends.endpoint_routes import inference_routes
 import re
 from contextlib import AsyncExitStack, contextmanager
 from contextvars import ContextVar
@@ -391,49 +393,8 @@ class AgentContext:
             return response
 
         errors: list[Exception] = []
-        attempts: list[tuple[str, BaseLLMBackend, str, str]] = []
-
         fallback_backend_name = self.backend_fallbacks.get(self.active_backend, "")
-        fallback_backend = self.fallback_backends.get(self.active_backend, self.fallback_backend)
-        backend_fallback_attempt: tuple[str, BaseLLMBackend, str, str] | None = None
-        if fallback_backend_name and fallback_backend_name != self.active_backend:
-            fallback_router = self.model_routers.get(fallback_backend_name, router)
-            fallback_selection = fallback_router.select(task_type)
-            backend_fallback_attempt = (
-                fallback_backend_name,
-                fallback_backend,
-                fallback_selection.primary,
-                f"{fallback_selection.role}:backend_fallback",
-            )
-
-        api_key_primary = fallback_backend_name == "openai" and backend_fallback_attempt is not None
-        if api_key_primary:
-            attempts.append(backend_fallback_attempt)
-
-        attempts.append((self.active_backend, primary_backend, selection.primary, selection.role))
-
-        if selection.fallback and selection.fallback != selection.primary:
-            attempts.append(
-                (
-                    self.active_backend,
-                    primary_backend,
-                    selection.fallback,
-                    f"{selection.role}:model_fallback",
-                )
-            )
-
-        if backend_fallback_attempt is not None and not api_key_primary:
-            attempts.append(backend_fallback_attempt)
-        elif backend_fallback_attempt is None and fallback_backend is not primary_backend:
-            fallback_model = selection.fallback or selection.primary
-            attempts.append(
-                (
-                    self.active_backend,
-                    fallback_backend,
-                    fallback_model,
-                    f"{selection.role}:fallback",
-                )
-            )
+        attempts = inference_routes(self, task_type)
 
         seen: set[tuple[int, str, str]] = set()
         for backend_name, backend, model, role in attempts:

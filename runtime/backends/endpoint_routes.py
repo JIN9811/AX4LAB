@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 import ipaddress
+from typing import Any, NamedTuple
 from urllib.parse import urlsplit
 
 
@@ -58,6 +59,62 @@ def role_endpoint_references(router):
             for task in ('orchestrator_plan', 'design_reasoning')
             for selection in (router.select(task),)
             for reference in (selection.primary, selection.fallback) if reference]
+
+
+class InferenceRoute(NamedTuple):
+    provider: str
+    backend: Any
+    reference: str
+    role: str
+
+
+def inference_routes(ctx, task, *, active=None, llm=None) -> list[InferenceRoute]:
+    """Decide the provider once, before dispatch. No I/O or model startup here."""
+    llm = llm or {}
+    active = llm.get("backend") or active or ctx.active_backend
+    router = ctx.model_routers.get(active) or ctx.model_router
+    backend = ctx.primary_backends.get(active) or ctx.primary_backend
+    choice = router.select(task)
+    primary = llm.get("model") or llm.get("primary") or choice.primary
+    secondary = llm.get("fallback") or choice.fallback
+    routes = [InferenceRoute(active, backend, primary, choice.role)]
+    if secondary and secondary != primary:
+        routes.append(InferenceRoute(active, backend, secondary, choice.role + ":model_fallback"))
+    other = getattr(ctx, "backend_fallbacks", {}).get(active)
+    alternate = (getattr(ctx, "fallback_backends", {}).get(active)
+                 or ctx.primary_backends.get(other) or getattr(ctx, "fallback_backend", None))
+    pinned = any(llm.get(k) for k in ("backend", "primary", "model", "fallback"))
+    registered = getattr(backend, "_endpoint_routes", None) is not None
+    if pinned and registered:
+        return routes
+    if not other or other == active or alternate is None:
+        if not other and alternate is not None and alternate is not backend and not registered:
+            routes.append(InferenceRoute(active, alternate, secondary or primary, choice.role + ":fallback"))
+        return routes
+
+    ready = getattr(backend, "is_serving", None)
+    api = other == "openai" and active == "vllm"
+    if api and not pinned and ready and ready(primary):
+        return routes
+    remote = ctx.model_routers.get(other, router).select(task)
+    fallback = [InferenceRoute(other, alternate, remote.primary, remote.role + ":backend_fallback")]
+    if remote.fallback and remote.fallback != remote.primary:
+        fallback.append(InferenceRoute(other, alternate, remote.fallback,
+                                       remote.role + ":backend_fallback_model_fallback"))
+    if not api or pinned:
+        return routes + fallback
+    if not getattr(alternate, "_api_routing_enabled", True):
+        return routes
+    if getattr(alternate, "_endpoint_routes", None) is not None:
+        try:
+            row = resolve_endpoint(alternate, remote.primary)
+            if not endpoint_token(alternate, row) or not row.get("capabilities", {}).get("text", True):
+                return routes
+        except (ValueError, KeyError, AttributeError):
+            return routes
+    # Registered providers never receive another provider's failed request.
+    # Preserve legacy retry order for standalone, unregistered adapters.
+    return fallback if registered else fallback + routes
 
 
 def selected_uses_global_credential(backend, references, base_url) -> bool:

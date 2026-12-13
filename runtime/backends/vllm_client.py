@@ -31,6 +31,7 @@ import json
 import math
 import os
 from copy import deepcopy
+from time import monotonic
 
 import httpx
 
@@ -85,6 +86,57 @@ class VLLMBackend(BaseLLMBackend):
             if str(model).strip() and str(url).strip()
         }
         self._nemoclaw_runtime = nemoclaw_runtime
+        self._serving: dict[str, tuple[dict, float]] = {}
+        self._probe_epoch = 0
+
+    def is_serving(self, reference: str) -> bool:
+        """Only a recent /models observation of this exact registration counts."""
+        try:
+            row = resolve_endpoint(self, reference)
+        except ValueError:
+            return False
+        if not row:
+            return False
+        saved, expires = self._serving.get(row["id"], (None, 0))
+        return monotonic() < expires and saved == row
+
+    async def refresh_serving(self, references) -> None:
+        """Observe configured local roles, never prepare or launch a model."""
+        self._probe_epoch += 1
+        epoch = self._probe_epoch
+
+        async def probe(client, ref):
+            try:
+                row = deepcopy(resolve_endpoint(self, ref))
+            except ValueError:
+                return
+            if not row or row.get("provider") != "vllm":
+                return
+            ok = False
+            try:
+                async with asyncio.timeout(2):
+                    url = await self._base_url_for_model(ref)
+                    if resolve_endpoint(self, ref) != row:
+                        return
+                    token = endpoint_token(self, row)
+                    headers = {"Authorization": f"Bearer {token}"} if token else {}
+                    response = await client.get(f"{url}/models", headers=headers)
+                    response.raise_for_status()
+                    data = response.json()
+                    rows = data.get("data") if isinstance(data, dict) else None
+                    ok = isinstance(rows, list) and any(
+                        isinstance(item, dict) and item.get("id") == row["model"] for item in rows
+                    )
+            except (httpx.HTTPError, ValueError, TimeoutError, RuntimeError, OSError):
+                pass
+            if epoch == self._probe_epoch:
+                if ok:
+                    self._serving[row["id"]] = (row, monotonic() + 12)
+                else:
+                    self._serving.pop(row["id"], None)
+
+        async with httpx.AsyncClient(follow_redirects=False, trust_env=False) as client:
+            await asyncio.gather(*(probe(client, ref) for ref in set(references)))
 
     def route_author_timeout_s(self, model: str) -> float | None:
         """Read the local operator's opt-in wall-clock budget for this registered model."""
@@ -221,6 +273,9 @@ class VLLMBackend(BaseLLMBackend):
         # A restarted Kubernetes API can return persisted availability from
         # before shutdown. Confirm the actual configured serving route too.
         await self._wait_for_loaded_endpoint(model, endpoint)
+        if endpoint is not None:
+            self._probe_epoch += 1
+            self._serving[endpoint["id"]] = (deepcopy(endpoint), monotonic() + 12)
         return result
 
     async def _wait_for_loaded_endpoint(self, model: str, endpoint: dict[str, Any] | None) -> None:
@@ -255,7 +310,10 @@ class VLLMBackend(BaseLLMBackend):
         if endpoint is not None:
             if not endpoint.get('management_id') or self._nemoclaw_runtime is None:
                 raise ValueError('This endpoint has no startup/shutdown management target.')
-            return await self._nemoclaw_runtime.unload_model(endpoint['management_id'])
+            result = await self._nemoclaw_runtime.unload_model(endpoint['management_id'])
+            self._probe_epoch += 1
+            self._serving.pop(endpoint["id"], None)
+            return result
         if self._nemoclaw_runtime is None:
             return {"enabled": False, "model": model, "unloaded": False}
         return await self._nemoclaw_runtime.unload_model(model)

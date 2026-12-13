@@ -114,9 +114,11 @@ class _ManagedStatusBackend(_OrderBackend):
 
 
 @pytest.mark.asyncio
-async def test_openai_api_key_loading_uses_api_before_local_primary() -> None:
+@pytest.mark.parametrize("ready", [True, False])
+async def test_runtime_uses_serving_local_before_enabled_api(ready) -> None:
     calls: list[tuple[str, str]] = []
     vllm = _OrderBackend("vllm", calls, fail=False)
+    vllm.is_serving = lambda reference: ready and reference == "local-primary"
     openai = _OrderBackend("openai", calls, fail=False)
     vllm_router = ModelRouter(
         {
@@ -147,8 +149,49 @@ async def test_openai_api_key_loading_uses_api_before_local_primary() -> None:
 
     response = await ctx.complete("orchestrator_plan", "hello")
 
-    assert response.text == "ok:openai:api-primary"
-    assert calls == [("openai", "api-primary")]
+    if ready:
+        assert response.text == "ok:vllm:local-primary"
+        assert calls == [("vllm", "local-primary")]
+    else:
+        assert response.text == "ok:openai:api-primary"
+        assert calls == [("openai", "api-primary")]
+
+
+@pytest.mark.asyncio
+async def test_readiness_is_observed_per_role_and_expires(monkeypatch):
+    import httpx
+    from backends.vllm_client import VLLMBackend
+    from backends.endpoint_routes import inference_routes
+    local = VLLMBackend(base_url="http://127.0.0.1:8001/v1")
+    api = _OrderBackend("openai", [])
+    local._endpoint_routes = {
+        name: dict(id=name, provider="vllm", model=name, base_url=local._base_url, capabilities={"text": True})
+        for name in ("planner", "worker")
+    }
+    router = ModelRouter({"models": {"orchestrator": {"primary": "endpoint:planner"},
+                                     "worker": {"primary": "endpoint:worker"}},
+                          "task_routes": {"orchestrator_plan": "orchestrator"}})
+    api_router = ModelRouter({"models": {"worker": {"primary": "cloud"}}})
+    ctx = AgentContext(router, local, api, None, None, None, None,
+        model_routers={"vllm": router, "openai": api_router},
+        primary_backends={"vllm": local, "openai": api},
+        fallback_backends={"vllm": api}, backend_fallbacks={"vllm": "openai"})
+    requests = []
+    async def get(self, url, **kwargs):
+        requests.append(url)
+        return httpx.Response(200, json={"data": [{"id": "worker"}]}, request=httpx.Request("GET", url))
+    monkeypatch.setattr(httpx.AsyncClient, "get", get)
+    await local.refresh_serving(["endpoint:planner", "endpoint:worker"])
+    assert requests and set(requests) == {"http://127.0.0.1:8001/v1/models"}
+    assert inference_routes(ctx, "orchestrator_plan")[0][0] == "openai"
+    assert inference_routes(ctx, "design_reasoning")[0][0] == "vllm"
+    assert inference_routes(ctx, "orchestrator_plan", llm={"model": "endpoint:planner"})[0][0] == "vllm"
+    assert inference_routes(ctx, "design_reasoning", active="openai")[0][0] == "openai"
+    local._endpoint_routes["worker"]["model"] = "replacement"
+    assert inference_routes(ctx, "design_reasoning")[0][0] == "openai"
+    local._endpoint_routes["worker"]["model"] = "worker"
+    monkeypatch.setattr("backends.vllm_client.monotonic", lambda: float("inf"))
+    assert inference_routes(ctx, "design_reasoning")[0][0] == "openai"
 
 
 @pytest.mark.asyncio
