@@ -6821,70 +6821,23 @@ def _safe_run_artifact_path(run_id: str, artifact_path: str) -> Path:
     return artifact
 
 
-def _artifact_preview_kind(path: Path) -> str:
-    """Classify artifact preview behavior for Runtime IDE."""
-    suffix = path.suffix.lower()
-    if suffix in {".svg", ".png", ".jpg", ".jpeg", ".webp", ".gif"}:
-        return "image"
-    if suffix in {".json", ".md", ".txt", ".csv", ".log", ".yaml", ".yml", ".gcode"}:
-        return "text"
-    if suffix in {".stl"}:
-        return "mesh"
-    return "download"
-
-
 def _current_run_id() -> str:
     """Return current controller run id."""
     return str(controller._state.run_id or "")
 
 
-def _artifact_items_for_run(run_id: str) -> tuple[Path, list[dict[str, object]]]:
-    """Return run artifacts with both native and package-compatibility ids."""
+def _artifact_run_dir(run_id: str) -> Path:
     run_dir = _safe_run_dir(run_id)
-    if not run_dir.exists():
+    if not run_dir.is_dir():
         raise HTTPException(status_code=404, detail=f"Unknown run_id={run_id}")
-    artifacts: list[dict[str, object]] = []
-    from utils.agent_artifact_archive import list_executions
-    executions = {
-        str(Path(entry["manifest_path"]).parent): entry for entry in list_executions(run_dir)
-    }
-    for item in sorted(run_dir.rglob("*")):
-        if not item.is_file() or not item.resolve().is_relative_to(run_dir.resolve()):
-            continue
-        if item.name.startswith(".") and item.name.endswith(".tmp"):
-            continue
-        rel = item.relative_to(run_dir).as_posix()
-        parts = Path(rel).parts
-        owner = executions.get(Path(*parts[:5]).as_posix(), {}) if len(parts) >= 6 else {}
-        if not owner and len(parts) == 4 and parts[:2] == ("runtime", "loops") and re.fullmatch(r"loop-\d+", parts[2]):
-            owner = {"loop_index": int(parts[2][5:]) - 1, "loop_number": int(parts[2][5:]), "agent": "orchestrator_agent"}
-        encoded_rel = quote(rel, safe="/")
-        artifact_id = f"{run_id}::{quote(rel, safe='')}"
-        preview_kind = _artifact_preview_kind(item)
-        artifacts.append(
-            {
-                "artifact_id": artifact_id,
-                "run_id": run_id,
-                "path": rel,
-                "name": item.name,
-                "suffix": item.suffix,
-                "size_bytes": item.stat().st_size,
-                "kind": "artifact",
-                "preview_kind": preview_kind,
-                "previewable": preview_kind in {"image", "text"},
-                "url": f"/api/runs/{run_id}/artifact-file/{encoded_rel}",
-                "download_url": f"/api/runs/{run_id}/artifact-file/{encoded_rel}?download=1",
-                "compat_url": f"/api/artifacts/{quote(artifact_id, safe='')}",
-                "loop_index": owner.get("loop_index"),
-                "loop_number": owner.get("loop_number"),
-                "agent": owner.get("agent"),
-                "attempt_index": owner.get("attempt_index"),
-                "execution_id": owner.get("execution_id"),
-                "specimen_id": owner.get("specimen_id"),
-                "archive_status": owner.get("archive_status", "legacy"),
-            }
-        )
-    return run_dir, artifacts
+    return run_dir
+
+
+def _artifact_items_for_run(run_id: str) -> tuple[Path, list[dict[str, object]]]:
+    """Preserve the BO and analysis lookup interface."""
+    from utils.artifact_catalog import live_inventory
+    run_dir = _artifact_run_dir(run_id)
+    return run_dir, live_inventory(run_dir, run_id)["artifacts"]
 
 
 def _attach_bo_artifact_urls(visualization: dict[str, Any], run_id: str) -> dict[str, Any]:
@@ -20307,18 +20260,13 @@ async def get_runtime_run_artifacts(
     attempt_index: int | None = None,
 ) -> dict[str, object]:
     """List artifact files created under one run directory."""
-    from utils.agent_artifact_archive import list_executions
+    from utils.artifact_catalog import live_inventory
     if loop_index is not None and loop_index < 0:
         raise HTTPException(status_code=400, detail="loop_index must be zero or greater")
     if attempt_index is not None and attempt_index < 1:
         raise HTTPException(status_code=400, detail="attempt_index starts at one")
-    run_dir, artifacts = _artifact_items_for_run(run_id)
-    executions = list_executions(run_dir, loop_index=loop_index, agent=agent)
-    for key, selected in (("loop_index", loop_index), ("agent", agent), ("attempt_index", attempt_index)):
-        if selected is not None:
-            artifacts = [item for item in artifacts if item.get(key) == selected]
-            executions = [item for item in executions if item.get(key) == selected]
-    return {"ok": True, "run_id": run_id, "run_dir": str(run_dir), "artifacts": artifacts, "executions": executions}
+    return await asyncio.to_thread(live_inventory, _artifact_run_dir(run_id), run_id,
+                                   loop_index=loop_index, agent=agent, attempt_index=attempt_index)
 
 
 @app.get("/api/runs/{run_id}/artifact-file/{artifact_path:path}")

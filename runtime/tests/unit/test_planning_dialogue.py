@@ -29,6 +29,15 @@ async def test_greeting_uses_model_and_does_not_start_design(monkeypatch):
     assert not c._planning_handoff_task
 
 
+@pytest.mark.parametrize("hello", ["hello", "안녕하세요"])
+async def test_plain_greeting_leaves_the_task_open(hello):
+    c = load_runtime()
+    result = await c.planning_message(message=hello)
+    assert result["ok"] and result["message"]
+    assert not any(word in result["message"].lower() for word in ("experiment", "실험", "시편"))
+    assert not c._planning_handoff_task
+
+
 async def test_dialogue_collects_only_spoken_values_and_projects_each_change(monkeypatch):
     from app.planning_dialogue import ResearchDialogue
     c = load_runtime()

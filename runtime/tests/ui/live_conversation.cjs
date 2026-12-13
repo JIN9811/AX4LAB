@@ -8,6 +8,42 @@ const render = replay => execFileSync(process.env.AX4LAB_PYTHON || 'python3',['-
   'import jinja2; print(jinja2.Environment(loader=jinja2.FileSystemLoader("web/templates")).get_template("planning.html").render(title="Live GUI",replay='+(replay?'True':'False')+'))'
 ],{encoding:'utf8'});
 const html = render(false);
+// Route only the private thread API to the real app code in a disposable store.
+function threadServer() {
+  const child = require('node:child_process').spawn(process.env.AX4LAB_PYTHON || 'python3',['-u','-c',`
+import json,sys,tempfile
+from pathlib import Path
+from types import SimpleNamespace
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from app.live_conversation import register
+with tempfile.TemporaryDirectory() as root:
+    app=FastAPI()
+    register(app,lambda:SimpleNamespace(_paths=SimpleNamespace(memory_root=Path(root))))
+    client=TestClient(app,base_url='http://127.0.0.1',client=('127.0.0.1',12345))
+    for line in sys.stdin:
+        r=client.post('/api/planning/chat/threads',json=json.loads(line),headers={'Origin':'http://127.0.0.1'})
+        print(json.dumps(dict(status=r.status_code,json=r.json())))
+`],{stdio:['pipe','pipe','inherit']});
+  const pending=[];
+  require('node:readline').createInterface({input:child.stdout}).on('line',line=>pending.shift()(JSON.parse(line)));
+  return {close:()=>child.stdin.end(),handle:route=>new Promise(resolve=>{
+    pending.push(resolve);child.stdin.write(JSON.stringify(route.request().postDataJSON())+'\n');
+  }).then(data=>route.fulfill(data))};
+}
+const equation = String.raw`\mathrm{SEA}=\frac{1}{1000m}\int_0^{0.5H_0} F\,d\delta`;
+const mathReply = [
+  String.raw`질량 $m$과 높이 \(H_0\)를 사용합니다. 응력은 $\sigma_\mathrm{n}=\frac{F}{A_0}$로 계산합니다.`,
+  '$$\n' + equation + '\n$$',
+  String.raw`힘은 $\mathrm{N}$, 변위는 $\mathrm{mm}$, 질량은 $\mathrm{g}$으로 입력하면 결과는 $\mathrm{J/g}$입니다.`,
+].join('\n');
+const mathEdges = [
+  'Price $10/month ($x$). Price $100 (`$m$`) and $2x$.',
+  'Use `$x$`, $10 and $20, not <img src=x>.',
+  '```tex\n$not_math$\n```',
+  String.raw`Bad $\frac{1}$ and $\href{https://example.org}{link}$; price \$5.`,
+  '$$'+ 'x+'.repeat(90)+'y$$',
+].join('\n');
 assert.ok(!render(true).includes('id="live-chat-page"'));
 assert.ok(!render(true).includes('id="orc-brief"'));
 (async () => {
@@ -38,8 +74,10 @@ assert.ok(!render(true).includes('id="orc-brief"'));
         messages:[],message_total:0,attachment_options:{available:true, provider:'vllm', model:'Local model',local_recall:true,
           route_revision:'a'.repeat(64),formats:{'.txt':{mime_type:'text/plain',max_bytes:16384}}}};
       let gate = false, releaseChat, memoryEnabled = false;
-      await page.addInitScript(()=>{window.EventSource=class {constructor(){queueMicrotask(()=>this.onopen?.());} addEventListener(){} close(){}};});
-      await context.route('**/*',route=>{
+      const store=threadServer();
+      const stubEvents=()=>{window.EventSource=class {constructor(){queueMicrotask(()=>this.onopen?.());} addEventListener(){} close(){}};};
+      await page.addInitScript(stubEvents);
+      const intercept=route=>{
         const req=route.request(),url=new URL(req.url()),p=url.pathname;
         if(url.origin!=='http://127.0.0.1')return route.abort();
         if(p==='/live')return route.fulfill({contentType:'text/html',body:html});
@@ -48,6 +86,7 @@ assert.ok(!render(true).includes('id="orc-brief"'));
           if(file.startsWith(path.resolve('web/static')+path.sep)&&fs.existsSync(file))return route.fulfill({path:file});
         }
         if(p==='/api/planning/session')return route.fulfill({json:session});
+        if(p==='/api/planning/chat/threads')return store.handle(route);
         if(p==='/api/runtime/agent-manifests')return route.fulfill({json:{agents:agents.map(id=>({id}))}});
         if(p==='/api/devices/state')return route.fulfill({json:{system_resources:{
           updated_at:new Date().toISOString(),gpu:{aggregate:{utilization_percent:36}},ram:{used_gb:61,total_gb:128}}}});
@@ -86,17 +125,41 @@ assert.ok(!render(true).includes('id="orc-brief"'));
             setup:[{field:'cell_size_bounds_mm',owner:'bo_agent',requested:[6,8],observed:[5,10],
               units:'mm',status:'different'}],clarifications:0,provider:'vllm',graph_compiled:true,installed_match:false}});
           if(p==='/api/planning/chat'){
+            if(body.message==='Math edge cases')return route.fulfill({json:{answer:mathEdges}});
+            if(body.message==='SEA units')return route.fulfill({json:{answer:mathReply,
+              card:{kind:'plan',goal:'Compare $m$',steps:['Calculate \\['+equation+'\\]']}}});
+            if(body.lookup) return route.fulfill({json:{answer:'One publication [1].',
+              evidence:{kind:'papers',query:body.lookup.query,status:'ok',items:[
+                {title:'Cell mechanics',year:'2025',provider:'Crossref',level:'abstract',
+                 snippet:'<script>no()</script>',doi:'10.1000/abc',url:'https://doi.org/10.1000/abc'}]}}});
+            if(body.message==='Compare our run with publications')return route.fulfill({json:{
+              answer:'Review terms.',search_offer:{kind:'papers', query:'cell design'}}});
+            if(body.message==='Change settings'||body.message==='실험 실행해')return route.fulfill({json:{
+              answer:'Draft only.',handoff:{destination:body.message==='Change settings'?'system':'orc',draft:body.message}}});
+            if(body.message==='missing')return route.fulfill({json:{answer:'Which temperature?',
+              card:{kind:'clarify',goal:'Compare',missing:'conditions'}}});
+            if(body.message==='brief'||body.message==='Lunch at 12. Compare papers at 25 °C.')
+              return route.fulfill({json:{answer:'Review your study.',
+              card:{kind:'brief',goal:'Compare',conditions:'25 °C'}}});
+            if(body.message==='plan')return route.fulfill({json:{answer:'Proposed steps.',
+              card:{kind:'plan',goal:'Plan',steps:['Measure','<em>Compare</em>']}}});
             if(body.message==='slow chat')return new Promise(resolve=>{
               releaseChat=()=>resolve(route.fulfill({json:{answer:'slow answer'}}));
             });
             if(body.message==='reject')return route.fulfill({status:409,json:{detail:'Retry safely'}});
-            return route.fulfill({json:{answer:'A <script>literal</script> reply',...(body.mode==='system'?{
+            return route.fulfill({json:{answer:body.mode==='system'?'Check $m^2$':'A <script>literal</script> reply',...(body.mode==='system'?{
               proposal:{id:'sample',digest:'a'.repeat(64),diff:'- #ffffff\n+ #eeeeee',base:'123',file:'web/static/bo_visualization.js',test:'bo_visualization.test.cjs'}}:{})}});
+          }
+          if(p.endsWith('/apply') && width!==390){
+            const file='web/static/bo_visualization.js';
+            const digest=require('node:crypto').createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+            return route.fulfill({json:{applied:true,file,content_sha256:width===1920?digest:'0'.repeat(64)}});
           }
           return route.fulfill({json:{ok:true,session,applied:true}});
         }
         return route.fulfill({json:{}});
-      });
+      };
+      await context.route('**/*',intercept);
       const shot = async name => {
         if(process.argv[2])await page.screenshot({path:path.join(process.argv[2],name+'-'+width+'.png')});
       };
@@ -113,6 +176,60 @@ assert.ok(!render(true).includes('id="orc-brief"'));
           return [x,y,width,height];
         }));
         const original = await frame();
+        await pick('#conversation-history:not([disabled])').waitFor();
+        await pick('#conversation-history').click();
+        await pick('#thread-dialog[open]').waitFor();
+        assert.ok(await pick('#btn-live-safe-stop').evaluate(node=>{
+          const r=node.getBoundingClientRect();
+          return node.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+        }), 'History must not intercept the emergency control');
+        await pick('#thread-close').click();
+        if(width===1920){
+          const saved=()=>page.waitForFunction(()=>document.querySelector('#thread-state').textContent==='Saved');
+          await chat.fill('What is the design goal?');
+          await chat.press('Enter');
+          await pick('#conversation-chat-log .conversation-reply').waitFor();
+          await pick('#conversation-brief').click();
+          const briefFields={goal:'Check samples',conditions:'dry',references:'record',unknowns:'material'};
+          for(const [key,value] of Object.entries(briefFields))await pick('#orc-brief [name='+key+']').fill(value);
+          await saved();
+          const second=await browser.newContext();
+          await second.route('**/*',intercept);
+          const other=await second.newPage();
+          await other.addInitScript(stubEvents);
+          await other.goto('http://127.0.0.1/live');
+          await other.locator('.conversation-user').getByText('What is the design goal?',{exact:true}).waitFor({timeout:5000});
+          assert.equal(posts.filter(x=>x.p==='/api/planning/chat').length,1);
+          for(const [key,value] of Object.entries(briefFields))
+            assert.equal(await other.locator('#orc-brief [name='+key+']').inputValue(),value);
+          await other.locator('#conversation-text').fill('a different draft');
+          await other.waitForFunction(()=>document.querySelector('#thread-state').textContent==='Saved');
+          await second.close();
+          await chat.fill('conflicting local draft');
+          await pick('#conversation-history[data-warning=true]').waitFor();
+          await pick('#conversation-history').click();
+          await pick('#thread-copy').click();
+          await pick('#thread-list > div:nth-child(2)').waitFor();
+          await shot('history');
+          await pick('#thread-temp').click();
+          assert.equal(await chat.inputValue(),'');
+          assert.equal(await chat.isEditable(),true);
+          await chat.fill('unsaved thought');
+          await page.reload();
+          await pick('#live-boot-cover').waitFor({state:'hidden'});
+          await page.waitForFunction(()=>document.querySelector('#conversation-text').value==='conflicting local draft');
+          await pick('#conversation-history').click();
+          await pick('#thread-new').click();
+          await page.waitForFunction(()=>!document.querySelector('#conversation-text').readOnly);
+          assert.equal(await pick('#conversation-chat-log .conversation-reply').count(),0);
+          await chat.fill('password: test-only');
+          await pick('#conversation-history[data-warning=true]').waitFor();
+          await chat.fill('valid next draft');
+          assert.match(errors.shift(),/422 \(Unprocessable Entity\)/);
+          await page.waitForFunction(()=>document.querySelector('#thread-state').textContent==='Saved',null,{timeout:2200});
+          await chat.fill('');
+          posts.length=0;
+        }
         if(width>760) {
           const brand=pick('.live-runtime-title');
           const title=brand.locator('h1');
@@ -311,7 +428,20 @@ assert.ok(!render(true).includes('id="orc-brief"'));
         assert.ok((await chat.boundingBox()).height>=56);
         assert.equal(await chat.evaluate(el=>getComputedStyle(el).cursor),'text');
         assert.equal(await pick('#conversation-chat-log h2').evaluate(el=>getComputedStyle(el).cursor),'default');
-        await mode('system');
+        for (const kind of ['chat','orc','system']) {
+          await mode(kind);
+          const input=kind==='orc'?orc:chat;
+          const ideas=pick('#live-chat-page .conversation-ideas:visible button');
+          assert.ok(await ideas.count()>0);
+          for(const idea of await ideas.all()) {
+            await input.fill('');
+            await idea.click();
+            assert.ok((await input.inputValue()).trim());
+            assert.doesNotMatch(await input.inputValue(),/gyroid|honeycomb|compression|guardian_gate|live_boot|experiment/i);
+          }
+          await input.fill('');
+        }
+        assert.equal(posts.length,0);
         await aligned('#conversation-compose','#conversation-send');
         await checkThread('#conversation-system-log');
         await mode('chat');
@@ -370,6 +500,12 @@ assert.ok(!render(true).includes('id="orc-brief"'));
         await group.locator('.planning-agent-chat-hide').click();
         assert.equal(await outline(group),collapsedBorder);
         await outline(pick('#planning-chat-log .planning-chat-operator-direct').first());
+        await page.evaluate(eq=>renderPlanningMessageDom([
+          {role:'operator',content:'Keep $m$'},
+          {role:'orchestrator',ok:true,content:'Result:\n\\[\n'+eq+'\n\\]'},
+        ]),equation);
+        assert.equal(await pick('#planning-chat-log .message-content math mfrac').count(),1,'ORC should typeset multiline LaTeX');
+        assert.equal(await pick('#planning-chat-log .operator math').count(),0);
         await page.evaluate(()=>renderPlanningMessageDom([]));
         await orc.fill('runtime draft');
         await shot('runtime');
@@ -421,6 +557,7 @@ assert.ok(!render(true).includes('id="orc-brief"'));
         await chat.press('Enter');
         const apply=page.getByRole('button',{name:'Apply to main'});
         await apply.waitFor();
+        assert.equal(await pick('#conversation-system-log .conversation-reply math msup').count(),1);
         await outline(pick('#conversation-system-log .conversation-reply'));
         await shot('system');
         assert.equal(posts.length,3);
@@ -430,6 +567,8 @@ assert.ok(!render(true).includes('id="orc-brief"'));
         page.once('dialog',d=>d.accept());
         await apply.click();
         await page.getByText('Applied to main').waitFor();
+        await page.getByText(width===1920?'Served file matches':width===390?'Served version not verified':
+          'Served file differs',{exact:false}).waitFor({timeout:2000});
         assert.equal(posts[3].p,'/api/planning/chat/apply');
         await mode('orc');
         await pick('#btn-planning-send').click();
@@ -505,12 +644,186 @@ assert.ok(!render(true).includes('id="orc-brief"'));
         session.is_running=false;
         Object.assign(session.state,{stage:'idle',setup:{revision:3,blocks:[]}});
         await page.evaluate(()=>refreshPlanningState({force:true}));
+        const goal=pick('#orc-brief [name=goal]');
+        const askCard = async text => {await chat.fill(text);await chat.press('Enter');};
+        await askCard('SEA units');
+        await goal.waitFor();
+        const mathBox=log.locator('.conversation-reply').last();
+        assert.equal(await mathBox.locator('math').count(),8,'Seven inline equations plus one display');
+        const inline=mathBox.locator('.live-equation:not(.block)').filter({has:page.locator('mfrac')});
+        assert.equal(await inline.count(),1);
+        assert.ok(await inline.evaluate(n=>{
+          const after=document.createRange();
+          after.setStart(n.nextSibling,0);
+          after.setEnd(n.nextSibling,1);
+          const a=after.getBoundingClientRect(), b=n.getBoundingClientRect();
+          return n.nextSibling.textContent.startsWith('로 계산') && a.top<b.bottom && a.bottom>b.top &&
+            n.scrollWidth<=n.clientWidth+1 && getComputedStyle(n).display==='inline-block';
+        }),'A short fraction should sit in the sentence next to its particle');
+        assert.equal(await mathBox.locator('math[display=block] mfrac').count(),1);
+        assert.equal(await mathBox.locator('annotation:visible').count(),0,'No duplicate TeX source below equations');
+        assert.ok(!(await mathBox.innerText()).includes('\\frac'));
+        assert.ok(await mathBox.locator('math msub').count()>0);
+        assert.ok(await mathBox.locator('math mfrac').evaluateAll(nodes=>nodes.every(n=>/math/i.test(getComputedStyle(n).fontFamily))),
+          'The global UI font must not override the math font');
+        assert.equal(await goal.inputValue(),'Compare $m$');
+        assert.equal(await pick('#orc-brief [data-plan-steps] math mfrac').count(),1);
+        await context.grantPermissions(['clipboard-read','clipboard-write']);
+        await mathBox.getByRole('button',{name:'Copy'}).click();
+        assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),mathReply);
+        await shot('latex');
+        await askCard('Math edge cases');
+        await mathBox.getByText('Use `$x$`',{exact:false}).waitFor();
+        assert.ok(posts.at(-1).body.history.at(-1).answer.startsWith(mathReply));
+        const sources=await mathBox.locator('math annotation').allTextContents();
+        assert.deepEqual(sources.slice(0,2),['x','2x'],'Keep prices and code separate from adjacent formulas');
+        assert.equal(sources.length,3);
+        assert.equal(await mathBox.locator('a, img, script').count(),0);
+        const preserved=await mathBox.locator('.conversation-content').textContent();
+        for(const literal of ['`$x$`','$10 and $20','<img src=x>','$not_math$','$\\frac{1}$','\\$5','\\href'])
+          assert.ok(preserved.includes(literal),literal);
+        assert.ok(await mathBox.locator('.live-equation.block').evaluate(n=>n.scrollWidth>n.clientWidth && getComputedStyle(n).overflowX==='auto'));
+        assert.ok(await mathBox.evaluate(n=>n.scrollWidth<=n.clientWidth+1),'Equation overflowed chat');
+        const beforeCards=posts.length;
+        await askCard('missing');
+        const question=pick('[data-chat-clarify]');
+        await question.locator('textarea').fill('25 °C');
+        await question.locator('button').click();
+        assert.match(await chat.inputValue(),/25 °C/);
+        assert.equal(posts.length,beforeCards+1);
+        await askCard('Lunch at 12. Compare papers at 25 °C.');
+        await page.waitForFunction(()=>document.querySelector('#orc-brief [name=goal]').value==='Compare');
+        assert.equal(await goal.inputValue(),'Compare');
+        assert.equal(await pick('#orc-brief [name=conditions]').inputValue(),'25 °C');
+        await askCard('What should I eat for lunch?');
+        await pick('#conversation-chat-log .conversation-reply').last().getByText('Copy').waitFor();
+        await page.waitForFunction(()=>!document.querySelector('#conversation-text').readOnly);
+        assert.equal(await goal.inputValue(),'Compare');
+        await askCard('plan');
+        const steps=pick('#orc-brief [data-plan-steps]');
+        await steps.waitFor();
+        assert.match(posts.at(-1).body.history.at(-2).answer,/25 °C/);
+        assert.doesNotMatch(posts.at(-1).body.history.at(-2).answer,/Lunch/);
+        assert.deepEqual(await steps.locator('li').allTextContents(),['Measure','<em>Compare</em>']);
+        assert.equal(await steps.locator('em').count(),0);
+        await shot('chat-plan');
+        await goal.fill('Keep my edits');
+        await askCard('brief');
+        await pick('[data-show-suggestion]').last().waitFor();
+        assert.equal(await goal.inputValue(),'Keep my edits');
+        assert.equal(posts.length,beforeCards+5,'Cards never submit to ORC');
+        assert.ok(!JSON.stringify(posts.at(-1).body.history).includes('Keep my edits'));
+        if(width===1920){
+          await page.waitForFunction(()=>!['Saving…','Not saved'].includes(document.querySelector('#thread-state').textContent));
+          await page.reload();
+          await pick('#conversation-history:not([disabled])').waitFor();
+          await pick('[data-show-suggestion]').last().waitFor({timeout:2500});
+          assert.equal(await goal.inputValue(),'Keep my edits');
+          await pick('#conversation-brief').click();
+        }
+        await askCard('Compare our run with publications');
+        await pick('[data-search-terms]').fill('public cell mechanics');
+        await pick('[data-search-action]').click();
+        await pick('[data-add-source]').waitFor();
+        assert.deepEqual(posts.at(-1).body.lookup,{kind:'papers',query:'public cell mechanics'});
+        assert.equal(posts.at(-1).body.history,undefined);
+        assert.equal(await pick('.chat-source script').count(),0);
+        await shot('research');
+        await pick('[data-add-source]').click();
+        assert.match(await pick('#orc-brief [name=references]').inputValue(),/10.1000\/abc/);
+        assert.equal(await goal.inputValue(),'Keep my edits');
+        await mode('system');
+        await chat.fill('Unsent');
+        await mode('chat');
+        await askCard('Change settings');
+        const transfer=pick('[data-transfer=system]');
+        await transfer.waitFor();
+        let countBefore=posts.length;
+        await transfer.click();
+        await mode('system');
+        assert.equal(await chat.inputValue(),'Unsent');
+        await chat.fill('');
+        await mode('chat');
+        await transfer.click();
+        assert.equal(await chat.inputValue(),'Change settings');
+        assert.equal(posts.length,countBefore);
+        await mode('orc');
+        await orc.fill('');
+        await choose('live-chat-target','design');
+        await choose('live-chat-mode','approval');
+        await mode('chat');
+        await askCard('실험 실행해');
+        await pick('[data-transfer=orc]').waitFor();
+        countBefore=posts.length;
+        await mode('orc');
+        await orc.fill('Not yet sent');
+        await mode('chat');
+        await pick('[data-transfer=orc]').click();
+        assert.equal(await orc.inputValue(),'Not yet sent');
+        assert.equal(await pick('#live-chat-mode').inputValue(),'approval');
+        await mode('orc');
+        await orc.fill('');
+        await choose('live-chat-mode','ask');
+        await pick('#live-chat-file').setInputFiles({name:'held.txt',mimeType:'text/plain',buffer:Buffer.from('hello')});
+        await pick('#live-chat-file-chip').waitFor();
+        await mode('chat');
+        await pick('[data-transfer=orc]').click();
+        assert.equal(await orc.inputValue(),'');
+        await mode('orc');
+        await pick('#live-chat-file-remove').click();
+        await choose('live-chat-mode','approval');
+        await mode('chat');
+        await pick('[data-transfer=orc]').click();
+        assert.equal(await orc.inputValue(),'실험 실행해');
+        assert.equal(await pick('#live-chat-target').inputValue(),'orchestrator');
+        assert.equal(await pick('#live-chat-mode').inputValue(),'ask');
+        assert.equal(posts.length,countBefore);
+        await orc.fill('');
+        await mode('chat');
+        await pick('#conversation-source').selectOption('papers');
+        await askCard('gyroid');
+        await page.waitForFunction(()=>!document.querySelector('#conversation-text').readOnly);
+        assert.deepEqual(posts.at(-1).body.lookup,{kind:'papers',query:'gyroid'});
+        assert.equal(await pick('#conversation-source').inputValue(),'');
+        await page.evaluate(s=>LiveConversation.sync({...s,attachment_options:{
+          ...s.attachment_options,route_revision:'e'.repeat(64)}}), session);
+        await page.evaluate(()=>refreshPlanningState({force:true}));
+        await pick('#conversation-brief').click();
+        await goal.fill('Private draft');
+        await page.evaluate(()=>refreshPlanningState({force:true}));
+        assert.equal(await goal.inputValue(),'Private draft');
+        await page.evaluate(s=>LiveConversation.sync({...s,attachment_options:{
+          ...s.attachment_options,route_revision:'c'.repeat(64)}}), session);
+        assert.equal(await goal.isVisible(),false,'Changing provider must close the private draft');
+        await pick('#conversation-brief').click();
+        assert.equal(await goal.inputValue(),'');
+        await page.evaluate(()=>refreshPlanningState({force:true}));
         await chat.fill('Compare peak force');
         await chat.press('Enter');
         await toOrc().click();
         const form = pick('#orc-brief');
         assert.equal(await form.locator('[name=goal]').inputValue(),'Compare peak force');
-        await form.getByText('Cancel').click();
+        const card=pick('#orc-workspace'), heading=card.locator(':scope > summary');
+        assert.ok(await pick('#conversation-chat-log #orc-brief').isVisible());
+        assert.ok(await card.evaluate(c=>c.previousElementSibling?.classList.contains('conversation-reply')),
+          'A message handoff belongs after its reply, not above the conversation');
+        await form.locator('[name=conditions]').fill('keep across tabs');
+        await heading.click();
+        assert.equal(await form.isVisible(),false);
+        await mode('orc');
+        await pick('#conversation-brief').click();
+        assert.ok(await pick('#conversation-runtime #orc-brief').isVisible());
+        if (width >= 1280) assert.ok(await card.evaluate(c=>c.scrollHeight <= c.clientHeight+1),
+          'Brief footer must fit on desktop');
+        await shot('brief-orc');
+        assert.equal(await form.locator('[name=conditions]').inputValue(),'keep across tabs');
+        await mode('system');
+        assert.equal(await card.isVisible(),false);
+        await reports.click();
+        await pick('#setup-brief').click();
+        assert.equal(await form.locator('[name=conditions]').inputValue(),'keep across tabs');
+        await mode('chat');
+        await heading.click();
         assert.equal(posts.at(-1).p,'/api/planning/chat');
         await toOrc().click();
         await form.locator('[name=conditions]').fill('30 mm');
@@ -522,7 +835,16 @@ assert.ok(!render(true).includes('id="orc-brief"'));
         await form.locator('[data-file]').setInputFiles(await (await saveBrief).path());
         await form.getByText('Loaded text only.',{exact:false}).waitFor();
         assert.equal(await form.locator('[name=conditions]').inputValue(),'30 mm');
+        await form.locator('[name=goal]').scrollIntoViewIfNeeded();
         await shot('planning-brief');
+        session.state.setup.revision=4;
+        await page.evaluate(()=>refreshPlanningState({force:true}));
+        await form.locator('[type=submit]').click();
+        assert.equal(posts.filter(x=>x.p.endsWith('/brief')).length,0);
+        assert.equal(await form.locator('[name=conditions]').inputValue(),'30 mm');
+        session.state.setup.revision=3;
+        await page.evaluate(()=>refreshPlanningState({force:true}));
+        await form.locator('[type=submit]').click();
         const create = form.getByRole('button',{name:'Create draft'});
         await create.click();
         await form.getByText('Try review again').waitFor();
@@ -530,6 +852,11 @@ assert.ok(!render(true).includes('id="orc-brief"'));
         await create.evaluate(b=>{b.click();b.click()});
         const check = pick('#orc-review').getByRole('button',{name:'Recheck',exact:true});
         await check.waitFor();
+        assert.ok(await pick('#conversation-chat-log #orc-review').isVisible());
+        await mode('orc');
+        assert.ok(await pick('#conversation-runtime #orc-review').isVisible());
+        await mode('chat');
+        assert.equal(await pick('#orc-review').count(),1);
         const sent = posts.filter(x=>x.p.endsWith('/brief'));
         assert.equal(sent.length,2);
         assert.deepEqual(Object.keys(sent[1].body).sort(),['conditions','confirmed','goal','references','route_revision','run_id','session_id','setup_revision','unknowns']);
@@ -538,6 +865,12 @@ assert.ok(!render(true).includes('id="orc-brief"'));
         const canvasLink=pick('#orc-review a[href^="/ide/live-canvas"]');
         assert.equal(await canvasLink.getAttribute('href'),'/ide/live-canvas#review='+'1'.repeat(64));
         assert.equal(await canvasLink.getAttribute('target'),'_blank');
+        assert.equal(await pick('#orc-review a[href="/ide?stage=analysis"]').count(),1);
+        assert.ok(await pick('#orc-review').getByText('Check setup').isVisible());
+        assert.ok(await canvasLink.evaluate(node=>{
+          const r=node.getBoundingClientRect();
+          return node.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+        }),'Canvas must be reachable after Recheck');
         await shot('planning-review');
         const reportBtn = pick('#orc-review').getByText('Export review');
         const savedReport = page.waitForEvent('download');
@@ -550,6 +883,16 @@ assert.ok(!render(true).includes('id="orc-brief"'));
         await pick('#orc-review [aria-label="Alternative name"]').fill('Original');
         await pick('#orc-review').getByText('New alternative').click();
         const reusedGoal = await form.locator('[name=goal]').inputValue();
+        if(width===1920){
+          await form.locator('[name=conditions]').fill('dry at 20 C');
+          await page.waitForFunction(()=>!['Saving…','Not saved'].includes(document.querySelector('#thread-state').textContent));
+          await page.reload();
+          await pick('#conversation-history:not([disabled])').waitFor();
+          await pick('#conversation-brief').click();
+          await pick('#orc-review').getByText('Use saved brief').click({timeout:2500});
+          assert.equal(await form.locator('[name=conditions]').inputValue(),'dry at 20 C');
+          assert.equal(posts.filter(x=>x.p.endsWith('/brief')).length,2);
+        }
         await create.click();
         await pick('#orc-review').getByText('Revision 2',{exact:false}).waitFor();
         await check.click();
@@ -557,11 +900,14 @@ assert.ok(!render(true).includes('id="orc-brief"'));
         const rpt=page.waitForEvent('download');
         await pick('#orc-review').getByText('Export RPT').click();
         const reportText=fs.readFileSync(await (await rpt).path(),'utf8');
-        assert.match(reportText,/Matched/);
+        assert.match(reportText,width===1920?/descriptive comparison only/:/Matched/);
         assert.match(reportText,/250/);
         assert.match(reportText,/Original/);
         assert.doesNotMatch(reportText,/Compare peak force/);
         await shot('planning-compare');
+        await card.getByRole('button',{name:'Open graph'}).click();
+        assert.ok(await pick('#live-route-planning #orc-review').isVisible());
+        assert.equal(await pick('#orc-review [aria-label="Alternative name"]').first().inputValue(),'Original');
         session.state.route_design_stale = true;
         await page.evaluate(()=>refreshPlanningState({force:true}));
         assert.equal(await reportBtn.isVisible(),false);
@@ -570,12 +916,16 @@ assert.ok(!render(true).includes('id="orc-brief"'));
         const reviewPanel = await pick('#orc-review').textContent();
         assert.deepEqual([reusedGoal,reviewPanel.includes('descriptive comparison only'),reviewPanel.includes('[6,8] → [5,10]')],
           ['Compare peak force\nConditions: dry',true,true]);
+        await page.waitForFunction(()=>document.querySelector('#thread-state').textContent==='Saved' ||
+          document.querySelector('#thread-state').textContent==='Some turns temporary');
         await page.reload();
         await pick('#live-boot-cover').waitFor({state:'hidden'});
         await reports.click();
         await page.evaluate(()=>setLiveView('graph'));
-        await pick('#orc-review').getByText('Revision 2',{exact:false}).waitFor();
+        await pick('#orc-review .orc-controls').getByText('Revision 2',{exact:false}).waitFor();
         assert.equal(await reportBtn.isVisible(),false);
+        await pick('#orc-review').getByText('Restored · Revision 1',{exact:true}).waitFor({timeout:5000});
+        await pick('#orc-review tr').filter({hasText:'Restored · Revision 1'}).getByText('Remove').click();
         await pick('#orc-review [data-review-file]').setInputFiles(jsonPath);
         await pick('#orc-review').getByText('Imported · Revision 1').waitFor();
         assert.equal(await reportBtn.isVisible(),false);
@@ -594,7 +944,7 @@ assert.ok(!render(true).includes('id="orc-brief"'));
         await shot('failed');
         console.error({width,errors,posts:posts.map(item=>item.p)});
         throw e;
-      } finally {await context.close();}
+      } finally {await context.close();store.close();}
     }
   }finally{await browser.close();}
 })().catch(err=>{console.error(err);process.exitCode=1;});

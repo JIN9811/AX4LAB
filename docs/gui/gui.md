@@ -254,7 +254,12 @@ Live opens in **Chat**. Select **Orchestrator** in the agent list to see its rep
 | ORC | Choose **Selected**, **Current** or a specific agent next to the attachment button. Suggestions fill a draft. Press **Ctrl+Enter** to send. The dashboard and this view share one runtime conversation. |
 | System | Local source inspection, latest Guardian decision codes and reviewed UI changes. On remote endpoints, confirm each public question; no source lookup, previous turns or changes. |
 
-Chat and System keep separate drafts in this tab and send at most four previous exchanges from the same mode. Changing the session, run or model destination clears those conversations. Reloading restores the server's ORC history, not the private Chat or System drafts. Use **Enter** to send or **Shift+Enter** for a new line in Chat and System.
+Use **Enter** to send or **Shift+Enter** for a new line in Chat and System. System remains tab-only; ORC owns the running experiment and its transcript.
+
+**History.** On direct localhost connections the latest Chat opens automatically. One trusted operator shares up to 200 conversations across local browsers. Text, drafts, research fields and up to six comparisons live in `private_live_chat/threads.sqlite3` under the server memory root. This is local storage, not an account boundary. Clearing cookies does not delete it. Use **Delete** to remove a conversation, or **Temporary chat** to work without saving history. Memory is a separate preference.
+
+- Wait for **Saved** before closing. If another window edited the same conversation, use **Save as new chat** or reopen the saved version. **Retry** retries a failed save. Never enter credentials.
+- Original text stays available. Long follow-ups use selected earlier excerpts plus the latest three exchanges, not the entire transcript. Earlier sessions, runs, model routes and Memory revisions are display-only. Files, search results and System actions are not replayed. A recovered brief needs explicit submission and a restored comparison is not a verified plan.
 
 All three modes use the displayed endpoint. Live follows the orchestrator’s local-first route. If the destination changes, check the new model and resend. An in-flight request never silently switches providers. Two requests can use the model at once; a third waits.
 
@@ -266,7 +271,9 @@ On a shared browser, forget private entries before handing it over. Clearing coo
 
 **Review a UI change.** Open Live on localhost with a local vLLM endpoint and the main source checkout. Name a file such as `bo_visualization.js` and describe a small change. System can inspect Guardian and test proposed UI changes in a temporary copy using Node, bubblewrap and prlimit. Only selected BO chart colors, stroke widths and font sizes are eligible for **Apply to main**. Other proposals are for review only.
 
-Review the diff and test result before confirming. The review expires after ten minutes. Applying requires an idle runtime and unchanged source. It edits one working file without committing, restarting or deploying.
+Review the diff and test result before confirming. The review expires after ten minutes. Applying requires an idle runtime and unchanged source. It edits one working file without committing, restarting or deploying. **On disk** confirms the write. A matching served file still requires a reload. A different or unverified file does not establish what the browser loaded.
+
+From the source checkout, run `python runtime/scripts/check_live_deployment.py /path/to/deployed/runtime` to compare Live assets, routes, template links and distribution selections offline. This reads files only; it does not verify a running process.
 
 ### ORC chat route
 

@@ -13,6 +13,179 @@ from app import live_conversation as api
 from tests.unit.test_primary_planning_backend import planning_clients
 
 
+@pytest.mark.parametrize("provider", ["vllm", "openai"])
+def test_chat_card_tool_is_display_only_and_scoped(planning_clients, monkeypatch, provider):
+    ctx, requests, replies = planning_clients
+    endpoint = next(iter(ctx.primary_backends[provider]._endpoint_routes))
+    monkeypatch.setattr(api, "chat_options", lambda _: dict(provider=provider, endpoint_id=endpoint,
+                                                          route_revision="current", available=True))
+    owner = SimpleNamespace(_planning_session_id="session", _state=SimpleNamespace(run_id="run"),
+                            _deps=SimpleNamespace(agent_context=ctx))
+    app = FastAPI()
+    api.register(app, lambda: owner)
+    client = TestClient(app)
+    def send():
+        return client.post("/api/planning/chat", json=dict(session_id="session", run_id="run",
+                           mode="chat", message="Compare two materials", route_revision="current"))
+
+    choice = replies[provider]["choices"][0]
+    choice.update(finish_reason="stop", message=dict(role="assistant", content="Hello"))
+    assert send().json() == {"answer":"Hello"}
+    wire = requests[-1][2]
+    assert [t["function"]["name"] for t in wire["tools"]] == ["show_research_card", "lookup_evidence", "suggest_handoff"]
+    fields = wire["tools"][0]["function"]["parameters"]["properties"]
+    assert "everyday" in fields["answer"]["description"]
+    assert wire["tool_choice"] == "auto" and wire["parallel_tool_calls"] is False
+    assert "response_format" not in wire
+    choice["message"]["content"] = '{"answer":"Text only","card":{"kind":"brief"}}'
+    assert send().json() == {"answer":"Text only"}
+    fn = dict(name="show_research_card")
+    choice.update(finish_reason="tool_calls", message=dict(role="assistant", content=None,
+                  tool_calls=[dict(id="c1", type="function", function=fn)]))
+    for card in [dict(kind="brief", goal="Compare", conditions="25 °C"),
+                 dict(kind="plan", goal="Compare", steps=[f"Step {n}" for n in range(1, 9)]),
+                 dict(kind="clarify", missing="conditions", goal="Compare")]:
+        reply = "I suggest tea. Which temperature?" if card["kind"] == "clarify" else "I suggest tea."
+        fn["arguments"] = json.dumps(dict(answer=reply, **card))
+        assert send().json() == {"answer":reply, "card":card}
+    for invalid in [dict(kind="plan", goal="Test"), dict(kind="brief", goal="Test", confirmed=True),
+                    dict(kind="brief", goal="x"*2001), dict(kind="clarify", missing="execute")]:
+        fn["arguments"] = json.dumps(dict(answer="Review", **invalid))
+        assert send().json() == {"answer":"Review"}
+    fn["name"] = "start_experiment"
+    assert send().status_code == 502
+    assert [name for name, _, _ in requests] == [provider] * 10
+
+
+@pytest.mark.parametrize("provider", ["vllm","openai"])
+def test_scoped_chat_native_search_and_handoff(planning_clients, monkeypatch, provider):
+    ctx, requests, replies = planning_clients
+    endpoint = next(iter(ctx.primary_backends[provider]._endpoint_routes))
+    monkeypatch.setattr(api, "chat_options", lambda _: dict(provider=provider, endpoint_id=endpoint,
+                                                          route_revision="current", available=True))
+    owner = SimpleNamespace(_planning_session_id="s", _state=SimpleNamespace(run_id="run"),
+                            _deps=SimpleNamespace(agent_context=ctx))
+    app = FastAPI()
+    api.register(app, lambda: owner)
+    client = TestClient(app)
+    def send(message, name, **params):
+        fn = dict(name=name, arguments=json.dumps(params))
+        replies[provider]["choices"][0].update(finish_reason="tool_calls", message=dict(
+            role="assistant", content=None, tool_calls=[dict(id="c1", type="function", function=fn)]))
+        return client.post("/api/planning/chat", json=dict(session_id="s", run_id="run",
+                           mode="chat", message=message, route_revision="current"))
+    searches = []
+    async def search(kind, query):
+        searches.append((kind, query))
+        replies[provider]["choices"][0].update(finish_reason="stop",message={"content":'{"answer":"Result [1]"}'})
+        return {"status":"ok","items":[{"title":"Publication","snippet":"Summary"}]}
+    monkeypatch.setattr(api, "search_public", search)
+    result = send("Find published papers on TPU", "lookup_evidence", kind="papers", query="TPU").json()
+    assert result["answer"] == "Result [1]" and result["evidence"]["items"][0]["title"] == "Publication"
+    assert len(requests) == 2 and "tools" not in requests[-1][2]
+    assert all(p == provider for p, _, _ in requests)
+    for dest, msg in [("system","Change UI settings"), ("orc","실험 실행해")]:
+        result = send(msg, "suggest_handoff", destination=dest, draft=msg).json()
+        assert result["handoff"] == {"destination":dest,"draft":msg}
+        assert "proposal" not in result
+    mixed = send("Compare our run with TPU papers", "lookup_evidence", kind="papers", query="TPU").json()
+    assert mixed["search_offer"]["query"] == "TPU"
+    assert "evidence" not in send("Thanks!", "lookup_evidence", kind="papers", query="TPU").json()
+    assert searches == [("papers", "TPU")]
+    assert send("Read device status", "lookup_evidence", kind="telemetry").status_code == 403
+
+
+def test_openai_compatible_without_tools_retries_only_unsupported_schema(planning_clients, monkeypatch):
+    import httpx
+    ctx, calls, replies = planning_clients
+    monkeypatch.setattr(api, "chat_options", lambda _: dict(provider="openai", endpoint_id="api-main",
+                                                          route_revision="current", available=True))
+    owner = SimpleNamespace(_planning_session_id="s", _state=SimpleNamespace(run_id="run"),
+                            _deps=SimpleNamespace(agent_context=ctx))
+    app = FastAPI()
+    api.register(app, lambda: owner)
+    client = TestClient(app)
+    backend = ctx.primary_backends["openai"]
+    original, attempts = backend.complete, []
+    async def send(**kwargs):
+        attempts.append(kwargs["model"])
+        if "tool_request" in kwargs:
+            response = httpx.Response(400, text="tools unsupported", request=httpx.Request("POST", "https://fixture.invalid"))
+            response.raise_for_status()
+        return await original(**kwargs)
+    monkeypatch.setattr(backend, "complete", send)
+    replies["openai"]["choices"][0]["message"]["content"] = json.dumps(
+        {"handoff":{"destination":"system", "draft":"Change theme"}})
+    body = dict(session_id="s", run_id="run", mode="chat", message="Change theme", route_revision="current")
+    assert client.post("/api/planning/chat", json=body).json()["handoff"]["destination"] == "system"
+    assert attempts == ["endpoint:api-main"] * 2 and "tools" not in calls[0][2]
+
+
+def test_json_compat_confirm_and_stale(live, monkeypatch):
+    searches = []
+    async def search(kind, query):
+        searches.append((kind, query))
+        return {"status":"empty","items":[]}
+    monkeypatch.setattr(api, "search_public", search)
+    live.context.replies.extend([{"lookup":{"kind":"papers","query":"TPU"}},
+                                 {"handoff":{"destination":"system","draft":"설정 변경"}}])
+    assert live.send(message="TPU 최신 논문 찾아줘").json()["evidence"]["status"] == "empty"
+    assert live.send(message="설정 변경").json()["handoff"]["destination"] == "system"
+    args = dict(message="our private comparison", lookup={"kind":"papers","query":"gyroid"})
+    assert live.send("system", **args).status_code == 422
+    assert live.send(**args).is_success
+    assert live.send(lookup={"kind":"web","query":"secret=never"}).status_code == 422
+    assert live.send(lookup={"kind":"execute","query":"run"}).status_code == 422
+    assert searches == [("papers","TPU"),("papers","gyroid")]
+    async def stale(kind, query):
+        live.endpoint["route_revision"] = "changed"
+        return {"items":[],"status":"empty"}
+    monkeypatch.setattr(api, "search_public", stale)
+    assert live.send(**args).status_code == 409
+    assert len(live.context.calls) == 2
+
+
+@pytest.mark.parametrize("prompt", ["Compare our run with papers on gyroid lattices.", "우리 런과 자이로이드 논문을 비교해줘"])
+def test_mixed_comparison_never_silently_stops_after_local_search(live, prompt):
+    live.context.replies.append({"lookup":{"kind":"runs"}})
+    data = live.send(message=prompt).json()
+    assert data["search_offer"]["kind"] == "papers"
+    assert "our" not in data["search_offer"]["query"] and "우리" not in data["search_offer"]["query"]
+
+
+def test_direct_terms_and_mixed_research_keep_local_data_out_of_search(live, monkeypatch):
+    calls = []
+    async def find(kind, query):
+        calls.append((kind,query))
+        return {"status":"ok","items":[{"title":"Open reference", "snippet":"Published."}]}
+    monkeypatch.setattr(api, "search_public", find)
+    live.owner._deps.run_root = live.tmp_path
+    live.owner._state.loop_count = 0
+    live.owner._state.stage = "analysis"
+    live.owner._state.experiment_evaluations = [{"objective_score":7.81}]
+    live.context.replies.extend([{"answer":"Search [1]"},{"answer":"Comparison [1][2]"}])
+    assert live.send(message="TPU", direct=True, lookup={"kind":"papers","query":"TPU"}).json()["evidence"]
+    mixed = live.send(message="Compare our run to TPU papers",direct=True,
+                      lookup={"kind":"papers","query":"Compare our run to TPU papers"})
+    assert "search_offer" in mixed.json()
+    compared = live.send(message="Compare our run to TPU papers", lookup={"kind":"papers","query":"TPU"})
+    assert "7.81" in str(compared.json()["evidence"]) and "7.81" in str(live.context.calls[-1])
+    assert calls == [("papers","TPU")]*2
+
+
+def test_local_only_retrieval_and_no_tool_recursion(live):
+    live.owner._deps.run_root = live.tmp_path
+    live.owner._state.loop_count = 1
+    live.owner._state.stage = "design"
+    live.context.replies.extend([{"lookup":{"kind":"run"}}, {"answer":"설계 중 [1]","handoff":{"destination":"orc","draft":"go"}}])
+    result = live.send(message="현재 런 확인").json()
+    assert result["evidence"]["private"] and "handoff" not in result
+    assert "design" in str(live.context.calls[-1])
+    live.endpoint["local_recall"] = False
+    assert live.send(lookup={"kind":"run"}).status_code == 403
+    assert len(live.context.calls) == 2
+
+
 def test_chat_uses_api_when_local_offline_without_retargeting_stale_turns(planning_clients):
     from app import chat_attachment_routes as routes
 
@@ -22,7 +195,7 @@ def test_chat_uses_api_when_local_offline_without_retargeting_stale_turns(planni
             row.update(id=name, provider=key, capabilities={"text": True})
             if key == "vllm":
                 row["base_url"] = "http://127.0.0.1:8001/v1"
-        replies[key]["choices"][0]["message"]["content"] = '{"answer":"Hi"}'
+        replies[key]["choices"][0].update(finish_reason="stop", message=dict(role="assistant", content='{"answer":"Hi"}'))
     owner = SimpleNamespace(_planning_session_id="session", _state=SimpleNamespace(run_id="run"),
                             _deps=SimpleNamespace(agent_context=ctx))
     app, router = FastAPI(), APIRouter()
@@ -144,6 +317,13 @@ def test_read_only_chat_never_submits_commands_or_stale_context(live):
     assert "not-for-context" not in str(live.context.calls)
 
 
+def test_chat_rejects_credentials_in_model_answers_before_history(live):
+    live.context.replies.extend([{"answer":"password: test-secret"}, {"answer":"Next"}])
+    response = live.send()
+    assert response.status_code == 422 and "test-secret" not in response.text
+    assert live.send().json()["answer"] == "Next"
+
+
 def test_chat_includes_bounded_public_references_without_reading_runtime(live):
     from knowledge.context_service import KnowledgeContextService
     from utils.runtime_paths import current_paths
@@ -222,7 +402,10 @@ def test_edit_runs_regression_before_one_time_reviewed_apply(live, repo):
     live.owner._run_starting = True
     assert live.apply(proposal).status_code == 409
     live.owner._run_starting = False
-    assert live.apply(proposal).status_code == 200
+    import hashlib
+    result = live.apply(proposal)
+    assert result.status_code == 200
+    assert result.json()["content_sha256"] == hashlib.sha256(repo.target.read_bytes()).hexdigest()
     assert "#123456" in repo.target.read_text()
     assert live.apply(proposal).status_code == 409
 
@@ -384,7 +567,7 @@ async def test_all_three_lanes_share_two_slots_and_the_same_endpoint(planning_cl
     adapter = ctx.primary_backends["openai"]
     for key, row in adapter._endpoint_routes.items():
         row.update(id=key, provider="openai", capabilities={"text":True})
-    replies["openai"]["choices"][0]["message"]["content"] = '{"answer":"ok"}'
+    replies["openai"]["choices"][0].update(finish_reason="stop", message=dict(role="assistant", content='{"answer":"ok"}'))
     owner = SimpleNamespace(_planning_session_id="session", _state=SimpleNamespace(run_id="run"),
                             _deps=SimpleNamespace(agent_context=ctx))
     revision = routes.chat_options(owner)["route_revision"]

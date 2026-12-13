@@ -120,6 +120,12 @@
   background:#84e1f6 !important; color:#0b1a2d !important; border-color:transparent !important;
 }
 #live-frame #conversation-send { margin-left:auto; }
+#live-frame #conversation-source {
+  color:#c9deed; border:1px solid #435974; background:#182639; border-radius:9px;
+  width:100px; min-width:0; padding:5px 6px; font:inherit;
+}
+#live-frame #conversation-source[hidden] {display:none}
+@media(max-width:480px) { #live-frame #conversation-source {width:76px} }
 #live-frame .conversation-ideas[hidden] { display:none !important; }
 #live-frame #conversation-memory, #chat-memory-dialog button {
   color:#bccfe3; border:1px solid #435974; background:#182639; border-radius:9px;
@@ -165,6 +171,15 @@
 #live-frame .conversation-compose .composer-file-description { display:grid; min-width:0; gap:2px; overflow-wrap:anywhere; }
 #live-frame .conversation-compose :is(#live-chat-file-feedback,#conversation-chat-file-feedback) { color:#ffc789; white-space:normal; }
 .conversation-content, .conversation-review { font-size:15px; white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.7; }
+.live-math-text { white-space:pre-wrap; }
+.live-equation { display:inline-block; vertical-align:middle; max-width:100%; overflow-x:auto; white-space:nowrap; }
+.live-equation.block { display:block; margin:.5em 0; padding:.2em 0; font-size:1.15em; }
+.live-equation .katex { display:block; width:max-content; margin-inline:auto; }
+/* Override Live's global UI font only inside the generated MathML subtree. */
+#live-frame :is(#live-chat-page,#planning-chat-log,#orc-workspace) .live-equation :is(math, math *) {
+  font-family:"STIX Two Math", "Cambria Math", "DejaVu Math TeX Gyre", math !important;
+}
+#orc-brief [data-plan-steps] li { min-width:0; }
 .conversation-user, .conversation-reply { min-width:0; padding:10px 16px; }
 .conversation-user {
   align-self:flex-end; max-width:85%; border-radius:16px 16px 4px 16px;
@@ -176,6 +191,21 @@
 }
 .conversation-user small, .conversation-reply small { font-size:12px; color:#aabdd5; overflow-wrap:anywhere; }
 .conversation-reply header { display:flex; align-items:center; gap:10px; font-size:13px; color:#7cdefa; }
+.chat-evidence {
+  margin-top:10px; padding-top:10px; border-top:1px solid #314359; width:min(540px,100%);
+  font-size:13px; line-height:1.5; overflow-wrap:anywhere; color:#c8dcec;
+}
+.chat-evidence :is(input,textarea) {
+  display:block; width:100%; min-width:0; box-sizing:border-box; padding:8px 10px; margin:5px 0;
+  font:inherit; color:inherit; background:#091525; border:1px solid #354b61; border-radius:7px; resize:vertical;
+}
+.chat-evidence small,.chat-source a {display:block}
+.chat-source {margin:8px 0 4px; padding:8px 0 4px 12px; border-left:2px solid #33718c}
+.chat-source a {color:#83e4fc; text-underline-offset:3px}
+.chat-source summary {color:#afc8d7; padding:5px 0}
+.chat-source p {margin:2px 0; white-space:pre-wrap}
+.chat-evidence button {margin:4px 6px 4px 0}
+.chat-evidence [role=status]:not(:empty) {color:#ffd48e; margin-top:5px}
 #live-chat-page .conversation-reply header button { margin-left:auto; font-size:12px; padding:6px; }
 .conversation-review { padding:14px; margin:12px 0; background:#0d1725; font-size:13px; border:1px solid #35495f; border-radius:10px; }
 .conversation-review pre { font-size:13px; white-space:pre-wrap; margin:10px 0; overflow:auto; max-height:38vh; }
@@ -326,24 +356,97 @@
   #live-chat-page button:not(.btn) { transition:none; }
 }
 
-#orc-brief {
-  position:fixed; inset: max(82px,12vh) 0 auto; z-index:105;
-  box-sizing:border-box; margin:auto; width:min(540px,calc(100vw - 28px));
-  max-height:calc(100dvh - max(100px,15vh)); padding:20px;
-  overflow:auto; color:#dae9f8; background:#122134; border:1px solid #405b73;
-  border-radius:14px; box-shadow:0 16px 58px #020611c9;
+#live-chat-page #conversation-brief, #live-frame #setup-brief {
+  font:inherit; font-size:13px; color:#bde9fb; background:#142b40; border:1px solid #345772;
+  border-radius:7px; padding:7px 11px; cursor:pointer; white-space:nowrap;
+}
+#live-chat-page #conversation-brief[aria-expanded=true] { background:#1b4055; border-color:#43879e; }
+#live-frame #setup-brief { display:none; }
+#live-frame.live-chat-collapsed .live-chat-header > div:first-child {
+  display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center;
+}
+#live-frame.live-chat-collapsed #setup-brief { display:block; grid-area:1 / 2 / 3; }
+#conversation-destination { margin-left:auto; }
+#live-chat-page #conversation-history, #thread-dialog button {
+  display:inline-flex; align-items:center; gap:7px; background:#142b40; color:#c9e9fa;
+  border:1px solid #345772; padding:7px 10px; border-radius:7px; font:inherit; font-size:13px;
+}
+#conversation-history[data-warning=true], #conversation-history[data-warning=true] small {color:#ffcf85!important}
+#thread-state,#thread-message,#thread-list small,.thread-boundary {color:#a9c1da;font-size:12px}
+#thread-state:empty {display:none}
+#thread-dialog {position:fixed;inset:90px 0 0;z-index:25;box-shadow:0 18px 60px #010714a8;
+  width:min(460px,94vw); max-height:calc(100dvh - 120px);overflow:auto; background:#101e30; border:1px solid #365772;
+  color:#dae9f8; padding:18px; border-radius:12px; margin:auto;}
+#thread-dialog header,#thread-dialog div {display:flex;align-items:center;gap:8px}
+#thread-dialog header {justify-content:space-between; margin-bottom:15px}
+#thread-list {display:grid;gap:8px;margin-top:10px}
+#thread-list button:first-child {flex:1;flex-direction:column;align-items:start;text-align:left;overflow-wrap:anywhere}
+#thread-dialog button:hover,#thread-list [aria-current=true] {border-color:#5bd1f5;background:#17394e}
+#thread-list button:last-child {color:#ffb9bf;background:none;border-color:transparent}
+@media (max-width:620px) {
+  #conversation-history :is(span,small) {display:none}
+  #live-chat-page #conversation-history {padding:7px}
+  #live-chat-page .conversation-bar {gap:4px}
+}
+#orc-workspace { min-width:0; font-size:14px; line-height:1.45; box-sizing:border-box; padding:0 16px;
+  overflow-wrap:anywhere; color:#dae9f8; background:#101e30; border:1px solid #365772; border-radius:12px; }
+#orc-workspace[hidden], #orc-workspace [hidden] { display:none !important; }
+#orc-workspace > summary { padding:13px 0; cursor:pointer; font-weight:600; color:#acebfa; }
+#orc-workspace > summary small { display:inline-block; margin-left:12px; max-width:65%; overflow:hidden;
+  text-overflow:ellipsis; white-space:nowrap; vertical-align:bottom; font-weight:400; color:#adc1d6; }
+#orc-workspace[open] > summary { border-bottom:1px solid #30465c; }
+#orc-graph-slot #orc-workspace { margin:10px 0; }
+#orc-graph-slot #orc-workspace .orc-open-graph { display:none; }
+.conversation-log:has(#orc-workspace[open]:not([hidden])) .conversation-empty {display:none;}
+
+#live-frame #conversation-runtime.expanded .live-chat-panel.panel:has(#orc-workspace:not([hidden])) {
+  grid-template-areas:"chat-log" "brief" "chat-context" "chat-composer" !important;
+  grid-template-rows:minmax(0,1fr) auto auto auto !important;
+}
+#conversation-runtime.expanded #orc-workspace {
+  grid-area:brief; margin:4px var(--thread-inset) 12px; max-height:46dvh; overflow:auto;
+}
+#conversation-runtime.expanded .live-chat-panel:has(#orc-workspace[open]:not([hidden])) .orc-welcome {display:none;}
+#live-frame #conversation-runtime.expanded .live-chat-panel:has(.orc-welcome:not([hidden])):has(#orc-workspace[open]) #planning-chat-log {
+  display:none !important;
+}
+#conversation-runtime.expanded .live-chat-panel:has(.orc-welcome:not([hidden])) #orc-workspace[open] {
+  grid-area:chat-log; margin-top:20px; max-height:none; align-self:start; max-block-size:calc(100% - 32px);
+}
+#orc-workspace #orc-brief form { padding:12px 0; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+#orc-brief form > :not(label) { grid-column:1 / -1; }
+#orc-workspace {container-type:inline-size}
+@media(max-height:800px) and (min-width:761px) {
+  #orc-workspace > summary {padding:8px 0;}
+  #orc-workspace #orc-brief form {padding:8px 0;gap:8px;}
+  #orc-workspace #orc-brief label {gap:5px;}
+  #orc-workspace #orc-brief textarea {padding-block:5px;}
+}
+@container (max-width:620px) {
+  #orc-brief label {grid-column:1 / -1;}
+  #orc-workspace > summary small {max-width:45%;}
+}
+@media(max-width:680px) {
+  #conversation-destination {display:none;}
+  #live-chat-page #conversation-brief {font-size:12px;padding:7px;}
+  #live-chat-page .conversation-bar {flex-wrap:wrap;}
 }
 #orc-brief form, #orc-brief label {display:grid;gap:10px;font-size:13px}
 #orc-brief header, #orc-brief footer, #orc-review .orc-controls {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 #orc-brief h2 {font-size:18px;margin:0 auto 0 0}
-#orc-brief textarea {box-sizing:border-box;resize:vertical;width:100%;min-width:0;padding:8px 10px;
+#orc-brief [data-plan-steps] {margin:0;padding:0 0 0 22px;display:grid;gap:5px;overflow-wrap:anywhere}
+#orc-brief [data-plan-steps] li::marker {color:#73dcf5}
+.conversation-reply [data-chat-clarify] {display:grid;gap:8px;margin-top:8px;max-width:100%;width:min(440px,60vw)}
+.conversation-reply [data-chat-clarify] label {display:grid;gap:5px;color:#acebfa;font-size:13px}
+.conversation-reply .orc-action {margin-top:8px;justify-self:start}
+#orc-brief textarea, .conversation-reply [data-chat-clarify] textarea {box-sizing:border-box;resize:vertical;width:100%;min-width:0;padding:8px 10px;
   font:inherit;line-height:1.45;color:inherit;background:#091525;border:1px solid #354b61;border-radius:7px}
 #orc-brief textarea:focus {outline:1px solid #55d8f3}
-#orc-brief button, #orc-review button, #live-chat-page .conversation-user button.orc-action {
+#orc-workspace #orc-brief button, #orc-workspace #orc-review button, #live-chat-page :is(.conversation-user,.conversation-reply) button.orc-action {
   background:#1c354c;color:#c1eafa; padding:6px 11px; border:1px solid #365670;
   font:inherit;cursor:pointer;border-radius:7px;
 }
-#orc-brief button[type=submit] {margin-left:auto;background:#73dcf5;color:#07233b;font-weight:650}
+#orc-workspace #orc-brief button[type=submit] {margin-left:auto;background:#73dcf5;color:#07233b;font-weight:650}
 #orc-brief button:hover, #orc-review button:hover {border-color:#73dcf5}
 #orc-brief button:disabled, #orc-review button:disabled {opacity:.55;cursor:wait}
 #orc-brief p,#orc-brief [data-destination] {margin:0;color:#acbfd1;font-size:12px;overflow-wrap:anywhere}
@@ -357,7 +460,8 @@
 #orc-review .orc-check small {display:block;color:#a4b9cd}
 #orc-review .orc-check button {margin:7px 7px 0 0}
 #orc-review .orc-canvas-link {display:inline-flex;color:#88e6f4;padding:7px 2px;text-underline-offset:3px}
-#orc-review .orc-table {overflow:auto}
-#orc-review .orc-table input {font:inherit;color:inherit;background:#101d2b;border:1px solid #456582;border-radius:5px;padding:5px;width:100px}
-#orc-review table {font-size:12px;width:100%;border-collapse:collapse;text-align:left}
-#orc-review :is(th,td) {padding:6px 10px;border-bottom:1px solid #30465c;white-space:nowrap}
+#orc-workspace .orc-table {overflow:auto}
+#orc-workspace .orc-table input {font:inherit;color:inherit;background:#101d2b;border:1px solid #456582;border-radius:5px;padding:5px;width:100px}
+#orc-workspace table {font-size:12px;width:100%;border-collapse:collapse;text-align:left}
+#orc-workspace :is(th,td) {padding:6px 10px;border-bottom:1px solid #30465c;white-space:nowrap}
+#orc-review .orc-check .orc-controls {font-size:12px;gap:5px 12px;overflow-wrap:anywhere}

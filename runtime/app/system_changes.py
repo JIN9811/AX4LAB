@@ -197,4 +197,5 @@ class Reviews:
             finally:
                 tmp.unlink(missing_ok=True)
         del self.pending[key]
-        return {"applied": True, "file": change.path, "digest": digest}
+        return {"applied": True, "file": change.path, "digest": digest,
+                "content_sha256": hashlib.sha256(change.updated).hexdigest()}

@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 from urllib.parse import quote
 
+from utils.artifact_catalog import output_metadata, preview_kind
 from utils.run_review import safe_child
 
 
@@ -21,14 +22,6 @@ def artifact_path(root: Path, run_id: str, relative: str) -> Path:
     if not path.is_relative_to(run) or not path.is_file():
         raise ValueError("Artifact unavailable")
     return path
-
-
-def preview_kind(path: Path) -> str:
-    if path.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif"}:
-        return "image"
-    if path.suffix.lower() in {".json", ".jsonl", ".csv", ".txt", ".log", ".md", ".yaml", ".yml", ".gcode"}:
-        return "text"
-    return "mesh" if path.suffix.lower() == ".stl" else "download"
 
 
 def artifact_alias_path(root: Path, run_id: str, alias: str) -> Path:
@@ -102,7 +95,8 @@ def artifact_index(root: Path, run_id: str, *, paths=None) -> dict:
                       "url": url, "download_url": url + "?download=1", "aliases": aliases,
                       "loop_index": loop, "agent": agent, "attempt_index": owner.get("attempt_index"),
                       "archive_status": "Session file · not a point-in-time snapshot",
-                      "captured_at": reference.get("captured_at"), "modified_at": stat.st_mtime})
+                      "captured_at": reference.get("captured_at"), "specimen_id": owner.get("specimen_id"),
+                      "execution_id": owner.get("execution_id"), **output_metadata(Path(relative), owner, stat.st_mtime)})
     return {"ok": True, "run_id": run_id, "read_only": True,
             "scope": "session_files", "artifacts": files}
 

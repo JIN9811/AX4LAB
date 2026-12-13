@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 from fastapi.testclient import TestClient
 
@@ -81,6 +82,12 @@ def test_bo_workspace_contains_objective_compiler_surfaces() -> None:
     assert "objective-template" not in html
 
 
+def _bo_script_position(html: str) -> int:
+    # A cache-busting query is optional; the entrypoint must still load once.
+    script, = re.finditer(r'<script src="/static/bo\.js(?:\?[^"]*)?"', html)
+    return script.start()
+
+
 def test_bo_workspace_contains_manual_visual_and_json_authoring() -> None:
     html = TestClient(app).get("/bo").text
 
@@ -100,7 +107,7 @@ def test_bo_workspace_contains_manual_visual_and_json_authoring() -> None:
         "btn-objective-load-preset",
     ):
         assert f'id="{element_id}"' in html
-    assert html.index('<script src="/static/objective_builder.js"') < html.index('<script src="/static/bo.js"')
+    assert html.index('<script src="/static/objective_builder.js"') < _bo_script_position(html)
     assert "objective-function-body" not in html
 
     script = TestClient(app).get("/static/bo.js").text
@@ -132,7 +139,7 @@ def test_bo_workspace_contains_shared_live_visualization_cards() -> None:
     ):
         assert f'id="{element_id}"' in html
     assert html.index('/static/lhs_design_visualization.js') < html.index('/static/bo_visualization.js')
-    assert html.index('/static/bo_visualization.js') < html.rindex('<script src="/static/bo.js"')
+    assert html.index('/static/bo_visualization.js') < _bo_script_position(html)
     assert '/static/bo_visualization.js?v=20260917-surface-1' in html
     assert html.index('/static/bo_posterior_surface.js') < html.index('/static/bo_visualization.js')
     assert '/static/styles.css?v=' in html

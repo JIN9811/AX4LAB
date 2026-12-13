@@ -1,0 +1,108 @@
+"""Offline Live source-to-deployment check. Never imports an app or reads its state."""
+import argparse
+import ast
+import hashlib
+from html.parser import HTMLParser
+import json
+from pathlib import Path
+import re
+
+PAGES = {"index", "runtime_ide", "planning", "live_canvas"}
+ROUTES = {
+    "app/main.py": {"/ide/live-canvas", "/api/live-canvas"},
+    "app/live_threads.py": {"/api/planning/chat/threads"},
+    "app/live_conversation.py": {"/api/planning/chat", "/api/planning/chat/apply"},
+    "app/experimental_planning.py": {"/api/planning/route-design/live-canvas/{digest}"},
+}
+EXTRA = {"app/live_canvas.py", "app/system_changes.py", "app/chat_evidence.py",
+         "knowledge/chat_memory.py", "knowledge/chat_research.py", "backends/chat_cards.py"}
+
+
+class Links(HTMLParser):
+    def __init__(self, html):
+        super().__init__()
+        self.assets, self.links = set(), set()
+        self.feed(html)
+        self.close()
+
+    def handle_starttag(self, tag, attrs):
+        for key, value in attrs:
+            if key not in ("src", "href") or not value:
+                continue
+            path = value.partition("?")[0]
+            if tag == "a":
+                self.links.add(path)
+            elif re.fullmatch(r"/static/[\w./-]+", path) and ".." not in path.split("/"):
+                self.assets.add("web" + path)
+
+
+def files(source):
+    names = set(ROUTES) | EXTRA | {"distribution-files.json"}
+    names.update(p.relative_to(source).as_posix() for p in (source / "web/static/live_gui_icons").glob("*.svg"))
+    for page in PAGES:
+        name = f"web/templates/{page}.html"
+        names.add(name)
+        names.update(Links((source / name).read_text()).assets)
+    return sorted(names)
+
+
+def check(source, target):
+    errors, content = [], {}
+    for name in files(source):
+        path = target / name
+        if not path.is_file() or not path.resolve().is_relative_to(target.resolve()):
+            errors.append("missing: " + name)
+            continue
+        raw = path.read_bytes()
+        if hashlib.sha256(raw).digest() != hashlib.sha256((source / name).read_bytes()).digest():
+            errors.append("digest: " + name)
+        if name.endswith((".html", ".py", ".json")):
+            content[name] = raw.decode(errors="replace")
+    for page in sorted(PAGES):
+        name = f"web/templates/{page}.html"
+        links = Links(content.get(name, ""))
+        if page in ("index", "runtime_ide") and "/ide/live-canvas" not in links.links:
+            errors.append("link: " + name + " → /ide/live-canvas")
+        for asset in sorted(Links((source / name).read_text()).assets - links.assets):
+            errors.append(f"link: {name} → {asset}")
+    for name, expected in ROUTES.items():
+        try:
+            tree = ast.parse(content.get(name, ""))
+        except SyntaxError:
+            errors.append("syntax: " + name)
+            continue
+        routes = {d.args[0].value for f in ast.walk(tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))
+                  for d in f.decorator_list if isinstance(d, ast.Call) and isinstance(d.func, ast.Attribute)
+                  and d.func.attr in ("get", "post") and d.args and isinstance(d.args[0], ast.Constant)}
+        for path in sorted(expected - routes):
+            errors.append("route: " + path)
+        for fn in {"app/main.py": ["register_live_conversation", "register_experimental_planning"],
+                   "app/live_conversation.py": ["live_threads.register"]}.get(name, []):
+            if not any(isinstance(n, ast.Call) and ast.unparse(n.func) == fn for n in ast.walk(tree)):
+                errors.append("registration: " + fn)
+    try:
+        manifest = json.loads(content["distribution-files.json"])
+        for name in files(source):
+            if name == "distribution-files.json":
+                continue
+            groups = ["sdist", "wheel" if name.endswith(".py") else "bound_resources"]
+            if name == "web/static/offline_airless.js":  # opt-in, never a bound resource
+                groups = ["sdist"]
+            for group in groups:
+                if name not in manifest[group]:
+                    errors.append(f"{group}: {name}")
+    except (KeyError, TypeError, ValueError):
+        errors.append("invalid: distribution-files.json")
+    return errors
+
+
+if __name__ == "__main__":
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("target", type=Path, help="deployed runtime directory")
+    args = cli.parse_args()
+    root = Path(__file__).resolve().parents[1]
+    problems = check(root, args.target)
+    for problem in problems:
+        print(problem)
+    print(f"Live: {len(files(root))} files, {len(problems)} issues")
+    raise SystemExit(int(bool(problems)))

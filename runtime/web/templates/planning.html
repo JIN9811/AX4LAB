@@ -54,10 +54,10 @@ Modification guide:
     <link rel="stylesheet" href="/static/styles.css?v=20261212-tabs" />
     <link rel="stylesheet" href="/static/experimental_setup.css?v=20261212-live" />
     <link rel="stylesheet" href="/static/live_runtime_dock.css?v=20260914-6" />
-    <link rel="stylesheet" href="/static/artifact_explorer.css?v=20260914-3" />
+    <link rel="stylesheet" href="/static/artifact_explorer.css?v=20261213-output-1" />
     <link rel="stylesheet" href="/static/knowledge_panels.css?v=20260914-8" />
     {% if not replay %}
-    <link rel="stylesheet" href="/static/live_conversation.css?v=13" />
+    <link rel="stylesheet" href="/static/live_conversation.css?v=20261213-continuity" />
     <link rel="stylesheet" href="/static/live_frame.css?v=8" />
     {% endif %}
     {% if replay %}<link rel="stylesheet" href="/static/run_review.css?v=3" />{% endif %}
@@ -195,7 +195,7 @@ Modification guide:
         <div id="live-graph-panel" class="live-center-view">
           <section id="live-route-planning" aria-labelledby="live-route-planning-heading">
             <header><h3 id="live-route-planning-heading">Experimental route planning</h3><small data-route-phase></small></header>
-            {% if not replay %}<section id="orc-review" hidden aria-label="Review workspace"></section>{% endif %}
+            {% if not replay %}<div id="orc-graph-slot"></div>{% endif %}
             <div data-route-trace></div>
             <div data-route-map><p class="erp-note">Waiting for the planning session.</p></div>
           </section>
@@ -213,8 +213,20 @@ Modification guide:
             <button type="button" data-conversation-mode="orc" aria-pressed="false">ORC</button>
             <button type="button" data-conversation-mode="system" aria-pressed="false">System</button>
           </div>
+          <button type="button" id="conversation-brief" aria-controls="orc-workspace" aria-expanded="false">Research brief</button>
+          <button type="button" id="conversation-history" disabled aria-label="Conversation history" aria-haspopup="dialog">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2 7M3 4v7h6M12 7v5l4 2"/></svg>
+            <span>History</span><small id="thread-state" role="status"></small>
+          </button>
           <span id="conversation-destination"></span>
         </div>
+        <dialog id="thread-dialog" aria-labelledby="thread-title">
+          <header><strong id="thread-title">Chat history</strong><button type="button" id="thread-close">Close</button></header>
+          <div><button type="button" id="thread-new">New chat</button><button type="button" id="thread-temp">Temporary chat</button></div>
+          <p role="status" id="thread-message"></p>
+          <div><button type="button" id="thread-retry" hidden>Retry</button><button type="button" id="thread-copy" hidden>Save as new chat</button></div>
+          <section id="thread-list"></section>
+        </dialog>
         <div id="conversation-body">
           <div id="conversation-chat-log" class="conversation-log" role="log" aria-label="Chat"></div>
           <div id="conversation-system-log" class="conversation-log" role="log" aria-label="System" hidden></div>
@@ -232,6 +244,32 @@ Modification guide:
                   <svg viewBox="0 0 24 24"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></svg>
                 </span>
                 <span id="conversation-scope"></span>
+                <select id="conversation-source" aria-label="Chat tool for this message">
+                  <option value="">Auto</option>
+                  <optgroup label="Public search · sends terms">
+                    <option value="web">Web</option>
+                    <option value="papers">Papers</option>
+                    <option value="doi">Check DOI</option>
+                    <option value="read_paper">arXiv ID</option>
+                  </optgroup>
+                  <optgroup label="AX4LAB">
+                    <option value="wiki">Wiki</option>
+                    <option value="workspace">Workspaces</option>
+                  </optgroup>
+                  <optgroup label="Local records" data-local>
+                    <option value="manuals">Manuals</option>
+                    <option value="run">Current run</option>
+                    <option value="runs">Saved runs</option>
+                    <option value="agents">Agents</option>
+                    <option value="issues">Issues</option>
+                    <option value="telemetry">Telemetry</option>
+                    <option value="artifacts">Artifacts</option>
+                  </optgroup>
+                  <optgroup label="Draft only">
+                    <option value="system">To System</option>
+                    <option value="orc">To ORC</option>
+                  </optgroup>
+                </select>
                 <button id="conversation-memory" type="button" aria-haspopup="dialog" disabled>Memory · Off</button>
                 <button id="conversation-send" type="submit" aria-label="Send" title="Send (Enter)" disabled>
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6"/></svg>
@@ -263,6 +301,7 @@ Modification guide:
           <div>
             <p class="eyebrow" title="Persistent Runtime Chat">Runtime</p>
             <h2>Chat</h2>
+            {% if not replay %}<button id="setup-brief" type="button" class="orc-action" aria-controls="orc-workspace">Research brief</button>{% endif %}
           </div>
           <div class="live-chat-context-controls">
             <label>
@@ -445,34 +484,42 @@ Modification guide:
     <script src="/static/knowledge_live.js?v=20260913-wiki-memory-1" defer></script>
     <script src="/static/knowledge_panels.js?v=20260914-7" defer></script>
     <script src="/static/agent_module_host.js?v=20260914-loading-1" data-asset-revision="20261213-canvas" defer></script>
-    <script src="/static/artifact_explorer.js?v=20260918-replay-1" defer></script>
+    <script src="/static/artifact_catalog.js?v=20261213-output-1" defer></script>
+    <script src="/static/artifact_explorer.js?v=20261213-output-1" defer></script>
     <script src="/static/loop_chat_history.js?v=20260919-loop-history-1" defer></script>
     <script src="/static/live_chat_attachment.js?v=20261212-compose" defer></script>
     {% if not replay %}
     <script src="/static/live_frame.js?v=3" defer></script>
-    <dialog id="orc-brief" aria-labelledby="orc-brief-title">
-      <form>
-        <header><h2 id="orc-brief-title">Research brief</h2><button type="button" data-cancel>Cancel</button></header>
-        <div data-destination></div>
-        <label>Research question<textarea name="goal" maxlength="2000" required rows="3"></textarea></label>
-        <label>Conditions &amp; units<textarea name="conditions" maxlength="1200" rows="2"></textarea></label>
-        <label>References · unverified<textarea name="references" maxlength="600" rows="2"></textarea></label>
-        <label>Open questions<textarea name="unknowns" maxlength="600" rows="2"></textarea></label>
-        <p data-notice>Only these fields enter the ORC record. No run will start.</p>
-        <div role="status"></div>
-        <footer>
-          <button type="button" data-import>Load brief</button>
-          <input type="file" hidden accept=".json,application/json" data-file>
-          <button type="button" data-save>Save brief</button>
-          <button type="submit">Create draft</button>
-        </footer>
-      </form>
-    </dialog>
-    <script src="/static/route_review.js?v=2" defer></script>
-    <script src="/static/live_conversation.js?v=11" defer></script>
+    <details id="orc-workspace" hidden>
+      <summary><span>Research brief</span><small data-brief-summary></small></summary>
+      <section id="orc-brief" aria-label="Research brief">
+        <form>
+          <div data-destination></div>
+          <ol data-plan-steps hidden></ol>
+          <label>Research question<textarea name="goal" maxlength="2000" required rows="2"></textarea></label>
+          <label>Conditions &amp; units<textarea name="conditions" maxlength="1200" rows="2"></textarea></label>
+          <label>References · unverified<textarea name="references" maxlength="600" rows="2"></textarea></label>
+          <label>Open questions<textarea name="unknowns" maxlength="600" rows="2"></textarea></label>
+          <p data-notice>Only these fields go to ORC. No run will start.</p>
+          <div role="status"></div>
+          <footer>
+            <button type="button" data-import>Load brief</button>
+            <input type="file" hidden accept=".json,application/json" data-file>
+            <button type="button" data-save>Save brief</button>
+            <button type="submit">Create draft</button>
+          </footer>
+        </form>
+      </section>
+      <section id="orc-review" hidden aria-label="ORC review"></section>
+    </details>
+    <script src="/static/vendor/katex-0.19.1.min.js" defer></script>
+    <script src="/static/live_math.js?v=1" defer></script>
+    <script src="/static/live_threads.js?v=1" defer></script>
+    <script src="/static/route_review.js?v=20261213-continuity" defer></script>
+    <script src="/static/live_conversation.js?v=20261213-continuity" defer></script>
     {% endif %}
     <script src="/static/experimental_route_planning.js?v=20261213-review" defer></script>
-    <script src="/static/planning.js?v=20261213-canvas-ready-2" defer></script>
+    <script src="/static/planning.js?v=20261213-canvas-brief1-math1" defer></script>
     {% if virtual_review_enabled and not replay %}<script src="/static/offline_airless.js" defer></script>{% endif %}
   </body>
 </html>

@@ -2687,6 +2687,10 @@ function renderChatGroupIcon(agent) {
 }
 
 function planningChatContent(msg) {
+  // Preserve TeX commands (including \\to) and multiline displays across the HTML pass.
+  if (msg.role !== "operator" && window.LiveMath?.possible(msg.content)) {
+    return `<span class="live-math-text">${escapeHtml(msg.content)}</span>`;
+  }
   const text = escapeHtml(normalizeDisplayText(msg.content)).replaceAll("\n", "<br />");
   return msg.role === "operator" && msg.attachment
     ? `${text}<br><small>${escapeHtml(msg.attachment.filename)}</small>` : text;
@@ -3745,7 +3749,7 @@ function renderPlanningMessageDom(messages, options = {}) {
           <span class="planning-agent-chat-icon"><img src="/static/live_gui_icons/orchestrator.svg" alt="" aria-hidden="true" loading="eager"></span>
           <span class="planning-agent-chat-time">-</span>
           <span class="planning-agent-chat-title">Orchestrator</span>
-          <span class="planning-agent-chat-summary">What experiment would you like to plan?</span>
+          <span class="planning-agent-chat-summary">What would you like to work on?</span>
           <span class="planning-agent-chat-state">ready</span>
         </button>
       </article>
@@ -3766,6 +3770,7 @@ function renderPlanningMessageDom(messages, options = {}) {
   }).join("");
 
   planningChatLog.innerHTML = chatItems;
+  if (window.LiveMath) planningChatLog.querySelectorAll(".live-math-text").forEach(window.LiveMath.render);
   bindPlanningChatGroupToggles();
   bindPlanningChatHeightTriggers();
   schedulePlanningChatLayoutSync({ scrollToBottom: shouldScrollToBottom });
@@ -4844,12 +4849,14 @@ function liveGraphPanelWidthKey() {
 }
 
 function renderAcceptedRoutePlanning(session) {
-  if (liveCurrentView !== "graph" || window.AX4LABReplay) return;
+  if (window.AX4LABReplay) return;
   const state = acceptedRouteSession?.state;
   if (state?.run_id && state.run_id === session?.state?.run_id && acceptedRouteSession.planning_session_id === session.planning_session_id) {
     const setup = liveSetupSnapshot?.session_id === acceptedRouteSession.planning_session_id ? liveSetupSnapshot : state.setup;
-    window.ExperimentalRoutePlanning?.render({...state, setup, planning_session_id: acceptedRouteSession.planning_session_id}, [...liveRunEvents.slice(-160), ...liveRecentEvents.slice(-160)]);
-  } else window.ExperimentalRoutePlanning?.render({}, []);
+    const accepted = {...state, setup, planning_session_id: acceptedRouteSession.planning_session_id};
+    if (liveCurrentView !== "graph") return window.ORCReview?.render(accepted);
+    window.ExperimentalRoutePlanning?.render(accepted, [...liveRunEvents.slice(-160), ...liveRecentEvents.slice(-160)]);
+  } else if (liveCurrentView === "graph") window.ExperimentalRoutePlanning?.render({}, []);
 }
 
 function renderActiveLiveCenterPanel(session = liveLastSession, options = {}) {
@@ -4859,7 +4866,10 @@ function renderActiveLiveCenterPanel(session = liveLastSession, options = {}) {
   }
   renderAcceptedRoutePlanning(session);
   const key = liveCenterRenderKey(session);
-  if (!options.force && liveCenterRenderKeys.get(liveCurrentView) === key) {
+  // Streamed files can change without changing the number of files. Let the
+  // explorer compare its metadata on new inventories, not on every UI tick.
+  const changedInventory = liveCurrentView === "artifacts" && liveArtifactExplorer?.context?.inventory !== liveRunArtifacts;
+  if (!options.force && !changedInventory && liveCenterRenderKeys.get(liveCurrentView) === key) {
     if (liveCurrentView === "report") scheduleOrcEchartsRender();
     return;
   }
@@ -16852,7 +16862,9 @@ function renderArtifactPanel() {
   const state = liveLastSession?.state || liveLastSnapshot.state || {};
   liveArtifactExplorer.update({run: state.run_id || '', loop: state.loop_count ?? state.loop_index ?? 0,
     includeHistory: true,
-    agent: liveSelectedAgent, files: window.AtrArtifactExplorer.mergeReferences(liveRunArtifacts, planningMessagesCache), label: liveAgentLabel,
+    agent: liveSelectedAgent, inventory: liveRunArtifacts,
+    files: window.AtrArtifactExplorer.mergeReferences(liveRunArtifacts, planningMessagesCache),
+    label: id => LIVE_AGENTS.find(agent => agent.id === id)?.label || id,
     references: planningMessagesCache,
     readOnlyReplay: Boolean(window.AX4LABReplay),
     artifactError: window.AX4LABReplay?.artifactError?.(),
@@ -19093,7 +19105,7 @@ function connectPlanningEventStream() {
             || !["awaiting_model", "authoring_graph", "checking_transitions", "finished"].includes(status)) return;
         projection.state.route_design_activity = status === "finished" ? null : status;
         renderAcceptedRoutePlanning(liveLastSession);
-        if (status === "finished" && liveCurrentView === "graph") {
+        if (status === "finished" && (liveCurrentView === "graph" || window.LiveConversation?.active)) {
           refreshLiveSetupState({sessionId: session_id, runId: data.run_id}).catch(markLiveSyncError);
         }
         return;

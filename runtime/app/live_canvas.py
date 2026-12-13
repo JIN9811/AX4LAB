@@ -4,6 +4,7 @@ from __future__ import annotations
 import fcntl
 import json
 import logging
+import math
 import re
 
 from app.live_card_registry import PAGES, cards_for
@@ -66,6 +67,46 @@ def _check_pages(pages, catalog):
             raise ValueError(f"{owner}: keep at least one card visible")
 
 
+def _recorded_metrics(state, metrics):
+    """Never fill a missing measurement from a different specimen, loop or run."""
+    from objectives.metric_registry import DEFAULT_METRICS
+
+    rows = (state.latest_analysis, (state.run_metadata or {}).get("analysis_report"))
+    experiment = getattr(state, "experiment_id", "")
+    spec = getattr(state, "current_experiment_spec", None)
+    specimen = spec.get("specimen_id") if isinstance(spec, dict) else None
+    sources = {(d.metric_id,d.unit):d.source_path.rsplit(".",1)[-1] for d in DEFAULT_METRICS}
+    for row in rows:
+        if not isinstance(row, dict) or not state.run_id or row.get("ok") is False:
+            continue
+        if (row.get("run_id",state.run_id) != state.run_id or row.get("experiment_id",experiment) != experiment
+                or any(row.get(k,state.loop_count) != state.loop_count for k in ("loop_index","loop_id"))
+                or row.get("specimen_id", specimen) != specimen):
+            continue
+        if "bo_observation" in row:
+            obs = row["bo_observation"]
+            if (not isinstance(obs, dict) or not experiment or obs.get("run_id") != state.run_id
+                    or obs.get("experiment_id") != experiment or obs.get("candidate_id") != (specimen or experiment)
+                    or obs.get("observation_id") != f"{state.run_id}:{experiment}:loop-{state.loop_count}:analysis"
+                    or obs.get("fidelity") not in ("measured","utm_high")):
+                continue
+        elif (row.get("run_id") != state.run_id or row.get("loop_index", row.get("loop_id")) != state.loop_count
+              or (specimen and row.get("specimen_id") != specimen) or row.get("fidelity") == "synthetic"):
+            continue
+        values = row.get("utm_metrics")
+        if not isinstance(values, dict):
+            continue
+        recorded = {}
+        for m in metrics:
+            key = sources.get((m["metric"], m["unit"]))
+            if key:
+                value = values.get(key, values.get(m["metric"]))
+                if type(value) in (int, float) and math.isfinite(value):
+                    recorded[m["metric"]] = value
+        return recorded
+    return {}
+
+
 def review_preview(controller, report):
     """Project the checked itinerary onto installed cards, never onto a run."""
     if (report.get("execution_enabled") is not False or not report.get("graph_compiled")
@@ -87,9 +128,19 @@ def review_preview(controller, report):
         raise Conflict("No matching Live cards. Recheck the plan in ORC.")
     data = _read(controller._paths.memory_root / "live_canvas.json")
     name = data["active"]
+    bindings = []
+    for row in stages:
+        cap = report["capabilities"][row["stage"]]
+        for op in cap["operations"]:
+            status = cap["availability"].get(op, {}).get("status") or "unknown"
+            bindings.append({"stage":row["stage"], "operation":op, "status":status})
     return {"version":1, "revision":data["revision"], "active":name, "catalog":catalog,
             "profiles":{name:_project(data["profiles"][name], catalog)}, "history":[],
             "review":{"revision":report["revision"], "stages":stages, "holds":len(report["holds"]),
+                      "hold_codes":report["holds"], "metrics":report["metrics"], "setup":report["setup"],
+                      "bindings":bindings, "operations":report["operations"], "connections":report["connections"],
+                      "recorded":_recorded_metrics(controller._state, report["metrics"]),
+                      "cycle":controller._state.loop_count + 1,
                       "installed_match":report["installed_match"]}}
 
 

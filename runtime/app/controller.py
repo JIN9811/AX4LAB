@@ -6078,8 +6078,8 @@ class MainController:
         pending = scope["pending"]
         if (not pending and setup_context is None and not automatic_input and not constraints.get("design_workspace_selection")
                 and re.fullmatch(r"(?:안녕(?:하세요)?|(?:ㅎㅇ){1,3}|hello|hi|hey)[!.?~ ]*", clean_message, re.I)):
-            greeting = ("안녕하세요! AX4LAB에서 어떤 실험을 준비할까요?" if not clean_message.isascii()
-                        else "Hello! What experiment would you like to plan in AX4LAB?")
+            greeting = ("안녕하세요! 무엇을 도와드릴까요?" if not clean_message.isascii()
+                        else "Hello! How can I help?")
             self._record_planning_message({"role": "operator", "content": clean_message})
             await self._append_planning_message({"role": "orchestrator", "content": greeting, "ok": True})
             return {"ok": True, "message": greeting, "session": self.planning_snapshot(session_id=session_id)}
@@ -6782,9 +6782,8 @@ class MainController:
 
             prompt = json.dumps({"operation": "research_greeting", "instruction":
                 "Return only a warm, concise greeting in English first, then Korean below, one short paragraph each separated by a blank line. "
-                "Introduce yourself as AX4LAB's orchestrator, address the researcher, explain that they may ask "
-                "about the current system or perform experiments, and ask what they would like to do. "
-                "Do not discuss experiment details, parameters, device lists, missing fields, or trigger keywords. "
+                "Introduce yourself as AX4LAB's orchestrator and ask what the user would like to work on. "
+                "Do not assume the user's role, domain or task. Do not suggest examples, equipment or workflows. "
                 "No JSON, headings, bullets, status tags or emoji. This is only a greeting, not planning or execution."}, ensure_ascii=False)
 
             try:

@@ -9,6 +9,8 @@
   const chatEntry = el('live-tab-chat');
   const modes = [...page.querySelectorAll('[data-conversation-mode]')];
   const editor = el('conversation-text');
+  const source = el('conversation-source');
+  const publicKinds = ['web','papers','doi','read_paper'];
   const form = el('conversation-compose');
   const chip = el('live-chat-file-chip').cloneNode(true);
   for (const node of [chip, ...chip.querySelectorAll('[id]')]) node.id = node.id.replace(/^live-/, 'conversation-');
@@ -23,6 +25,50 @@
   const changes = typeof BroadcastChannel === 'function' ? new BroadcastChannel('ax4lab-memory-changed') : null;
   let memoryRevision = '', memoryRequest = 0, changingMemory = false;
   let rememberDraft = null;
+  const contextKey = () => scope && JSON.stringify([scope.session_id, scope.run_id, scope.route_revision, memoryRevision]);
+  function restored(records, snap) {
+    resetThread('chat');
+    files.clear();
+    source.value = '';
+    const thread = threads.chat;
+    const key = contextKey();
+    let old = false;
+    for (const row of records) {
+      const user = entry(thread,'user',row.question);
+      if (row.scope === key) window.ORCReview?.offer(user,row.question);
+      const reply = entry(thread,'reply',row.answer);
+      replyHeader(reply,row.answer);
+      if (row.scope === key) thread.history.push({question:row.question,answer:row.answer});
+      else old = true;
+    }
+    if (old) thread.log.append(element('small','thread-boundary','Earlier session or endpoint · Display only'));
+    if (snap?.scope === key) thread.draft = snap.draft;
+    else if (snap?.draft) {
+      const past=element('details','thread-boundary');
+      past.append(element('summary','','Earlier draft · Display only'),element('p','',snap.draft));
+      thread.log.append(past);
+    }
+    if (snap?.scope !== key && snap?.brief) {
+      const past=element('details','thread-boundary');
+      past.append(element('summary','','Earlier research brief · Display only'));
+      for(const [k,v] of Object.entries(snap.brief)) if(v?.length)
+        past.append(element('p','',k+': '+(Array.isArray(v)?v.join(' · '):v)));
+      thread.log.append(past);
+    }
+    window.ORCReview?.restore?.(snap, snap?.scope === key);
+    show();
+    thread.log.scrollTop = thread.log.scrollHeight;
+  }
+  const historyStore = window.LiveThreads.connect({
+    post, scope:contextKey, local, restore:restored, refresh:update,
+    busy:()=>!!threads.chat?.pending || changingMemory || window.ORCReview?.busy,
+    snapshot:()=>({
+      draft:files.capture() || source.value || /^(?:remember|기억해줘|기억해)(?:\s*:|\s+)/i.test(threads.chat.draft)
+        ? '' : threads.chat.draft,
+      ...window.ORCReview?.snapshot?.()
+    })
+  });
+  document.addEventListener('orc-text-change',()=>historyStore.change());
   const localSystem = () => local && chatOptions.available && chatOptions.local_recall;
   const allowsMemory = () => localSystem() || (local && chatOptions.available && chatOptions.remote_recall);
   const memoryTarget = () => chatOptions.remote_recall
@@ -134,16 +180,17 @@
     }
     const ideas = element('div', 'conversation-ideas');
     const suggestions = orc ? [
-      ['Plan an experiment', 'Help me plan an experiment for '],
-      ['Review setup', 'Review the current experiment setup and identify missing inputs.'],
-      ['Check progress', 'Summarize the current run and any pending approvals.']
+      ['Define a goal', 'Help me turn this idea into a clear goal: '],
+      ['Review setup', 'Review the current setup and tell me what’s missing.'],
+      ['Check progress', 'What’s done, what’s pending, and what comes next?']
     ] : system ? [
-      ['Guardian decision', 'Explain the latest Guardian decision using guardian_gate.py.'],
-      ['Inspect startup', 'Review live_boot.js for potential startup delays.']
+      ['Explain code', 'Walk me through how this code works: '],
+      ['Trace an error', 'Help me find the cause of this error: '],
+      ['Review a change', 'What should I check before making this change? ']
     ] : [
-      ['Compare designs', 'Compare gyroid and honeycomb structures for '],
-      ['Explain a result', 'Help me interpret this experiment result: '],
-      ['Plan an experiment', 'Help me plan a compression study for ']
+      ['Explore an idea', 'Help me explore this idea: '],
+      ['Compare options', 'Compare the trade-offs between '],
+      ['Summarize', 'Summarize the main points of the following: ']
     ];
     for (const [label, text] of suggestions) {
       const hint = element('button', '', label);
@@ -156,7 +203,7 @@
       };
       ideas.append(hint);
     }
-    const heading = orc ? 'Welcome to AX4LAB' : system ? 'Review the code' : 'What are you working on?';
+    const heading = orc ? 'What should we plan?' : system ? 'What should we look into?' : 'How can I help?';
     empty.append(mark, element('h2','',heading));
     if (orc) empty.append(element('p','orc-greeting',defaultGreeting));
     empty.append(ideas);
@@ -179,7 +226,7 @@
   const send = el('btn-planning-send');
   const sendLabel = send.textContent;
   const sendIcon = el('conversation-send').querySelector('svg').cloneNode(true);
-  const defaultGreeting = 'Hello! What experiment would you like to plan?';
+  const defaultGreeting = 'Start with a goal, a question, or a rough idea.';
   const landing = welcome('orc', runtimeInput);
   landing.classList.add('orc-welcome');
   el('planning-chat-log').before(landing);
@@ -320,6 +367,9 @@
     destination.title = destination.textContent;
     if (!thread) return;
     memoryButton.hidden = system;
+    source.hidden = system;
+    source.disabled = !!thread.pending || !!files.capture();
+    source.querySelector('[data-local]').disabled = !localSystem();
     memoryButton.dataset.enabled = String(!!memoryRevision);
     memoryButton.textContent = memoryRevision ? 'Memory · On' : 'Memory · Off';
     memoryButton.disabled = !allowsMemory() || changingMemory || !!thread.pending;
@@ -327,17 +377,23 @@
     const blocked = !scope || !options.available ? options.reason || 'Waiting for the Live endpoint.' : '';
     const publicOnly = system && !localSystem();
     if (system) {
-      thread.empty.querySelector('h2').textContent = publicOnly ? 'Ask about AX4LAB' : 'Review the code';
+      thread.empty.querySelector('h2').textContent = publicOnly ? 'Ask about AX4LAB' : 'What should we look into?';
       thread.empty.querySelector('.conversation-ideas').hidden = publicOnly;
     }
-    const busy = Boolean(thread.pending);
+    el('conversation-history').hidden = system || !local;
+    historyStore.paint();
+    const busy = Boolean(thread.pending || (!system && historyStore.loading));
     editor.readOnly = busy;
     editor.placeholder = publicOnly ? 'Ask about the public documentation…' : system ? 'Ask about code or propose a fix…' : 'Message AX4LAB…';
     el('conversation-send').disabled = Boolean(blocked || busy || (!system && changingMemory) || !editor.value.trim());
     el('conversation-chat-file-pick').hidden = system;
     el('conversation-system-icon').hidden = !system;
     chip.hidden = system || !files.capture();
-    el('conversation-scope').textContent = publicOnly ? 'Public Q&A only' : system ? 'Local only · Review before apply' : 'Conversation only';
+    if (!system && source.value && !source.disabled) {
+      editor.placeholder = publicKinds.includes(source.value) ? 'Public search terms only…' : 'Enter a question or draft…';
+    }
+    el('conversation-scope').textContent = publicOnly ? 'Public Q&A only' : system ? 'Local only · Review before apply'
+      : publicKinds.includes(source.value) ? 'External search' : 'Read only';
     const feedback = el('conversation-feedback');
     feedback.dataset.busy = String(busy);
     const status = blocked || thread.error || (busy ? (system && !publicOnly ? 'Inspecting the source…' : 'Responding…') : '');
@@ -348,12 +404,14 @@
     const thread = threads[mode];
     if (!thread) return;
     thread.draft = editor.value;
+    if (mode === 'chat') historyStore.change();
     thread.error = '';
     sizeEditor(editor);
     update();
   }
 
   function show() {
+    if (!active || mode !== 'chat') el('thread-dialog').close();
     if (dialog.open && (!active || mode !== 'chat')) dialog.close();
     const expanded = active && mode === 'orc';
     page.hidden = !active;
@@ -365,6 +423,7 @@
     for (const item of modes) item.setAttribute('aria-pressed',String(item.dataset.conversationMode === mode));
     setRuntimeLayout(expanded);
     slot.hidden = active && !expanded;
+    window.ORCReview?.place(active ? mode : 'graph');
     el('conversation-body').hidden = mode === 'orc';
     for (const [key, thread] of Object.entries(threads)) thread.log.hidden = key !== mode;
     editor.value = threads[mode]?.draft || '';
@@ -398,9 +457,9 @@
     if (!session.chat_options && !session.attachment_options && scope?.session_id === id && scope.run_id === run) return;
     chatOptions = session.chat_options || session.attachment_options || {};
     const next = {session_id:id, run_id:run, route_revision:chatOptions.route_revision};
-    window.ORCReview?.sync(next, chatOptions, session);
     if (JSON.stringify(next) !== JSON.stringify(scope)) {
       scope = next;
+      source.value = '';
       files.clear();
       resetThread('chat');
       resetThread('system');
@@ -409,19 +468,35 @@
       memoryRequest++;
       memoryRevision = '';
       changingMemory = false;
-      if (allowsMemory()) memoryAction('status');
+      const ready = allowsMemory() ? memoryAction('status') : Promise.resolve();
+      ready.then(()=>historyStore.start()).finally(update);
     }
+    window.ORCReview?.sync(next, chatOptions);
+    window.ORCReview?.place(active ? mode : 'graph');
     files.sync({...session, attachment_options:chatOptions});
     update();
   }
 
-  async function post(suffix, payload) {
+  async function post(suffix, payload, keepalive=false) {
     const res = await fetch('/api/planning/chat' + suffix, {
-      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload), keepalive
     });
     const result = await res.json();
-    if (!res.ok) throw new Error(typeof result.detail === 'string' ? result.detail : 'Check the request and try again.');
+    if (!res.ok) throw Object.assign(
+      new Error(typeof result.detail === 'string' ? result.detail : 'Check the request and try again.'),
+      {status:res.status});
     return result;
+  }
+
+  async function verifyServed(proposal, result) {
+    if (result.file !== proposal.file || !/^web\/static\/[a-z_]+\.js$/.test(result.file)
+        || !/^[a-f0-9]{64}$/.test(result.content_sha256)) return null;
+    try {
+      const response = await fetch(result.file.slice(3), {cache:'no-store', redirect:'error', mode:'same-origin'});
+      if (!response.ok) return null;
+      const digest = await crypto.subtle.digest('SHA-256', await response.arrayBuffer());
+      return Array.from(new Uint8Array(digest), b=>b.toString(16).padStart(2,'0')).join('') === result.content_sha256;
+    } catch {return null;}
   }
 
   function review(box, proposal, destination) {
@@ -431,7 +506,7 @@
       pre.append(element('span', line.startsWith('+') ? 'added' : line.startsWith('-') ? 'removed' : '', line + '\n'));
     }
     const apply = element('button','','Apply to main');
-    const note = element('span','','Passed · ' + proposal.test);
+    const note = element('span','','Checks passed · ' + proposal.test);
     if (!proposal.id) {
       panel.append(element('strong','',proposal.file + ' · ' + proposal.base),pre,note,
         element('p','','Review only · Code changes are not installed from Live.'));
@@ -445,6 +520,11 @@
         const res = await post('/apply', {...destination, proposal_id:proposal.id, digest:proposal.digest,approved:true});
         if (!res.applied) throw new Error('Application could not be confirmed.');
         apply.textContent = 'Applied to main';
+        const served = element('span','','On disk · Checking served file…');
+        panel.append(served);
+        const match = await verifyServed(proposal, res);
+        served.textContent = match === null ? 'On disk · Served version not verified' :
+          match ? 'On disk · Served file matches · Reload to use it' : 'On disk · Served file differs · Check deployment';
       } catch (error) {
         note.textContent = error.message;
         apply.disabled = false;
@@ -458,10 +538,162 @@
     const box = element('article','conversation-' + who);
     const content = element('div','conversation-content', text);
     content.dir = 'auto';
+    if (who === 'reply') window.LiveMath?.render(content);
     box.append(content);
     thread.empty.hidden = true;
     thread.log.append(box);
     return box;
+  }
+
+  function replyHeader(reply,text,source,line) {
+    const header = element('header','');
+    header.append(element('strong','',source ? 'System' : 'AX4LAB'));
+    if (source) header.append(element('small','',source + ':' + line));
+    const copy = element('button','', 'Copy');
+    copy.onclick = async () => {
+      try {await navigator.clipboard.writeText(text);copy.textContent = 'Copied';}
+      catch {copy.textContent = 'Copy unavailable';}
+    };
+    header.append(copy);
+    reply.prepend(header);
+  }
+  function action(label, run) {
+    const button = element('button', 'orc-action', label);
+    button.type = 'button';
+    button.onclick = run;
+    return button;
+  }
+
+  function transfer(lane, value) {
+    if (!value || value.length > 2000) return 'Enter a draft of up to 2,000 characters.';
+    if (lane === 'system') {
+      if (!localSystem()) return 'System changes require a local model on localhost. This endpoint allows public Q&A only.';
+      if (threads.system.pending || threads.system.draft) return 'Keep or clear your existing System draft first.';
+      threads.system.draft = value;
+      mode = 'system';
+      show();
+      editor.focus();
+      return '';
+    }
+    if (lane !== 'orc') return 'Unknown destination.';
+    if (runtimeInput.value || !el('live-chat-file-chip').hidden) return 'ORC has unsent text or an attachment. Review it first.';
+    const settings = [[el('live-chat-mode'),'ask'], [el('live-chat-target'),'orchestrator']];
+    if (runtimeInput.disabled || runtimeInput.readOnly ||
+        settings.some(([node, val]) => node.disabled || ![...node.options].some(o => !o.disabled && o.value === val)))
+      return 'Orchestrator / Ask is not available.';
+    for (const [node,val] of settings) {
+      node.value = val;
+      node.dispatchEvent(new Event('change',{bubbles:true}));
+    }
+    if (settings.some(([node,val]) => node.value !== val) || runtimeInput.value) return 'Check the ORC destination.';
+    runtimeInput.value = value;
+    runtimeInput.dispatchEvent(new Event('input',{bubbles:true}));
+    window.LiveConversation.openOrc();
+    runtimeInput.focus();
+    return '';
+  }
+
+  function showEvidence(reply, data, thread, destination, message) {
+    const valid = () => destination === scope && threads.chat === thread && active && mode === 'chat';
+    const panel = element('section','chat-evidence');
+    const status = element('small');
+    status.setAttribute('role','status');
+    function handoff(lane, draft) {
+      const input = element('textarea');
+      input.value = draft;
+      input.rows = 2;
+      input.maxLength = 2000;
+      input.setAttribute('aria-label','Handoff draft');
+      const move = action(lane === 'orc' ? 'Open in ORC' : 'Open in System', () => {
+        if (valid()) status.textContent = transfer(lane,input.value.trim());
+      });
+      move.dataset.transfer = lane;
+      panel.append(input,move);
+    }
+    function lookup(kind, query, box) {
+      const input = element('input');
+      input.value = query || '';
+      input.maxLength = 180;
+      input.setAttribute('aria-label','Public search terms');
+      input.dataset.searchTerms = '';
+      input.placeholder = 'Public terms only';
+      const send = action('Search', () => read({kind,query:input.value.trim()}, send));
+      send.dataset.searchAction = '';
+      box.append(element('small','','External · ' + kind),input,send);
+    }
+    async function read(lookup, button) {
+      if (!valid() || thread.pending || changingMemory) return;
+      thread.pending = button.disabled = true;
+      status.textContent = 'Looking up sources…';
+      update();
+      try {
+        const next = await post('',{...destination,mode:'chat',message,lookup});
+        if (destination !== scope || thread !== threads.chat) return;
+        const answer = entry(thread,'reply',next.answer);
+        answer.prepend(element('header','','AX4LAB'));
+        showEvidence(answer,next,thread,destination,message);
+        thread.history.push({question:message,answer:next.answer.slice(0,2000)});
+        historyStore.omitted();
+        status.textContent = '';
+        if (valid()) answer.scrollIntoView({block:'nearest'});
+      } catch (err) {
+        status.textContent = err.message;
+      } finally {
+        thread.pending = button.disabled = false;
+        update();
+      }
+    }
+    if (data.handoff) handoff(data.handoff.destination,data.handoff.draft);
+    if (data.search_offer) lookup(data.search_offer.kind,data.search_offer.query,panel);
+    const evidence = data.evidence;
+    if (evidence) {
+      panel.append(element('small','',[evidence.kind,evidence.query,evidence.run_id,
+        evidence.cycle && 'Cycle '+evidence.cycle].filter(Boolean).join(' · ')));
+      for (const [i,item] of evidence.items.entries()) {
+        const row = element('div','chat-source');
+        const citation = [item.title,item.year].filter(Boolean).join(' · ');
+        const url = item.url || '';
+        const linked = /^https:\/\/[^/]+\/?|^\/(?![\\/])/.test(url);
+        const title = element(linked ? 'a' : 'strong','','['+(i+1)+'] '+citation);
+        if (linked) {
+          title.href = url;
+          title.rel = 'noopener noreferrer';
+          title.target = '_blank';
+          title.referrerPolicy = 'no-referrer';
+        }
+        row.append(title,element('small','',[item.provider,item.level,item.doi].filter(Boolean).join(' · ')));
+        if (item.snippet) {
+          const snippet = element('details');
+          snippet.append(element('summary','','Evidence'),element('p','',item.snippet));
+          if (!item.provider) snippet.open = true;
+          row.append(snippet);
+        }
+        if (item.provider && linked) {
+          const add = action('Add to brief', () => {
+            if (!valid()) return;
+            const reference = citation + ' · ' + (item.doi ? 'doi:'+item.doi : url);
+            status.textContent = window.ORCReview?.addSource(reply, reference) || '';
+          });
+          add.dataset.addSource = '';
+          row.append(add);
+          if (item.arxiv) {
+            const open = action('Read excerpt',()=>read({kind:'read_paper',query:item.arxiv},open));
+            row.append(open);
+          }
+          if (item.doi && evidence.kind !== 'doi') {
+            const verify = action('Check DOI',()=>read({kind:'doi',query:item.doi},verify));
+            row.append(verify);
+          }
+        }
+        panel.append(row);
+      }
+      if (!evidence.items.length && ['web','papers','doi','read_paper'].includes(evidence.kind))
+        lookup(evidence.kind,evidence.query,panel);
+    }
+    if (panel.childElementCount) {
+      panel.append(status);
+      reply.append(panel);
+    }
   }
 
   async function submit(event) {
@@ -470,7 +702,19 @@
     if (!thread || thread.pending || el('conversation-send').disabled) return;
     const message = editor.value.trim();
     const file = current === 'chat' ? files.capture() : null;
-    const remember = current === 'chat' && !file && message.match(/^(?:remember|기억해줘|기억해)(?:\s*:\s*|\s+)(.+)$/is);
+    const choice = current === 'chat' && !file ? source.value : '';
+    if (choice === 'orc' || choice === 'system') {
+      thread.error = transfer(choice,message);
+      if (!thread.error) source.value = '';
+      update();
+      return;
+    }
+    if (choice && message.length > 180) {
+      thread.error = 'Use up to 180 characters for lookup, or choose Auto.';
+      update();
+      return;
+    }
+    const remember = current === 'chat' && !choice && !file && message.match(/^(?:remember|기억해줘|기억해)(?:\s*:\s*|\s+)(.+)$/is);
     if (remember) {
       if (allowsMemory()) openMemory(remember[1]);
       else {
@@ -493,35 +737,53 @@
       if (destination !== scope) return;
       if (file) outgoing.prepend(element('small','',payload.attachment.filename));
       file?.sending();
-      const memory = current === 'chat' && memoryRevision && !file ? {memory_revision:memoryRevision} : {};
+      const memory = current === 'chat' && memoryRevision && !file && !choice ? {memory_revision:memoryRevision} : {};
       const data = await post('',{...destination, ...payload, ...memory, mode:current, message,
-        ...(publicOnly ? {public_question:true} : {history:file && memoryRevision ? [] : thread.history})});
+        ...(choice ? {lookup:{kind:choice,query:message}, direct:true}
+          : publicOnly ? {public_question:true} : {history:file && memoryRevision ? [] :
+            window.LiveThreads.compact(thread.history,message)})});
       if (destination !== scope || thread !== threads[current]) return;
       if (!data.answer) throw new Error('Empty response. Try again.');
       if (current === 'chat') window.ORCReview?.offer(outgoing, message);
       if (current === 'chat' && !data.source) window.setLiveOrchestratorReady?.(true);
       file?.sent();
+      if (choice) source.value = '';
       thread.draft = '';
       if (current === mode) {
         editor.value = '';
         sizeEditor(editor);
       }
-      thread.history.push({question:message,answer:data.answer.slice(0,2000)});
-      thread.history = thread.history.slice(-4);
+      // Carry forward only the model's displayed proposal, never unsent workspace edits.
+      const suggestion = current === 'chat' && !file && data.card;
+      const context = suggestion ? data.answer + '\n' + JSON.stringify(suggestion.kind === 'clarify'
+        ? {missing:suggestion.missing} : suggestion) : data.answer;
+      thread.history.push({question:message,answer:context});
       const follow = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
       const reply = entry(thread,'reply',data.answer);
-      const header = element('header','');
-      header.append(element('strong','',data.source ? 'System' : 'AX4LAB'));
-      if (data.source) header.append(element('small','',data.source + ':' + data.line));
-      const copy = element('button','', 'Copy');
-      copy.onclick = async () => {
-        try {await navigator.clipboard.writeText(data.answer);copy.textContent = 'Copied';}
-        catch {copy.textContent = 'Copy unavailable';}
-      };
-      header.append(copy);
-      reply.prepend(header);
+      replyHeader(reply,data.answer,data.source,data.line);
       if (data.proposal) review(reply,data.proposal,destination);
-      if (follow) log.scrollTop = log.scrollHeight;
+      if (current === 'chat' && !file) showEvidence(reply,data,thread,destination,message);
+      if (suggestion) {
+        window.ORCReview?.suggest(reply, suggestion, text => {
+          if (destination !== scope || !active || mode !== 'chat' || editor.readOnly) return false;
+          const draft = [editor.value.trimEnd(), text].filter(Boolean).join('\n');
+          if (draft.length > 2000) return false;
+          editor.value = draft;
+          edit();
+          editor.focus();
+          return true;
+        });
+      }
+      if (current === 'chat') {
+        const temporary = file || choice || data.evidence || data.handoff || data.search_offer;
+        if (temporary) historyStore.omitted();
+        historyStore.change(temporary ? null : {question:message,answer:data.answer},true);
+      }
+      if (follow) {
+        log.scrollTop = log.scrollHeight;
+        if ((data.card || data.evidence) && active && current === mode && reply.getBoundingClientRect().top < log.getBoundingClientRect().top)
+          reply.scrollIntoView({block:'start'});
+      }
     } catch (error) {
       if (destination !== scope) return;
       outgoing.remove();
@@ -535,6 +797,8 @@
   }
 
   editor.oninput = edit;
+  el('conversation-chat-file').addEventListener('change',()=>historyStore.change());
+  source.onchange = () => { historyStore.change(); update(); editor.focus(); };
   editor.onkeydown = event => {
     if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229) return;
     event.preventDefault();
@@ -544,6 +808,11 @@
   resetThread('chat');
   resetThread('system');
   window.LiveConversation = {
+    openOrc() {
+      mode = 'orc';
+      if (active) show();
+      else selectPage(true);
+    },
     routeRevision: () => chatOptions.available ? scope?.route_revision : undefined,
     refreshRuntime,
     // Keep bilingual bootstrap content intact in the stored transcript.

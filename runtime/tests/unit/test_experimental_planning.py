@@ -167,6 +167,22 @@ async def test_old_digest_is_not_rebased(monkeypatch, tmp_path, planning_clients
         assert len(live.packets) == 2
 
 
+async def test_canvas_native_analysis_is_scoped_and_measured():
+    from types import SimpleNamespace
+    from app.live_canvas import _recorded_metrics
+    observation = dict(run_id="r", experiment_id="x", candidate_id="sample", observation_id="r:x:loop-2:analysis", fidelity="utm_high")
+    row = dict(bo_observation=observation, utm_metrics={"peak_force_N": 0, "specific_energy_absorption_J_per_g":2.3})
+    state = SimpleNamespace(run_id="r", experiment_id="x", loop_count=2, latest_analysis=row, run_metadata={})
+    state.current_experiment_spec = {"specimen_id":"sample"}
+    metrics = [dict(metric="peak_force_n", unit="N"), dict(metric="specific_energy_absorption_j_per_g",unit="J/g")]
+    assert _recorded_metrics(state, metrics) == {"peak_force_n":0,"specific_energy_absorption_j_per_g":2.3}
+    for field in ("run_id","experiment_id","candidate_id","observation_id","fidelity"):
+        saved = observation[field]
+        observation[field] = "synthetic"
+        assert _recorded_metrics(state, metrics) == {}
+        observation[field] = saved
+
+
 async def test_canvas_reads_only_current_review_stages_without_admission(monkeypatch, tmp_path, planning_clients):
     async with session(monkeypatch, tmp_path, planning_clients) as (live, body, client):
         ref = await submit_review(client, body)
@@ -175,6 +191,9 @@ async def test_canvas_reads_only_current_review_stages_without_admission(monkeyp
         base = "/api/planning/route-design/live-canvas/"
         assert (await client.get(base + "f"*64)).status_code == 409
         url = base + ref["review_digest"]
+        state = owner._state
+        state.latest_analysis = {"run_id":state.run_id, "loop_index":state.loop_count,
+                                 "utm_metrics":{"peak_force_n":31.2, "private":"table 7"}}
         response = await client.get(url)
         assert response.status_code == 200, response.text[:160]
         preview = response.json()
@@ -183,6 +202,12 @@ async def test_canvas_reads_only_current_review_stages_without_admission(monkeyp
             {"stage":s,"owner":s} for s in ("equipment","analysis","guardian")]
         assert preview["review"]["installed_match"] is False
         assert preview["review"]["holds"] > 0
+        assert "installed_graph" in preview["review"]["hold_codes"]
+        assert preview["review"]["metrics"] == [{"metric":"peak_force_n","unit":"N"}]
+        assert preview["review"]["recorded"] == {"peak_force_n":31.2}
+        assert "utm_compression_cycle" in str(preview["review"]["bindings"])
+        state.latest_analysis["loop_index"] += 1
+        assert (await client.get(url)).json()["review"]["recorded"] == {}
         assert preview["history"] == [] and len(preview["profiles"]) == 1
         assert "table 7" not in response.text and "최대 압축력" not in response.text
         assert owner._planning_intake_scope() == scope and len(live.packets) == 2

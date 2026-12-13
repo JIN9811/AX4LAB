@@ -64,7 +64,8 @@
   function toolbar() {
     $("undo").disabled=preview||!back.length;
     $("redo").disabled=preview||!forward.length;
-    $("revision").textContent="Rev "+data.revision+(dirty()?" · Unsaved":profile===data.active?" · Active":" · Inactive");
+    $("revision").textContent=data.review ? profile+" · Layout rev "+data.revision :
+      "Rev "+data.revision+(dirty()?" · Unsaved":profile===data.active?" · Active":" · Inactive");
     for(const id of ["new","history","profile"]) $(id).disabled=preview;
     $("save").disabled=busy || preview || !!conflict || (!dirty() && profile===data.active);
     $("save").title="Save and use for the next run";
@@ -193,13 +194,31 @@
     return `<div class="sample" aria-hidden="true">${forms[c.kind]?
       `<svg viewBox="0 0 156 64" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">${forms[c.kind]}</svg>`:svg(c.kind)}</div>`;
   }
+  function reviewEvidence(r) {
+    const panel=$("review-info");
+    panel.hidden=false;
+    const reasons={installed_graph:"Installed graph differs",operation_unbound:"Operation not bound",science:"Measurement review required"};
+    const stages=r.stages.filter(s=>s.owner===owner).map(s=>s.stage);
+    const line=(label,items)=>'<div><b>'+esc(label)+'</b> '+esc(items.join(' · ')||'Unavailable')+'</div>';
+    panel.innerHTML='<a href="/live#live-route-planning">Return to ORC</a>'+
+      line('Proposal '+r.revision, r.holds?(r.hold_codes||[]).map(h=>reasons[h]||h):['No holds · Not approved'])+
+      line('Requested', (r.metrics||[]).map(m=>m.metric+' ('+m.unit+')'))+
+      line('Recorded · Cycle '+(r.cycle??'—'), (r.metrics||[]).map(m=>m.metric+': '+
+        (Number.isFinite(r.recorded?.[m.metric])?r.recorded[m.metric]+' '+m.unit:'Unavailable')))+
+      line('Proposed operation', (r.operations||[]).filter(op=>stages.includes(op.stage)).map(op=>op.operation))+
+      line('Stage capabilities', (r.bindings||[]).filter(b=>stages.includes(b.stage))
+        .map(b=>b.stage+' / '+b.operation+': '+b.status))+
+      line('Setup · requested → observed', (r.setup||[]).map(s=>s.field+': '+JSON.stringify(s.requested)+
+        ' → '+(s.observed==null?'Unavailable':JSON.stringify(s.observed))+' '+s.units+' · '+s.status));
+  }
   function grid(){
+    if(data.review) reviewEvidence(data.review);
     $("canvas-grid").innerHTML=list().filter(c=>!c.hidden).map(c=>{
       const attributes=preview?"":`tabindex="0" role="button" aria-pressed="${selected===c.id}" draggable="${!c.fixed}"`;
       return shell({id:c.id,span:c.span,density:c.density,title:c.label||c.title,attributes,
         eyebrowHtml:`<span class="ar-report-card-eyebrow">${esc(c.kind)}</span>`,
         actionHtml:preview?"":`<span class="grip">${c.span}/12 ${svg(c.fixed?"lock":"grip")}</span>`,
-        body:schematic(c)+(preview||c.fixed?"":'<span class="resize" title="Drag to resize"></span>')});
+        body:data.review?'<div class="sample">Layout only</div>':schematic(c)+(preview||c.fixed?"":'<span class="resize" title="Drag to resize"></span>')});
     }).join("")||'<p class="empty">Show a card from the library.</p>';
   }
   function render(){
@@ -390,7 +409,7 @@
         $("route-title").textContent="ORC · Rev "+r.revision;
         $("revision").textContent=profile+" · Layout rev "+data.revision;
         status("Review only · "+(r.installed_match?"Installed match":"Proposed route")+
-          (r.holds?" · "+r.holds+(r.holds===1?" hold":" holds"):"")+" · No live data",r.holds?"":"ok");
+          (r.holds?" · "+r.holds+(r.holds===1?" hold":" holds"):"")+" · No execution",r.holds?"":"ok");
       } else status(loading?"Layout editor":saving?"Saved for next run":"Layout valid","ok");
     }catch(error){
       status(error.message||"Layout unavailable","error");

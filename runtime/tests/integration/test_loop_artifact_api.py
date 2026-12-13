@@ -29,6 +29,9 @@ async def test_existing_artifact_api_filters_loops_and_serves_frozen_files(tmp_p
     assert len(selected["executions"]) == 1
     assert all(item["loop_index"] == 0 for item in selected["artifacts"])
     metrics = next(item for item in selected["artifacts"] if item["name"].endswith("_metrics.json"))
+    assert metrics["output_group"] == "data" and metrics["source_kind"] == "snapshot"
+    assert metrics["execution_status"] == "completed" and metrics["modified_at"] > 0
+    assert next(a for a in selected["artifacts"] if a["name"] == "manifest.json")["output_group"] == "records"
     assert client.get(metrics["url"]).text == "0"
     retry = client.get("/api/runs/run-archive/artifacts", params={"loop_index": 1, "attempt_index": 2}).json()
     assert len(retry["executions"]) == 1
@@ -36,6 +39,30 @@ async def test_existing_artifact_api_filters_loops_and_serves_frozen_files(tmp_p
     assert client.get("/api/runs/run-archive/artifacts", params={"loop_index": -1}).status_code == 400
     empty = client.get("/api/runs/run-archive/artifacts", params={"loop_index": 100}).json()
     assert empty["artifacts"] == [] and empty["executions"] == []
+
+
+def test_live_and_review_use_one_catalog_without_relabeling_sources(tmp_path, monkeypatch):
+    from app import main
+    from utils.run_review_artifacts import artifact_index
+    run = tmp_path / "grouped"
+    (run / "review").mkdir(parents=True)
+    (run / "review/index.json").write_text("{}")
+    examples = {"cell.STL":"geometry", "build.gcode.3mf":"fabrication", "test.CSV":"data",
+                "force_displacement.svg":"figures", "report.pdf":"reports", "rollout.mp4":"media",
+                "events.jsonl":"records", "unknown.bin":"other"}
+    for name in examples:
+        (run / name).write_bytes(b"sample")
+    monkeypatch.setattr(main, "controller", SimpleNamespace(_deps=SimpleNamespace(run_root=tmp_path)))
+    client = TestClient(main.app)
+    live = client.get("/api/runs/grouped/artifacts").json()
+    replay = artifact_index(tmp_path, "grouped")
+    for result in [live, replay]:
+        assert {a["name"]:a["output_group"] for a in result["artifacts"] if a["name"] in examples} == examples
+        assert all(a["loop_index"] is None for a in result["artifacts"])
+    assert all(a["url"].startswith("/api/review/") for a in replay["artifacts"])
+    assert client.get(next(a["url"] for a in live["artifacts"] if a["name"] == "cell.STL")).content == b"sample"
+
+
 @pytest.mark.asyncio
 async def test_telemetry_resolves_the_selected_bridges_custom_archive_root(tmp_path, monkeypatch):
     from types import SimpleNamespace

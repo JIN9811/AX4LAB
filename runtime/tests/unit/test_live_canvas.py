@@ -62,15 +62,24 @@ async def test_illegal_card_never_persists(change, client):
 async def test_workspace_serves_editor_and_includes_all_assets_in_packages(client):
     from pathlib import Path
     async with client:
+        for start in ("/", "/ide"):
+            page = await client.get(start)
+            assert page.status_code == 200
+            assert 'href="/ide/live-canvas"' in page.text, start
         response = await client.get("/ide/live-canvas")
         assert response.status_code == 200
         manifest = json.loads((Path(__file__).parents[2] / "distribution-files.json").read_text())
         for name in ["live_canvas.css", "live_canvas.js", "live_cards.css", "live_cards.js"]:
             assert f"/static/{name}" in response.text
+            asset = await client.get(f"/static/{name}")
+            assert asset.status_code == 200 and asset.content, name
             assert "web/static/" + name in manifest["bound_resources"]
+            assert "web/static/" + name in manifest["sdist"]
         for source in ["app/live_card_registry.py", "app/live_canvas.py"]:
             assert source in manifest["wheel"]
         assert "web/templates/live_canvas.html" in manifest["bound_resources"]
+        for name in ("route_review.js", "live_presentation.js", "live_conversation.css"):
+            assert "web/static/" + name in manifest["bound_resources"]
 
 
 @pytest.mark.asyncio

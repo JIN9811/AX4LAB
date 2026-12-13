@@ -35,6 +35,7 @@ from time import monotonic
 
 import httpx
 
+from backends.chat_cards import CHAT_CARD_REQUEST
 from backends.llm_backend import BaseLLMBackend, LLMImageInput, LLMResponse, NativeToolRequest, openai_user_content
 from backends.nemoclaw_vllm_runtime import NemoClawVLLMRuntime
 from backends.endpoint_routes import is_loopback_url, resolve_endpoint, endpoint_token, endpoint_ref
@@ -387,7 +388,8 @@ class VLLMBackend(BaseLLMBackend):
         if response_format is not None:
             payload["response_format"] = response_format
         if tool_request is not None:
-            if response_format is not None or reference_check is not None:
+            if response_format is not None or (reference_check is not None and (
+                    tool_request is not CHAT_CARD_REQUEST or images or (metadata or {}).get("task_type") != "orchestrator_plan")):
                 raise ValueError("Native calls cannot replace a fixed response contract")
             tool_request.apply(payload)
         if metadata:

@@ -98,12 +98,25 @@ for supported endpoints and troubleshooting. These actions do not start an exper
 **Checkpoint:** you can return to the same run in Live without launching another
 workspace operation. Opening a page is not a stage-completion action.
 
+### Find evidence in Chat
+
+Use **Auto** for English or Korean questions. Ask “Find papers on gyroid lattices.” Chat can search when a public answer needs evidence or recent data. For “Compare our run with those papers,” review the public terms and select **Search**. The search service receives the terms, not your chat history or run. Never paste secrets. The selected language model still receives your message.
+
+- Choose **Web**, **Papers**, **Check DOI** or **arXiv ID** to send just the terms or identifier in the composer. The picker returns to Auto after use. Web requires Tavily or Serper; paper search uses Crossref, OpenAlex and arXiv. A DOI match confirms metadata, not conclusions. Check **Evidence** for the available snippet, abstract or excerpt. **Add to brief** appends the reference without submitting.
+- **Wiki** and **Workspaces** are available with a registered API too. To read manuals, recorded telemetry, agents, issues, run results or artifacts, use a local model from localhost. Recorded status is not a new device check.
+- For changes, edit the suggested request and select **Open in System**. For an experiment, **Open in ORC** fills Orchestrator / Ask. You can also choose **To System** or **To ORC** manually. Neither action sends, approves or runs anything. An occupied editor stays intact. System changes require a local model and remain subject to the existing review limits.
+
 ### Plan an experiment from Chat
 
-1. While Live is idle, ask a question in **Chat**. Select **Plan with ORC** under your message. Check the model and edit the question, conditions, references and unknowns. Only these fields enter the ORC record. References you type are unverified.
-2. **Create draft** opens **ORC → Graph**. Answer outstanding questions in ORC. Use **Recheck** to compare the review with current capabilities and Setup. A compiled graph may still lack an installed handler. Review the same revision in Runtime IDE. Neither action runs equipment.
+On the same computer, open Live in another browser and choose **History**. Wait for **Saved** before switching. Local browsers share one operator's conversations. Use **New chat** for a separate question or **Temporary chat** to skip history. A conflict? **Save as new chat** keeps both versions. History is separate from Memory. Files, direct searches and System are temporary.
+
+During text chat the model can suggest a **Research brief**, outline an **ORC plan**, or ask for one missing detail. **Add to message** fills the composer without sending. Suggestions leave your edits intact. Nothing goes to ORC until you select **Create draft**.
+
+1. In idle Live, open **Research brief** from Chat, ORC or Experimental Setup, or expand it in **Graph**. **Plan with ORC** under your Chat message fills in the question. Switching views in this tab keeps your edits. Check the model, question, conditions, references and unknowns. Typed references are unverified.
+2. **Create draft** sends only these four fields and shows the **ORC review** in place. Answer follow-up questions in ORC. **Recheck** compares the proposal with current capabilities and Setup. Use **Open graph** to inspect the route. A compiled graph may still lack an installed handler. Review the same revision in Runtime IDE. None of these actions runs equipment.
 3. Before changing the plan, choose **Keep alternative** and name it. **New alternative** starts an independent proposal and replaces the active draft. If Setup or evidence changes, recheck or request a fresh plan. Never reuse an earlier approval.
-4. **Export review** saves evidence without the question. **Compare file** imports it as unverified. Keep two to six reviews for **Export RPT** (Markdown). Times are for planning, not the experiment. Export before refreshing: the comparison tray is temporary; the latest checkpoint belongs to ORC.
+4. **Preview in Live Canvas** separates requested metrics from recorded values for the current cycle. **Unavailable** is not zero. Use **Return to ORC** to address holds. Recheck restored comparisons; they never restore an approval.
+5. **Export review** saves evidence without the question. **Compare file** imports it as unverified. Keep two to six reviews for **Export RPT** (Markdown). Times are for planning, not the experiment. The latest active checkpoint belongs to ORC.
 
 **Save brief** writes the four fields as plain text. With **Load brief**, review those fields and explicitly create a fresh draft. A brief never imports a graph, results or permissions.
 
@@ -237,6 +250,10 @@ compression or height return completed.
    mass used in SEA, and the actual integration/strain evidence.
 3. Select **BO → Report**. Check objective identity/direction and observation count.
 4. If a GP exists, inspect the 2D/3D mean, uncertainty, acquisition and next candidate.
+5. Open **ANL → Artifacts → Data** and search for the specimen ID or CSV filename.
+   Compare **Cycle** and **Attempt** before opening the file. **Folders** shows
+   the original paths; **All files** clears filters across the selected run.
+   In Live, the export icon saves a JSON index of the matches, not the files themselves.
 
 ![Analysis report with curve and performance evidence](../gui/assets/screenshots/2026-09-29/live-analysis.png)
 

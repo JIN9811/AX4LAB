@@ -58,3 +58,36 @@ test('conversation references join the index without duplicate URLs or invented 
   assert.equal(merged?.[1].agent,'analysis');
   assert.equal(merged?.[2].loop_index,null);
 });
+
+test('outputs span all folders, sorted by cycle and attempt with legacy last',()=>{
+  const rows = [...files, {...files[1],attempt_index:2,path:'other/b.csv',specimen_id:'piece-09'}];
+  const scope = {run:'one',loop:'all',agent:'all'};
+  const view = opts=>api.results(api.filterFiles(rows,scope),opts);
+  assert.deepEqual(view({group:'data'}),[rows[4],rows[1],rows[0],rows[3]]);
+  assert.deepEqual(view({attempt:'2',query:'PIECE'}),[rows[4]]);
+  assert.deepEqual(view({folder:'runtime/loops',query:'a.csv'}),[rows[0]]);
+  assert.deepEqual(view({folder:'runtime/loop'}),[]);
+  assert.deepEqual(view({group:'figures'}),[]);
+  assert.equal(api.groupOf({name:'test.gcode.3mf'}),'fabrication');
+  assert.equal(api.groupOf({name:'sample.STL'}),'geometry');
+  assert.equal(api.groupOf({name:'result.json'}),'records');
+});
+
+test('a replay or a foreign run cannot redirect a preview to a live file',()=>{
+  for(const path of ['%2e%2e/other.csv','../bad.csv','a%5cb','%2F..%2Fother.csv']){
+    assert.equal(api.safeUrl('/api/runs/one/artifact-file/'+path),'');
+  }
+  assert.equal(api.safeUrl('/api/runs/two/artifact-file/a.csv','one'),'');
+  assert.equal(api.safeUrl('/api/runs/one/artifact-file/a.csv','one',true),'');
+  assert.equal(api.safeUrl('/api/review/one/files/a.csv','one',true),'/api/review/one/files/a.csv');
+});
+
+test('a polling cycle tick does not reset an explicit all-history selection',()=>{
+  const e=new api.Explorer({addEventListener(){}});e.render=()=>{};
+  const context={run:'one',loop:0,agent:'analysis',includeHistory:true,files,label:x=>x};
+  e.update(context);e.scope.loop='0';e.folder='runtime';e.selected=files[0].path;
+  e.update({...context,loop:1});
+  assert.equal(e.folder,'runtime');assert.equal(e.scope.loop,'0');assert.equal(e.selected,files[0].path);
+  e.update({...context,agent:'design'});
+  assert.equal(e.selected,null);
+});

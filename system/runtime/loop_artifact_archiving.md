@@ -14,6 +14,10 @@ scope:
 summary: Run, loop, agent, and invocation-scoped evidence storage with compatible legacy artifact access.
 source_of_truth:
   - runtime/utils/agent_artifact_archive.py
+  - runtime/utils/artifact_catalog.py
+  - runtime/utils/run_review_artifacts.py
+  - runtime/web/static/artifact_catalog.js
+  - runtime/web/static/artifact_explorer.js
   - runtime/utils/rollout_artifact_stream.py
   - runtime/agents
   - runtime/app/bootstrap.py
@@ -23,7 +27,7 @@ source_of_truth:
   - runtime/device_bridges/lerobot_bridge.py
   - runtime/web/static/runtime_ide.js
   - runtime/web/static/planning.js
-last_verified: 2026-09-06
+last_verified: 2026-12-13
 verified_against: working-tree
 related_docs:
   - system/agents/README.md
@@ -81,26 +85,32 @@ results whose loop ownership is unknown.
 
 ### Live GUI file explorer
 
-The Artifacts view projects the existing run artifact index into a folder tree
-and file list. Live GUI opens it for the selected agent across all indexed loops
-(`includeHistory=true`); an explicit loop filter narrows that scope. Switching
-agent/run context resets the default scope. Manual folder
-and filter choices survive ordinary polling. **All files** includes other agents
-and unowned legacy files without assigning them a synthetic loop or agent.
+**Artifacts → Outputs** opens the selected agent's files across cycles, newest
+cycle first. Select a category, then search by filename, path, specimen or
+execution ID. All search terms must match. Use **Folders** to browse the actual
+directory tree, including nested files. **All files** clears filters in this
+session; **Reset** returns to the current session and agent. Session choices
+come from the active run and loaded conversation, not the entire filesystem.
 
-Session selection covers the active run and run IDs referenced by the loaded
-conversation, not a filesystem-wide run catalog. The tree preserves actual
-`runtime/loops/loop-*/<agent>/attempt-*` paths and optional child directories.
-Readable file labels suppress archive hash prefixes; original paths and filenames
-remain available. Existing artifact URLs serve image, bounded text/JSON and CSV
-table previews, with original-file and download links. Large text and other binary
-formats remain available through those links. CSV previews show at most 100 data
-rows and 40 columns; no source data is modified. Conversation artifact links join
-the same explorer under the display-only **Linked references** folder when their
-URL is not already indexed. Embedded BO results appear as JSON records in that
-folder, not newly written files. Missing loop ownership remains unknown and is
-visible under All loops, never assigned to the current loop. No execution,
-storage, or archive API is replaced.
+- **Identity:** selection is keyed by run and original relative path, not by the
+  readable label. A new cycle does not reset the all-history view. Unassigned
+  legacy files are never attributed to the current cycle.
+- **Catalog:** `utils/artifact_catalog.py` reads execution manifests once per Live
+  listing. Live and Replay share classification (data, charts/images, geometry,
+  print files, reports, recordings, logs/records, other) but keep separate file
+  access rules. Source distinguishes an invocation record, copied snapshot,
+  derived output, stream and run-level file. No file is moved or renamed.
+- **Browser:** `web/static/artifact_catalog.js` projects the list, including old
+  indexes and linked conversation references. Embedded BO results are displayed
+  as JSON, not written to disk. `artifact_explorer.js` handles navigation and
+  previews. Arrow keys move the focused file; Escape closes the preview.
+- **Limits:** the list shows 80 entries per page. Text previews stop at 1 MiB;
+  CSV tables show at most 100 data rows and 40 columns. Open or download the
+  original to inspect all contents.
+- **Export:** Live exports the full filtered list as `ax4lab.output_index.v1`
+  JSON, using one-based cycle numbers. This is metadata, not a backup. Replay
+  uses only review URLs and the selected session's inventory, which may include
+  files produced after the selected event. It cannot refresh from Live.
 
 Knowledge delivery now retains separate content-free citation receipts, scoped
 to the available consumer/run/loop/attempt identity. These do not replace the
@@ -235,8 +245,10 @@ Existing endpoint: `GET /api/runs/{run_id}/artifacts`.
 | `agent=analysis_agent` | Only that agent |
 | `attempt_index=2` | Only the second invocation; positive integer |
 
-The response retains `artifacts` and adds `executions`. Artifact items include
-loop, agent, attempt, execution, specimen, and archive-status fields. Existing
+The response contains `artifacts` and `executions`. Artifact items include
+loop, agent, attempt, execution, specimen and archive status. The catalog adds
+`output_group`, `source_kind`, `execution_status` and `modified_at` (Unix seconds).
+Modification time describes the stored file, not when a measurement occurred. Existing
 `url`, `download_url`, `artifact_id`, and compatibility routes still work.
 Negative loop indices and nonpositive attempts are rejected; an absent loop
 returns an empty list, never the current loop as a fallback. Unknown legacy

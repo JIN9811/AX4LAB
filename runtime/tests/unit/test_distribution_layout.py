@@ -83,10 +83,14 @@ def test_source_maintenance_receipts_are_separate_and_validated():
 
 def test_live_and_workspace_resources_ship_with_their_templates():
     selection = json.loads((RUNTIME / 'distribution-files.json').read_text())
+    assert 'utils/artifact_catalog.py' in selection['wheel']
     assert {'app/live_conversation.py', 'app/system_changes.py', 'knowledge/chat_memory.py'} <= set(selection['wheel'])
+    for target in ('sdist', 'wheel'):
+        assert {'app/chat_evidence.py', 'backends/chat_cards.py', 'knowledge/chat_research.py'} <= set(selection[target])
     resources = set(selection['bound_resources'])
     for template, assets in {
-        'planning': ['live_conversation.js', 'live_conversation.css', 'live_frame.js', 'live_frame.css'],
+        'planning': ['live_conversation.js', 'live_conversation.css', 'live_frame.js', 'live_frame.css',
+                     'artifact_catalog.js', 'artifact_explorer.js', 'artifact_explorer.css'],
         'index': ['operator_interaction.js'],
         'runtime_ide': ['operator_interaction.js', 'runtime_workbench.js', 'runtime_workbench.css'],
         'windows_equipment': ['knowledge_source_upload.js', 'knowledge_source_upload.css'],

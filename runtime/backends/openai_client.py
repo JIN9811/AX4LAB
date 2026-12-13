@@ -28,6 +28,7 @@ from typing import Any, Callable
 
 import httpx
 
+from backends.chat_cards import CHAT_CARD_REQUEST
 from backends.llm_backend import BaseLLMBackend, LLMImageInput, LLMResponse, NativeToolRequest, openai_user_content
 from backends.endpoint_routes import resolve_endpoint, endpoint_token
 OPENAI_MAX_COMPLETION_TOKENS_BY_TASK = {
@@ -150,7 +151,8 @@ class OpenAIBackend(BaseLLMBackend):
         if response_format is not None:
             payload["response_format"] = response_format
         if tool_request is not None:
-            if response_format is not None or reference_check is not None:
+            if response_format is not None or (reference_check is not None and (
+                    tool_request is not CHAT_CARD_REQUEST or images or (metadata or {}).get("task_type") != "orchestrator_plan")):
                 raise ValueError("Native calls cannot replace a fixed response contract")
             tool_request.apply(payload)
         if self._reasoning_effort:

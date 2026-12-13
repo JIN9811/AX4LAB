@@ -38,14 +38,14 @@ def test_invalid_contract_cannot_add_inputs_actions_or_executable_content(raw):
 
 @pytest.fixture
 def runtime(controller, tmp_path, monkeypatch):
-    from app import bootstrap
+    # Patch only the per-test controller, not the import-time singleton. Other
+    # planning tests need the original dependencies after this fixture exits.
+    from app import main as api
     from agents.core.knowledge.agent import KnowledgeAgent
     from agents.module_discovery import discover_agent_modules
     from mcp_tools.tool_registry import ToolRegistry
     controller._deps.agent_context.primary_backends = {"openai": SimpleNamespace(_base_url="")}
     controller._deps.agent_context.tools = ToolRegistry()
-    monkeypatch.setattr(bootstrap, "load_runtime", lambda: controller)
-    from app import main as api
     monkeypatch.setattr(api, "controller", controller)
     controller._deps.agent_registry.register(KnowledgeAgent())
     for module in discover_agent_modules():

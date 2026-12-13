@@ -38,7 +38,10 @@ test("Live Canvas edits the next view without contacting a device", async t=>{
         const data=JSON.parse(execFileSync(python,['-B','-c',script,memory,'GET'],{encoding:'utf8'}));
         const stages=['equipment','analysis','guardian'].map(owner=>({owner,stage:owner}));
         data.catalog=Object.fromEntries(stages.map(({owner})=>[owner,data.catalog[owner]]));
-        return route.fulfill({json:{...data,review:{revision:3,installed_match:false,holds:1,stages}}});
+        return route.fulfill({json:{...data,review:{revision:3,installed_match:false,holds:1,stages,
+          hold_codes:['installed_graph'],metrics:[{metric:'peak_force_n',unit:'N'},{metric:'mass_g',unit:'g'}],
+          operations:[{stage:'analysis',operation:'measure_force'}],
+          recorded:{peak_force_n:31.2},cycle:2,bindings:[],setup:[]}}});
       }
       if(["/api/live-canvas","/api/live-canvas/validate"].includes(p)){
         const payload=execFileSync(python,['-B','-c',script,memory,req.method()],{input:req.postData()||'',encoding:'utf8'});
@@ -140,6 +143,11 @@ test("Live Canvas edits the next view without contacting a device", async t=>{
   assert.match(await el('#message').innerText(),/Review only/);
   await el('#agent').selectOption('analysis');
   await card('measured_response').waitFor();
+  assert.match(await el('#review-info').innerText(),/Installed graph differs/);
+  assert.match(await el('#review-info').innerText(),/Recorded.*31.2 N/);
+  assert.match(await el('#review-info').innerText(),/mass_g: Unavailable/);
+  assert.match(await el('#review-info').innerText(),/measure_force/);
+  assert.equal(await el('#review-info a').getAttribute('href'),'/live#live-route-planning');
   assert.ok(await el('#route-stages').evaluate(n=>n.scrollWidth<=n.clientWidth));
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   await shot('review-phone');
