@@ -28,16 +28,19 @@ from utils.agent_artifact_archive import record_tool_artifact
 ToolHandler = Callable[[dict[str, Any]], dict[str, Any]]
 
 
+DeviceKey = str | Callable[[dict[str, Any]], str]
+
+
 class ToolRegistry:
     """Runtime registry for pluggable tools."""
 
     def __init__(self, job_queue: DeviceJobQueue | None = None) -> None:
         self._tools: dict[str, ToolHandler] = {}
-        self._tool_devices: dict[str, str] = {}
+        self._tool_devices: dict[str, DeviceKey] = {}
         self._resources: dict[str, Any] = {}
         self._job_queue = job_queue or DeviceJobQueue()
 
-    def register(self, name: str, handler: ToolHandler, *, device: str | None = None) -> None:
+    def register(self, name: str, handler: ToolHandler, *, device: DeviceKey | None = None) -> None:
         """Register or replace a tool handler."""
         self._tools[name] = handler
         if device:
@@ -64,8 +67,9 @@ class ToolRegistry:
         record_tool_artifact("tool_started", name, archived)
         try:
             if name in self._tool_devices:
+                device = self._tool_devices[name]
                 result = self._job_queue.submit_sync(
-                    device=self._tool_devices[name],
+                    device=device(normalized) if callable(device) else device,
                     tool_name=name,
                     handler=self._tools[name],
                     payload=normalized,
