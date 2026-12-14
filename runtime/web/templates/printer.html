@@ -195,26 +195,30 @@ Modification guide:
 
       <section class="equipment-setup-grid printer-setup-grid bambu-workspace-grid">
         <article class="panel printer-workspace-part">
-          <h2>Bridge Connection</h2>
-          <p class="hint">
-            Bambu 연결정보는 <code>memory/bambu_connection.json</code>에 저장됩니다. Access code는 표시하지 않고,
-            새 값을 입력한 경우에만 덮어씁니다. Prusa는 별도 profile 선택 시 기존 adapter로 전환됩니다.
-          </p>
+          <h2>Printer fleet</h2>
           <div class="printer-subsection">
-            <h3>Printer Fleet Selection</h3>
-            <p class="hint">Bambu Lab X2D가 기본값입니다. 다른 장비는 자동 대체가 아니라 명시 선택으로만 active profile이 됩니다.</p>
             <div class="lerobot-form-grid">
-              <label>
-                Active Printer Profile
-                <select id="printer-fleet-profile-input" class="text-input"></select>
-              </label>
+              <label>Printer<select id="printer-fleet-profile-input" class="text-input"></select></label>
+              <label>Assignment<select id="fleet-policy" class="text-input">
+                <option value="fixed">Fixed</option><option value="auto">Auto · approved printers</option>
+              </select></label>
+              <label>Label<input id="fleet-label" class="text-input" maxlength="100" /></label>
+              <label>Pickup station<input id="fleet-station" class="text-input" maxlength="96" /></label>
+              <label>Protocol<select id="fleet-protocol" class="text-input"><option value="bambu_lan_v1">Bambu LAN · MQTT / FTPS</option></select></label>
+              <label>Priority<input id="fleet-priority" class="text-input" type="number" min="0" max="999" value="10" /></label>
             </div>
-            <div class="button-row">
-              <button id="btn-printer-fleet-save" class="btn primary" type="button">Set Active Printer</button>
+            <div id="fleet-allowed" hidden></div>
+            <div class="button-row" style="flex-wrap:wrap">
+              <button id="btn-printer-fleet-save" class="btn primary" type="button">Apply</button>
+              <button id="fleet-new" class="btn" type="button">New printer</button>
+              <button id="fleet-edit" class="btn" type="button">Save details</button>
+              <button id="fleet-verify" class="btn" type="button">Verify</button>
+              <button id="fleet-disable" class="btn" type="button">Disable</button>
             </div>
+            <div id="fleet-feedback" role="status" class="hint"></div>
           </div>
           <div class="printer-subsection">
-            <h3>Bambu LAN Connection</h3>
+            <h3>LAN connection</h3>
             <div class="lerobot-form-grid">
               <label>
                 Host / IP
@@ -293,7 +297,7 @@ Modification guide:
             <div>
               <span class="status-title">Selected Profiles</span>
               <strong id="printer-fleet-summary">Loading</strong>
-              <p id="printer-fleet-detail" class="hint">Bambu is default; Prusa is explicit selection only.</p>
+              <p id="printer-fleet-detail" class="hint">Select a registered printer.</p>
             </div>
           </div>
         </article>
@@ -603,6 +607,6 @@ Modification guide:
     </main>
 
     <script src="/static/printer_video_visibility.js?v=20260923-reconnect-1" defer></script>
-    <script src="/static/printer.js?v=20261212-target" defer></script>
+    <script src="/static/printer.js?v=20261215-fleet" defer></script>
   </body>
 </html>

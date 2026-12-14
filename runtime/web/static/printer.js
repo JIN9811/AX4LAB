@@ -273,11 +273,16 @@ function writeLog(data) {
 }
 
 async function apiJson(url, options = {}) {
+  const generation = fleetGeneration;
+  const selected = lastFleetPayload.active_profile_id;
   const response = await fetch(url, {
-    headers: { "Content-Type": "application/json", ...(options.headers || {}) },
+    headers: { "Content-Type": "application/json", ...(selected ? {"X-Printer-Id": selected} : {}), ...(options.headers || {}) },
     ...options,
   });
   const data = await response.json();
+  if (generation !== fleetGeneration) throw Error("Printer selection changed");
+  if (selected && data.selected_printer?.profile_id && data.selected_printer.profile_id !== selected &&
+      url !== "/api/printer/fleet") throw Error("Printer changed; reload this page.");
   if (!response.ok) {
     throw new Error(data.detail || data.message || `HTTP ${response.status}`);
   }
@@ -455,6 +460,92 @@ function fillConnection(connection) {
   if (connectionDeveloperModeInput) connectionDeveloperModeInput.checked = Boolean(data.developer_mode_confirmed);
 }
 
+const fleetField = id => document.getElementById("fleet-" + id);
+let newInstance = false;
+let fleetGeneration = 0;
+const selectedInstance = () => lastFleetPayload.available_printers?.find(row => row.profile_id === fleetProfileInput.value);
+
+function showInstance() {
+  const row = selectedInstance();
+  if (!row) return;
+  newInstance = false;
+  fleetField("label").value = row.label;
+  fleetField("station").value = row.station || "";
+  fleetField("priority").value = row.priority ?? 10;
+  fleetField("disable").textContent = row.enabled ? "Disable" : "Enable";
+  fleetField("feedback").textContent = row.profile_id !== lastFleetPayload.active_profile_id
+    ? "Apply to load this printer’s connection." : row.verified ? "Verified" : "Not verified";
+  fleetField("new").textContent = "New printer";
+  btnFleetSave.disabled = !row.enabled;
+  btnConnectionSave.disabled = row.profile_id !== lastFleetPayload.active_profile_id;
+}
+
+function renderPolicy(data) {
+  fleetField("policy").value = data.policy || "fixed";
+  fleetField("allowed").hidden = data.policy !== "auto";
+  fleetField("allowed").replaceChildren(...data.available_printers.map(row => {
+    const label = document.createElement("label");
+    const check = document.createElement("input");
+    check.type = "checkbox";
+    check.value = row.profile_id;
+    check.disabled = !(row.enabled && row.verified);
+    check.checked = !check.disabled && !!data.allowed_profile_ids?.includes(row.profile_id);
+    label.style.cssText = "display:flex;align-items:center;gap:8px;padding:4px 0";
+    check.style.width = "auto";
+    label.append(check, document.createTextNode(" " + row.label + " · " + row.profile_id.slice(-6)));
+    return label;
+  }));
+  showInstance();
+}
+
+async function changeInstance(action) {
+  try {
+    const row = selectedInstance();
+    if (newInstance && action !== "edit") throw Error("Save the new printer first.");
+    const data = newInstance ? { ...readConnection(), protocol: fleetField("protocol").value }
+      : { profile_id: row.profile_id, revision: row.revision };
+    if (action === "edit") Object.assign(data, {label: fleetField("label").value.trim(),
+      station: fleetField("station").value.trim(), priority: Number(fleetField("priority").value)});
+    if (action === "disable") data.enabled = !row.enabled;
+    if (!newInstance && action === "edit" && !data.label) throw Error("Enter a label.");
+    const url = action === "verify" ? "verify" : "instances";
+    const saved = await apiJson("/api/printer/fleet/" + url, {method: "POST", body: JSON.stringify(data)});
+    const wasNew = newInstance;
+    newInstance = false;
+    connectionAccessCodeInput.value = "";
+    await refreshFleet();
+    if (wasNew) await refreshConnection();
+    fleetProfileInput.value = saved.profile_id;
+    showInstance();
+    fleetField("feedback").textContent = wasNew ? "Registered. Apply to use this printer." : action === "verify" ? "Verified" : "Saved";
+  } catch (err) { fleetField("feedback").textContent = err.message; }
+}
+
+fleetProfileInput.addEventListener("change", () => {
+  if (newInstance) refreshConnection().catch(err => writeLog({error: err.message}));
+  showInstance();
+});
+fleetField("policy").addEventListener("change", () => {
+  fleetField("allowed").hidden = fleetField("policy").value !== "auto";
+});
+fleetField("new").addEventListener("click", () => {
+  if (newInstance) { window.location.reload(); return; }
+  fleetGeneration++;
+  newInstance = true;
+  fillConnection({});
+  connectionAccessCodeInput.value = "";
+  fleetField("label").value = "";
+  fleetField("station").value = "";
+  fleetField("priority").value = 10;
+  fleetField("new").textContent = "Cancel";
+  btnConnectionSave.disabled = btnFleetSave.disabled = true;
+  fleetField("feedback").textContent = "Enter a label, station and LAN connection, then Save details.";
+  fleetField("label").focus();
+});
+for (const action of ["edit", "disable", "verify"]) {
+  fleetField(action).addEventListener("click", () => changeInstance(action));
+}
+
 function renderFleet(data) {
   const incoming = data && typeof data === "object" ? data : {};
   const merged = {
@@ -478,7 +569,7 @@ function renderFleet(data) {
     fleetProfileInput.innerHTML = printers
       .map((item) => {
         const id = escapeHtml(item.profile_id || "");
-        const label = escapeHtml(`${item.label || item.profile_id || "Printer"} (${item.provider || "unknown"})`);
+        const label = escapeHtml(`${item.label || item.profile_id || "Printer"} · ${item.profile_id.slice(-6)}${item.enabled ? "" : " (off)"}`);
         return `<option value="${id}">${label}</option>`;
       })
       .join("");
@@ -1405,6 +1496,8 @@ async function refreshConnection() {
 async function refreshFleet() {
   const data = await apiJson("/api/printer/fleet");
   renderFleet(data);
+  fleetProfileInput.value = data.active_profile_id;
+  renderPolicy(data);
   writeLog(data);
   return data;
 }
@@ -1512,12 +1605,15 @@ async function saveFleetSelection() {
   setBusy(btnFleetSave, true);
   setDotState(statusDot, "busy");
   try {
+    fleetGeneration++;
     const profileId = fleetProfileInput ? fleetProfileInput.value : "";
     const data = await apiJson("/api/printer/fleet", {
       method: "POST",
-      body: JSON.stringify({ profile_id: profileId }),
+      body: JSON.stringify({ profile_id: profileId, policy: fleetField("policy").value,
+        allowed_profile_ids: Array.from(fleetField("allowed").querySelectorAll("input:checked"), el => el.value) }),
     });
     renderFleet(data);
+    renderPolicy(data);
     await refreshConnection();
     await refreshProfile();
     await refreshStatus("live");
@@ -1525,6 +1621,7 @@ async function saveFleetSelection() {
     writeLog(data);
   } catch (err) {
     setDotState(statusDot, "warn");
+    fleetField("feedback").textContent = err.message;
     writeLog({ ok: false, error: err.message, tool: "printer.fleet" });
   } finally {
     setBusy(btnFleetSave, false);

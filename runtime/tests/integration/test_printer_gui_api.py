@@ -146,7 +146,7 @@ def test_printer_gui_route_loads() -> None:
     assert "btn-printer-start-publish" in response.text
     assert "/static/printer.js" in response.text
     assert "fallback이 아니라" not in response.text
-    assert "자동 대체가 아니라" in response.text
+    assert all(control in response.text for control in ("fleet-policy", "fleet-new", "fleet-allowed", "fleet-verify"))
     assert "Save Autoejection Gate" not in response.text
 
 

@@ -18616,7 +18616,7 @@ async function refreshLivePrinterVideoStatus() {
   livePrinterVideoStatusInFlight = request;
   request.promise = (async () => {
     try {
-      const result = await fetchJsonOrThrowWithTimeout("/api/printer/video-status", {}, 15000);
+      const result = await fetchJsonOrThrowWithTimeout("/api/printer/video-status?assigned=1", {}, 15000);
       if (request !== livePrinterVideoStatusInFlight || (scope !== null && scope !== liveScopeKey())) return null;
       return result;
     } catch (err) {

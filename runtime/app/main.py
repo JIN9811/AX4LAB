@@ -1340,10 +1340,22 @@ class PrinterConnectionRequest(BaseModel):
     developer_mode_confirmed: bool = False
 
 
+class FleetInstanceRequest(PrinterConnectionRequest):
+    profile_id: str = ""
+    protocol: Literal["bambu_lan_v1"] = "bambu_lan_v1"
+    label: str = Field(default="", max_length=100)
+    priority: int = Field(default=10, ge=0, le=999)
+    station: str = Field(default="", max_length=96)
+    enabled: bool = True
+    revision: int | None = None
+
+
 class PrinterFleetSelectionRequest(BaseModel):
     """Request body for explicit selected-printer profile changes."""
 
     profile_id: str = Field(..., min_length=1)
+    policy: Literal["fixed", "auto"] = "fixed"
+    allowed_profile_ids: list[str] = Field(default_factory=list)
 
 
 class PrinterAutoejectionTestRequest(BaseModel):
@@ -2470,7 +2482,7 @@ async def _probe_bambu_http_artifact_fetch(
 
 def _selected_print_profile(manager: PrinterDeviceBridgeManager) -> dict[str, object]:
     """Return print defaults adapted to the selected printer provider without mutating memory."""
-    profile = load_prusa_print_profile(path=RUNTIME_PATHS.memory_root / "prusa_print_profile.json")
+    profile = load_prusa_print_profile(path=manager.profile_root() / "prusa_print_profile.json")
     selected_profile, _reason = manager.fleet_selection()
     return adapt_print_profile_for_provider(profile, selected_profile.provider)
 
@@ -14897,10 +14909,20 @@ async def post_windows_equipment_request_log(req: WindowsBridgeRequestLogRequest
     return result
 
 
+def _printer_monitor(assigned=False):
+    manager = _printer_bridge_manager()
+    if assigned:
+        binding = (controller._state.run_metadata.get("specimen_result") or {}).get("device_assignment")
+        if binding:
+            from device_bridges.printer_fleet.dispatch import bound_manager
+            return bound_manager(manager, binding)
+    return manager
+
+
 @app.get("/api/printer/status")
 async def get_printer_status(mode: Literal["live", "test"] = "live", emit: bool = False) -> dict[str, object]:
     """Return selected-printer fleet/device status for GUI display."""
-    manager = _printer_bridge_manager()
+    manager = _printer_monitor(emit)
     health = await asyncio.to_thread(
         manager.prepare,
         {
@@ -14937,7 +14959,7 @@ async def get_printer_status(mode: Literal["live", "test"] = "live", emit: bool 
         },
         "slicer": _selected_printer_slicer_payload(manager, _printer_workflow().config),
         "profile": profile,
-        "profile_path": str(RUNTIME_PATHS.memory_root / "prusa_print_profile.json"),
+        "profile_path": str(manager.profile_root() / "prusa_print_profile.json"),
         "device_screen": health.get("device_screen", {}),
         "preprint_gate": health.get("preprint_gate", {}),
         "operator_actions": health.get("operator_actions", []),
@@ -14959,10 +14981,15 @@ async def get_printer_status(mode: Literal["live", "test"] = "live", emit: bool 
 
 
 @app.get("/api/printer/video-status")
-async def get_printer_video_status() -> dict[str, object]:
+async def get_printer_video_status(assigned: bool = False) -> dict[str, object]:
     """Probe selected Bambu live-view readiness without exposing access-code secrets."""
-    manager = await asyncio.to_thread(_printer_bridge_manager)
-    return _sanitize_bambu_video_payload(await asyncio.to_thread(manager.video_status, {}))
+    manager = await asyncio.to_thread(_printer_monitor, assigned)
+    payload = _sanitize_bambu_video_payload(await asyncio.to_thread(manager.video_status, {}))
+    if assigned:
+        for key in ("proxy_url", "snapshot_url"):
+            if payload.get(key):
+                payload[key] += "?assigned=1"
+    return payload
 
 
 def _sanitize_bambu_video_payload(payload: dict[str, object]) -> dict[str, object]:
@@ -15145,9 +15172,9 @@ def _capture_bambu_video_frame_bytes(manager: PrinterDeviceBridgeManager) -> byt
 
 
 @app.get("/api/printer/video-frame.jpg")
-async def get_printer_video_frame() -> Response:
+async def get_printer_video_frame(assigned: bool = False) -> Response:
     """Return one Bambu camera frame as JPEG for reliable browser preview cards."""
-    manager = await asyncio.to_thread(_printer_bridge_manager)
+    manager = await asyncio.to_thread(_printer_monitor, assigned)
     frame_bytes = await asyncio.to_thread(_capture_bambu_video_frame_bytes, manager)
     return Response(
         content=frame_bytes,
@@ -15157,9 +15184,9 @@ async def get_printer_video_frame() -> Response:
 
 
 @app.get("/api/printer/video-stream.mjpeg")
-async def get_printer_video_stream(request: Request) -> StreamingResponse:
+async def get_printer_video_stream(request: Request, assigned: bool = False) -> StreamingResponse:
     """Proxy selected Bambu RTSPS live view as MJPEG for the browser device panel."""
-    manager = await asyncio.to_thread(_printer_bridge_manager)
+    manager = await asyncio.to_thread(_printer_monitor, assigned)
     if _local_monitor_client(request):
         from fastapi.responses import RedirectResponse
         config = await asyncio.to_thread(_bambu_video_config, manager)
@@ -15193,11 +15220,37 @@ async def post_printer_fleet(req: PrinterFleetSelectionRequest) -> dict[str, obj
     """Persist the active printer profile without enabling automatic fallback."""
     manager = _printer_bridge_manager()
     try:
-        return manager.save_fleet_selection(req.profile_id)
+        from device_bridges.printer_fleet.management import save_policy
+        return save_policy(manager, req.profile_id, req.policy, req.allowed_profile_ids)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+def _edit_instance(req, *, verify=False, connection=False):
+    from device_bridges.printer_fleet.management import Conflict, change
+    try:
+        key = change(_printer_bridge_manager(), req, verify=verify, connection=connection)
+        return {"ok": True, "profile_id": key}
+    except Conflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except (ValueError, KeyError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/printer/fleet/instances")
+async def post_fleet_instance(req: FleetInstanceRequest):
+    fields = req.model_dump(exclude_unset=True)
+    if req.profile_id and req.revision is None:
+        raise HTTPException(status_code=409, detail="Expected printer revision")
+    fields["protocol"] = req.protocol
+    return _edit_instance(fields)
+
+
+@app.post("/api/printer/fleet/verify")
+async def verify_fleet_instance(req: FleetInstanceRequest):
+    return await asyncio.to_thread(_edit_instance, req.model_dump(exclude_unset=True), verify=True)
 
 
 @app.get("/api/printer/connection")
@@ -15213,29 +15266,17 @@ async def get_printer_connection() -> dict[str, object]:
 
 
 @app.post("/api/printer/connection")
-async def post_printer_connection(req: PrinterConnectionRequest) -> dict[str, object]:
+async def post_printer_connection(req: PrinterConnectionRequest, request: Request) -> dict[str, object]:
     """Persist selected-printer bridge connection memory from the 3D GUI."""
     manager = _printer_bridge_manager()
     selected_profile, _reason = manager.fleet_selection()
     if selected_profile.provider == "bambulab_x2d":
         memory = BambuConnectionMemory(selected_profile.connection_memory_path)
-        memory.save_from_payload(
-            {
-                "host": req.host.strip(),
-                "model": req.model.strip() or "Bambu Lab X2D",
-                "serial": req.serial.strip(),
-                "printer_name": req.printer_name.strip(),
-                "lan_mode_confirmed": req.lan_mode_confirmed,
-                "developer_mode_confirmed": req.developer_mode_confirmed,
-                "auth": {
-                    "mode": "lan_access_code",
-                    "username": req.username.strip() or "bblp",
-                    "access_code": req.access_code or req.password,
-                },
-                "mqtt_port": 8883,
-                "ftps_port": 990,
-            }
-        )
+        expected = request.headers.get("x-printer-id")
+        if expected and selected_profile.profile_id != expected:
+            raise HTTPException(status_code=409, detail="Active printer changed")
+        _edit_instance({**req.model_dump(), "profile_id": selected_profile.profile_id,
+                        "revision": selected_profile.revision}, connection=True)
         return {
             "ok": True,
             "connection": memory.redacted(),
@@ -15298,7 +15339,7 @@ async def post_printer_upload_path_probe(req: PrinterUploadPathProbeRequest) -> 
 def _priority_project_file_draft(manager, req, **kwargs):
     root = getattr(manager, "repo_root", resolve_path("."))
     try:
-        policy = load_priority(path=(RUNTIME_PATHS.memory_root / "bambu_material_priority.json"))
+        policy = load_priority(path=(manager.profile_root() / "bambu_material_priority.json"))
     except (OSError, ValueError):
         return {"ok": False, "failure_code": "BAMBU_MATERIAL_PRIORITY_INVALID", "will_publish": False, "start_enabled": False}
     selection = {"ok": True, "enabled": False}
@@ -16605,7 +16646,7 @@ async def post_printer_bambu_slice_artifact(req: PrinterBambuSliceArtifactReques
             "start_enabled": False,
         }
     runner = BambuStudioSlicerRunner(manager.config.slicer, repo_root=RUNTIME_PATHS.repository_root, paths=RUNTIME_PATHS)
-    placement = req.specimen_placement.model_dump() if req.specimen_placement is not None else load_prusa_print_profile(path=RUNTIME_PATHS.memory_root / "prusa_print_profile.json").get("specimen_placement")
+    placement = req.specimen_placement.model_dump() if req.specimen_placement is not None else load_prusa_print_profile(path=manager.profile_root() / "prusa_print_profile.json").get("specimen_placement")
     result = runner.slice(
         source_path=req.source_path,
         specimen_placement=placement,
@@ -16882,7 +16923,7 @@ async def post_printer_bambu_prestart_check(req: PrinterBambuPrestartCheckReques
                 "message": "Provide a source STL/3MF or an existing sliced artifact path.",
             }
 
-    placement = req.specimen_placement.model_dump() if req.specimen_placement is not None else load_prusa_print_profile(path=RUNTIME_PATHS.memory_root / "prusa_print_profile.json").get("specimen_placement")
+    placement = req.specimen_placement.model_dump() if req.specimen_placement is not None else load_prusa_print_profile(path=manager.profile_root() / "prusa_print_profile.json").get("specimen_placement")
     # Retain the effective machine area proven by this slice, rather than
     # reinterpreting a custom profile against the default X2D region.
     sliced_placement_check = slice_result.get("placement_validation") or {}
@@ -17077,7 +17118,7 @@ async def get_bambu_http_artifact(token: str, filename: str) -> FileResponse:
 async def get_printer_material_priority() -> dict[str, object]:
     manager = _printer_bridge_manager()
     try:
-        return {"ok": True, "priority": load_priority(path=(RUNTIME_PATHS.memory_root / "bambu_material_priority.json"))}
+        return {"ok": True, "priority": load_priority(path=(manager.profile_root() / "bambu_material_priority.json"))}
     except (ValueError, OSError) as exc:
         raise HTTPException(status_code=409, detail="BAMBU_MATERIAL_PRIORITY_INVALID") from exc
 
@@ -17088,7 +17129,7 @@ async def post_printer_material_priority(req: MaterialPriority) -> dict[str, obj
     profile, _reason = manager.fleet_selection()
     if profile.provider != "bambulab_x2d":
         raise HTTPException(status_code=400, detail="BAMBU_MATERIAL_PRIORITY_NOT_APPLICABLE")
-    return {"ok": True, "priority": save_priority(req.model_dump(), path=(RUNTIME_PATHS.memory_root / "bambu_material_priority.json")), "will_publish": False}
+    return {"ok": True, "priority": save_priority(req.model_dump(), path=(manager.profile_root() / "bambu_material_priority.json")), "will_publish": False}
 
 
 @app.get("/api/printer/profile")
@@ -17102,7 +17143,7 @@ async def get_printer_profile() -> dict[str, object]:
     return {
         "ok": True,
         "profile": profile,
-        "profile_path": str(RUNTIME_PATHS.memory_root / "prusa_print_profile.json"),
+        "profile_path": str(manager.profile_root() / "prusa_print_profile.json"),
         "selected_printer": manager._selected_printer_payload(selected_profile, selection_reason),
         "connection_memory_path": str(selected_profile.connection_memory_path),
         "live_gates": _selected_printer_profile_live_gates(manager, config),
@@ -17117,13 +17158,13 @@ async def post_printer_profile(req: PrinterProfileRequest) -> dict[str, object]:
     manager = _printer_bridge_manager()
     workflow = _printer_workflow()
     config = workflow.config
-    profile = save_prusa_print_profile(req.model_dump(), path=RUNTIME_PATHS.memory_root / "prusa_print_profile.json")
+    profile = save_prusa_print_profile(req.model_dump(), path=manager.profile_root() / "prusa_print_profile.json")
     profile = _selected_print_profile(manager)
     selected_profile, selection_reason = manager.fleet_selection()
     return {
         "ok": True,
         "profile": profile,
-        "profile_path": str(RUNTIME_PATHS.memory_root / "prusa_print_profile.json"),
+        "profile_path": str(manager.profile_root() / "prusa_print_profile.json"),
         "selected_printer": manager._selected_printer_payload(selected_profile, selection_reason),
         "connection_memory_path": str(selected_profile.connection_memory_path),
         "live_gates": _selected_printer_profile_live_gates(manager, config),
@@ -17170,7 +17211,7 @@ async def get_printer_autoejection_status() -> dict[str, object]:
             ),
         }
     workflow = _printer_workflow()
-    profile = load_prusa_print_profile(path=RUNTIME_PATHS.memory_root / "prusa_print_profile.json")
+    profile = load_prusa_print_profile(path=manager.profile_root() / "prusa_print_profile.json")
     payload = _selected_printer_autoejection_payload(manager, workflow.config, profile)
     return {
         "ok": True,
@@ -17636,7 +17677,7 @@ async def post_printer_autoejection_test(req: PrinterAutoejectionTestRequest, re
         )
         return result
     workflow = _printer_workflow()
-    profile = load_prusa_print_profile(path=RUNTIME_PATHS.memory_root / "prusa_print_profile.json")
+    profile = load_prusa_print_profile(path=manager.profile_root() / "prusa_print_profile.json")
     payload = {
         "runtime_mode": req.mode,
         "position": req.position,

@@ -1498,13 +1498,15 @@ class BambuBridgeConfig:
         store = InstanceStore(paths.memory_root if paths else root / "memory", profiles)
         for key, item in store.records().items():
             if key in profiles:
-                continue
+                item = {**item, "connection_memory_path": profiles[key].connection_memory_path,
+                        "capabilities": profiles[key].capabilities}
+            else:
+                item = {**item, "capabilities": dict(item.get("capabilities") or
+                        cls._default_profiles(root, paths=paths)["bambulab_x2d_lab_01"].capabilities)}
             profiles[key] = PrinterProfile.from_dict(key, item, repo_root=root, paths=paths)
         default_profile_id = str(printer.get("default_profile_id") or "bambulab_x2d_lab_01")
         if default_profile_id == "bambulab_x2d":
             default_profile_id = "bambulab_x2d_lab_01"
-        if default_profile_id == "prusa_mk4s":
-            default_profile_id = "prusa_mk4s_lab_01"
         if default_profile_id not in profiles:
             default_profile_id = next(iter(profiles))
 
@@ -1547,19 +1549,6 @@ class BambuBridgeConfig:
                     "nozzle_modes": ["main", "auxiliary", "dual"],
                     "build_volume_main_mm": [256, 256, 260],
                     "build_volume_dual_mm": [235.5, 256, 256],
-                },
-            ),
-            "prusa_mk4s_lab_01": PrinterProfile(
-                profile_id="prusa_mk4s_lab_01",
-                provider="prusa_mk4s",
-                label="Prusa MK4S - Lab 01",
-                connection_memory_path=memory_root / "prusa_connection.json",
-                priority=5,
-                capabilities={
-                    "slicer": "prusa_slicer",
-                    "transfer": "prusalink_http",
-                    "telemetry": "prusalink_rest",
-                    "live_view": "none",
                 },
             ),
         }
@@ -3390,6 +3379,8 @@ class PrinterDeviceBridgeManager:
         return {
             "ok": True,
             "tool": "printer.fleet",
+            "policy": self.fleet_memory().load().get("policy", "fixed"),
+            "allowed_profile_ids": self.fleet_memory().load().get("allowed_profile_ids", [profile.profile_id]),
             "active_profile_id": profile.profile_id,
             "default_profile_id": self.config.default_profile_id,
             "selected_printer": self._selected_printer_payload(profile, reason),
