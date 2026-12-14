@@ -261,7 +261,7 @@ Historical browser audit results do not establish current feature availability.
 | Main/Live/IDE pages | `web/templates/*`, `web/static/*` | Human control surfaces |
 | Runtime graph/module APIs | `graphs/*`, `app/main.py` | Graph, module, handler, dry-run, version, run gates |
 | Live planning APIs | `app/controller.py`, `app/main.py` | Chat/session transcript and orchestrator handoff |
-| Printer APIs/artifacts | `device_bridges/bambu_*`, `device_bridges/prusa_bridge.py`, `app/main.py` | 3DP provider fleet, Bambu/Prusa status, slicing, start, autoejection, proof, Bambu HTTP artifact fetch route |
+| Printer APIs/artifacts | `device_bridges/bambu_*`, `device_bridges/printer_fleet/bridge.py`, `app/main.py` | 3DP provider fleet, printer fleet status, slicing, start, autoejection, proof, Bambu HTTP artifact fetch route |
 | LeRobot APIs | `device_bridges/lerobot_bridge.py`, `app/main.py` | ROBOTIS/LeRobot teleop, record, train, rollout, manipulation bridge, Isaac Sim mirror-state probe and mirror loop |
 | PyAutoGUI equipment APIs | `device_bridges/windows_pyautogui_bridge.py`, `utils/local_pyautogui_bridge.py`, `app/main.py` | Windows bridge discovery plus managed localhost development target, proof, execution |
 | Recorded Equipment Skills | `utils/equipment_skill_runtime.py`, `Pyautogui_server_for_window/bridge/windows_pyautogui_bridge_server.py`, `agents/equipment/agent.py`, `policies/guardian_gate.py` | Versioned demonstration packages, v2 image-first click/drag locators, deterministic segment execution, exact-model bounded recovery |
@@ -347,7 +347,7 @@ The FastAPI app currently serves these operator pages:
 | `/planning` | `web/templates/planning.html` | `web/static/planning.js` | Legacy alias for Live GUI |
 | `/ide` | `web/templates/runtime_ide.html` | `web/static/runtime_ide.js` | Runtime IDE graph/module editor |
 | `/module-management` | `web/templates/module_management.html` | `web/static/module_management.js` | Module validation, dry-run, versioning, draft module templates |
-| `/printer` | `web/templates/printer.html` | `web/static/printer.js` | 3D Printer workspace, Bambu/Prusa fleet, slicing/start/autoejection gates |
+| `/printer` | `web/templates/printer.html` | `web/static/printer.js` | 3D Printer workspace, printer fleet fleet, slicing/start/autoejection gates |
 | `/lerobot` | `web/templates/lerobot.html` | `web/static/lerobot.js` | ROBOTIS/LeRobot port, teleop, record, train, rollout, manipulation bridge |
 | `/bo` | `web/templates/bo.html` | `web/static/bo.js` | BO/MBO strategy, benchmark, candidate ranking |
 | `/equipment/windows` | `web/templates/windows_equipment.html` | `web/static/windows_equipment.js` | Windows/local PyAutoGUI target management and UTM bridge workspace |
@@ -686,7 +686,7 @@ and normalizes the metadata through `app/main.py::_normalized_bridge_manifests()
 It currently returns these graph-level bridge entries:
 
 ```text
-prusa_bridge
+printer_fleet
 lerobot_bridge
 windows_pyautogui_bridge
 camera_utm_bridge
@@ -788,7 +788,7 @@ Current normalized bridge endpoint defaults:
 
 | Bridge | Workspace | Health | Preflight |
 |---|---|---|---|
-| `prusa_bridge` | `/printer` | `/api/printer/status` | `/api/printer/spc-readiness` |
+| `printer_fleet` | `/printer` | `/api/printer/status` | `/api/printer/spc-readiness` |
 | `lerobot_bridge` | `/lerobot` | `/api/lerobot/config` | `/api/lerobot/profiles/validate` |
 | `windows_pyautogui_bridge` | `/equipment/windows` | `/api/equipment/windows/readiness` | `/api/equipment/windows/live-preflight` |
 | `camera_utm_bridge` | `/lerobot` | `/api/lerobot/config` | `/api/lerobot/camera/test` |
@@ -809,13 +809,12 @@ active_profile_id: bambulab_x2d_lab_01
 default_profile_id: bambulab_x2d_lab_01
 available profiles:
   - bambulab_x2d_lab_01 / provider=bambulab_x2d
-  - prusa_mk4s_lab_01 / provider=prusa_mk4s
 automatic_fallback: false
 settings_path: memory/printer_fleet.json
 ```
 
 Bambu Lab X2D is therefore the default 3DP provider, but it is exposed through
-the printer fleet and `/api/printer/*` endpoints. Prusa is not a fallback path;
+the printer fleet and `/api/printer/*` endpoints.
 it is selected explicitly through the fleet/profile layer.
 
 ## 6. Printer API Groups

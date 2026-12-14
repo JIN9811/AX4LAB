@@ -25,9 +25,6 @@ def test_app_lazy_factories_retain_binding(paths, monkeypatch):
     monkeypatch.setattr(main, '_specimen_pose_tracker', None)
     equipment = main._equipment_bridge()
     assert equipment.config.artifact_dir == paths.artifact_root / 'equipment'
-    workflow = main._printer_workflow()
-    assert workflow.paths is paths
-    assert workflow.connection_memory.path == paths.memory_root / 'prusa_connection.json'
     manager = main._printer_bridge_manager()
     assert manager.paths is paths
     assert main._utm_runtime_bridge().config.camera_config.paths is paths

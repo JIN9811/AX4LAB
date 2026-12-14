@@ -241,7 +241,6 @@ requires integration and validation.
 |---|---|---|
 | Printer fleet | Select and coordinate printer providers | [Printer Fleet](system/device_bridges/printer_fleet_bridge.md) |
 | Bambu Lab | Printer control and fabrication artifacts | [Bambu X2D](system/device_bridges/bambu_x2d_bridge.md) |
-| Prusa | Printer provider integration | [Prusa MK4S](system/device_bridges/prusa_mk4s_bridge.md) |
 | Robotics | Learned-policy execution, replay, and robot workspaces | [LeRobot](system/device_bridges/lerobot_bridge.md) |
 | Desktop instruments | Stored GUI workflows and acquisition | [Windows PyAutoGUI](system/device_bridges/windows_pyautogui_bridge.md) |
 | Test-area vision | Camera observations and verification evidence | [UTM Vision](system/device_bridges/utm_vision_bridge.md) |

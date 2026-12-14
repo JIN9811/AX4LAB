@@ -102,7 +102,7 @@ Bridge nodes. Double-click a bridge to inspect its internal components in a
 separate graph tab. Both levels reuse the standard IDE canvas and Inspector.
 Package contracts are not device bridges. **Infra →
 Package Manager** separately hosts membership, dependencies and package exchange.
-Printer Fleet is one bridge package containing Bambu and Prusa providers.
+Printer Fleet is one bridge package containing Bambu LAN providers.
 The current Orchestration graph is shown as a reference rather than copied into
 a Knowledge or Guardian declaration.
 Back returns from bridge internals to the plane, then to the prior

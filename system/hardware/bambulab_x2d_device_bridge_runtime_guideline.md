@@ -21,7 +21,7 @@ BambuLab X2D is ATR's default 3D printer provider. The bridge is not merely a fi
 
 | Plane | Responsibility | Representative evidence |
 |---|---|---|
-| Fleet / Provider | Active printer profile selection, Bambu/Prusa switching, separate secrets | `memory/printer_fleet.json`, `memory/bambu_connection.json` |
+| Fleet / Provider | Active printer profile selection, printer fleet switching, separate secrets | `memory/printer_fleet.json`, `memory/bambu_connection.json` |
 | Slicing / Artifact | Convert STL/3MF to a Bambu Studio or Orca-family sliced artifact | `.gcode.3mf`, sha256, command preview, stderr/stdout tail |
 | Device Status / Control | MQTT status collection, `project_file` draft/publish, post-publish observation | `device_screen`, `gcode_state`, `mc_percent`, `subtask_name` |
 | Camera / Bed-clear | Camera frame/proxy, visual evidence before/after ejection, next-job gate | `camera_snapshot_path`, `bambu_bed_clear_evidence.v1` |
@@ -29,7 +29,6 @@ BambuLab X2D is ATR's default 3D printer provider. The bridge is not merely a fi
 Core principles:
 
 - BambuLab X2D is the default active provider.
-- Prusa MK4S is an explicitly selected alternative provider, not a fallback.
 - Bambu autoejection is a Bambu-specific native G-code patch/validation path, not a Manipulation Agent handoff.
 - MQTT publish acknowledgment is distinct from physical print start. A fresh post-publish observation must confirm a `RUNNING`/`PREPARING`-family state.
 - Camera/video failures must not erase MQTT/progress/material status. The two planes provide parallel evidence.
@@ -438,7 +437,7 @@ The same completion audit is available from the 3D Printer workspace. The GUI/AP
 | `Build Fail-Closed Proof Template` | `POST /api/printer/bambu-autoejection-proof-template` | Create a fail-closed physical-validation JSON template; no printer communication or actuation |
 | `Run Completion Audit` | `POST /api/printer/bambu-autoejection-completion-audit` | Read/validate the selected or latest proof package; no printer communication or actuation |
 
-These APIs apply only when Bambu is the active provider. If Prusa or another provider is active, block with `BAMBU_PROOF_TEMPLATE_NOT_APPLICABLE` / `BAMBU_COMPLETION_AUDIT_NOT_APPLICABLE` and do not create a proof-template file. Bambu completion proof can be created or passed only with the Bambu bridge selected.
+These APIs apply only when Bambu is the active provider. If another protocol is active, block with `BAMBU_PROOF_TEMPLATE_NOT_APPLICABLE` / `BAMBU_COMPLETION_AUDIT_NOT_APPLICABLE` and do not create a proof-template file. Bambu completion proof can be created or passed only with the Bambu bridge selected.
 
 The proof template must not pass audit until the operator supplies the following file-backed evidence.
 

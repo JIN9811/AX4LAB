@@ -707,7 +707,7 @@ _TASK7_PARTITIONS = [
      "tests/unit/test_multifidelity_contracts.py", "tests/unit/test_vision_monitor_stream.py",
      "tests/unit/test_windows_equipment_module_contract.py", "tests/unit/test_camera_vision_package.py"],
     # Both printer branches, profile helpers and artifact/provenance compatibility.
-    ["tests/unit/test_prusa_bridge.py", "tests/unit/test_printer_tools.py",
+    ["tests/unit/test_printer_tools.py",
      "tests/unit/test_bambu_bridge.py", "tests/unit/test_bambu_auto_orientation.py",
      "tests/unit/test_bambu_slicer_profiles.py", "tests/unit/test_printer_fleet_package.py",
      "tests/unit/test_bambu_material_priority.py", "tests/unit/test_printer_profile.py",

@@ -36,22 +36,17 @@ supersedes: []
 
 ## Step 1 — 사용할 프린터 선택하기
 
-**Bridge Connection**으로 스크롤합니다.
+**Printer fleet**에서 장비를 관리합니다. 이름은 화면 표시용이고, ID는 실제 장비를, **Protocol**은 통신 방식을 정합니다.
 
-1. **Printer Fleet Selection → Active Printer Profile**을 확인합니다.
-2. 변경할 때만 대상 프린터 선택 후 **Set Active Printer**를 누릅니다.
-3. Bambu는 **Bambu LAN Connection**에서 실제 host·serial·access code를
-   비공개 설치 환경에 입력합니다.
-4. LAN-only/developer-mode 확인란은 프린터 설정을 확인한 후에만 체크합니다.
-5. **Set Bridge Connection → Reload Connection**으로 저장을 확인합니다.
+1. 기존 장비는 ID를 고르고 **Apply**를 누릅니다. 연결을 수정하기 전에 시리얼 번호를 확인하세요. 액세스 코드를 비워 두면 저장된 값을 유지합니다.
+2. 두 번째 장비는 **New printer**를 누릅니다. 이름, 픽업 위치, 우선순위, 호스트, 시리얼 번호, 액세스 코드를 입력합니다. X2D는 **Bambu LAN · MQTT / FTPS**를 선택하고 **Save details**로 등록합니다. 같은 주소나 시리얼을 중복 등록할 수 없습니다.
+3. 실제 프린터에서 LAN 모드와 개발자 모드를 확인하고 연결 설정을 저장합니다. **Verify**는 장비 상태만 조회합니다. 출력 승인과는 별개입니다.
+4. 한 대를 지정할 때는 **Fixed**를 씁니다. 자동 배정하려면 **Auto · approved printers**를 고르고 현재 장비를 포함한 후보들을 체크한 뒤 **Apply**를 누릅니다. 실제 카메라와 로봇 픽업 경로가 같은 장비에만 동일한 **Pickup station** 값을 입력하세요.
+5. 장비별 배치와 출력 설정을 확인한 뒤 실험을 승인합니다. 후보나 설정이 달라지면 다시 승인해야 합니다.
 
-![프린터 선택과 연결 설정](assets/screenshots/2026-09-29/printer-connection.png)
+**배정 대기 시:** 픽업 위치, 진행 중인 작업, 소재, 출력 크기, 노즐과 프리셋을 확인하세요. 시작한 시편은 다른 프린터로 넘기지 않습니다. 수동 출력은 원래 장비에서 같은 작업 번호의 완료가 확인된 뒤 베드 확인으로 배정을 해제합니다. 시작 여부가 불확실하면 재전송하지 마세요.
 
-**확인:** 실제 대상과 선택 프린터·연결 정보가 일치합니다.
-
-- access code를 비워 두면 기존 코드를 유지합니다. 비밀번호가 없다는 뜻은 아닙니다.
-- 기본 프린터 제공자는 Bambu입니다. 다른 프린터는 명시적으로 선택합니다.
-- 연결 JSON이나 비밀번호가 포함된 스크린샷은 공개하지 않습니다.
+**기존 설정 이관:** `runtime/`에서 `python -m scripts.import_printer_profile 원본파일 대상파일`을 한 번 실행합니다. 기존 첫 장비는 `memory/printer_profile.json`, 추가 장비는 `memory/printers/<id>/printer_profile.json`을 사용합니다. 원본과 이미 존재하는 대상 파일은 변경하지 않습니다. 연결 정보와 설정 파일은 공개하지 마세요.
 
 ## Step 2 — 배치와 기본 출력 설정하기
 

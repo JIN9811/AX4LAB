@@ -64,14 +64,6 @@ const testCellInput = document.getElementById("printer-test-cell-input");
 const ejectionObjectSizeInput = document.getElementById("printer-ejection-object-size-input");
 const notesInput = document.getElementById("printer-notes-input");
 const connectionHostInput = document.getElementById("printer-connection-host-input");
-const connectionSchemeInput = document.getElementById("printer-connection-scheme-input");
-const connectionPortInput = document.getElementById("printer-connection-port-input");
-const connectionStorageInput = document.getElementById("printer-connection-storage-input");
-const connectionAuthModeInput = document.getElementById("printer-connection-auth-mode-input");
-const connectionUsernameInput = document.getElementById("printer-connection-username-input");
-const connectionPasswordInput = document.getElementById("printer-connection-password-input");
-const connectionApiKeyHeaderInput = document.getElementById("printer-connection-api-key-header-input");
-const connectionApiKeyInput = document.getElementById("printer-connection-api-key-input");
 const connectionSerialInput = document.getElementById("printer-connection-serial-input");
 const connectionPrinterNameInput = document.getElementById("printer-connection-printer-name-input");
 const connectionModelInput = document.getElementById("printer-connection-model-input");
@@ -275,9 +267,11 @@ function writeLog(data) {
 async function apiJson(url, options = {}) {
   const generation = fleetGeneration;
   const selected = lastFleetPayload.active_profile_id;
+  const active = lastFleetPayload.available_printers?.find(p => p.profile_id === selected);
   const response = await fetch(url, {
-    headers: { "Content-Type": "application/json", ...(selected ? {"X-Printer-Id": selected} : {}), ...(options.headers || {}) },
     ...options,
+    headers: { "Content-Type": "application/json", ...(selected ? {"X-Printer-Id": selected} : {}),
+      ...(active ? {"X-Printer-Revision": String(active.revision)} : {}), ...(options.headers || {}) },
   });
   const data = await response.json();
   if (generation !== fleetGeneration) throw Error("Printer selection changed");
@@ -444,14 +438,6 @@ function fillProfile(profile) {
 function fillConnection(connection) {
   const data = connection || {};
   if (connectionHostInput) connectionHostInput.value = data.host || "";
-  if (connectionSchemeInput) connectionSchemeInput.value = data.scheme || "http";
-  if (connectionPortInput) connectionPortInput.value = Number(data.port || 80);
-  if (connectionStorageInput) connectionStorageInput.value = data.storage || "usb";
-  if (connectionAuthModeInput) connectionAuthModeInput.value = data.auth_mode || "digest";
-  if (connectionUsernameInput) connectionUsernameInput.value = data.username || "";
-  if (connectionPasswordInput) connectionPasswordInput.value = "";
-  if (connectionApiKeyHeaderInput) connectionApiKeyHeaderInput.value = data.api_key_header || "X-Api-Key";
-  if (connectionApiKeyInput) connectionApiKeyInput.value = "";
   if (connectionSerialInput) connectionSerialInput.value = data.serial || "";
   if (connectionPrinterNameInput) connectionPrinterNameInput.value = data.printer_name || "";
   if (connectionModelInput) connectionModelInput.value = data.model || "Bambu Lab X2D";
@@ -588,14 +574,6 @@ function renderFleet(data) {
 function readConnection() {
   return {
     host: connectionHostInput ? connectionHostInput.value.trim() : "",
-    scheme: connectionSchemeInput ? connectionSchemeInput.value : "http",
-    port: Number(connectionPortInput ? connectionPortInput.value : 80) || 80,
-    storage: connectionStorageInput ? connectionStorageInput.value.trim() || "usb" : "usb",
-    auth_mode: connectionAuthModeInput ? connectionAuthModeInput.value : "digest",
-    username: connectionUsernameInput ? connectionUsernameInput.value.trim() : "",
-    password: connectionPasswordInput ? connectionPasswordInput.value : "",
-    api_key_header: connectionApiKeyHeaderInput ? connectionApiKeyHeaderInput.value.trim() || "X-Api-Key" : "X-Api-Key",
-    api_key: connectionApiKeyInput ? connectionApiKeyInput.value : "",
     serial: connectionSerialInput ? connectionSerialInput.value.trim() : "",
     printer_name: connectionPrinterNameInput ? connectionPrinterNameInput.value.trim() : "",
     model: connectionModelInput ? connectionModelInput.value.trim() || "Bambu Lab X2D" : "Bambu Lab X2D",
@@ -1590,6 +1568,7 @@ async function saveConnection() {
     });
     fillConnection(data.connection || {});
     renderConnection(data.connection || {});
+    await refreshFleet();
     await refreshStatus("live");
     writeLog(data);
   } catch (err) {

@@ -580,7 +580,7 @@ def _prompt_context(envelope, *, native=False, selected_checkpoint=None):
             wait = specimen.get("printer_completion_wait")
             if isinstance(wait, dict):
                 wait.pop("samples", None)
-            for key in ("selected_printer", "surface_cap_policy", "slicer_settings", "printer", "prusalink",
+            for key in ("selected_printer", "surface_cap_policy", "slicer_settings", "printer",
                         "print_result", "step_trace", "decisions", "metrics", "evidence_refs",
                         "mass_evidence", "duration_evidence", "autoejection"):
                 specimen.pop(key, None)

@@ -1,6 +1,5 @@
 """Local slicer checks only: no printer client, transport or saved-profile writes."""
 from copy import deepcopy
-import configparser
 import json
 from pathlib import Path
 from mcp_tools.printability import assess_mesh_printability
@@ -51,16 +50,3 @@ def prepare_bambu_support(stl, output_dir, load_settings, load_filaments, spec):
     path.write_text(json.dumps(mapped, indent=2), encoding='utf-8')
     resolved = {'machine':machine, 'process':mapped, 'filament':filament}
     return ';'.join(str(path) if p == process_path else p for p in paths), req, resolved
-
-
-def prepare_prusa_support(stl, profile_path, spec, option_args):
-    path = Path(profile_path)
-    if not path.is_file(): raise ValueError('Resolved Prusa process profile unavailable')
-    parser = configparser.ConfigParser(interpolation=None)
-    parser.read_string('[profile]\n'+path.read_text(encoding='utf-8-sig'))
-    profile = dict(parser['profile'])
-    layer = next((arg.split('=',1)[1] for arg in option_args if arg.startswith('--layer-height=')), profile.get('layer_height'))
-    req = reassess(stl, spec, dict(nozzle_diameter_mm=float(profile['nozzle_diameter'].split(',')[0]),
-        layer_height_mm=float(layer), build_volume_mm=volume(profile['bed_shape'].split(','), profile['max_print_height']),
-        material=profile['filament_type'].split(';')[0]))
-    return req, {'profile':profile, 'profile_sha256':digest(profile)}

@@ -13,7 +13,6 @@ from datetime import datetime, timezone
 import pytest
 
 from utils.runtime_paths import RuntimePaths
-from device_bridges.printer_fleet.providers.prusa import PrusaBridgeConfig, PrinterAgenticWorkflow, PrusaSlicerRunner
 from device_bridges.printer_fleet.bridge import BambuBridgeConfig, BambuStudioSlicerRunner, PrinterDeviceBridgeManager, PrinterProfile
 from mcp_tools.printer_tools import register_printer_tools
 from mcp_tools.tool_registry import ToolRegistry
@@ -31,26 +30,20 @@ def test_printer_parser_defaults_and_explicit_bases(paths, explicit):
     if explicit is not None:
         printer.update(connection_memory_path=explicit, autoejection_memory_path=explicit,
                        profiles={'custom': {'connection_memory_path': explicit}})
-    prusa = PrusaBridgeConfig.from_devices_config({'printer': printer}, paths=paths)
     fleet = BambuBridgeConfig.from_devices_config({'printer': printer}, paths=paths)
     if explicit is None:
-        assert prusa.connection_memory_path == paths.memory_root / 'prusa_connection.json'
         assert fleet.connection_memory_path == paths.memory_root / 'printer_fleet.json'
         assert fleet.autoejection_memory_path == paths.memory_root / 'bambu_autoejection.json'
-        assert fleet.profiles['prusa_mk4s_lab_01'].connection_memory_path == paths.memory_root / 'prusa_connection.json'
         assert fleet.default_profile.connection_memory_path == paths.memory_root / 'bambu_connection.json'
-        assert PrusaSlicerRunner(prusa.slicer, paths=paths)._executable() == str(paths.runtime_root / 'install/prusaslicer/prusa-slicer-docker')
-        assert Path(prusa.slicer.output_dir) == paths.artifact_root / 'gcode'
         resolved = fleet.slicer.resolved_payload(paths=paths)
         assert resolved['checked'][0]['path'] == str(paths.runtime_root / 'install/bambustudio/bambu-studio-wrapper')
         assert resolved['output_dir'] == str(paths.artifact_root / 'bambu_sliced')
     else:
         expected = Path(explicit) if Path(explicit).is_absolute() else paths.repository_root / explicit
-        assert prusa.connection_memory_path == fleet.connection_memory_path == fleet.autoejection_memory_path == expected
+        assert fleet.connection_memory_path == fleet.autoejection_memory_path == expected
         assert fleet.default_profile.connection_memory_path == expected
-        assert PrusaSlicerRunner(prusa.slicer, paths=paths)._executable() == str(expected)
         assert fleet.slicer.resolved_payload(paths=paths)['output_dir'] == str(expected)
-    assert prusa.paths is fleet.paths is paths
+    assert fleet.paths is paths
     assert not paths.repository_root.exists() and not paths.runtime_root.exists()
 
 
@@ -59,17 +52,15 @@ def test_printer_registration_binds_both_owners_and_independent_stores(paths):
         registry = ToolRegistry()
         register_printer_tools(registry, {}, paths=binding)
         owners = inspect.getclosurevars(registry._tools['printer.prepare']).nonlocals
-        workflow = owners['prusa_workflow']
-        manager = owners['bridge_manager']
-        assert workflow.paths is workflow.slicer.paths is manager.paths is binding
-        assert workflow.connection_memory.path == binding.memory_root / 'prusa_connection.json'
+        manager = owners['manager']()
+        assert manager.paths is binding
         assert manager.bed_clear_memory().path == binding.memory_root / 'bambu_bed_clear_evidence.json'
         manifest = manager._write_bambu_workspace_manifest(run_id='one', payload={'value': 1})
         assert Path(manifest) == binding.run_root / 'one/workspace/printer/bambu_autoejection_manifest.json'
         assert json.loads(Path(manifest).read_text())['value'] == 1
 
 
-@pytest.mark.parametrize('factory', [PrusaBridgeConfig.from_devices_config, BambuBridgeConfig.from_devices_config, PrinterDeviceBridgeManager.from_devices_config])
+@pytest.mark.parametrize('factory', [BambuBridgeConfig.from_devices_config, PrinterDeviceBridgeManager.from_devices_config])
 def test_printer_rejects_conflicting_repository_before_side_effects(paths, factory):
     with pytest.raises(ValueError, match='repo_root'):
         factory({}, repo_root=paths.runtime_root, paths=paths)
@@ -78,10 +69,7 @@ def test_printer_rejects_conflicting_repository_before_side_effects(paths, facto
 
 def test_printer_direct_profile_default_and_legacy(paths):
     profile = PrinterProfile.from_dict('custom', {}, repo_root=paths.repository_root, paths=paths)
-    assert profile.connection_memory_path == paths.memory_root / 'bambu_connection.json'
-    legacy = PrusaBridgeConfig.from_devices_config({}, repo_root=paths.repository_root)
-    workflow = PrinterAgenticWorkflow(legacy, repo_root=paths.repository_root)
-    assert workflow.slicer._executable() == str(paths.repository_root / 'install/prusaslicer/prusa-slicer-docker')
+    assert profile.connection_memory_path == paths.memory_root / 'printers/custom/connection.json'
 
 
 def test_bambu_generated_outputs_and_memory_defaults_are_bound(paths):
@@ -112,10 +100,9 @@ def test_printer_shipped_omissions_flat_equivalence_and_explicit_retention(paths
     old = deepcopy(shipped)
     printer = old['devices']['printer']
     printer['profiles']['bambulab_x2d_lab_01']['connection_memory_path'] = 'memory/bambu_connection.json'
-    printer['slicer'].update(executable_path='install/prusaslicer/prusa-slicer-docker', output_dir='artifacts/gcode')
     printer['bambu']['slicer'].update(executable_path='install/bambustudio/bambu-studio-wrapper', output_dir='artifacts/bambu_sliced')
     flat = replace(paths, runtime_root=paths.repository_root, memory_root=paths.repository_root / 'memory', artifact_root=paths.repository_root / 'artifacts')
-    for parser in (PrusaBridgeConfig.from_devices_config, BambuBridgeConfig.from_devices_config):
+    for parser in (BambuBridgeConfig.from_devices_config,):
         before = parser(old, paths=flat)
         after = parser(shipped, paths=flat)
         assert before.connection_memory_path == after.connection_memory_path == paths.repository_root / 'memory/printer_fleet.json'
@@ -129,18 +116,14 @@ def test_printer_shipped_omissions_flat_equivalence_and_explicit_retention(paths
                                 output_dir=str(flat.repository_root / before.slicer.output_dir))
         assert before == after
         split = parser(shipped, paths=paths)
-        assert split.connection_memory_path == paths.repository_root / 'memory/printer_fleet.json'
+        assert split.connection_memory_path == paths.memory_root / 'printer_fleet.json'
         assert Path(split.slicer.executable_path).is_relative_to(paths.runtime_root)
         assert Path(split.slicer.output_dir).is_relative_to(paths.artifact_root)
         explicit = parser(old, paths=paths)
         assert not Path(explicit.slicer.executable_path).is_absolute()
-        if isinstance(explicit, PrusaBridgeConfig):
-            assert PrusaSlicerRunner(explicit.slicer)._executable() == str(paths.repository_root / 'install/prusaslicer/prusa-slicer-docker')
-        else:
-            assert explicit.slicer.resolved_payload()['output_dir'] == str(paths.repository_root / 'artifacts/bambu_sliced')
+        assert explicit.slicer.resolved_payload()['output_dir'] == str(paths.repository_root / 'artifacts/bambu_sliced')
     fleet = BambuBridgeConfig.from_devices_config(shipped, paths=paths)
     assert fleet.profiles['bambulab_x2d_lab_01'].connection_memory_path == paths.memory_root / 'bambu_connection.json'
-    assert fleet.profiles['prusa_mk4s_lab_01'].connection_memory_path == paths.repository_root / 'memory/prusa_connection.json'
 
 
 def test_bootstrap_supplies_printer_binding(paths, monkeypatch):
@@ -149,7 +132,7 @@ def test_bootstrap_supplies_printer_binding(paths, monkeypatch):
     guide = paths.system_root / 'project/Project_guide.txt'
     guide.parent.mkdir(parents=True)
     guide.write_text('Synthetic software-only fixture.')
-    monkeypatch.setattr(bootstrap, '_load_configs', lambda paths: {'system': {'system': {}}, 'models': {}, 'devices': {'devices': {}}, 'lerobot': {}})
+    monkeypatch.setattr(bootstrap, '_load_configs', lambda paths: {'system': {'system': {}}, 'models': {'models': {'worker': {'primary':'test-only'}}}, 'devices': {'devices': {}}, 'lerobot': {}})
     monkeypatch.setattr(bootstrap, '_build_backend', lambda *a, **kw: MockLLMBackend())
     actual = bootstrap.register_printer_tools
     seen = []
@@ -183,9 +166,8 @@ def test_bambu_http_export_and_material_url_resolver_share_bound_store(paths):
 
 
 def test_bound_slicer_config_carries_binding_and_rejects_cross_binding(paths):
-    prusa = PrusaBridgeConfig.from_devices_config({}, paths=paths)
     fleet = BambuBridgeConfig.from_devices_config({}, paths=paths)
-    for runner, config in ((PrusaSlicerRunner, prusa.slicer), (BambuStudioSlicerRunner, fleet.slicer)):
+    for runner, config in ((BambuStudioSlicerRunner, fleet.slicer),):
         assert runner(config).repo_root == paths.repository_root
         with pytest.raises(ValueError, match='paths'):
             runner(config, paths=replace(paths, memory_root=paths.memory_root / 'other'))
@@ -193,7 +175,7 @@ def test_bound_slicer_config_carries_binding_and_rejects_cross_binding(paths):
 
 def test_bound_profile_memory_controls_calibration_and_postprocessing(paths):
     paths.memory_root.mkdir()
-    (paths.memory_root / 'prusa_print_profile.json').write_text(json.dumps({
+    (paths.memory_root / 'printer_profile.json').write_text(json.dumps({
             'bed_leveling_enabled': False, 'flow_calibration_enabled': False, 'early_layer_speed_mm_s': 27}))
     manager = PrinterDeviceBridgeManager.from_devices_config({}, paths=paths)
     assert manager._bambu_project_file_calibration_flags({}) == {'bed_leveling': False, 'flow_cali': False}
@@ -201,31 +183,9 @@ def test_bound_profile_memory_controls_calibration_and_postprocessing(paths):
     assert runner._print_start_settings()['early_layer_speed_mm_s'] == 27
 
 
-def test_prusa_generated_ejection_keeps_identical_gcode_and_virtual_gates(paths):
-    from device_bridges.printer_fleet.providers.prusa import PrusaLinkClient
-    raw = {'printer': {'ejection': {'enabled': True, 'method': 'bed_sweep', 'max_feedrate_mm_min': 25000,
-        'max_bed_temp_c': 40}}}
-    bodies = []
-    for binding in (paths, replace(paths, artifact_root=paths.repository_root / 'artifacts')):
-        config = PrusaBridgeConfig.from_devices_config(raw, paths=binding)
-        workflow = PrinterAgenticWorkflow(config)
-        client = PrusaLinkClient(config=config, connection={}, transport='virtual')
-        result = workflow._handle_ejection({}, client=client, storage='usb', allow_physical=False)
-        assert result['status'] == 'virtual_ack' and result['attempts'] == 1, result
-        ejection = binding.artifact_root / 'gcode/ejection.gcode'
-        assert ejection.is_file()
-        standalone = workflow.run_autoejection_test({'runtime_mode': 'test', 'start_immediately': False})
-        assert standalone['ok'] and standalone['prusalink']['transport'] == 'virtual'
-        assert Path(standalone['ejection_gcode_path']) == binding.artifact_root / 'gcode/autoeject-test-center.gcode'
-        bodies.append((ejection.read_bytes(), Path(standalone['ejection_gcode_path']).read_bytes(), standalone['resolved']))
-    assert bodies[0] == bodies[1]
-
-
 def test_fake_slicer_launches_keep_nonpath_arguments_and_external_precedence(paths, monkeypatch):
     from device_bridges.printer_fleet import bridge
-    from device_bridges.printer_fleet.providers import prusa
-    for root, relative in ((paths.runtime_root, 'install/prusaslicer/prusa-slicer-docker'),
-                           (paths.runtime_root, 'install/bambustudio/bambu-studio-wrapper')):
+    for root, relative in [(paths.runtime_root, 'install/bambustudio/bambu-studio-wrapper')]:
         target = root / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text('unused fake executable')
@@ -243,22 +203,8 @@ def test_fake_slicer_launches_keep_nonpath_arguments_and_external_precedence(pat
             with zipfile.ZipFile(output, 'w') as archive:
                 archive.writestr('Metadata/plate_1.gcode', 'G90\nG1 X20 Y30 Z0.2 E1\n')
         return SimpleNamespace(returncode=0, stdout='synthetic', stderr='')
-    monkeypatch.setattr(prusa.subprocess, 'run', fake_run)
+    monkeypatch.setattr(bridge.subprocess, 'run', fake_run)
     monkeypatch.setattr(bridge.shutil, 'which', lambda name: None)
-    cfg = PrusaBridgeConfig.from_devices_config({'printer': {'slicer': {'enabled': True, 'timeout_sec': 17,
-        'profile_map': {'operator': 'custom/profile.ini'},
-        'command_template': ['{executable}', '--export-gcode', '--load', '{profile_path}', '--output', '{output_path}', '{stl_path}']}}}, paths=paths)
-    runner = PrusaSlicerRunner(cfg.slicer)
-    result = runner.slice(source, specimen_id='one', simulate=False, slicer_profile_hint='operator')
-    assert result['ok']
-    argv, kwargs = captured.pop()
-    assert argv == [str(paths.runtime_root / 'install/prusaslicer/prusa-slicer-docker'), '--export-gcode',
-        '--load', str(paths.repository_root / 'custom/profile.ini'), '--output', str(paths.artifact_root / 'gcode/one.gcode'), str(source),
-        '--layer-height=0.2', '--first-layer-height=0.2', '--bed-temperature=60', '--first-layer-bed-temperature=60',
-        '--first-layer-speed=10', '--skirts=0', '--brim-width=0', '--raft-layers=0']
-    assert kwargs == {'stdout': prusa.subprocess.PIPE, 'stderr': prusa.subprocess.PIPE, 'text': True, 'timeout': 17, 'check': False}
-    monkeypatch.setenv('PRUSA_SLICER_EXECUTABLE', '/external/prusa')
-    assert runner._executable() == '/external/prusa'
     config = BambuBridgeConfig.from_devices_config({'printer': {'bambu': {'slicer': {'enabled': True, 'timeout_sec': 19, 'auto_no_skirt_profile': False}}}}, paths=paths)
     result = BambuStudioSlicerRunner(config.slicer).slice('sample.stl', specimen_id='two', auto_orient=False)
     assert result['ok'], result
@@ -278,7 +224,7 @@ def test_fake_slicer_launches_keep_nonpath_arguments_and_external_precedence(pat
 def test_bound_material_priority_and_saved_material_are_used_without_probe(paths):
     paths.memory_root.mkdir()
     (paths.memory_root / 'bambu_material_priority.json').write_text(json.dumps({'enabled': True, 'slots': ['0:2']}))
-    (paths.memory_root / 'prusa_print_profile.json').write_text(json.dumps({'material': 'PETG'}))
+    (paths.memory_root / 'printer_profile.json').write_text(json.dumps({'material': 'PETG'}))
     manager = PrinterDeviceBridgeManager.from_devices_config({}, paths=paths)
     report = {'received_at': datetime.now(timezone.utc).isoformat(), 'materials': {'tray_exist_bits': 4, 'slots': [
         {'ams_id': '0', 'tray_id': '2', 'tray_type': 'PETG', 'remain_percent': 73}]}}

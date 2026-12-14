@@ -9,7 +9,7 @@ from functools import partial
 import pytest
 import trimesh
 
-from utils.printer_profile import save_prusa_print_profile, load_prusa_print_profile
+from utils.printer_profile import save_print_profile, load_print_profile
 from device_bridges.bambu_bridge import BambuSlicerConfig, BambuStudioSlicerRunner
 
 
@@ -42,9 +42,9 @@ def test_placement_result_serializes_at_experiment_boundary(tmp_path, monkeypatc
 def test_saved_placement_survives_reload_and_legacy_defaults(tmp_path):
     path = tmp_path / "profile.json"
     placement = {"mode": "custom", "center_x_mm": 110.0, "center_y_mm": 145.0}
-    save_prusa_print_profile({"specimen_placement": placement}, path=path)
-    assert load_prusa_print_profile(path)["specimen_placement"] == placement
-    assert load_prusa_print_profile(tmp_path / "absent.json")["specimen_placement"]["mode"] == "auto"
+    save_print_profile({"specimen_placement": placement}, path=path)
+    assert load_print_profile(path)["specimen_placement"] == placement
+    assert load_print_profile(tmp_path / "absent.json")["specimen_placement"]["mode"] == "auto"
 
 
 @pytest.mark.parametrize("placement", [
@@ -53,7 +53,7 @@ def test_saved_placement_survives_reload_and_legacy_defaults(tmp_path):
 ])
 def test_invalid_saved_coordinates_do_not_silently_fall_back(tmp_path, placement):
     with pytest.raises(ValueError):
-        save_prusa_print_profile({"specimen_placement": placement}, path=tmp_path / "profile.json")
+        save_print_profile({"specimen_placement": placement}, path=tmp_path / "profile.json")
     assert not (tmp_path / "profile.json").exists()
 
 

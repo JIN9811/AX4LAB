@@ -9,13 +9,15 @@ from app.printer_wait_recovery import resume_printer_wait, validate_boundary
 
 def controller_fixture(one_cycle=True):
     record = {'status':'ready','run_id':'run-a','loop_id':0,'specimen_id':'sp-a','task_id':'6768','stop_after_this_cycle':one_cycle}
+    binding = {'printer_profile_id': 'p1', 'resource': 'printer:test', 'revision': 'r1'}
+    record['device_assignment'] = binding
     state = SimpleNamespace(run_id='run-a',loop_count=0,stage='specimen',is_paused=True,
         stop_requested=False,safe_stop_requested=False,emergency_stop_requested=False,
-        current_experiment_spec={'specimen_id':'sp-a'},run_metadata={'printer_wait_recovery':record,'specimen_result':{}})
+        current_experiment_spec={'specimen_id':'sp-a'},run_metadata={'printer_wait_recovery':record,'specimen_result':{'device_assignment':binding}})
     controller = SimpleNamespace(_state=state,_error_resume_lock=asyncio.Lock(),_planning_request_lock=asyncio.Lock(),
         _active_safety_sources=lambda:[],snapshot=lambda:{'is_running':False},_planning_handoff_active=lambda:False,
         _plc_service_start_rejection=AsyncMock(return_value=None),
-        _read_specimen_printer_completion_status=AsyncMock(return_value={}),
+        _read_specimen_printer_completion_status=AsyncMock(return_value={"selected_printer":{"profile_id":"p1"}}),
         _classify_specimen_printer_completion_status=lambda *a,**kw:{'status':'running','task_id':'6768'},
         _expected_specimen_printer_job_names=lambda *a:('job-a',),
         _await_specimen_printer_completion_before_vision=AsyncMock(return_value={'task_id':'6768'}),
@@ -84,3 +86,12 @@ def test_checkpoint_rejects_active_or_unproven_run():
     snapshot['is_running']=False
     with pytest.raises(ValueError,match='Latest handoff'):
         validate_boundary(snapshot,{},'run-a')
+
+
+@pytest.mark.asyncio
+async def test_missing_binding_never_queries_default_device():
+    c = controller_fixture()
+    c._state.run_metadata["specimen_result"].pop("device_assignment", None)
+    c._state.run_metadata["printer_wait_recovery"].pop("device_assignment", None)
+    assert (await resume_printer_wait(c))["status"] == "reconciliation_required"
+    c._read_specimen_printer_completion_status.assert_not_awaited()

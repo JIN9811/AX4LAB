@@ -106,7 +106,8 @@ from device_bridges.bambu_bridge import (
 from device_bridges.lerobot_bridge import LeRobotBridge, LeRobotBridgeConfig
 from device_bridges.printer_fleet.monitoring import shared_video, close_monitors
 from device_bridges.plc_bridge import PLCBridge, PymcProtocolTransport
-from device_bridges.prusa_bridge import PrusaBridgeConfig, PrinterAgenticWorkflow
+from contextvars import ContextVar
+from device_bridges.printer_fleet.instances import LAN
 from device_bridges.specimen_pose_tracker import SpecimenPoseTrackerBridge, get_specimen_pose_tracker_bridge
 from device_bridges.utm_runtime_bridge import UTMRuntimeProcessManager, get_utm_runtime_manager
 from experiments.bo_visualization import rebuild_legacy_continuous_objective_trace, validate_bo_visualization
@@ -175,10 +176,10 @@ from utils.local_pyautogui_bridge import LocalPyAutoGUIBridgeSupervisor
 from utils.paths import resolve_path
 from utils.runtime_paths import resolve_runtime_path
 from utils.printer_profile import (
-    PRUSA_PRINT_PROFILE_PATH,
+    PRINT_PROFILE_PATH,
     adapt_print_profile_for_provider,
-    load_prusa_print_profile,
-    save_prusa_print_profile,
+    load_print_profile,
+    save_print_profile,
 )
 from utils.plc_bridge_service import PLCBridgeService
 from utils.specimen_placement import SpecimenPlacement, validate_sliced_placement
@@ -198,6 +199,35 @@ if RUNTIME_PATHS is None:
 
 app = FastAPI(title="AX4LAB")
 
+
+
+_printer_request = ContextVar("printer_request", default=None)
+
+
+@app.middleware("http")
+async def printer_workspace_scope(request: Request, call_next):
+    path = request.url.path
+    if (request.method != "POST" or not path.startswith("/api/printer/")
+            or path.startswith("/api/printer/fleet")):
+        return await call_next(request)
+    try:
+        manager = _printer_bridge_manager()
+        profile, _ = manager.fleet_selection()
+        expected = request.headers.get("x-printer-id")
+        if expected and profile.profile_id != expected:
+            raise ValueError("Active printer changed. Reload before continuing.")
+        if path in {"/api/printer/profile", "/api/printer/material-priority",
+                    "/api/printer/autoejection-config", "/api/printer/connection"}:
+            from device_bridges.printer_fleet.management import editable
+            rev = request.headers.get("x-printer-revision")
+            editable(manager, profile, int(rev) if rev else None)
+    except (KeyError, ValueError) as exc:
+        return JSONResponse({"detail": str(exc)}, status_code=409)
+    token = _printer_request.set(manager)
+    try:
+        return await call_next(request)
+    finally:
+        _printer_request.reset(token)
 
 
 @app.middleware("http")
@@ -1284,8 +1314,8 @@ class PrinterProfileRequest(BaseModel):
     """Request body for operator-controlled printer defaults."""
 
     material: str = "PLA"
-    printer_model: str = "Prusa MK4S"
-    printer_profile: str = "prusa_mk4s_pla_0p4_nozzle"
+    printer_model: str = "Bambu Lab X2D"
+    printer_profile: str = "bambulab_x2d_pla_0p4_nozzle"
     slicer_profile_hint: str = "0.2mm_quality"
     specimen_placement: SpecimenPlacement = Field(default_factory=SpecimenPlacement)
     nozzle_diameter_mm: float = 0.4
@@ -1324,14 +1354,6 @@ class PrinterConnectionRequest(BaseModel):
     """Request body for editable printer bridge connection memory."""
 
     host: str = Field(default="", min_length=0)
-    scheme: Literal["http", "https"] = "http"
-    port: int = Field(default=80, ge=1, le=65535)
-    storage: str = "usb"
-    auth_mode: Literal["digest", "basic", "api_key", "none", "lan_access_code"] = "lan_access_code"
-    username: str = ""
-    password: str = ""
-    api_key: str = ""
-    api_key_header: str = "X-Api-Key"
     serial: str = ""
     printer_name: str = ""
     model: str = "Bambu Lab X2D"
@@ -2240,17 +2262,26 @@ def _local_pyautogui_bridge_supervisor() -> LocalPyAutoGUIBridgeSupervisor:
     return _LOCAL_PYAUTOGUI_BRIDGE_SUPERVISOR
 
 
-def _printer_workflow() -> PrinterAgenticWorkflow:
-    cfg = load_all_configs(RUNTIME_PATHS.runtime_root / "configs", paths=RUNTIME_PATHS)
-    config = PrusaBridgeConfig.from_devices_config(cfg.get("devices", {}), repo_root=RUNTIME_PATHS.repository_root, paths=RUNTIME_PATHS)
-    return PrinterAgenticWorkflow(config, repo_root=RUNTIME_PATHS.repository_root, paths=RUNTIME_PATHS)
-
-
 def _printer_bridge_manager() -> PrinterDeviceBridgeManager:
-    """Return the selected-printer bridge manager used by 3D GUI and printer.prepare."""
+    """Pin each request to the instance resolved before processing its body."""
+    if _printer_request.get() is not None:
+        return _printer_request.get()
+    manager = _load_printer_fleet()
+    return manager.for_profile(manager.fleet_selection()[0])
+
+
+def _load_printer_fleet():
     cfg = load_all_configs(RUNTIME_PATHS.runtime_root / "configs", paths=RUNTIME_PATHS)
     manager = PrinterDeviceBridgeManager.from_devices_config(cfg.get("devices", {}), repo_root=RUNTIME_PATHS.repository_root, paths=RUNTIME_PATHS)
-    return manager.for_profile(manager.fleet_selection()[0])
+    return manager
+
+
+def _fleet_editor():
+    try:
+        return _printer_bridge_manager()
+    except ValueError:
+        # A disabled or removed ID must not prevent choosing a replacement.
+        return _load_printer_fleet()
 
 
 def _reserve_manual_printer(manager, operation):
@@ -2266,33 +2297,9 @@ def _record_manual_printer(manager, binding, task):
     ClaimStore(manager.memory_root).record(binding["action"], {"task_id": task})
 
 
-def _redacted_printer_connection(workflow: PrinterAgenticWorkflow) -> dict[str, object]:
-    """Return PrusaLink connection memory without exposing secrets."""
-    config = workflow.config
-    memory = workflow.connection_memory.load()
-    auth = memory.get("auth") if isinstance(memory.get("auth"), dict) else {}
-    live_auth = config.live.get("auth", {}) if isinstance(config.live.get("auth"), dict) else {}
-    return {
-        "host": memory.get("host", ""),
-        "scheme": memory.get("scheme", config.live.get("scheme", "http")),
-        "port": memory.get("port", config.live.get("port", 80)),
-        "storage": memory.get("storage", config.live.get("storage", "usb")),
-        "auth_mode": auth.get("mode", live_auth.get("mode", "digest")),
-        "username": auth.get("username", ""),
-        "password_set": bool(auth.get("password")),
-        "api_key_set": bool(auth.get("api_key")),
-        "api_key_header": auth.get("api_key_header", live_auth.get("api_key_header", "X-Api-Key")),
-        "connection_memory_path": str(workflow.connection_memory.path),
-    }
-
-
 def _redacted_selected_printer_connection(manager: PrinterDeviceBridgeManager) -> dict[str, object]:
-    """Return selected printer connection memory without exposing Bambu/Prusa secrets."""
     profile, _reason = manager.fleet_selection()
-    if profile.provider == "bambulab_x2d":
-        return BambuConnectionMemory(profile.connection_memory_path).redacted()
-    workflow = _printer_workflow()
-    return _redacted_printer_connection(workflow)
+    return BambuConnectionMemory(profile.connection_memory_path).redacted()
 
 
 def _host_is_loopback_or_unspecified(host: str) -> bool:
@@ -2482,83 +2489,49 @@ async def _probe_bambu_http_artifact_fetch(
 
 def _selected_print_profile(manager: PrinterDeviceBridgeManager) -> dict[str, object]:
     """Return print defaults adapted to the selected printer provider without mutating memory."""
-    profile = load_prusa_print_profile(path=manager.profile_root() / "prusa_print_profile.json")
+    profile = load_print_profile(path=manager.profile_root() / "printer_profile.json")
     selected_profile, _reason = manager.fleet_selection()
     return adapt_print_profile_for_provider(profile, selected_profile.provider)
 
 
 def _selected_printer_autoejection_payload(
     manager: PrinterDeviceBridgeManager,
-    config: PrusaBridgeConfig,
-    profile: dict[str, object],
 ) -> dict[str, object]:
-    selected_profile, _reason = manager.fleet_selection()
-    if selected_profile.provider == "bambulab_x2d":
-        status = manager.autoejection_status()
-        return {
-            "enabled": bool(status.get("enabled", False)),
-            "method": status.get("provider", "none"),
-            "mode": status.get("status", "not_configured"),
-            "requested": bool(status.get("requested", False)),
-            "can_run_test": bool(status.get("can_run_test", False)),
-            "blockers": status.get("blockers", []),
-            "verified_routine_id": status.get("verified_routine_id", ""),
-            "pre_eject_vision_profile": status.get("pre_eject_vision_profile", ""),
-            "post_eject_vision_profile": status.get("post_eject_vision_profile", ""),
-            "require_verified_routine": bool(status.get("require_verified_routine", True)),
-            "require_pre_eject_vision": bool(status.get("require_pre_eject_vision", True)),
-            "require_post_eject_vision": bool(status.get("require_post_eject_vision", True)),
-        }
+    status = manager.autoejection_status()
     return {
-        "enabled": bool(profile.get("allow_ejection", False)),
-        "method": config.ejection.method,
-        "mode": config.ejection.mode,
+        "enabled": bool(status.get("enabled", False)),
+        "method": status.get("provider", "none"),
+        "mode": status.get("status", "not_configured"),
+        "requested": bool(status.get("requested", False)),
+        "can_run_test": bool(status.get("can_run_test", False)),
+        "blockers": status.get("blockers", []),
+        "verified_routine_id": status.get("verified_routine_id", ""),
+        "pre_eject_vision_profile": status.get("pre_eject_vision_profile", ""),
+        "post_eject_vision_profile": status.get("post_eject_vision_profile", ""),
+        "require_verified_routine": bool(status.get("require_verified_routine", True)),
+        "require_pre_eject_vision": bool(status.get("require_pre_eject_vision", True)),
+        "require_post_eject_vision": bool(status.get("require_post_eject_vision", True)),
     }
 
 
 def _selected_printer_profile_live_gates(
     manager: PrinterDeviceBridgeManager,
-    config: PrusaBridgeConfig,
 ) -> dict[str, object]:
-    """Return non-actuating profile-page gate defaults for the active printer."""
-    selected_profile, _reason = manager.fleet_selection()
-    if selected_profile.provider == "bambulab_x2d":
-        autoejection = manager.autoejection_status()
-        return {
-            "allow_status": True,
-            # Profile load must not imply Bambu upload/start readiness. The live
-            # status/SPC routes attach the current MQTT/transfer/start evidence.
-            "allow_upload": False,
-            "allow_start_print": False,
-            "allow_ejection": bool(autoejection.get("enabled", False)),
-        }
+    autoejection = manager.autoejection_status()
     return {
-        "allow_status": config.live_gate("allow_status", True),
-        "allow_upload": config.live_gate("allow_upload", False),
-        "allow_start_print": config.live_gate("allow_start_print", False),
-        "allow_ejection": config.live_gate("allow_ejection", False),
+        "allow_status": True,
+        # Profile load must not imply Bambu upload/start readiness. The live
+        # status/SPC routes attach the current MQTT/transfer/start evidence.
+        "allow_upload": False,
+        "allow_start_print": False,
+        "allow_ejection": bool(autoejection.get("enabled", False)),
     }
 
 
 def _selected_printer_slicer_payload(
     manager: PrinterDeviceBridgeManager,
-    config: PrusaBridgeConfig,
 ) -> dict[str, object]:
-    """Return slicer config for the active printer provider."""
-    selected_profile, _reason = manager.fleet_selection()
-    if selected_profile.provider == "bambulab_x2d":
-        return manager.config.slicer.resolved_payload(repo_root=RUNTIME_PATHS.repository_root, paths=RUNTIME_PATHS)
-    return {
-        "enabled": config.slicer.enabled,
-        "available": bool(os.environ.get(config.slicer.executable_env) or Path(config.slicer.executable_path).exists()),
-        "source": "env" if os.environ.get(config.slicer.executable_env) else "configured",
-        "executable_env": config.slicer.executable_env,
-        "executable_path": config.slicer.executable_path,
-        "configured_executable_path": config.slicer.executable_path,
-        "resolved_executable_path": os.environ.get(config.slicer.executable_env, config.slicer.executable_path),
-        "output_dir": config.slicer.output_dir,
-        "timeout_sec": config.slicer.timeout_sec,
-    }
+    return manager.config.slicer.resolved_payload(repo_root=RUNTIME_PATHS.repository_root, paths=RUNTIME_PATHS)
 
 
 def _registered_lerobot_bridge() -> LeRobotBridge | None:
@@ -3070,7 +3043,7 @@ async def set_virtual_plc_input(
 
 @app.get("/printer", response_class=HTMLResponse)
 async def printer_gui(request: Request) -> HTMLResponse:
-    """Serve Prusa MK4S 3DP profile and bridge control GUI."""
+    """Serve the selected 3DP profile and bridge control GUI."""
     return templates.TemplateResponse(
         request=request,
         name="printer.html",
@@ -5619,7 +5592,7 @@ def _bridge_workspace_path(workspace: str, bridge_id: str = "") -> str:
         "windows_pyautogui_bridge": "/equipment/windows",
         "lerobot_bridge": "/lerobot",
         "camera_utm_bridge": "/lerobot",
-        "prusa_bridge": "/printer",
+        "printer_fleet": "/printer",
     }
     return defaults.get(str(bridge_id or "").strip(), "")
 
@@ -5627,7 +5600,7 @@ def _bridge_workspace_path(workspace: str, bridge_id: str = "") -> str:
 def _bridge_endpoint_defaults(bridge_id: str, workspace: str) -> tuple[str, str]:
     """Return read-only health and preflight endpoints for one known bridge."""
     mapping = {
-        "prusa_bridge": ("/api/printer/status", "/api/printer/spc-readiness"),
+        "printer_fleet": ("/api/printer/status", "/api/printer/spc-readiness"),
         "lerobot_bridge": ("/api/lerobot/config", "/api/lerobot/profiles/validate"),
         "windows_pyautogui_bridge": ("/api/equipment/windows/readiness", "/api/equipment/windows/live-preflight"),
         "camera_utm_bridge": ("/api/lerobot/config", "/api/lerobot/camera/test"),
@@ -5638,7 +5611,7 @@ def _bridge_endpoint_defaults(bridge_id: str, workspace: str) -> tuple[str, str]
 def _bridge_evidence_defaults(bridge_id: str, tools: list[str]) -> list[str]:
     """Return default evidence contracts for graph-declared bridges."""
     mapping = {
-        "prusa_bridge": ["printer_prepare.v1", "printer_runtime.v1", "slicer_artifact.v1"],
+        "printer_fleet": ["printer_prepare.v1", "printer_runtime.v1", "slicer_artifact.v1"],
         "lerobot_bridge": ["robot_task_result.v1", "lerobot_session.v1", "camera_capture.v1"],
         "windows_pyautogui_bridge": ["equipment_result.v1", "utm_data_ready.v1", "screen_evidence.v1"],
         "camera_utm_bridge": ["camera_capture.v1", "vision_signal.v1", "utm_result.v1"],
@@ -14957,9 +14930,9 @@ async def get_printer_status(mode: Literal["live", "test"] = "live", emit: bool 
             "method": health.get("autoejection", {}).get("provider", "none"),
             "mode": health.get("autoejection", {}).get("status", "not_configured"),
         },
-        "slicer": _selected_printer_slicer_payload(manager, _printer_workflow().config),
+        "slicer": _selected_printer_slicer_payload(manager),
         "profile": profile,
-        "profile_path": str(manager.profile_root() / "prusa_print_profile.json"),
+        "profile_path": str(manager.profile_root() / "printer_profile.json"),
         "device_screen": health.get("device_screen", {}),
         "preprint_gate": health.get("preprint_gate", {}),
         "operator_actions": health.get("operator_actions", []),
@@ -15091,7 +15064,7 @@ def _cleanup_bambu_video_stream_processes(*, include_orphans: bool = False) -> N
 def _selected_bambu_video_connection(manager: PrinterDeviceBridgeManager) -> tuple[str, str]:
     """Return selected Bambu host/access-code for local video proxy routes."""
     selected_profile, _reason = manager.fleet_selection()
-    if selected_profile.provider != "bambulab_x2d":
+    if selected_profile.protocol != LAN:
         raise HTTPException(status_code=400, detail="BAMBU_VIDEO_STREAM_REQUIRES_BAMBU_PROFILE")
     memory = BambuConnectionMemory(selected_profile.connection_memory_path)
     raw_connection = memory.load()
@@ -15211,14 +15184,18 @@ async def get_printer_video_stream(request: Request, assigned: bool = False) -> 
 @app.get("/api/printer/fleet")
 async def get_printer_fleet() -> dict[str, object]:
     """Return selectable printer profiles and the active operator-selected profile."""
-    manager = _printer_bridge_manager()
-    return manager.fleet_payload()
+    manager = _fleet_editor()
+    try:
+        return manager.fleet_payload()
+    except ValueError:
+        return {"ok": False, "active_profile_id": "", "policy": "fixed",
+                "available_printers": manager.available_printers(), "status": "unconfigured"}
 
 
 @app.post("/api/printer/fleet")
 async def post_printer_fleet(req: PrinterFleetSelectionRequest) -> dict[str, object]:
     """Persist the active printer profile without enabling automatic fallback."""
-    manager = _printer_bridge_manager()
+    manager = _fleet_editor()
     try:
         from device_bridges.printer_fleet.management import save_policy
         return save_policy(manager, req.profile_id, req.policy, req.allowed_profile_ids)
@@ -15231,7 +15208,7 @@ async def post_printer_fleet(req: PrinterFleetSelectionRequest) -> dict[str, obj
 def _edit_instance(req, *, verify=False, connection=False):
     from device_bridges.printer_fleet.management import Conflict, change
     try:
-        key = change(_printer_bridge_manager(), req, verify=verify, connection=connection)
+        key = change(_fleet_editor(), req, verify=verify, connection=connection)
         return {"ok": True, "profile_id": key}
     except Conflict as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -15257,12 +15234,7 @@ async def verify_fleet_instance(req: FleetInstanceRequest):
 async def get_printer_connection() -> dict[str, object]:
     """Return editable selected-printer bridge connection fields without secrets."""
     manager = _printer_bridge_manager()
-    selected_profile, _reason = manager.fleet_selection()
-    if selected_profile.provider == "bambulab_x2d":
-        return {"ok": True, "connection": _redacted_selected_printer_connection(manager)}
-    workflow = _printer_workflow()
-    workflow.connection_memory.ensure_template(workflow.config.live)
-    return {"ok": True, "connection": _redacted_printer_connection(workflow)}
+    return {"ok": True, "connection": _redacted_selected_printer_connection(manager)}
 
 
 @app.post("/api/printer/connection")
@@ -15270,38 +15242,16 @@ async def post_printer_connection(req: PrinterConnectionRequest, request: Reques
     """Persist selected-printer bridge connection memory from the 3D GUI."""
     manager = _printer_bridge_manager()
     selected_profile, _reason = manager.fleet_selection()
-    if selected_profile.provider == "bambulab_x2d":
-        memory = BambuConnectionMemory(selected_profile.connection_memory_path)
-        expected = request.headers.get("x-printer-id")
-        if expected and selected_profile.profile_id != expected:
-            raise HTTPException(status_code=409, detail="Active printer changed")
-        _edit_instance({**req.model_dump(), "profile_id": selected_profile.profile_id,
-                        "revision": selected_profile.revision}, connection=True)
-        return {
-            "ok": True,
-            "connection": memory.redacted(),
-            "message": "Bambu Lab bridge connection saved.",
-        }
-
-    workflow = _printer_workflow()
-    connection_info: dict[str, object] = {
-        "host": req.host.strip(),
-        "scheme": req.scheme,
-        "port": int(req.port),
-        "storage": req.storage.strip() or "usb",
-        "auth": {
-            "mode": req.auth_mode,
-            "username": req.username.strip(),
-            "password": req.password,
-            "api_key": req.api_key,
-            "api_key_header": req.api_key_header.strip() or "X-Api-Key",
-        },
-    }
-    workflow.connection_memory.save_from_payload({"connection_info": connection_info})
+    memory = BambuConnectionMemory(selected_profile.connection_memory_path)
+    expected = request.headers.get("x-printer-id")
+    if expected and selected_profile.profile_id != expected:
+        raise HTTPException(status_code=409, detail="Active printer changed")
+    _edit_instance({**req.model_dump(), "profile_id": selected_profile.profile_id,
+                    "revision": selected_profile.revision}, connection=True)
     return {
         "ok": True,
-        "connection": _redacted_printer_connection(workflow),
-        "message": "PrusaLink bridge connection saved.",
+        "connection": memory.redacted(),
+        "message": "Bambu Lab bridge connection saved.",
     }
 
 
@@ -15310,7 +15260,7 @@ async def post_printer_upload_path_probe(req: PrinterUploadPathProbeRequest) -> 
     """Probe Bambu FTPS candidate upload paths using a small marker file that is deleted immediately."""
     manager = _printer_bridge_manager()
     selected_profile, selection_reason = manager.fleet_selection()
-    if selected_profile.provider != "bambulab_x2d":
+    if selected_profile.protocol != LAN:
         return {
             "ok": False,
             "provider": selected_profile.provider,
@@ -15363,7 +15313,7 @@ async def post_printer_start_command_draft(req: PrinterStartCommandDraftRequest)
     """Build a Bambu MQTT project_file command draft without publishing or starting a print."""
     manager = _printer_bridge_manager()
     selected_profile, selection_reason = manager.fleet_selection()
-    if selected_profile.provider != "bambulab_x2d":
+    if selected_profile.protocol != LAN:
         return {
             "ok": False,
             "provider": selected_profile.provider,
@@ -15569,7 +15519,9 @@ def _bambu_post_publish_status(observation: dict[str, object]) -> dict[str, obje
     idle_states = {"IDLE", "FINISH", "FINISHED", "READY", "UNKNOWN", "UPLOADED_NOT_STARTED", "HTTP_ARTIFACT_READY_NOT_STARTED"}
     failed_states = {"FAILED", "FAIL", "ERROR", "CANCELLED", "CANCELED", "ABORTED"}
     if normalized in running_states:
-        return {"status": "running", "failure_code": "", "message": "Printer reported an active print/preparation state."}
+        job = device_screen.get("job") or {}
+        return {"status": "running", "failure_code": "", "message": "Printer reported an active print/preparation state.",
+                "task_id": str(observation.get("observed_job_id") or job.get("task_id") or "")}
     if normalized in failed_states:
         return {
             "status": "failed",
@@ -15801,7 +15753,7 @@ async def post_printer_start_gate(req: PrinterStartGateRequest) -> dict[str, obj
     """Evaluate the guarded Bambu start gate without publishing by default."""
     manager = _printer_bridge_manager()
     selected_profile, selection_reason = manager.fleet_selection()
-    if selected_profile.provider != "bambulab_x2d":
+    if selected_profile.protocol != LAN:
         return {
             "ok": False,
             "tool": "printer.bambu.start_gate",
@@ -15895,7 +15847,7 @@ async def post_printer_start_publish(req: PrinterStartGateRequest) -> dict[str, 
     """Publish the Bambu project_file command only after every guarded start gate passes."""
     manager = _printer_bridge_manager()
     selected_profile, selection_reason = manager.fleet_selection()
-    if selected_profile.provider != "bambulab_x2d":
+    if selected_profile.protocol != LAN:
         return {
             "ok": False,
             "tool": "printer.bambu.start_publish",
@@ -16308,7 +16260,7 @@ async def post_printer_spc_readiness(req: PrinterSpcReadinessRequest) -> dict[st
     """Aggregate real printer gates for the Specimen Making Agent without publishing."""
     manager = _printer_bridge_manager()
     selected_profile, selection_reason = manager.fleet_selection()
-    if selected_profile.provider != "bambulab_x2d":
+    if selected_profile.protocol != LAN:
         return {
             "ok": False,
             "tool": "printer.spc_readiness",
@@ -16634,7 +16586,7 @@ async def post_printer_bambu_slice_artifact(req: PrinterBambuSliceArtifactReques
     """Create a real Bambu sliced artifact from STL/3MF without upload or print start."""
     manager = _printer_bridge_manager()
     selected_profile, selection_reason = manager.fleet_selection()
-    if selected_profile.provider != "bambulab_x2d":
+    if selected_profile.protocol != LAN:
         return {
             "ok": False,
             "tool": "printer.bambu.slice_artifact",
@@ -16645,8 +16597,8 @@ async def post_printer_bambu_slice_artifact(req: PrinterBambuSliceArtifactReques
             "will_publish": False,
             "start_enabled": False,
         }
-    runner = BambuStudioSlicerRunner(manager.config.slicer, repo_root=RUNTIME_PATHS.repository_root, paths=RUNTIME_PATHS)
-    placement = req.specimen_placement.model_dump() if req.specimen_placement is not None else load_prusa_print_profile(path=manager.profile_root() / "prusa_print_profile.json").get("specimen_placement")
+    runner = manager.slicer_runner()
+    placement = req.specimen_placement.model_dump() if req.specimen_placement is not None else load_print_profile(path=manager.profile_root() / "printer_profile.json").get("specimen_placement")
     result = runner.slice(
         source_path=req.source_path,
         specimen_placement=placement,
@@ -16666,7 +16618,7 @@ async def post_printer_bambu_slice_artifact(req: PrinterBambuSliceArtifactReques
         **result,
         "provider": selected_profile.provider,
         "selected_printer": manager._selected_printer_payload(selected_profile, selection_reason),
-        "slicer": result.get("slicer") or _selected_printer_slicer_payload(manager, _printer_workflow().config),
+        "slicer": result.get("slicer") or _selected_printer_slicer_payload(manager),
         "artifact": artifact,
         "will_publish": False,
         "start_enabled": False,
@@ -16694,7 +16646,7 @@ async def post_printer_http_artifact_route(req: PrinterHttpArtifactRouteRequest,
     """Expose a sliced Bambu artifact through an HTTP URL the printer can fetch."""
     manager = _printer_bridge_manager()
     selected_profile, selection_reason = manager.fleet_selection()
-    if selected_profile.provider != "bambulab_x2d":
+    if selected_profile.protocol != LAN:
         return {
             "ok": False,
             "provider": selected_profile.provider,
@@ -16825,7 +16777,7 @@ async def post_printer_bambu_prestart_check(req: PrinterBambuPrestartCheckReques
     manager = _printer_bridge_manager()
     selected_profile, selection_reason = manager.fleet_selection()
     selected_printer = manager._selected_printer_payload(selected_profile, selection_reason)
-    if selected_profile.provider != "bambulab_x2d":
+    if selected_profile.protocol != LAN:
         return {
             "ok": False,
             "tool": "printer.bambu.prestart_check",
@@ -16923,7 +16875,7 @@ async def post_printer_bambu_prestart_check(req: PrinterBambuPrestartCheckReques
                 "message": "Provide a source STL/3MF or an existing sliced artifact path.",
             }
 
-    placement = req.specimen_placement.model_dump() if req.specimen_placement is not None else load_prusa_print_profile(path=manager.profile_root() / "prusa_print_profile.json").get("specimen_placement")
+    placement = req.specimen_placement.model_dump() if req.specimen_placement is not None else load_print_profile(path=manager.profile_root() / "printer_profile.json").get("specimen_placement")
     # Retain the effective machine area proven by this slice, rather than
     # reinterpreting a custom profile against the default X2D region.
     sliced_placement_check = slice_result.get("placement_validation") or {}
@@ -17127,7 +17079,7 @@ async def get_printer_material_priority() -> dict[str, object]:
 async def post_printer_material_priority(req: MaterialPriority) -> dict[str, object]:
     manager = _printer_bridge_manager()
     profile, _reason = manager.fleet_selection()
-    if profile.provider != "bambulab_x2d":
+    if profile.protocol != LAN:
         raise HTTPException(status_code=400, detail="BAMBU_MATERIAL_PRIORITY_NOT_APPLICABLE")
     return {"ok": True, "priority": save_priority(req.model_dump(), path=(manager.profile_root() / "bambu_material_priority.json")), "will_publish": False}
 
@@ -17136,19 +17088,17 @@ async def post_printer_material_priority(req: MaterialPriority) -> dict[str, obj
 async def get_printer_profile() -> dict[str, object]:
     """Return operator-controlled 3DP print profile defaults."""
     manager = _printer_bridge_manager()
-    workflow = _printer_workflow()
-    config = workflow.config
     profile = _selected_print_profile(manager)
     selected_profile, selection_reason = manager.fleet_selection()
     return {
         "ok": True,
         "profile": profile,
-        "profile_path": str(manager.profile_root() / "prusa_print_profile.json"),
+        "profile_path": str(manager.profile_root() / "printer_profile.json"),
         "selected_printer": manager._selected_printer_payload(selected_profile, selection_reason),
         "connection_memory_path": str(selected_profile.connection_memory_path),
-        "live_gates": _selected_printer_profile_live_gates(manager, config),
-        "auto_ejection": _selected_printer_autoejection_payload(manager, config, profile),
-        "slicer": _selected_printer_slicer_payload(manager, config),
+        "live_gates": _selected_printer_profile_live_gates(manager),
+        "auto_ejection": _selected_printer_autoejection_payload(manager),
+        "slicer": _selected_printer_slicer_payload(manager),
     }
 
 
@@ -17156,20 +17106,18 @@ async def get_printer_profile() -> dict[str, object]:
 async def post_printer_profile(req: PrinterProfileRequest) -> dict[str, object]:
     """Persist operator-controlled 3DP print profile defaults."""
     manager = _printer_bridge_manager()
-    workflow = _printer_workflow()
-    config = workflow.config
-    profile = save_prusa_print_profile(req.model_dump(), path=manager.profile_root() / "prusa_print_profile.json")
+    profile = save_print_profile(req.model_dump(), path=manager.profile_root() / "printer_profile.json")
     profile = _selected_print_profile(manager)
     selected_profile, selection_reason = manager.fleet_selection()
     return {
         "ok": True,
         "profile": profile,
-        "profile_path": str(manager.profile_root() / "prusa_print_profile.json"),
+        "profile_path": str(manager.profile_root() / "printer_profile.json"),
         "selected_printer": manager._selected_printer_payload(selected_profile, selection_reason),
         "connection_memory_path": str(selected_profile.connection_memory_path),
-        "live_gates": _selected_printer_profile_live_gates(manager, config),
-        "auto_ejection": _selected_printer_autoejection_payload(manager, config, profile),
-        "slicer": _selected_printer_slicer_payload(manager, config),
+        "live_gates": _selected_printer_profile_live_gates(manager),
+        "auto_ejection": _selected_printer_autoejection_payload(manager),
+        "slicer": _selected_printer_slicer_payload(manager),
         "message": "3DP print profile saved for the active printer bridge.",
     }
 
@@ -17179,48 +17127,35 @@ async def get_printer_autoejection_status() -> dict[str, object]:
     """Return selected-printer autoejection capability without running hardware motion."""
     manager = _printer_bridge_manager()
     selected_profile, selection_reason = manager.fleet_selection()
-    if selected_profile.provider == "bambulab_x2d":
-        status = manager.autoejection_status()
-        native_patch = bool(status.get("native_gcode_patch"))
-        consumer_readiness = (
-            _bambu_native_gcode_consumer_readiness()
-            if native_patch
-            else _bambu_manipulation_consumer_readiness(mode="live")
-        )
-        blockers = [str(item) for item in status.get("blockers", [])] if isinstance(status.get("blockers"), list) else []
-        if status.get("can_run_test") and not native_patch and not consumer_readiness.get("ready"):
-            blockers = [*blockers, *[str(item) for item in consumer_readiness.get("blockers", [])]]
-        return {
-            "ok": True,
-            "tool": "printer.autoejection_status",
-            "provider": selected_profile.provider,
-            "selected_printer": manager._selected_printer_payload(selected_profile, selection_reason),
-            "autoejection": status,
-            "consumer_readiness": consumer_readiness,
-            "can_run_test": bool(status.get("can_run_test", False) and (native_patch or consumer_readiness.get("ready"))),
-            "blockers": blockers,
-            "settings_path": str(manager.config.autoejection_memory_path),
-            "message": (
-                "Bambu Native G-code patch provider is configured and testable."
-                if status.get("can_run_test") and native_patch
-                else "Bambu autoejection routine and Manipulation Agent consumer are configured and testable."
-                if status.get("can_run_test") and consumer_readiness.get("ready")
-                else "Bambu autoejection provider is configured, but the Manipulation Agent consumer is not ready."
-                if status.get("can_run_test")
-                else "Bambu autoejection is blocked until a verified provider routine and vision evidence are configured."
-            ),
-        }
-    workflow = _printer_workflow()
-    profile = load_prusa_print_profile(path=manager.profile_root() / "prusa_print_profile.json")
-    payload = _selected_printer_autoejection_payload(manager, workflow.config, profile)
+    status = manager.autoejection_status()
+    native_patch = bool(status.get("native_gcode_patch"))
+    consumer_readiness = (
+        _bambu_native_gcode_consumer_readiness()
+        if native_patch
+        else _bambu_manipulation_consumer_readiness(mode="live")
+    )
+    blockers = [str(item) for item in status.get("blockers", [])] if isinstance(status.get("blockers"), list) else []
+    if status.get("can_run_test") and not native_patch and not consumer_readiness.get("ready"):
+        blockers = [*blockers, *[str(item) for item in consumer_readiness.get("blockers", [])]]
     return {
         "ok": True,
         "tool": "printer.autoejection_status",
         "provider": selected_profile.provider,
         "selected_printer": manager._selected_printer_payload(selected_profile, selection_reason),
-        "autoejection": payload,
-        "can_run_test": bool(payload.get("enabled", False)),
-        "blockers": [] if payload.get("enabled", False) else ["AUTOEJECTION_DISABLED"],
+        "autoejection": status,
+        "consumer_readiness": consumer_readiness,
+        "can_run_test": bool(status.get("can_run_test", False) and (native_patch or consumer_readiness.get("ready"))),
+        "blockers": blockers,
+        "settings_path": str(manager.config.autoejection_memory_path),
+        "message": (
+            "Bambu Native G-code patch provider is configured and testable."
+            if status.get("can_run_test") and native_patch
+            else "Bambu autoejection routine and Manipulation Agent consumer are configured and testable."
+            if status.get("can_run_test") and consumer_readiness.get("ready")
+            else "Bambu autoejection provider is configured, but the Manipulation Agent consumer is not ready."
+            if status.get("can_run_test")
+            else "Bambu autoejection is blocked until a verified provider routine and vision evidence are configured."
+        ),
     }
 
 
@@ -17246,6 +17181,12 @@ async def post_printer_bed_clear(req: PrinterBedClearRequest) -> dict[str, objec
     """Persist Bambu post-ejection bed-clear evidence from operator/camera/vision."""
     manager = _printer_bridge_manager()
     selected_profile, selection_reason = manager.fleet_selection()
+    from device_bridges.printer_fleet.dispatch import manual_clearance
+    if req.bed_clear_verified and req.verification_method == "operator":
+        try:
+            await asyncio.to_thread(manual_clearance, manager)
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
     bed_clear = manager.save_bed_clear_evidence(req.model_dump(exclude_unset=True))
     return {
         "ok": True,
@@ -17265,7 +17206,7 @@ async def post_printer_bambu_autoejection_proof_template(req: PrinterBambuAutoej
 
     manager = _printer_bridge_manager()
     selected_profile, selection_reason = manager.fleet_selection()
-    if selected_profile.provider != "bambulab_x2d":
+    if selected_profile.protocol != LAN:
         return {
             "ok": False,
             "tool": "printer.bambu.improvement14_proof_template",
@@ -17307,7 +17248,7 @@ async def post_printer_bambu_autoejection_completion_audit(req: PrinterBambuAuto
 
     manager = _printer_bridge_manager()
     selected_profile, selection_reason = manager.fleet_selection()
-    if selected_profile.provider != "bambulab_x2d":
+    if selected_profile.protocol != LAN:
         return {
             "ok": False,
             "tool": "printer.bambu.improvement14_completion_audit",
@@ -17342,7 +17283,7 @@ async def post_printer_autoejection_config(req: PrinterAutoejectionConfigRequest
     """Persist operator-verified Bambu autoejection settings without running motion."""
     manager = _printer_bridge_manager()
     selected_profile, selection_reason = manager.fleet_selection()
-    if selected_profile.provider != "bambulab_x2d":
+    if selected_profile.protocol != LAN:
         return {
             "ok": False,
             "tool": "printer.autoejection_config",
@@ -17391,7 +17332,7 @@ async def post_printer_bambu_autoejection_sweep_test(req: PrinterAutoejectionTes
     """Generate a standalone Bambu full-bed sweep test artifact without publishing."""
     manager = _printer_bridge_manager()
     selected_profile, selection_reason = manager.fleet_selection()
-    autoejection = manager.autoejection_status() if selected_profile.provider == "bambulab_x2d" else {}
+    autoejection = manager.autoejection_status() if selected_profile.protocol == LAN else {}
     sweep_artifact = manager.build_bambu_autoejection_sweep_test_artifact(
         specimen_id="bambu-sweep-test",
     )
@@ -17436,234 +17377,195 @@ async def post_printer_autoejection_test(req: PrinterAutoejectionTestRequest, re
     """Run a standalone autoejection test using the same ejection G-code builder."""
     manager = _printer_bridge_manager()
     selected_profile, selection_reason = manager.fleet_selection()
-    if selected_profile.provider == "bambulab_x2d":
-        autoejection = manager.autoejection_status()
-        if not autoejection.get("enabled"):
-            result = {
-                "ok": False,
-                "tool": "printer.autoejection_test",
-                "provider": "bambulab_x2d",
-                "selected_printer": manager._selected_printer_payload(selected_profile, selection_reason),
-                "status": "blocked",
-                "failure_code": "BAMBU_AUTOEJECTION_NOT_CONFIGURED",
-                "message": "Bambu autoejection routine is not configured or verified yet.",
-                "autoejection": autoejection,
-                "step_trace": [{"step": "AUTOEJECTION_GATE", "status": "blocked", "detail": "not_configured"}],
-            }
-            await controller.emit_workspace_result(
-                workspace="printer",
-                tool="printer.autoejection_test",
-                result=result,
-                stage=Stage.SPECIMEN,
-                module_id="specimen",
-                agent="specimen_agent",
-                workflow="autoejection_test",
-            )
-            return result
-        if autoejection.get("native_gcode_patch"):
-            consumer_readiness = _bambu_native_gcode_consumer_readiness()
-            standalone_artifact = manager.build_standalone_bambu_autoejection_artifact(
-                specimen_id=f"bambu-eject-{req.position}",
-                position=req.position,
-                object_size_mm=[float(item) for item in req.object_size_mm],
-            )
-            result = {
-                "ok": bool(standalone_artifact.get("ok")),
-                "tool": "printer.autoejection_test",
-                "provider": "bambulab_x2d",
-                "selected_printer": manager._selected_printer_payload(selected_profile, selection_reason),
-                "status": "standalone_artifact_ready" if standalone_artifact.get("ok") else "blocked",
-                "failure_code": "" if standalone_artifact.get("ok") else str(standalone_artifact.get("failure_code") or "BAMBU_AUTOEJECTION_STANDALONE_FAILED"),
-                "motion_started": False,
-                "requested_start_immediately": bool(req.start_immediately),
-                "autoejection": autoejection,
-                "consumer_readiness": consumer_readiness,
-                "standalone_artifact": standalone_artifact,
-                "handoff": {},
-                "autoejection_handoff": {},
-                "message": "Bambu native G-code autoejection standalone artifact is ready. No MQTT command was published.",
-                "step_trace": [
-                    {"step": "AUTOEJECTION_GATE", "status": "ok", "detail": str(autoejection.get("provider") or "")},
-                    {
-                        "step": "STANDALONE_GCODE_ARTIFACT",
-                        "status": "ready" if standalone_artifact.get("ok") else "blocked",
-                        "detail": str(standalone_artifact.get("patched_artifact_path") or standalone_artifact.get("failure_code") or ""),
-                    },
-                ],
-            }
-            if (
-                req.mode == "live"
-                and req.start_immediately
-                and standalone_artifact.get("ok")
-            ):
-                blockers: list[str] = []
-                gate_checks = {
-                    "operator_confirmed": bool(req.operator_confirmed),
-                    "guardian_approved": bool(req.guardian_approved),
-                    "dry_run": bool(req.dry_run),
-                    "transport": "project_file",
-                }
-                if req.dry_run:
-                    blockers.append("DRY_RUN_ENABLED")
-                if not req.operator_confirmed:
-                    blockers.append("OPERATOR_CONFIRMATION_REQUIRED")
-                if not req.guardian_approved:
-                    blockers.append("GUARDIAN_APPROVAL_REQUIRED")
-                camera_status = _bambu_autoejection_camera_gate(manager, ".autoeject.gcode")
-                for code in camera_status.get("blockers", []) if isinstance(camera_status.get("blockers"), list) else []:
-                    if code and code not in blockers:
-                        blockers.append(str(code))
-                autoejection_operator_checklist = _bambu_autoejection_operator_checklist(req, ".autoeject.gcode")
-                for code in (
-                    autoejection_operator_checklist.get("blockers", [])
-                    if isinstance(autoejection_operator_checklist.get("blockers"), list)
-                    else []
-                ):
-                    if code and code not in blockers:
-                        blockers.append(str(code))
-                bed_clear = _append_bambu_bed_clear_blocker(blockers, manager)
-                if blockers:
-                    result = {
-                        **result,
-                        "ok": False,
-                        "status": "blocked",
-                        "failure_code": "BAMBU_AUTOEJECTION_PROJECT_FILE_GATE_BLOCKED",
-                        "blockers": blockers,
-                        "gate_checks": gate_checks,
-                        "camera_status": camera_status,
-                        "autoejection_operator_checklist": autoejection_operator_checklist,
-                        "bed_clear": bed_clear,
-                        "remote_path": "",
-                        "message": "Bambu autoejection project-file publish was blocked by live safety gates.",
-                        "step_trace": [
-                            *result["step_trace"],
-                            {
-                                "step": "PROJECT_FILE_GATE",
-                                "status": "blocked",
-                                "detail": ",".join(blockers),
-                            },
-                        ],
-                    }
-                else:
-                    manual = _reserve_manual_printer(manager, "ejection")
-                    prepare_result = manager.prepare(
-                        {
-                            "runtime_mode": "live",
-                            "bambu_artifact_path": str(standalone_artifact.get("startable_artifact_path") or ""),
-                            "public_base_url": req.public_base_url,
-                            "subtask_name": f"bambu-eject-{req.position}",
-                            "print": {
-                                "start_immediately": True,
-                                "physical_intent": True,
-                                "confirm_physical_print": True,
-                                "stop_after_start": False,
-                            },
-                        }
-                    )
-                    print_result = (
-                        prepare_result.get("print_result")
-                        if isinstance(prepare_result.get("print_result"), dict)
-                        else {}
-                    )
-                    _record_manual_printer(manager, manual, (print_result.get("post_publish_status") or {}).get("task_id"))
-                    motion_started = bool(prepare_result.get("ok") and print_result.get("ok"))
-                    result = {
-                        **result,
-                        "ok": bool(prepare_result.get("ok") and motion_started),
-                        "status": "standalone_motion_started" if motion_started else "blocked",
-                        "failure_code": "" if motion_started else str(prepare_result.get("failure_code") or "BAMBU_AUTOEJECTION_PROJECT_FILE_START_FAILED"),
-                        "motion_started": motion_started,
-                        "will_publish": bool(print_result.get("will_publish")),
-                        "published": bool(print_result.get("published")),
-                        "remote_path": str(prepare_result.get("upload", {}).get("remote_path") or ""),
-                        "prepare_result": prepare_result,
-                        "gate_checks": gate_checks,
-                        "camera_status": camera_status,
-                        "autoejection_operator_checklist": autoejection_operator_checklist,
-                        "bed_clear": bed_clear,
-                        "message": (
-                            "Bambu autoejection artifact was started through the normal project_file path."
-                            if motion_started
-                            else str(prepare_result.get("message") or "Bambu autoejection project_file start failed.")
-                        ),
-                        "step_trace": [
-                            *result["step_trace"],
-                            {
-                                "step": "PROJECT_FILE_GATE",
-                                "status": "ok",
-                                "detail": "approved",
-                            },
-                            {
-                                "step": "PROJECT_FILE_PUBLISH",
-                                "status": "published" if motion_started else "blocked",
-                                "detail": str(prepare_result.get("status") or prepare_result.get("failure_code") or ""),
-                            },
-                        ],
-                    }
-            await controller.emit_workspace_result(
-                workspace="printer",
-                tool="printer.autoejection_test",
-                result=result,
-                stage=Stage.SPECIMEN,
-                module_id="specimen",
-                agent="specimen_agent",
-                workflow="autoejection_test",
-            )
-            return result
-        consumer_readiness = _bambu_manipulation_consumer_readiness(mode=req.mode)
-        if not consumer_readiness.get("ready"):
-            result = {
-                "ok": False,
-                "tool": "printer.autoejection_test",
-                "provider": "bambulab_x2d",
-                "selected_printer": manager._selected_printer_payload(selected_profile, selection_reason),
-                "status": "blocked",
-                "failure_code": "BAMBU_AUTOEJECTION_CONSUMER_NOT_READY",
-                "message": "Bambu autoejection provider is configured, but Manipulation Agent consumer defaults or policy evidence are not ready.",
-                "autoejection": autoejection,
-                "consumer_readiness": consumer_readiness,
-                "autoejection_handoff": {},
-                "step_trace": [
-                    {"step": "AUTOEJECTION_GATE", "status": "ok", "detail": str(autoejection.get("provider") or "")},
-                    {"step": "CONSUMER_READINESS", "status": "blocked", "detail": ",".join(str(item) for item in consumer_readiness.get("blockers", []))},
-                ],
-            }
-            await controller.emit_workspace_result(
-                workspace="printer",
-                tool="printer.autoejection_test",
-                result=result,
-                stage=Stage.SPECIMEN,
-                module_id="specimen",
-                agent="specimen_agent",
-                workflow="autoejection_test",
-            )
-            return result
-        handoff = _bambu_autoejection_handoff_payload(
-            autoejection,
-            position=req.position,
-            object_size_mm=[float(item) for item in req.object_size_mm],
-            mode=req.mode,
-            consumer_readiness=consumer_readiness,
-        )
+    autoejection = manager.autoejection_status()
+    if not autoejection.get("enabled"):
         result = {
-            "ok": True,
+            "ok": False,
             "tool": "printer.autoejection_test",
             "provider": "bambulab_x2d",
             "selected_printer": manager._selected_printer_payload(selected_profile, selection_reason),
-            "status": "provider_handoff_ready",
+            "status": "blocked",
+            "failure_code": "BAMBU_AUTOEJECTION_NOT_CONFIGURED",
+            "message": "Bambu autoejection routine is not configured or verified yet.",
+            "autoejection": autoejection,
+            "step_trace": [{"step": "AUTOEJECTION_GATE", "status": "blocked", "detail": "not_configured"}],
+        }
+        await controller.emit_workspace_result(
+            workspace="printer",
+            tool="printer.autoejection_test",
+            result=result,
+            stage=Stage.SPECIMEN,
+            module_id="specimen",
+            agent="specimen_agent",
+            workflow="autoejection_test",
+        )
+        return result
+    if autoejection.get("native_gcode_patch"):
+        consumer_readiness = _bambu_native_gcode_consumer_readiness()
+        standalone_artifact = manager.build_standalone_bambu_autoejection_artifact(
+            specimen_id=f"bambu-eject-{req.position}",
+            position=req.position,
+            object_size_mm=[float(item) for item in req.object_size_mm],
+        )
+        result = {
+            "ok": bool(standalone_artifact.get("ok")),
+            "tool": "printer.autoejection_test",
+            "provider": "bambulab_x2d",
+            "selected_printer": manager._selected_printer_payload(selected_profile, selection_reason),
+            "status": "standalone_artifact_ready" if standalone_artifact.get("ok") else "blocked",
+            "failure_code": "" if standalone_artifact.get("ok") else str(standalone_artifact.get("failure_code") or "BAMBU_AUTOEJECTION_STANDALONE_FAILED"),
             "motion_started": False,
             "requested_start_immediately": bool(req.start_immediately),
             "autoejection": autoejection,
             "consumer_readiness": consumer_readiness,
-            "handoff": handoff,
-            "autoejection_handoff": handoff,
-            "message": (
-                "Bambu autoejection provider handoff is ready. No Bambu native G-code artifact was generated "
-                "and no robot motion was started by this endpoint."
-            ),
+            "standalone_artifact": standalone_artifact,
+            "handoff": {},
+            "autoejection_handoff": {},
+            "message": "Bambu native G-code autoejection standalone artifact is ready. No MQTT command was published.",
             "step_trace": [
                 {"step": "AUTOEJECTION_GATE", "status": "ok", "detail": str(autoejection.get("provider") or "")},
-                {"step": "PROVIDER_HANDOFF", "status": "ready", "detail": str(autoejection.get("verified_routine_id") or "")},
+                {
+                    "step": "STANDALONE_GCODE_ARTIFACT",
+                    "status": "ready" if standalone_artifact.get("ok") else "blocked",
+                    "detail": str(standalone_artifact.get("patched_artifact_path") or standalone_artifact.get("failure_code") or ""),
+                },
+            ],
+        }
+        if (
+            req.mode == "live"
+            and req.start_immediately
+            and standalone_artifact.get("ok")
+        ):
+            blockers: list[str] = []
+            gate_checks = {
+                "operator_confirmed": bool(req.operator_confirmed),
+                "guardian_approved": bool(req.guardian_approved),
+                "dry_run": bool(req.dry_run),
+                "transport": "project_file",
+            }
+            if req.dry_run:
+                blockers.append("DRY_RUN_ENABLED")
+            if not req.operator_confirmed:
+                blockers.append("OPERATOR_CONFIRMATION_REQUIRED")
+            if not req.guardian_approved:
+                blockers.append("GUARDIAN_APPROVAL_REQUIRED")
+            camera_status = _bambu_autoejection_camera_gate(manager, ".autoeject.gcode")
+            for code in camera_status.get("blockers", []) if isinstance(camera_status.get("blockers"), list) else []:
+                if code and code not in blockers:
+                    blockers.append(str(code))
+            autoejection_operator_checklist = _bambu_autoejection_operator_checklist(req, ".autoeject.gcode")
+            for code in (
+                autoejection_operator_checklist.get("blockers", [])
+                if isinstance(autoejection_operator_checklist.get("blockers"), list)
+                else []
+            ):
+                if code and code not in blockers:
+                    blockers.append(str(code))
+            bed_clear = _append_bambu_bed_clear_blocker(blockers, manager)
+            if blockers:
+                result = {
+                    **result,
+                    "ok": False,
+                    "status": "blocked",
+                    "failure_code": "BAMBU_AUTOEJECTION_PROJECT_FILE_GATE_BLOCKED",
+                    "blockers": blockers,
+                    "gate_checks": gate_checks,
+                    "camera_status": camera_status,
+                    "autoejection_operator_checklist": autoejection_operator_checklist,
+                    "bed_clear": bed_clear,
+                    "remote_path": "",
+                    "message": "Bambu autoejection project-file publish was blocked by live safety gates.",
+                    "step_trace": [
+                        *result["step_trace"],
+                        {
+                            "step": "PROJECT_FILE_GATE",
+                            "status": "blocked",
+                            "detail": ",".join(blockers),
+                        },
+                    ],
+                }
+            else:
+                manual = _reserve_manual_printer(manager, "ejection")
+                prepare_result = manager.prepare(
+                    {
+                        "runtime_mode": "live",
+                        "bambu_artifact_path": str(standalone_artifact.get("startable_artifact_path") or ""),
+                        "public_base_url": req.public_base_url,
+                        "subtask_name": f"bambu-eject-{req.position}",
+                        "print": {
+                            "start_immediately": True,
+                            "physical_intent": True,
+                            "confirm_physical_print": True,
+                            "stop_after_start": False,
+                        },
+                    }
+                )
+                print_result = (
+                    prepare_result.get("print_result")
+                    if isinstance(prepare_result.get("print_result"), dict)
+                    else {}
+                )
+                _record_manual_printer(manager, manual, (print_result.get("post_publish_status") or {}).get("task_id"))
+                motion_started = bool(prepare_result.get("ok") and print_result.get("ok"))
+                result = {
+                    **result,
+                    "ok": bool(prepare_result.get("ok") and motion_started),
+                    "status": "standalone_motion_started" if motion_started else "blocked",
+                    "failure_code": "" if motion_started else str(prepare_result.get("failure_code") or "BAMBU_AUTOEJECTION_PROJECT_FILE_START_FAILED"),
+                    "motion_started": motion_started,
+                    "will_publish": bool(print_result.get("will_publish")),
+                    "published": bool(print_result.get("published")),
+                    "remote_path": str(prepare_result.get("upload", {}).get("remote_path") or ""),
+                    "prepare_result": prepare_result,
+                    "gate_checks": gate_checks,
+                    "camera_status": camera_status,
+                    "autoejection_operator_checklist": autoejection_operator_checklist,
+                    "bed_clear": bed_clear,
+                    "message": (
+                        "Bambu autoejection artifact was started through the normal project_file path."
+                        if motion_started
+                        else str(prepare_result.get("message") or "Bambu autoejection project_file start failed.")
+                    ),
+                    "step_trace": [
+                        *result["step_trace"],
+                        {
+                            "step": "PROJECT_FILE_GATE",
+                            "status": "ok",
+                            "detail": "approved",
+                        },
+                        {
+                            "step": "PROJECT_FILE_PUBLISH",
+                            "status": "published" if motion_started else "blocked",
+                            "detail": str(prepare_result.get("status") or prepare_result.get("failure_code") or ""),
+                        },
+                    ],
+                }
+        await controller.emit_workspace_result(
+            workspace="printer",
+            tool="printer.autoejection_test",
+            result=result,
+            stage=Stage.SPECIMEN,
+            module_id="specimen",
+            agent="specimen_agent",
+            workflow="autoejection_test",
+        )
+        return result
+    consumer_readiness = _bambu_manipulation_consumer_readiness(mode=req.mode)
+    if not consumer_readiness.get("ready"):
+        result = {
+            "ok": False,
+            "tool": "printer.autoejection_test",
+            "provider": "bambulab_x2d",
+            "selected_printer": manager._selected_printer_payload(selected_profile, selection_reason),
+            "status": "blocked",
+            "failure_code": "BAMBU_AUTOEJECTION_CONSUMER_NOT_READY",
+            "message": "Bambu autoejection provider is configured, but Manipulation Agent consumer defaults or policy evidence are not ready.",
+            "autoejection": autoejection,
+            "consumer_readiness": consumer_readiness,
+            "autoejection_handoff": {},
+            "step_trace": [
+                {"step": "AUTOEJECTION_GATE", "status": "ok", "detail": str(autoejection.get("provider") or "")},
+                {"step": "CONSUMER_READINESS", "status": "blocked", "detail": ",".join(str(item) for item in consumer_readiness.get("blockers", []))},
             ],
         }
         await controller.emit_workspace_result(
@@ -17676,17 +17578,34 @@ async def post_printer_autoejection_test(req: PrinterAutoejectionTestRequest, re
             workflow="autoejection_test",
         )
         return result
-    workflow = _printer_workflow()
-    profile = load_prusa_print_profile(path=manager.profile_root() / "prusa_print_profile.json")
-    payload = {
-        "runtime_mode": req.mode,
-        "position": req.position,
-        "object_size_mm": req.object_size_mm,
-        "start_immediately": req.start_immediately,
-        "storage": profile.get("storage", "usb"),
-        "ejection": {"enabled": True},
+    handoff = _bambu_autoejection_handoff_payload(
+        autoejection,
+        position=req.position,
+        object_size_mm=[float(item) for item in req.object_size_mm],
+        mode=req.mode,
+        consumer_readiness=consumer_readiness,
+    )
+    result = {
+        "ok": True,
+        "tool": "printer.autoejection_test",
+        "provider": "bambulab_x2d",
+        "selected_printer": manager._selected_printer_payload(selected_profile, selection_reason),
+        "status": "provider_handoff_ready",
+        "motion_started": False,
+        "requested_start_immediately": bool(req.start_immediately),
+        "autoejection": autoejection,
+        "consumer_readiness": consumer_readiness,
+        "handoff": handoff,
+        "autoejection_handoff": handoff,
+        "message": (
+            "Bambu autoejection provider handoff is ready. No Bambu native G-code artifact was generated "
+            "and no robot motion was started by this endpoint."
+        ),
+        "step_trace": [
+            {"step": "AUTOEJECTION_GATE", "status": "ok", "detail": str(autoejection.get("provider") or "")},
+            {"step": "PROVIDER_HANDOFF", "status": "ready", "detail": str(autoejection.get("verified_routine_id") or "")},
+        ],
     }
-    result = workflow.run_autoejection_test(payload)
     await controller.emit_workspace_result(
         workspace="printer",
         tool="printer.autoejection_test",

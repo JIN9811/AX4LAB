@@ -50,8 +50,7 @@ def test_experiment_tool_printer_route_uses_device_queue(tmp_path: Path) -> None
             "devices": {
                 "printer": {
                     "mode": "test",
-                    "virtual_prusalink_dry_run": True,
-                    "connection_memory_path": str(tmp_path / "prusa_connection.json"),
+                    "connection_memory_path": str(tmp_path / "line_02.json"),
                     "test_printer_live_promotion": {"enabled": True, "transport": "virtual"},
                     "slicer": {"enabled": False, "output_dir": str(tmp_path / "gcode")},
                 }
@@ -71,7 +70,7 @@ def test_experiment_tool_printer_route_uses_device_queue(tmp_path: Path) -> None
                 "parameters": {
                     "specimen_id": "specimen-printer",
                     "stl_path": str(stl),
-                    "printer_profile": "prusa_mk4s_pla_0p4_nozzle",
+                    "printer_profile": "bambulab_x2d_pla_0p4_nozzle",
                     "material": "PLA",
                     "slicer_profile_hint": "0.2mm_quality",
                 },
@@ -85,7 +84,7 @@ def test_experiment_tool_printer_route_uses_device_queue(tmp_path: Path) -> None
     assert result["bridge_result"]["tool"] == "printer.prepare"
     assert result["job"]["device"] == "printer:fleet"
     selected = result["bridge_result"]["selected_printer"]
-    assert selected["provider"] == "prusa_mk4s"
+    assert selected["provider"] == "bambulab_x2d"
     assert registry.call("experiment.queue.status", {})["devices"]["printer:fleet"]["submitted_count"] == 1
 
 

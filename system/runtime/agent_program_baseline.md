@@ -97,7 +97,7 @@ When replacing internals with real programs, keep these output keys stable.
 | Stage | Runtime-required keys | Current output keys | Real program integration target |
 |---|---|---|---|
 | `design` | `experiment_spec` | `experiment_spec`, `rationale` | protocol/candidate generation service |
-| `specimen` | none | `specimen_result`, `protocol_note` | geometry handoff + provider-neutral printer bridge; Bambu Lab X2D is the default provider and PrusaLink is an explicit profile |
+| `specimen` | none | `specimen_result`, `protocol_note` | geometry handoff + provider-neutral printer bridge; Bambu Lab X2D is the default provider |
 | `vision` | `observation` | `observation`, `protocol_note` | 3DP output pickup observation via `camera.capture` |
 | `manipulation` | none | `manipulation`, `manipulation_report`, `robot_task_result`, `handoff_packet`, `protocol_note` | bounded robot skills through `robot.pick_place` or Pi0.5/LeRobot rollout |
 | `equipment` | `equipment_result`, `protocol_note` | `equipment_result`, `protocol_note`, `equipment_handoff` | Windows PyAutoGUI bridge macro runner or legacy UTM runner |
@@ -216,7 +216,7 @@ Current tool-level event producer:
 - Equipment validation requires `equipment_result` and `protocol_note`. If `equipment_result.ok` is false, the loop retries or errors instead of continuing to Analysis.
 - Analysis Agent reads UTM data from `run_metadata.equipment_result.utm_data`/`utm_curve`/`curve` or from `result_file`/`result_path`/CSV/JSON paths.
 - Test mode may synthesize a deterministic UTM curve when no data is available; live mode must not fabricate UTM metrics and returns `UTM_DATA_REQUIRED` when no readable data is present.
-- Typical steps: `PRECHECK`, `RESOLVE_STL`, `PRUSALINK_STORAGE`, `VALIDATE_MESH`, `SLICE`, `VALIDATE_GCODE`, `UPLOAD`, `START_PRINT`, `MONITOR_PRINT`, `COOLDOWN`, `AUTO_EJECT`, `VERIFY_EJECTED`, `DONE`.
+- Typical steps: `PRECHECK`, `RESOLVE_STL`, `CHECK_TRANSFER`, `VALIDATE_MESH`, `SLICE`, `VALIDATE_GCODE`, `UPLOAD`, `START_PRINT`, `MONITOR_PRINT`, `COOLDOWN`, `AUTO_EJECT`, `VERIFY_EJECTED`, `DONE`.
 - Runtime events are best-effort UI/logging signals and must not alter hardware safety gates.
 
 ## Tool Contract Baseline (MCP-style)
@@ -266,7 +266,7 @@ Payload baseline (CAE/CalculiX rows are historical contracts, not available curr
 
 | Tool | Minimal payload keys | Typical response keys |
 |---|---|---|
-| `printer.prepare` | `specimen_id`, optional `stl_path` | `ok`, `tool`, `specimen_id`, `status`, `printer_path`, `printer_mode`, `sliced_path`, `slicer_settings`, `slicer_result`, `gcode_validation`, `printer`, `prusalink`, `print_result`, `ejection_result`, `step_trace` |
+| `printer.prepare` | `specimen_id`, optional `stl_path` | `ok`, `tool`, `specimen_id`, `status`, `printer_path`, `printer_mode`, `sliced_path`, `slicer_settings`, `slicer_result`, `gcode_validation`, `printer`, `printer_transport`, `print_result`, `ejection_result`, `step_trace` |
 | `camera.capture` | `frame_id`, optional `camera_key`, `purpose`, `specimen_id` | `ok`, `tool`, `frame_id`, `camera_key`, `source`, `anomaly` |
 | `robot.pick_place` | `task` | `ok`, `tool`, `grasp_score`, `task` |
 | `utm.run_protocol` | `profile`, `runtime_mode`, optional `run_id`, `specimen_id`, `result_file`, `direct_backend_configured` | test: parseable `result_file`/`utm_csv_path`, `data_acquisition`, `cross_checks`; live without explicit direct backend: `ok=false`, `failure_code=UTM_DIRECT_BACKEND_NOT_CONFIGURED` |
@@ -302,7 +302,7 @@ Printer-specific integration rule:
 - Specimen Making Agent owns active slicer settings, G-code/3MF output path, selected-printer endpoint/gate status, and runtime step trace.
 - Do not render the STL viewer again from Specimen Making Agent messages.
 - Keep final design values consistent across `experiment_spec`, `printer.prepare.slicer_settings`, text chat, and Live GUI runtime cards.
-- For Bambu X2D live use, `printer.prepare` must expose MQTT/FTPS/video evidence and keep upload/start blocked until the selected Bambu gates pass. For Prusa MK4S live use, it must expose storage readiness and map unavailable USB storage to `PRINTER_STORAGE_UNAVAILABLE` before upload/start.
+- For Bambu X2D live use, `printer.prepare` must expose MQTT/FTPS/video evidence and keep upload/start blocked until the selected Bambu gates pass.
 - `layer_height_mm` and `nozzle_diameter_mm` must be copied as numeric top-level `experiment_spec` fields and must override any value inferred from `slicer_profile_hint` or `printer_profile`.
 - Canonical quality profile hints use decimal notation, for example `0.2mm_quality`; parsers may accept legacy `0p2mm_quality` but must not display it as `2.0 mm`.
 - Runtime cards should show final `cell_size_mm`, `wall_thickness_mm`, derived `relative_density`, and `expected_mass_g` from the selected candidate, not from an intermediate LLM suggestion.
@@ -422,7 +422,7 @@ Frequently written by run loop merge:
   - `nozzle_diameter_mm=0.4`
   - `layer_height_mm=0.2`
   - `storage=internal`
-- In normal Live GUI mode, the Korean command alias `실험 수행` (Run Experiment) builds `experiment_spec.print` with `start_immediately=true` and `confirm_physical_print=true`, so Specimen Making Agent proceeds through the active printer bridge. The default bridge is Bambu Lab X2D; PrusaLink upload/start is used only when Prusa MK4S is explicitly selected.
+- In normal Live GUI mode, the Korean command alias `실험 수행` (Run Experiment) builds `experiment_spec.print` with `start_immediately=true` and `confirm_physical_print=true`, so Specimen Making Agent proceeds through the active printer bridge. The default bridge is Bambu Lab X2D.
 - In Live GUI Test Mode (Korean command alias: `테스트 모드`) and Main GUI `test`, the 3D Printer workspace's saved `test_unit_cell_size_mm` supplies a compatibility fallback (`cell_size_mm=10.0` when missing), not a fixed generated candidate. Explicit experimental inputs take precedence; LHS/BO candidates use the experimental contract's cell-size and wall-thickness bounds (test defaults: 5–10 mm and 0.6–1.2 mm).
 - In Live GUI Test Mode (Korean command alias: `테스트 모드`) and Main GUI `test`, `print.start_immediately` remains false until a printer path is selected. Installed Printer (Korean command alias: `설치 프린터`) promotes the printer step to the selected-printer ejection-only project-file path derived from the actual sliced artifact. Physical Print (Korean command alias: `실제 출력`) promotes the printer step to the full physical upload/start/print path.
 - Live GUI one-shot Korean command aliases `테스트 모드, 가상 브릿지` (Test Mode, Virtual Bridge), `테스트 모드, 설치 프린터` and `테스트 모드, 실제 프린터` (Test Mode, Installed Printer), and `테스트 모드, 실제 출력` (Test Mode, Physical Print) select `printer_test_path` before DesignAgent handoff, so Specimen Making Agent proceeds without a separate printer-path prompt. These commands enter the shared automatic scenario dialogue and admission path; they do not bypass plan review or directly dispatch an agent.

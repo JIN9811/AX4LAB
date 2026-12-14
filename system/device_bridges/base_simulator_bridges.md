@@ -55,7 +55,7 @@ verify routing/schema behavior only; they are not evidence of live devices.
 ## Scope
 
 Included: base method contract, four simulator responses, printer simulator's
-reuse of the Prusa workflow, mock-tool access, compatibility stubs, mode
+isolated virtual preparation, mock-tool access, compatibility stubs, mode
 selection, and evidence limitations. Excluded: provider-specific virtual
 systems with richer behavior and all claims of physical compatibility.
 

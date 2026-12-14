@@ -139,7 +139,7 @@ does not alter an active print or start any equipment.
 
 #### Saved tuning snapshot
 
-These saved settings were cross-checked against `memory/prusa_print_profile.json`
+These saved settings were cross-checked against the saved operator preset
 and `GET /api/printer/profile` for `bambulab_x2d_lab_01`. They document the
 operator's tuning, **not a change to code defaults or a universal validated
 preset**. Disabled controls retain their numeric values without applying them.
@@ -219,8 +219,7 @@ skirt, brim or substitute purge line.
 1. Edit the grouped controls and **Save Print Defaults**. Each checkbox is
    directly above its corresponding input.
 2. `POST /api/printer/profile` validates and stores the values in
-   `memory/prusa_print_profile.json`; `GET` returns them. This historical filename
-   is shared profile storage, not a restriction to the Prusa provider.
+   `memory/printer_profile.json`; `GET` returns them. Added instances use `memory/printers/<id>/printer_profile.json`.
 3. Re-slice the **original STL/3MF**. The Bambu runner snapshots the three new
    settings at slice entry. Saving during slicing affects the next slice. These
    operator-owned postprocessing values are not overridden by experiment/LLM
@@ -235,8 +234,7 @@ Profiles missing keys receive code fallbacks, not necessarily the current
 operator-tuned values. Without a saved
 profile file, `devices.printer.bambu.slicer.start_point_prime_mm` remains a legacy
 priming fallback. These controls apply to **Bambu slicing**, including test and
-actual-print paths using that runner; they do not change the Prusa slicer or
-virtual paths that do not generate Bambu G-code.
+actual-print paths using that runner; they do not change virtual paths that do not generate Bambu G-code.
 
 Saving or generating G-code does **not** upload, publish MQTT commands, start a
 print or modify an active print. Existing artifacts remain unchanged. G-code
@@ -344,7 +342,7 @@ metadata, not proof that the printer fetched or ran the artifact.
 
 Test behavior can create deterministic artifacts and avoid real publish.
 Network-in-test promotion must be explicit. Live behavior requires configured
-connection and live gates. Bambu failure does not automatically select Prusa;
+connection and live gates. Bambu failure does not automatically select another printer;
 robot pickoff recovery is separately configured and false by default.
 
 ## Safety, Approval, and Effect Boundary

@@ -17,7 +17,7 @@ Dependencies:
 Modification guide:
 - Safe places to edit: payload schema and validation thresholds
 - Risky places to edit: tool names and required output keys
-- Related files: mcp_tools/printer_tools.py, device_bridges/prusa_bridge.py
+- Related files: mcp_tools/printer_tools.py, device_bridges/printer_fleet/bridge.py
 """
 
 from __future__ import annotations
@@ -164,7 +164,7 @@ class SpecimenMakingAgent(BaseAgent):
             return "physical_print"
         if any(token in text for token in ("virtual", "가상", "bridge", "브릿지", "브리지")):
             return "virtual_bridge"
-        if any(token in text for token in ("installed", "real", "prusa", "printer", "설치", "실제", "프린터")):
+        if any(token in text for token in ("installed", "real", "printer", "설치", "실제", "프린터")):
             return "installed_printer"
         return ""
 
@@ -257,12 +257,12 @@ class SpecimenMakingAgent(BaseAgent):
                 "violations": [],
             },
             "printer": {"ok": True, "status": "virtual_bridge_degraded", "transport": "virtual"},
-            "prusalink": {"ok": True, "status": "virtual_ack", "transport": "virtual"},
+            "printer_transport": {"ok": True, "status": "virtual_ack", "transport": "virtual"},
             "print_result": {"ok": True, "status": "dry_run", "start_immediately": False},
             "ejection_result": {"ok": True, "status": "disabled"},
             "step_trace": [
-                {"step": "PRUSASLICER_LAUNCH", "status": "degraded", "detail": failure_code},
-                {"step": "VIRTUAL_PRUSALINK_BOUNDARY", "status": "ok"},
+                {"step": "SLICER_LAUNCH", "status": "degraded", "detail": failure_code},
+                {"step": "VIRTUAL_BRIDGE_BOUNDARY", "status": "ok"},
                 {"step": "DOWNSTREAM_HANDOFF", "status": "ok"},
             ],
         }
@@ -323,11 +323,11 @@ class SpecimenMakingAgent(BaseAgent):
         return "warn"
 
     @staticmethod
-    def _storage_gate_status(printer: dict[str, Any], prusalink: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    def _storage_gate_status(printer: dict[str, Any], printer_transport: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         storage = printer.get("storage") if isinstance(printer.get("storage"), dict) else {}
         evidence = {
-            "selected_storage": prusalink.get("storage"),
-            "transport": prusalink.get("transport"),
+            "selected_storage": printer_transport.get("storage"),
+            "transport": printer_transport.get("transport"),
             "storage": storage,
         }
         if not storage:
@@ -376,7 +376,7 @@ class SpecimenMakingAgent(BaseAgent):
                 self._gate("execution_gate", "blocked", {"request_type": request_type}, "operator_input_required"),
             ],
             "monitoring_plan": {
-                "observe_prusalink_status": False,
+                "observe_printer_transport_status": False,
                 "observe_transfer_idle": False,
                 "observe_camera_after_print": True,
                 "layerwise_monitoring_available": False,
@@ -428,7 +428,7 @@ class SpecimenMakingAgent(BaseAgent):
         duration_evidence = slicer_duration_evidence(tool_result)
         gcode_validation = self._dict_value(tool_result.get("gcode_validation"))
         printer = self._dict_value(tool_result.get("printer"))
-        prusalink = self._dict_value(tool_result.get("prusalink"))
+        printer_transport = self._dict_value(tool_result.get("printer_transport"))
         print_result = self._dict_value(tool_result.get("print_result"))
         ejection_result = self._dict_value(tool_result.get("ejection_result"))
         selected_printer = self._dict_value(tool_result.get("selected_printer"))
@@ -533,7 +533,7 @@ class SpecimenMakingAgent(BaseAgent):
             "duration_evidence": duration_evidence,
             "slicer_command": settings.get("resolved_command", []),
         }
-        storage_status, storage_evidence = self._storage_gate_status(printer, prusalink)
+        storage_status, storage_evidence = self._storage_gate_status(printer, printer_transport)
         upload = self._dict_value(tool_result.get("upload"))
         checks = self._dict_value(preprint_gate.get("checks"))
         if (tool_result.get("provider") == "bambulab_x2d" and storage_status == "warn"
@@ -623,7 +623,7 @@ class SpecimenMakingAgent(BaseAgent):
         elif physical_intent and physical_printer_path:
             outcome_status = "ready_for_vision"
             location = "printer_bed"
-        elif printer_path == "virtual_prusalink" or str(tool_result.get("mode", "")).startswith("test"):
+        elif printer_path == "virtual_bridge" or str(tool_result.get("mode", "")).startswith("test"):
             outcome_status = "virtual_finished"
             location = "virtual_bridge"
         elif physical_intent:
@@ -657,8 +657,8 @@ class SpecimenMakingAgent(BaseAgent):
             "process_plan": process_plan,
             "quality_gates": quality_gates,
             "monitoring_plan": {
-                "observe_prusalink_status": bool(prusalink or printer),
-                "observe_printer_bridge_status": bool(prusalink or printer or selected_printer or device_screen),
+                "observe_printer_transport_status": bool(printer_transport or printer),
+                "observe_printer_bridge_status": bool(printer_transport or printer or selected_printer or device_screen),
                 "observe_transfer_idle": bool(print_result.get("transfer_wait")),
                 "observe_camera_after_print": True,
                 "active_cam_verification_required": bool(location in {"a4_workspace", "robot_workspace", "ejection_basket", "3dp_output_area"}),
@@ -1091,7 +1091,7 @@ class SpecimenMakingAgent(BaseAgent):
             "Specimen Making Agent가 테스트 프린터 경로 선택을 기다립니다.\n\n"
             "- 가상 브릿지: 선택된 3DP bridge의 slicing/upload/start boundary를 가상 통신으로 검증합니다.\n"
             "- 설치 프린터: 실제 STL을 slicing한 뒤 출력 구간을 제거한 ejection-only project file 하나만 active printer로 전송해 실행합니다.\n"
-            "- 실제 출력: 테스트 모드에서 생성한 시편을 active printer bridge로 실제 slicing/upload/start 및 출력 경로까지 실행하고, 출력 G-code 끝에 autoejection tail을 붙입니다. 기본 profile은 Bambu Lab X2D이며, Prusa MK4S는 명시 선택 시만 사용합니다.\n\n"
+            "- 실제 출력: 테스트 모드에서 생성한 시편을 active printer bridge로 실제 slicing/upload/start 및 출력 경로까지 실행하고, 출력 G-code 끝에 autoejection tail을 붙입니다. 승인된 프린터 프로필을 사용합니다.\n\n"
             "답변은 `가상 브릿지`, `설치 프린터`, `실제 출력` 중 하나로 보내주세요."
         )
         fabrication_report = self._build_pending_fabrication_report(
@@ -1679,7 +1679,7 @@ class SpecimenMakingAgent(BaseAgent):
             "slicer_result": response.get("slicer_result", {}),
             "gcode_validation": response.get("gcode_validation", {}),
             "printer": response.get("printer", {}),
-            "prusalink": response.get("prusalink", {}),
+            "printer_transport": response.get("printer_transport", {}),
             "print_result": response.get("print_result", {}),
             "ejection_result": response.get("ejection_result", {}),
             "step_trace": response.get("step_trace", []),

@@ -117,7 +117,7 @@ text { font-family: Noto Sans CJK KR, Noto Sans, DejaVu Sans, Arial, sans-serif;
 <tspan x="115" dy="0">Tools / Interfaces</tspan>
 </text>
 <text x="120" y="937" class="body" font-size="24" fill="#111827">
-<tspan x="120" dy="0">policy checks · GCodeSafetyValidator · PrusaLink</tspan>
+<tspan x="120" dy="0">policy checks · GCodeSafetyValidator · LAN adapter</tspan>
 <tspan x="120" dy="30">checks · LeRobot registry · Windows bridge registry</tspan>
 </text>
 <rect x="980" y="850" width="860" height="195" rx="18" fill="#fff8f8" stroke="#b91c1c" stroke-width="2"/>
@@ -126,7 +126,7 @@ text { font-family: Noto Sans CJK KR, Noto Sans, DejaVu Sans, Arial, sans-serif;
 </text>
 <text x="1020" y="937" class="body" font-size="24" fill="#111827">
 <tspan x="1020" dy="0">Default deny unknown hardware · Reject unsafe device</tspan>
-<tspan x="1020" dy="30">state · Require short-name PrusaLink start · No</tspan>
+<tspan x="1020" dy="30">state · Verify LAN adapter start · No</tspan>
 <tspan x="1020" dy="30">unsupported SetReady assumption</tspan>
 </text>
 </svg>

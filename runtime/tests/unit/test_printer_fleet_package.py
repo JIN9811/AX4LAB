@@ -9,8 +9,6 @@ import pytest
 @pytest.mark.parametrize("legacy,canonical", [
     ("bambu_bridge", "bridge"),
     ("bambu.bridge", "bridge"),
-    ("prusa_bridge", "providers.prusa"),
-    ("prusa.bridge", "providers.prusa"),
     ("bambu_autoejection", "providers.bambu_autoejection"),
     ("bambu.autoejection", "providers.bambu_autoejection"),
 ])
@@ -31,8 +29,8 @@ def test_catalog_provider_components_and_requirements_resolve_inside_fleet():
     descriptor = MODULE.describe()
     root = Path(__file__).resolve().parents[2]
     assert descriptor["manager"] == "device_bridges.printer_fleet.bridge.PrinterDeviceBridgeManager"
-    assert descriptor["runtime_bridge_ids"] == ["prusa_bridge"]
-    assert {p["id"] for p in descriptor["providers"]} == {"bambu", "prusa"}
+    assert descriptor["runtime_bridge_ids"] == ["printer_fleet"]
+    assert {p["id"] for p in descriptor["providers"]} == {"bambu"}
     for provider in descriptor["providers"]:
         assert provider["component"].startswith("device_bridges.printer_fleet.providers.")
         assert importlib.util.find_spec(provider["component"]) is not None

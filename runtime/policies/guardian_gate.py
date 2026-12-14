@@ -660,7 +660,7 @@ def _tool_action_alarm_signals(
             execution = payload.get("execution") if isinstance(payload.get("execution"), dict) else {}
             bridge = str(execution.get("bridge") or payload.get("bridge") or "").lower()
             requested_tool = str(execution.get("requested_tool") or payload.get("requested_tool") or "").lower()
-            if bridge not in {"printer", "prusa", "auto"} and not requested_tool.startswith("printer."):
+            if bridge not in {"printer", "auto"} and not requested_tool.startswith("printer."):
                 return alarms
             if not bool(execution.get("allow_physical")) and not _bool_any(payload, ("allow_physical", "allow_test_printer_live")):
                 add("MISSING_REQUIRED_INPUT", "blocking", "live printer experiment requires execution.allow_physical=true", "payload.execution.allow_physical")

@@ -56,7 +56,7 @@ def test_selector_home_uses_injected_environment_not_process_home(tmp_path, home
     assert profile.resources.isaac.lab_root == str(injected / 'lab')
 
 
-@pytest.mark.parametrize('field', ['bambu_studio_executable', 'prusa_slicer_executable'])
+@pytest.mark.parametrize('field', ['bambu_studio_executable'])
 def test_profile_slicer_executable_retains_alias(tmp_path, field):
     alias = tmp_path / 'selected tools/slicer'
     alias.parent.mkdir()

@@ -164,8 +164,8 @@ Some are still consumed by runtime code; consult their explicit scope before edi
 
 ## 4.1 Documentation by Device Bridge
 
-[Seven canonical capability references](../system/device_bridges/README.md) cover Printer
-Fleet, Bambu, Prusa, LeRobot, Windows PyAutoGUI, UTM Vision, and simulators.
+[Six canonical capability references](../system/device_bridges/README.md) cover Printer
+Fleet, Bambu, LeRobot, Windows PyAutoGUI, UTM Vision, and simulators.
 [PLC Safety](../system/device_bridges/plc_safety_bridge.md) is a supplementary integration.
 The [bridge matrix](../system/device_bridges/bridge_api_connection_matrix.md) distinguishes
 graph-projected entries from provider, sidecar and tool registrations.

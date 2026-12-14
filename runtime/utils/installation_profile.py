@@ -57,7 +57,6 @@ class LeRobotResources:
 @dataclass(frozen=True, slots=True)
 class SlicerResources:
     bambu_studio_executable: str = ""
-    prusa_slicer_executable: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,7 +105,7 @@ _NAME_FIELDS = {
 }
 _EXECUTABLE_FIELDS = {
     "isaac.sim_python", "lerobot.conda_executable",
-    "slicer.bambu_studio_executable", "slicer.prusa_slicer_executable",
+    "slicer.bambu_studio_executable",
 }
 
 # Resource name -> target in the bundle produced by load_all_configs().
@@ -131,7 +130,6 @@ _RESOURCE_TARGETS = {
     "lerobot.pi05_repo_root": "lerobot.lerobot.pi05_repo_root",
     "lerobot.pi05_hf_home": "lerobot.lerobot.pi05_hf_home",
     "slicer.bambu_studio_executable": "devices.devices.printer.bambu.slicer.executable_path",
-    "slicer.prusa_slicer_executable": "devices.devices.printer.slicer.executable_path",
     "isaac.lab_root": "lerobot.lerobot.isaac_lab_path",
     "isaac.sim_python": "lerobot.lerobot.isaac_sim_python",
     "isaac.scene_path": "lerobot.lerobot.isaac_scene_path",

@@ -1291,11 +1291,11 @@ def test_live_gui_test_defaults_use_3dp_gui_saved_test_size(monkeypatch: pytest.
     controller = load_runtime()
 
     monkeypatch.setattr(
-        "app.controller.load_prusa_print_profile",
+        "app.controller.load_print_profile",
         lambda **kwargs: {
             "material": "PLA",
-            "printer_model": "Prusa MK4S",
-            "printer_profile": "prusa_mk4s_pla_0p4_nozzle",
+            "printer_model": "Bambu Lab X2D",
+            "printer_profile": "bambulab_x2d_pla_0p4_nozzle",
             "slicer_profile_hint": "0.2mm_quality",
             "nozzle_diameter_mm": 0.4,
             "layer_height_mm": 0.2,
@@ -1341,11 +1341,11 @@ def test_live_gui_live_spec_uses_active_bambu_bridge_by_default(monkeypatch: pyt
     controller = load_runtime()
     controller._state.mode = Mode.LIVE
     monkeypatch.setattr(
-        "app.controller.load_prusa_print_profile",
+        "app.controller.load_print_profile",
         lambda **kwargs: {
             "material": "PLA",
-            "printer_model": "Prusa MK4S",
-            "printer_profile": "prusa_mk4s_pla_0p4_nozzle",
+            "printer_model": "Bambu Lab X2D",
+            "printer_profile": "bambulab_x2d_pla_0p4_nozzle",
             "slicer_profile_hint": "0.2mm_quality",
             "nozzle_diameter_mm": 0.4,
             "layer_height_mm": 0.2,
@@ -1499,10 +1499,10 @@ def test_live_gui_live_spec_uses_saved_printer_profile(monkeypatch: pytest.Monke
     controller._state.mode = Mode.LIVE
 
     monkeypatch.setattr(
-        "app.controller.load_prusa_print_profile",
+        "app.controller.load_print_profile",
         lambda **kwargs: {
             "material": "PETG",
-            "printer_model": "Prusa MK4S",
+            "printer_model": "Bambu Lab X2D",
             "printer_profile": "petg_quality_0p4",
             "slicer_profile_hint": "0.15mm_quality",
             "nozzle_diameter_mm": 0.6,
@@ -1547,11 +1547,11 @@ def test_live_gui_test_spec_uses_saved_auto_ejection_toggle(monkeypatch: pytest.
     controller._state.mode = Mode.LIVE
 
     monkeypatch.setattr(
-        "app.controller.load_prusa_print_profile",
+        "app.controller.load_print_profile",
         lambda **kwargs: {
             "material": "PLA",
-            "printer_model": "Prusa MK4S",
-            "printer_profile": "prusa_mk4s_pla_0p4_nozzle",
+            "printer_model": "Bambu Lab X2D",
+            "printer_profile": "bambulab_x2d_pla_0p4_nozzle",
             "slicer_profile_hint": "0.2mm_quality",
             "nozzle_diameter_mm": 0.4,
             "layer_height_mm": 0.2,
@@ -1613,25 +1613,25 @@ def test_installed_printer_profile_survives_design_spec_adaptation() -> None:
 def test_specimen_runtime_message_focuses_on_slicer_and_printer_bridge() -> None:
     controller = load_runtime()
     content = controller._format_specimen_runtime_message(
-        {"specimen_id": "sp-1", "printer_profile": "prusa_mk4s_pla_0p4_nozzle", "material": "PLA"},
+        {"specimen_id": "sp-1", "printer_profile": "bambulab_x2d_pla_0p4_nozzle", "material": "PLA"},
         {
             "specimen_id": "sp-1",
             "printer_prepare_status": "simulated_printed",
             "printer_mode": "test_printer_live_virtual",
-            "printer_path": "virtual_prusalink",
+            "printer_path": "virtual_bridge",
             "stl_path": "/tmp/sp-1.stl",
             "sliced_path": "/tmp/sp-1.gcode",
             "slicer_settings": {
-                "printer_profile": "prusa_mk4s_pla_0p4_nozzle",
+                "printer_profile": "bambulab_x2d_pla_0p4_nozzle",
                 "material": "PLA",
                 "slicer_profile_hint": "0.2mm_quality",
                 "layer_height_mm": 0.2,
                 "relative_density": 0.32,
                 "expected_mass_g": 6.026,
                 "output_gcode_path": "/tmp/sp-1.gcode",
-                "resolved_command": ["prusa-slicer", "--export-gcode", "/tmp/sp-1.stl"],
+                "resolved_command": ["bambu-studio", "--export-gcode", "/tmp/sp-1.stl"],
             },
-            "prusalink": {"transport": "virtual", "upload_endpoint": "/api/v1/files/usb/sp-1.gcode"},
+            "printer_transport": {"transport": "virtual", "upload_endpoint": "/api/v1/files/usb/sp-1.gcode"},
             "step_trace": [{"step": "SLICE", "status": "ok"}, {"step": "UPLOAD", "status": "ok"}],
             "print_result": {"status": "virtual_finished"},
             "ejection_result": {"status": "disabled"},
@@ -2488,11 +2488,11 @@ async def test_live_gui_test_mode_inline_printer_choice_handoffs_without_prompt(
 ) -> None:
     controller = scenario_controller
     monkeypatch.setattr(
-        "app.controller.load_prusa_print_profile",
+        "app.controller.load_print_profile",
         lambda **kwargs: {
             "material": "PLA",
-            "printer_model": "Prusa MK4S",
-            "printer_profile": "prusa_mk4s_pla_0p4_nozzle",
+            "printer_model": "Bambu Lab X2D",
+            "printer_profile": "bambulab_x2d_pla_0p4_nozzle",
             "slicer_profile_hint": "0.2mm_quality",
             "nozzle_diameter_mm": 0.4,
             "layer_height_mm": 0.2,
@@ -2879,7 +2879,7 @@ async def test_specimen_retry_merges_result_before_loop_tail(monkeypatch: pytest
                         "specimen_id": spec["specimen_id"],
                         "handoff_status": "ready",
                         "printer_prepare_status": "simulated_printed",
-                        "printer_path": "virtual_prusalink",
+                        "printer_path": "virtual_bridge",
                         "stl_path": "/tmp/specimen-retry-tail.stl",
                         "sliced_path": "/tmp/specimen-retry-tail.gcode",
                     },
@@ -3035,7 +3035,7 @@ async def test_live_gui_orchestrator_prompt_describes_selected_bambu_bridge() ->
     assert "Bambu Lab X2D" in prompt
     assert "selected printer bridge" in prompt
     assert "SPC Readiness" in prompt
-    assert "PrusaLink upload/start" not in prompt
+    assert "printer bridge upload/start" not in prompt
 
 
 @pytest.mark.asyncio
@@ -3826,12 +3826,12 @@ async def test_live_gui_experiment_trigger_uses_session_values(scenario_controll
     async def collect_session_values(*, prompt):
         response, message = await original_complete(prompt=prompt)
         packet = json.loads(prompt)
-        if packet.get("operation") == "research_conversation" and "Prusa MK4S" in packet["message"]:
+        if packet.get("operation") == "research_conversation" and "Bambu Lab X2D" in packet["message"]:
             decision = json.loads(response.text)
             decision["updates"].extend({"field": key, "value": value, "source_quote": quote}
                 for key, value, quote in [
                     ("experiment_domain", "bending_dominated_lattice", "bending-dominated lattice"),
-                    ("printer_model", "Prusa MK4S", "Prusa MK4S"),
+                    ("printer_model", "Bambu Lab X2D", "Bambu Lab X2D"),
                     ("nozzle_diameter_mm", 0.4, "0.4 mm"),
                     ("layer_height_mm", 0.2, "0.2 mm"),
                 ])
@@ -3851,7 +3851,7 @@ async def test_live_gui_experiment_trigger_uses_session_values(scenario_controll
     # from an arbitrary transcript append. A separate review consent starts work.
     reviewed = await controller.planning_message(
         message=("SEA (J/g) 최대화를 목표로 PLA gyroid bending-dominated lattice 시편 30 mm 큐브, "
-                 "셀 5–10 mm 벽 두께 0.8–1.6 mm로 해주세요. 프린터는 Prusa MK4S, nozzle 0.4 mm, layer 0.2 mm."),
+                 "셀 5–10 mm 벽 두께 0.8–1.6 mm로 해주세요. 프린터는 Bambu Lab X2D, nozzle 0.4 mm, layer 0.2 mm."),
     )
     assert reviewed["ok"] is True
     assert captured == {}
@@ -3866,7 +3866,7 @@ async def test_live_gui_experiment_trigger_uses_session_values(scenario_controll
     assert constraints["max_specimen_size_mm"] == [30.0, 30.0, 30.0]
     assert constraints["geometry_type"] == "gyroid"
     assert constraints["experiment_domain"] == "bending_dominated_lattice"
-    assert constraints["printer_model"] == "Prusa MK4S"
+    assert constraints["printer_model"] == "Bambu Lab X2D"
     assert constraints["nozzle_diameter_mm"] == 0.4
     assert constraints["layer_height_mm"] == 0.2
     assert constraints["storage"] == "usb"
@@ -4247,8 +4247,8 @@ def test_physical_print_choice_carries_profile_calibration_flags(tmp_path, monke
     from dataclasses import replace
     from utils.runtime_paths import current_paths
 
-    profile_path = tmp_path / "prusa_print_profile.json"
-    monkeypatch.setattr(printer_profile, "PRUSA_PRINT_PROFILE_PATH", profile_path)
+    profile_path = tmp_path / "printer_profile.json"
+    monkeypatch.setattr(printer_profile, "PRINT_PROFILE_PATH", profile_path)
     controller = load_runtime(paths=replace(current_paths(), memory_root=tmp_path))
 
     physical = controller._apply_specimen_printer_choice_to_spec(
@@ -4265,7 +4265,7 @@ def test_physical_print_choice_carries_profile_calibration_flags(tmp_path, monke
     assert installed["print"]["bed_leveling"] is False
     assert installed["print"]["flow_cali"] is False
 
-    printer_profile.save_prusa_print_profile(
+    printer_profile.save_print_profile(
         {"bed_leveling_enabled": False, "flow_calibration_enabled": True}, path=profile_path
     )
     physical = controller._apply_specimen_printer_choice_to_spec(
@@ -4280,8 +4280,8 @@ def test_live_planning_spec_print_request_carries_profile_calibration_flags(tmp_
     from dataclasses import replace
     from utils.runtime_paths import current_paths
 
-    profile_path = tmp_path / "prusa_print_profile.json"
-    monkeypatch.setattr(printer_profile, "PRUSA_PRINT_PROFILE_PATH", profile_path)
+    profile_path = tmp_path / "printer_profile.json"
+    monkeypatch.setattr(printer_profile, "PRINT_PROFILE_PATH", profile_path)
     controller = load_runtime(paths=replace(current_paths(), memory_root=tmp_path))
     controller._state.mode = Mode.LIVE
 
@@ -4293,7 +4293,7 @@ def test_live_planning_spec_print_request_carries_profile_calibration_flags(tmp_
     assert spec["print"]["bed_leveling"] is True
     assert spec["print"]["flow_cali"] is True
 
-    printer_profile.save_prusa_print_profile({"flow_calibration_enabled": False}, path=profile_path)
+    printer_profile.save_print_profile({"flow_calibration_enabled": False}, path=profile_path)
     spec = controller._build_planning_spec(
         base_spec={"candidate_id": "cand-live", "geometry_type": "gyroid", "specimen_size_mm": [30, 30, 30]},
         constraints={"print": {"start_immediately": True, "bed_leveling": False}},

@@ -37,21 +37,17 @@ configuration save was triggered for these screenshots.
 
 ## Step 1 — Select the intended printer
 
-Scroll to **Bridge Connection**.
+Open **Printer fleet**. A label helps you recognize a machine. Its ID selects the instance; **Protocol** selects the adapter.
 
-1. In **Printer Fleet Selection**, inspect **Active Printer Profile**.
-2. If changing devices, select the intended printer and click **Set Active Printer**.
-3. For Bambu, inspect **Bambu LAN Connection**. Enter the actual host, serial and
-   access code only in your private installation.
-4. Confirm LAN-only/developer-mode checkboxes only after checking the printer.
-5. Click **Set Bridge Connection**, then **Reload Connection** to verify persistence.
+1. For an existing printer, choose its ID and click **Apply**. Check its serial before changing the LAN connection. A blank access code retains the saved secret.
+2. For another printer, choose **New printer**. Enter its label, pickup station, priority, host, serial and access code. Choose **Bambu LAN · MQTT / FTPS** for a compatible device, then **Save details**. Never duplicate a serial or reuse an address.
+3. Confirm the printer's LAN and developer settings locally. Save the connection, choose **Verify**, then check the status. This is a read-only connection check, not approval to print.
+4. Keep **Fixed** for one printer. To let AX4LAB choose, use **Auto · approved printers**, check only verified printers serving the same pickup station (including the selected printer) and click **Apply**. Use the same station only if the actual camera and pickup route are shared.
+5. Check placement and print settings separately on each instance. Approve the experiment after configuring the fleet. Changing the eligible set or its configuration requires fresh approval.
 
-![Printer selection and private connection fields](assets/screenshots/2026-09-29/printer-connection.png)
+**If no printer is ready:** check the selected station, assigned jobs, material, build volume, nozzle and preset. A job already assigned cannot switch devices. Reconcile it on its original printer. A manual job needs matching completion evidence before operator bed clearance can release it. An uncertain start must not be resent.
 
-**Expected:** the selected printer and connection match your device. An empty access
-code field keeps the saved code; it is not proof that no password is configured.
-Bambu is the default provider; another printer is an explicit selection, not an
-automatic fallback. Do not publish connection JSON or screenshots with credentials.
+**Existing installation:** from `runtime/`, use `python -m scripts.import_printer_profile SOURCE DESTINATION` once for a supported saved preset. The existing first printer uses `memory/printer_profile.json`; added printers use `memory/printers/<id>/printer_profile.json`. The importer refuses to overwrite a file. Keep credentials and settings private.
 
 ## Step 2 — Set geometry placement and base print settings
 

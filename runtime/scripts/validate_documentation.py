@@ -139,7 +139,6 @@ AGENT_REFERENCE_TITLES = {
 DEVICE_BRIDGE_REFERENCE_PATHS = {
     "printer_fleet": "system/device_bridges/printer_fleet_bridge.md",
     "bambu_x2d": "system/device_bridges/bambu_x2d_bridge.md",
-    "prusa_mk4s": "system/device_bridges/prusa_mk4s_bridge.md",
     "lerobot": "system/device_bridges/lerobot_bridge.md",
     "windows_pyautogui": "system/device_bridges/windows_pyautogui_bridge.md",
     "utm_vision": "system/device_bridges/utm_vision_bridge.md",
@@ -148,7 +147,6 @@ DEVICE_BRIDGE_REFERENCE_PATHS = {
 DEVICE_BRIDGE_REFERENCE_TITLES = {
     "printer_fleet": "Printer Fleet",
     "bambu_x2d": "Bambu X2D",
-    "prusa_mk4s": "Prusa MK4S",
     "lerobot": "LeRobot",
     "windows_pyautogui": "Windows PyAutoGUI",
     "utm_vision": "UTM Vision",
@@ -164,11 +162,6 @@ DEVICE_BRIDGE_REFERENCE_FIGURES = {
         "bambu_x2d_01_system_handoffs",
         "bambu_x2d_02_execution_effect_boundary",
         "bambu_x2d_03_api_connection_architecture",
-    ),
-    "prusa_mk4s": (
-        "prusa_mk4s_01_system_handoffs",
-        "prusa_mk4s_02_execution_effect_boundary",
-        "prusa_mk4s_03_api_connection_architecture",
     ),
     "lerobot": (
         "lerobot_01_system_handoffs",
@@ -220,10 +213,6 @@ DEVICE_BRIDGE_SOURCE_CONTRACTS = {
     "bambu_x2d": (
         ("runtime/device_bridges/printer_fleet/bridge.py", "class PrinterDeviceBridgeManager:"),
         ("runtime/app/main.py", '@app.post("/api/printer/bambu-prestart-check")'),
-    ),
-    "prusa_mk4s": (
-        ("runtime/device_bridges/printer_fleet/providers/prusa.py", "class PrinterAgenticWorkflow:"),
-        ("runtime/mcp_tools/printer_tools.py", 'selected_provider(normalized) == "prusa_mk4s"'),
     ),
     "lerobot": (
         ("runtime/device_bridges/lerobot/tools.py", 'registry.register("lerobot.rollout.start"'),

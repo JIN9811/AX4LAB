@@ -250,6 +250,7 @@ def test_video_reconnects_after_source_exit_without_losing_reader(monkeypatch, t
 def test_video_diagnostics_are_bounded_and_redact_source_credentials(monkeypatch, tmp_path):
     import logging
     logger = logging.getLogger("atr.printer_video")
+    monkeypatch.setattr(logger, "handlers", [])
     target = tmp_path / "video.log"
     monkeypatch.setenv("ATR_VIDEO_LOG_PATH", str(target))
     m._video_diagnostic("frame_stalled", "rtsps://bblp:secret@printer/stream failed")

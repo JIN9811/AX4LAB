@@ -78,6 +78,10 @@ def prepare(agent, state, ctx, contract=None):
     if not isinstance(agreed, dict):
         raise ValueError("manufacturing_constraints must be an object")
     constraints.update({key: deepcopy(value) for key, value in agreed.items() if key in constraints})
+    source = state.current_experiment_spec or {}
+    for key in ("printer_profile_id", "printer_selection", "printer_profile"):
+        if source.get(key) or agreed.get(key):
+            constraints[key] = deepcopy(source.get(key) or agreed[key])
     validate_constraints(constraints)
     objective = agent._objective_contract(state, constraints)
     pool, rejected, descriptors = {}, [], {}
@@ -228,6 +232,9 @@ def finalize_steps(agent, state, ctx, prepared, candidate, decision):
     if record["source_fingerprint"] != selected["source_fingerprint"]:
         raise ValueError("Geometry source changed after candidate admission")
     constraints = prepared["constraints"]
+    for key in ("printer_profile_id", "printer_selection"):
+        if key in constraints:
+            selected[key] = deepcopy(constraints[key])
     selected.update(specimen_id="specimen-" + selected["candidate_fingerprint"][:16],
         material=constraints["material"], printer_profile=agent._printer_profile(constraints),
         slicer_profile_hint=agent._slicer_profile_hint(constraints),

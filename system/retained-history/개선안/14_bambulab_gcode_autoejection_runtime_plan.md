@@ -17,14 +17,12 @@
 
 ## 1. 목표
 
-BambuLab 계열 프린터도 Prusa처럼 프린터 자체 G-code 기반 자동 배출을 primary path로 사용한다.
 
 기존 Bambu autoejection provider-handoff 방식은 Manipulation Agent 또는 외부 routine으로 넘기는 구조였지만, 목표 구조에서는 다음처럼 계층을 분리한다.
 
 1. `SpecimenMakingAgent`는 출력 요구사항과 autoejection 옵션만 만든다.
 2. `Device Bridge`가 active printer provider를 선택한다.
 3. 기본 provider는 `BambuLab`이다.
-4. `Prusa`는 fallback이 아니라 설정 가능한 다른 provider이다.
 5. Bambu autoejection은 Bambu 전용 G-code patch/validation 경로를 사용한다.
 6. Manipulation Agent는 primary ejection이 아니라 recovery 또는 downstream transfer 계층으로 남긴다.
 
@@ -55,12 +53,10 @@ SpecimenMakingAgent
   -> printer.prepare payload
   -> DeviceBridgeRouter
       -> BambuLabBridge  [default]
-      -> PrusaBridge     [operator-selectable]
 ```
 
 필수 원칙:
 
-- Bambu와 Prusa는 같은 `printer.prepare`, `printer.status`, `printer.start`, `printer.autoeject` contract를 공유한다.
 - provider 전환은 GUI 설정과 memory/config 파일로 처리한다.
 - fallback이라는 단어를 쓰지 않는다. operator가 선택한 active provider만 실행한다.
 - provider별 secrets는 git에 올리지 않는다.
@@ -69,7 +65,6 @@ SpecimenMakingAgent
 저장 파일:
 
 - Bambu connection: `memory/bambu_connection.json`
-- Prusa connection: `memory/prusa_connection.json`
 - active fleet/provider: `memory/printer_fleet.json`
 - Bambu autoejection config: `memory/bambu_autoejection.json`
 - post-ejection bed-clear evidence: `memory/bambu_bed_clear_evidence.json`
@@ -126,7 +121,6 @@ Reddit/GitHub/YouTube/Community 사례를 서로 대조하면 ATR의 Bambu path�
 | purge/skirt residue | purge line이나 skirt/brim이 남으면 다음 job을 망치는 사례가 반복된다. | skirt/brim/raft는 기본 off, purge residue는 validator/blocker로 관리한다. |
 | geometry dependency | FarmLoop 성공/실패 사례는 출력물 접촉면/밀림 edge/접착력이 ejection 성공을 좌우한다. | DesignAgent/SpecimenMakingAgent report에 Bambu autoejection readiness를 별도 항목으로 둔다. |
 | camera/live view | Bambu Studio Device 화면은 camera, 상태, control, material을 동시에 보여준다. | 3DP Device Workspace는 MQTT status와 camera frame을 동시에 갱신하고, video failure가 기존 status를 지우면 안 된다. |
-| multi-printer | Bambu Farm Manager와 print farm 사례는 여러 printer를 queue/state 중심으로 관리한다. | DeviceBridgeRouter는 여러 printer profile을 보유하고 active provider를 명시 선택한다. 기본은 Bambu, Prusa는 fallback이 아니라 operator-selectable provider다. |
 
 ### 3.0.2 추가 웹조사 반영 사항
 
@@ -150,7 +144,6 @@ Reddit/GitHub/YouTube/Community 사례를 서로 대조하면 ATR의 Bambu path�
 - Camera/video 조회는 MQTT/status cache와 병렬 plane이다. `Video Status` 버튼이 기존 device/material/progress card를 초기화하면 안 된다.
 - MQTT/FTPS client는 요청마다 무제한 생성하지 않고, close/timeout/retry 정책을 명시한다. GUI polling용 MQTT status는 짧은 snapshot cache를 재사용하고, `pushall`은 cache miss 또는 explicit refresh에서만 보낸다.
 - `.gcode.3mf` patch는 원본을 덮어쓰지 않고 `.autoeject.gcode.3mf`를 생성하며, patch manifest에 source hash, patched hash, internal plate path, validator result를 남긴다.
-- Bambu autoejection은 BambuLab active provider에서만 수행한다. Prusa는 operator가 active provider로 선택했을 때만 Prusa bridge를 탄다.
 
 ### 3.0.3 Reddit/GitHub/YouTube 재조사로 추가 고정한 운영 제약
 
@@ -166,7 +159,6 @@ Reddit/GitHub/YouTube/Community 사례를 서로 대조하면 ATR의 Bambu path�
 | OpenBambuAPI MQTT | Local MQTT는 TLS 8883, username `bblp`, LAN access code 기반이며, `project_file`은 `Metadata/plate_X.gcode`, `url`, `subtask_name`, `use_ams`, `ams_mapping`을 함께 본다. `pushing.pushall`은 P1 계열에서 너무 자주 호출하면 lag 위험이 있다. | GUI polling마다 새 MQTT client/pushall을 만들지 않는다. Status cache와 explicit refresh를 분리하고, project_file draft는 artifact 내부 plate path 및 AMS mapping을 검증한다. |
 | ha-bambulab / Home Assistant | FTPS upload 후 MQTT start가 가능하지만, AMS mapping UX가 까다롭고 command가 success처럼 보여도 실제 start가 안 되는 사례가 있다. | FTPS upload, MQTT publish ack, `gcode_state` transition, `mc_percent`, `subtask_name`을 각각 독립 evidence로 저장한다. AMS 사용 시 mapping 없으면 publish 차단한다. |
 | Bambu Studio LAN issue | 프린터가 MQTT/FTPS로는 정상인데 Bambu Studio의 network config/cache가 stale 상태가 되어 GUI만 offline처럼 보이는 GitHub 사례가 있다. | ATR Pre-start Check는 Bambu Studio GUI 상태를 신뢰하지 않고 직접 MQTT/FTPS/HTTP/video probe 결과를 우선한다. Bambu Studio CLI는 slicing 도구이지 connection truth source가 아니다. |
-| Bambu Farm Manager | Bambu 공식 farm 방향도 LAN 기반 multi-printer monitoring, queue, batch control, power/load management를 강조한다. | 3DP Device Workspace는 단일 printer form이 아니라 fleet registry/active profile/device screen을 유지한다. Prusa는 fallback이 아니라 operator-selected profile이다. |
 | 3DQue/AutoFarm3D | P1/X1 enclosed printer는 door/open-front/bed surface가 핵심이며, VAAPR 같은 release surface와 door opener를 별도 구성한다. | Native G-code ejection만으로 unattended loop를 default로 켜지 않는다. door/front clearance와 bed-clear evidence가 없는 경우 next job을 막는다. |
 
 ### 3.0.4 2026-06-16 추가 조사로 고정한 세부 기본값과 GUI 요구사항
@@ -201,7 +193,6 @@ Reddit, GitHub, YouTube, Bambu community, 3DQue, Factorian Designs, Looprint를 
 - `Video Status` 같은 camera action이 기존 printer status card를 비우면 안 된다.
 - MQTT start publish success만으로 "printing" 또는 "ejection complete"로 표시하면 안 된다.
 - Bambu G-code patch provider를 Manipulation Agent handoff로 표기하면 안 된다.
-- Bambu/Prusa 전환을 fallback으로 부르면 안 된다. 항상 operator-selected active provider다.
 - 외부 자료의 G-code를 그대로 복사하지 않는다. ATR validator와 printer profile bounds를 통과한 deterministic tail만 사용한다.
 
 주요 참고 링크:
@@ -337,7 +328,6 @@ PrinterDeviceBridgeManager
   -> PrinterFleetRegistry
       -> bambulab_x2d_lab_01  [default active]
       -> bambulab_p1s_lab_02  [optional]
-      -> prusa_mk4s_lab_01    [operator-selectable]
       -> virtual_printer      [test/CI]
   -> selected provider adapter only
 ```
@@ -345,7 +335,6 @@ PrinterDeviceBridgeManager
 원칙:
 
 - default는 BambuLab이다.
-- Prusa는 fallback이 아니라 operator가 명시 선택한 active provider일 때만 실행한다.
 - 한 printer의 start/publish 실패를 다른 printer로 자동 전환하지 않는다.
 - GUI에는 printer별 connection, transfer, camera, queue, material 상태가 별도 카드로 보여야 한다.
 - agent payload에는 `printer_profile_id`를 넣을 수 있고, 없으면 저장된 active printer profile을 사용한다.
@@ -427,7 +416,6 @@ STL/3MF
 
 기본 원칙:
 
-- Prusa bed-sweep 코드를 그대로 재사용하지 않는다.
 - Bambu 전용 build envelope, bed size, toolhead clearance, purge path, door/output path 조건을 둔다.
 - object 좌표를 반영한다.
 - skirt/brim/raft는 autoejection profile에서 기본 OFF이다.
@@ -880,7 +868,6 @@ Reddit, GitHub, YouTube, Bambu community, Looprint, 3DQue, Infinity Flow, OrcaSl
 ## 14. 아직 구현하지 말아야 할 것
 
 - MQTT `gcode_line` 직접 motion을 기본 경로로 쓰지 않는다.
-- Bambu profile을 Prusa route에 억지로 태우지 않는다.
 - camera evidence 없이 자동으로 bed-clear를 true로 만들지 않는다.
 - autoejection 실패를 Manipulation Agent 성공으로 숨기지 않는다.
 - 실제 장비에서 unattended loop를 기본값으로 켜지 않는다.

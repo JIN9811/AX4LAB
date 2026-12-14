@@ -34,7 +34,7 @@ CORE_IMPORTS = [
 ]
 DISTRIBUTIONS = {"yaml": "PyYAML", "dotenv": "python-dotenv", "PIL": "Pillow",
                  "skimage": "scikit-image", "paho": "paho-mqtt", "json_repair": "json-repair"}
-INTEGRATIONS = ("utm", "realsense", "lerobot", "bambu", "prusa", "slicer", "isaac", "desktop")
+INTEGRATIONS = ("utm", "realsense", "lerobot", "bambu", "slicer", "isaac", "desktop")
 _SECRET_KEY = re.compile(r"password|passwd|secret|token|api.?key|access.?code", re.I)
 # Path normalization can collapse :// to :/ before an invalid resource is
 # reported. Sanitize that form too, not just well-formed endpoint URLs.
@@ -77,7 +77,7 @@ class Doctor:
             raise ValueError("--core-only cannot be combined with --integration or --hardware")
         if "slicer" in self.integrations:
             self.integrations.remove("slicer")
-            self.integrations.update(("bambu", "prusa"))
+            self.integrations.add("bambu")
         self.results: list[dict[str, str]] = []
         self.category = "core"
         self.config: dict[str, Any] = {}
@@ -304,21 +304,17 @@ class Doctor:
             self.warn("LeRobot environment", f"selected={raw['conda_env_name']}; existence/dependencies unverified; conda not executed")
 
     def check_slicer(self, kind: str) -> None:
-        bambu = kind == "bambu"
-        label = "Bambu Studio" if bambu else "PrusaSlicer"
-        wrapper = self.paths.runtime_root / ("install/bambustudio/bambu-studio-wrapper" if bambu else "install/prusaslicer/prusa-slicer-docker")
+        label = "Bambu Studio"
+        wrapper = self.paths.runtime_root / ("install/bambustudio/bambu-studio-wrapper")
         (self.ok if wrapper.is_file() and os.access(wrapper, os.X_OK) else self.warn)(
-            "Bambu wrapper" if bambu else "PrusaSlicer wrapper", f"{wrapper}; wrapper availability is not application readiness")
-        raw = self.get("devices.devices.printer." + ("bambu.slicer" if bambu else "slicer"), {})
-        env_name = str(raw.get("executable_env") or ("BAMBU_STUDIO_EXECUTABLE" if bambu else "PRUSA_SLICER_EXECUTABLE"))
+            "Bambu wrapper", f"{wrapper}; wrapper availability is not application readiness")
+        raw = self.get("devices.devices.printer." + ("bambu.slicer"), {})
+        env_name = str(raw.get("executable_env") or ("BAMBU_STUDIO_EXECUTABLE"))
         env_value = os.environ.get(env_name, "").strip()
         selected = env_value or raw.get("executable_path")
         self.ok(label + " selection", "env:" + env_name if env_value else "resolved configuration")
-        # Legacy slicer configuration is repository-relative in both consumers;
-        # profile values already arrive absolute. Only Prusa's env override is
-        # passed as a bare executable command directly to subprocess by runtime.
         path = self.resource(label + " executable", selected, "executable",
-                             command=bool(env_value) and not bambu,
+                             command=False,
                              base=self.paths.repository_root)
         if path and path == wrapper.resolve():
             self.fail(label + " executable", "selected wrapper only; underlying application/container image is unverified",
@@ -411,7 +407,7 @@ class Doctor:
                 self.add("info", integration, "not selected; not configured for this diagnostic run; resources not inspected", status="not_selected")
             elif loaded:
                 try:
-                    if integration in ("bambu", "prusa"):
+                    if integration == "bambu":
                         self.check_slicer(integration)
                     else:
                         getattr(self, "check_" + integration)()

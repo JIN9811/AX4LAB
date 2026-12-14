@@ -37,13 +37,13 @@
       ],
       "tools": [
         "TPMS geometry + STL assets",
-        "PrusaSlicer + PrusaLink short-name start",
+        "Bambu Studio + LAN adapter gated start",
         "Windows PyAutoGUI macros",
         "LeRobot teleop/record/train/rollout"
       ],
       "memory": [
         "ExperimentDB + FailureMemory",
-        "Prusa/Windows/LeRobot connection memory",
+        "Printer/Windows/LeRobot connection memory",
         "Run artifacts: STL, G-code, logs, datasets, policies",
         "Docs + HybridRAG + session state"
       ]
@@ -137,19 +137,19 @@
       "type": "agent",
       "title": "Specimen Making Agent + Printer Boundary",
       "stage": "Specimen + printer preparation stage",
-      "prompt_focus": "Specimen Making Agent를 TPMS STL 생성, PrusaSlicer slicing, PrusaLink upload/start 경계 담당자로 표현한다. slicer settings, virtual/installed/actual print options, transfer idle wait, metadata-resolved 8.3 short filename start를 강조한다.",
-      "role": "최종 design spec을 STL, G-code, PrusaLink start-ready 상태로 변환한다.",
+      "prompt_focus": "Specimen Making Agent를 TPMS STL 생성, Bambu Studio slicing, LAN adapter upload/start 경계 담당자로 표현한다. slicer settings, virtual/installed/actual print options, transfer idle wait, metadata-resolved 8.3 short filename start를 강조한다.",
+      "role": "최종 design spec을 STL, G-code, LAN adapter start-ready 상태로 변환한다.",
       "inputs": [
         "final experiment_spec",
         "3DP GUI profile options",
         "virtual / installed / actual print mode",
-        "Prusa connection memory",
+        "Printer connection memory",
         "stop / safe-stop flags"
       ],
       "actions": [
         "Generate continuous TPMS STL",
         "Check mesh and manufacturability",
-        "Slice with PrusaSlicer profile",
+        "Slice with Bambu Studio profile",
         "Upload G-code and wait idle",
         "Start metadata short filename"
       ],
@@ -157,14 +157,14 @@
         "specimen_result",
         "STL path and G-code path",
         "slicer settings",
-        "PrusaLink upload/start trace",
+        "LAN adapter upload/start trace",
         "autoejection gate / bounds"
       ],
       "tools": [
         "TPMS STL generator",
         "Mesh quality check",
-        "PrusaSlicer CLI",
-        "PrusaLinkClient / printer.prepare",
+        "Bambu Studio CLI",
+        "LAN adapter / printer.prepare",
         "GCodeSafetyValidator"
       ],
       "safety": [
@@ -311,7 +311,7 @@
       "inputs": [
         "final experiment_spec",
         "STL/G-code/slicer logs",
-        "PrusaLink event logs",
+        "LAN adapter event logs",
         "LeRobot and camera data",
         "equipment logs / metrics"
       ],
@@ -332,7 +332,7 @@
       "tools": [
         "analysis code",
         "artifact readers",
-        "Prusa/LeRobot log parsers",
+        "Printer/LeRobot log parsers",
         "ExperimentDB handoff",
         "E4B note"
       ],
@@ -348,7 +348,7 @@
       "type": "agent",
       "title": "Knowledge Agent",
       "stage": "Knowledge stage",
-      "prompt_focus": "Knowledge Agent를 docs/RAG와 persistent runtime evidence writer로 표현한다. 성공한 PrusaLink short-name start workflow, Windows bridge behavior, LeRobot profile conventions, failure memory, future prompt updates를 강조한다.",
+      "prompt_focus": "Knowledge Agent를 docs/RAG와 persistent runtime evidence writer로 표현한다. 성공한 LAN adapter gated start workflow, Windows bridge behavior, LeRobot profile conventions, failure memory, future prompt updates를 강조한다.",
       "role": "분석 결과와 검증된 실가동 절차를 프로젝트 지식으로 정리한다.",
       "inputs": [
         "analysis result",
@@ -390,7 +390,7 @@
       "type": "agent",
       "title": "Guardian Agent",
       "stage": "Guardian stage",
-      "prompt_focus": "Guardian Agent를 physical execution safety/policy gate로 표현한다. design constraints, printer state, PrusaLink metadata start path, LeRobot live gates, Windows bridge allowlist, continue/stop/error transition을 강조한다.",
+      "prompt_focus": "Guardian Agent를 physical execution safety/policy gate로 표현한다. design constraints, printer state, LAN adapter metadata start path, LeRobot live gates, Windows bridge allowlist, continue/stop/error transition을 강조한다.",
       "role": "전체 loop의 안전성, 실행 권한, 다음 transition을 최종 판정한다.",
       "inputs": [
         "current state and tool call",
@@ -417,14 +417,14 @@
       "tools": [
         "policy checks",
         "GCodeSafetyValidator",
-        "PrusaLink checks",
+        "LAN adapter checks",
         "LeRobot registry",
         "Windows bridge registry"
       ],
       "safety": [
         "Default deny unknown hardware",
         "Reject unsafe device state",
-        "Require short-name PrusaLink start",
+        "Verify LAN adapter start",
         "No unsupported SetReady assumption"
       ]
     }

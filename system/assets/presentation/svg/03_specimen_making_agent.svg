@@ -29,7 +29,7 @@ text { font-family: Noto Sans CJK KR, Noto Sans, DejaVu Sans, Arial, sans-serif;
 <tspan x="610" dy="0">Role</tspan>
 </text>
 <text x="610" y="415" class="body" font-size="26">
-<tspan x="610" dy="0">최종 design spec을 STL, G-code, PrusaLink</tspan>
+<tspan x="610" dy="0">최종 design spec을 STL, G-code, LAN adapter</tspan>
 <tspan x="610" dy="33">start-ready 상태로 변환한다.</tspan>
 </text>
 <text x="610" y="510" class="section" font-size="32" fill="#1e3a8a">
@@ -45,7 +45,7 @@ text { font-family: Noto Sans CJK KR, Noto Sans, DejaVu Sans, Arial, sans-serif;
 </text>
 <circle cx="618" cy="625" r="6" fill="#2563eb"/>
 <text x="638" y="632" class="body" font-size="24">
-<tspan x="638" dy="0">Slice with PrusaSlicer profile</tspan>
+<tspan x="638" dy="0">Slice with Bambu Studio profile</tspan>
 </text>
 <circle cx="618" cy="665" r="6" fill="#2563eb"/>
 <text x="638" y="672" class="body" font-size="24">
@@ -76,7 +76,7 @@ text { font-family: Noto Sans CJK KR, Noto Sans, DejaVu Sans, Arial, sans-serif;
 </text>
 <circle cx="128" cy="495" r="6" fill="#047857"/>
 <text x="148" y="502" class="body" font-size="24">
-<tspan x="148" dy="0">Prusa connection</tspan>
+<tspan x="148" dy="0">Printer connection</tspan>
 <tspan x="148" dy="30">memory</tspan>
 </text>
 <circle cx="128" cy="565" r="6" fill="#047857"/>
@@ -103,7 +103,7 @@ text { font-family: Noto Sans CJK KR, Noto Sans, DejaVu Sans, Arial, sans-serif;
 </text>
 <circle cx="1468" cy="435" r="6" fill="#b45309"/>
 <text x="1488" y="442" class="body" font-size="24">
-<tspan x="1488" dy="0">PrusaLink</tspan>
+<tspan x="1488" dy="0">LAN adapter</tspan>
 <tspan x="1488" dy="30">upload/start trace</tspan>
 </text>
 <circle cx="1468" cy="505" r="6" fill="#b45309"/>
@@ -119,7 +119,7 @@ text { font-family: Noto Sans CJK KR, Noto Sans, DejaVu Sans, Arial, sans-serif;
 </text>
 <text x="120" y="937" class="body" font-size="24" fill="#111827">
 <tspan x="120" dy="0">TPMS STL generator · Mesh quality check ·</tspan>
-<tspan x="120" dy="30">PrusaSlicer CLI · PrusaLinkClient / printer.prepare</tspan>
+<tspan x="120" dy="30">Bambu Studio CLI · LAN adapter / printer.prepare</tspan>
 <tspan x="120" dy="30">· GCodeSafetyValidator</tspan>
 </text>
 <rect x="980" y="850" width="860" height="195" rx="18" fill="#fff8f8" stroke="#b91c1c" stroke-width="2"/>

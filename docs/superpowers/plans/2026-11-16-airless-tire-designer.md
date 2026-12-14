@@ -12,7 +12,7 @@ annular providers. Separate immutable geometry and print-check receipts; use
 the existing printer adapters without new device execution paths.
 
 **Tech Stack:** Python, NumPy, trimesh, scikit-image, FastAPI, YAML descriptors,
-existing JavaScript/VTK GUI, Bambu Studio and PrusaSlicer adapters.
+existing JavaScript/VTK GUI, Bambu Studio adapter.
 
 **Spec:** `docs/superpowers/specs/2026-11-16-airless-tire-designer-design.md`
 
@@ -170,7 +170,7 @@ Remember drafts using module/provider-version/geometry/representation identity.
 Modify Design `service.py`/`api.py`/GUI, `runtime/agents/design/{agent,geometry_adapter}.py`,
 `runtime/agents/specimen/agent.py`, `runtime/mcp_tools/{mock_tools,printer_tools}.py`,
 `runtime/device_bridges/printer_fleet/{bridge,slicer_profiles}.py`,
-`runtime/device_bridges/printer_fleet/providers/prusa.py` and related targeted tests.
+and related targeted tests.
 
 **Interfaces:** `normalize_printing_requirements(value: dict) -> dict` validates
 `ax4lab.printing_requirements.v1`, rejecting invalid types/incomplete evidence
@@ -198,8 +198,7 @@ an idempotency key on POST; no user-supplied filesystem paths or device actions.
   orientation and process rules; uncertain bridge/support accessibility stays
   unassessed. Detect support generation in the resolved settings/output rather
   than concluding that CLI exit code alone proves printability.
-- [ ] Map support requirements into per-job Bambu process JSON and Prusa support
-  CLI settings. Read installed slicer help/settings for exact supported keys.
+- [ ] Map support requirements into per-job Bambu process JSON. Read installed slicer help/settings for exact supported keys.
   Bind requirements in `printer.prepare` before transport dispatch; require
   matching final evidence for opted-in physical requests. Reject incompatible explicit
   overrides instead of silently disabling needed supports. Save no global defaults.

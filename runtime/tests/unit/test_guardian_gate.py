@@ -108,7 +108,7 @@ def test_guardian_gate_blocks_boolean_workflow_alarm() -> None:
         payload={
             "ok": False,
             "requires_connection_info": True,
-            "message": "PrusaLink connection info is required.",
+            "message": "printer bridge connection info is required.",
         },
     )
 

@@ -537,7 +537,7 @@ A graph must validate and dry-run before live execution. The runtime API enforce
 
 Current implementation preserves existing live/test safety gates inside agents and device bridges:
 
-- printer live gates remain in the selected Printer Fleet provider (Bambu or Prusa) and its tool code
+- printer live gates remain in the selected Printer Fleet provider (Bambu LAN) and its tool code
 - LeRobot live gates remain in LeRobot bridge/tool code
 - Windows equipment live gates remain in PyAutoGUI bridge/tool code
 - Guardian remains the graph-level safety review node
@@ -743,7 +743,7 @@ The active closed-loop graph declares these runtime planes:
 
 - `orchestrator_supervisor`: `agent.orchestrator_agent` sidecar that exposes mission contract, orchestration plan, handoff packet, decision register, and loop reflection contracts.
 - `safety_gate_plane`: Guardian graph-wide gate that exposes safety/continue-stop decisions without replacing the executable Guardian stage.
-- `device_bridge_plane`: hardware/software boundary for PrusaLink, LeRobot/Pi0.5, Windows PyAutoGUI/UTM and camera/UTM evidence tools.
+- `device_bridge_plane`: hardware/software boundary for printer bridge, LeRobot/Pi0.5, Windows PyAutoGUI/UTM and camera/UTM evidence tools.
 - `memory_evidence_plane`: Knowledge/Graphify/BO evidence plane for experiment evidence, BO observations, and improvement proposals.
 
 `/api/state` includes `runtime_ide_contract` with `runtime_planes`, `device_bridges`, `module_contracts`, `supervisor_evidence`, and `device_health`. The IDE sidebar `Runtime Contract`, the `Device Status` panel, and the selected-node `Runtime Contract` inspector all read this payload. Route editing and readiness checks still use only `logical_transition` edges, so overlay lines cannot accidentally become executable routes. Double-clicking `Orchestrator Supervisor` opens `graphs/modules/orchestrator/module.yaml`, making supervisor internals inspectable like other agent modules.

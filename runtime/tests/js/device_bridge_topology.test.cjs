@@ -7,7 +7,7 @@ const catalog = {
   agent_packages:[{id:'specimen',version:'1.0.0',bridge_modules:[{id:'printer_fleet',version:'1.0.0'}]},
     {id:'other',version:'1.0.0',bridge_modules:[{id:'printer_fleet',version:'1.0.0'}]},
     {id:'design',version:'1.0.0',bridge_modules:[]}],
-  bridge_modules:[{id:'printer_fleet',version:'1.0.0',providers:[{id:'bambu'},{id:'prusa'}]}],
+  bridge_modules:[{id:'printer_fleet',version:'1.0.0',providers:[{id:'bambu'}]}],
 };
 
 test('plane separates package contracts from bridges; providers appear only inside a bridge', () => {
@@ -20,7 +20,7 @@ test('plane separates package contracts from bridges; providers appear only insi
   assert.equal(view.metadata.read_only,true);
   assert.deepEqual(view.stage_dispatch,{});
   const internal = packages.projectBridgeInternal(catalog, 'printer_fleet');
-  assert.deepEqual(internal.nodes.filter(n=>n.metadata.structure_kind==='provider').map(n=>n.label),['bambu','prusa']);
+  assert.deepEqual(internal.nodes.filter(n=>n.metadata.structure_kind==='provider').map(n=>n.label),['bambu']);
   assert.equal(internal.nodes.some(n=>n.kind==='package'),false);
   assert.equal(view.nodes.some(n=>n.label==='design'),false);
   assert.equal(view.nodes.find(n=>n.label==='other').inDraft,false);

@@ -10,13 +10,13 @@ Inputs/outputs:
 - Output: printer.prepare and device.health handlers registered
 
 Dependencies:
-- device_bridges.prusa_bridge
+- device_bridges.printer_fleet.bridge
 - mcp_tools.tool_registry.ToolRegistry
 
 Modification guide:
 - Safe places to edit: payload normalization and health response decoration
 - Risky places to edit: tool names consumed by specimen and guardian agents
-- Related files: agents/specimen/agent.py, device_bridges/prusa_bridge.py
+- Related files: agents/specimen/agent.py, device_bridges/printer_fleet/bridge.py
 """
 
 from __future__ import annotations
@@ -26,7 +26,6 @@ from typing import Any
 from device_bridges.printer_fleet.dispatch import admission, blocked, dispatch
 
 from device_bridges.printer_fleet.bridge import PrinterDeviceBridgeManager
-from device_bridges.printer_fleet.providers.prusa import PrinterAgenticWorkflow, PrusaBridgeConfig
 from mcp_tools.tool_registry import ToolRegistry
 from utils.specimen_placement import placement_from_payload
 from utils.runtime_paths import RuntimePaths
@@ -56,7 +55,14 @@ def register_printer_tools(
         from utils.printing_requirements import bind_requirements
         try:
             return dispatch(manager(), bind_requirements(dict(payload)))
-        except (OSError, ValueError, TypeError, KeyError) as exc:
+        except OSError as exc:
+            # Only the virtual specimen path may convert local I/O errors into
+            # degraded simulation evidence; never downgrade physical failures.
+            if (payload.get("runtime_mode") == "test" and "_selection" not in payload
+                    and not payload.get("allow_test_printer_live")):
+                raise
+            return blocked(type(exc).__name__)
+        except (ValueError, TypeError, KeyError) as exc:
             return blocked(str(exc))
 
     def device_health(payload: dict[str, Any]) -> dict[str, Any]:

@@ -26,7 +26,7 @@ def _fixture_project(root: Path) -> None:
     (root / "docs" / "runtime" / "analysis.md").write_text("Analysis agent documents UTM and BO handoff.\n", encoding="utf-8")
     (root / "graphs" / "modules" / "analysis" / "module.yaml").write_text("module:\n  id: analysis\n", encoding="utf-8")
     (root / "memory").mkdir()
-    (root / "memory" / "prusa_connection.json").write_text('{"password":"do-not-scan"}', encoding="utf-8")
+    (root / "memory" / "line_02.json").write_text('{"password":"do-not-scan"}', encoding="utf-8")
 
 
 def test_scan_project_graph_writes_graph_report_and_excludes_secrets(tmp_path: Path) -> None:
@@ -45,7 +45,7 @@ def test_scan_project_graph_writes_graph_report_and_excludes_secrets(tmp_path: P
     assert "file:agents/analysis/agent.py" in node_ids
     assert "agent:analysis" in node_ids
     assert "module:analysis" in node_ids
-    assert "memory/prusa_connection.json" not in json.dumps(graph, ensure_ascii=False)
+    assert "memory/line_02.json" not in json.dumps(graph, ensure_ascii=False)
     assert {"IMPLEMENTS", "DOCUMENTS", "DECLARES"} & edge_types
 
 

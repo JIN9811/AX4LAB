@@ -98,8 +98,7 @@ Source inspection and historical test results do not establish current device re
 ### 1.1 Relationship Between Device Workspaces and the Live GUI
 
 Use Main GUI `Device Workspaces` for device-specific configuration and validation.
-The default 3D Printer Bridge profile is Bambu Lab X2D; Prusa MK4S is used only
-when explicitly selected. The BambuLab X2D provider layer, MQTT/FTPS/HTTP/camera
+The default 3D Printer Bridge profile is Bambu Lab X2D. The BambuLab X2D provider layer, MQTT/FTPS/HTTP/camera
 planes, and native G-code autoejection gate are described in
 `docs/hardware/bambulab_x2d_device_bridge_runtime_guideline.md`.
 This document covers the closed-loop and page/API contracts.
@@ -162,7 +161,7 @@ Distinguish execution results from status updates in the 3D Printer workspace.
 `/api/bridges` is the graph-bridge discovery API for Runtime IDE/Live GUI.
 It returns normalized workspace, health/preflight endpoint, standard/custom
 action descriptors in `actions[]`, and evidence contracts.
-Bambu/Prusa selection belongs to the separate `/api/printer/fleet` layer, which
+printer fleet selection belongs to the separate `/api/printer/fleet` layer, which
 also identifies the default Bambu Lab X2D profile. Use
 [current_code_snapshot.md](current_code_snapshot.md) to maintain the current
 route/API/manifest snapshot.
@@ -326,8 +325,8 @@ Each agent follows the module metadata in `graphs/modules/<agent>/module.yaml`: 
 - **Core tools**: `geometry.generate_metamaterial_stl`, `geometry.check_mesh_quality`, `geometry.check_manufacturability`, `artifact.create_specimen_handoff`, `experiment.evaluate`, `printer.prepare`
 - **Main results**: `specimen_result`, `protocol_note`, and manufacturing values in `state.current_experiment_spec` (layer/nozzle/profile/options)
 - **Execution focus**: STL-viewer rendering is secondary; manufacturing status and artifact handoff are central.
-- **Printer-fleet integration**: `/api/printer/fleet` in the 3D Printer workspace reads/saves the active printer profile. The default is `bambulab_x2d_lab_01`. Prusa MK4S is not a fallback; it runs only as an explicitly selected operator profile. Selection is saved in local-only `memory/printer_fleet.json`.
-- **Fleet UI state retention**: preserve the `available_printers` list returned by `/api/printer/fleet` after rendering `/api/printer/status` or `/api/printer/spc-readiness` responses. A later response containing only the selected printer must not make the GUI show an empty Bambu/Prusa selection list.
+- **Printer-fleet integration**: `/api/printer/fleet` in the 3D Printer workspace reads/saves the active printer profile. The default is `bambulab_x2d_lab_01`. Selection is saved in local-only `memory/printer_fleet.json`.
+- **Fleet UI state retention**: preserve the `available_printers` list returned by `/api/printer/fleet` after rendering `/api/printer/status` or `/api/printer/spc-readiness` responses. A later response containing only the selected printer must not make the GUI show an empty printer fleet selection list.
 - **Bambu slicer resolver**: the Bambu profile's slicer payload resolves the executable in this order: `BAMBU_STUDIO_EXECUTABLE` environment variable, configured wrapper path, then `bambu-studio` on `PATH`. `/api/printer/profile` and `/api/printer/status` return `resolved_executable_path`, `available`, `source`, and `output_dir`. The profile route detects the Bambu Studio installation only; it does not establish upload/start readiness.
 - **Bambu slicer runner**: `/api/printer/bambu-slice-artifact` operates only when the active profile is Bambu. The input must be an actual local `.stl` or `.3mf`. The backend runs Bambu Studio CLI as `--slice 0 --arrange 1 --ensure-on-bed --outputdir <artifact-dir> --export-3mf <safe-id>.gcode.3mf --debug 2`. The `--export-3mf` value must be a basename within the output directory; an absolute path can cause Bambu Studio to join the output directory twice. Without explicit `load_settings`, the runner preserves Bambu Studio's default presets and does not inject `--load-settings`/`--load-filaments`.
 
@@ -355,7 +354,7 @@ Each agent follows the module metadata in `graphs/modules/<agent>/module.yaml`: 
   After publishing, fresh `printer.prepare` results are attached as `post_publish_observation`, `post_publish_status`, and `post_publish_failure_code`, recording `gcode_state`, progress, subtask, and safe-state evidence separately from the MQTT acknowledgment. An `.autoeject.*` artifact locks the bed-clear gate as required immediately after a successful publish acknowledgment. When available, `remote_path`, `subtask_name`, source/patched artifact paths, source/patched sha256, sidecar manifest path, MQTT publish sequence/topic, post-publish status, and camera snapshot reference are saved together in `memory/bambu_bed_clear_evidence.json`. An `IDLE`/not-started observation returns `ok=false` and `BAMBU_PROJECT_FILE_ACCEPTED_BUT_NOT_STARTED` even when `published=true`.
 
   A verified HTTP artifact route may set `device_screen.actions.can_start_print=true` and `technical_ready_for_start=true`, but these indicate only an open technical gate; backend start/publish observations still require checking.
-- **Live GUI Specimen report contract**: `SpecimenMakingAgent` preserves Bambu/SPC evidence from `printer.prepare` in `fabrication_report.printer_runtime` and `specimen_agent_report.spc_readiness`. `MainController` Live GUI compaction must retain `selected_printer`, `device_screen`, `preprint_gate`, `readiness_levels`, `operator_actions`, and `autoejection`. The frontend displays these as `Printer Bridge / SPC Readiness`, showing PrusaLink-specific transport/storage rows as supplementary information only when Prusa is the active profile.
+- **Live GUI Specimen report contract**: `SpecimenMakingAgent` preserves Bambu/SPC evidence from `printer.prepare` in `fabrication_report.printer_runtime` and `specimen_agent_report.spc_readiness`. `MainController` Live GUI compaction must retain `selected_printer`, `device_screen`, `preprint_gate`, `readiness_levels`, `operator_actions`, and `autoejection`. The frontend displays these as `Printer Bridge / SPC Readiness`.
 
 ### Vision Agent (`modules/vision`, `agent.vision_agent`)
 

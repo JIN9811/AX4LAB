@@ -41,7 +41,8 @@ def validate_boundary(snapshot, planning, run_id):
     if not post.get('task_id') or str(post.get('status')).lower() not in {'running', 'started', 'printing'}:
         raise ValueError('No bound started printer task')
     binding = specimen.get('device_assignment') or {}
-    if binding and (binding.get('action', {}).get('run_id') != run_id or
+    if (not binding.get('resource') or not binding.get('revision') or not binding.get('printer_profile_id')
+            or binding.get('action', {}).get('run_id') != run_id or
                     binding.get('action', {}).get('specimen_id') != spec['specimen_id']):
         raise ValueError('Printer assignment mismatch')
     if specimen.get('printer_completion_verified'):
@@ -202,10 +203,13 @@ async def resume_printer_wait(controller):
         specimen = state.run_metadata['specimen_result']
         spec = deepcopy(state.current_experiment_spec)
         binding = specimen.get('device_assignment')
-        if binding != record.get('device_assignment') or (not binding and hasattr(controller, '_bound_printer')):
+        if not binding or binding != record.get('device_assignment'):
             return {'ok':False, 'status':'reconciliation_required', 'message':'Verify original printer assignment'}
-        fresh = await controller._read_specimen_printer_completion_status()
-        if binding and (fresh.get('selected_printer') or {}).get('profile_id') != binding['printer_profile_id']:
+        try:
+            fresh = await controller._read_specimen_printer_completion_status()
+        except (KeyError, ValueError, OSError):
+            return {'ok':False, 'status':'reconciliation_required', 'message':'Original printer unavailable or changed'}
+        if (fresh.get('selected_printer') or {}).get('profile_id') != binding['printer_profile_id']:
             return {'ok':False, 'status':'reconciliation_required', 'message':'Wrong printer'}
         classified = controller._classify_specimen_printer_completion_status(fresh, started_seen=True,
             expected_job_names=controller._expected_specimen_printer_job_names(spec, specimen))

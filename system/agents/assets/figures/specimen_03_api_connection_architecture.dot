@@ -10,7 +10,6 @@ digraph specimen_api_connection_architecture {
   manager [label="Printer manager\nprofile · fleet · status", shape=component, fillcolor="#F2ECFA", color="#6B4C9A"];
   gates [label="Artifact hash · prestart\napproval · bed-clear", shape=diamond, fillcolor="#FFF1D6", color="#B26A00"];
   bambu [label="Bambu provider\nslicer · patch · artifact route · MQTT", shape=component, fillcolor="#F2ECFA", color="#6B4C9A"];
-  prusa [label="Prusa provider\noperator-selected", shape=component, fillcolor="#F2ECFA", color="#6B4C9A"];
   device [label="3D printer\nphysical effect", shape=octagon, fillcolor="#FFE9E7", color="#A33A32", penwidth=2];
   proof [label="Ack + fresh status · camera\nhashes · bed-clear · audit", shape=note, fillcolor="#E9F7EF", color="#2E7D59"];
   blocked [label="No UI/model/module bypass", fillcolor="#FFE9E7", color="#A33A32", penwidth=2];
@@ -21,9 +20,7 @@ digraph specimen_api_connection_architecture {
   runtime -> manager [label="printer.prepare"];
   manager -> gates;
   gates -> bambu [label="active selected config"];
-  gates -> prusa [style=dashed, label="explicit operator selection"];
   bambu -> device;
-  prusa -> device;
   device -> proof [label="evidence", color="#2E7D59"];
   proof -> manager [label="status / release", color="#2E7D59"];
   gates -> blocked [style=dashed, arrowhead=tee, label="prohibited"];

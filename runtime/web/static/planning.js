@@ -3436,7 +3436,7 @@ function renderSpecimenRuntimeCard(msg) {
   const qualityGates = Array.isArray(fabricationReport.quality_gates) ? fabricationReport.quality_gates : [];
   const toolResult = specimen.tool_result || {};
   const settings = specimen.slicer_settings || toolResult.slicer_settings || {};
-  const prusalink = specimen.prusalink || toolResult.prusalink || {};
+  const printer_transport = specimen.printer_transport || toolResult.printer_transport || {};
   const printer = specimen.printer || toolResult.printer || {};
   const selectedPrinter = specimen.selected_printer || toolResult.selected_printer || printerRuntime.selected_printer || {};
   const deviceScreen = specimen.device_screen || toolResult.device_screen || printerRuntime.device_screen || {};
@@ -3552,13 +3552,13 @@ function renderSpecimenRuntimeCard(msg) {
           ["printer_mode", specimen.printer_mode],
           ["printer_path", specimen.printer_path],
           ["printer_state", printer.state],
-          ["transport", prusalink.transport],
-          ["storage", prusalink.storage],
-          ["storage_status", summarizeStorage(printer.storage, prusalink.storage)],
+          ["transport", printer_transport.transport],
+          ["storage", printer_transport.storage],
+          ["storage_status", summarizeStorage(printer.storage, printer_transport.storage)],
           ["set_ready", setReady.status || setReady.failure_code || (setReady.ok ? "ok" : "")],
           ["set_ready_job_id", setReady.job && setReady.job.job_id],
           ["set_ready_job_progress", setReady.job && setReady.job.progress],
-          ["upload_endpoint", prusalink.upload_endpoint],
+          ["upload_endpoint", printer_transport.upload_endpoint],
           ["upload_status", uploadResult.status || uploadResult.failure_code],
           ["upload_http_status", uploadResult.status_code],
           ["upload_elapsed_sec", uploadResult.elapsed_sec],
@@ -4263,7 +4263,7 @@ function agentIdFromRole(role) {
 function agentIdFromFreeText(value) {
   const text = String(value || "").toLowerCase();
   const matchers = [
-    ["specimen", /specimen|printer|prusa|3dp|making/],
+    ["specimen", /specimen|printer|3dp|making/],
     ["manipulation", /manipulation|lerobot|robot|rollout/],
     ["equipment", /equipment|utm|pyautogui|windows/],
     ["analysis", /analysis|cae|fem|utm|contour/],
@@ -5905,7 +5905,7 @@ function agentSpecificReportProfile(report, status, agentLabel) {
         ["specimen_id", specimenThread.specimen_id || spec.specimen_id || "-"],
         ["stl_path", specimenThread.stl_path || latestReportPayload(report, ["stl_path"]) || "-"],
         ["gcode_path", specimenThread.gcode_path || latestReportPayload(report, ["sliced_path", "gcode_path", "output_gcode"]) || "-"],
-        ["printer_profile", specimenThread.printer_profile || spec.printer_profile || "Prusa MK4S default"],
+        ["printer_profile", specimenThread.printer_profile || spec.printer_profile || "Active profile"],
         ["layer/nozzle", `${specimenPlan.layer_height_mm || spec.layer_height_mm || "-"} / ${specimenPlan.nozzle_diameter_mm || spec.nozzle_diameter_mm || "-"}`],
         ["quality_gates", specimenGateSummary],
         ["outcome", specimenOutcome.status || "-"],
@@ -17018,7 +17018,7 @@ function isRuntimeFaultEvent(event) {
   if (payload.requires_human_approval === true || payload.approval_id) return false;
   const kind = eventTimelineKind(event);
   const text = `${event.event_type || event.type || ""} ${event.message || ""} ${event.status || ""} ${event.level || event.severity || ""} ${payload.device || ""} ${payload.tool || ""} ${payload.failure_code || ""} ${JSON.stringify(payload)}`.toLowerCase();
-  const devicePattern = /guardian|incident|gate|device|printer|prusa|slicer|gcode|robot|lerobot|teleop|rollout|camera|vision|utm|bridge|windows|pyautogui|equipment|gpu|llm|stream|sync|sensor|fault|unsafe|failed|error|timeout|connection|disconnect/;
+  const devicePattern = /guardian|incident|gate|device|printer|slicer|gcode|robot|lerobot|teleop|rollout|camera|vision|utm|bridge|windows|pyautogui|equipment|gpu|llm|stream|sync|sensor|fault|unsafe|failed|error|timeout|connection|disconnect/;
   if (kind === "error") return true;
   return kind === "warning" && devicePattern.test(text);
 }
@@ -17439,7 +17439,7 @@ function latestPrinterMonitorEvent() {
     return payload.tool === "printer.status" || snapshot.tool === "printer.status";
   }).sort((a, b) => eventTimestampMs(b, 0) - eventTimestampMs(a, 0))[0];
   if (currentEvent) return currentEvent;
-  return runId ? null : latestRuntimeEvent([/printer/, /prusa/, /slicer/, /gcode/, /specimen/]);
+  return runId ? null : latestRuntimeEvent([/printer/, /slicer/, /gcode/, /specimen/]);
 }
 
 function printerMonitorBridgeStatus(snapshot, event) {
@@ -18386,7 +18386,7 @@ function liveContractStageLabel(state = {}) {
   const specimenId = state.current_experiment_spec?.specimen_id;
   const sameSpecimen = value => Boolean(specimenId) && value.run_id === state.run_id
     && value.loop_id === state.loop_count && value.specimen_id === specimenId;
-  const physical = ["installed_printer", "physical_print", "actual_print", "bambulab_x2d", "live", "bambu", "prusalink"].includes(specimen.printer_path)
+  const physical = ["installed_printer", "physical_print", "actual_print", "bambulab_x2d", "live", "bambu"].includes(specimen.printer_path)
     || specimen.fabrication_report?.fabrication_intent?.physical_intent === true;
   if (!sameSpecimen(execution) || !sameSpecimen(specimen) || execution.state !== "running"
       || !physical || specimen.print_result?.published !== true) return stage;

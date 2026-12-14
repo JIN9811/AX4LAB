@@ -19,22 +19,22 @@
 업데이트 원칙: 시스템이 바뀌면 이 프롬프트와 image/diagram_manifest.json의 동일 항목을 함께 수정한 뒤 generate_diagrams.py를 다시 실행한다.
 
 핵심 표현:
-- Specimen Making Agent를 TPMS STL 생성, PrusaSlicer slicing, PrusaLink upload/start 경계 담당자로 표현한다. slicer settings, virtual/installed/actual print options, transfer idle wait, metadata-resolved 8.3 short filename start를 강조한다.
+- Specimen Making Agent를 TPMS STL 생성, Bambu Studio slicing, LAN adapter upload/start 경계 담당자로 표현한다. slicer settings, virtual/installed/actual print options, transfer idle wait, metadata-resolved 8.3 short filename start를 강조한다.
 
 ## Role
-- 최종 design spec을 STL, G-code, PrusaLink start-ready 상태로 변환한다.
+- 최종 design spec을 STL, G-code, LAN adapter start-ready 상태로 변환한다.
 
 ## Inputs
 - final experiment_spec
 - 3DP GUI profile options
 - virtual / installed / actual print mode
-- Prusa connection memory
+- Printer connection memory
 - stop / safe-stop flags
 
 ## Core Actions
 - Generate continuous TPMS STL
 - Check mesh and manufacturability
-- Slice with PrusaSlicer profile
+- Slice with Bambu Studio profile
 - Upload G-code and wait idle
 - Start metadata short filename
 
@@ -42,14 +42,14 @@
 - specimen_result
 - STL path and G-code path
 - slicer settings
-- PrusaLink upload/start trace
+- LAN adapter upload/start trace
 - autoejection gate / bounds
 
 ## Tools/Interfaces
 - TPMS STL generator
 - Mesh quality check
-- PrusaSlicer CLI
-- PrusaLinkClient / printer.prepare
+- Bambu Studio CLI
+- LAN adapter / printer.prepare
 - GCodeSafetyValidator
 
 ## Safety/Contract

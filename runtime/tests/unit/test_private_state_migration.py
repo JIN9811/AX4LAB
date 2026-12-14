@@ -410,8 +410,7 @@ def test_empty_requests_do_not_claim_historical_coverage(migration, stores):
 def test_explicit_printer_and_registry_authorities_remain_unresolved(migration, stores, tmp_path):
     plan = migration.plan_copy(*stores)
     fields = {row["field"] for row in plan["selected_overrides"]}
-    assert fields == {"devices.printer.connection_memory_path",
-        "devices.printer.profiles.prusa_mk4s_lab_01.connection_memory_path"}
+    assert fields == {"devices.printer.connection_memory_path"}
     for row in plan["selected_overrides"]:
         row["repository_root"] = str(tmp_path / "retained-repository")
     result = migration.copy_and_verify(plan, writers_quiescent=True)
@@ -421,7 +420,6 @@ def test_explicit_printer_and_registry_authorities_remain_unresolved(migration, 
     assert len(proposal["unresolved_authorities"]) == 4
     overrides = proposal["selected_overrides"]
     assert overrides[0]["value"] == "memory/printer_fleet.json"
-    assert overrides[1]["value"] == "memory/prusa_connection.json"
     assert all(row["decision"] is None for row in overrides)
     pdfs = proposal["phase_deferrals"]
     assert [(row["source"], row["frozen_destination"], row["size"]) for row in pdfs] == [
@@ -556,7 +554,7 @@ def test_actual_bound_profile_defaults_and_retained_external_authorities(migrati
     from device_bridges.printer_fleet.bridge import PrinterProfile
     plan = migration.plan_copy(*stores)
     plan["selected_overrides"][0].update(repository_root=str(tmp_path / "repository"))
-    external = str(tmp_path / "external" / "prusa-connection.json")
+    external = str(tmp_path / "external" / "printer-connection.json")
     plan["selected_overrides"][1].update(value=external, repository_root=str(tmp_path / "repository"))
     copied = migration.copy_and_verify(plan, writers_quiescent=True)
     proposal = migration.propose_bindings(copied)

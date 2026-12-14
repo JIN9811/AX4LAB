@@ -145,6 +145,6 @@ That file is ignored by Git. Do not commit it.
 - `TAVILY_API_KEY`
 - `SERPER_API_KEY`
 
-Device bridge credentials, PrusaLink credentials, tokens, and passwords should
+Device bridge credentials, tokens, and passwords should
 also stay in ignored local files such as `.env`, `memory/*.json`, or bridge-local
 configuration files.

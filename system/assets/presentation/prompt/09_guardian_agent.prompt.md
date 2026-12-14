@@ -19,7 +19,7 @@
 업데이트 원칙: 시스템이 바뀌면 이 프롬프트와 image/diagram_manifest.json의 동일 항목을 함께 수정한 뒤 generate_diagrams.py를 다시 실행한다.
 
 핵심 표현:
-- Guardian Agent를 physical execution safety/policy gate로 표현한다. design constraints, printer state, PrusaLink metadata start path, LeRobot live gates, Windows bridge allowlist, continue/stop/error transition을 강조한다.
+- Guardian Agent를 physical execution safety/policy gate로 표현한다. design constraints, printer state, LAN adapter metadata start path, LeRobot live gates, Windows bridge allowlist, continue/stop/error transition을 강조한다.
 
 ## Role
 - 전체 loop의 안전성, 실행 권한, 다음 transition을 최종 판정한다.
@@ -49,12 +49,12 @@
 ## Tools/Interfaces
 - policy checks
 - GCodeSafetyValidator
-- PrusaLink checks
+- LAN adapter checks
 - LeRobot registry
 - Windows bridge registry
 
 ## Safety/Contract
 - Default deny unknown hardware
 - Reject unsafe device state
-- Require short-name PrusaLink start
+- Verify LAN adapter start
 - No unsupported SetReady assumption

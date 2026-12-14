@@ -185,11 +185,11 @@ def sample_payload(run_id: str = "run-ui-audit", approval_id: str = "approval-ui
                 },
             },
             {"event_type": "agent_started", "level": "INFO", "node_id": "design", "message": "Design started", "ts": "2026-05-26T09:00:04Z", "payload": {"node_id": "design"}},
-            {"event_type": "tool_call_completed", "level": "INFO", "node_id": "specimen", "message": "Prusa slicer tool created gcode artifact", "ts": "2026-05-26T09:00:08Z", "payload": {"node_id": "specimen", "tool_calls": [{"name": "printer.prepare"}]}},
+            {"event_type": "tool_call_completed", "level": "INFO", "node_id": "specimen", "message": "Selected slicer tool created gcode artifact", "ts": "2026-05-26T09:00:08Z", "payload": {"node_id": "specimen", "tool_calls": [{"name": "printer.prepare"}]}},
             {"event_type": "handoff_created", "level": "INFO", "node_id": "specimen", "message": "Handoff to Analysis Agent", "ts": "2026-05-26T09:00:10Z", "payload": {"node_id": "specimen"}},
             {"event_type": "agent_completed", "level": "INFO", "node_id": "analysis", "message": "Analysis completed", "ts": "2026-05-26T09:00:12Z", "payload": {"node_id": "analysis"}},
             {"event_id": "evt-agent-question-1", "trace_id": "trace-question-1", "event_type": "agent_question", "level": "WARNING", "node_id": "specimen", "message": "Specimen Agent needs bridge mode before print preparation", "ts": "2026-05-26T09:00:14Z", "payload": {"stage": "specimen", "title": "Specimen bridge mode required", "question": "가상 브릿지, 설치 프린터, 실제 출력 중 어떤 방식으로 진행할까요?", "missing_fields": ["bridge_mode"]}},
-            {"event_id": "evt-printer-error-1", "trace_id": "trace-printer-error-1", "event_type": "device.error", "level": "ERROR", "node_id": "", "message": "PrusaLink upload failed during live print preparation", "ts": "2026-05-26T09:00:16Z", "payload": {"device": "printer", "tool": "printer.prepare", "failure_code": "PRINTER_UPLOAD_FAILED", "status": "failed", "message": "PrusaLink upload failed"}},
+            {"event_id": "evt-printer-error-1", "trace_id": "trace-printer-error-1", "event_type": "device.error", "level": "ERROR", "node_id": "", "message": "printer bridge upload failed during live print preparation", "ts": "2026-05-26T09:00:16Z", "payload": {"device": "printer", "tool": "printer.prepare", "failure_code": "PRINTER_UPLOAD_FAILED", "status": "failed", "message": "printer bridge upload failed"}},
             {"event_id": "evt-approval-1", "trace_id": "trace-approval-1", "event_type": "approval.requested", "level": "WARNING", "node_id": "guardian", "message": "Operator approval required", "ts": "2026-05-26T09:00:18Z", "payload": {"stage": "guardian", "requires_human_approval": True}},
         ],
         "graph": {

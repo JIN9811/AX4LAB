@@ -34,9 +34,7 @@ supersedes: []
 - Existing repository checkout; baseline `ba8e1f5`. Preserve the three pending specification edits.
 - No physical devices, live device transport probes, server restart, commit or push. Test physical-mode semantics using intercepted transports and existing effect guards. Real model calls are included in final non-actuating cycle verification through ATR's registered routes; never substitute an unregistered model/provider or change live model lifecycle/settings.
 - Preserve `agent.specimen_agent`, `SpecimenMakingAgent`, `printer.prepare`, `experiment.evaluate`, modes, slicing/placement/cooling/ejection, approvals, cancellation and run/loop/attempt archives.
-- Agent Package IDs follow owner IDs: `design`, `specimen`. Shared bridge module ID `printer_fleet` refers to current Bambu/Prusa owner code, not a new printer protocol.
 - Bridge source remains under `device_bridges/`, including when referenced by the same Agent Package; never nest or duplicate it under `agents/specimen/` or the package folder.
-- Keep one Device Bridge Package at `device_bridges/printer_fleet/`, containing the shared runtime, internal Bambu/Prusa providers and requirements. Old Bambu/Prusa paths retain only compatibility aliases. Other bridge families remain outside this migration.
 - Experimental Packages carry graph plans and portable owner configuration. Import returns an inactive draft; only existing explicit graph/module save and activation can change execution. No arbitrary Python imports or remote downloads.
 - Keep private connection/configuration memory and runtime artifacts out of exports. Reject unknown fields, unresolved dependencies and conflicting versions rather than silently enabling substitutes.
 - Five-area display uses editable registered owner operations plus source-bound CODE relationships; compact outcome labels stay on their curves. Document SVGs use the light document theme.
@@ -72,7 +70,6 @@ behavior; package import/export remains inactive and local-only.
 - [x] Expose package-to-bridge membership in the catalog, including bridge ID/version, package ownership references, and declared provider components where applicable. Reading this data must not instantiate transports or probe devices.
 - [x] Define strict versioned Agent Package and Experimental Package schemas, validated identifiers and exact versions. Experimental packages contain an embedded graph plan, selected agent package references, module configuration and portable bindings, not executable code, arbitrary file inclusion, or private machine-local paths. Keep existing declarative repository-relative graph/module references where required; never read and bundle their target files implicitly.
 - [x] Reuse printer tool/provider registration without changing commands or provider selection; expose the existing 3DP workspace/API and storage paths as ownership references. No copying large bridge files solely for folder appearance.
-- [x] Group the migrated Fleet/Bambu/Prusa bridges as explicitly requested, relocating rather than duplicating implementation. Adjust moved file-relative repository-root resolution, preserve old imports and monkeypatch boundaries, and verify provider routing with original fixtures. Requirements list actual imported third-party dependencies; document optional dependencies and external slicers separately, without installing anything or guessing new version floors.
 - [x] Implement pure export/import validation with detached data, bounded input size and privacy checks. Export excludes runtime state and credentials; incoming unknown executable/connection fields are rejected. Include external/legacy graph owner dependencies explicitly; do not pretend all agents are migrated.
 - [x] Import checks installed handlers and module graphs with existing validators and returns drafts plus locally unresolved binding requirements; it does not write or activate. Unit/API tests compare before/after stores and deny transports, processes and graph starts.
 - [x] Test round trip with rearranged existing graph nodes, duplicate references, invalid edges/handlers, version mismatch, missing owners, private fields and removal of composition references without data deletion.
@@ -132,7 +129,6 @@ imports share the same runtime module objects. Provider selection, existing
 
 | Check | Result |
 |---|---|
-| Fleet/package, Bambu, Prusa and printer tools | 164 passed; 5 existing warnings |
 | Specimen three-mode prefix, module/API linkage | 19 passed; 75 existing warnings |
 | IDE navigation/module lifecycle and package API | 7 passed; 10 existing warnings |
 | Bridge structure renderer | 1 passed; safe text, no management controls, unchanged-update preservation |
@@ -145,7 +141,6 @@ The three prefix modes are `virtual_bridge`, `installed_printer`, and
 `physical_print`. The last two execute the existing preparation, placement and
 G-code patching path with intercepted slicer/transport boundaries, not hardware.
 The installed-printer artifact omits the print body and cooling; physical-print
-retains the print body and cooling. Default Bambu and explicit Prusa dispatch
 are additionally exercised by the original printer-tool tests.
 
 The real-model cycle follows Design → Specimen → Vision → Manipulation → Vision
@@ -167,7 +162,6 @@ and internal provider paths. No graph run or device action was started.
 
 The bridge view now reuses the standard IDE graph renderer and Inspector rather
 than a separate SVG implementation. The plane contains package → bridge links;
-Printer Fleet internals contain its manager and Bambu/Prusa providers. Declared
 runtime aliases prevent duplicate printer nodes. Other runtime bridge contracts
 remain visible, without invented package owners. Contract projections reject
 route edits, catalog drops and graph execution. Global operator stop controls

@@ -210,7 +210,6 @@ Specimen 단계는 STL viewer 중심이 아니다. 실제로는 digital fabricat
 - mesh/manufacturability gate
 - slicer setting
 - G-code path
-- PrusaLink readiness
 - upload/start result
 - ejection status
 - printer step trace
@@ -766,7 +765,6 @@ Composer:
 
 - STL viewer를 중심에 두지 않는다.
 - 필요한 경우 STL은 screenshot/preview artifact로만 표시한다.
-- slicer/PrusaLink/G-code/ejection/step trace가 주 내용이다.
 
 ### 6.3 Vision 카드
 

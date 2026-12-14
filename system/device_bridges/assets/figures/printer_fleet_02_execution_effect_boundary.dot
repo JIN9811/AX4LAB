@@ -14,6 +14,6 @@ digraph printer_fleet_execution {
   unknown [label="EFFECT UNKNOWN\nreconcile before retry", style="filled,bold", fillcolor="#fde8e8", color="#a32929"];
   blocked [label="Known no effect\nvalidation blocked", style="filled,bold", fillcolor="#fde8e8", color="#a32929"];
   input -> resolve -> valid; valid -> redact [label="yes"]; valid -> blocked [label="no", color="#a32929"];
-  redact -> dispatch; dispatch -> preflight [label="Bambu or Prusa"]; preflight -> invoke [label="allow"]; preflight -> blocked [label="deny", color="#a32929"];
+  redact -> dispatch; dispatch -> preflight [label="bambu_lan_v1"]; preflight -> invoke [label="allow"]; preflight -> blocked [label="deny", color="#a32929"];
   invoke -> effect [label="live only"]; invoke -> observe [label="test/local evidence", style=dashed, color="#29733b"]; effect -> observe [label="evidence", color="#29733b"]; effect -> unknown [label="timeout/no response", color="#a32929"];
 }

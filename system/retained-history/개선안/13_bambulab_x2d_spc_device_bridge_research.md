@@ -17,14 +17,8 @@
 
 ## 1. 결론
 
-프린터를 Prusa MK4S에서 Bambu Lab X2D로 바꾸는 작업은 단순히 `printer_model` 문자열과 slicer 이름만 바꾸면 안 된다. 현재 런타임은 다음 Prusa 전용 가정에 강하게 묶여 있다.
 
-- `PrusaSlicer -> G-code` 생성
-- `PrusaLink HTTP/Digest` 기반 status/storage/upload/start
-- USB storage path와 PrusaLink job/transfer polling
-- Prusa MK4S bed-sweep autoejection G-code 정책
 
-Bambu Lab X2D에서는 다음 구조가 더 맞다. 여기서 중요한 점은 Bambu가 Prusa의 fallback이 아니라는 것이다. 상위 bridge manager가 여러 printer profile을 보유하고, agent/operator가 선택한 printer profile에 맞는 adapter를 명시적으로 실행해야 한다.
 
 ```text
 DesignAgent
@@ -36,7 +30,6 @@ DesignAgent
        3. operator/agent가 선택한 profile을 명시적으로 lock
        4. selected profile의 vendor adapter 실행
           - bambulab_x2d -> BambuBridge
-          - prusa_mk4s   -> PrusaBridge
           - virtual      -> VirtualPrinterBridge
   -> BambuBridge 내부 workflow
        1. Bambu Studio/BambuSlicer CLI slicing
@@ -50,7 +43,6 @@ DesignAgent
   -> Vision/Manipulation/Equipment/Analysis/Knowledge/BO/Guardian handoff
 ```
 
-권장 구현 방향은 `SpecimenMakingAgent`의 역할을 바꾸지 않고, `printer.prepare` 아래에 `PrinterDeviceBridgeManager` 계층을 추가하는 것이다. `device_bridges/prusa_bridge.py`와 같은 계층에 `bambu_bridge.py`를 추가하고, 상위 manager가 `printer_profile_id` 또는 default profile로 adapter를 선택한다. Prusa 전환은 fallback이 아니라 operator가 3DP GUI 또는 config에서 선택하는 명시적 전환이어야 한다.
 
 ---
 
@@ -92,12 +84,10 @@ DesignAgent
 2026-06-14 기준 현재 코드에는 다음이 반영되어 있다.
 
 - `device_bridges/bambu_bridge.py`
-  - `PrinterDeviceBridgeManager`가 Bambu/Prusa profile을 명시 선택한다.
   - default profile은 `bambulab_x2d_lab_01`이다.
   - automatic fallback은 꺼져 있다.
   - `PrinterFleetMemory`가 active printer profile을 `memory/printer_fleet.json`에 저장한다.
   - request payload에 `printer_profile_id`가 있으면 그 값을 우선하고, 없으면 저장된 active profile을 사용한다.
-  - 저장된 profile이 없거나 비활성/삭제된 profile이면 default Bambu profile로만 돌아가며, 실패한 Bambu job을 Prusa로 자동 전환하지 않는다.
   - Bambu MQTT report를 TLS 8883, username `bblp`, LAN access code 기반으로 읽는다.
   - DrozmotiX ioBroker X2D issue #258의 `push_status` 샘플을 기준으로 X2D 전용 telemetry를 정규화한다.
     - `print.3D`, `print.2D`: layer, calibration, ventobox, 2D makeability
@@ -177,7 +167,6 @@ DesignAgent
 - `app/main.py`, `web/templates/printer.html`, `web/static/printer.js`
   - 3DP workspace 상단에 `Printer Fleet Selection` UI를 추가했다.
     - Bambu Lab X2D가 기본 선택이다.
-    - Prusa MK4S는 dropdown에서 명시 선택해야만 active profile이 된다.
     - 저장 후 `/api/printer/connection`, `/api/printer/profile`, `/api/printer/status`가 같은 active profile 기준으로 다시 갱신된다.
   - 3DP workspace에서 Bambu connection/profile/status를 조회·저장한다.
   - Device 화면은 MQTT/FTPS/UPLOAD gate, job, progress, layer, thermal, AMS, camera, fleet 상태를 표시한다.
@@ -252,13 +241,10 @@ DesignAgent
     - `SPC Readiness`의 `autoejection_gate`와 `autonomous_cycle_ready`는 이 저장된 설정을 실제로 소비한다.
     - 이 설정 저장은 hardware motion을 실행하지 않는다. 실제 autoejection test/run은 별도 provider routine과 Guardian/operator gate가 필요하다.
   - `/api/printer/autoejection-test`의 Bambu 분기를 수정했다.
-    - Bambu가 configured 상태여도 Prusa MK4S bed-sweep G-code workflow로 떨어지지 않는다.
     - 대신 `bambu_autoejection_provider_handoff.v1` payload를 반환한다.
     - payload에는 provider, verified routine id, pre/post vision profile, object position/size, next owner/tool, consumer readiness/profile/policy reference가 포함된다.
     - 실제 provider executor가 붙기 전까지 이 endpoint는 `motion_started=false`를 명시한다.
-    - GUI의 기본 Bambu profile에서는 left/center/right 버튼을 `Check Handoff`로 표시한다. Prusa profile을 명시 선택했을 때만 같은 위치 버튼이 `Autoeject`로 바뀌며 Prusa bed-sweep G-code route를 사용한다.
     - Bambu autoejection config 저장 후 GUI는 live printer status와 autoejection status를 다시 읽어 Control Gate/SPC readiness에 stale 상태가 남지 않게 한다.
-    - Prusa bed-sweep autoejection은 Prusa profile이 명시 선택된 경우에만 Prusa workflow에서 실행된다.
   - `Prepare HTTP Artifact` 버튼을 추가했다.
     - 사용자가 `Bambu Sliced Artifact Path`를 입력하면 backend가 실제 파일을 HTTP route로 export한다.
     - optional `Public Base URL`을 넣을 수 있다. 비워두면 bridge가 printer host로 라우팅되는 local interface IP를 감지한다.
@@ -283,10 +269,7 @@ DesignAgent
 - `agents/specimen_agent.py`, `app/controller.py`, `web/static/planning.js`
   - Specimen Making Agent가 Bambu bridge 결과의 `selected_printer`, `device_screen`, `preprint_gate`, `readiness_levels`, `operator_actions`, `autoejection`을 `fabrication_report.printer_runtime`과 `specimen_agent_report.spc_readiness`에 보존한다.
   - Live GUI compact 단계가 위 필드를 삭제하지 않고 chat/report payload로 전달한다.
-  - Live GUI runtime card는 `PrusaSlicer Settings` / `PrusaLink / Bridge` 같은 고정 제목 대신 `Slicer / Artifact Settings`와 `Printer Bridge / SPC Readiness`를 사용한다.
-  - active profile이 Bambu이면 Bambu device action, SPC readiness level, start/preprint blocker, autoejection handoff를 표시하고, Prusa이면 기존 PrusaLink transport/storage/upload/start evidence를 보조 정보로 표시한다.
 - `configs/devices.yaml`
-  - Bambu X2D를 default profile로 두고, Prusa MK4S는 명시 전환 가능한 별도 profile로 남긴다.
 
 실제 프린터 검증 결과:
 
@@ -391,13 +374,9 @@ effect=updates /api/printer/autoejection-status and /api/printer/spc-readiness a
 
 ### 3.2 바꿔야 할 것
 
-- `PrusaBridge` 전용 workflow 위에 `PrinterDeviceBridgeManager` 계층을 추가한다.
 - bridge manager는 여러 printer profile을 등록하고, 기본값은 Bambu X2D로 둔다.
-- Prusa는 fallback이 아니라 profile 선택으로 전환 가능해야 한다.
-- slicer section은 선택 profile에 따라 `Bambu Studio/BambuSlicer CLI` 또는 `PrusaSlicer`로 바뀐다.
 - Bambu printer status는 REST polling 중심이 아니라 MQTT report stream 중심으로 표시한다.
 - Bambu live view는 MQTT가 아니라 별도 LAN video stream plane으로 취급하고, MQTT status와 합쳐 BambuSlicer Device 화면형 state를 만든다.
-- upload/start는 PrusaLink HTTP endpoint가 아니라 FTPS/Bambu Connect + MQTT start command 후보로 분리한다.
 - autoejection은 X2D에서 동일하게 재사용하면 안 된다. X2D용 자동 배출 메커니즘은 별도 하드웨어/공식 기능 확인 전까지 `unsupported/deferred`로 둔다.
 
 ---
@@ -421,8 +400,6 @@ mcp_tools/printer_tools.py
 필수 원칙:
 
 - default printer profile은 `bambulab_x2d_lab_01`로 둔다.
-- Prusa 전환은 fallback이 아니라 `printer_profile_id=prusa_mk4s_lab_01` 같은 명시 선택이다.
-- automatic fallback은 금지한다. 실패한 Bambu job이 몰래 Prusa로 넘어가면 실험 조건과 traceability가 깨진다.
 - agent는 bridge manager에서 `available_printers`, `capability`, `busy/idle`, `material`, `build_volume`, `live_view_available`, `slicer_profile`을 조회할 수 있어야 한다.
 - selected profile은 run 단위로 lock되어야 한다. 한 cycle 중간에 printer가 바뀌면 digital thread가 깨진다.
 
@@ -448,15 +425,9 @@ devices:
           nozzle_modes: [main, auxiliary, dual]
           build_volume_main_mm: [256, 256, 260]
           build_volume_dual_mm: [235.5, 256, 256]
-      prusa_mk4s_lab_01:
-        provider: prusa_mk4s
-        label: Prusa MK4S - Lab 01
         enabled: true
         priority: 5
         capabilities:
-          slicer: prusa_slicer
-          transfer: prusalink_http
-          telemetry: prusalink_rest
           live_view: none
 ```
 
@@ -466,9 +437,7 @@ devices:
 PrinterDeviceBridgeManager
   -> selected profile provider
      - bambulab_x2d: BambuBridge
-     - prusa_mk4s: existing PrusaBridge
      - virtual_bambu: deterministic virtual Bambu workflow
-     - virtual_prusa: deterministic virtual Prusa workflow
 ```
 
 ### 4.4 Bambu workflow 내부 모듈
@@ -640,7 +609,6 @@ Device screen aggregate
 
 BambuSlicer Device 화면과 유사하게 만들려면 Live GUI/3DP GUI에는 다음 card가 필요하다.
 
-- selected printer dropdown: X2D/Prusa/virtual profile 선택
 - live camera tile: frame age, connection status, pause overlay
 - printer state strip: idle/heating/printing/paused/error
 - temperature gauges: nozzle/bed/chamber
@@ -790,13 +758,11 @@ PREPRINT_REAL_COMMUNICATION_GATE
 
 ### 5.4.5 Autoejection 구성 원칙
 
-Bambu X2D에서 공식 자동배출 기능이 확인되지 않은 상태에서 Prusa MK4S용 bed sweep G-code를 그대로 쓰면 안 된다. 하지만 우리 전체 목표에는 autoejection까지 포함되므로 bridge capability는 분리해서 설계한다.
 
 ```text
 AutoEjectionBridge
   - provider-specific routine registry
   - x2d_verified_routine: not configured by default
-  - prusa_mk4s_bed_sweep: existing validated/controlled routine
   - external_robot_pickoff: Manipulation Agent handoff option
   - third_party_looping_tool: explicit operator-installed adapter only
 ```
@@ -836,7 +802,6 @@ autoejection:
 - `require_pre_eject_vision=true`인데 `pre_eject_vision_profile`이 비어 있으면 `BAMBU_PRE_EJECT_VISION_PROFILE_REQUIRED`로 차단한다.
 - `require_post_eject_vision=true`인데 `post_eject_vision_profile`이 비어 있으면 `BAMBU_POST_EJECT_VISION_PROFILE_REQUIRED`로 차단한다.
 - `/api/printer/autoejection-status`는 위 상태와 blockers를 hardware motion 없이 반환한다.
-- GUI는 `/api/printer/autoejection-status`를 읽어 Bambu 기본 profile에서는 `Check Handoff` 버튼을, Prusa 명시 profile에서는 `Autoeject` 버튼을 표시한다. 버튼은 실제 provider가 runnable일 때만 활성화한다.
 - `/api/printer/autoejection-test`는 status가 runnable이 아니면 physical routine을 실행하지 않고 `BAMBU_AUTOEJECTION_NOT_CONFIGURED` 계열 blocking result를 반환한다.
 
 ### 5.5 command policy
@@ -872,7 +837,6 @@ BambuStudio Wiki 기준 CLI는 다음 요소를 지원한다.
 - export: `--export-3mf output.3mf`
 - output directory: `--outputdir dir`
 
-따라서 기존 Prusa command template는 다음 식으로 교체 가능해야 한다.
 
 ```yaml
 slicer:
@@ -926,7 +890,6 @@ slicer:
      - default: bambulab_x2d_lab_01
      - explicit: operator-selected profile
      - no automatic fallback
-  -> selected BambuBridge or PrusaBridge
 ```
 
 Bambu default path:
@@ -964,11 +927,9 @@ Live physical print 조건:
 
 ### 7.3 Live GUI 안 `테스트 모드`
 
-기존 Prusa path와 동일하게 SpecimenMakingAgent 단계에서만 선택지를 둔다.
 
 - `테스트 모드, 가상 브릿지`: virtual Bambu MQTT/FTPS/video fixture. 물리 통신 없음.
 - `테스트 모드, 설치 프린터`: selected printer profile에 read-only MQTT/status/live-view 연결 확인. upload/start 없음.
-- `테스트 모드, 실제 출력`: test-generated specimen을 selected printer profile로 slice/upload/start. 기본은 X2D이고, Prusa는 명시 선택 시만 사용. Guardian/operator gate 필요.
 
 ---
 
@@ -980,7 +941,6 @@ Live physical print 조건:
 
 0. `Printer Fleet / Selected Device`
    - selected profile: `bambulab_x2d_lab_01` 기본
-   - available printers: X2D/Prusa/virtual profile chips
    - capability matrix: slicer, transfer, telemetry, live view, material, build volume
    - profile lock: run_id/specimen_id 기준 selected printer 고정
    - 전환 버튼: fallback이 아니라 explicit switch
@@ -1071,20 +1031,12 @@ Live physical print 조건:
 
 ## 9. Migration map
 
-| 기존 Prusa 항목 | Bambu X2D 전환 항목 |
 |---|---|
 | single `devices.printer.provider` | `PrinterDeviceBridgeManager` + selected printer profile |
-| `provider: prusa_mk4s` | default `printer_profile_id: bambulab_x2d_lab_01`, explicit `prusa_mk4s_lab_01` switch 가능 |
-| `memory/prusa_connection.json` | `memory/printer_fleet.json` + optional `memory/bambu_connection.json` |
-| `PrusaSlicerRunner` | `BambuStudioRunner` |
-| `PrusaLinkClient` | `BambuMqttClient` + `BambuFileTransfer` |
 | `GET /api/v1/status` | MQTT `device/{serial}/report` normalized state |
 | `PUT /api/v1/files/usb/...` | FTPS/Bambu Connect upload candidate |
 | `POST /api/v1/files/usb/...` | MQTT print command candidate |
-| `Prusa storage/job/transfer polling` | MQTT report stream + transfer ack/tail |
-| no live camera in Prusa bridge | Bambu LAN video stream + latest snapshot + frame health |
 | `bed_sweep ejection` | unsupported/deferred until X2D-specific mechanism validated |
-| `PrusaSlicer setting cards` | Bambu Studio profile/plate/nozzle/material cards |
 
 ---
 
@@ -1122,7 +1074,6 @@ Live physical print 조건:
 11. sliced 3MF/G-code 파일을 Bambu Connect 또는 FTPS로 전송 가능 여부.
 12. MQTT로 start 가능한 command와 파일 path 규칙.
 13. print 완료/실패/취소 상태가 report stream에서 어떻게 표기되는지.
-14. 여러 printer profile 등록 후 default X2D와 explicit Prusa switch가 run lock을 깨지 않는지.
 
 ---
 
@@ -1130,7 +1081,6 @@ Live physical print 조건:
 
 1. `PrinterFleetRegistry`, `PrinterProfileSelector`, `PrinterDeviceBridgeManager` 계약을 먼저 추가한다.
 2. default profile을 `bambulab_x2d_lab_01`로 두고 automatic fallback을 금지한다.
-3. 기존 Prusa path는 adapter로 보존하고, explicit profile switch로만 접근하게 한다.
 4. `BambuBridgeConfig`와 `BambuConnectionMemory`를 추가한다.
 5. virtual Bambu bridge를 먼저 만들어 test mode closed-loop를 통과시킨다.
 6. Bambu Studio CLI runner를 붙이고 slicing artifact manifest를 만든다.
@@ -1149,9 +1099,7 @@ Live physical print 조건:
 
 구현 시 함께 갱신해야 할 문서:
 
-- `docs/hardware/printer_agent_prusabridge_phase1_runtime_guideline.txt`는 Prusa 전용 문서로 유지.
 - 새 문서: `docs/hardware/bambulab_x2d_bridge_runtime_guideline.md`.
-- `docs/hardware/evidence/prusa_mk4s_live_validation_20260506.md`와 같은 방식으로 X2D validation log 생성.
 - `docs/agents/specimen_design_existing_runtime_guideline.txt`에 `provider=bambulab_x2d` 표시 규칙 추가.
 - `REQUIREMENTS.md`에 Bambu Studio CLI, MQTT client, FTPS client 후보 추가.
 
@@ -1188,7 +1136,6 @@ Live physical print 조건:
 - `device_bridges/bambu_bridge.py`
   - `PrinterDeviceBridgeManager` 추가.
   - default profile은 `bambulab_x2d_lab_01`.
-  - `prusa_mk4s_lab_01`은 자동 fallback이 아니라 명시 선택 profile.
   - `BambuConnectionMemory`는 `memory/bambu_connection.json`에 host, SN, printer name, model, LAN access code를 local-only로 저장한다.
   - local MQTT는 `host:8883`, TLS, username `bblp`, password LAN access code, topic `device/{SN}/report` / `device/{SN}/request` 구조를 사용한다.
   - `pushing.pushall` request 후 report snapshot을 읽고 `device_screen`으로 normalize한다.
@@ -1196,12 +1143,10 @@ Live physical print 조건:
   - Bambu implicit FTPS port 990은 자체 인증서와 TLS session reuse가 필요하므로 `_ImplicitFTP_TLS`에서 control/data TLS session reuse를 처리한다.
   - `can_upload=true`는 MQTT report 수신과 FTPS write/delete marker probe가 모두 성공했을 때만 표시한다. FTPS login/list만 성공한 read-only 상태는 upload-ready로 보지 않는다.
   - `can_start_print=true`는 verified transfer path(FTPS write/upload 또는 verified HTTP artifact route), valid `project_file` draft, safe printer state가 동시에 만족될 때만 표시한다. 이 값은 기술 readiness이며 실제 start command는 dry-run 해제, Guardian/operator gate, backend start gate 검증 전까지 publish되지 않는다.
-  - Bambu autoejection은 현재 `not_configured`로 block한다. Prusa bed-sweep routine을 Bambu에 자동 재사용하지 않는다.
   - `BambuVideoStreamClient`는 RTSPS `:322`/JPEG `:6000` 후보를 probe하고 `ffmpeg` 기반 browser MJPEG proxy readiness를 계산한다.
   - `BambuSlicerConfig.resolved_payload()`가 Bambu Studio CLI를 `BAMBU_STUDIO_EXECUTABLE` env var, configured wrapper path, `PATH`의 `bambu-studio` 순서로 해석한다. 현재 Spark workstation에서는 `<home>/.local/bin/bambu-studio`가 감지된다.
 
 - `mcp_tools/printer_tools.py`
-  - `printer.prepare`가 bridge manager를 통해 Bambu default / Prusa explicit profile을 분기한다.
 
 - `app/main.py`
   - `/api/printer/status`가 selected printer, available printers, device screen, preprint gate, slicer, live gates를 반환한다.
@@ -1209,14 +1154,12 @@ Live physical print 조건:
   - `/api/printer/video-status`가 selected Bambu profile의 LAN video port/proxy readiness를 secret 없이 반환한다.
   - `/api/printer/video-stream.mjpeg`가 `ffmpeg` 기반 Bambu RTSPS -> MJPEG browser proxy를 제공한다.
   - `/api/printer/connection`이 Bambu connection memory를 secret 없이 읽고 저장한다.
-  - provider가 Bambu일 때 Prusa 저장 profile을 Bambu-safe overlay로 표시한다.
   - `/api/printer/autoejection-status`가 verified routine / pre-vision / post-vision evidence 상태를 반환한다.
   - `/api/printer/autoejection-test`는 Bambu autoejection routine이 검증되지 않았으면 physical routine을 실행하지 않고 blocking hardware alert를 발생시킨다.
 
 - `web/templates/printer.html`, `web/static/printer.js`, `web/static/styles.css`
   - 3DP GUI를 Bambu Device Screen 중심으로 재구성했다.
   - MQTT, FTPS, Upload readiness, job/progress/layer/temperature/AMS slots를 화면에 표시한다.
-  - `Printer Fleet Selection`은 `/api/printer/fleet`의 `available_printers`를 캐시해 후속 status/SPC 응답 뒤에도 Bambu/Prusa 선택 목록을 유지한다.
   - Slicer card는 configured wrapper가 없더라도 `PATH`에서 감지된 실제 Bambu Studio executable을 표시한다.
   - `Video Status` 버튼으로 live video plane을 별도로 probe하고, 준비되면 camera panel 안에 MJPEG stream을 표시한다.
   - SN, LAN access code, printer name, model을 GUI에서 저장할 수 있다.
@@ -1224,7 +1167,6 @@ Live physical print 조건:
 
 - `configs/devices.yaml`
   - Bambu Lab X2D가 default printer profile.
-  - Prusa MK4S는 explicit selectable profile.
   - Bambu MQTT/FTPS/video/slicer config section 추가.
 
 ### 14.2 실제 장비 검증 결과

@@ -596,7 +596,7 @@
           "status": "pass"
         },
         "printer": {},
-        "prusalink": {},
+        "printer_transport": {},
         "print_result": {
           "status": "virtual_finished"
         },
@@ -816,7 +816,7 @@
             }
           ],
           "monitoring_plan": {
-            "observe_prusalink_status": false,
+            "observe_printer_transport_status": false,
             "observe_printer_bridge_status": false,
             "observe_transfer_idle": false,
             "observe_camera_after_print": true,
@@ -1582,7 +1582,7 @@
           }
         ],
         "monitoring_plan": {
-          "observe_prusalink_status": false,
+          "observe_printer_transport_status": false,
           "observe_printer_bridge_status": false,
           "observe_transfer_idle": false,
           "observe_camera_after_print": true,

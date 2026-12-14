@@ -253,21 +253,6 @@ Modification guide:
               <input id="printer-connection-developer-mode-input" type="checkbox" />
               Developer mode was confirmed for local control
             </label>
-            <div class="legacy-prusa-fields" aria-label="legacy Prusa connection fields">
-              <input id="printer-connection-scheme-input" type="hidden" value="http" />
-              <input id="printer-connection-port-input" type="hidden" value="80" />
-              <input id="printer-connection-storage-input" type="hidden" value="ftps" />
-              <select id="printer-connection-auth-mode-input" class="text-input" hidden>
-                <option value="lan_access_code" selected>lan_access_code</option>
-                <option value="digest">digest</option>
-                <option value="basic">basic</option>
-                <option value="api_key">api_key</option>
-                <option value="none">none</option>
-              </select>
-              <input id="printer-connection-password-input" type="hidden" value="" />
-              <input id="printer-connection-api-key-header-input" type="hidden" value="X-Api-Key" />
-              <input id="printer-connection-api-key-input" type="hidden" value="" />
-            </div>
             <div class="button-row">
               <button id="btn-printer-connection-save" class="btn primary">Set Bridge Connection</button>
               <button id="btn-printer-connection-reload" class="btn">Reload Connection</button>

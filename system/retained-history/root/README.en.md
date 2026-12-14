@@ -117,7 +117,6 @@ PowerShell process with `install\windows_pyautogui_bridge_server.py`.
 | Runtime IDE | `http://localhost:7860/ide` | `web/templates/runtime_ide.html`, `web/static/runtime_ide.js` | [Reference](../../runtime/runtime_ide.md): graph/module draft editing, validation, compile evidence, dry-run gates, version activation, saved execution, approvals, timeline, and artifact lineage |
 | Module Management | `http://localhost:7860/module-management` | `web/templates/module_management.html`, `web/static/module_management.js` | Module loading, validation, versioning, draft module creation, `ui.yaml` descriptor management, generated adapter management |
 | Knowledge Workspace | `http://localhost:7860/knowledge` | `web/templates/knowledge.html`, `web/static/knowledge.js`, `web/static/knowledge.css` | Markdown search/detail, Memory, Ontology and Source Library: preserved originals, page-wise curation and scoped retrieval |
-| 3DP Workspace | `http://localhost:7860/printer` | `web/templates/printer.html`, `web/static/printer.js` | Bambu Lab X2D default bridge, explicit Prusa selection, live video/status, slicing/start gates, auto-ejection, test-print settings |
 | LeRobot Workspace | `http://localhost:7860/lerobot` | `web/templates/lerobot.html`, `web/static/lerobot.js` | Port detection, teleop, recording, training, visualization, rollout |
 | BO Workspace | `http://localhost:7860/bo` | `web/templates/bo.html`, `web/static/bo.js` | Optimization settings and result review; see [BO Agent](../../agents/bo_agent.md) for the LLM strategy/tool layer, LHS/BoTorch numerical authority and continuous-domain handoff |
 | CAE Workspace | `http://localhost:7860/cae` | `web/templates/cae.html`, `web/static/cae.js` | Analysis settings and result review; see [Analysis](../../agents/analysis_agent.md) for measured-data processing and background FEM |
@@ -210,7 +209,6 @@ Useful APIs:
 | Stage | Module Path | Responsibility | Representative Output |
 |---|---|---|---|
 | `design` | `graphs/modules/design` | LLM reviews valid candidates and accepts a checked candidate while preserving BO coordinates and locked settings | `design_candidate.v1`, `experiment_spec`, decision/tool trace |
-| `specimen` | `graphs/modules/specimen` | Create STL/manufacturing metadata and hand off to the selected Bambu/Prusa/virtual printer bridge | STL, gcode/sliced artifact, slicer settings, printer prepare result |
 | `vision` | `graphs/modules/vision` | Observe printed specimen/workspace and create pickup/test observation | `observation`, camera artifact |
 | `manipulation` | `graphs/modules/manipulation` | Select permitted rollout/replay tools and assess completion evidence; handle transfer and post-test clearance | rollout/replay status, transfer/clearance evidence, decision trace |
 | `equipment` | `graphs/modules/equipment` | Execute UTM/Windows bridge/equipment commands | equipment result, protocol note |
@@ -239,7 +237,6 @@ drag/drop workflow plus validate, dry-run, and Save Version gates.
 
 ## 5. Runtime Modes
 
-- `live`: Physical equipment path. Requires a valid selected printer bridge (Bambu Lab X2D by default, Prusa only by explicit selection), LeRobot, Windows bridge, UTM, and safety-gate configuration where applicable.
 - `test`: Dry-run and simulated evaluation path. Some operator-selected test paths can still go up to bridge verification or real print.
 - `virtual`: No physical device actions; used for experiment API, benchmark, and dry-run validation.
 
@@ -260,7 +257,6 @@ Shared contracts:
 | `web/static/` | GUI JavaScript, CSS, icons, static assets |
 | `graphs/configs/` | LangGraph execution graph YAML files |
 | `graphs/modules/` | Stage agent module contracts, handlers, tool allowlists |
-| `device_bridges/` | Bambu, Prusa, LeRobot, Windows, UTM bridge layers |
 | `experiments/` | Experiment objective/evaluate/benchmark/queue contracts |
 | `orchestrator/` | Orchestration and planning flow |
 | `backends/` | Registered model/provider adapters; configured local vLLM and API routing |
@@ -290,7 +286,6 @@ Shared contracts:
 - `memory/bambu_connection.json`: Bambu Lab LAN connection data
 - `memory/bambu_autoejection.json`: Bambu provider routine and pre/post vision evidence for autoejection handoff
 - `memory/manipulation_agent_bridge.json`: Manipulation Agent consumer profile and policy path used by Bambu handoff
-- `memory/prusa_connection.json`: PrusaLink connection data for explicit Prusa profile runs
 - `memory/bo_workspace_settings.json`: BO workspace saved settings
 - `memory/cae_workspace_settings.json`: CAE workspace saved settings
 - `memory/lerobot/`: LeRobot profile, calibration, port memory

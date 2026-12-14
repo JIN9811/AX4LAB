@@ -48,7 +48,7 @@ Use this order on a new PC:
 3. Run `doctor --core-only`, then `doctor --integration NAME` for only the
    equipment selected for this workstation. Default checks do not inspect unused integrations.
 4. Install only the external runtimes needed for that workstation: local AI,
-   Bambu/Prusa slicing, LeRobot/RealSense, Windows equipment bridge, or graph
+   printer fleet slicing, LeRobot/RealSense, Windows equipment bridge, or graph
    database.
 
 Public source: [JIN9811/AX4LAB](https://github.com/JIN9811/AX4LAB).
@@ -90,7 +90,7 @@ Windows limitations:
   slicers, and Linux device permissions require WSL/Linux or separate
   conda/toolchain setup.
 - Hardware memory files such as `memory/bambu_connection.json`,
-  `memory/prusa_connection.json`, and `memory/lerobot_device_ports.json` are
+  and `memory/lerobot_device_ports.json` are
   intentionally not copied through Git. Recreate them from the GUI on each PC.
 
 ### Frozen Linux core and optional stacks
@@ -262,7 +262,7 @@ Recommended:
 
 - Miniconda or Mambaforge for LeRobot environments
 - Microsoft C++ Build Tools only if a Python dependency has to build from source
-- PrusaSlicer for local slicing, or Docker Desktop if using Linux containers
+- Bambu Studio for local slicing
 
 ### 2. Create the Main Python Environment
 
@@ -715,33 +715,6 @@ missing, install Bambu Studio or set `BAMBU_STUDIO_EXECUTABLE`. The 3DP GUI can
 still run MQTT/status checks without slicing, but it cannot generate a
 new Bambu-native sliced artifact until the CLI path resolves.
 
-## PrusaSlicer Docker Wrapper
-
-The Prusa MK4S printer bridge can use a Dockerized PrusaSlicer when host-native PrusaSlicer is not installed.
-
-Build the image from the repository root:
-
-```bash
-docker build -t atr-prusa-slicer:ubuntu24.04 runtime/install/prusaslicer
-```
-
-The wrapper is:
-
-```text
-install/prusaslicer/prusa-slicer-docker
-```
-
-`configs/devices.yaml` uses this wrapper as the fallback `slicer.executable_path`. If `PRUSA_SLICER_EXECUTABLE` is set, that environment variable overrides the wrapper.
-
-The wrapper mounts this repository into the container and runs PrusaSlicer without shell expansion. Keep generated G-code under repository paths so the container can write it.
-
-For live Prusa MK4S communication, store connection values in:
-
-```text
-memory/prusa_connection.json
-```
-
-Do not put passwords in docs, prompts, command history, or runtime logs.
 
 ## LeRobot D405 / RSUSB Patch Packaging
 

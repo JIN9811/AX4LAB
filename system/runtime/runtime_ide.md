@@ -718,7 +718,7 @@ caches without writing active files. See the
 
 The plane shows **uses** links from package contracts to actual bridge modules.
 Providers are not plane nodes: open Printer Fleet to see its manager and
-**contains** links to Bambu and Prusa. Declared legacy runtime IDs resolve to the
+**contains** links to Bambu LAN. Declared legacy runtime IDs resolve to the
 same installed bridge; other runtime bridges remain visible without fabricated
 package owners. Their Inspector identifies contracts that are not yet packaged.
 Both levels reuse the existing graph renderer, canvas background, zoom, ports,

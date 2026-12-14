@@ -113,7 +113,7 @@ Supply a reviewed map explicitly to read-only readers, never as resume authority
 Explicit printer `connection_memory_path` selections remain repository-relative
 authorities even if named memory moves; omitted fields use named-root defaults,
 and absolute overrides remain external. Record retain/change decisions without
-dropping default-looking values or changing Prusa defaults. The two deferred
+dropping default-looking values or changing printer defaults. The two deferred
 manual PDFs retain separate frozen-move, private inbox and registry-reference
 accounting. Copying an inbox alone does not complete registry/root cleanup;
 retain original references until a separately approved transition. Do not read,

@@ -148,7 +148,6 @@ Required Live GUI content model:
 
 - Orchestrator: mission contract, missing inputs, supervisor decision, route state, handoff registry, approval state, next action.
 - Design: objective, TPMS/metamaterial design values, candidate board, previous-vs-next shape when looped, manufacturability, Design to Specimen handoff.
-- Specimen Making: slicer settings, PrusaLink readiness, upload/start/ejection status, G-code path, manufacturing digital thread, quality gates.
 - Vision: camera/source health, zone state, confidence, detection/pose/defect evidence, signal freshness, handoff recommendations.
 - Manipulation: Pi0.5/LeRobot profile, task episode, preflight, policy path, action clamp/safety, rollout status, verified task handoff.
 - Lab Equipment: Windows PyAutoGUI bridge target, UTM program command, visual assertion, data export path, equipment readiness/failure.

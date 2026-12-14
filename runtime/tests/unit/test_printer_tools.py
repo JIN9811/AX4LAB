@@ -18,9 +18,8 @@ def test_printer_prepare_test_mode_schema(tmp_path: Path) -> None:
             "devices": {
                 "printer": {
                     "mode": "test",
-                    "provider": "prusa_mk4s",
-                    "virtual_prusalink_dry_run": True,
-                    "connection_memory_path": str(tmp_path / "prusa_connection.json"),
+                    "provider": "bambulab_x2d",
+                    "connection_memory_path": str(tmp_path / "line_02.json"),
                     "test_printer_live_promotion": {"enabled": True, "transport": "virtual"},
                     "slicer": {"enabled": False, "output_dir": str(tmp_path / "gcode")},
                 }
@@ -37,8 +36,8 @@ def test_printer_prepare_test_mode_schema(tmp_path: Path) -> None:
     assert isinstance(result["print_result"], dict)
     assert isinstance(result["ejection_result"], dict)
     assert isinstance(result["step_trace"], list)
-    assert result["slicer_settings"]["output_gcode_path"] == result["sliced_path"]
-    assert result["prusalink"]["transport"] == "virtual"
+    assert result["slicer_result"]["status"] == "not_run" and not result["physical_transport"]
+    assert result["printer_transport"]["transport"] == "virtual"
 
 
 def test_printer_prepare_defaults_to_bambu_when_no_profile_is_selected(tmp_path: Path) -> None:
@@ -70,7 +69,7 @@ def test_printer_prepare_defaults_to_bambu_when_no_profile_is_selected(tmp_path:
     assert result["device_screen"]["job"]["progress_percent"] is None
 
 
-def test_printer_prepare_prusa_path_requires_explicit_profile_selection(tmp_path: Path) -> None:
+def test_printer_prepare_second_path_requires_explicit_profile_selection(tmp_path: Path) -> None:
     registry = ToolRegistry()
     register_printer_tools(
         registry,
@@ -81,10 +80,9 @@ def test_printer_prepare_prusa_path_requires_explicit_profile_selection(tmp_path
                     "default_profile_id": "bambulab_x2d_lab_01",
                     "profiles": {
                         "bambulab_x2d_lab_01": {"provider": "bambulab_x2d", "enabled": True},
-                        "prusa_mk4s_lab_01": {"provider": "prusa_mk4s", "enabled": True},
+                        "line_02": {"provider": "bambulab_x2d", "enabled": True},
                     },
                     "connection_memory_path": str(tmp_path / "printer_fleet.json"),
-                    "virtual_prusalink_dry_run": True,
                     "test_printer_live_promotion": {"enabled": True, "transport": "virtual"},
                     "slicer": {"enabled": False, "output_dir": str(tmp_path / "gcode")},
                 }
@@ -99,11 +97,11 @@ def test_printer_prepare_prusa_path_requires_explicit_profile_selection(tmp_path
             "runtime_mode": "test",
             "specimen_id": "sp-1",
             "stl_path": str(tmp_path / "specimen.stl"),
-            "printer_profile_id": "prusa_mk4s_lab_01",
+            "printer_profile_id": "line_02",
         },
     )
 
-    assert result["provider"] == "prusa_mk4s"
+    assert result["provider"] == "bambulab_x2d"
     assert result["selected_printer"]["selection_reason"] == "explicit_profile_id"
 
 
@@ -115,9 +113,8 @@ def test_device_health_reports_virtual_printer(tmp_path: Path) -> None:
             "devices": {
                 "printer": {
                     "mode": "test",
-                    "provider": "prusa_mk4s",
-                    "virtual_prusalink_dry_run": True,
-                    "connection_memory_path": str(tmp_path / "prusa_connection.json"),
+                    "provider": "bambulab_x2d",
+                    "connection_memory_path": str(tmp_path / "line_02.json"),
                 }
             }
         },
@@ -127,7 +124,7 @@ def test_device_health_reports_virtual_printer(tmp_path: Path) -> None:
     result = registry.call("device.health", {"runtime_mode": "test"})
 
     assert result["ok"] is True
-    assert result["printer"]["state"] in {"VIRTUAL_PRUSALINK_READY", "SIMULATED_READY"}
+    assert result["printer"]["state"] == "VIRTUAL_BAMBU_READY"
 
 
 def test_device_health_live_missing_connection_info_is_structured(tmp_path: Path) -> None:
@@ -138,9 +135,8 @@ def test_device_health_live_missing_connection_info_is_structured(tmp_path: Path
             "devices": {
                 "printer": {
                     "mode": "live",
-                    "provider": "prusa_mk4s",
-                    "virtual_prusalink_dry_run": True,
-                    "connection_memory_path": str(tmp_path / "prusa_connection.json"),
+                    "provider": "bambulab_x2d",
+                    "connection_memory_path": str(tmp_path / "line_02.json"),
                     "live": {"allow_status": True, "auth": {"mode": "api_key"}},
                 }
             }
@@ -151,5 +147,5 @@ def test_device_health_live_missing_connection_info_is_structured(tmp_path: Path
     result = registry.call("device.health", {"runtime_mode": "live"})
 
     assert result["ok"] is False
-    assert result["printer"]["failure_code"] == "PRINTER_CONNECTION_INFO_REQUIRED"
+    assert result["printer"]["failure_code"] == "BAMBU_CONNECTION_INFO_REQUIRED"
     assert result["printer"]["requires_connection_info"] is True

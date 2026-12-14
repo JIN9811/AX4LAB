@@ -46,12 +46,12 @@
 
 ## Tools/Bridges
 - TPMS geometry + STL assets
-- PrusaSlicer + PrusaLink short-name start
+- Bambu Studio + LAN adapter gated start
 - Windows PyAutoGUI macros
 - LeRobot teleop/record/train/rollout
 
 ## Memory/Logs
 - ExperimentDB + FailureMemory
-- Prusa/Windows/LeRobot connection memory
+- Printer/Windows/LeRobot connection memory
 - Run artifacts: STL, G-code, logs, datasets, policies
 - Docs + HybridRAG + session state

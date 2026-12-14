@@ -109,7 +109,7 @@ from reporting.lhs_design_visualization_artifacts import write_lhs_design_visual
 from utils.config_loader import load_all_configs
 from utils.paths import resolve_path
 from utils.runtime_paths import RuntimePaths, current_paths, _resolve_reference
-from utils.printer_profile import adapt_print_profile_for_provider, load_prusa_print_profile
+from utils.printer_profile import adapt_print_profile_for_provider, load_print_profile
 from utils.test_mode_execution_profiles import TestModeExecutionProfileStore
 from utils.operator_teleop_handoff import (
     OperatorTeleopHandoffError,
@@ -383,14 +383,14 @@ class MainController:
                     return "printer", "bambu_autoejection", "Bambu Lab autoejection routine gate"
                 return "printer", "bambu_bridge", "Bambu Lab device bridge"
             if code.startswith("SLICER"):
-                return "printer", "slicer", "PrusaSlicer pipeline"
+                return "printer", "slicer", "Slicer pipeline"
             if code.startswith("GCODE"):
-                return "printer", "gcode_safety", "Prusa MK4S G-code safety gate"
+                return "printer", "gcode_safety", "Printer G-code safety gate"
             if "STORAGE" in code or "UPLOAD" in code:
-                return "printer", "prusabridge_storage", "PrusaLink storage/upload path"
+                return "printer", "printer_storage", "printer bridge storage/upload path"
             if "START" in code or "READY" in code or "JOB" in code:
-                return "printer", "prusabridge_job", "PrusaLink print job state"
-            return "printer", "prusalink", "Prusa MK4S bridge"
+                return "printer", "printer_job", "printer bridge print job state"
+            return "printer", "Printer bridge"
         if workspace == "equipment" or code.startswith("PYAUTOGUI"):
             if "TOKEN" in code or "URL" in code or "UNREACHABLE" in code:
                 return "equipment", "windows_pyautogui_bridge", "Windows PyAutoGUI bridge connection"
@@ -429,7 +429,7 @@ class MainController:
         if component == "pi05_runtime":
             return "Inspect the Pi0.5 session log, conda env, CUDA availability, and policy compatibility."
         if device_class == "printer":
-            return "Check PrusaLink status, connection memory, storage, slicer/G-code gate, then rerun printer preflight."
+            return "Check printer bridge status, connection memory, storage, slicer/G-code gate, then rerun printer preflight."
         if device_class == "equipment":
             return "Check the selected equipment bridge host/token/program list, then rerun the bridge test."
         if device_class == "analysis":
@@ -446,7 +446,7 @@ class MainController:
             return "MISSING_REQUIRED_INPUT"
         if component == "policy_runtime":
             return "ROBOT_POLICY_UNAPPROVED"
-        if component in {"robot_io_port", "camera", "windows_pyautogui_bridge", "prusalink", "prusabridge_storage"}:
+        if component in {"robot_io_port", "camera", "windows_pyautogui_bridge", "printer_storage"}:
             return "HEARTBEAT_LOST" if "UNREACHABLE" in code or "LOST" in code else "DEVICE_UNHEALTHY"
         if component == "rollout_scheduler":
             return "HUMAN_APPROVAL_REQUIRED" if "ALREADY_ACTIVE" in code else "ROBOT_ACTION_OUT_OF_BOUNDS"
@@ -2923,7 +2923,7 @@ class MainController:
             report.get("monitoring_plan"),
             (
                 "observe_printer_bridge_status",
-                "observe_prusalink_status",
+                "observe_printer_transport_status",
                 "observe_transfer_idle",
                 "observe_camera_after_print",
                 "layerwise_monitoring_available",
@@ -2947,7 +2947,7 @@ class MainController:
             return {}
         tool_result = specimen.get("tool_result") if isinstance(specimen.get("tool_result"), dict) else {}
         printer = specimen.get("printer") if isinstance(specimen.get("printer"), dict) else tool_result.get("printer", {})
-        prusalink = specimen.get("prusalink") if isinstance(specimen.get("prusalink"), dict) else tool_result.get("prusalink", {})
+        printer_transport = specimen.get("printer_transport") if isinstance(specimen.get("printer_transport"), dict) else tool_result.get("printer_transport", {})
         print_result = specimen.get("print_result") if isinstance(specimen.get("print_result"), dict) else tool_result.get("print_result", {})
         compact = cls._select_runtime_fields(
             specimen,
@@ -3011,7 +3011,7 @@ class MainController:
                         "dry_run_only",
                     ),
                 ),
-                "prusalink": cls._select_runtime_fields(prusalink, ("transport", "storage", "upload_endpoint", "start_endpoint", "remote_path")),
+                "printer_transport": cls._select_runtime_fields(printer_transport, ("transport", "storage", "upload_endpoint", "start_endpoint", "remote_path")),
                 "printer": cls._select_runtime_fields(printer, ("state", "status", "provider", "storage", "transfer", "job", "host_configured")),
                 "slicer_result": cls._select_runtime_fields(specimen.get("slicer_result") or tool_result.get("slicer_result"), ("ok", "failure_code", "elapsed_sec", "simulated", "sliced_path")),
                 "gcode_validation": cls._select_runtime_fields(specimen.get("gcode_validation") or tool_result.get("gcode_validation"), ("ok", "failure_code", "violations")),
@@ -7114,7 +7114,7 @@ class MainController:
             "Do not use LaTeX math notation. Use plain text arrows like '->' for routes.\n"
             "For normal Live GUI execution, `실험 수행` means generate the design and proceed to the selected printer bridge through Specimen Making Agent. The default selected printer bridge is Bambu Lab X2D.\n"
             "For `테스트 모드`, keep hardware virtual unless Specimen Making Agent receives a printer path. `설치 프린터` means build an ejection-only project_file from the actual sliced artifact and run the selected physical printer upload/start path; `실제 출력` means full physical print.\n"
-            "Use validated active-printer defaults unless the operator overrides them. Bambu Lab X2D uses guarded HTTP artifact/SPC Readiness/start gates; Prusa MK4S is explicit profile selection only.\n"
+            "Use validated active-printer defaults unless the operator overrides them. Bambu Lab X2D uses guarded HTTP artifact/SPC Readiness/start gates.\n"
             "Ask for experimental objective, material, specimen size, structure/domain, and any printer/slicer override needed before handoff.\n"
             "If the operator includes `실험 수행` and required design inputs are complete, the controller will hand off to DesignAgent and then continue to the Specimen Making Agent.\n"
             "Respond in concise Korean as the OrchestratorAgent. Use at most 6 short bullets or 140 Korean words.\n\n"
@@ -7232,9 +7232,9 @@ class MainController:
             f"Active graph stage order is {route}. "
             "Design Agent chooses metamaterial parameters; deterministic geometry tools create STL; "
             "Specimen Making Agent owns printer.prepare and printer/ejection preparation. "
-            "Validated live printer path uses the selected printer bridge. Default is Bambu Lab X2D -> Bambu slicer artifact -> Bambu MQTT/FTPS/HTTP artifact readiness -> guarded SPC Readiness/start gates. Prusa MK4S remains explicit profile selection only. "
+            "Validated live printer path uses the selected printer bridge. Default is Bambu Lab X2D -> Bambu slicer artifact -> Bambu MQTT/FTPS/HTTP artifact readiness -> guarded SPC Readiness/start gates. "
             "Live mode may physically print after `실험 수행`. Test mode stays virtual unless the operator selects a printer path: `설치 프린터` builds and runs the selected-printer ejection-only project_file derived from the actual sliced artifact; `실제 출력` runs the full physical print. "
-            "Bambu installed-printer testing sends one ejection-only project_file derived from the sliced artifact. Bambu actual-print autoejection appends the native bambu_gcode_patch tail to the full print artifact. Prusa auto ejection uses a gated bed-sweep append G-code path only when Prusa is explicitly selected. "
+            "Bambu installed-printer testing sends one ejection-only project_file derived from the sliced artifact. Bambu actual-print autoejection appends the native bambu_gcode_patch tail to the full print artifact. "
             "Do not use LaTeX route notation such as $\\rightarrow$; use '->' only."
         )
 
@@ -7659,15 +7659,15 @@ class MainController:
         """Return operator-controlled print defaults adapted to the active printer profile."""
         binding = paths or current_paths()
         profile = (
-            load_prusa_print_profile(path=binding.memory_root / "prusa_print_profile.json")
-            if paths is not None else load_prusa_print_profile()
+            load_print_profile(path=binding.memory_root / "printer_profile.json")
+            if paths is not None else load_print_profile()
         )
         try:
             manager = PrinterDeviceBridgeManager.from_devices_config(load_all_configs(binding.runtime_root / "configs", paths=binding), repo_root=binding.repository_root, paths=binding)
             selected_profile, _reason = manager.fleet_selection()
             from device_bridges.printer_fleet.dispatch import snapshot
             profile = adapt_print_profile_for_provider(
-                load_prusa_print_profile(manager.profile_root() / "prusa_print_profile.json"), selected_profile.provider)
+                load_print_profile(manager.profile_root() / "printer_profile.json"), selected_profile.provider)
             profile["printer_selection"] = snapshot(manager)
         except Exception:
             # Keep Live GUI usable even if the optional fleet config cannot be read.
@@ -9454,7 +9454,7 @@ class MainController:
             slicer_result = tool_result["slicer_result"]
         gcode_validation = specimen_payload.get("gcode_validation") if isinstance(specimen_payload.get("gcode_validation"), dict) else {}
         printer = specimen_payload.get("printer") if isinstance(specimen_payload.get("printer"), dict) else {}
-        prusalink = specimen_payload.get("prusalink") if isinstance(specimen_payload.get("prusalink"), dict) else {}
+        printer_transport = specimen_payload.get("printer_transport") if isinstance(specimen_payload.get("printer_transport"), dict) else {}
         print_result = specimen_payload.get("print_result") if isinstance(specimen_payload.get("print_result"), dict) else {}
         upload_result = print_result.get("upload") if isinstance(print_result.get("upload"), dict) else {}
         start_result = print_result.get("start") if isinstance(print_result.get("start"), dict) else {}
@@ -9479,7 +9479,7 @@ class MainController:
             or settings.get("printer_model")
             or provider
         )
-        storage_status = self._printer_storage_summary(printer.get("storage"), prusalink.get("storage"))
+        storage_status = self._printer_storage_summary(printer.get("storage"), printer_transport.get("storage"))
 
         lines = [
             "Specimen Making Agent가 선택된 3DP bridge 실행 준비를 완료했습니다.",
@@ -9519,9 +9519,9 @@ class MainController:
             f"- printer_mode: {self._runtime_value(specimen_payload.get('printer_mode'))}",
             f"- printer_path: {self._runtime_value(specimen_payload.get('printer_path'))}",
             f"- printer_state: {self._runtime_value(printer.get('state'))}",
-            f"- bridge_transport: {self._runtime_value(prusalink.get('transport') or printer.get('transfer'))}",
+            f"- bridge_transport: {self._runtime_value(printer_transport.get('transport') or printer.get('transfer'))}",
             f"- storage: {storage_status}",
-            f"- transfer_endpoint: {self._runtime_value(prusalink.get('upload_endpoint') or printer.get('artifact_url'))}",
+            f"- transfer_endpoint: {self._runtime_value(printer_transport.get('upload_endpoint') or printer.get('artifact_url'))}",
             f"- upload_status: {self._runtime_value(upload_result.get('status') or upload_result.get('failure_code'))}",
             f"- upload_http_status: {self._runtime_value(upload_result.get('status_code'))}",
             f"- upload_elapsed_sec: {self._runtime_value(upload_result.get('elapsed_sec'))}",
@@ -10291,7 +10291,7 @@ class MainController:
             return "physical_print"
         if any(token in normalized for token in ("가상", "virtual", "bridge", "브릿지", "브리지")):
             return "virtual_bridge"
-        if any(token in normalized for token in ("설치", "실제", "프린터", "printer", "prusa", "real")):
+        if any(token in normalized for token in ("설치", "실제", "프린터", "printer", "real")):
             return "installed_printer"
         return ""
 

@@ -139,7 +139,7 @@ text { font-family: Noto Sans CJK KR, Noto Sans, DejaVu Sans, Arial, sans-serif;
 </text>
 <text x="728" y="878" class="body" font-size="24" fill="#111827">
 <tspan x="728" dy="0">TPMS geometry + STL assets ·</tspan>
-<tspan x="728" dy="30">PrusaSlicer + PrusaLink short-</tspan>
+<tspan x="728" dy="30">Bambu Studio + LAN adapter short-</tspan>
 <tspan x="728" dy="30">name start · Windows PyAutoGUI</tspan>
 <tspan x="728" dy="30">macros · LeRobot</tspan>
 <tspan x="728" dy="30">teleop/record/train/rollout</tspan>
@@ -151,7 +151,7 @@ text { font-family: Noto Sans CJK KR, Noto Sans, DejaVu Sans, Arial, sans-serif;
 </text>
 <text x="1348" y="878" class="body" font-size="24" fill="#111827">
 <tspan x="1348" dy="0">ExperimentDB + FailureMemory ·</tspan>
-<tspan x="1348" dy="30">Prusa/Windows/LeRobot</tspan>
+<tspan x="1348" dy="30">Printer/Windows/LeRobot</tspan>
 <tspan x="1348" dy="30">connection memory · Run</tspan>
 <tspan x="1348" dy="30">artifacts: STL, G-code, logs,</tspan>
 <tspan x="1348" dy="30">datasets, policies · Docs +</tspan>

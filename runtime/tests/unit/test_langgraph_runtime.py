@@ -1540,7 +1540,7 @@ def test_graph_runtime_api_exposes_handlers_modules_and_compile() -> None:
     bridges = client.get("/api/bridges").json()
     assert bridges["ok"] is True
     bridge_by_id = {item["id"]: item for item in bridges["bridges"]}
-    assert {"prusa_bridge", "lerobot_bridge", "windows_pyautogui_bridge", "camera_utm_bridge"}.issubset(bridge_by_id)
+    assert {"printer_fleet", "lerobot_bridge", "windows_pyautogui_bridge", "camera_utm_bridge"}.issubset(bridge_by_id)
     removed_bridge_id = "fe" + "nicsx_cae_bridge"
     removed_solver_token = "fe" + "nics"
     assert removed_bridge_id not in bridge_by_id

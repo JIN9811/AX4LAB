@@ -82,7 +82,7 @@ def test_catalog_resolves_bridge_free_design_and_shared_installed_fleet():
     assert packages["specimen"]["bridge_modules"] == [{"id": "printer_fleet", "version": "1.0.0"}]
     fleet = catalog["bridge_modules"][0]
     assert fleet["package_owners"] == [{"id": "specimen", "version": "1.0.0"}]
-    assert {item["id"] for item in fleet["providers"]} == {"bambu", "prusa"}
+    assert {item["id"] for item in fleet["providers"]} == {"bambu"}
     second = deepcopy(packages["specimen"])
     second["id"] = "specimen_copy"
     shared = service(agent_packages=[packages["specimen"], second]).catalog()
@@ -323,7 +323,7 @@ def test_bridge_descriptor_does_not_import_providers_or_read_memory(monkeypatch)
     from device_bridges.printer_fleet import module
     original_import = builtins.__import__
     def checked_import(name, *args, **kwargs):
-        if name.startswith(("device_bridges.bambu", "device_bridges.prusa")):
+        if name.startswith(("device_bridges.bambu", "device_bridges.printer_fleet.providers.bambu")):
             raise AssertionError("descriptor must not import providers")
         return original_import(name, *args, **kwargs)
     monkeypatch.setattr(builtins, "__import__", checked_import)
@@ -335,7 +335,7 @@ def test_bambu_autoejection_flat_import_preserves_grouped_module_identity():
     assert importlib.import_module("device_bridges.bambu_autoejection") is importlib.import_module("device_bridges.bambu.autoejection")
 
 
-@pytest.mark.parametrize("provider", ["bambu", "prusa"])
+@pytest.mark.parametrize("provider", ["bambu"])
 def test_relocated_provider_keeps_flat_import_identity_and_repository_root(provider, monkeypatch):
     flat = importlib.import_module(f"device_bridges.{provider}_bridge")
     nested = importlib.import_module(f"device_bridges.{provider}.bridge")

@@ -15,7 +15,7 @@ def current_printer_execution_verified(state: OrchestratorState, specimen: dict[
     succeeded. Virtual fixtures retain their separate simulated semantics.
     """
     path = str(specimen.get("printer_path") or "")
-    physical = path in {"installed_printer", "physical_print", "actual_print", "bambulab_x2d", "live", "bambu", "prusalink"}
+    physical = path in {"installed_printer", "physical_print", "actual_print", "bambulab_x2d", "live", "bambu"}
     if not physical:
         intent = (specimen.get("fabrication_report") or {}).get("fabrication_intent") or {}
         physical = intent.get("physical_intent") is True

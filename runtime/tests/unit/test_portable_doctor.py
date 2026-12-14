@@ -122,7 +122,7 @@ def test_default_does_not_bootstrap_import_sdks_connect_or_spawn(checkout, monke
     assert any(row.get("category") == "optional" and row.get("status") == "not_selected" for row in results)
 
 
-@pytest.mark.parametrize("integration", ["utm", "realsense", "lerobot", "bambu", "prusa", "isaac"])
+@pytest.mark.parametrize("integration", ["utm", "realsense", "lerobot", "bambu", "isaac"])
 def test_selected_missing_resources_fail_but_unused_do_not(checkout, integration):
     doctor = module.Doctor(paths=checkout, integrations=[integration])
     results = doctor.run()
@@ -319,7 +319,7 @@ def test_invalid_resource_url_errors_do_not_leak_credentials(checkout):
     assert "private" not in text
 
 
-@pytest.mark.parametrize("integration, nesting", [("bambu", "bambu"), ("prusa", "")])
+@pytest.mark.parametrize("integration, nesting", [("bambu", "bambu")])
 def test_legacy_relative_slicer_uses_repository_not_runtime_root(checkout, integration, nesting):
     tool = executable(checkout.repository_root / "external tools/slicer")
     raw = {"slicer": {"executable_path": "external tools/slicer"}}

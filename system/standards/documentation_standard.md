@@ -429,7 +429,6 @@ canonical set is:
 
 - `printer_fleet_bridge.md`;
 - `bambu_x2d_bridge.md`;
-- `prusa_mk4s_bridge.md`;
 - `lerobot_bridge.md`;
 - `windows_pyautogui_bridge.md`;
 - `utm_vision_bridge.md`;

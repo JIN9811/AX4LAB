@@ -22,11 +22,11 @@ def _write_minimal_bambu_gcode_3mf(path: Path, *, plate_id: int = 1, gcode: str 
 def _isolated_operator_print_settings(tmp_path, monkeypatch):
     from dataclasses import replace
     from utils import printer_profile
-    profile_path = tmp_path / "memory/prusa_print_profile.json"
+    profile_path = tmp_path / "memory/printer_profile.json"
     monkeypatch.setattr(app_main, "RUNTIME_PATHS", replace(app_main.RUNTIME_PATHS,
                                                         memory_root=tmp_path / "memory"))
-    monkeypatch.setattr(printer_profile, "PRUSA_PRINT_PROFILE_PATH", profile_path)
-    monkeypatch.setattr(app_main, "PRUSA_PRINT_PROFILE_PATH", profile_path)
+    monkeypatch.setattr(printer_profile, "PRINT_PROFILE_PATH", profile_path)
+    monkeypatch.setattr(app_main, "PRINT_PROFILE_PATH", profile_path)
 
 
 def _save_ready_manipulation_consumer(tmp_path: Path, monkeypatch) -> Path:
@@ -417,62 +417,6 @@ def test_printer_bambu_physical_proof_template_api_writes_fail_closed_template(t
     assert "BAMBU_NEXT_JOB_GATE_REQUIRED" in audit["blockers"]
 
 
-def test_printer_bambu_physical_proof_apis_are_blocked_for_non_bambu_profile(tmp_path, monkeypatch) -> None:
-    manager = PrinterDeviceBridgeManager.from_devices_config(
-        {
-            "devices": {
-                "printer": {
-                    "mode": "test",
-                    "default_profile_id": "prusa_mk4s_lab_01",
-                    "connection_memory_path": str(tmp_path / "printer_fleet.json"),
-                    "profiles": {
-                        "prusa_mk4s_lab_01": {
-                            "provider": "prusa_mk4s",
-                            "connection_memory_path": str(tmp_path / "prusa_connection.json"),
-                            "enabled": True,
-                        },
-                        "bambulab_x2d_lab_01": {
-                            "provider": "bambulab_x2d",
-                            "connection_memory_path": str(tmp_path / "bambu_connection.json"),
-                            "enabled": True,
-                        },
-                    },
-                }
-            }
-        },
-        repo_root=tmp_path,
-    )
-    monkeypatch.setattr(app_main, "_printer_bridge_manager", lambda: manager)
-    proof_path = tmp_path / "must_not_be_written.json"
-    client = TestClient(app)
-
-    template_response = client.post(
-        "/api/printer/bambu-autoejection-proof-template",
-        json={"proof_package_path": str(proof_path)},
-    )
-
-    assert template_response.status_code == 200
-    template = template_response.json()
-    assert template["ok"] is False
-    assert template["status"] == "blocked"
-    assert template["provider"] == "prusa_mk4s"
-    assert template["failure_code"] == "BAMBU_PROOF_TEMPLATE_NOT_APPLICABLE"
-    assert proof_path.exists() is False
-
-    audit_response = client.post(
-        "/api/printer/bambu-autoejection-completion-audit",
-        json={"proof_package_path": str(proof_path)},
-    )
-
-    assert audit_response.status_code == 200
-    audit = audit_response.json()
-    assert audit["ok"] is False
-    assert audit["status"] == "blocked"
-    assert audit["provider"] == "prusa_mk4s"
-    assert audit["failure_code"] == "BAMBU_COMPLETION_AUDIT_NOT_APPLICABLE"
-    assert audit["blockers"] == ["BAMBU_COMPLETION_AUDIT_NOT_APPLICABLE"]
-
-
 def test_printer_native_autoejection_status_message_does_not_claim_manipulation_consumer(tmp_path, monkeypatch) -> None:
     manager = PrinterDeviceBridgeManager.from_devices_config(
         {
@@ -577,7 +521,7 @@ def test_printer_status_api_redacts_connection_and_reports_gates() -> None:
     payload = response.json()
     assert payload["provider"] == "bambulab_x2d"
     assert payload["selected_printer"]["profile_id"] == "bambulab_x2d_lab_01"
-    assert any(item["provider"] == "prusa_mk4s" for item in payload["available_printers"])
+    assert any(item["provider"] == "bambulab_x2d" for item in payload["available_printers"])
     assert payload["automatic_fallback"] is False
     assert payload["device_screen"]["schema"] == "printer_device_screen.v1"
     assert payload["device_screen"]["job"]["progress_percent"] is None
@@ -602,9 +546,9 @@ def test_printer_fleet_api_saves_explicit_active_profile_without_fallback(tmp_pa
                             "connection_memory_path": str(tmp_path / "bambu_connection.json"),
                             "enabled": True,
                         },
-                        "prusa_mk4s_lab_01": {
-                            "provider": "prusa_mk4s",
-                            "connection_memory_path": str(tmp_path / "prusa_connection.json"),
+                        "line_02": {
+                            "provider": "bambulab_x2d",
+                            "connection_memory_path": str(tmp_path / "line_02.json"),
                             "enabled": True,
                         },
                     },
@@ -616,18 +560,18 @@ def test_printer_fleet_api_saves_explicit_active_profile_without_fallback(tmp_pa
     monkeypatch.setattr(app_main, "_printer_bridge_manager", lambda: manager)
     client = TestClient(app)
 
-    save_response = client.post("/api/printer/fleet", json={"profile_id": "prusa_mk4s_lab_01"})
+    save_response = client.post("/api/printer/fleet", json={"profile_id": "line_02"})
     assert save_response.status_code == 200
     saved = save_response.json()
     assert saved["ok"] is True
-    assert saved["active_profile_id"] == "prusa_mk4s_lab_01"
+    assert saved["active_profile_id"] == "line_02"
     assert saved["automatic_fallback"] is False
 
     status_response = client.get("/api/printer/status?mode=test")
     assert status_response.status_code == 200
     payload = status_response.json()
-    assert payload["provider"] == "prusa_mk4s"
-    assert payload["selected_printer"]["profile_id"] == "prusa_mk4s_lab_01"
+    assert payload["provider"] == "bambulab_x2d"
+    assert payload["selected_printer"]["profile_id"] == "line_02"
     assert payload["selected_printer"]["selection_reason"] == "fleet_memory_profile_id"
     assert payload["automatic_fallback"] is False
 
@@ -2575,7 +2519,7 @@ def test_printer_profile_api_reports_saved_print_defaults() -> None:
     assert payload["profile"]["storage"] == "ftps"
     assert payload["profile"]["start_immediately_live"] is False
     assert isinstance(payload["profile"]["allow_ejection"], bool)
-    assert payload["profile_path"].endswith("memory/prusa_print_profile.json")
+    assert payload["profile_path"].endswith("memory/printer_profile.json")
     assert payload["connection_memory_path"].endswith("memory/bambu_connection.json")
     assert payload["slicer"]["executable_env"] == "BAMBU_STUDIO_EXECUTABLE"
     assert payload["slicer"]["executable_path"].endswith("install/bambustudio/bambu-studio-wrapper")
@@ -2608,7 +2552,7 @@ def test_printer_profile_api_uses_bambu_autoejection_config_not_profile_checkbox
     monkeypatch.setattr(app_main, "_printer_bridge_manager", lambda: manager)
     monkeypatch.setattr(
         app_main,
-        "load_prusa_print_profile",
+        "load_print_profile",
         lambda **kwargs: {
             "printer_model": "Bambu Lab X2D",
             "printer_profile": "bambulab_x2d_pla_0p4_nozzle",
@@ -3330,7 +3274,7 @@ def test_printer_autoejection_test_emits_runtime_workspace_event(tmp_path, monke
     )
 
 
-def test_configured_bambu_autoejection_test_creates_provider_handoff_without_prusa_bedsweep(tmp_path, monkeypatch) -> None:
+def test_configured_bambu_autoejection_test_creates_provider_handoff_without_motion(tmp_path, monkeypatch) -> None:
     manager = PrinterDeviceBridgeManager.from_devices_config(
         {
             "devices": {
@@ -3365,11 +3309,8 @@ def test_configured_bambu_autoejection_test_creates_provider_handoff_without_pru
         }
     )
 
-    def fail_if_prusa_workflow_is_used():
-        raise AssertionError("Bambu autoejection must not route to the Prusa bed-sweep workflow")
 
     monkeypatch.setattr(app_main, "_printer_bridge_manager", lambda: manager)
-    monkeypatch.setattr(app_main, "_printer_workflow", fail_if_prusa_workflow_is_used)
     _save_ready_manipulation_consumer(tmp_path, monkeypatch)
     client = TestClient(app)
 

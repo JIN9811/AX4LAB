@@ -322,6 +322,9 @@ class DesignAgent(BaseAgent):
         nested = source.get("constraints") if isinstance(source.get("constraints"), dict) else {}
         if source.get("objective_type") or nested.get("objective_type"):
             constraints["objective_type"] = source.get("objective_type") or nested["objective_type"]
+        for key in ("printer_profile_id", "printer_selection", "printer_profile"):
+            if source.get(key) or nested.get(key):
+                constraints[key] = source.get(key) or nested[key]
         explicit_cell_size = any(
             "cell_size_mm" in item and item["cell_size_mm"] not in (None, "", [])
             for item in (source, nested)
@@ -807,11 +810,11 @@ class DesignAgent(BaseAgent):
             blockers.append("BAMBU_AUTOEJECTION_RESIDUAL_PRIME_OR_SKIRT_RISK")
         if bed_contact_ratio > 0.95 and not has_bottom_cap:
             blockers.append("BAMBU_AUTOEJECTION_BED_CONTACT_AREA_UNCERTAIN")
-        printer_label = f"{constraints.get('printer_model', '')} {candidate.get('printer_profile', '')}".lower()
+        protocol = (constraints.get("printer_selection") or {}).get("protocol")
         return {
             "schema": "bambu_autoejection_design_readiness.v1",
             "status": "ready" if not blockers else "blocked",
-            "applicable_printer": "bambu" in printer_label,
+            "applicable_printer": protocol == "bambu_lan_v1",
             "ejection_contact_edge": "front",
             "bed_contact_area_mm2": round(bed_contact_area, 3),
             "bed_contact_area_ratio": round(bed_contact_ratio, 4),
@@ -955,8 +958,7 @@ class DesignAgent(BaseAgent):
     def _printer_profile(constraints: dict[str, Any]) -> str:
         nozzle = str(constraints.get("nozzle_diameter_mm", 0.4)).replace(".", "p")
         material = str(constraints.get("material", "PLA")).lower()
-        printer = str(constraints.get("printer_model", "prusa_mk4s")).lower().replace(" ", "_")
-        return f"{printer}_{material}_{nozzle}_nozzle"
+        return str(constraints.get("printer_profile") or f"bambulab_x2d_{material}_{nozzle}_nozzle")
 
     @staticmethod
     def _slicer_profile_hint(constraints: dict[str, Any]) -> str:

@@ -24,7 +24,7 @@ Specimen checks the locked request, source fingerprint and STL identity before r
 4. Execute printing or ejection according to the selected mode.
 5. Collect evidence for Vision and Manipulation handoff.
 
-Printer Fleet owns connections, provider selection, telemetry and commands. Bambu and Prusa are providers within the same printer boundary. The agent package itself does not execute printer commands.
+Printer Fleet owns connections, provider selection, telemetry and commands. Bambu LAN are providers within the same printer boundary. The agent package itself does not execute printer commands.
 
 ## Interpreting status
 

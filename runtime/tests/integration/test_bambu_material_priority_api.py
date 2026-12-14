@@ -110,4 +110,4 @@ def test_priority_api_saves_order_and_rejects_duplicates_without_touching_profil
     assert client.get("/api/printer/material-priority").json()["priority"] == value
     assert client.post("/api/printer/material-priority", json={"enabled": True, "slots": ["0:1", "0:1"]}).status_code == 422
     assert client.get("/api/printer/material-priority").json()["priority"] == value
-    assert not (tmp_path / "memory/prusa_print_profile.json").exists()
+    assert not (tmp_path / "memory/printer_profile.json").exists()

@@ -237,7 +237,6 @@ BO 입력·다음 추천 기록을 대조했습니다. 산출물 해시와 SEA �
 |---|---|---|
 | 프린터 플릿 | 프린터 제공자를 선택하고 조율 | [Printer Fleet](../system/device_bridges/printer_fleet_bridge.md) |
 | Bambu Lab | 프린터 제어와 제작 아티팩트 관리 | [Bambu X2D](../system/device_bridges/bambu_x2d_bridge.md) |
-| Prusa | 프린터 제공자 연동 | [Prusa MK4S](../system/device_bridges/prusa_mk4s_bridge.md) |
 | 로보틱스 | 학습 정책 실행, 리플레이, 로봇 워크스페이스 | [LeRobot](../system/device_bridges/lerobot_bridge.md) |
 | PC 조작 계측기 | 저장된 GUI 워크플로우와 데이터 획득 | [Windows PyAutoGUI](../system/device_bridges/windows_pyautogui_bridge.md) |
 | 시험 영역 비전 | 카메라 관측과 검증 근거 | [UTM Vision](../system/device_bridges/utm_vision_bridge.md) |

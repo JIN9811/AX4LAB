@@ -49,7 +49,6 @@ The repository contains several overlapping notions of a device bridge:
 - five capability entries in `graph.metadata.device_bridges`;
 - live and test bridge classes under `device_bridges/`;
 - printer provider selection that currently defaults to Bambu Lab X2D even
-  though the graph projection names a Prusa bridge;
 - registered CalculiX and PINN tool adapters that are not separate graph bridge
   entries;
 - UTM runtime, RealSense, and specimen-pose components grouped behind camera
@@ -164,7 +163,6 @@ All new governed documents live under `docs/device_bridges/`.
 | `bridge_api_connection_matrix.md` | Cross-bridge comparison | APIs, tools, protocols, effects, evidence, recovery |
 | `printer_fleet_bridge.md` | Provider selection and shared printer workflow | `PrinterDeviceBridgeManager`, fleet/profile memory, `printer.prepare` routing |
 | `bambu_x2d_bridge.md` | Bambu Lab X2D provider | slicer, MQTT, FTPS, video, HTTP artifact route, pure G-code autoejection patching |
-| `prusa_mk4s_bridge.md` | Prusa MK4S provider | PrusaLink, PrusaSlicer, workflow, G-code validation, optional ejection routine |
 | `lerobot_bridge.md` | LeRobot robot/process boundary | profiles, ports, camera, teleoperation, recording, training, rollout, Isaac sidecars |
 | `windows_pyautogui_bridge.md` | Windows desktop equipment boundary | bridge discovery/authentication, registered programs, locators, screenshots, request/proof records |
 | `utm_vision_bridge.md` | UTM and visual observation boundary | ROS runtime manager, camera stream/configuration, RealSense, specimen pose, state observer, macro compatibility |
@@ -212,7 +210,6 @@ Each Reference MUST identify:
 - registered tool names and resource registrations;
 - curated functional API families with methods and effect classification;
 - implementation files and configuration sources;
-- local calls, subprocesses, HTTP, MQTT, FTPS, PrusaLink REST, ROS 2, camera,
   serial, solver, filesystem, or other protocols actually used;
 - environment-variable names without secret values;
 - memory, artifact, log, image, dataset, and result locations;
@@ -238,7 +235,6 @@ editable `.dot` source has a same-stem checked-in `.svg` rendering.
 |---|---|
 | `printer_fleet` | `printer_fleet_01_system_handoffs`, `printer_fleet_02_execution_effect_boundary`, `printer_fleet_03_api_connection_architecture` |
 | `bambu_x2d` | `bambu_x2d_01_system_handoffs`, `bambu_x2d_02_execution_effect_boundary`, `bambu_x2d_03_api_connection_architecture` |
-| `prusa_mk4s` | `prusa_mk4s_01_system_handoffs`, `prusa_mk4s_02_execution_effect_boundary`, `prusa_mk4s_03_api_connection_architecture` |
 | `lerobot` | `lerobot_01_system_handoffs`, `lerobot_02_execution_effect_boundary`, `lerobot_03_api_connection_architecture` |
 | `windows_pyautogui` | `windows_pyautogui_01_system_handoffs`, `windows_pyautogui_02_execution_effect_boundary`, `windows_pyautogui_03_api_connection_architecture` |
 | `utm_vision` | `utm_vision_01_system_handoffs`, `utm_vision_02_execution_effect_boundary`, `utm_vision_03_api_connection_architecture` |

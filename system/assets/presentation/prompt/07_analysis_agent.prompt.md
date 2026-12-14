@@ -27,7 +27,7 @@
 ## Inputs
 - final experiment_spec
 - STL/G-code/slicer logs
-- PrusaLink event logs
+- LAN adapter event logs
 - LeRobot and camera data
 - equipment logs / metrics
 
@@ -48,7 +48,7 @@
 ## Tools/Interfaces
 - analysis code
 - artifact readers
-- Prusa/LeRobot log parsers
+- Printer/LeRobot log parsers
 - ExperimentDB handoff
 - E4B note
 

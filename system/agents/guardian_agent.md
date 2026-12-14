@@ -87,7 +87,7 @@ quality check.
 
 New bridge traces mark unused FTPS storage checks as `not_used` when HTTP is the
 verified transfer route. SPC storage/readiness cards consume Bambu upload and
-post-publish evidence rather than requiring Prusa-specific storage fields.
+post-publish evidence rather than requiring vendor-specific storage fields.
 Explicit readiness blockers still take precedence. Historical incidents are
 retained, not rewritten by this reporting correction.
 

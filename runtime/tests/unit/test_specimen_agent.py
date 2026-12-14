@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 
 from agents.specimen.agent import SpecimenMakingAgent
-from device_bridges.prusa_bridge import PrusaSlicerRunner
+from device_bridges.printer_fleet.bridge import PrinterDeviceBridgeManager
 from mcp_tools.mock_tools import register_mock_tools
 from mcp_tools.experiment_tools import register_experiment_tools
 from mcp_tools.printer_tools import register_printer_tools
@@ -261,35 +261,6 @@ async def test_model_dispatch_absorbs_existing_execution_profiles(tmp_path, monk
     assert result.data["specimen_decision"]["status"] == "executed"
 
 
-def _fake_slice(tmp_path: Path):
-    def fake_slice(
-        self,
-        stl_path,
-        *,
-        specimen_id,
-        simulate,
-        printer_profile="",
-        material="",
-        slicer_profile_hint="",
-        experiment_spec=None,
-    ):
-        output = tmp_path / "gcode" / f"{specimen_id}.gcode"
-        output.parent.mkdir(parents=True, exist_ok=True)
-        output.write_text("M84\n", encoding="utf-8")
-        return {
-            "ok": True,
-            "sliced_path": str(output),
-            "stdout": "fake slicer",
-            "stderr": "",
-            "elapsed_sec": 0.01,
-            "failure_code": None,
-            "simulated": bool(simulate),
-            "slicer_settings": {"simulated": bool(simulate), "output_gcode_path": str(output)},
-        }
-
-    return fake_slice
-
-
 def _valid_spec() -> dict[str, Any]:
     return {
         "candidate_id": "cand-1-01",
@@ -309,7 +280,7 @@ def _valid_spec() -> dict[str, Any]:
         "bottom_cap_enabled": True,
         "top_bottom_cap": True,
         "material": "PLA",
-        "printer_profile": "prusa_mk4s_pla_0p4_nozzle",
+        "printer_profile": "bambulab_x2d_pla_0p4_nozzle",
         "slicer_profile_hint": "0.2mm_quality",
         "layer_height_mm": 0.2,
         "nozzle_diameter_mm": 0.4,
@@ -964,8 +935,7 @@ async def test_specimen_agent_uses_phase1_printer_prepare_schema(tmp_path: Path,
             "devices": {
                 "printer": {
                     "mode": "test",
-                    "virtual_prusalink_dry_run": True,
-                    "connection_memory_path": str(tmp_path / "prusa_connection.json"),
+                    "connection_memory_path": str(tmp_path / "line_02.json"),
                     "test_printer_live_promotion": {"enabled": True, "transport": "virtual"},
                     "slicer": {"enabled": False, "output_dir": str(tmp_path / "gcode")},
                 }
@@ -987,18 +957,18 @@ async def test_specimen_agent_uses_phase1_printer_prepare_schema(tmp_path: Path,
     specimen_result = result.data["specimen_result"]
 
     assert result.success is True
-    assert specimen_result["printer_path"] == "virtual_prusalink"
-    assert specimen_result["printer_mode"] == "test_printer_live_virtual"
+    assert specimen_result["printer_path"] == "virtual_bridge"
+    assert specimen_result["printer_mode"] == "test"
     assert specimen_result["print_result"]["status"] == "virtual_finished"
     assert isinstance(specimen_result["step_trace"], list)
-    assert specimen_result["sliced_path"]
-    assert specimen_result["slicer_settings"]["printer_profile"] == "prusa_mk4s_pla_0p4_nozzle"
-    assert specimen_result["gcode_validation"]["ok"] is True
+    assert not specimen_result["sliced_path"]
+    assert specimen_result["slicer_settings"]["printer_profile"] == "bambulab_x2d_pla_0p4_nozzle"
+    assert specimen_result["gcode_validation"]["status"] == "not_run"
     assert specimen_result["operator_messages"]
     assert specimen_result["experiment_evaluation"]["bridge"] == "printer"
-    assert specimen_result["experiment_evaluation"]["job"]["device"] == "printer:fleet"
-    assert specimen_result["provider"] == "prusa_mk4s"
-    assert specimen_result["selected_printer"]["provider"] == "prusa_mk4s"
+    assert specimen_result["experiment_evaluation"]["job"]["device"] == "printer:" + specimen_result["selected_printer"]["profile_id"]
+    assert specimen_result["provider"] == "bambulab_x2d"
+    assert specimen_result["selected_printer"]["provider"] == "bambulab_x2d"
 
     fabrication_report = specimen_result["fabrication_report"]
     assert fabrication_report["schema"] == "fabrication_report.v1"
@@ -1114,8 +1084,7 @@ async def test_specimen_agent_live_gui_test_mode_virtual_choice_runs_virtual_bri
             "devices": {
                 "printer": {
                     "mode": "test",
-                    "virtual_prusalink_dry_run": True,
-                    "connection_memory_path": str(tmp_path / "prusa_connection.json"),
+                    "connection_memory_path": str(tmp_path / "line_02.json"),
                     "test_printer_live_promotion": {"enabled": True, "transport": "virtual"},
                     "slicer": {"enabled": True, "output_dir": str(tmp_path / "gcode")},
                 }
@@ -1132,14 +1101,13 @@ async def test_specimen_agent_live_gui_test_mode_virtual_choice_runs_virtual_bri
         "_artifact_dir",
         staticmethod(lambda _state, specimen_id: tmp_path / specimen_id),
     )
-    monkeypatch.setattr(PrusaSlicerRunner, "slice", _fake_slice(tmp_path))
 
     result = await agent.run(state, ctx)
     specimen_result = result.data["specimen_result"]
 
     assert result.success is True
-    assert specimen_result["printer_path"] == "virtual_prusalink"
-    assert specimen_result["printer_mode"] == "test_printer_live_virtual"
+    assert specimen_result["printer_path"] == "virtual_bridge"
+    assert specimen_result["printer_mode"] == "test"
     assert specimen_result["print_result"]["status"] == "virtual_finished"
 
 
@@ -1243,8 +1211,7 @@ async def test_specimen_agent_virtual_bridge_degrades_on_windows_slicer_oserror(
             "devices": {
                 "printer": {
                     "mode": "test",
-                    "virtual_prusalink_dry_run": True,
-                    "connection_memory_path": str(tmp_path / "prusa_connection.json"),
+                    "connection_memory_path": str(tmp_path / "line_02.json"),
                     "test_printer_live_promotion": {"enabled": True, "transport": "virtual"},
                     "slicer": {"enabled": True, "output_dir": str(tmp_path / "gcode")},
                 }
@@ -1264,7 +1231,7 @@ async def test_specimen_agent_virtual_bridge_degrades_on_windows_slicer_oserror(
         "_artifact_dir",
         staticmethod(lambda _state, specimen_id: tmp_path / specimen_id),
     )
-    monkeypatch.setattr(PrusaSlicerRunner, "slice", raise_oserror)
+    monkeypatch.setattr(PrinterDeviceBridgeManager, "prepare", raise_oserror)
 
     result = await agent.run(state, ctx)
     specimen_result = result.data["specimen_result"]

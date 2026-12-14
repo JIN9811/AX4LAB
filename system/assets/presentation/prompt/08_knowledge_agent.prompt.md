@@ -19,7 +19,7 @@
 업데이트 원칙: 시스템이 바뀌면 이 프롬프트와 image/diagram_manifest.json의 동일 항목을 함께 수정한 뒤 generate_diagrams.py를 다시 실행한다.
 
 핵심 표현:
-- Knowledge Agent를 docs/RAG와 persistent runtime evidence writer로 표현한다. 성공한 PrusaLink short-name start workflow, Windows bridge behavior, LeRobot profile conventions, failure memory, future prompt updates를 강조한다.
+- Knowledge Agent를 docs/RAG와 persistent runtime evidence writer로 표현한다. 성공한 LAN adapter gated start workflow, Windows bridge behavior, LeRobot profile conventions, failure memory, future prompt updates를 강조한다.
 
 ## Role
 - 분석 결과와 검증된 실가동 절차를 프로젝트 지식으로 정리한다.

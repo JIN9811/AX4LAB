@@ -1926,9 +1926,6 @@ def test_live_gui_specimen_runtime_uses_generic_spc_bridge_labels() -> None:
     assert "recommended_consumer_agent" in script
     assert "requires_guardian_approval" in script
     assert "motion_started" in script
-    assert "PrusaSlicer Settings" not in script
-    assert "PrusaLink / Bridge" not in script
-    assert "PrusaLink runtime evidence" not in script
 
 
 def test_live_gui_package_compatibility_endpoints_expose_existing_runtime_contract() -> None:

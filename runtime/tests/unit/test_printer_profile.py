@@ -1,14 +1,14 @@
 """
-Unit tests for operator-controlled Prusa MK4S print profile persistence.
+Unit tests for operator-controlled Bambu Lab X2D print profile persistence.
 """
 
-from utils.printer_profile import load_prusa_print_profile, save_prusa_print_profile
+from utils.printer_profile import load_print_profile, save_print_profile
 
 
 def test_printer_profile_normalizes_and_persists(tmp_path) -> None:
-    path = tmp_path / "prusa_print_profile.json"
+    path = tmp_path / "printer_profile.json"
 
-    profile = save_prusa_print_profile(
+    profile = save_print_profile(
         {
             "material": "PETG",
             "printer_profile": "petg_quality_0p4",
@@ -38,7 +38,7 @@ def test_printer_profile_normalizes_and_persists(tmp_path) -> None:
     )
 
     assert profile["material"] == "PETG"
-    assert profile["printer_model"] == "Prusa MK4S"
+    assert profile["printer_model"] == "Bambu Lab X2D"
     assert profile["nozzle_diameter_mm"] == 0.6
     assert profile["layer_height_mm"] == 0.15
     assert profile["first_layer_height_mm"] == 0.15
@@ -57,13 +57,13 @@ def test_printer_profile_normalizes_and_persists(tmp_path) -> None:
     assert profile["require_flat_compression_faces"] is True
     assert profile["test_specimen_size_mm"] == [24.0, 25.0, 26.0]
     assert profile["test_unit_cell_size_mm"] == 6.5
-    assert load_prusa_print_profile(path)["printer_profile"] == "petg_quality_0p4"
+    assert load_print_profile(path)["printer_profile"] == "petg_quality_0p4"
 
 
 def test_printer_profile_rejects_out_of_range_values(tmp_path) -> None:
-    path = tmp_path / "prusa_print_profile.json"
+    path = tmp_path / "printer_profile.json"
 
-    profile = save_prusa_print_profile(
+    profile = save_print_profile(
         {
             "nozzle_diameter_mm": 99,
             "layer_height_mm": 99,
@@ -99,7 +99,7 @@ def test_printer_profile_rejects_out_of_range_values(tmp_path) -> None:
 def test_printer_profile_defaults_bottom_cap_on(tmp_path) -> None:
     path = tmp_path / "missing_profile.json"
 
-    profile = load_prusa_print_profile(path)
+    profile = load_print_profile(path)
 
     assert profile["top_cap_enabled"] is False
     assert profile["bottom_cap_enabled"] is True
@@ -109,9 +109,9 @@ def test_printer_profile_defaults_bottom_cap_on(tmp_path) -> None:
 
 
 def test_printer_profile_disables_flat_skin_when_cap_is_off(tmp_path) -> None:
-    path = tmp_path / "prusa_print_profile.json"
+    path = tmp_path / "printer_profile.json"
 
-    profile = save_prusa_print_profile(
+    profile = save_print_profile(
         {
             "top_bottom_cap": False,
             "skin_thickness_mm": 1.2,
@@ -130,19 +130,19 @@ def test_printer_profile_disables_flat_skin_when_cap_is_off(tmp_path) -> None:
 def test_printer_profile_start_calibration_defaults_on_and_persist_off(tmp_path) -> None:
     from utils.printer_profile import print_start_calibration_options
 
-    path = tmp_path / "prusa_print_profile.json"
+    path = tmp_path / "printer_profile.json"
 
     # Legacy profiles without the keys resolve to the Bambu Studio defaults.
-    defaults = load_prusa_print_profile(path)
+    defaults = load_print_profile(path)
     assert defaults["bed_leveling_enabled"] is True
     assert defaults["flow_calibration_enabled"] is True
     assert print_start_calibration_options(defaults) == {"bed_leveling": True, "flow_cali": True}
 
-    saved = save_prusa_print_profile(
+    saved = save_print_profile(
         {"bed_leveling_enabled": False, "flow_calibration_enabled": "0"},
         path=path,
     )
     assert saved["bed_leveling_enabled"] is False
     assert saved["flow_calibration_enabled"] is False
-    reloaded = load_prusa_print_profile(path)
+    reloaded = load_print_profile(path)
     assert print_start_calibration_options(reloaded) == {"bed_leveling": False, "flow_cali": False}

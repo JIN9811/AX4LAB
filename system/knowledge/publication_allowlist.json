@@ -635,10 +635,6 @@
       "sha256": "567d2013e2762dfe94361a1922f4fad7454a79753091aa50df5fbd3b52b000c2",
       "review": "Reviewed AX4LAB public documentation/UI artwork: framework diagram, branding, or generated workspace pictogram; no private experiment records or credentials."
     },
-    "system/hardware/evidence/prusa_mk4s_live_validation_20260506.md": {
-      "sha256": "9394f174a4bb15bce4a9c0465d85156740bfcbd9063778d375a8a9e69d30c7cb",
-      "review": "Existing public validation document: only 3DP to 3D display terminology changed; measurements and outcomes unchanged. Owner-requested documentation publication: current-contract annotations and text-only audit reviewed 2026-10-01; no new raw experiment records, credentials, device actions, or physical verification claims."
-    },
     "system/maintenance/repository_cleanup.md": {
       "sha256": "6bdb2cffe801ace13605c56ae0a95c2a22505420b5a93368871a6ad791e72fa7",
       "review": "Reviewed cleanup audit or existing public evidence with archive-path updates and personal-home placeholder redaction only. Scientific measurements and historical test outcomes unchanged; no private output files added."

@@ -1,7 +1,7 @@
 # Image Assets
 
 > Historical presentation set, reviewed 2026-09-29. These generated prompts and
-> diagrams preserve an earlier Prusa-centric architecture and model labels;
+> diagrams preserve an earlier Printer-centric architecture and model labels;
 > they are not current runtime instructions or experimental evidence. Current
 > diagrams are in the [agent references](../../agents/README.md),
 > [bridge references](../../device_bridges/README.md), and

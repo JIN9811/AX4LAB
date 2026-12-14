@@ -7,7 +7,7 @@ import uuid
 
 from experiments.device_assignment import resolve
 from experiments.resource_claims import ClaimStore
-from utils.printer_profile import load_prusa_print_profile, adapt_print_profile_for_provider
+from utils.printer_profile import load_print_profile, adapt_print_profile_for_provider
 from .instances import adapter_for, identity
 
 
@@ -19,7 +19,7 @@ def snapshot(manager):
     mode = current.get("policy", "fixed")
     ids = current.get("allowed_profile_ids", []) if mode == "auto" else [profile.profile_id]
     return {"policy": mode, "active_profile_id": profile.profile_id, "allowed_profile_ids": ids,
-            "station": profile.station, "revisions": {k: revision(manager, manager.config.profile(k)) for k in ids}}
+            "station": profile.station, "protocol": profile.protocol, "revisions": {k: revision(manager, manager.config.profile(k)) for k in ids}}
 
 
 def digest(value):
@@ -52,7 +52,7 @@ def candidate(manager, profile, claims):
     key = resource(profile)
     scoped = manager.for_profile(profile)
     settings = adapt_print_profile_for_provider(
-        load_prusa_print_profile(scoped.profile_root() / "prusa_print_profile.json"), profile.provider)
+        load_print_profile(scoped.profile_root() / "printer_profile.json"), profile.provider)
     status = scoped.prepare({"runtime_mode": "live", "health_only": True, "force_mqtt_refresh": True})
     state = str(status.get("observed_job_state", "")).upper()
     clear = scoped.bed_clear_status()
@@ -78,20 +78,23 @@ def choose(manager, payload, claims):
     ids = requested_ids(payload)
     if not policy or len(ids) > 1:
         raise ValueError("Missing or conflicting approved printer selection")
+    if policy != snapshot(manager):
+        raise ValueError("Printer selection or settings changed; renew approval")
     allowed = policy.get("allowed_profile_ids", [])
     if not allowed or (ids and not ids.issubset(allowed)):
         raise ValueError("Printer is not in the approved set")
     if policy["policy"] == "auto" and not policy.get("station"):
         raise ValueError("Auto requires a verified pickup station")
+    requirements = payload.get("printing_requirements") or spec.get("printing_requirements") or {}
     needs = dict(station=policy.get("station"), material=spec.get("material"), preset=spec.get("printer_profile"),
                  size=spec.get("specimen_size_mm"), nozzle_diameter_mm=spec.get("nozzle_diameter_mm"),
-                 requires_support=(payload.get("printing_requirements") or {}).get("requires_support"))
+                 requires_support=requirements.get("support_required") or requirements.get("requires_support"))
     rows = []
     for key in allowed:
         profile = manager.config.profile(key)
         if ids and key not in ids or not profile.enabled or not profile.verified:
             continue
-        if policy.get("revisions", {}).get(key, revision(manager, profile)) != revision(manager, profile):
+        if policy["revisions"][key] != revision(manager, profile):
             raise ValueError("Printer settings changed since approval")
         try:
             rows.append(candidate(manager, profile, claims))
@@ -109,6 +112,33 @@ def manual_intent(manager, operation):
     if not store.reserve(action, binding)["dispatch"]:
         raise ValueError("Printer or station already assigned")
     return {**binding, "action": action}
+
+
+def manual_clearance(manager):
+    """Only clear a manual reservation after a matching fresh terminal observation."""
+    store = ClaimStore(manager.memory_root)
+    if not store.path.exists():
+        return
+    profile, _ = manager.fleet_selection()
+    key = resource(profile)
+    row = store.active(key)
+    if not row:
+        return
+    parts = json.loads(row["action"])
+    if parts[3] != "manual":
+        return  # experiment claims require the run's own handoff evidence
+    if (not row["task_id"] or row["profile_id"] != profile.profile_id
+            or row["revision"] != revision(manager, profile)):
+        raise ValueError("Reconcile original manual print before marking clear")
+    observation = manager.prepare({"runtime_mode": "live", "health_only": True, "force_mqtt_refresh": True})
+    if (not observation.get("ok") or not (observation.get("mqtt_snapshot") or {}).get("ok")
+            or (observation.get("selected_printer") or {}).get("profile_id") != profile.profile_id
+            or observation.get("observed_job_state") not in {"FINISH", "FINISHED", "COMPLETED"}
+            or str(observation.get("observed_job_id")) != row["task_id"]):
+        raise ValueError("No matching completed manual job on this printer")
+    action = dict(zip(("run_id", "cycle", "specimen_id", "stage", "operation", "attempt"), parts))
+    store.reconcile({**action, "digest": row["digest"]}, dict(resource=key, task_id=row["task_id"],
+                                                            terminal=True, cleared=True))
 
 
 def reconcile(manager, binding, evidence):
@@ -149,6 +179,10 @@ def dispatch(manager, payload):
     if "_admission_error" in payload:
         return payload["_admission_error"]
     if "_selection" not in payload:
+        if (not (payload.get("health_only") or payload.get("status_only"))
+                and (str(payload.get("runtime_mode") or manager.config.mode).lower() == "live"
+                     or manager._test_mode_real_transport_requested(payload))):
+            return blocked("Missing physical printer admission")
         return manager.prepare(payload)
     binding, needs = payload.pop("_selection")
     manager = bound_manager(manager, binding)

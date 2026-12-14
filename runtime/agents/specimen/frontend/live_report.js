@@ -135,7 +135,7 @@
           ${Array.isArray(runtime.step_trace) && runtime.step_trace.length ? renderStepTrace(runtime.step_trace) : ""}
           <h5>Monitoring / Feedback</h5>
           ${runtimeRows([
-            ["observe_printer_bridge_status", monitoring.observe_printer_bridge_status === undefined ? monitoring.observe_prusalink_status : monitoring.observe_printer_bridge_status],
+            ["observe_printer_bridge_status", monitoring.observe_printer_bridge_status === undefined ? monitoring.observe_printer_transport_status : monitoring.observe_printer_bridge_status],
             ["observe_transfer_idle", monitoring.observe_transfer_idle],
             ["observe_camera_after_print", monitoring.observe_camera_after_print],
             ["layerwise_monitoring_available", monitoring.layerwise_monitoring_available],

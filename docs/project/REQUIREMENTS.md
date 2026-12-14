@@ -91,7 +91,7 @@ Optional but commonly used:
 
 - `conda` or Miniconda for LeRobot-specific environments.
 - `nvidia-smi` and NVIDIA driver stack for local GPU runtime checks.
-- Docker for PrusaSlicer or local vLLM/NemoClaw paths. Retired CalculiX/Neo4j
+- Docker for local vLLM/NemoClaw paths. Retired CalculiX/Neo4j
   experiments are not dependencies of the active application.
 - Local Ubuntu PyAutoGUI bridge development requires an X11 desktop session,
   `PyAutoGUI` and `python3-xlib` from the `desktop` extra, plus `python3-tk`,
@@ -450,14 +450,14 @@ Optional compatibility backend. OpenAI remains the final fallback when
 
 The source tree does not commit proxy tokens or local Ollama runtime state.
 
-## Bambu Lab X2D / Prusa MK4S 3DP Runtime
+## Bambu Lab X2D 3DP Runtime
 
 Required for physical 3D printing:
 
 - Bambu Lab X2D is the default 3DP bridge profile. Store LAN-mode connection
   info locally in `memory/bambu_connection.json`; never commit the LAN access
   code.
-- Bambu autoejection is not a Prusa-style appended G-code routine and is not a
+- Bambu autoejection is not a
   Manipulation Agent handoff in the primary path. It requires
   `memory/bambu_autoejection.json` with the native `bambu_gcode_patch` provider:
   source sliced artifact -> `.autoeject.*` artifact -> validator evidence ->
@@ -467,29 +467,6 @@ Required for physical 3D printing:
   motion is reserved for failed-ejection recovery or downstream specimen
   transfer, and still requires its own bridge config, Guardian approval, and
   operator confirmation.
-- Prusa MK4S on the same reachable network.
-- PrusaLink enabled.
-- PrusaLink connection info stored locally in:
-  - `memory/prusa_connection.json`
-
-Do not commit PrusaLink username, password, API key, IP address, or storage
-state. The file is intentionally ignored by Git.
-
-### PrusaSlicer
-
-The repository provides a Docker wrapper for PrusaSlicer:
-
-```bash
-docker build -t atr-prusa-slicer:ubuntu24.04 runtime/install/prusaslicer
-runtime/install/prusaslicer/prusa-slicer-docker
-```
-
-The wrapper uses:
-
-- `runtime/install/prusaslicer/Dockerfile`
-- `runtime/install/prusaslicer/prusa-slicer-docker`
-
-Docker must be installed and available to the user running the GUI/API.
 
 ## LeRobot Runtime
 
@@ -1226,7 +1203,7 @@ memory/knowledge/graphify/
 memory/knowledge/graph_backend/
 ```
 
-Do not scan or import credentials, `.env`, device passwords, Windows bridge tokens, PrusaLink connection files, raw generated hardware logs, model caches, or user-private files into Graphify/Neo4j.
+Do not scan or import credentials, `.env`, device passwords, Windows bridge tokens, printer bridge connection files, raw generated hardware logs, model caches, or user-private files into Graphify/Neo4j.
 
 ## Local User Files and Generated Outputs
 
@@ -1242,7 +1219,6 @@ their README files:
 Do not commit:
 
 - `.env`
-- PrusaLink credentials
 - Windows bridge tokens
 - local device IPs
 - generated STL/G-code/3MF files
@@ -1259,7 +1235,7 @@ After cloning on a new machine:
 3. Use `runtime/install/run_local.sh`; global `ax4lab` is optional and never installed by default.
 4. Configure secrets in `.env`/private stores and external paths in `installation.local.json`;
    follow the explicit import/calibration boundaries in the install guide.
-5. Build the PrusaSlicer Docker image if 3DP slicing is needed.
+5. Configure Bambu Studio if 3DP slicing is needed.
 6. Prepare NemoClaw/k3s vLLM and model cache if using the default backend.
 7. Clone/setup LeRobot separately if robot workflows are needed.
 8. Install/run the Windows PyAutoGUI bridge on the Windows machine if GUI macro

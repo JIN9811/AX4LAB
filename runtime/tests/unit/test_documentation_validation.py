@@ -151,15 +151,6 @@ TEST_DEVICE_BRIDGE_REFERENCES = {
             "bambu_x2d_03_api_connection_architecture",
         ),
     ),
-    "prusa_mk4s": (
-        "system/device_bridges/prusa_mk4s_bridge.md",
-        "Prusa MK4S",
-        (
-            "prusa_mk4s_01_system_handoffs",
-            "prusa_mk4s_02_execution_effect_boundary",
-            "prusa_mk4s_03_api_connection_architecture",
-        ),
-    ),
     "lerobot": (
         "system/device_bridges/lerobot_bridge.md",
         "LeRobot",
@@ -228,10 +219,6 @@ TEST_DEVICE_BRIDGE_SOURCE_CONTRACTS = {
     "bambu_x2d": (
         ("runtime/device_bridges/printer_fleet/bridge.py", "class PrinterDeviceBridgeManager:"),
         ("runtime/app/main.py", '@app.post("/api/printer/bambu-prestart-check")'),
-    ),
-    "prusa_mk4s": (
-        ("runtime/device_bridges/printer_fleet/providers/prusa.py", "class PrinterAgenticWorkflow:"),
-        ("runtime/mcp_tools/printer_tools.py", 'selected_provider(normalized) == "prusa_mk4s"'),
     ),
     "lerobot": (
         ("runtime/device_bridges/lerobot/tools.py", 'registry.register("lerobot.rollout.start"'),
@@ -812,13 +799,13 @@ def test_device_bridge_reference_requires_figure_source_and_rendering(tmp_path: 
 
 def test_device_bridge_reference_requires_figure_embed_and_caption(tmp_path: Path) -> None:
     module = _load_validator()
-    document = _write_device_bridge_reference(tmp_path, "prusa_mk4s")
+    document = _write_device_bridge_reference(tmp_path, "bambu_x2d")
     text = document.read_text(encoding="utf-8")
     text = text.replace(
-        "![Prusa MK4S figure 3](assets/figures/prusa_mk4s_03_api_connection_architecture.svg)\n\n",
+        "![Bambu X2D figure 3](assets/figures/bambu_x2d_03_api_connection_architecture.svg)\n\n",
         "",
     )
-    text = text.replace("**Figure Prusa MK4S-2.**", "**Execution boundary.**")
+    text = text.replace("**Figure Bambu X2D-2.**", "**Execution boundary.**")
     document.write_text(text, encoding="utf-8")
 
     errors = module.validate_document(document, tmp_path)
@@ -910,7 +897,7 @@ def test_manifest_rejects_duplicate_device_bridge_root_table_row(tmp_path: Path)
 
     assert errors == [
         "system/document_manifest.yaml: root README device bridge table must contain "
-        "exactly 7 rows; found 8"
+        "exactly 6 rows; found 7"
     ]
 
 

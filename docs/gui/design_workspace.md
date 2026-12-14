@@ -361,7 +361,7 @@ radial pitch and row count. See the [tire formula reference](../../system/refere
 It cannot upload, print or eject. Checks are immutable receipts, separate from
 geometry; changing geometry or resolved profiles marks earlier checks stale.
 `support_required` is true, false or null (unassessed). Required supports reach
-per-job Bambu JSON or Prusa CLI options without changing saved defaults.
+per-job Bambu JSON without changing saved defaults.
 The conservative surface check does not exempt unverified bridges. Unknown
 support removal is not a pass. Physical preparation requires a passed real slice.
 An operator-verified `support_removal_verified: true` in the experiment specification
@@ -374,8 +374,7 @@ Earlier six-family Bambu Studio 02.07.01.57, X2D 0.4 mm, PLA, 0.2 mm layer valid
 - Crossed struts produced support; removal remains unassessed.
 - Twisted webs conservatively request support, but automatic slicing emitted none:
   that default is **not print-checked**.
-- No physical output, support-removal or tire load test was performed. Prusa option
-  mapping is tested; the six-family real CLI check used Bambu only.
+- No physical output, support-removal or tire load test was performed. The six-family real CLI check used Bambu only.
 
 New/changed geometry needs a fresh print check. Prior slicing evidence does not
 certify the expanded honeycomb, re-entrant, Primitive or Gyroid tire defaults.

@@ -11,7 +11,6 @@ Source basis:
 - `docs/process/codex_workflow.md`
 - `docs/runtime/agent_program_baseline.md`
 - `docs/agents/specimen_design_existing_runtime_guideline.txt`
-- `docs/hardware/printer_agent_prusabridge_phase1_runtime_guideline.txt`
 
 Purpose:
 - Convert the current autonomous researcher demo/runtime into a measurable, reproducible, closed-loop low-cost self-driving lab framework.
@@ -39,11 +38,9 @@ Known implemented baseline:
 - Stage topology exists and must not be renamed.
 - Live GUI chat handoff exists.
 - Specimen design and STL generation path exists.
-- PrusaBridge Phase 1 exists with test virtual bridge, live connection memory, and gated physical printer actions.
 - Live GUI test-mode printer path question is handled by `SpecimenMakingAgent`.
 - `printer.prepare` remains the internal printer tool boundary; do not add a new top-level printer stage.
 - Design Agent owns Live GUI STL artifact rendering.
-- Specimen Making Agent owns PrusaSlicer/PrusaLink runtime visibility, including slicer settings, G-code path, endpoint shape, gate result, and step trace.
 
 ============================================================
 0. Non-Negotiable Runtime Contracts
