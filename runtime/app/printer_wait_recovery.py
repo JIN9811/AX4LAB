@@ -40,6 +40,10 @@ def validate_boundary(snapshot, planning, run_id):
     post = (specimen.get('print_result') or {}).get('post_publish_status') or {}
     if not post.get('task_id') or str(post.get('status')).lower() not in {'running', 'started', 'printing'}:
         raise ValueError('No bound started printer task')
+    binding = specimen.get('device_assignment') or {}
+    if binding and (binding.get('action', {}).get('run_id') != run_id or
+                    binding.get('action', {}).get('specimen_id') != spec['specimen_id']):
+        raise ValueError('Printer assignment mismatch')
     if specimen.get('printer_completion_verified'):
         raise ValueError('Printer completion already consumed')
     return state, specimen, str(post['task_id'])
@@ -54,6 +58,8 @@ def save_checkpoint(snapshot, planning, root, run_id):
     # Full durable agent output must agree with the live execution identity.
     result_path = run / f"runtime/loops/loop-{state['loop_count'] + 1:06d}/specimen_agent/attempt-000001/result.json"
     result = json.loads(result_path.read_text())['data']['specimen_result']
+    if result.get('device_assignment') != specimen.get('device_assignment'):
+        raise ValueError('Archived assignment differs')
     if result.get('specimen_id') != specimen['specimen_id'] or str(result['print_result']['post_publish_status'].get('task_id')) != task_id:
         raise ValueError('Archived printer execution differs')
     artifact = Path(result['slicer_result']['sliced_artifact_path']).resolve()
@@ -66,7 +72,7 @@ def save_checkpoint(snapshot, planning, root, run_id):
                'task_id':task_id,'result_path':str(result_path),'result_sha256':digest(result_path),
                'artifact_path':str(artifact),'artifact_sha256':digest(artifact),
                'transcript_path':str(transcript),'transcript_sha256':digest(transcript),
-               'stop_after_this_cycle':True}
+               'stop_after_this_cycle':bool((state.get('run_metadata', {}).get('printer_wait_recovery') or {}).get('stop_after_this_cycle'))}
     encoded = json.dumps(payload, ensure_ascii=False)
     with path.open('x', encoding='utf-8') as stream:
         stream.write(json.dumps({'sha256':hashlib.sha256(encoded.encode()).hexdigest(),'payload_json':encoded}, ensure_ascii=False))
@@ -151,7 +157,8 @@ def restore_checkpoint(controller, run_id):
     restored.run_metadata['specimen_result'] = result
     restored.run_metadata['printer_wait_recovery'] = {'status':'ready','task_id':saved['task_id'],
         'run_id':run_id,'loop_id':restored.loop_count,'specimen_id':result['specimen_id'],
-        'stop_after_this_cycle':True}
+        'device_assignment':result.get('device_assignment'),
+        'stop_after_this_cycle':saved.get('stop_after_this_cycle', False)}
     restored.is_paused = True
     session_id = saved['planning']['planning_session_id']
     setup_store = SetupStore(transcript.parent, session_id)
@@ -194,7 +201,12 @@ async def resume_printer_wait(controller):
             return rejection
         specimen = state.run_metadata['specimen_result']
         spec = deepcopy(state.current_experiment_spec)
+        binding = specimen.get('device_assignment')
+        if binding != record.get('device_assignment') or (not binding and hasattr(controller, '_bound_printer')):
+            return {'ok':False, 'status':'reconciliation_required', 'message':'Verify original printer assignment'}
         fresh = await controller._read_specimen_printer_completion_status()
+        if binding and (fresh.get('selected_printer') or {}).get('profile_id') != binding['printer_profile_id']:
+            return {'ok':False, 'status':'reconciliation_required', 'message':'Wrong printer'}
         classified = controller._classify_specimen_printer_completion_status(fresh, started_seen=True,
             expected_job_names=controller._expected_specimen_printer_job_names(spec, specimen))
         if str(classified.get('task_id')) != record['task_id'] or classified.get('status') not in {'running','complete'}:

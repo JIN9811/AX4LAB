@@ -201,6 +201,9 @@ class DesignAgent(BaseAgent):
         selected["score_semantics"] = "legacy_heuristic_compatibility_only"
         selected["design_evaluation"] = candidate_evaluation(self, state, prepared, selected)
         selected["candidate_status"] = "selected"
+        for field in ("printer_selection", "printer_profile_id"):
+            if constraints.get(field):
+                selected[field] = constraints[field]
         selected.update(self._legacy_compat_fields(state.loop_count))
         selected.update(
             {

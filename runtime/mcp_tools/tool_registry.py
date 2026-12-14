@@ -60,7 +60,7 @@ class ToolRegistry:
         """Call a registered tool by name."""
         if name not in self._tools:
             raise KeyError(f"Tool not found: {name}")
-        normalized = payload or {}
+        normalized = dict(payload or {})
         archived = ({key: value for key, value in normalized.items()
                      if key not in {'_cancel_event', '_progress_callback'}}
                     if name in {'cae.prepare_static_analysis', 'cae.run_static_analysis'} else normalized)

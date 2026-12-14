@@ -1,0 +1,70 @@
+"""Production registry and real disk-backed claims with transport replaced locally."""
+import pytest
+from device_bridges.printer_fleet.bridge import PrinterDeviceBridgeManager, BambuConnectionMemory
+from mcp_tools.printer_tools import register_printer_tools
+from mcp_tools.tool_registry import ToolRegistry
+
+
+@pytest.fixture
+def cell(tmp_path, monkeypatch):
+    profiles = {}
+    for key in ("a", "b"):
+        path = tmp_path / "memory" / "printers" / key / "connection.json"
+        BambuConnectionMemory(path).save_from_payload(dict(host="example-"+key, serial="S"+key, access_code="test"))
+        profiles[key] = dict(label="Same", protocol="bambu_lan_v1", station="bench",
+                             verified=True, capabilities={"build_volume_main_mm": [100, 100, 100]})
+    cfg = {"printer": dict(profiles=profiles, default_profile_id="a")}
+    observed = []
+    def fake(self, profile, payload, *, selection_reason):
+        if payload.get("health_only"):
+            return dict(ok=True, observed_job_state="IDLE", mqtt_snapshot={"cache_age_sec": 0})
+        observed.append((profile.profile_id, self.profile_root().name))
+        return dict(ok=True, status="PRINT_STARTED", print_result={"published": True,
+                     "post_publish_status": {"task_id": "same-id", "status": "running"}})
+    monkeypatch.setattr(PrinterDeviceBridgeManager, "_prepare_bambu", fake)
+    manager = PrinterDeviceBridgeManager.from_devices_config(cfg, repo_root=tmp_path)
+    def registry():
+        registry = ToolRegistry()
+        register_printer_tools(registry, cfg, repo_root=tmp_path)
+        return registry
+    req = dict(run_id="run", specimen_id="s", runtime_mode="live", print={"start_immediately": True},
+               experiment_spec=dict(specimen_id="s", specimen_size_mm=[30]*3,
+               printer_selection=dict(policy="fixed", active_profile_id="b", allowed_profile_ids=["b"], station="bench")))
+    return manager, registry, req, observed
+
+
+def test_binding_survives_default_switch(cell):
+    manager, registry, req, observed = cell
+    result = registry().call("printer.prepare", req)
+    assert observed == [("b", "b")]
+    assert result["device_assignment"]["printer_profile_id"] == "b"
+    assert result["job"]["device"].startswith("printer:")
+    manager.save_fleet_selection("a")
+    from device_bridges.printer_fleet.dispatch import bound_manager
+    assert bound_manager(manager, result["device_assignment"]).fleet_selection()[0].profile_id == "b"
+
+
+def test_nested_conflict(cell):
+    _, registry, req, observed = cell
+    result = registry().call("printer.prepare", dict(req, printer_profile_id="a"))
+    assert not observed and result["status"] == "blocked"
+
+
+def test_manual_race(cell):
+    manager, registry, req, observed = cell
+    registry().call("printer.prepare", req)
+    from device_bridges.printer_fleet.dispatch import manual_intent
+    manager.save_fleet_selection("b")
+    with pytest.raises(ValueError):
+        manual_intent(manager, "publish")
+    assert len(observed) == 1
+
+
+def test_recovery_does_not_republish(cell):
+    manager, registry, req, observed = cell
+    result = registry().call("printer.prepare", req)
+    assert not registry().call("printer.prepare", req)["ok"]
+    assert len(observed) == 1
+    binding = result["device_assignment"]
+    from device_bridges.printer_fleet.dispatch import reconcile
+    assert reconcile(manager, binding, {"printer_profile_id": "a", "task_id": "same-id", "terminal": True})["status"] == "reconciliation_required"

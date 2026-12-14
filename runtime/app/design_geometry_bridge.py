@@ -46,7 +46,7 @@ def planning_spec(controller, base, constraints):
         ejection.get("allow_ejection", live_print or defaults.get("allow_ejection", False))))}
     # Execution settings stay on the existing path; no generated family fields,
     # evidence, mass estimates, IDs or fingerprints are adapted here.
-    for key in ("specimen_placement", "printer_profile", "slicer_profile_hint", "storage",
+    for key in ("printer_selection", "printer_profile_id", "specimen_placement", "printer_profile", "slicer_profile_hint", "storage",
                 "first_layer_height_mm", "slow_first_layer_enabled", "first_layer_speed_mm_s",
                 "bed_temperature_c", "first_layer_bed_temperature_c", "skirt_enabled"):
         if key in constraints:

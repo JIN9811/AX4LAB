@@ -3360,13 +3360,25 @@ class PrinterDeviceBridgeManager:
     ) -> "PrinterDeviceBridgeManager":
         return cls(BambuBridgeConfig.from_devices_config(cfg or {}, repo_root=repo_root, paths=paths), repo_root=repo_root, paths=paths)
 
+    def slicer_runner(self):
+        runner = BambuStudioSlicerRunner(self.config.slicer, repo_root=self.repo_root, paths=self.paths)
+        runner.memory_root = self.profile_root()
+        return runner
+
     def available_printers(self) -> list[dict[str, Any]]:
         return [profile.redacted() for profile in self.config.profiles.values()]
 
     def fleet_memory(self) -> PrinterFleetMemory:
         return PrinterFleetMemory(self.config.connection_memory_path)
 
+    def for_profile(self, profile):
+        scoped = copy.copy(self)
+        scoped._bound_profile = profile
+        return scoped
+
     def fleet_selection(self) -> tuple[PrinterProfile, str]:
+        if getattr(self, "_bound_profile", None) is not None:
+            return self._bound_profile, "bound_profile"
         profile_id, reason = self.fleet_memory().active_profile_id(
             default_profile_id=self.config.default_profile_id,
             profiles=self.config.profiles,
@@ -3789,7 +3801,7 @@ class PrinterDeviceBridgeManager:
         if _as_bool(payload.get("health_only"), False) or self._should_use_bambu_ejection_only_project_file(payload):
             return {"ok": True, "enabled": False}
         try:
-            policy = load_priority(path=self.memory_root / "bambu_material_priority.json")
+            policy = load_priority(path=self.profile_root() / "bambu_material_priority.json")
             if not policy["enabled"]:
                 return {"ok": True, "enabled": False}
             experiment = payload.get("experiment_spec") if isinstance(payload.get("experiment_spec"), dict) else {}
@@ -3825,7 +3837,7 @@ class PrinterDeviceBridgeManager:
                     return {"ok": False, "status": "blocked", "failure_code": check["failure_code"],
                             "placement_validation": check, "will_publish": False, "start_enabled": False}
         if profile.provider == "bambulab_x2d":
-            return self._prepare_bambu(profile, normalized, selection_reason=reason)
+            return self.for_profile(profile)._prepare_bambu(profile, normalized, selection_reason=reason)
         return self._prepare_non_bambu(profile, normalized, selection_reason=reason)
 
     def health(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -3930,7 +3942,10 @@ class PrinterDeviceBridgeManager:
     def _select_profile(self, payload: dict[str, Any]) -> tuple[PrinterProfile, str]:
         requested = str(payload.get("printer_profile_id") or "").strip()
         if requested:
-            return self.config.profile(requested), "explicit_profile_id"
+            profile = self.config.profile(requested)
+            if not profile.enabled or (getattr(self, "_bound_profile", None) and self._bound_profile.profile_id != requested):
+                raise ValueError("Disabled or conflicting printer")
+            return profile, "explicit_profile_id"
         return self.fleet_selection()
 
     def _selected_printer_payload(self, profile: PrinterProfile, reason: str) -> dict[str, Any]:
@@ -4206,7 +4221,7 @@ class PrinterDeviceBridgeManager:
         if not artifact_path and wants_upload and not health_only:
             source_path = self._bambu_source_path(payload)
             if source_path:
-                slicer_result = BambuStudioSlicerRunner(self.config.slicer, repo_root=self.repo_root, paths=self.paths).slice(
+                slicer_result = self.slicer_runner().slice(
                     source_path=source_path,
                     experiment_spec=payload.get('experiment_spec'),
                     specimen_placement=placement_from_payload(payload),
@@ -4585,7 +4600,7 @@ class PrinterDeviceBridgeManager:
                         "start_command_published": False,
                     },
                 }
-            slicer_result = BambuStudioSlicerRunner(self.config.slicer, repo_root=self.repo_root, paths=self.paths).slice(
+            slicer_result = self.slicer_runner().slice(
                 source_path=source_path,
                 experiment_spec=payload.get('experiment_spec'),
                 specimen_placement=placement_from_payload(payload),

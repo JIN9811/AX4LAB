@@ -1,0 +1,175 @@
+"""Printer admission at the existing tool boundary, before any slice or upload."""
+from __future__ import annotations
+
+import hashlib
+import json
+import uuid
+
+from experiments.device_assignment import resolve
+from experiments.resource_claims import ClaimStore
+from utils.printer_profile import load_prusa_print_profile, adapt_print_profile_for_provider
+from .instances import adapter_for, identity
+
+
+def snapshot(manager):
+    current = manager.fleet_memory().load()
+    profile, _ = manager.fleet_selection()
+    if current.get("active_profile_id") and current["active_profile_id"] != profile.profile_id:
+        raise ValueError("Select a registered printer")
+    mode = current.get("policy", "fixed")
+    ids = current.get("allowed_profile_ids", []) if mode == "auto" else [profile.profile_id]
+    return {"policy": mode, "active_profile_id": profile.profile_id, "allowed_profile_ids": ids,
+            "station": profile.station, "revisions": {k: revision(manager, manager.config.profile(k)) for k in ids}}
+
+
+def digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, allow_nan=False).encode()).hexdigest()
+
+
+def revision(manager, profile):
+    connection = adapter_for(profile.protocol)(profile.connection_memory_path).load()
+    root = manager.profile_root(profile)
+    files = [root / name for name in ("printer_profile.json", "bambu_autoejection.json", "bambu_material_priority.json")]
+    return digest([profile.revision, profile.protocol, profile.station, profile.capabilities,
+                   connection.get("serial"), connection.get("host"), connection.get("updated_at"),
+                   [hashlib.sha256(f.read_bytes()).hexdigest() if f.is_file() else None for f in files]])
+
+
+def resource(profile):
+    raw = adapter_for(profile.protocol)(profile.connection_memory_path).load()
+    return "printer:" + identity(raw.get("serial"))
+
+
+def bound_manager(manager, binding):
+    profile = manager.config.profile(binding["printer_profile_id"])
+    if (not profile.enabled or resource(profile) != binding["resource"]
+            or revision(manager, profile) != binding["revision"]):
+        raise ValueError("Printer binding changed; reconcile the original device")
+    return manager.for_profile(profile)
+
+
+def candidate(manager, profile, claims):
+    key = resource(profile)
+    scoped = manager.for_profile(profile)
+    settings = adapt_print_profile_for_provider(
+        load_prusa_print_profile(scoped.profile_root() / "prusa_print_profile.json"), profile.provider)
+    status = scoped.prepare({"runtime_mode": "live", "health_only": True, "force_mqtt_refresh": True})
+    state = str(status.get("observed_job_state", "")).upper()
+    clear = scoped.bed_clear_status()
+    ready = bool(status.get("ok") and state in {"IDLE", "FINISH", "FINISHED"}
+                 and (not clear.get("bed_clear_required") or clear.get("bed_clear_verified")))
+    return {**profile.redacted(), "revision": revision(manager, profile), "resource": key,
+            "ready": ready, "claimed": claims.busy(key, profile.station) if claims else False,
+            "age_sec": (status.get("mqtt_snapshot") or {}).get("cache_age_sec", 0),
+            "volume": profile.capabilities.get("build_volume_main_mm", []),
+            "nozzle_diameter_mm": settings["nozzle_diameter_mm"], "preset": settings["printer_profile"],
+            "material": settings["material"], "supports": profile.capabilities.get("supports", False)}
+
+
+def requested_ids(payload):
+    spec = payload.get("experiment_spec") or {}
+    return {str(row["printer_profile_id"]) for row in (payload, spec, payload.get("print"), spec.get("print"))
+            if isinstance(row, dict) and row.get("printer_profile_id")}
+
+
+def choose(manager, payload, claims):
+    spec = payload.get("experiment_spec") or {}
+    policy = spec.get("printer_selection")
+    ids = requested_ids(payload)
+    if not policy or len(ids) > 1:
+        raise ValueError("Missing or conflicting approved printer selection")
+    allowed = policy.get("allowed_profile_ids", [])
+    if not allowed or (ids and not ids.issubset(allowed)):
+        raise ValueError("Printer is not in the approved set")
+    if policy["policy"] == "auto" and not policy.get("station"):
+        raise ValueError("Auto requires a verified pickup station")
+    needs = dict(station=policy.get("station"), material=spec.get("material"), preset=spec.get("printer_profile"),
+                 size=spec.get("specimen_size_mm"), nozzle_diameter_mm=spec.get("nozzle_diameter_mm"),
+                 requires_support=(payload.get("printing_requirements") or {}).get("requires_support"))
+    rows = []
+    for key in allowed:
+        profile = manager.config.profile(key)
+        if ids and key not in ids or not profile.enabled or not profile.verified:
+            continue
+        if policy.get("revisions", {}).get(key, revision(manager, profile)) != revision(manager, profile):
+            raise ValueError("Printer settings changed since approval")
+        try:
+            rows.append(candidate(manager, profile, claims))
+        except (OSError, ValueError):
+            continue
+    return resolve(policy, rows, needs), needs
+
+def manual_intent(manager, operation):
+    profile, _ = manager.fleet_selection()
+    binding = dict(printer_profile_id=profile.profile_id, protocol=profile.protocol, station=profile.station,
+                   resource=resource(profile), revision=revision(manager, profile))
+    action = dict(run_id="operator", cycle=0, specimen_id=uuid.uuid4().hex, stage="manual",
+                  operation=operation, attempt=1, digest=digest(binding))
+    store = ClaimStore(manager.memory_root)
+    if not store.reserve(action, binding)["dispatch"]:
+        raise ValueError("Printer or station already assigned")
+    return {**binding, "action": action}
+
+
+def reconcile(manager, binding, evidence):
+    if binding["printer_profile_id"] != evidence.get("printer_profile_id"):
+        return {"status": "reconciliation_required", "station_released": False}
+    bound_manager(manager, binding)
+    return ClaimStore(manager.memory_root).reconcile(binding["action"], {**evidence, "resource": binding["resource"]})
+
+
+def blocked(reason, status="blocked"):
+    return dict(ok=False, status=status, failure_code="PRINTER_ASSIGNMENT_UNAVAILABLE", message=reason,
+                will_publish=False, published=False, start_enabled=False)
+
+
+def admission(manager, payload):
+    """Called before queueing. No live claims or external I/O for a virtual request."""
+    ids = requested_ids(payload)
+    if len(ids) > 1:
+        raise ValueError("Conflicting printer IDs")
+    if ids:
+        payload["printer_profile_id"] = next(iter(ids))
+    physical = (str(payload.get("runtime_mode") or manager.config.mode).lower() == "live"
+                or manager._test_mode_real_transport_requested(payload))
+    if not physical or payload.get("health_only") or payload.get("status_only"):
+        profile, _ = manager._select_profile(payload)
+        payload["printer_profile_id"] = profile.profile_id
+        return "printer:" + profile.profile_id
+    binding, needs = choose(manager, payload, ClaimStore(manager.memory_root))
+    if "reason" in binding:
+        payload["_admission_error"] = blocked(binding["reason"], "waiting")
+        return "printer:waiting"
+    payload["printer_profile_id"] = binding["printer_profile_id"]
+    payload["_selection"] = (binding, needs)
+    return binding["resource"]
+
+
+def dispatch(manager, payload):
+    if "_admission_error" in payload:
+        return payload["_admission_error"]
+    if "_selection" not in payload:
+        return manager.prepare(payload)
+    binding, needs = payload.pop("_selection")
+    manager = bound_manager(manager, binding)
+    if payload.get("execution_policy_mode") == "preflight_only":
+        return {**manager.prepare(payload), "device_assignment": binding}
+    store = ClaimStore(manager.memory_root)
+    spec = payload["experiment_spec"]
+    action = dict(run_id=payload["run_id"], cycle=payload.get("cycle", 0), specimen_id=payload["specimen_id"],
+                  stage="spc", operation="print", attempt=1, digest=digest(spec))
+    reservation = store.reserve(action, binding)
+    if not reservation["dispatch"]:
+        return blocked("Original dispatch must be reconciled", reservation["status"])
+    from experiments.device_assignment import eligible
+    profile = manager.fleet_selection()[0]
+    check = candidate(manager, profile, None)
+    if check["revision"] != binding["revision"] or not eligible(check, needs):
+        store.record(action, {"not_dispatched": True})
+        return blocked("Printer readiness changed before dispatch", "waiting")
+    result = manager.prepare(payload)
+    start = result.get("print_result") or {}
+    post = start.get("post_publish_status") or {}
+    store.record(action, {"task_id": post.get("task_id") if start.get("published") else None,
+                          "not_dispatched": not start and not result.get("published")})
+    return {**result, "device_assignment": {**binding, "action": action}}

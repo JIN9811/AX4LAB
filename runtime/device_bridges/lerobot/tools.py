@@ -42,7 +42,7 @@ def register_lerobot_tools(
     from . import saved_runs
     registry.register("lerobot.manipulation.start", lambda payload: saved_runs.call("start", payload), device="robot:lerobot")
     registry.register("lerobot.manipulation.status", lambda payload: saved_runs.call("status", payload))
-    registry.register("lerobot.manipulation.cancel", lambda payload: saved_runs.call("cancel", payload), device="robot:lerobot")
+    registry.register("lerobot.manipulation.cancel", lambda payload: saved_runs.call("cancel", payload))
     registry.register("lerobot.manipulation.capabilities", lambda payload: bridge.rebot_provider.capabilities())
     registry.register("lerobot.manipulation.services", lambda payload: bridge.rebot_provider.service_status())
     registry.register("lerobot.manipulation.service_action", lambda payload: bridge.rebot_provider.service_action(

@@ -2237,7 +2237,21 @@ def _printer_workflow() -> PrinterAgenticWorkflow:
 def _printer_bridge_manager() -> PrinterDeviceBridgeManager:
     """Return the selected-printer bridge manager used by 3D GUI and printer.prepare."""
     cfg = load_all_configs(RUNTIME_PATHS.runtime_root / "configs", paths=RUNTIME_PATHS)
-    return PrinterDeviceBridgeManager.from_devices_config(cfg.get("devices", {}), repo_root=RUNTIME_PATHS.repository_root, paths=RUNTIME_PATHS)
+    manager = PrinterDeviceBridgeManager.from_devices_config(cfg.get("devices", {}), repo_root=RUNTIME_PATHS.repository_root, paths=RUNTIME_PATHS)
+    return manager.for_profile(manager.fleet_selection()[0])
+
+
+def _reserve_manual_printer(manager, operation):
+    from device_bridges.printer_fleet.dispatch import manual_intent
+    try:
+        return manual_intent(manager, operation)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+def _record_manual_printer(manager, binding, task):
+    from experiments.resource_claims import ClaimStore
+    ClaimStore(manager.memory_root).record(binding["action"], {"task_id": task})
 
 
 def _redacted_printer_connection(workflow: PrinterAgenticWorkflow) -> dict[str, object]:
@@ -15931,6 +15945,7 @@ async def post_printer_start_publish(req: PrinterStartGateRequest) -> dict[str, 
             "message": "Bambu start publish blocked by start-gate checks; no MQTT command was sent.",
         }
 
+    manual = _reserve_manual_printer(manager, "publish")
     publish_result = manager.mqtt_client.publish_project_file_command(
         host=str(raw_connection.get("host") or ""),
         serial=str(connection.get("serial") or ""),
@@ -15956,6 +15971,7 @@ async def post_printer_start_publish(req: PrinterStartGateRequest) -> dict[str, 
         "failure_code": str(publish_result.get("failure_code") or "BAMBU_MQTT_PUBLISH_FAILED"),
         "message": "MQTT publish failed before post-publish observation.",
     }
+    _record_manual_printer(manager, manual, post_publish_state.get("task_id"))
     post_publish_failure_code = str(post_publish_state.get("failure_code") or "")
     start_observed = bool(published and post_publish_state.get("status") == "running")
     if published and ".autoeject" in str(req.remote_path or ""):
@@ -17488,6 +17504,7 @@ async def post_printer_autoejection_test(req: PrinterAutoejectionTestRequest, re
                         ],
                     }
                 else:
+                    manual = _reserve_manual_printer(manager, "ejection")
                     prepare_result = manager.prepare(
                         {
                             "runtime_mode": "live",
@@ -17507,6 +17524,7 @@ async def post_printer_autoejection_test(req: PrinterAutoejectionTestRequest, re
                         if isinstance(prepare_result.get("print_result"), dict)
                         else {}
                     )
+                    _record_manual_printer(manager, manual, (print_result.get("post_publish_status") or {}).get("task_id"))
                     motion_started = bool(prepare_result.get("ok") and print_result.get("ok"))
                     result = {
                         **result,

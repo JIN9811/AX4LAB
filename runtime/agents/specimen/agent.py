@@ -1362,6 +1362,7 @@ class SpecimenMakingAgent(BaseAgent):
 
         printer_runtime_mode = "test" if live_gui_test_spec else state.mode.value
         printer_payload = {
+            "cycle": state.loop_count, "printer_profile_id": spec.get("printer_profile_id"),
             "run_id": state.run_id,
             "specimen_placement": spec.get("specimen_placement"),
             "experiment_id": state.experiment_id,
@@ -1630,6 +1631,7 @@ class SpecimenMakingAgent(BaseAgent):
             printer_preflight = None
 
         specimen_result = {
+            "device_assignment": response.get("device_assignment"),
             "specimen_decision": specimen_decision,
             "run_id": state.run_id,
             "loop_id": state.loop_count,

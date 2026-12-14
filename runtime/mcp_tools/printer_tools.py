@@ -23,6 +23,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
+from device_bridges.printer_fleet.dispatch import admission, blocked, dispatch
 
 from device_bridges.printer_fleet.bridge import PrinterDeviceBridgeManager
 from device_bridges.printer_fleet.providers.prusa import PrinterAgenticWorkflow, PrusaBridgeConfig
@@ -39,57 +40,29 @@ def register_printer_tools(
     paths: RuntimePaths | None = None,
 ) -> None:
     """Register printer tools using the selected printer device bridge."""
-    prusa_config = PrusaBridgeConfig.from_devices_config(devices_config or {}, repo_root=repo_root, paths=paths)
-    prusa_workflow = PrinterAgenticWorkflow(prusa_config, repo_root=repo_root, paths=paths)
-    bridge_manager = PrinterDeviceBridgeManager.from_devices_config(devices_config or {}, repo_root=repo_root, paths=paths)
+    def manager():
+        return PrinterDeviceBridgeManager.from_devices_config(devices_config or {}, repo_root=repo_root, paths=paths)
 
-    def selected_provider(payload: dict[str, Any]) -> str:
-        profile, _reason = bridge_manager._select_profile(payload)  # noqa: SLF001 - local routing boundary.
-        return str(profile.provider)
+    def queue_key(payload):
+        payload.pop("_selection", None)
+        payload.pop("_admission_error", None)
+        try:
+            return admission(manager(), payload)
+        except (KeyError, ValueError, TypeError) as exc:
+            payload["_admission_error"] = blocked(str(exc))
+            return "printer:blocked"
 
     def printer_prepare(payload: dict[str, Any]) -> dict[str, Any]:
-        normalized = dict(payload or {})
         from utils.printing_requirements import bind_requirements
         try:
-            normalized = bind_requirements(normalized)
-        except (OSError, ValueError, TypeError) as exc:
-            return {"ok":False, "status":"blocked", "failure_code":"PRINT_REQUIREMENTS_INVALID", "message":str(exc)}
-        if selected_provider(normalized) == "prusa_mk4s":
-            try:
-                placement = placement_from_payload(normalized)
-            except ValueError as exc:
-                return {"ok": False, "status": "blocked", "failure_code": "SPECIMEN_PLACEMENT_INVALID", "message": str(exc)}
-            if placement["mode"] != "auto":
-                return {"ok": False, "status": "blocked", "failure_code": "SPECIMEN_PLACEMENT_PROVIDER_UNSUPPORTED"}
-            result = prusa_workflow.prepare(normalized)
-            profile, reason = bridge_manager._select_profile(normalized)  # noqa: SLF001 - local routing boundary.
-            result.setdefault("provider", "prusa_mk4s")
-            result.setdefault(
-                "selected_printer",
-                {
-                    **profile.redacted(),
-                    "locked": True,
-                    "selection_reason": reason,
-                    "automatic_fallback_allowed": bridge_manager.config.allow_automatic_fallback,
-                },
-            )
-            result.setdefault("automatic_fallback", False)
-            return result
-        return bridge_manager.prepare(normalized)
+            return dispatch(manager(), bind_requirements(dict(payload)))
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            return blocked(str(exc))
 
     def device_health(payload: dict[str, Any]) -> dict[str, Any]:
-        normalized = dict(payload or {})
-        printer = (
-            prusa_workflow.health(normalized)
-            if selected_provider(normalized) == "prusa_mk4s"
-            else bridge_manager.health(normalized)
-        )
-        return {
-            "ok": bool(printer.get("ok", True)),
-            "printer": printer,
-            "observed_devices": ["printer"],
-            "simulator": "active" if str(printer.get("mode", "test")) != "live" else "mixed",
-        }
+        printer = manager().health(dict(payload or {}))
+        return {"ok": bool(printer.get("ok", True)), "printer": printer, "observed_devices": ["printer"],
+                "simulator": "mixed" if printer.get("physical_transport") else "active"}
 
-    registry.register("printer.prepare", printer_prepare, device="printer:fleet")
+    registry.register("printer.prepare", printer_prepare, device=queue_key)
     registry.register("device.health", device_health)

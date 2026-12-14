@@ -2959,6 +2959,7 @@ class MainController:
                 "sliced_path",
                 "handoff_package_path",
                 "printer_prepare_status",
+                "device_assignment",
                 "printer_mode",
                 "printer_path",
                 "printer_completion_verified",
@@ -7568,21 +7569,6 @@ class MainController:
         if objective:
             values["objective_type"] = objective
             values["objective_direction"] = direction
-        if re.search(r"\bprusa\s*mk4s?\b", text, flags=re.IGNORECASE):
-            values["printer_model"] = "Prusa MK4S"
-            values["printer_profile_id"] = "prusa_mk4s_lab_01"
-            values["printer_profile"] = "prusa_mk4s_pla_0p4_nozzle"
-            values["storage"] = "usb"
-            values.setdefault("print", {"storage": "usb", "start_immediately": False, "overwrite": True})
-        elif re.search(r"\bprusa\s*mk3s?\b", text, flags=re.IGNORECASE):
-            values["printer_model"] = "Prusa MK3S"
-            values["storage"] = "usb"
-        elif re.search(r"\bbambu(?:\\s*lab)?\\s*x2d\b|\bx2d\b", text, flags=re.IGNORECASE):
-            values["printer_model"] = "Bambu Lab X2D"
-            values["printer_profile_id"] = "bambulab_x2d_lab_01"
-            values["printer_profile"] = "bambulab_x2d_pla_0p4_nozzle"
-            values["storage"] = "ftps"
-            values.setdefault("print", {"storage": "ftps", "start_immediately": False, "overwrite": True})
         nozzle = re.search(r"(?:nozzle|노즐)\s*[:=]?\s*(\d+(?:\.\d+)?)\s*mm", text, flags=re.IGNORECASE)
         if nozzle:
             values["nozzle_diameter_mm"] = float(nozzle.group(1))
@@ -7679,11 +7665,15 @@ class MainController:
         try:
             manager = PrinterDeviceBridgeManager.from_devices_config(load_all_configs(binding.runtime_root / "configs", paths=binding), repo_root=binding.repository_root, paths=binding)
             selected_profile, _reason = manager.fleet_selection()
-            profile = adapt_print_profile_for_provider(profile, selected_profile.provider)
+            from device_bridges.printer_fleet.dispatch import snapshot
+            profile = adapt_print_profile_for_provider(
+                load_prusa_print_profile(manager.profile_root() / "prusa_print_profile.json"), selected_profile.provider)
+            profile["printer_selection"] = snapshot(manager)
         except Exception:
             # Keep Live GUI usable even if the optional fleet config cannot be read.
             pass
         allowed = (
+            "printer_selection",
             "material",
             "specimen_placement",
             "printer_model",
@@ -8004,6 +7994,7 @@ class MainController:
             "fdm_max_bridge_distance_mm": min(test_unit_cell_size_mm, 10.0),
             "fdm_max_unsupported_overhang_deg": 45.0,
             "fdm_max_gyroid_wall_cell_ratio": 0.28,
+            "printer_selection": printer_defaults.get("printer_selection"),
             "printer_model": printer_defaults.get("printer_model", "Bambu Lab X2D"),
             "printer_profile": printer_defaults.get("printer_profile", "bambulab_x2d_pla_0p4_nozzle"),
             "equipment_profile_id": "utm_windows_v1",
@@ -10057,9 +10048,17 @@ class MainController:
             "message": "Waiting for the current printer job completion state.",
         }
 
-    async def _read_specimen_printer_completion_status(self) -> dict[str, Any]:
+    def _bound_printer(self, assignment):
+        from device_bridges.printer_fleet.dispatch import bound_manager
         binding = self._paths
-        manager = PrinterDeviceBridgeManager.from_devices_config(load_all_configs(binding.runtime_root / "configs", paths=binding), repo_root=binding.repository_root, paths=binding)
+        manager = PrinterDeviceBridgeManager.from_devices_config(
+            load_all_configs(binding.runtime_root / "configs", paths=binding),
+            repo_root=binding.repository_root, paths=binding)
+        return bound_manager(manager, assignment) if assignment else manager
+
+    async def _read_specimen_printer_completion_status(self) -> dict[str, Any]:
+        specimen = self._state.run_metadata.get("specimen_result") or {}
+        manager = self._bound_printer(specimen.get("device_assignment"))
         return await asyncio.to_thread(
             manager.prepare,
             {
@@ -10106,7 +10105,18 @@ class MainController:
             return {}
         expected_job_names = self._expected_specimen_printer_job_names(experiment_spec, specimen_payload)
         already_completed = self._completed_post_publish_status_from_specimen(specimen_payload, expected_job_names)
+        assignment = specimen_payload.get("device_assignment")
+        if assignment:
+            from device_bridges.printer_fleet.dispatch import reconcile
+            manager = self._bound_printer(assignment)
+            def terminal(task_id):
+                receipt = reconcile(manager, assignment, dict(printer_profile_id=assignment["printer_profile_id"],
+                                    task_id=task_id, terminal=True))
+                if receipt["status"] == "reconciliation_required":
+                    raise ValueError("Printer task does not match assigned device")
         if already_completed:
+            if assignment:
+                terminal(already_completed["last_status"].get("task_id"))
             await self._append_planning_message(
                 {
                     "role": "printer_ai",
@@ -10165,6 +10175,8 @@ class MainController:
             if len(samples) < 8 or classified.get("status") in {"complete", "failed", "transient", "stale_job"}:
                 samples.append(compact_runtime_payload(classified))
             if classified.get("status") == "complete":
+                if assignment:
+                    terminal(bound_task_id)
                 result = {
                     "schema": "specimen_printer_completion_wait.v1",
                     "status": "complete",
@@ -10211,7 +10223,7 @@ class MainController:
                         "run_id": execution_scope[0], "loop_id": execution_scope[1],
                         "specimen_id": experiment_spec.get("specimen_id"),
                         "stop_after_this_cycle": False,
-                        "reason": "printer_completion_timeout",
+                        "reason": "printer_completion_timeout", "device_assignment": assignment,
                     }
                     self._state.stage = Stage.SPECIMEN
                     self._state.is_paused = True
@@ -10567,6 +10579,7 @@ class MainController:
         if not isinstance(specimen, dict):
             return
         updated = dict(specimen)
+        assignment = specimen.get("device_assignment")
         existing_verification = specimen.get("vision_verification") if isinstance(specimen.get("vision_verification"), dict) else {}
         existing_confirmation = specimen.get("vision_completion_signal") if isinstance(specimen.get("vision_completion_signal"), dict) else {}
         existing_active_check = specimen.get("active_cam_ejection_check") if isinstance(specimen.get("active_cam_ejection_check"), dict) else {}
@@ -10574,6 +10587,11 @@ class MainController:
             (isinstance(confirmation, dict) and confirmation.get("confirmed"))
             or (isinstance(active_check, dict) and active_check.get("spc_autoejection_confirmed"))
         )
+        if confirmed_now and assignment and specimen.get("printer_completion_verified"):
+            from device_bridges.printer_fleet.dispatch import reconcile
+            post = (specimen.get("print_result") or {}).get("post_publish_status") or {}
+            reconcile(self._bound_printer(assignment), assignment,
+                      dict(printer_profile_id=assignment["printer_profile_id"], task_id=post.get("task_id"), cleared=True))
         # A newer active-camera observation is authoritative.  Do not retain a
         # prior confirmation after the next capture reports a failure.
         confirmed = confirmed_now and current_printer_execution_verified(self._state, specimen)
@@ -11620,6 +11638,8 @@ class MainController:
             "fdm_max_unsupported_overhang_deg": float(pick("fdm_max_unsupported_overhang_deg", 45.0)),
             "fdm_max_gyroid_wall_cell_ratio": float(pick("fdm_max_gyroid_wall_cell_ratio", 0.28)),
             "material": str(pick("material", validated_defaults.get("material", "PLA"))),
+            "printer_selection": pick("printer_selection", validated_defaults.get("printer_selection")),
+            "printer_profile_id": pick("printer_profile_id", ""),
             "printer_model": str(pick("printer_model", validated_defaults["printer_model"])),
             "printer_profile": str(pick("printer_profile", validated_defaults["printer_profile"])),
             "slicer_profile_hint": str(pick("slicer_profile_hint", validated_defaults["slicer_profile_hint"])),

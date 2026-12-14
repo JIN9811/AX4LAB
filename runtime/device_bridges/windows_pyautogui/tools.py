@@ -107,6 +107,17 @@ def register_equipment_tools(
         return str(payload.get("equipment_profile_id") or scoped_equipment_profile_id()
                    or EquipmentProfileStore(memory_root).selected_id())
 
+    def worker_key(payload):
+        import hashlib
+        from urllib.parse import urlsplit
+        payload["equipment_profile_id"] = runtime_profile(payload)
+        worker = selected_bridge(payload)
+        url = urlsplit(worker._bridge_url())
+        if not url.hostname:
+            return "equipment:windows_pyautogui"
+        key = f"{url.hostname}:{url.port or worker.config.discovery_port}"
+        return "equipment:" + hashlib.sha256(key.encode()).hexdigest()[:20]
+
     def qm100t_measurement_reader(payload):
         if runtime_profile(payload) != 'utm_6db4e847e56c439a':
             raise ValueError('QM measurement requires its reviewed equipment profile')
@@ -199,7 +210,7 @@ def register_equipment_tools(
                  "select_candidate", "delete_candidate"):
         registry.register(f"equipment.pyautogui.{name}",
                           lambda payload, method=name: getattr(selected_bridge(payload or {}), method)(dict(payload or {})),
-                          device="equipment:windows_pyautogui" if name in {"run", "capture_locator"} else None)
+                          device=worker_key if name in {"run", "capture_locator"} else None)
 
     def qm100t_stop(payload):
         # A long read-only GUI monitor owns the normal device queue. STOP must
@@ -218,7 +229,7 @@ def register_equipment_tools(
     for operation in ("acquire", "observe", "act", "status", "verify", "release"):
         registry.register(f"equipment.pyautogui.computer_use_{operation}",
                           lambda payload, operation=operation: computer_use_call(operation, payload),
-                          device="equipment:windows_pyautogui" if operation in {"acquire", "act", "verify", "release"} else None)
+                          device=worker_key if operation in {"acquire", "act", "verify", "release"} else None)
     registry.register("equipment.pyautogui.connection_status", lambda payload: selected_bridge(payload or {}).connection_status())
     registry.register("equipment.runtime.current", runtime_current)
     registry.register("equipment.runtime.list", runtime_list)
