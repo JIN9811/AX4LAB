@@ -457,6 +457,7 @@ function showInstance() {
   newInstance = false;
   fleetField("label").value = row.label;
   fleetField("station").value = row.station || "";
+  fleetField("camera").value = row.camera_key || "wrist";
   fleetField("priority").value = row.priority ?? 10;
   fleetField("disable").textContent = row.enabled ? "Disable" : "Enable";
   fleetField("feedback").textContent = row.profile_id !== lastFleetPayload.active_profile_id
@@ -492,6 +493,13 @@ async function changeInstance(action) {
       : { profile_id: row.profile_id, revision: row.revision };
     if (action === "edit") Object.assign(data, {label: fleetField("label").value.trim(),
       station: fleetField("station").value.trim(), priority: Number(fleetField("priority").value)});
+    if (action === "verify") {
+      data.camera_key = fleetField("camera").value.trim();
+      if (!data.camera_key || !row.station || row.station !== fleetField("station").value.trim())
+        throw Error("Save a pickup station and enter an ActiveCam key first.");
+      if (!window.confirm(`Confirm this printer (…${row.profile_id.slice(-6)}) uses pickup station ${row.station}, its robot route and camera ${data.camera_key}?`)) return;
+      data.route_confirmed = true;
+    }
     if (action === "disable") data.enabled = !row.enabled;
     if (!newInstance && action === "edit" && !data.label) throw Error("Enter a label.");
     const url = action === "verify" ? "verify" : "instances";
@@ -522,6 +530,7 @@ fleetField("new").addEventListener("click", () => {
   connectionAccessCodeInput.value = "";
   fleetField("label").value = "";
   fleetField("station").value = "";
+  fleetField("camera").value = "wrist";
   fleetField("priority").value = 10;
   fleetField("new").textContent = "Cancel";
   btnConnectionSave.disabled = btnFleetSave.disabled = true;
@@ -1214,6 +1223,7 @@ async function refreshMaterialPriority() {
     materialPriorityOrder = [...(data.priority?.slots || [])];
     if (materialPriorityEnabled) materialPriorityEnabled.checked = Boolean(data.priority?.enabled);
     renderMaterialSlots(lastMaterialPanel);
+    return data;
   } catch (error) {
     if (materialPriorityState) materialPriorityState.textContent = "Load failed · Check server";
   }
@@ -1585,6 +1595,21 @@ async function saveFleetSelection() {
   setDotState(statusDot, "busy");
   try {
     fleetGeneration++;
+    lastHttpArtifactUrl = "";
+    lastCameraSnapshotPath = "";
+    lastWritableRemoteDir = "";
+    lastProfile = null;
+    lastMaterialPanel = {};
+    materialPriorityOrder = [];
+    if (cameraPlaceholder) cameraPlaceholder.replaceChildren();
+    for (const input of [bambuSourcePathInput, bambuArtifactPathInput, autoejectionProofPathInput]) {
+      if (input) input.value = "";
+    }
+    for (const input of [startOperatorConfirmedInput, startGuardianApprovedInput, materialPriorityEnabled]) {
+      if (input) input.checked = false;
+    }
+    if (startDryRunInput) startDryRunInput.checked = true;
+    connectionAccessCodeInput.value = "";
     const profileId = fleetProfileInput ? fleetProfileInput.value : "";
     const data = await apiJson("/api/printer/fleet", {
       method: "POST",
@@ -1595,12 +1620,19 @@ async function saveFleetSelection() {
     renderPolicy(data);
     await refreshConnection();
     await refreshProfile();
+    const views = await Promise.all([refreshMaterialPriority(), refreshAutoejectionStatus(), refreshBedClearStatus()]);
+    if (views.some(view => !view)) throw Error("Could not load printer settings. Reload before continuing.");
     await refreshStatus("live");
+    readStartGateOptions();
     setDotState(statusDot, "idle");
     writeLog(data);
   } catch (err) {
     setDotState(statusDot, "warn");
     fleetField("feedback").textContent = err.message;
+    // Don't restore actions backed by settings from before a failed switch.
+    for (const button of printerOperationButtons()) {
+      if (button !== btnFleetSave) printerOperationDisabledSnapshot.set(button, true);
+    }
     writeLog({ ok: false, error: err.message, tool: "printer.fleet" });
   } finally {
     setBusy(btnFleetSave, false);

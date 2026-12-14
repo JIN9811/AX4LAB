@@ -29,6 +29,15 @@ def _isolated_operator_print_settings(tmp_path, monkeypatch):
     monkeypatch.setattr(app_main, "PRINT_PROFILE_PATH", profile_path)
 
 
+def _qualify_test_printer(manager):
+    profile = manager.config.default_profile
+    profile.station = "bench"
+    profile.verified = True
+    manager.health = lambda _: {"ok": True, "observed_job_state": "IDLE",
+                                "selected_printer": profile.redacted(),
+                                "mqtt_snapshot": {"ok":True, "state_age_sec":0}}
+
+
 def _save_ready_manipulation_consumer(tmp_path: Path, monkeypatch) -> Path:
     """Persist the real saved-profile shape required before Bambu autoejection handoff."""
     profile_path = tmp_path / "memory" / "manipulation_agent_bridge.json"
@@ -895,6 +904,7 @@ def test_printer_upload_path_probe_api_returns_redacted_candidate_results(tmp_pa
         },
         repo_root=tmp_path,
     )
+    _qualify_test_printer(manager)
     from device_bridges.bambu_bridge import BambuConnectionMemory
 
     BambuConnectionMemory(manager.config.default_profile.connection_memory_path).save_from_payload(
@@ -1339,6 +1349,7 @@ def test_printer_start_publish_allows_autoeject_without_manual_operator_checklis
         },
         repo_root=tmp_path,
     )
+    _qualify_test_printer(manager)
     BambuConnectionMemory(manager.config.default_profile.connection_memory_path).save_from_payload(
         {
             "host": "192.0.2.42",
@@ -1453,6 +1464,7 @@ def test_printer_start_publish_api_publishes_after_ready_gate_and_explicit_appro
         },
         repo_root=tmp_path,
     )
+    _qualify_test_printer(manager)
     from device_bridges.bambu_bridge import BambuConnectionMemory
 
     BambuConnectionMemory(manager.config.default_profile.connection_memory_path).save_from_payload(
@@ -1577,6 +1589,7 @@ def test_printer_start_publish_distinguishes_publish_ack_from_not_started_state(
         },
         repo_root=tmp_path,
     )
+    _qualify_test_printer(manager)
     from device_bridges.bambu_bridge import BambuConnectionMemory
 
     BambuConnectionMemory(manager.config.default_profile.connection_memory_path).save_from_payload(
@@ -1681,6 +1694,7 @@ def test_printer_start_publish_locks_bed_clear_after_autoeject_publish_even_if_s
         },
         repo_root=tmp_path,
     )
+    _qualify_test_printer(manager)
     from device_bridges.bambu_bridge import BambuConnectionMemory
 
     BambuConnectionMemory(manager.config.default_profile.connection_memory_path).save_from_payload(
@@ -1859,6 +1873,7 @@ def test_printer_spc_readiness_api_aggregates_real_bambu_gates_without_publishin
         {
             "runtime_mode": "live",
             "health_only": False,
+            "read_only_probe": True,
             "bambu_artifact_url": "http://192.168.50.10:18080/printer-artifacts/bambu/token/specimen.gcode.3mf",
             "subtask_name": "spc-readiness",
             "plate_id": 1,
@@ -3414,6 +3429,7 @@ def test_live_native_bambu_standalone_autoejection_publishes_project_file_when_e
         },
         repo_root=tmp_path,
     )
+    _qualify_test_printer(manager)
     BambuConnectionMemory(tmp_path / "bambu_connection.json").save_from_payload(
         {
             "host": "192.0.2.42",
@@ -3556,6 +3572,7 @@ def test_live_native_bambu_standalone_autoejection_uses_project_file_artifact_wi
         },
         repo_root=tmp_path,
     )
+    _qualify_test_printer(manager)
     BambuConnectionMemory(tmp_path / "bambu_connection.json").save_from_payload(
         {
             "host": "192.0.2.42",
@@ -3881,6 +3898,7 @@ def test_printer_start_publish_locks_bed_clear_after_autoeject_artifact_success(
         },
         repo_root=tmp_path,
     )
+    _qualify_test_printer(manager)
     BambuConnectionMemory(tmp_path / "bambu_connection.json").save_from_payload(
         {
             "host": "192.0.2.42",

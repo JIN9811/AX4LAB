@@ -390,7 +390,7 @@ class MainController:
                 return "printer", "printer_storage", "printer bridge storage/upload path"
             if "START" in code or "READY" in code or "JOB" in code:
                 return "printer", "printer_job", "printer bridge print job state"
-            return "printer", "Printer bridge"
+            return "printer", "printer_bridge", "Printer bridge"
         if workspace == "equipment" or code.startswith("PYAUTOGUI"):
             if "TOKEN" in code or "URL" in code or "UNREACHABLE" in code:
                 return "equipment", "windows_pyautogui_bridge", "Windows PyAutoGUI bridge connection"
@@ -9632,6 +9632,13 @@ class MainController:
             )
             return await self._resume_specimen_after_operator_input(experiment_spec=experiment_spec, session_id=session_id)
 
+        if request_type == "printer_assignment":
+            if str(message).strip().lower() not in {"retry", "재시도"}:
+                return {"ok": True, "message": input_request["prompt"], "session": self.planning_snapshot(session_id=session_id)}
+            self._state.run_metadata.pop("pending_specimen_input", None)
+            return await self._resume_specimen_after_operator_input(
+                experiment_spec=dict(self._state.current_experiment_spec or {}), session_id=session_id)
+
         if request_type == "printer_connection_info":
             if not self._is_connection_retry_message(message):
                 connection_path = str(
@@ -10115,6 +10122,9 @@ class MainController:
                 if receipt["status"] == "reconciliation_required":
                     raise ValueError("Printer task does not match assigned device")
         if already_completed:
+            already_completed.update(run_id=self._state.run_id, loop_id=self._state.loop_count,
+                                     specimen_id=experiment_spec.get("specimen_id"), completion_scope="printer_job_only",
+                                     task_id=already_completed["last_status"].get("task_id"))
             if assignment:
                 terminal(already_completed["last_status"].get("task_id"))
             await self._append_planning_message(
@@ -10587,14 +10597,27 @@ class MainController:
             (isinstance(confirmation, dict) and confirmation.get("confirmed"))
             or (isinstance(active_check, dict) and active_check.get("spc_autoejection_confirmed"))
         )
-        if confirmed_now and assignment and specimen.get("printer_completion_verified"):
+        confirmed = confirmed_now and current_printer_execution_verified(self._state, specimen)
+        if assignment:
+            # A generic confirmation or a previous cycle's image is not pickup evidence.
+            action = assignment.get("action") or {}
+            camera = active_check if isinstance(active_check, dict) else {}
+            confirmed = bool(confirmed and specimen.get("printer_completion_verified")
+                             and action.get("run_id") == self._state.run_id
+                             and action.get("cycle") == self._state.loop_count
+                             and action.get("specimen_id") == camera.get("specimen_id")
+                             and camera.get("camera_key") == assignment.get("camera_key")
+                             and assignment.get("station") and camera.get("capture_path")
+                             and camera.get("status") == "confirmed"
+                             and camera.get("spc_autoejection_confirmed") is True)
+        if confirmed and assignment:
             from device_bridges.printer_fleet.dispatch import reconcile
             post = (specimen.get("print_result") or {}).get("post_publish_status") or {}
-            reconcile(self._bound_printer(assignment), assignment,
-                      dict(printer_profile_id=assignment["printer_profile_id"], task_id=post.get("task_id"), cleared=True))
+            receipt = reconcile(self._bound_printer(assignment), assignment,
+                                dict(printer_profile_id=assignment["printer_profile_id"], task_id=post.get("task_id"), cleared=True))
+            confirmed = receipt["station_released"]
         # A newer active-camera observation is authoritative.  Do not retain a
         # prior confirmation after the next capture reports a failure.
-        confirmed = confirmed_now and current_printer_execution_verified(self._state, specimen)
         if isinstance(confirmation, dict):
             updated["vision_completion_signal"] = dict(confirmation)
         if isinstance(active_check, dict):

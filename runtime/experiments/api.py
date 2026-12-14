@@ -137,7 +137,12 @@ class ExperimentRuntime:
 
         params = request.candidate.merged_parameters()
         print_payload = params.get("print") if isinstance(params.get("print"), dict) else {}
-        if request.execution.allow_physical and request.execution.mode == "live":
+        execution = request.execution
+        physical = execution.mode == "live" or params.get("allow_test_printer_live")
+        if physical and (not execution.allow_physical or execution.dry_run):
+            if params.get("execution_policy_mode") != "preflight_only":
+                return self._printer_unavailable(request, "PHYSICAL_PRINTER_EXECUTION_DENIED")
+        if execution.allow_physical and not execution.dry_run and execution.mode == "live":
             print_payload = {**print_payload, "start_immediately": bool(print_payload.get("start_immediately", True))}
         experiment_spec = params.get("experiment_spec") if isinstance(params.get("experiment_spec"), dict) else params
         payload = {

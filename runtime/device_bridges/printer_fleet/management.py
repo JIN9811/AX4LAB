@@ -1,6 +1,6 @@
 """Instance edits and selection policy. Only a fresh LAN observation verifies a device."""
 from .instances import LAN, InstanceStore, adapter_for, private_json
-from .dispatch import resource
+from .dispatch import resource, fresh_state
 from experiments.resource_claims import ClaimStore
 
 
@@ -28,9 +28,12 @@ def change(manager, record, *, verify=False, connection=False):
     if verify:
         if not profile.enabled or not profile.station:
             raise ValueError("Enable the printer and set a pickup station before verification")
+        if record.get("route_confirmed") is not True or not str(record.get("camera_key") or "").strip():
+            raise ValueError("Confirm pickup station and ActiveCam for this printer")
         result = manager.for_profile(profile).prepare({"runtime_mode": "live", "health_only": True,
                                                        "force_mqtt_refresh": True})
-        if not result.get("ok") or not result.get("device_identity") or not result.get("observed_job_state"):
+        if (not fresh_state(result, profile) or not result.get("device_identity")
+                or result.get("observed_job_state") in {None, "", "UNKNOWN"}):
             raise ValueError("No authenticated status for this printer")
     with store.locked():
         rows = store.records()
@@ -48,6 +51,8 @@ def change(manager, record, *, verify=False, connection=False):
                     raise ValueError("Register another printer for a different serial")
                 adapter.save_from_payload(record)
             row["verified"] = verify
+            if verify:
+                row["camera_key"] = record["camera_key"].strip()
         else:
             for field in ("label", "enabled", "priority", "station"):
                 if field in record:
@@ -70,7 +75,7 @@ def save_policy(manager, key, mode, allowed):
             raise ValueError("Include the selected printer and configure its pickup station")
         for other in ids:
             target = manager.config.profile(other)
-            if not target.enabled or not target.verified or target.station != profile.station or target.protocol != LAN:
+            if not target.enabled or not target.verified or target.station != profile.station or target.camera_key != profile.camera_key or target.protocol != LAN:
                 raise ValueError("Choose verified printers with a common pickup station")
     private_json(manager.config.connection_memory_path, dict(schema="printer_fleet_selection.v2",
                  active_profile_id=key, policy=mode, allowed_profile_ids=ids))

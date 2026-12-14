@@ -122,6 +122,7 @@ class PrinterProfile:
     priority: int = 0
     protocol: str = LAN
     station: str = ""
+    camera_key: str = "wrist"
     revision: int = 1
     verified: bool = False
 
@@ -140,7 +141,8 @@ class PrinterProfile:
         memory = _resolve_path(raw.get("connection_memory_path") or default, repo_root=repo_root)
         return cls(
             profile_id=str(profile_id),
-            provider=provider, protocol=protocol, station=str(raw.get("station", "")),
+            provider=provider, protocol=protocol, station=str(raw.get("station", "")).strip(),
+            camera_key=str(raw.get("camera_key") or "wrist").strip(),
             revision=int(raw.get("revision", 1)), verified=raw.get("verified") is True,
             label=str(raw.get("label") or profile_id),
             enabled=_as_bool(raw.get("enabled"), True),
@@ -152,7 +154,7 @@ class PrinterProfile:
     def redacted(self) -> dict[str, Any]:
         return {
             "profile_id": self.profile_id,
-            "provider": self.provider, "protocol": self.protocol, "station": self.station,
+            "provider": self.provider, "protocol": self.protocol, "station": self.station, "camera_key": self.camera_key,
             "priority": self.priority, "revision": self.revision, "verified": self.verified,
             "label": self.label,
             "enabled": self.enabled,
@@ -4128,10 +4130,10 @@ class PrinterDeviceBridgeManager:
                     username=str(connection.get("username") or self.config.mqtt.username),
                     access_code=str(raw_auth.get("access_code") or ""),
                     timeout_sec=self.config.mqtt.timeout_sec,
-                    write_probe=not health_only,
+                    write_probe=not health_only and not payload.get("read_only_probe"),
                 )
                 if (
-                    not health_only
+                    not health_only and not payload.get("read_only_probe")
                     and not ftps_probe.get("ok")
                     and ftps_probe.get("read_ok")
                     and str(ftps_probe.get("failure_code") or "") == "BAMBU_FTPS_WRITE_FAILED"
@@ -4281,6 +4283,9 @@ class PrinterDeviceBridgeManager:
                     artifact_integrity_validation.get("failure_code") or "BAMBU_ARTIFACT_SHA256_MISMATCH"
                 )
         if gate_ready and artifact_path and not health_only and not (prefer_http_artifact and artifact_url):
+            if not self._bound_printer_still_ready():
+                return {**result, "ok": False, "status": "blocked", "failure_code": "PRINTER_READINESS_CHANGED",
+                        "published": False, "will_publish": False, "start_enabled": False}
             upload_result = self.ftps_client.upload_file(
                 local_path=artifact_path,
                 remote_path=self._bambu_remote_artifact_path(
@@ -4985,6 +4990,13 @@ class PrinterDeviceBridgeManager:
         finally:
             sock.close()
 
+    def _bound_printer_still_ready(self):
+        binding = getattr(self, "_dispatch_binding", None)
+        if binding is None:
+            return True
+        from .dispatch import ready_before_effect
+        return ready_before_effect(self, binding)
+
     def _publish_bambu_project_file_start(
         self,
         *,
@@ -5034,6 +5046,9 @@ class PrinterDeviceBridgeManager:
                 "remote_path": upload_result.get("remote_path", ""),
                 "artifact_integrity_validation": integrity_validation,
             }
+        if not self._bound_printer_still_ready():
+            return {"ok": False, "status": "blocked", "failure_code": "PRINTER_READINESS_CHANGED",
+                    "published": False, "will_publish": False}
         publish_result = self.mqtt_client.publish_project_file_command(
             host=str(raw_connection.get("host") or ""),
             serial=str(connection.get("serial") or ""),
@@ -5074,7 +5089,7 @@ class PrinterDeviceBridgeManager:
 
     def _bambu_printer_state_allows_project_start(self, *, normalized_report: dict[str, Any], payload: dict[str, Any]) -> bool:
         state = str(normalized_report.get("state") or "").upper()
-        if state in {"IDLE", "FINISH", "UNKNOWN"}:
+        if state in {"IDLE", "FINISH", "FINISHED"}:
             return True
         if state in {"FAILED", "FAIL", "CANCELLED", "CANCELED", "ABORTED"}:
             # Terminal status/fail_reason belongs to the previous job. It does

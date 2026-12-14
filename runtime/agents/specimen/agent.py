@@ -1730,6 +1730,13 @@ class SpecimenMakingAgent(BaseAgent):
                 },
                 next_hint="operator_input_required",
             )
+        if response.get("status") == "waiting" and response.get("failure_code") == "PRINTER_ASSIGNMENT_UNAVAILABLE":
+            prompt = f"{response.get('message') or 'Printer unavailable'}. Send retry when ready."
+            specimen_result.update(ok=False, requires_operator_input=True,
+                                   input_request={"type": "printer_assignment", "prompt": prompt})
+            return AgentResult(success=True, summary=prompt, next_hint="operator_input_required",
+                               data={"specimen_result": specimen_result, "specimen_decision": specimen_decision,
+                                     "specimen_agent_report": specimen_agent_report, "fabrication_report": fabrication_report})
         if not bool(response.get("ok")):
             raise RuntimeError(f"printer.prepare failed: {response}")
         operator_messages = [str(item) for item in response.get("operator_messages", []) if str(item).strip()]

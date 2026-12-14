@@ -57,7 +57,47 @@ def test_clearance_is_separate(tmp_path):
     assert not store.reserve(ACTION, BINDING)["dispatch"]
 
 
+def test_operator_receipts_require_exact_job_and_two_records(tmp_path):
+    import json
+    from app.printer_wait_recovery import reconcile_operator_receipts
+    from experiments.resource_claims import ClaimStore
+    store = ClaimStore(tmp_path)
+    store.reserve(ACTION, BINDING)
+    store.record(ACTION, {})
+    doc = dict(device_assignment=dict(BINDING, action=ACTION), reason="Recovered offline", task_id="abc")
+    for kind in ("terminal", "clearance"):
+        path = tmp_path / (kind + ".json")
+        path.write_text(json.dumps(dict(**BINDING, action=ACTION, kind=kind, verified=True,
+                                        timestamp="2026-12-15T09:00:00+09:00", task_id="abc")))
+        doc[kind + "_file"] = path
+    with pytest.raises(ValueError):
+        reconcile_operator_receipts(tmp_path, "r", dict(doc, clearance_file=doc["terminal_file"]))
+    assert store.busy("p:a")
+    assert reconcile_operator_receipts(tmp_path, "r", doc)["dispatch"] is False
+    assert not store.busy("p:a")
+
+
 def test_dynamic_queue():
     registry = ToolRegistry()
     registry.register("print", lambda _: {"ok": True}, device=lambda p: "printer:" + p["key"])
     assert registry.call("print", {"key": "b"})["job_id"].startswith("job-printer-b-")
+
+
+def test_uncertain_intent_requires_matching_operator_proof(tmp_path):
+    from experiments.resource_claims import ClaimStore
+    store = ClaimStore(tmp_path)
+    store.reserve(ACTION, BINDING)
+    proof = dict(resource="p:a", terminal=True, cleared=True, task_id="78")
+    assert not store.reconcile(ACTION, proof)["station_released"]
+    evidence = dict(**proof, operator="local", reason="identified terminal task after restart",
+                    terminal_ref="status-receipt", clearance_ref="camera-receipt")
+    with pytest.raises(ValueError):
+        store.recover(ACTION, dict(BINDING, resource="p:b"), evidence)
+    with pytest.raises(ValueError):
+        store.recover(ACTION, BINDING, dict(evidence, terminal_ref=""))
+    assert store.busy("p:a")
+    with pytest.raises(ValueError, match="still active"):
+        store.recover(ACTION, BINDING, evidence)
+    store.record(ACTION, {})
+    assert store.recover(ACTION, BINDING, evidence)["station_released"]
+    assert not store.reserve(ACTION, BINDING)["dispatch"]

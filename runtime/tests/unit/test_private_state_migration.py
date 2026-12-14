@@ -417,7 +417,7 @@ def test_explicit_printer_and_registry_authorities_remain_unresolved(migration, 
     proposal = migration.propose_bindings(result)
     assert proposal["ready_for_activation"] is False
     assert proposal["activated"] is False
-    assert len(proposal["unresolved_authorities"]) == 4
+    assert len(proposal["unresolved_authorities"]) == len(fields) + len(proposal["phase_deferrals"])
     overrides = proposal["selected_overrides"]
     assert overrides[0]["value"] == "memory/printer_fleet.json"
     assert all(row["decision"] is None for row in overrides)
@@ -553,9 +553,8 @@ def test_actual_bound_profile_defaults_and_retained_external_authorities(migrati
     from utils.runtime_paths import RuntimePaths
     from device_bridges.printer_fleet.bridge import PrinterProfile
     plan = migration.plan_copy(*stores)
-    plan["selected_overrides"][0].update(repository_root=str(tmp_path / "repository"))
     external = str(tmp_path / "external" / "printer-connection.json")
-    plan["selected_overrides"][1].update(value=external, repository_root=str(tmp_path / "repository"))
+    plan["selected_overrides"][0].update(value=external, repository_root=str(tmp_path / "repository"))
     copied = migration.copy_and_verify(plan, writers_quiescent=True)
     proposal = migration.propose_bindings(copied)
     paths = RuntimePaths(repository_root=tmp_path / "repository", runtime_root=SCRIPT.parents[2],
@@ -563,14 +562,16 @@ def test_actual_bound_profile_defaults_and_retained_external_authorities(migrati
         **{key: Path(value) for key, value in proposal["selected_bindings"]["stores"].items()})
     before = tree(tmp_path)
     omitted = PrinterProfile.from_dict("omitted", {}, repo_root=paths.repository_root, paths=paths)
-    assert omitted.connection_memory_path == paths.memory_root / "bambu_connection.json"
+    assert omitted.connection_memory_path == paths.memory_root / "printers/omitted/connection.json"
+    original = PrinterProfile.from_dict("bambulab_x2d_lab_01", {}, repo_root=paths.repository_root, paths=paths)
+    assert original.connection_memory_path == paths.memory_root / "bambu_connection.json"
     relative = PrinterProfile.from_dict("explicit", {"connection_memory_path": "memory/printer_fleet.json"},
         repo_root=paths.repository_root, paths=paths)
     assert relative.connection_memory_path == paths.repository_root / "memory/printer_fleet.json"
     absolute = PrinterProfile.from_dict("external", {"connection_memory_path": external},
         repo_root=paths.repository_root, paths=paths)
     assert absolute.connection_memory_path == Path(external)
-    assert proposal["selected_overrides"][1]["value"] == external
+    assert proposal["selected_overrides"][0]["value"] == external
     assert not proposal["ready_for_activation"] and not proposal["activated"]
     assert tree(tmp_path) == before
 

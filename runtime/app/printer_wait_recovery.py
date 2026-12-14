@@ -268,6 +268,32 @@ async def resume_printer_wait(controller):
         return {'ok':True,'status':'resuming_existing_printer_job','run_id':state.run_id,'task_id':record['task_id'],'one_cycle_only':bool(record.get('stop_after_this_cycle'))}
 
 
+def reconcile_operator_receipts(memory_root, run_id, document):
+    """Reconcile a lost acknowledgement using two independent local operator records."""
+    import getpass
+    from experiments.resource_claims import ClaimStore
+    binding = document["device_assignment"]
+    action = binding["action"]
+    if action["run_id"] != run_id:
+        raise ValueError("Wrong run for recovery")
+    proof = {"operator": getpass.getuser(), "reason": document["reason"], "resource": binding["resource"]}
+    for kind in ("terminal", "clearance"):
+        file = Path(document[kind + "_file"])
+        if not file.is_file() or file.is_symlink() or file.stat().st_size > 1024 * 1024:
+            raise ValueError("Expected a local receipt")
+        raw = file.read_bytes()
+        record = json.loads(raw)
+        if (record.get("kind") != kind or record.get("action") != action
+                or record.get("resource") != binding["resource"] or record.get("station") != binding["station"]
+                or record.get("printer_profile_id") != binding["printer_profile_id"]
+                or not record.get("timestamp") or record.get("verified") is not True
+                or record["task_id"] != document["task_id"]):
+            raise ValueError("Recovery receipt does not match the original dispatch")
+        proof[kind + "_ref"] = hashlib.sha256(raw).hexdigest()
+    return ClaimStore(memory_root).recover(action, binding, dict(proof, terminal=True, cleared=True,
+                                                               task_id=document["task_id"]))
+
+
 if __name__ == '__main__':
     import argparse
     from urllib.request import urlopen
@@ -275,7 +301,13 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('run_id')
     parser.add_argument('--url', default=api_base_url())
+    parser.add_argument('--reconcile-claim', type=Path, help='Local operator evidence JSON. Never starts a printer.')
     args = parser.parse_args()
+    if args.reconcile_claim:
+        from utils.runtime_paths import current_paths
+        print(json.dumps(reconcile_operator_receipts(current_paths().memory_root, args.run_id,
+                                                     json.loads(args.reconcile_claim.read_bytes()))))
+        raise SystemExit(0)
     def get(path):
         with urlopen(args.url + path, timeout=20) as response:
             return json.load(response)

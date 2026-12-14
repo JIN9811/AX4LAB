@@ -41,11 +41,18 @@ Open **Printer fleet**. A label helps you recognize a machine. Its ID selects th
 
 1. For an existing printer, choose its ID and click **Apply**. Check its serial before changing the LAN connection. A blank access code retains the saved secret.
 2. For another printer, choose **New printer**. Enter its label, pickup station, priority, host, serial and access code. Choose **Bambu LAN · MQTT / FTPS** for a compatible device, then **Save details**. Never duplicate a serial or reuse an address.
-3. Confirm the printer's LAN and developer settings locally. Save the connection, choose **Verify**, then check the status. This is a read-only connection check, not approval to print.
+3. Confirm the printer's LAN and developer settings locally. Save the connection and enter the **ActiveCam key** used by the experiment (default: `wrist`). Choose **Verify** and confirm the actual pickup station, robot route and camera for that ID. The connection test reads telemetry; it does not operate equipment or approve printing.
 4. Keep **Fixed** for one printer. To let AX4LAB choose, use **Auto · approved printers**, check only verified printers serving the same pickup station (including the selected printer) and click **Apply**. Use the same station only if the actual camera and pickup route are shared.
 5. Check placement and print settings separately on each instance. Approve the experiment after configuring the fleet. Changing the eligible set or its configuration requires fresh approval.
 
-**If no printer is ready:** check the selected station, assigned jobs, material, build volume, nozzle and preset. A job already assigned cannot switch devices. Reconcile it on its original printer. A manual job needs matching completion evidence before operator bed clearance can release it. An uncertain start must not be resent.
+**If no printer is ready:** check the selected station, assigned jobs, material, build volume, nozzle and preset. A job already assigned cannot switch devices. Reconcile it on its original printer. A manual job needs matching completion evidence before operator bed clearance can release it. For a wait before assignment, send `retry` when ready. Never resend an uncertain start.
+
+**Lost acknowledgement:** use the normal recovery path for a known task ID on the original printer. If the ID was never recorded, an operator must independently verify task completion and station clearance. The following local command only releases the reservation. It does not resume a run or send a print.
+
+`python -m app.printer_wait_recovery RUN_ID --reconcile-claim evidence.json`
+
+- Supply the original `device_assignment` (including `action`), verified `task_id` string, `reason`, and paths to separate JSON records in `terminal_file` and `clearance_file`.
+- Each record needs matching `action`, `resource`, `station`, `printer_profile_id`, `task_id`, plus `timestamp`, `verified: true` and a distinct `kind` (`terminal` or `clearance`). Leave the reservation in place if either observation is missing.
 
 **Existing installation:** from `runtime/`, use `python -m scripts.import_printer_profile SOURCE DESTINATION` once for a supported saved preset. The existing first printer uses `memory/printer_profile.json`; added printers use `memory/printers/<id>/printer_profile.json`. The importer refuses to overwrite a file. Keep credentials and settings private.
 

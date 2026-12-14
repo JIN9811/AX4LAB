@@ -53153,6 +53153,18 @@
   "source_maintenance": {
     "base_revision": "e3f1fdb4c083599758fdc2cb7d163d58f3d16452",
     "files": {
+      "runtime/experiments/api.py": {
+        "previous_identity": {
+          "sha256": "0fbbf4eedbdd474fc6596c9c771be9732905ea4ea53af2d9267473a23a81d468",
+          "size": 9326,
+          "mode": "100644"
+        },
+        "current_identity": {
+          "sha256": "ab7c6b4728cb778a64daacbab73a72a893e6ee0f3fcd59c6ce2e8ac78d15aaba",
+          "size": 9703,
+          "mode": "100644"
+        }
+      },
       "docs/superpowers/plans/2026-12-15-single-specimen-device-scheduling.md": {
         "previous_identity": null,
         "current_identity": {
@@ -53176,8 +53188,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "d3bc8c216faf3a76e3d7b50ab2f74b9818a9ccba6ec73008c89cdebfc8d28fd4",
-          "size": 10238,
+          "sha256": "557d2b1cbe350a2b7541518dc50ac53b5fe60e73a7b2f291886619ed3bac068d",
+          "size": 11250,
           "mode": "100644"
         }
       },
@@ -53188,8 +53200,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "1cdcbe2d63ca1c60be953015f957acf249aacbaa878921ee661d29bed8573e4e",
-          "size": 10849,
+          "sha256": "c0f72ababb4125fd8d314647fad2e5452b185f9ffcabae486b9fec3787caef39",
+          "size": 12004,
           "mode": "100644"
         }
       },
@@ -53244,8 +53256,8 @@
       "runtime/device_bridges/printer_fleet/dispatch.py": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "6ee6d92f46af8da27c9eca6add5468c323ac4e31b6c6d51e1ea3501a1ffd135c",
-          "size": 11091,
+          "sha256": "6629b4388d290ddc8bb172a5862a269644c271c7dcc8214f728517293cee4818",
+          "size": 13393,
           "mode": "100644"
         }
       },
@@ -53260,8 +53272,8 @@
       "runtime/device_bridges/printer_fleet/management.py": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "6d3aa6da578c23648df43a756fafb6f6d1f7774c5d09d9af5ac4b3b84ce942de",
-          "size": 3762,
+          "sha256": "f683fac94f62da593a9c6cb075c5675f27e853ebb0e3196948c1b525b25ef792",
+          "size": 4148,
           "mode": "100644"
         }
       },
@@ -53360,8 +53372,8 @@
       "runtime/experiments/resource_claims.py": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "4dc83b7fadd6d163d126e3d60565bec69562abdd82237a09a2723325128076d7",
-          "size": 4615,
+          "sha256": "1446d0f31d3cc05109c0d8ed1f056b75e34747f533813e4b084e815fb6b03933",
+          "size": 7535,
           "mode": "100644"
         }
       },
@@ -53464,8 +53476,8 @@
       "runtime/tests/integration/test_printer_fleet_ui.py": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "dfa2c2ae912c6eaef6dc2666859d38f2760b580367732aff5aa9a9cd6710e88e",
-          "size": 4193,
+          "sha256": "30d1ada3c23b0ff0d5831cb0e4bcac2eff8289e86c9af88f4605e6940b0069a0",
+          "size": 8335,
           "mode": "100644"
         }
       },
@@ -53476,8 +53488,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "58aa044bceb0ee8f0ad123ad6ac268e13c43466cd6de915262f054fabd0527f2",
-          "size": 177277,
+          "sha256": "246f304fc78bc2c3ad70e093bb343cb658c9860b4ecf42031685166831d43c62",
+          "size": 177962,
           "mode": "100644"
         }
       },
@@ -53508,8 +53520,8 @@
       "runtime/tests/integration/test_specimen_binding.py": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "e38b20df9036b44f5003f844967ea5f8e338cb7568550262cd9c0df1aa0a2ef3",
-          "size": 5680,
+          "sha256": "ac0079a488abf7dc8950d36ff2ef8fe46d11196064a7dac01e2bcae2186e5e1a",
+          "size": 10471,
           "mode": "100644"
         }
       },
@@ -53588,8 +53600,8 @@
       "runtime/tests/unit/test_device_assignment.py": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "4f7f8ffc37a9da4af3c1c370e2e11d6d6afa3355ccd4a980dce12a3b51086c58",
-          "size": 3327,
+          "sha256": "d61fd4b52badaf4653a986e65caf51ec45ff8177789c409082167407654a98d7",
+          "size": 5357,
           "mode": "100644"
         }
       },
@@ -53600,8 +53612,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "a4326ecec071b0ac059c60b51e4cee28624c6987e71da1b988b019d021807a19",
-          "size": 18633,
+          "sha256": "837089cafb17e2107118610bd76ca4ba359f049de97d35c619679f6a7ec4445e",
+          "size": 18664,
           "mode": "100644"
         }
       },
@@ -53680,8 +53692,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "b7d7ae281fe27df147f084f76eec0bc8a8e160922b1a87f8b9bd63cce2a921c5",
-          "size": 10222,
+          "sha256": "52edc2f075d5adbe0d1774481e7215a1a6e3a3f3b8b4f4b92540f9567728f446",
+          "size": 12285,
           "mode": "100644"
         }
       },
@@ -53748,8 +53760,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "6be5e737886027ca09de5c0543c14639f82ab3a0de2a82e53f164b0e99ef3b82",
-          "size": 37855,
+          "sha256": "8e62af56f674849c455995445fb44282d19d99f55c6d3fe3f648e01dd599b9da",
+          "size": 38027,
           "mode": "100644"
         }
       },
@@ -53780,8 +53792,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "6849ab2d5011c9ec2a94ed79fe10b046170c84d3fcca873d978c84ba7e71200c",
-          "size": 27574,
+          "sha256": "abb251af577ef630a9e5b94c1d3f8119d0d4be3f4de5b9469a639c8538b7a345",
+          "size": 27620,
           "mode": "100644"
         }
       },
@@ -54896,8 +54908,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "dc2afd460e57deb427d3ffa37bb721afb3f873fd9dace4a7efd9f758ad268075",
-          "size": 113773,
+          "sha256": "079c51fac72ddb1f85612720177b5c1384e2dde4cd4ccf8955cc84c679b935f9",
+          "size": 115497,
           "mode": "100644"
         }
       },
@@ -55524,8 +55536,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "ea9575cbff10f39716c1b500ab34baade5e3beb36346ebb1ec06566adca85a92",
-          "size": 18717,
+          "sha256": "f87d2d5de344b506a08c69b6b3b4a224163b7f450d4a33a39cc29a1501414e74",
+          "size": 19133,
           "mode": "100644"
         }
       },
@@ -55724,8 +55736,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "62f153dc055a325913650d5002f51536ba339fcc9ab895d58c3f8d710f00ad8e",
-          "size": 675707,
+          "sha256": "a6a39fdf4694444be482dd07a74d6a88973158601ee659a83257a46c55d0dc20",
+          "size": 677460,
           "mode": "100644"
         }
       },
@@ -55872,8 +55884,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "634aaecf9c5d619efeb4b1334ee00565f0a56314558a5b836b2663568a2887fb",
-          "size": 954064,
+          "sha256": "c6e1132b984809527bb8f5db64bf47f043b7b280f19190cdc3a9f99e2f9f32d2",
+          "size": 955693,
           "mode": "100644"
         }
       },
@@ -56924,8 +56936,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "7e0b4b4720adf5a21f4049149cb8516789c02c64d47de1e32ddeef95200cc078",
-          "size": 96682,
+          "sha256": "d9f933ee82cd5dc2f98f3d45783d9e9db945087724980e3d900b66b4933530aa",
+          "size": 97411,
           "mode": "100644"
         }
       },
@@ -56984,8 +56996,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "d284578de215fee6c4744e97f3e1d8ae3ba87b5ff2dfbbd1b2d826c15ee870e9",
-          "size": 298701,
+          "sha256": "23948f8f95e75515080c66958327ad92a201a9f596ee3649a4947dfaf04f6bc7",
+          "size": 299643,
           "mode": "100644"
         }
       },
@@ -57220,8 +57232,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "20d6f23b7293ceea344095d47e9489656f8f8564890c377023a5c409e510bb5e",
-          "size": 56247,
+          "sha256": "15fcf530853b7dba27228fe5d84791e5207660d6e59f99864f07c331c111ce3e",
+          "size": 57112,
           "mode": "100644"
         }
       },
@@ -58076,8 +58088,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "367204d252330c3718281d7b6a8d50d309c0ea3de032ef1df9d10ea249698725",
-          "size": 32157,
+          "sha256": "949df308a77a12e23fa378e243ee7fa592ff5d827afc1d3a95a7194f19f31c4f",
+          "size": 32275,
           "mode": "100644"
         }
       },
@@ -58216,8 +58228,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "d5ed2ac03d37255ac43537391c3018d59b0edf5581ea7284d80b413c1662f8e4",
-          "size": 17420,
+          "sha256": "3b92772ad1096fe81f938dcc0ddd08b3369b1ad91a7fe743679ed920e9715e78",
+          "size": 19403,
           "mode": "100644"
         }
       },
@@ -59144,8 +59156,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "f1c5b0b0e907532ffec174c4fec64c52cb2afa68d044a56110eeabf91d25f375",
-          "size": 14892,
+          "sha256": "a766b877431d9d5df7adedf898a289edcff789c6b6cb274ae2010e1f6b0c5bf5",
+          "size": 15196,
           "mode": "100644"
         }
       },

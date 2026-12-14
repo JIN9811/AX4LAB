@@ -8,7 +8,8 @@ import uuid
 from experiments.device_assignment import resolve
 from experiments.resource_claims import ClaimStore
 from utils.printer_profile import load_print_profile, adapt_print_profile_for_provider
-from .instances import adapter_for, identity
+from .instances import adapter_for, identity, InstanceStore
+from .monitoring import MqttMonitor
 
 
 def snapshot(manager):
@@ -30,7 +31,7 @@ def revision(manager, profile):
     connection = adapter_for(profile.protocol)(profile.connection_memory_path).load()
     root = manager.profile_root(profile)
     files = [root / name for name in ("printer_profile.json", "bambu_autoejection.json", "bambu_material_priority.json")]
-    return digest([profile.revision, profile.protocol, profile.station, profile.capabilities,
+    return digest([profile.revision, profile.protocol, profile.station, profile.camera_key, profile.capabilities,
                    connection.get("serial"), connection.get("host"), connection.get("updated_at"),
                    [hashlib.sha256(f.read_bytes()).hexdigest() if f.is_file() else None for f in files]])
 
@@ -48,6 +49,16 @@ def bound_manager(manager, binding):
     return manager.for_profile(profile)
 
 
+def fresh_state(status, profile):
+    snapshot = status.get("mqtt_snapshot") or {}
+    try:
+        return bool(status.get("ok") is True and snapshot.get("ok") is True
+                    and (status.get("selected_printer") or {}).get("profile_id") == profile.profile_id
+                    and 0 <= float(snapshot.get("state_age_sec")) <= MqttMonitor.MAX_AGE)
+    except (TypeError, ValueError):
+        return False
+
+
 def candidate(manager, profile, claims):
     key = resource(profile)
     scoped = manager.for_profile(profile)
@@ -56,11 +67,11 @@ def candidate(manager, profile, claims):
     status = scoped.prepare({"runtime_mode": "live", "health_only": True, "force_mqtt_refresh": True})
     state = str(status.get("observed_job_state", "")).upper()
     clear = scoped.bed_clear_status()
-    ready = bool(status.get("ok") and state in {"IDLE", "FINISH", "FINISHED"}
+    ready = bool(fresh_state(status, profile) and state in {"IDLE", "FINISH", "FINISHED"}
                  and (not clear.get("bed_clear_required") or clear.get("bed_clear_verified")))
     return {**profile.redacted(), "revision": revision(manager, profile), "resource": key,
             "ready": ready, "claimed": claims.busy(key, profile.station) if claims else False,
-            "age_sec": (status.get("mqtt_snapshot") or {}).get("cache_age_sec", 0),
+            "age_sec": (status.get("mqtt_snapshot") or {}).get("state_age_sec"),
             "volume": profile.capabilities.get("build_volume_main_mm", []),
             "nozzle_diameter_mm": settings["nozzle_diameter_mm"], "preset": settings["printer_profile"],
             "material": settings["material"], "supports": profile.capabilities.get("supports", False)}
@@ -89,10 +100,14 @@ def choose(manager, payload, claims):
     needs = dict(station=policy.get("station"), material=spec.get("material"), preset=spec.get("printer_profile"),
                  size=spec.get("specimen_size_mm"), nozzle_diameter_mm=spec.get("nozzle_diameter_mm"),
                  requires_support=requirements.get("support_required") or requirements.get("requires_support"))
+    camera = next((spec[k] for k in ("active_cam_camera_key", "vision_active_camera_key",
+                                    "active_robot_cam_primary_camera_key") if spec.get(k)), "wrist")
     rows = []
     for key in allowed:
         profile = manager.config.profile(key)
         if ids and key not in ids or not profile.enabled or not profile.verified:
+            continue
+        if not profile.station or profile.camera_key != camera:
             continue
         if policy["revisions"][key] != revision(manager, profile):
             raise ValueError("Printer settings changed since approval")
@@ -100,16 +115,42 @@ def choose(manager, payload, claims):
             rows.append(candidate(manager, profile, claims))
         except (OSError, ValueError):
             continue
-    return resolve(policy, rows, needs), needs
+    return {**resolve(policy, rows, needs), "camera_key": camera}, needs
+
+
+def reserve_current(manager, action, binding):
+    # Coordinate with verify/edit: a manager constructed before a concurrent
+    # edit must not claim an old station or authorize a now-disabled printer.
+    registry = InstanceStore(manager.memory_root, manager.config.profiles)
+    with registry.locked():
+        profile = manager.config.profile(binding["printer_profile_id"])
+        row = registry.records().get(profile.profile_id)
+        if row and row["revision"] != profile.revision:
+            raise ValueError("Printer changed before reservation")
+        bound_manager(manager, binding)
+        return ClaimStore(manager.memory_root).reserve(action, binding)
+
+
+def ready_before_effect(manager, binding):
+    """Recheck the bound device, not the editor selection or a pre-slicing receipt."""
+    profile = manager.fleet_selection()[0]
+    if profile.profile_id != binding["printer_profile_id"]:
+        return False
+    observed = manager.health({"runtime_mode": "live", "force_mqtt_refresh": True})
+    return (fresh_state(observed, profile)
+            and observed.get("observed_job_state") in {"IDLE", "FINISH", "FINISHED"}
+            and revision(manager, profile) == binding["revision"])
+
 
 def manual_intent(manager, operation):
     profile, _ = manager.fleet_selection()
+    if not (profile.enabled and profile.verified and profile.station and profile.camera_key):
+        raise ValueError("A verified printer and pickup station are required")
     binding = dict(printer_profile_id=profile.profile_id, protocol=profile.protocol, station=profile.station,
                    resource=resource(profile), revision=revision(manager, profile))
     action = dict(run_id="operator", cycle=0, specimen_id=uuid.uuid4().hex, stage="manual",
                   operation=operation, attempt=1, digest=digest(binding))
-    store = ClaimStore(manager.memory_root)
-    if not store.reserve(action, binding)["dispatch"]:
+    if not reserve_current(manager, action, binding)["dispatch"]:
         raise ValueError("Printer or station already assigned")
     return {**binding, "action": action}
 
@@ -131,14 +172,13 @@ def manual_clearance(manager):
             or row["revision"] != revision(manager, profile)):
         raise ValueError("Reconcile original manual print before marking clear")
     observation = manager.prepare({"runtime_mode": "live", "health_only": True, "force_mqtt_refresh": True})
-    if (not observation.get("ok") or not (observation.get("mqtt_snapshot") or {}).get("ok")
+    if (not fresh_state(observation, profile)
             or (observation.get("selected_printer") or {}).get("profile_id") != profile.profile_id
             or observation.get("observed_job_state") not in {"FINISH", "FINISHED", "COMPLETED"}
             or str(observation.get("observed_job_id")) != row["task_id"]):
         raise ValueError("No matching completed manual job on this printer")
     action = dict(zip(("run_id", "cycle", "specimen_id", "stage", "operation", "attempt"), parts))
-    store.reconcile({**action, "digest": row["digest"]}, dict(resource=key, task_id=row["task_id"],
-                                                            terminal=True, cleared=True))
+    return store, {**action, "digest": row["digest"]}, dict(resource=key, task_id=row["task_id"], terminal=True, cleared=True)
 
 
 def reconcile(manager, binding, evidence):
@@ -162,7 +202,7 @@ def admission(manager, payload):
         payload["printer_profile_id"] = next(iter(ids))
     physical = (str(payload.get("runtime_mode") or manager.config.mode).lower() == "live"
                 or manager._test_mode_real_transport_requested(payload))
-    if not physical or payload.get("health_only") or payload.get("status_only"):
+    if not physical or payload.get("health_only") is True or payload.get("status_only") is True:
         profile, _ = manager._select_profile(payload)
         payload["printer_profile_id"] = profile.profile_id
         return "printer:" + profile.profile_id
@@ -179,7 +219,7 @@ def dispatch(manager, payload):
     if "_admission_error" in payload:
         return payload["_admission_error"]
     if "_selection" not in payload:
-        if (not (payload.get("health_only") or payload.get("status_only"))
+        if (not (payload.get("health_only") is True or payload.get("status_only") is True)
                 and (str(payload.get("runtime_mode") or manager.config.mode).lower() == "live"
                      or manager._test_mode_real_transport_requested(payload))):
             return blocked("Missing physical printer admission")
@@ -192,7 +232,7 @@ def dispatch(manager, payload):
     spec = payload["experiment_spec"]
     action = dict(run_id=payload["run_id"], cycle=payload.get("cycle", 0), specimen_id=payload["specimen_id"],
                   stage="spc", operation="print", attempt=1, digest=digest(spec))
-    reservation = store.reserve(action, binding)
+    reservation = reserve_current(manager, action, binding)
     if not reservation["dispatch"]:
         return blocked("Original dispatch must be reconciled", reservation["status"])
     from experiments.device_assignment import eligible
@@ -201,9 +241,12 @@ def dispatch(manager, payload):
     if check["revision"] != binding["revision"] or not eligible(check, needs):
         store.record(action, {"not_dispatched": True})
         return blocked("Printer readiness changed before dispatch", "waiting")
+    manager._dispatch_binding = binding
     result = manager.prepare(payload)
     start = result.get("print_result") or {}
     post = start.get("post_publish_status") or {}
+    refused = (start.get("status") == "blocked" and start.get("published") is False
+               and start.get("will_publish") is False and not start.get("start"))
     store.record(action, {"task_id": post.get("task_id") if start.get("published") else None,
-                          "not_dispatched": not start and not result.get("published")})
+                          "not_dispatched": not result.get("published") and (not start or refused)})
     return {**result, "device_assignment": {**binding, "action": action}}

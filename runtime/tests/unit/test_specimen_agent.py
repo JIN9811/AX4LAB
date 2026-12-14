@@ -917,6 +917,20 @@ async def test_specimen_agent_derives_gyroid_density_from_requested_wall(tmp_pat
 
 
 @pytest.mark.asyncio
+async def test_printer_assignment_wait_uses_input_route(tmp_path, monkeypatch):
+    ctx = _CtxStub()
+    ctx.artifact_run_root = tmp_path / "runs"
+    ctx.tools.register("printer.prepare", lambda _: dict(ok=False, status="waiting",
+                       failure_code="PRINTER_ASSIGNMENT_UNAVAILABLE", message="Station busy"))
+    monkeypatch.setattr(SpecimenMakingAgent, "_artifact_dir", lambda *a, **kw: tmp_path / "geometry")
+    state = OrchestratorState(run_id="wait", experiment_id="offline", mode=Mode.TEST, stage=Stage.SPECIMEN,
+                              current_experiment_spec=_valid_spec())
+    result = await SpecimenMakingAgent().run(state, ctx)
+    assert result.success and result.data["specimen_result"]["requires_operator_input"]
+    assert result.data["specimen_result"]["input_request"]["type"] == "printer_assignment"
+
+
+@pytest.mark.asyncio
 async def test_specimen_agent_uses_phase1_printer_prepare_schema(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     agent = SpecimenMakingAgent()
     state = OrchestratorState(

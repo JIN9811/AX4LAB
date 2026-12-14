@@ -65,6 +65,35 @@ def read(**overrides):
     return m.read_mqtt_monitor(SimpleNamespace(Client=FakeClient), BambuMqttConfig(), **args)
 
 
+def test_auto_assignment_uses_real_monitor_reports_before_slicing(tmp_path, monkeypatch):
+    from device_bridges.printer_fleet import bridge, management, dispatch
+    from mcp_tools.printer_tools import register_printer_tools
+    from mcp_tools.tool_registry import ToolRegistry
+    class Wire(FakeClient):
+        def publish(self, topic, payload, **kwargs):
+            assert json.loads(payload)["pushing"]["command"] == "pushall"
+            self.emit({"print": {"gcode_state": "RUNNING" if "SN1" in topic else "IDLE", "print_error":0}})
+
+    monkeypatch.setattr(bridge, "mqtt", SimpleNamespace(Client=Wire))
+    config = {"printer": {"default_profile_id":"a", "profiles": {
+        key: {"protocol":"bambu_lan_v1", "label":"Lab", "station":"cell"} for key in ("a","b")}}}
+    def manager():
+        return bridge.PrinterDeviceBridgeManager.from_devices_config(config, repo_root=tmp_path)
+    for n,key in enumerate(("a","b"), 1):
+        management.change(manager(), dict(profile_id=key, host=f"192.0.2.{n}", serial=f"SN{n}",
+                                          access_code="test-only"), connection=True)
+        management.change(manager(), dict(profile_id=key, route_confirmed=True, camera_key="wrist"), verify=True)
+    management.save_policy(manager(), "a", "auto", ["a","b"])
+    tools = ToolRegistry()
+    register_printer_tools(tools, config, repo_root=tmp_path)
+    result = tools.call("printer.prepare", dict(runtime_mode="live", execution_policy_mode="preflight_only",
+                         experiment_spec={"printer_selection": dispatch.snapshot(manager())}))
+    assert result["device_assignment"]["printer_profile_id"] == "b"
+    assert result["selected_printer"]["profile_id"] == "b"
+    assert not result.get("published")
+    assert len(FakeClient.instances) == 2
+
+
 def test_mqtt_reuses_subscription_and_only_requests_state():
     assert read()["ok"]
     assert read()["ok"]
@@ -82,6 +111,14 @@ def test_mqtt_merges_deltas_and_copies_results():
     current["report"]["print"]["mc_percent"] = 99
     assert read()["report"]["print"]["mc_percent"] == 13
     assert initial["report"]["print"]["mc_percent"] == 12
+
+
+def test_temperature_delta_cannot_refresh_stale_printer_state():
+    read()
+    monitor = next(iter(m._mqtt_monitors.values()))
+    monitor.state_received = 0
+    FakeClient.instances[0].emit({"print": {"bed_teper": 26}})
+    assert read()["state_age_sec"] is None
 
 
 def test_mqtt_disconnected_and_stale_never_healthy():

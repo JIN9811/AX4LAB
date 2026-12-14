@@ -1,6 +1,7 @@
 """Atomic local ownership across processes. Intent persists even if a worker dies."""
 from contextlib import contextmanager, closing
 import json
+import os
 from pathlib import Path
 import sqlite3
 
@@ -23,6 +24,8 @@ class ClaimStore:
                 action TEXT PRIMARY KEY, digest TEXT, resource TEXT, station TEXT, profile_id TEXT,
                 revision TEXT, status TEXT, task_id TEXT DEFAULT '', created TEXT DEFAULT CURRENT_TIMESTAMP,
                 updated TEXT DEFAULT CURRENT_TIMESTAMP)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS owners (
+                action TEXT PRIMARY KEY, pid INTEGER NOT NULL)""")
             yield db
 
     def active(self, resource, station=""):
@@ -46,14 +49,21 @@ class ClaimStore:
             if old:
                 same = (old["resource"] == resource and old["digest"] == action["digest"]
                         and old["revision"] == str(binding["revision"]) and old["station"] == station)
-                return dict(dispatch=False, task_id=old["task_id"] if same else "",
-                            status=old["status"] if same and old["status"] != "intent" else "reconciliation_required")
+                if old["status"] != "aborted" or not same or old["profile_id"] != binding["printer_profile_id"]:
+                    return dict(dispatch=False, task_id=old["task_id"] if same else "",
+                                status=old["status"] if same and old["status"] != "intent" else "reconciliation_required")
             if db.execute("""SELECT 1 FROM claims WHERE status NOT IN ('released','aborted')
                      AND (resource=? OR (station<>'' AND station=?))""", (resource, station)).fetchone():
                 return dict(dispatch=False, status="waiting")
+            # Only a proven no-send on this same device, revision and plan can be retried.
+            if old:
+                db.execute("UPDATE claims SET status='intent',updated=CURRENT_TIMESTAMP WHERE action=?", (key,))
+                db.execute("UPDATE owners SET pid=? WHERE action=?", (os.getpid(), key))
+                return {"dispatch": True, "status": "intent"}
             db.execute("""INSERT INTO claims(action,digest,resource,station,profile_id,revision,status)
                          VALUES (?,?,?,?,?,?,'intent')""",
                        (key, action["digest"], resource, station, binding["printer_profile_id"], str(binding["revision"])))
+            db.execute("INSERT INTO owners VALUES (?,?)", (key, os.getpid()))
             return {"dispatch": True, "status": "intent"}
 
     def record(self, action: dict, receipt: dict) -> None:
@@ -64,6 +74,38 @@ class ClaimStore:
                        WHERE action=? AND digest=? AND status='intent'""",
                        (task, status, action_key(action), action["digest"])).rowcount:
                 raise ValueError("No matching dispatch intent")
+
+    def recover(self, action: dict, binding: dict, evidence: dict) -> dict:
+        """Local operator recovery only. No tool registration or HTTP override."""
+        fields = ("operator", "reason", "terminal_ref", "clearance_ref", "task_id")
+        if (any(not isinstance(evidence.get(k), str) or not evidence[k].strip() for k in fields)
+                or evidence["terminal_ref"] == evidence["clearance_ref"]
+                or evidence.get("terminal") is not True or evidence.get("cleared") is not True
+                or evidence.get("resource") != binding["resource"]):
+            raise ValueError("Separate terminal and station evidence required")
+        key = action_key(action)
+        with self.transaction() as db:
+            row = db.execute("""SELECT c.*, o.pid FROM claims c JOIN owners o USING(action)
+                            WHERE action=? AND digest=? AND resource=? AND profile_id=? AND station=?
+                            AND revision=? AND status IN ('intent', 'reconciliation_required')""",
+                            (key, action["digest"], binding["resource"], binding["printer_profile_id"],
+                             binding.get("station") or "", str(binding["revision"]))).fetchone()
+            if not row or row["task_id"]:
+                raise ValueError("No matching unresolved dispatch")
+            if row["status"] == "intent":
+                try:
+                    os.kill(row["pid"], 0)
+                except ProcessLookupError:
+                    pass
+                else:
+                    raise ValueError("Dispatch owner still active")
+            db.execute("""CREATE TABLE IF NOT EXISTS operator_recoveries (
+                        action TEXT PRIMARY KEY, evidence TEXT, created TEXT DEFAULT CURRENT_TIMESTAMP)""")
+            db.execute("INSERT INTO operator_recoveries(action,evidence) VALUES (?,?)",
+                       (key, json.dumps({k: evidence[k] for k in fields}, sort_keys=True)))
+            db.execute("UPDATE claims SET task_id=?,status='released',updated=CURRENT_TIMESTAMP WHERE action=?",
+                       (evidence["task_id"], key))
+            return dict(status="released", station_released=True, dispatch=False)
 
     def reconcile(self, action: dict, evidence: dict) -> dict:
         with self.transaction() as db:

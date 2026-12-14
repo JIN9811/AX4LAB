@@ -207,7 +207,8 @@ _printer_request = ContextVar("printer_request", default=None)
 @app.middleware("http")
 async def printer_workspace_scope(request: Request, call_next):
     path = request.url.path
-    if (request.method != "POST" or not path.startswith("/api/printer/")
+    targeted_read = request.method == "GET" and request.headers.get("x-printer-id")
+    if ((request.method != "POST" and not targeted_read) or not path.startswith("/api/printer/")
             or path.startswith("/api/printer/fleet")):
         return await call_next(request)
     try:
@@ -1368,6 +1369,8 @@ class FleetInstanceRequest(PrinterConnectionRequest):
     label: str = Field(default="", max_length=100)
     priority: int = Field(default=10, ge=0, le=999)
     station: str = Field(default="", max_length=96)
+    route_confirmed: bool = False
+    camera_key: str = Field(default="wrist", min_length=1, max_length=96)
     enabled: bool = True
     revision: int | None = None
 
@@ -2285,9 +2288,18 @@ def _fleet_editor():
 
 
 def _reserve_manual_printer(manager, operation):
-    from device_bridges.printer_fleet.dispatch import manual_intent
+    from device_bridges.printer_fleet.dispatch import manual_intent, ready_before_effect
+    from experiments.resource_claims import ClaimStore
     try:
-        return manual_intent(manager, operation)
+        binding = manual_intent(manager, operation)
+        try:
+            if not ready_before_effect(manager, binding):
+                raise ValueError("Printer no longer ready on the selected route")
+        except Exception:
+            ClaimStore(manager.memory_root).record(binding["action"], {"not_dispatched": True})
+            raise
+        manager._dispatch_binding = binding
+        return binding
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
@@ -14959,9 +14971,14 @@ async def get_printer_video_status(assigned: bool = False) -> dict[str, object]:
     manager = await asyncio.to_thread(_printer_monitor, assigned)
     payload = _sanitize_bambu_video_payload(await asyncio.to_thread(manager.video_status, {}))
     if assigned:
-        for key in ("proxy_url", "snapshot_url"):
-            if payload.get(key):
-                payload[key] += "?assigned=1"
+        screen = payload.get("device_screen") or {}
+        for panel in (payload, payload.get("video_status"), screen.get("camera"), screen.get("camera_panel")):
+            if not isinstance(panel, dict):
+                continue
+            for key in ("proxy_url", "snapshot_url"):
+                url = panel.get(key)
+                if isinstance(url, str) and url.startswith("/api/printer/") and "assigned=" not in url:
+                    panel[key] = url + ("&" if "?" in url else "?") + "assigned=1"
     return payload
 
 
@@ -15270,13 +15287,19 @@ async def post_printer_upload_path_probe(req: PrinterUploadPathProbeRequest) -> 
     memory = BambuConnectionMemory(selected_profile.connection_memory_path)
     connection = memory.load()
     auth = connection.get("auth") if isinstance(connection.get("auth"), dict) else {}
-    result = manager.ftps_client.probe_upload_paths(
-        host=str(connection.get("host") or ""),
-        username=str(auth.get("username") or "bblp"),
-        access_code=str(auth.get("access_code") or ""),
-        timeout_sec=float(req.timeout_sec),
-        candidate_dirs=[str(item) for item in req.candidate_dirs],
-    )
+    from experiments.resource_claims import ClaimStore
+    manual = _reserve_manual_printer(manager, "upload_probe")
+    try:
+        result = manager.ftps_client.probe_upload_paths(
+            host=str(connection.get("host") or ""),
+            username=str(auth.get("username") or "bblp"),
+            access_code=str(auth.get("access_code") or ""),
+            timeout_sec=float(req.timeout_sec),
+            candidate_dirs=[str(item) for item in req.candidate_dirs],
+        )
+    finally:
+        # A marker probe never dispatches a print job.
+        ClaimStore(manager.memory_root).record(manual["action"], {"not_dispatched": True})
     return {
         **result,
         "tool": "printer.bambu.upload_path_probe",
@@ -15783,6 +15806,7 @@ async def post_printer_start_gate(req: PrinterStartGateRequest) -> dict[str, obj
         "runtime_mode": "live",
         **({"material": req.material} if req.material else {}),
         "health_only": False,
+        "read_only_probe": True,
         "bambu_artifact_url": req.remote_path,
         "subtask_name": req.subtask_name,
         "plate_id": req.plate_id,
@@ -15879,6 +15903,7 @@ async def post_printer_start_publish(req: PrinterStartGateRequest) -> dict[str, 
         "runtime_mode": "live",
         **({"material": req.material} if req.material else {}),
         "health_only": False,
+        "read_only_probe": True,
         "bambu_artifact_url": req.remote_path,
         "subtask_name": req.subtask_name,
         "plate_id": req.plate_id,
@@ -16292,6 +16317,7 @@ async def post_printer_spc_readiness(req: PrinterSpcReadinessRequest) -> dict[st
         {
             "runtime_mode": req.mode,
             "health_only": False,
+            "read_only_probe": True,
             **({"material": req.material} if req.material else {}),
             "bambu_artifact_url": req.remote_path,
             "subtask_name": req.subtask_name,
@@ -17182,12 +17208,16 @@ async def post_printer_bed_clear(req: PrinterBedClearRequest) -> dict[str, objec
     manager = _printer_bridge_manager()
     selected_profile, selection_reason = manager.fleet_selection()
     from device_bridges.printer_fleet.dispatch import manual_clearance
+    clearance = None
     if req.bed_clear_verified and req.verification_method == "operator":
         try:
-            await asyncio.to_thread(manual_clearance, manager)
+            clearance = await asyncio.to_thread(manual_clearance, manager)
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
     bed_clear = manager.save_bed_clear_evidence(req.model_dump(exclude_unset=True))
+    if clearance and bed_clear.get("bed_clear_verified"):
+        store, action, evidence = clearance
+        store.reconcile(action, evidence)
     return {
         "ok": True,
         "tool": "printer.bed_clear",

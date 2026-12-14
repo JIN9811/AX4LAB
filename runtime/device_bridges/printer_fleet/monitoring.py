@@ -37,6 +37,7 @@ class MqttMonitor:
         self.condition = threading.Condition()
         self.report = {}
         self.received = 0.0
+        self.state_received = 0.0
         self.received_at = ""
         self.connected = False
         self.connection_epoch = None
@@ -70,6 +71,7 @@ class MqttMonitor:
             # Never combine a pre-disconnect job with a new connection's deltas.
             self.report = {}
             self.received = 0.0
+            self.state_received = 0.0
             self.condition.notify_all()
         if code == 0:
             client.subscribe(self.topic, qos=0)
@@ -99,6 +101,8 @@ class MqttMonitor:
         with self.condition:
             _merge(self.report, delta)
             self.received = time.monotonic()
+            if delta["print"].get("gcode_state"):
+                self.state_received = self.received
             self.received_at = datetime.now(timezone.utc).isoformat()
             self.condition.notify_all()
 
@@ -106,14 +110,15 @@ class MqttMonitor:
         deadline = time.monotonic() + max(0.0, timeout_sec)
         with self.condition:
             self.last_access = time.monotonic()
-            previous = self.received if force_refresh else -1.0
+            previous = self.state_received if force_refresh else -1.0
             if force_refresh and self.connected:
                 self._request()
             while True:
                 age = time.monotonic() - self.received if self.received else float("inf")
-                if not self.closed and self.connected and age <= self.MAX_AGE and self.received > previous:
+                if not self.closed and self.connected and age <= self.MAX_AGE and self.state_received > previous:
                     return {"ok": True, "report": copy.deepcopy(self.report), "topic": self.topic,
                             "received_at": self.received_at, "cache_status": "live_subscription",
+                            "state_age_sec": time.monotonic() - self.state_received if self.state_received else None,
                             "cache_age_sec": round(age, 3)}
                 remaining = deadline - time.monotonic()
                 if remaining <= 0 or self.closed:

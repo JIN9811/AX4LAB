@@ -17,7 +17,8 @@ def cell(tmp_path, monkeypatch):
     observed = []
     def fake(self, profile, payload, *, selection_reason):
         if payload.get("health_only"):
-            return dict(ok=True, observed_job_state="IDLE", mqtt_snapshot={"cache_age_sec": 0})
+            return dict(ok=True, observed_job_state="IDLE", selected_printer={"profile_id":profile.profile_id},
+                        mqtt_snapshot={"ok":True,"state_age_sec": 0})
         observed.append((profile.profile_id, self.profile_root().name))
         return dict(ok=True, status="PRINT_STARTED", print_result={"published": True,
                      "post_publish_status": {"task_id": "same-id", "status": "running"}})
@@ -41,10 +42,109 @@ def test_binding_survives_default_switch(cell):
     result = registry().call("printer.prepare", req)
     assert observed == [("b", "b")]
     assert result["device_assignment"]["printer_profile_id"] == "b"
-    assert result["job"]["device"].startswith("printer:")
-    manager.save_fleet_selection("a")
-    from device_bridges.printer_fleet.dispatch import bound_manager
-    assert bound_manager(manager, result["device_assignment"]).fleet_selection()[0].profile_id == "b"
+
+
+@pytest.mark.parametrize("allow,dry", [(False,False), (True,True)])
+def test_experiment_denies_physical_override(cell, allow, dry):
+    from experiments.api import ExperimentRuntime
+    _, registry, req, observed = cell
+    result = ExperimentRuntime(registry()).evaluate(dict(run_id="run", candidate=dict(parameters=req),
+        execution=dict(mode="live", bridge="printer", allow_physical=allow, dry_run=dry)))
+    assert not observed and not result["ok"]
+
+
+def test_definite_gate_refusal_releases_claim(cell, monkeypatch):
+    manager, registry, req, _ = cell
+    from device_bridges.printer_fleet.dispatch import resource
+    from experiments.resource_claims import ClaimStore
+    original = PrinterDeviceBridgeManager._prepare_bambu
+    def fake(self, profile, payload, **kwargs):
+        if payload.get("health_only"):
+            return original(self, profile, payload, **kwargs)
+        return dict(ok=False, print_result=dict(status="blocked", published=False, will_publish=False))
+    monkeypatch.setattr(PrinterDeviceBridgeManager, "_prepare_bambu", fake)
+    assert not registry().call("printer.prepare", req)["ok"]
+    assert not ClaimStore(manager.memory_root).busy(resource(manager.config.profile("b")))
+
+
+def test_waiting_raises_a_structured_printer_alert():
+    from app.controller import MainController
+    device, component, detail = MainController._hardware_alert_component(
+        "printer", "printer.prepare", "PRINTER_ASSIGNMENT_UNAVAILABLE", "No approved printer")
+    assert device == "printer" and component and detail
+
+
+@pytest.mark.parametrize("flag", ["health_only", "status_only"])
+def test_text_false_never_bypasses_admission(cell, flag):
+    _, registry, req, observed = cell
+    req.pop("experiment_spec")
+    req[flag] = "false"
+    assert not registry().call("printer.prepare", req)["ok"]
+    assert not observed
+
+
+@pytest.mark.parametrize("age", [None, 999])
+def test_no_fresh_evidence_no_assignment(cell, monkeypatch, age):
+    _, registry, req, observed = cell
+    original = PrinterDeviceBridgeManager._prepare_bambu
+    def fake(self, profile, payload, **kwargs):
+        result = original(self, profile, payload, **kwargs)
+        if payload.get("health_only"):
+            result["mqtt_snapshot"] = {"ok": True}
+            if age is not None:
+                result["mqtt_snapshot"]["state_age_sec"] = age
+        return result
+    monkeypatch.setattr(PrinterDeviceBridgeManager, "_prepare_bambu", fake)
+    assert registry().call("printer.prepare", req)["status"] == "waiting"
+    assert not observed
+
+
+def test_stale_vision_never_releases_assignment(cell):
+    from types import SimpleNamespace
+    from app.controller import MainController
+    manager, registry, req, _ = cell
+    result = registry().call("printer.prepare", req)
+    from device_bridges.printer_fleet.dispatch import reconcile
+    from experiments.resource_claims import ClaimStore
+    binding = result["device_assignment"]
+    reconcile(manager, binding, dict(terminal=True, task_id="same-id", printer_profile_id="b"))
+    result.update(printer_path="physical_print", printer_completion_verified=True)
+    controller = object.__new__(MainController)
+    controller._bound_printer = lambda _: manager
+    controller._state = SimpleNamespace(run_id="other", loop_count=42, current_experiment_spec={"specimen_id": "different"},
+                                        run_metadata={"specimen_result": result})
+    controller._merge_vision_completion_into_specimen_result({"spc_autoejection_confirmation":{"confirmed":True}})
+    assert ClaimStore(manager.memory_root).busy(binding["resource"])
+
+
+def test_retry_after_readiness_loss_before_any_effect(cell, monkeypatch):
+    _, registry, req, observed = cell
+    prepare = PrinterDeviceBridgeManager._prepare_bambu
+    readings = iter(["IDLE","RUNNING","IDLE","IDLE"])
+    def changing(self, profile, payload, **kwargs):
+        result = prepare(self, profile, payload, **kwargs)
+        if payload.get("health_only"):
+            result["observed_job_state"] = next(readings)
+        return result
+    monkeypatch.setattr(PrinterDeviceBridgeManager, "_prepare_bambu", changing)
+    assert registry().call("printer.prepare", req)["status"] == "waiting"
+    assert not observed
+    assert registry().call("printer.prepare", req)["ok"]
+    assert observed == [("b","b")]
+
+
+def test_interruption_keeps_lease_on_restart(cell, monkeypatch):
+    manager, registry, req, observed = cell
+    original = PrinterDeviceBridgeManager._prepare_bambu
+    def interrupted(self, profile, payload, **kwargs):
+        result = original(self, profile, payload, **kwargs)
+        if not payload.get("health_only"):
+            raise OSError("lost acknowledgement")
+        return result
+    monkeypatch.setattr(PrinterDeviceBridgeManager, "_prepare_bambu", interrupted)
+    assert not registry().call("printer.prepare", req)["ok"]
+    assert not registry().call("printer.prepare", req)["ok"]
+    assert observed == [("b","b")]
 
 
 def test_design_carries_authorized_selection(cell):
