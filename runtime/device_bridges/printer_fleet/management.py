@@ -24,6 +24,16 @@ def change(manager, record, *, verify=False, connection=False):
             raise ValueError("Select an instance")
         return store.register(record)
     profile = manager.config.profile(key)
+    if profile.read_only:
+        # A local alias is not a change to the printer or its permissions.
+        if verify or connection or set(record) - {"profile_id", "revision", "protocol", "label"}:
+            raise Conflict("Read-only printer: only the registration name is editable")
+    if "read_only" in record:
+        raise Conflict("Cannot change read-only access through an instance edit")
+    if "label" in record:
+        record = {**record, "label": str(record["label"]).strip()}
+        if not record["label"]:
+            raise ValueError("Registration name required")
     adapter = adapter_for(profile.protocol)(profile.connection_memory_path)
     if verify:
         if not profile.enabled or not profile.station:
@@ -80,3 +90,36 @@ def save_policy(manager, key, mode, allowed):
     private_json(manager.config.connection_memory_path, dict(schema="printer_fleet_selection.v2",
                  active_profile_id=key, policy=mode, allowed_profile_ids=ids))
     return manager.for_profile(profile).fleet_payload()
+
+
+def observe(manager, key):
+    """Only subscribe to this device's report topic, without selecting it or publishing."""
+    from .bridge import normalize_bambu_report
+    profile = manager.config.profile(key)
+    if not profile.read_only:
+        raise ValueError("Select a read-only printer")
+    saved = adapter_for(profile.protocol)(profile.connection_memory_path).load()
+    auth = saved.get("auth") or {}
+    # Studio LAN certificates identify a printer, not a stable IP address.
+    pin = profile.connection_memory_path.with_name("peer.pem")
+    context = None
+    if saved.get("peer_pinned") or pin.exists():
+        import ssl
+        try:
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            context.check_hostname = False
+            context.load_verify_locations(cafile=str(pin))
+            context.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN
+        except (OSError, ValueError):
+            return dict(ok=False, profile_id=key, read_only=True, state="UNAVAILABLE",
+                        failure_code="INVALID_PRINTER_CERTIFICATE")
+    snapshot = manager.mqtt_client.read_snapshot(
+        tls_context=context, host=saved.get("host"), serial=saved.get("serial"),
+        username=auth.get("username", "bblp"), access_code=auth.get("access_code"),
+        timeout_sec=6, force_refresh=True, passive=True)
+    if not snapshot.get("ok"):
+        return dict(ok=False, profile_id=key, read_only=True, state="UNAVAILABLE",
+                    failure_code=snapshot.get("failure_code", "NO_REPORT"))
+    report = normalize_bambu_report(snapshot["report"])
+    return dict(ok=True, profile_id=key, read_only=True, state=report["state"],
+                received_at=snapshot["received_at"], progress_percent=report["job"]["progress_percent"])

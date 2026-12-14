@@ -202,11 +202,14 @@ Modification guide:
               <label>Assignment<select id="fleet-policy" class="text-input">
                 <option value="fixed">Fixed</option><option value="auto">Auto · approved printers</option>
               </select></label>
-              <label>Label<input id="fleet-label" class="text-input" maxlength="100" /></label>
+              <label>Registration name<input id="fleet-label" class="text-input" maxlength="100" /></label>
               <label>Pickup station<input id="fleet-station" class="text-input" maxlength="96" /></label>
               <label>Protocol<select id="fleet-protocol" class="text-input"><option value="bambu_lan_v1">Bambu LAN · MQTT / FTPS</option></select></label>
               <label>ActiveCam key<input id="fleet-camera" class="text-input" maxlength="96" value="wrist" /></label>
               <label>Priority<input id="fleet-priority" class="text-input" type="number" min="0" max="999" value="10" /></label>
+            </div>
+            <div id="fleet-access" hidden>
+              <label class="checkbox-line"><input id="fleet-read-only" type="checkbox" /> Read only · monitoring only</label>
             </div>
             <div id="fleet-allowed" hidden></div>
             <div class="button-row" style="flex-wrap:wrap">
@@ -217,6 +220,7 @@ Modification guide:
               <button id="fleet-disable" class="btn" type="button">Disable</button>
             </div>
             <div id="fleet-feedback" role="status" class="hint"></div>
+            <div id="fleet-observers"></div>
           </div>
           <div class="printer-subsection">
             <h3>LAN connection</h3>
@@ -230,8 +234,8 @@ Modification guide:
                 <input id="printer-connection-serial-input" class="text-input" value="" placeholder="20P..." />
               </label>
               <label>
-                Printer Name
-                <input id="printer-connection-printer-name-input" class="text-input" value="" placeholder="3DP-20P-425" />
+                Device name
+                <input id="printer-connection-printer-name-input" class="text-input" value="" placeholder="Name on the printer" />
               </label>
               <label>
                 Model
@@ -593,6 +597,6 @@ Modification guide:
     </main>
 
     <script src="/static/printer_video_visibility.js?v=20260923-reconnect-1" defer></script>
-    <script src="/static/printer.js?v=20261215-fleet" defer></script>
+    <script src="/static/printer.js?v=20261215-observers" defer></script>
   </body>
 </html>

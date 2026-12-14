@@ -451,10 +451,17 @@ let newInstance = false;
 let fleetGeneration = 0;
 const selectedInstance = () => lastFleetPayload.available_printers?.find(row => row.profile_id === fleetProfileInput.value);
 
+function registrationName(row, rows = lastFleetPayload.available_printers || []) {
+  const name = row.label || row.device_name || "Printer";
+  return rows.some(p => p.profile_id !== row.profile_id && p.label === name)
+    ? name + " · …" + row.profile_id.slice(-6) : name;
+}
+
 function showInstance() {
   const row = selectedInstance();
   if (!row) return;
   newInstance = false;
+  fleetField("access").hidden = true;
   fleetField("label").value = row.label;
   fleetField("station").value = row.station || "";
   fleetField("camera").value = row.camera_key || "wrist";
@@ -467,10 +474,73 @@ function showInstance() {
   btnConnectionSave.disabled = row.profile_id !== lastFleetPayload.active_profile_id;
 }
 
+function observerRow(row) {
+  const line = document.createElement("div");
+  line.className = "button-row";
+  line.style.flexWrap = "wrap";
+  const label = document.createElement("strong");
+  label.textContent = registrationName(row) + " · Read only";
+  const details = document.createElement("details");
+  const summary = document.createElement("summary");
+  summary.textContent = "Registration";
+  const device = document.createElement("div");
+  device.textContent = "Device name: " + (row.device_name || "—") + " · ID: " + row.profile_id;
+  const alias = document.createElement("input");
+  alias.className = "text-input";
+  alias.setAttribute("aria-label", "Registration name");
+  alias.value = row.label;
+  alias.maxLength = 100;
+  const rename = document.createElement("button");
+  rename.className = "btn";
+  rename.type = "button";
+  rename.textContent = "Save name";
+  rename.addEventListener("click", async () => {
+    rename.disabled = true;
+    try {
+      await apiJson("/api/printer/fleet/instances", {method:"POST", body:JSON.stringify({
+        profile_id:row.profile_id, revision:row.revision, label:alias.value.trim()
+      })});
+      await refreshFleet();
+    } catch (err) {
+      status.textContent = err.message;
+    } finally {
+      rename.disabled = false;
+    }
+  });
+  details.append(summary, device, alias, rename);
+  const status = document.createElement("span");
+  status.setAttribute("role", "status");
+  const refresh = document.createElement("button");
+  refresh.type = "button";
+  refresh.className = "btn";
+  refresh.textContent = "Refresh status";
+  refresh.addEventListener("click", async () => {
+    refresh.disabled = true;
+    status.textContent = "Listening…";
+    try {
+      const data = await apiJson("/api/printer/fleet/" + encodeURIComponent(row.profile_id) + "/observe");
+      if (!data.ok || data.profile_id !== row.profile_id) {
+        status.textContent = "No report";
+      } else {
+        status.textContent = data.state + (data.progress_percent != null ? " · " + data.progress_percent + "%" : "");
+        if (data.received_at) status.textContent += " · " + new Date(data.received_at).toLocaleTimeString();
+      }
+    } catch {
+      status.textContent = "Status unavailable";
+    } finally {
+      refresh.disabled = false;
+    }
+  });
+  line.append(label, refresh, status, details);
+  return line;
+}
+
 function renderPolicy(data) {
+  const observers = data.available_printers.filter(row => row.read_only);
+  fleetField("observers").replaceChildren(...observers.map(observerRow));
   fleetField("policy").value = data.policy || "fixed";
   fleetField("allowed").hidden = data.policy !== "auto";
-  fleetField("allowed").replaceChildren(...data.available_printers.map(row => {
+  fleetField("allowed").replaceChildren(...data.available_printers.filter(row => !row.read_only).map(row => {
     const label = document.createElement("label");
     const check = document.createElement("input");
     check.type = "checkbox";
@@ -479,7 +549,7 @@ function renderPolicy(data) {
     check.checked = !check.disabled && !!data.allowed_profile_ids?.includes(row.profile_id);
     label.style.cssText = "display:flex;align-items:center;gap:8px;padding:4px 0";
     check.style.width = "auto";
-    label.append(check, document.createTextNode(" " + row.label + " · " + row.profile_id.slice(-6)));
+    label.append(check, document.createTextNode(" " + registrationName(row)));
     return label;
   }));
   showInstance();
@@ -489,7 +559,7 @@ async function changeInstance(action) {
   try {
     const row = selectedInstance();
     if (newInstance && action !== "edit") throw Error("Save the new printer first.");
-    const data = newInstance ? { ...readConnection(), protocol: fleetField("protocol").value }
+    const data = newInstance ? { ...readConnection(), protocol: fleetField("protocol").value, read_only: fleetField("read-only").checked }
       : { profile_id: row.profile_id, revision: row.revision };
     if (action === "edit") Object.assign(data, {label: fleetField("label").value.trim(),
       station: fleetField("station").value.trim(), priority: Number(fleetField("priority").value)});
@@ -509,6 +579,10 @@ async function changeInstance(action) {
     connectionAccessCodeInput.value = "";
     await refreshFleet();
     if (wasNew) await refreshConnection();
+    if (data.read_only) {
+      fleetField("feedback").textContent = "Registered for monitoring only.";
+      return;
+    }
     fleetProfileInput.value = saved.profile_id;
     showInstance();
     fleetField("feedback").textContent = wasNew ? "Registered. Apply to use this printer." : action === "verify" ? "Verified" : "Saved";
@@ -526,6 +600,8 @@ fleetField("new").addEventListener("click", () => {
   if (newInstance) { window.location.reload(); return; }
   fleetGeneration++;
   newInstance = true;
+  fleetField("access").hidden = false;
+  fleetField("read-only").checked = false;
   fillConnection({});
   connectionAccessCodeInput.value = "";
   fleetField("label").value = "";
@@ -558,25 +634,25 @@ function renderFleet(data) {
   const activeProfileId = merged.active_profile_id || selected.profile_id || "";
   if (checkedPublishTarget && (selected.profile_id !== publishTarget().printer ||
       checkedPublishTarget !== JSON.stringify(publishTarget()))) setPublishEvidence(false);
-  const printers = Array.isArray(merged.available_printers) ? merged.available_printers : [];
+  const printers = Array.isArray(merged.available_printers) ? merged.available_printers.filter(row => !row.read_only) : [];
   if (fleetProfileInput && printers.length) {
     const current = fleetProfileInput.value || activeProfileId;
     fleetProfileInput.innerHTML = printers
       .map((item) => {
         const id = escapeHtml(item.profile_id || "");
-        const label = escapeHtml(`${item.label || item.profile_id || "Printer"} · ${item.profile_id.slice(-6)}${item.enabled ? "" : " (off)"}`);
+        const label = escapeHtml(`${registrationName(item, merged.available_printers)}${item.enabled ? "" : " (off)"}`);
         return `<option value="${id}">${label}</option>`;
       })
       .join("");
     fleetProfileInput.value = printers.some((item) => item.profile_id === current) ? current : activeProfileId;
   }
   if (fleetSummary) {
-    const provider = selected.provider || merged.provider || "unknown";
-    fleetSummary.textContent = `${activeProfileId || "not selected"} · ${provider} · auto-switch=${merged.automatic_fallback ? "on" : "off"}`;
+    fleetSummary.textContent = activeProfileId
+      ? `${registrationName(selected)} · ${selected.protocol || "Printer"} · auto-switch=${merged.policy === "auto" ? "on" : "off"}`
+      : "Not selected";
   }
   if (fleetDetail) {
-    const names = printers.map((item) => `${item.label || item.profile_id}${item.profile_id === activeProfileId ? " [active]" : ""}`).join(" / ");
-    fleetDetail.textContent = names || "No selectable printer profiles reported.";
+    fleetDetail.textContent = activeProfileId ? `Device name: ${selected.device_name || "—"} · ID: ${activeProfileId}` : "No active printer.";
   }
 }
 

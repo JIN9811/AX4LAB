@@ -182,3 +182,98 @@ def test_verify_requires_separate_pickup_confirmation(fleet, monkeypatch):
     assert client.post(url, json=payload).status_code == 400
     assert client.post(url, json=dict(payload, route_confirmed=True, camera_key="cam2")).is_success
     assert manager().config.profile(key).camera_key == "cam2"
+
+
+def observer(client):
+    response = client.post("/api/printer/fleet/instances", json=dict(
+        protocol="bambu_lan_v1", label="Monitor", serial="OBS01", host="192.0.2.14",
+        access_code="private-key", read_only=True, enabled=True))
+    assert response.is_success
+    return response.json()["profile_id"]
+
+
+def test_observer_cannot_be_selected_promoted_or_bound(fleet):
+    client, manager = fleet
+    before = manager().fleet_selection()[0].profile_id
+    key = observer(client)
+    fleet_data = client.get("/api/printer/fleet").json()
+    row = next(p for p in fleet_data["available_printers"] if p["profile_id"] == key)
+    assert row.get("read_only") and not row["enabled"] and not row["verified"]
+    assert "private-key" not in repr(fleet_data)
+    for payload in [dict(profile_id=key), dict(profile_id=before, policy="auto", allowed_profile_ids=[before, key])]:
+        assert client.post("/api/printer/fleet", json=payload).status_code == 400
+    for route in ["instances", "verify"]:
+        assert client.post("/api/printer/fleet/" + route, json=dict(profile_id=key, revision=1,
+            enabled=True, read_only=False, route_confirmed=True, station="cell")).status_code == 409
+    target = manager()
+    with pytest.raises(ValueError):
+        target.for_profile(target.config.profile(key))
+    with pytest.raises(ValueError):
+        target.prepare({"printer_profile_id": key, "runtime_mode": "test"})
+    assert manager().fleet_selection()[0].profile_id == before
+
+
+def test_bad_local_observer_pin_fails_before_any_connection(fleet, monkeypatch):
+    from device_bridges.printer_fleet import bridge
+    from types import SimpleNamespace
+    client, manager = fleet
+    key = observer(client)
+    pin = manager().config.profile(key).connection_memory_path.with_name("peer.pem")
+    pin.write_text("not a certificate")
+    def no_network(*a, **kw):
+        pytest.fail("bad pin must block the connection")
+    monkeypatch.setattr(bridge, "mqtt", SimpleNamespace(Client=no_network))
+    result = client.get("/api/printer/fleet/" + key + "/observe")
+    assert result.json()["failure_code"] == "INVALID_PRINTER_CERTIFICATE"
+
+
+def test_registration_name_is_not_device_name_or_dispatch_identity(fleet):
+    client, manager = fleet
+    result = client.post("/api/printer/fleet/instances", json=dict(
+        protocol="bambu_lan_v1", printer_name="Studio desk", serial="TEST2", host="192.0.2.4",
+        read_only=True, access_code="private"))
+    assert result.is_success
+    key = result.json()["profile_id"]
+    def get_row():
+        return next(p for p in client.get("/api/printer/fleet").json()["available_printers"]
+                    if p["profile_id"] == key)
+    assert get_row()["label"] == "Studio desk"
+    saved_path = manager().config.profile(key).connection_memory_path
+    before = saved_path.read_bytes()
+    change = dict(profile_id=key, revision=1, label="North")
+    assert client.post("/api/printer/fleet/instances", json=change).is_success
+    row = get_row()
+    assert row["device_name"] == "Studio desk" and row["label"] == "North" and row["read_only"]
+    assert saved_path.read_bytes() == before
+    assert client.post("/api/printer/fleet/instances", json=change).status_code == 409
+    assert client.post("/api/printer/fleet/instances", json={**change,"revision":2,"enabled":True}).status_code == 409
+
+
+def test_observe_is_passive_redacted_and_does_not_switch(fleet, monkeypatch):
+    from types import SimpleNamespace
+    from device_bridges.printer_fleet import bridge
+    client, manager = fleet
+    key = observer(client)
+    before = manager().fleet_selection()[0].profile_id
+    class Radio:
+        def __init__(self, *args, **kwargs): pass
+        def username_pw_set(self, *args): pass
+        def tls_set(self, **kwargs): pass
+        def tls_insecure_set(self, value): pass
+        def connect(self, host, port, **kwargs):
+            assert host == "192.0.2.14"
+        def loop_start(self): self.on_connect(self, None, {}, 0)
+        def subscribe(self, topic, **kwargs):
+            assert topic == "device/OBS01/report"
+            self.on_message(self, None, SimpleNamespace(topic=topic, payload=(
+                b'{"print":{"gcode_state":"RUNNING","mc_percent":42,"subtask_name":"private-file"}}')))
+        def publish(self, *args, **kwargs): pytest.fail("A read-only observer must never publish")
+        def disconnect(self): pass
+        def loop_stop(self): pass
+    monkeypatch.setattr(bridge, "mqtt", SimpleNamespace(Client=Radio))
+    result = client.get("/api/printer/fleet/" + key + "/observe")
+    assert result.status_code == 200
+    assert result.json()["state"] == "RUNNING" and result.json()["progress_percent"] == 42
+    assert not any(word in result.text for word in ["private", "192.0.2.", "OBS01"])
+    assert client.get("/api/printer/fleet/" + before + "/observe").status_code == 400
+    assert manager().fleet_selection()[0].profile_id == before

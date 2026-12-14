@@ -125,6 +125,8 @@ class PrinterProfile:
     camera_key: str = "wrist"
     revision: int = 1
     verified: bool = False
+    read_only: bool = False
+    device_name: str = ""
 
     @classmethod
     def from_dict(cls, profile_id: str, raw: dict[str, Any], *, repo_root: Path, paths: RuntimePaths | None = None) -> "PrinterProfile":
@@ -139,13 +141,14 @@ class PrinterProfile:
         if profile_id == "bambulab_x2d_lab_01":
             default = root / "bambu_connection.json"
         memory = _resolve_path(raw.get("connection_memory_path") or default, repo_root=repo_root)
+        read_only = _as_bool(raw.get("read_only"), False)
         return cls(
             profile_id=str(profile_id),
             provider=provider, protocol=protocol, station=str(raw.get("station", "")).strip(),
             camera_key=str(raw.get("camera_key") or "wrist").strip(),
-            revision=int(raw.get("revision", 1)), verified=raw.get("verified") is True,
+            revision=int(raw.get("revision", 1)), verified=not read_only and raw.get("verified") is True,
             label=str(raw.get("label") or profile_id),
-            enabled=_as_bool(raw.get("enabled"), True),
+            read_only=read_only, enabled=not read_only and _as_bool(raw.get("enabled"), True),
             connection_memory_path=memory,
             capabilities=dict(raw.get("capabilities", {})) if isinstance(raw.get("capabilities"), dict) else {},
             priority=int(raw.get("priority", 0) or 0),
@@ -156,8 +159,8 @@ class PrinterProfile:
             "profile_id": self.profile_id,
             "provider": self.provider, "protocol": self.protocol, "station": self.station, "camera_key": self.camera_key,
             "priority": self.priority, "revision": self.revision, "verified": self.verified,
-            "label": self.label,
-            "enabled": self.enabled,
+            "label": self.label, "device_name": self.device_name,
+            "enabled": self.enabled, "read_only": self.read_only,
             "capabilities": self.capabilities,
         }
 
@@ -1506,6 +1509,9 @@ class BambuBridgeConfig:
                 item = {**item, "capabilities": dict(item.get("capabilities") or
                         cls._default_profiles(root, paths=paths)["bambulab_x2d_lab_01"].capabilities)}
             profiles[key] = PrinterProfile.from_dict(key, item, repo_root=root, paths=paths)
+        for profile in profiles.values():
+            saved = adapter_for(profile.protocol)(profile.connection_memory_path).load()
+            profile.device_name = str(saved.get("printer_name") or "").strip()
         default_profile_id = str(printer.get("default_profile_id") or next(iter(profiles)))
         if default_profile_id not in profiles:
             raise ValueError("Unknown default printer ID")
@@ -2550,6 +2556,8 @@ class BambuMqttReportClient:
         access_code: str,
         timeout_sec: float,
         force_refresh: bool = False,
+        passive: bool = False,
+        tls_context: ssl.SSLContext | None = None,
     ) -> dict[str, Any]:
         if mqtt is None:
             return {"ok": False, "failure_code": "PAHO_MQTT_NOT_INSTALLED"}
@@ -2590,6 +2598,8 @@ class BambuMqttReportClient:
                 event.set()
                 return
             client.subscribe(report_topic, qos=0)
+            if passive:
+                return
             pushall = {"pushing": {"sequence_id": "1", "command": "pushall"}, "user_id": "atr"}
             client.publish(request_topic, json.dumps(pushall), qos=0)
 
@@ -2600,14 +2610,20 @@ class BambuMqttReportClient:
                 result.update({"ok": False, "failure_code": "BAMBU_MQTT_REPORT_PARSE_FAILED", "error": str(exc)})
                 event.set()
                 return
+            if passive and (msg.topic != report_topic or not isinstance(payload, dict)
+                            or not isinstance(payload.get("print"), dict)):
+                return
             result.update({"ok": True, "topic": msg.topic, "report": payload, "received_at": _utc_now()})
             event.set()
 
         client.on_connect = on_connect
         client.on_message = on_message
         client.username_pw_set(username, access_code)
-        client.tls_set(cert_reqs=ssl.CERT_NONE)
-        client.tls_insecure_set(True)
+        if tls_context is not None:
+            client.tls_set_context(tls_context)
+        else:
+            client.tls_set(cert_reqs=ssl.CERT_NONE)
+            client.tls_insecure_set(True)
         try:
             client.connect(host, self.config.mqtt.port, keepalive=30)
             client.loop_start()
@@ -3366,6 +3382,8 @@ class PrinterDeviceBridgeManager:
         return PrinterFleetMemory(self.config.connection_memory_path)
 
     def for_profile(self, profile):
+        if profile.read_only:
+            raise ValueError("Read-only printer cannot be bound")
         scoped = copy.copy(self)
         scoped._bound_profile = profile
         return scoped

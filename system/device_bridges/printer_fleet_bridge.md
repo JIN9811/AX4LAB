@@ -48,6 +48,10 @@ Main GUI: **3D Printer · Workspace** opens the printer workspace in a separate 
 | Implementation | [Printer tools](../../runtime/mcp_tools/printer_tools.py) |
 | Verification | [Recorded scope and evidence](#current-verification) · 2026-08-09 |
 
+## Instance identity and monitoring
+
+The API separates `device_name` (connection field `printer_name`), local registration name `label`, and immutable `profile_id`. The ID, not either name, selects a profile. Register with `read_only: true` to exclude an instance from dispatch and verification. Its only editable field is the local alias. `GET /api/printer/fleet/{profile_id}/observe` subscribes to reports without MQTT publishing and returns only a status summary. This is an application boundary, not a firmware permission.
+
 ## Summary
 
 The Printer Fleet boundary chooses one configured printer profile and routes

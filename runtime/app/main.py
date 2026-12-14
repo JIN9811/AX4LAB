@@ -1364,6 +1364,7 @@ class PrinterConnectionRequest(BaseModel):
 
 
 class FleetInstanceRequest(PrinterConnectionRequest):
+    read_only: bool = False
     profile_id: str = ""
     protocol: Literal["bambu_lan_v1"] = "bambu_lan_v1"
     label: str = Field(default="", max_length=100)
@@ -15231,6 +15232,15 @@ def _edit_instance(req, *, verify=False, connection=False):
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except (ValueError, KeyError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/printer/fleet/{profile_id}/observe")
+async def get_printer_observation(profile_id: str):
+    from device_bridges.printer_fleet.management import observe
+    try:
+        return await asyncio.to_thread(observe, _fleet_editor(), profile_id)
+    except (KeyError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="Select a read-only printer") from exc
 
 
 @app.post("/api/printer/fleet/instances")

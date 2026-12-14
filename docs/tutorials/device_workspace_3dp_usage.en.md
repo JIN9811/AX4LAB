@@ -37,10 +37,12 @@ configuration save was triggered for these screenshots.
 
 ## Step 1 — Select the intended printer
 
-Open **Printer fleet**. A label helps you recognize a machine. Its ID selects the instance; **Protocol** selects the adapter.
+Open **Printer fleet**. **Device name** is the name on the printer. **Registration name** is a local alias, initially the device name if left blank. The stable ID binds a job to one printer; **Protocol** selects the adapter.
+
+For monitoring only, choose **New printer → Read only** before saving. **Refresh status** listens for a LAN report without selecting the printer or issuing commands. The local alias is editable under **Registration**. Read-only devices cannot be enabled for printing or assigned automatically. This restriction applies in AX4LAB; it does not change the printer’s LAN credentials.
 
 1. For an existing printer, choose its ID and click **Apply**. Check its serial before changing the LAN connection. A blank access code retains the saved secret.
-2. For another printer, choose **New printer**. Enter its label, pickup station, priority, host, serial and access code. Choose **Bambu LAN · MQTT / FTPS** for a compatible device, then **Save details**. Never duplicate a serial or reuse an address.
+2. For another printer, choose **New printer**. Enter its registration name, pickup station, priority, host, serial and access code. Choose **Bambu LAN · MQTT / FTPS** for a compatible device, then **Save details**. Never duplicate a serial or reuse an address.
 3. Confirm the printer's LAN and developer settings locally. Save the connection and enter the **ActiveCam key** used by the experiment (default: `wrist`). Choose **Verify** and confirm the actual pickup station, robot route and camera for that ID. The connection test reads telemetry; it does not operate equipment or approve printing.
 4. Keep **Fixed** for one printer. To let AX4LAB choose, use **Auto · approved printers**, check only verified printers serving the same pickup station (including the selected printer) and click **Apply**. Use the same station only if the actual camera and pickup route are shared.
 5. Check placement and print settings separately on each instance. Approve the experiment after configuring the fleet. Changing the eligible set or its configuration requires fresh approval.

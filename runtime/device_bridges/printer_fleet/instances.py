@@ -95,14 +95,16 @@ class InstanceStore:
     def register(self, record: dict) -> str:
         protocol = record.get("protocol")
         adapter = adapter_for(protocol)
-        label = str(record.get("label") or "").strip()
+        label = str(record.get("label") or "").strip() or str(record.get("printer_name") or "").strip()
         if not label or len(label) > 100:
             raise ValueError("Printer label required")
         key = "printer_" + uuid.uuid4().hex[:16]
         with self.locked():
             rows = self.records()
             self.validate_unique(record)
-            rows[key] = dict(profile_id=key, label=label, protocol=protocol, enabled=True,
+            read_only = record.get("read_only") is True
+            rows[key] = dict(profile_id=key, label=label, protocol=protocol,
+                             read_only=read_only, enabled=not read_only,
                              verified=False, revision=1, station=str(record.get("station") or "").strip(),
                              priority=int(record.get("priority", 10)))
             adapter(self.path(key)).save_from_payload(record)
