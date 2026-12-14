@@ -23,6 +23,7 @@ from __future__ import annotations
 from utils.specimen_placement import normalize_placement, placement_area, placement_from_payload, preflight_placement, requested_center, validate_sliced_placement
 from utils.bambu_material_priority import load_priority, select_material, bind_artifact, material_artifact_path
 from utils.runtime_paths import RuntimePaths
+from .instances import LAN, InstanceStore, adapter_for, checked_id, private_json
 from utils.printer_profile import load_prusa_print_profile, normalize_prusa_print_profile, print_start_calibration_options, normalize_print_start_settings
 from device_bridges.printer_fleet.slicer_profiles import resolve_profile, scale_xy_process_profile
 
@@ -119,16 +120,30 @@ class PrinterProfile:
     connection_memory_path: Path = DEFAULT_BAMBU_MEMORY
     capabilities: dict[str, Any] = field(default_factory=dict)
     priority: int = 0
+    protocol: str = LAN
+    station: str = ""
+    revision: int = 1
+    verified: bool = False
 
     @classmethod
     def from_dict(cls, profile_id: str, raw: dict[str, Any], *, repo_root: Path, paths: RuntimePaths | None = None) -> "PrinterProfile":
         if paths is not None and Path(repo_root).resolve() != paths.repository_root:
             raise ValueError("repo_root contradicts paths.repository_root")
-        provider = str(raw.get("provider") or profile_id or "bambulab_x2d").strip()
-        memory = _resolve_path(raw.get("connection_memory_path") or (paths.memory_root / "bambu_connection.json" if paths is not None else DEFAULT_BAMBU_MEMORY), repo_root=repo_root)
+        checked_id(profile_id)
+        provider = str(raw.get("provider") or "bambulab_x2d")
+        protocol = str(raw.get("protocol") or (LAN if provider == "bambulab_x2d" else ""))
+        if protocol:
+            adapter_for(protocol)
+            provider = "bambulab_x2d"
+        root = paths.memory_root if paths else repo_root / "memory"
+        default = root / "printers" / profile_id / "connection.json"
+        if profile_id == "bambulab_x2d_lab_01":
+            default = root / "bambu_connection.json"
+        memory = _resolve_path(raw.get("connection_memory_path") or default, repo_root=repo_root)
         return cls(
             profile_id=str(profile_id),
-            provider=provider,
+            provider=provider, protocol=protocol, station=str(raw.get("station", "")),
+            revision=int(raw.get("revision", 1)), verified=raw.get("verified") is True,
             label=str(raw.get("label") or profile_id),
             enabled=_as_bool(raw.get("enabled"), True),
             connection_memory_path=memory,
@@ -139,7 +154,8 @@ class PrinterProfile:
     def redacted(self) -> dict[str, Any]:
         return {
             "profile_id": self.profile_id,
-            "provider": self.provider,
+            "provider": self.provider, "protocol": self.protocol, "station": self.station,
+            "priority": self.priority, "revision": self.revision, "verified": self.verified,
             "label": self.label,
             "enabled": self.enabled,
             "capabilities": self.capabilities,
@@ -1479,7 +1495,12 @@ class BambuBridgeConfig:
         if not profiles:
             profiles = cls._default_profiles(root, paths=paths)
 
-        default_profile_id = str(printer.get("default_profile_id") or printer.get("provider") or "bambulab_x2d_lab_01")
+        store = InstanceStore(paths.memory_root if paths else root / "memory", profiles)
+        for key, item in store.records().items():
+            if key in profiles:
+                continue
+            profiles[key] = PrinterProfile.from_dict(key, item, repo_root=root, paths=paths)
+        default_profile_id = str(printer.get("default_profile_id") or "bambulab_x2d_lab_01")
         if default_profile_id == "bambulab_x2d":
             default_profile_id = "bambulab_x2d_lab_01"
         if default_profile_id == "prusa_mk4s":
@@ -1623,12 +1644,7 @@ class BambuConnectionMemory:
             },
             "updated_at": _utc_now(),
         }
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
-        try:
-            os.chmod(self.path, 0o600)
-        except OSError:
-            pass
+        private_json(self.path, record)
 
 
 class BambuAutoejectionMemory:
@@ -3374,11 +3390,19 @@ class PrinterDeviceBridgeManager:
         self.fleet_memory().save(profile_id, profiles=self.config.profiles)
         return self.fleet_payload()
 
+    def profile_root(self, profile=None) -> Path:
+        selected = profile or self.fleet_selection()[0]
+        if selected.connection_memory_path == self.memory_root / "bambu_connection.json":
+            return self.memory_root
+        return self.memory_root / "printers" / checked_id(selected.profile_id)
+
     def autoejection_memory(self) -> BambuAutoejectionMemory:
-        return BambuAutoejectionMemory(self.config.autoejection_memory_path, paths=self.paths)
+        root = self.profile_root()
+        path = self.config.autoejection_memory_path if root == self.memory_root else root / "bambu_autoejection.json"
+        return BambuAutoejectionMemory(path, paths=self.paths)
 
     def bed_clear_memory(self) -> BambuBedClearMemory:
-        return BambuBedClearMemory(self.memory_root / "bambu_bed_clear_evidence.json")
+        return BambuBedClearMemory(self.profile_root() / "bambu_bed_clear_evidence.json")
 
     def autoejection_config(self) -> AutoEjectionConfig:
         return self.autoejection_memory().config_with_defaults(self.config.autoejection)
@@ -3907,31 +3931,6 @@ class PrinterDeviceBridgeManager:
         requested = str(payload.get("printer_profile_id") or "").strip()
         if requested:
             return self.config.profile(requested), "explicit_profile_id"
-        hinted = " ".join(
-            str(payload.get(key) or "").strip().lower()
-            for key in ("printer_provider", "provider", "printer_model", "printer_profile")
-            if payload.get(key)
-        )
-        if hinted:
-            for profile in self.config.profiles.values():
-                needles = {
-                    profile.profile_id.lower(),
-                    profile.provider.lower(),
-                    profile.label.lower(),
-                }
-                capability_profile = str(profile.capabilities.get("printer_profile") or "").strip().lower()
-                if capability_profile:
-                    needles.add(capability_profile)
-                if any(needle and needle in hinted for needle in needles):
-                    return profile, "explicit_profile_hint"
-            if "prusa" in hinted:
-                for profile in self.config.profiles.values():
-                    if profile.provider == "prusa_mk4s":
-                        return profile, "explicit_profile_hint"
-            if "bambu" in hinted or "x2d" in hinted:
-                for profile in self.config.profiles.values():
-                    if profile.provider == "bambulab_x2d":
-                        return profile, "explicit_profile_hint"
         return self.fleet_selection()
 
     def _selected_printer_payload(self, profile: PrinterProfile, reason: str) -> dict[str, Any]:

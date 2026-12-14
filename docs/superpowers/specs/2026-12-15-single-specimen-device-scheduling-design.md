@@ -1,12 +1,12 @@
 <!-- atr-doc
 doc_type: design
 subtype: architecture
-status: review
+status: active
 authority: proposal
 audience: [developer, operator]
 scope: [runtime, device_bridges, module_contracts, live_gui]
 summary: Route a single specimen through protocol-compatible, individually identified resources without changing the experiment graph.
-decision_status: proposed
+decision_status: approved
 related_docs: [system/modularity.md, system/standards/operator_interaction.md]
 supersedes: []
 -->
@@ -15,7 +15,7 @@ supersedes: []
 
 ## Summary
 
-Select the installed adapter by protocol, bind an individual device by ID and keep that choice for a specimen's work on that device. This proposal is awaiting operator review.
+Select the installed adapter by protocol, bind an individual device by ID and keep that choice for a specimen's work on that device. Approved design; not a deployment record.
 
 ## Problem
 
@@ -39,7 +39,7 @@ The fleet selector in `runtime/device_bridges/printer_fleet/bridge.py` accepts a
 
 ## Decision
 
-Use the third approach. Fixed by default and opt-in Auto are proposed policies, not implicit permission to dispatch.
+Use the third approach. Fixed by default and opt-in Auto are selection policies, not implicit permission to dispatch.
 
 ## Architecture and Contracts
 
@@ -80,11 +80,11 @@ Preserve the existing supported printer ID and privately migrate its validated p
 
 ## Open Questions
 
-Review the proposed Fixed default and opt-in Auto policy. The builder chooses storage internals, API spelling, view placement within existing workspaces and adapter-specific freshness limits using existing monitoring timeouts. Document these choices, registration, selection and reconciliation in the maintained guides before release.
+The builder chooses storage internals, API spelling, view placement within existing workspaces and adapter-specific freshness limits using existing monitoring timeouts. Document these choices, registration, selection and reconciliation in the maintained guides before release.
 
 ## Related Evidence and Plan
 
-The offline predecessor-receipt logic is described in [schedule replay](../../../runtime/experiments/disconnected_lab/SCHEDULE.md). The live implementation plan follows design approval.
+The offline predecessor-receipt logic is described in [schedule replay](../../../runtime/experiments/disconnected_lab/SCHEDULE.md). See the [implementation plan](../plans/2026-12-15-single-specimen-device-scheduling.md).
 
 ## Limitations and Known Gaps
 
@@ -92,7 +92,7 @@ One configured connection does not validate the second printer's capabilities or
 
 ## Verification
 
-2026-12-15: read-only source and registration review plus an independent design review. Runtime tests and deployment are pending.
+2026-12-15: read-only source and registration review, independent design review and operator approval of the design. Runtime tests and deployment are pending.
 
 ## Related Documents
 

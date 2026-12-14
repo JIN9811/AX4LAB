@@ -30,6 +30,7 @@ devices:
     connection_memory_path: memory/printer_fleet.json
     profiles:
       bambulab_x2d_lab_01:
+        protocol: bambu_lan_v1
         provider: bambulab_x2d
         label: Bambu Lab X2D - Lab 01
         enabled: true
