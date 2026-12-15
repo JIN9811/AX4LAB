@@ -218,7 +218,7 @@ class EquipmentRuntimeService:
             finally:
                 fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
 
-    def claim_dispatch(self, *, run_id, specimen_id, sequence_id, profile_id, mode, command):
+    def claim_dispatch(self, *, run_id, specimen_id, sequence_id, profile_id, mode, command, lookup_only=False):
         """Claim one transport operation. A lost reply leaves a non-repeatable claim."""
         identity = {key: _safe_identity(value, key) for key, value in (
             ("run_id", run_id), ("experiment_id", run_id), ("specimen_id", specimen_id),
@@ -236,6 +236,8 @@ class EquipmentRuntimeService:
                 if existing.get("command_digest") != command_digest:
                     raise EquipmentDispatchConflict(execution_id)
                 return existing, False
+            if lookup_only:
+                return None, False
             state = _new_execution(execution_id, identity, profile_id, mode,
                                    {"worker_id": "windows_pyautogui"},
                                    {"type": "program", "program_id": command.get("program_id")},

@@ -32,7 +32,15 @@ def prepare_service(provider, payload):
         raise PermissionError("RS startup is not bound to this run")
     _startup.set(None)
     grant[2]()  # Recheck after acquiring the robot queue lock.
-    return provider.prepare_service(grant[1])
+    cell, entry = task_console._reserve("rs.service.start")
+    try:
+        grant[2]()  # Revalidate if a different process held SQLite first.
+    except Exception:
+        cell.record_manual(entry, {"not_dispatched": True})
+        raise
+    result = provider.prepare_service(grant[1])
+    cell.record_manual(entry, result, synchronous=True)
+    return result
 
 
 class Binding(task_console.RunRequest):

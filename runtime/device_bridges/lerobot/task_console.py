@@ -65,15 +65,70 @@ def _response(response: httpx.Response, *, command: bool = False) -> dict:
     raise HTTPException(503, "B601 task console unavailable")
 
 
+def _workcell():
+    from app.main import RUNTIME_PATHS
+    from experiments.workcell import Workcell
+    return Workcell(RUNTIME_PATHS.memory_root)
+
+
+def _reserve(action):
+    from experiments.workcell import Busy
+    cell = _workcell()
+    try:
+        return cell, cell.begin_manual(action)
+    except Busy as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+async def manual_request(transport, method, path, **kwargs):
+    """Only HTTP operator routes use this wrapper. Graph calls already own a ticket."""
+    name = path.split("?")[0]
+    if kwargs.get("target", "physical") != "physical":
+        return await transport.request(method, path, **kwargs)
+    entry = None
+    if method == "POST" and name == "/runs":
+        cell, entry = _reserve("rs.run.start")
+    elif method == "POST" and name in {"/mtc/recover", "/recovery/start"}:
+        cell, entry = _reserve("rs.recovery.start")
+    try:
+        result = await transport.request(method, path, **kwargs)
+    except HTTPException as exc:
+        # Only session setup errors prove the command was not sent.
+        if entry and exc.status_code in {502, 503}:
+            cell.record_manual(entry, {"not_dispatched": True})
+        raise
+    if entry and result.status_code in {400, 403, 404, 409, 422}:
+        cell.record_manual(entry, {"not_dispatched": True})
+    elif 200 <= result.status_code < 300 and (entry or name.startswith("/runs") or name == "/recovery"):
+        try:
+            data = result.as_httpx().json()
+        except ValueError:
+            return result
+        if name == "/mtc/recover" and isinstance(data, dict):
+            cell.record_manual(entry, {"ok": (data.get("recovery") or {}).get("motion_executed") is False},
+                               synchronous=True)
+        elif name == "/recovery":
+            _workcell().observe_manual("rs.recovery.status", data)
+        elif entry:
+            cell.record_manual(entry, data, synchronous=name != "/runs")
+        elif isinstance(data, dict):
+            rows = data.get("runs") if name == "/runs" else [data]
+            for row in rows if isinstance(rows, list) else []:
+                if isinstance(row, dict) and row.get("id"):
+                    if row.get("status") in {"SUCCEEDED", "CANCELED", "CANCELLED"} and _workcell().observe_manual("rs.run.status", row):
+                        break
+    return result
+
+
 async def _read(path: str, *, params: dict[str, str] | None = None) -> dict:
     query = '?' + str(httpx.QueryParams(params)) if params else ''
-    result = await ConsoleTransport(_client).request('GET', path + query)
+    result = await manual_request(ConsoleTransport(_client), 'GET', path + query)
     return _response(result.as_httpx())
 
 
 async def _command(request: Request, path: str, payload: dict) -> dict:
     _local_operator(request)
-    result = await ConsoleTransport(_client).request('POST', path, json_body=payload)
+    result = await manual_request(ConsoleTransport(_client), 'POST', path, json_body=payload)
     return _response(result.as_httpx(), command=True)
 
 

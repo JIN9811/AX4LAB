@@ -2789,6 +2789,7 @@ class MainController(PlanningDisplay):
 
     def _execution_context_for_owner(self, agent_name: str, stage: Stage) -> AgentContext | ModuleRuntimeContext:
         """Return the run-pinned module config for planning-side owner calls."""
+        from agents.module_discovery import bound_owner
         self._run_owner_catalog()
         module = getattr(self, "_execution_owner_modules", {}).get(agent_name)
         if not isinstance(module, dict) or not isinstance(self._deps.agent_context, AgentContext):
@@ -2801,6 +2802,7 @@ class MainController(PlanningDisplay):
             execution_event_emitter=self._emit_agent_execution_event,
             is_current_state=lambda s: s is self._state,
             current_module=lambda: self._execution_owner_modules.get(agent_name),
+            bound_owner=bound_owner(self._deps.agent_registry, agent_name),
         )
 
     async def _activate_captured_setup(self, store: SetupStore | None, proposal_ids: list[str]) -> dict | None:

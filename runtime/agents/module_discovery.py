@@ -39,3 +39,10 @@ def installed_contracts():
         if module.owner is not None:
             owners[module.module_id] = module.owner
     return MappingProxyType(owners)
+
+
+def bound_owner(registry, agent_name):
+    """An editable parent ID is not an agent's installed identity."""
+    lookup = getattr(registry, "module_for_agent", None)
+    module = lookup(agent_name) if callable(lookup) and agent_name else None
+    return getattr(module, "module_id", None)

@@ -53256,8 +53256,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "3da5cdeffaa577b554222ea3fb9249b7e229edc8bf2827368a051386b05722b3",
-          "size": 1749,
+          "sha256": "bffb2b05664eda4881d05380653772a7ea241570352e55c66bcb4c91b20952c0",
+          "size": 2040,
           "mode": "100644"
         }
       },
@@ -53344,8 +53344,8 @@
       "runtime/device_bridges/dispatch.py": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "3f03b0d8b291bcd8e12ff4bfcf24faa6e30515472441a4e8d1e8a5e31075a115",
-          "size": 2647,
+          "sha256": "9ba23a66a662d913d1689c9a0df5894cce2a60a3bb522799764a95578e335158",
+          "size": 3512,
           "mode": "100644"
         }
       },
@@ -53364,8 +53364,8 @@
       "runtime/orchestrator/module_tools.py": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "7443fd1ccb34b1a44c22ad9641f307ce2d8589290de9adbe33e04fb6f2da8456",
-          "size": 14541,
+          "sha256": "1fa3dd0eae2339e5bef7c4c293dbf248d6bb6ba02756d6067cd73a0603af483a",
+          "size": 15175,
           "mode": "100644"
         }
       },
@@ -53404,8 +53404,8 @@
       "runtime/tests/unit/test_installed_bridge.py": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "108e7183ec1fc297fc2d44c6f4807d093d90c7fbf6000daeeba2e6a512653600",
-          "size": 6533,
+          "sha256": "6ff0c85680cdbf9eba30758fc0ae20b29149c446d0509546b400aa51e4f483be",
+          "size": 13851,
           "mode": "100644"
         }
       },
@@ -53606,8 +53606,8 @@
       "runtime/experiments/workcell.py": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "f57a685ed1ae15de0448597e5cd5122a0aed41dcb3f8d1bf6982252e30092368",
-          "size": 14644,
+          "sha256": "fbdddad028bca0a384261d9b92e38e459c40e4ff08e5571e8ad753a4b4d9e338",
+          "size": 21127,
           "mode": "100644"
         }
       },
@@ -53708,8 +53708,8 @@
       "docs/concepts/workcell.md": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "1223720c63ad5878ce1ce09f5811acf3805d94234c7ca482f251851b979ca914",
-          "size": 9323,
+          "sha256": "0cf14ac47c755608570ec4d106ca064555d55bbc3b2ee95c234f12cf8b8aac88",
+          "size": 9570,
           "mode": "100644"
         }
       },
@@ -54104,8 +54104,8 @@
       "runtime/experiments/resource_claims.py": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "a80c1c1fdf435e25555b2eaa821812725f8f259b83ca45e03f3e8ee74424750d",
-          "size": 10608,
+          "sha256": "1c10e399690ae8ec0750fc3de5de165f4b9ec7e8106cf61666ee1863d22a92c4",
+          "size": 11859,
           "mode": "100644"
         }
       },
@@ -55364,8 +55364,8 @@
       "runtime/scripts/check_live_deployment.py": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "b875b3d366af4b9de48fd52795e0dc43a3376f410f7f607cf81e9db3360688eb",
-          "size": 8686,
+          "sha256": "6e7c7381456333a4c7fc96522a1f5061c29ed8fbb9bba925afde3aa8b514eea0",
+          "size": 9026,
           "mode": "100644"
         }
       },
@@ -55404,8 +55404,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "60effaba660c8da1d7ac5ce4f93144fb843d73d122be9d6e82617e09a6fb82f3",
-          "size": 37687,
+          "sha256": "ee0f566f59965487e375ecae80c8b136f8e611d2654a8126a1e035b6d8fc1096",
+          "size": 37851,
           "mode": "100644"
         }
       },
@@ -56656,8 +56656,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "c4ef33fbb817ad3606f329e846b4885a07ddf1e3a36c190331a377740fc4746d",
-          "size": 623236,
+          "sha256": "7c50684badaecb6bb6f492e09e271984b66e3303ccb914edb28774838f24bcc1",
+          "size": 623368,
           "mode": "100644"
         }
       },
@@ -56760,8 +56760,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "e69a8da5d15cba6743738cbbb874752dfc4cdd8d0b9eb0dbc407ebe8c7bdfb80",
-          "size": 192122,
+          "sha256": "12fe715aebe9f47fe65a4eb32e63aeeb461cd31a49368d4778c911e062f1fa8d",
+          "size": 192943,
           "mode": "100644"
         }
       },
@@ -56804,8 +56804,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "aec60c3cbfefe4610809a5d3eb0cfe05c3688b7a11de0aa8e6f28c523f08c3fd",
-          "size": 903405,
+          "sha256": "00e5d66d0a007483ea2e580997acebfb420afd92862f4d89c132d5ecaf2adae3",
+          "size": 904786,
           "mode": "100644"
         }
       },
@@ -57260,8 +57260,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "6456a69d8fc585526a678802dfa4764d1f480d87a3dee22180711c6f9f9b608f",
-          "size": 150146,
+          "sha256": "f32244340562539100fed35f7bf3db8a6178cea769835c823ca419214b833659",
+          "size": 150829,
           "mode": "100644"
         }
       },
@@ -57324,8 +57324,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "95212cbc833eeadb26f715287fcb2f0d2ce5a8bfe0ed90cdc48492eb5ff82793",
-          "size": 83882,
+          "sha256": "22ed9b5396253bdd95eaece2c02fc94b9fab3676338d6aa39448f8a91f9518d6",
+          "size": 84030,
           "mode": "100644"
         }
       },
@@ -58140,8 +58140,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "b010ecb8c135d30c274dead214d8abcbb72666a9a214624d96a81cd11a689c12",
-          "size": 60842,
+          "sha256": "b7470d9f217d3bb6dc705d4c61dfaaca1f7b047d81b0e98aebf59baa856eab3c",
+          "size": 61135,
           "mode": "100644"
         }
       },
@@ -58632,8 +58632,8 @@
       "runtime/device_bridges/windows_pyautogui/dispatch.py": {
         "previous_identity": null,
         "current_identity": {
-          "size": 2201,
-          "sha256": "2be6000c96c5198c7da3e7198f4712c89c68e397a01763c2adbb7973203a53ff",
+          "sha256": "f3b56198f1793a38fb622e64ee86300f1d491e1b8578d0657c3b628ecebfa6d5",
+          "size": 2330,
           "mode": "100644"
         }
       },
@@ -58740,8 +58740,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "335780478140e64136a8b8bedee7e6cf892fb1ce3547bf236bc29935cbb7ad06",
-          "size": 5116,
+          "sha256": "30bf701ec3b45fa0197c4dbe27be1a76baef55c85cbb336d8c93530c4dee4c10",
+          "size": 5329,
           "mode": "100644"
         }
       },
@@ -58840,8 +58840,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "a0dc28b0b3635d6ea7330d15bf3fa3ba0d95452ad5dfd972cf95161ce86099c8",
-          "size": 25577,
+          "sha256": "6e4e6f70af56133b60585518cbba65b092b2632727c30ae6399bcb4242c1f850",
+          "size": 25659,
           "mode": "100644"
         }
       },
@@ -60056,8 +60056,8 @@
       "runtime/device_bridges/lerobot/task_console.py": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "c9c8601f741c0ef239c7fd7ad66bbb205ac809788d1e893e660fceff2ed3e139",
-          "size": 5092,
+          "sha256": "bbf77803718c9a7a032cfe3180506d0648e812ece2d19c6cfb6c25e16183c8fd",
+          "size": 7486,
           "mode": "100644"
         }
       },
@@ -60864,16 +60864,16 @@
       "runtime/tests/integration/test_approval_dispatch_guards.py": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "b2fa759266be87eb1d7ea2d3708a136c3910995ce30ef03fb60630d1a1b23f72",
-          "size": 16430,
+          "sha256": "dd3d760daf621b2ec801b0b68827c02ca54121ac5e88954cb27a2b725236ff2e",
+          "size": 16501,
           "mode": "100644"
         }
       },
       "runtime/tests/integration/test_b601_task_console_api.py": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "724a28c9368a6733dc532bbb9ab59befa0bca8a8fba17a2c73c85c3e66f61f5e",
-          "size": 5235,
+          "sha256": "d074a3c32cb5e55b6a23574850a3aa48e51944a1511c02f97ab60a505155d5b9",
+          "size": 5370,
           "mode": "100644"
         }
       },
@@ -61000,8 +61000,8 @@
       "runtime/tests/integration/test_qm100t_agentic_identity.py": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "9981c3a8b8c0b906ac850d6163f6c7ba3b66f9c3480b46158b86fd6a6747abca",
-          "size": 2317,
+          "sha256": "2cd423139b897dad10957f42780e22896e3a1ecb7e91159cc0f6f9bdd87d2ae8",
+          "size": 2494,
           "mode": "100644"
         }
       },
@@ -64200,8 +64200,8 @@
       "system/runtime/agent_harness.md": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "0d622a5a0c5ad135fea2f57c8a8b447fb4db4346a8322d348e23f0e06669af8c",
-          "size": 23170,
+          "sha256": "91b328dbd21cf621db2a0423115cf1be527076c2a51d9c3e69c64b872c068afa",
+          "size": 23393,
           "mode": "100644"
         }
       },
@@ -64424,8 +64424,8 @@
       "runtime/agents/harness/owner_decision.py": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "c455d647329ae8f321898fc6885d4b3cef5a9cdcd1e35e8019b98a6cd9fc4d91",
-          "size": 12028,
+          "sha256": "77d51a8f97ed2c4af7d6481f3a1f1648de6f2df91ec843c5c5128e87d13cb000",
+          "size": 12160,
           "mode": "100644"
         }
       },
@@ -64836,16 +64836,16 @@
       "runtime/device_bridges/lerobot/manipulation_api.py": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "7a38c7cc44d8b02270e2b80f6454e55c0627078bf7dc477fd940ad872d97f538",
-          "size": 4702,
+          "sha256": "2edabf8e4913fb9bdb961516153588ea8294042da9224f35404a38e79698bb10",
+          "size": 4998,
           "mode": "100644"
         }
       },
       "runtime/device_bridges/lerobot/saved_runs.py": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "99c4260ce274390134c5b0f81b462cb39ce34bda89f6993b580d4de34126096d",
-          "size": 13593,
+          "sha256": "89a833d5964dc1eabc1103724103b99698989afaee9e7ba9348cd8d1a927008b",
+          "size": 13909,
           "mode": "100644"
         }
       },
@@ -65076,8 +65076,8 @@
       "runtime/tests/integration/test_manipulation_bridge_api.py": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "d4896cc8cf82dd9249c0edfc81eb59f3b8887ff7fb77af81463ce43c0045c3aa",
-          "size": 2613,
+          "sha256": "c8134955fd8f30fbd49de69feb552d94c4864d0fed18017bc49a6466b93fcfb3",
+          "size": 2800,
           "mode": "100644"
         }
       },

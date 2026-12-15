@@ -62,6 +62,9 @@ EXTRA = {"app/live_canvas.py", "app/system_changes.py", "app/chat_evidence.py",
          "agents/vision/decision.py", "agents/vision/structure.py", "agents/manipulation/saved_task.py",
          "utils/specimen_execution.py", "workspaces/design/catalog.py",
          "device_bridges/lerobot/saved_runs.py", "device_bridges/printer_fleet/dispatch.py",
+         "device_bridges/lerobot/manipulation_api.py", "device_bridges/lerobot/task_console.py",
+         "device_bridges/windows_pyautogui/bridge.py", "device_bridges/windows_pyautogui/dispatch.py",
+         "utils/equipment_runtime_service.py",
          "device_bridges/printer_fleet/bridge.py", "device_bridges/printer_fleet/instances.py",
          "device_bridges/printer_fleet/management.py",
          "device_bridges/lerobot/bridge.py", "agents/design/geometry_adapter.py", "workspaces/catalog.py",
@@ -142,7 +145,8 @@ def check(source, target, *, rebot_provider_root=None):
             if name == "distribution-files.json":
                 continue
             groups = ["sdist", "wheel" if name.endswith(".py") else "bound_resources"]
-            if name == "web/static/offline_airless.js":  # opt-in, never a bound resource
+            # Source-only opt-in asset and deployment checker (not application imports).
+            if name in {"web/static/offline_airless.js", "scripts/check_live_deployment.py"}:
                 groups = ["sdist"]
             for group in groups:
                 if name not in manifest[group]:

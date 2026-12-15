@@ -1578,7 +1578,7 @@ async def _publish_lerobot_result(result: dict[str, object]) -> dict[str, object
     return result
 
 
-def _check_manual_entry(action: str, payload: dict) -> None:
+def _check_manual_entry(action: str, payload: dict, *, reserve=False):
     from experiments.workcell import Busy, Workcell
 
     handoff = None
@@ -1588,20 +1588,45 @@ def _check_manual_entry(action: str, payload: dict) -> None:
                                                        handoff_token=payload.get("handoff_token"))
             if handoff.get("status") != "pending_operator_teleop_handoff":
                 raise Busy("TELEOP_HANDOFF_BINDING_INVALID")
-        Workcell(RUNTIME_PATHS.memory_root).check_manual_entry(
-            action, state=controller._state if handoff else None, handoff=handoff)
+        cell = Workcell(RUNTIME_PATHS.memory_root)
+        binding = dict(state=controller._state if handoff else None, handoff=handoff)
+        if reserve:
+            return cell, cell.begin_manual(action, **binding)
+        cell.check_manual_entry(action, **binding)
     except (Busy, OperatorTeleopHandoffError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
+def _manual_windows_run(bridge, payload):
+    try:
+        cell, entry = _check_manual_entry("equipment.pyautogui.run", payload, reserve=True)
+    except HTTPException as exc:
+        if exc.detail == "WORKCELL_OCCUPIED" and hasattr(bridge, "existing_dispatch"):
+            existing = bridge.existing_dispatch(payload)
+            if existing:
+                return existing
+        raise
+    result = bridge.run(payload)
+    cell.record_manual(entry, result, synchronous=True)
+    return result
+
+
 async def _call_lerobot_backend_tool(tool_name: str, payload: dict[str, object], *, publish: bool = True) -> dict[str, object]:
     """Call LeRobot through the backend ToolRegistry so device queues and guards apply."""
-    if "live" in (payload.get("runtime_mode"), payload.get("mode")):
-        _check_manual_entry(tool_name, payload)
+    from experiments.workcell import Workcell
+    manual = tool_name.rsplit(".", 1)[0] in {
+        "lerobot.teleoperate", "lerobot.record", "lerobot.rollout", "lerobot.replay"}
+    entry = None
+    if manual and tool_name.endswith(".start") and "live" in (payload.get("runtime_mode"), payload.get("mode")):
+        cell, entry = _check_manual_entry(tool_name, payload, reserve=True)
     try:
         result = await asyncio.to_thread(controller._deps.agent_context.tools.call, tool_name, payload)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    if entry:
+        cell.record_manual(entry, result)
+    elif manual and tool_name.endswith((".status", ".stop", ".control")):
+        Workcell(RUNTIME_PATHS.memory_root).observe_manual(tool_name, result)
     if publish:
         return await _publish_lerobot_result(result)
     return result
@@ -10588,8 +10613,7 @@ async def post_windows_equipment_live_validation(req: WindowsBridgeLiveValidatio
         )
         if readiness_ok and preflight_ok:
             touched_endpoints.append("/execute")
-            _check_manual_entry("equipment.pyautogui.run", payload)
-            execution = bridge.run(payload)
+            execution = _manual_windows_run(bridge, payload)
             execute_sent = True
         else:
             execution = {
@@ -12087,8 +12111,7 @@ async def post_equipment_skill_workflow_step_test(
             status_code=400,
             detail={"ok": False, "failure_code": "SKILL_STEP_INVALID", "issues": checked["issues"]},
         )
-    _check_manual_entry("equipment.pyautogui.run", {})
-    result = _equipment_bridge_for_profile(str(package["manifest"]["target_profile"])).run(
+    result = _manual_windows_run(_equipment_bridge_for_profile(str(package["manifest"]["target_profile"])),
         {
             "bridge_id": req.bridge_id,
             "force_live_bridge": True,
@@ -12626,8 +12649,9 @@ async def post_equipment_skill_test(
             if runtime_values:
                 execution_payload["runtime_values"] = runtime_values
             if program_id != "utm_stop_or_abort_v1" and not is_raw_csv_skill and runtime_mode != "dry_run":
-                _check_manual_entry("equipment.pyautogui.run", execution_payload)
-            result = bridge.run(execution_payload)
+                result = _manual_windows_run(bridge, execution_payload)
+            else:
+                result = bridge.run(execution_payload)
             results.append(result)
             if not result.get("ok"):
                 break
@@ -13500,6 +13524,7 @@ async def post_equipment_profile_agentic_run(
                     raise ValueError("QM run cancelled before worker binding")
                 _EQUIPMENT_AGENTIC_QM_WORKERS[profile_id] = worker
 
+        cell, entry = _check_manual_entry("equipment.pyautogui.run", {}, reserve=True)
         result = await LabEquipmentAgent()._run_equipment_skill_flow(
             state,
             controller._deps.agent_context,
@@ -13508,6 +13533,7 @@ async def post_equipment_profile_agentic_run(
             **({"bind_qm_worker": bind_qm_worker} if qm else {}),
             require_entry_handoff=False,
         )
+        cell.record_manual(entry, {**result.data, "ok": result.success}, synchronous=True)
         payload = {"ok": bool(result.success), "summary": result.summary, "data": result.data,
                    "execution_scope": {"run_id": state.run_id, "experiment_id": state.experiment_id,
                                        "specimen_id": state.current_experiment_spec.get("specimen_id")}}
@@ -16901,9 +16927,7 @@ async def post_windows_equipment_run_program(req: WindowsBridgeRunProgramRequest
                 return result
     if is_utm_program and not is_utm_recovery_program:
         bridge.dispatch_store = _equipment_runtime_service()
-    if not is_utm_recovery_program:
-        _check_manual_entry("equipment.pyautogui.run", payload)
-    result = bridge.run(payload)
+    result = bridge.run(payload) if is_utm_recovery_program else _manual_windows_run(bridge, payload)
     if is_utm_program:
         request_log_after_execute = _windows_bridge_request_log_from_bridge(bridge, runtime_mode="live", confirm_live=True)
         result["request_audit_log"] = request_log_after_execute
@@ -17629,8 +17653,12 @@ async def _run_manipulation_agent_bridge(req: ManipulationAgentBridgeRequest, *,
     if isinstance(ctx, AgentContext) and ctx.owner_current_state:
         original_state = controller._state
         ctx = _ManualManipulationContext(ctx, lambda: state if controller._state is original_state else None)
+    if mode == Mode.LIVE:
+        cell, entry = _check_manual_entry("lerobot.manipulation.start", req.model_dump(), reserve=True)
     result = await ManipulationAgent().run(state, ctx)
     manipulation = result.data.get("manipulation") if isinstance(result.data.get("manipulation"), dict) else {}
+    if mode == Mode.LIVE:
+        cell.record_manual(entry, manipulation)
     if manipulation:
         await controller.emit_lerobot_result(manipulation)
     response = {

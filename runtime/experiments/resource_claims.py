@@ -56,28 +56,50 @@ class ClaimStore:
         return bool(cls._pickup_busy(db, station) or db.execute(
             "SELECT 1 FROM cell_owners WHERE resource=?", (resource,)).fetchone())
 
-    def begin_extension(self, authorization, resources):
+    @staticmethod
+    def _running_parent(db, ticket):
+        if not ticket:
+            return None
+        owner = json.dumps([ticket[k] for k in ("run_id", "loop_id", "specimen_id")])
+        if not db.execute("""SELECT 1 FROM cell_steps
+                WHERE id=? AND owner=? AND operation=? AND status='running'""",
+                (ticket["id"], owner, ticket["operation"])).fetchone():
+            raise PermissionError("Inactive workcell ticket")
+        return owner
+
+    def begin_extension(self, authorization, resources, ticket=None):
         """One durable dispatch per approval. No expiry, restart or retry unlock."""
         with self.transaction() as db:
             db.execute("""CREATE TABLE IF NOT EXISTS bridge_effects (
                 authorization TEXT PRIMARY KEY, status TEXT NOT NULL, created TEXT DEFAULT CURRENT_TIMESTAMP)""")
+            parent = self._running_parent(db, ticket)
+            borrowed = set()
             for resource in resources:
-                if self._cell_busy(db, resource, "") or db.execute("""
+                held = db.execute("SELECT owner FROM cell_owners WHERE resource=?", (resource,)).fetchone()
+                if held and parent and held[0] == parent and resource in ticket["resources"]:
+                    borrowed.add(resource)
+                elif held or db.execute("""
                     SELECT 1 FROM claims WHERE status NOT IN ('released','aborted')
                     AND (resource=? OR (station<>'' AND 'pickup:' || station=?))""", (resource, resource)).fetchone():
                     raise PermissionError("Resource occupied")
             if not db.execute("INSERT OR IGNORE INTO bridge_effects(authorization, status) VALUES (?, 'intent')",
                               (authorization,)).rowcount:
                 raise PermissionError("Authorization already consumed")
+            db.executemany("UPDATE cell_owners SET owner=? WHERE resource=? AND owner=?",
+                           [(authorization, r, parent) for r in borrowed])
             db.executemany("INSERT INTO cell_owners(resource,owner) VALUES(?,?)",
-                           [(r, authorization) for r in resources])
+                           [(r, authorization) for r in resources if r not in borrowed])
+            return borrowed
 
-    def finish_extension(self, authorization, resources):
+    def finish_extension(self, authorization, resources, ticket=None, borrowed=()):
         with self.transaction() as db:
+            parent = self._running_parent(db, ticket)
             held = {row[0] for row in db.execute("SELECT resource FROM cell_owners WHERE owner=?", (authorization,))}
             if held != set(resources) or not db.execute("""UPDATE bridge_effects SET status='verified'
                     WHERE authorization=? AND status='intent'""", (authorization,)).rowcount:
                 raise ValueError("Bridge ownership changed")
+            db.executemany("UPDATE cell_owners SET owner=? WHERE resource=? AND owner=?",
+                           [(parent, r, authorization) for r in borrowed])
             db.execute("DELETE FROM cell_owners WHERE owner=?", (authorization,))
 
     def reserve(self, action: dict, binding: dict) -> dict:

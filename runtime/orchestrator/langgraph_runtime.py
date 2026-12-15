@@ -247,6 +247,7 @@ class ModuleRuntimeContext:
         execution_event_emitter: Callable[[dict[str, Any]], Any] | None = None,
         is_current_state: Callable[[OrchestratorState], bool] | None = None,
         current_module: Callable[[], dict] | None = None,
+        bound_owner: str | None = None,
     ) -> None:
         self._base = base
         self._decision_context_factory = decision_context_factory
@@ -291,7 +292,9 @@ class ModuleRuntimeContext:
                 base_tools,
                 self._allowed_tools,
                 stage,
-                module_id=module_config.get("id"),
+                module_id=bound_owner if bound_owner == self._module.get("id") else None,
+                is_current=lambda: self.owner_state_is_current(state) and (
+                    current_module is None or current_module() == self._module),
                 state=state,
                 gate_recorder=gate_recorder,
                 tool_event_emitter=self._tool_event_dispatcher(),
@@ -727,8 +730,10 @@ class LangGraphRunLoop:
         self,
         stage: Stage,
         active_internal_step: dict[str, Any] | None = None,
+        *, invoked_agent: str | None = None,
     ) -> AgentContext | ModuleRuntimeContext:
         """Return a stage-scoped context that applies module config hints."""
+        from agents.module_discovery import bound_owner
         module = self._module_config_for_stage(stage)
         if not module or not isinstance(self._ctx, AgentContext):
             return self._ctx
@@ -737,6 +742,8 @@ class LangGraphRunLoop:
             module,
             stage,
             active_internal_step=active_internal_step,
+            bound_owner=bound_owner(self._agent_registry, invoked_agent if active_internal_step is not None
+                                    else self._agent_name_for_stage(stage)),
             state=self._state,
             is_current_state=lambda s: self._state is s and (not self._is_current_state or self._is_current_state(s)),
             current_module=lambda: self._module_configs.get(stage.value),
@@ -748,6 +755,7 @@ class LangGraphRunLoop:
 
     def _context_for_owner(self, agent_name: str, stage: Stage) -> AgentContext | ModuleRuntimeContext:
         """Apply a pinned module to supervisors that do not own an ordinary Stage."""
+        from agents.module_discovery import bound_owner
         module = self._owner_module_configs.get(agent_name)
         if not module or not isinstance(self._ctx, AgentContext):
             return self._ctx
@@ -758,6 +766,7 @@ class LangGraphRunLoop:
             state=self._state,
             is_current_state=lambda s: self._state is s and (not self._is_current_state or self._is_current_state(s)),
             current_module=lambda: self._owner_module_configs.get(agent_name),
+            bound_owner=bound_owner(self._agent_registry, agent_name),
             gate_recorder=self._record_guardian_gate_snapshot,
             tool_call_recorder=self._record_tool_call_snapshot,
             decision_context_factory=self._context_for_stage,
@@ -2433,7 +2442,7 @@ class LangGraphRunLoop:
                         raise RuntimeError(f"Configured module step handler resolved to missing agent={step_agent_name}")
                     if self._state.is_paused or _stop_requested(self._state):
                         return
-                    step_ctx = self._context_for_stage(stage, active_internal_step=step)
+                    step_ctx = self._context_for_stage(stage, active_internal_step=step, invoked_agent=step_agent_name)
                     result = await self._agent_registry.get(step_agent_name).run(self._state, step_ctx)
                     ok, reason = validate_bound_output(self._agent_registry, step_agent_name, result.data)
                     if not ok:
@@ -3287,6 +3296,8 @@ class LangGraphRunLoop:
             receipt = StepReceipt(self._state, stage.value, getattr(self._ctx, "paths", None), self._run_dir())
             try:
                 receipt.start()
+                if receipt.ticket and isinstance(ctx, ModuleRuntimeContext):
+                    ctx.tools.bind_running_step(receipt.ticket)
             except Busy as exc:
                 status.state, status.success, status.last_result = "error", False, str(exc)
                 self._state.stage = Stage.ERROR

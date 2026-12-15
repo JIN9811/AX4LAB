@@ -199,7 +199,10 @@ task records. Its node statuses continue to come from real graph-node events.
    to that receipt and request. Never derive a grant from a client flag.
 4. The module proxy runs Guardian before dispatch. An intent consumes the
    receipt in the shared SQLite store. Only an affirmative terminal response
-   verified by the installed adapter releases resources. A timeout or failed
+   verified by the installed adapter and accepted by the post-action gate
+   releases resources. The executing agent must own the declared tool; an
+   internal step never inherits a parent ID as authority. Resources borrowed
+   from the matching running step return to that step. A timeout or failed
    verification requires reconciliation; there is no generic unlock. These
    bindings are for synchronous commands, not a background job submission.
 

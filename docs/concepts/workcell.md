@@ -137,9 +137,13 @@ their own completion checks.
 
 AX4LAB manual printer dispatch and installed device extensions reserve
 resources in the same store as the graph. Manual LeRobot starts and Windows
-equipment actions check existing holds at entry. A pending operator handoff
-must match the current run, cycle and specimen. An entry check is not a
-reservation for the lifetime of a manual session. Status and emergency stop
+equipment actions reserve the shared fixture before dispatch. This also
+applies to physical B601 runs from either AX4LAB console route. A pending
+operator handoff must match the current run, cycle and specimen. A confirmed
+no-send, completed synchronous operation or matching terminal session
+settles a reservation. A lost reply does not: inspect the original session.
+Repeating an identical UTM start can return its receipt without a new send.
+Status and emergency stop
 remain available. These checks cannot lock a standalone vendor console. Never use a
 manual control to work around a held experiment. If the entry check failed
 before any UTM action, use the original **Resume** path: the workflow

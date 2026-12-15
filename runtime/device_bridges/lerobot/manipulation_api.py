@@ -50,10 +50,16 @@ async def service_action(service_id: str, action: str, request: Request):
     payload = await request.json()
     if not isinstance(payload, dict):
         raise HTTPException(422, 'Expected an object')
+    cell, entry = task_console._reserve("rs.service.start") if action == "start" else (None, None)
     try:
-        return await asyncio.to_thread(_provider().service_action, service_id, action, payload)
+        result = await asyncio.to_thread(_provider().service_action, service_id, action, payload)
     except ValueError as exc:
+        if entry:
+            cell.record_manual(entry, {"not_dispatched": True})
         raise HTTPException(422, str(exc)) from exc
+    if entry:
+        cell.record_manual(entry, result, synchronous=True)
+    return result
 
 
 # Reuse the original handlers and their contracts; no second layout writer.
@@ -89,7 +95,7 @@ async def relay(path: str, request: Request):
     timeout = 320.0 if path.startswith(('grasp/models/', 'grasp/stls', 'target/')) else 60.0 if path == 'mtc/recover' else 20.0 if path == 'mtc/reconnect' else 10.0
     if path == 'grasp/stls' and request.method == 'POST' and int(request.headers.get('content-length', 0)) > 64 * 1024 * 1024:
         raise HTTPException(413, 'STL upload exceeds 64 MiB.')
-    result = await ConsoleTransport(_client).request(request.method, '/' + path + query, target=target,
+    result = await task_console.manual_request(ConsoleTransport(_client), request.method, '/' + path + query, target=target,
         raw_body=await request.body() if request.method != 'GET' else None,
         content_type=request.headers.get('content-type'), timeout_s=timeout)
     return Response(result.body, status_code=result.status_code, headers={'Content-Type': result.content_type, 'Cache-Control':'no-store'})

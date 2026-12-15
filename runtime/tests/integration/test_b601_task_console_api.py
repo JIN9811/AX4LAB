@@ -18,7 +18,9 @@ PAYLOAD = {'task_id': TASK['id'], 'revision': 8, 'mode': 'planning'}
 
 
 @pytest.fixture
-def bridge(monkeypatch):
+def bridge(monkeypatch, tmp_path):
+    from experiments.workcell import Workcell
+    monkeypatch.setattr(task_console, "_workcell", lambda: Workcell(tmp_path))
     requests = []
     responses = {
         ('GET', '/api/connector'): (200, {'api_version': 1, 'mode': 'planning'}),

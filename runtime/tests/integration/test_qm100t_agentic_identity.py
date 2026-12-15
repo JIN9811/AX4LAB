@@ -9,8 +9,10 @@ from orchestrator.state import OrchestratorState
 
 
 @pytest.mark.asyncio
-async def test_every_new_qm_agentic_run_gets_a_new_number_and_preserves_parent(monkeypatch):
+async def test_every_new_qm_agentic_run_gets_a_new_number_and_preserves_parent(monkeypatch, tmp_path):
     from app import main
+    from dataclasses import replace
+    monkeypatch.setattr(main, "RUNTIME_PATHS", replace(main.RUNTIME_PATHS, memory_root=tmp_path))
     state = OrchestratorState(run_id='parent-run', experiment_id='E-parent')
     state.current_experiment_spec = {'specimen_id': 'old-specimen', 'other': 'preserved'}
     original = deepcopy(state)
@@ -18,7 +20,7 @@ async def test_every_new_qm_agentic_run_gets_a_new_number_and_preserves_parent(m
     async def emit(**kwargs): pass
     async def run(self, state, ctx, flow, **kwargs):
         captured.append(deepcopy(state))
-        return AgentResult(success=False, summary='fixture interruption', data={})
+        return AgentResult(success=False, summary='fixture stopped before dispatch', data={'not_dispatched': True})
     flow = {'profile_id': PROFILE, 'blocks': [
         {'id': key, 'skill': {'skill_id': key, 'skill_version': '0.5.0'}} for key in ORDER]}
     monkeypatch.setattr(main, 'controller', SimpleNamespace(_state=state,

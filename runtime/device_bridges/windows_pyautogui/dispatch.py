@@ -7,12 +7,15 @@ def send_once(store, mode, profile_id, worker, command, send):
         state, owner = store.claim_dispatch(
             run_id=command.get("run_id"), specimen_id=command.get("specimen_id"),
             sequence_id=command.get("sequence_id"), profile_id=profile_id, mode=mode,
-            command={"program_id": command.get("program_id"), "worker": worker, "payload": command})
+            command={"program_id": command.get("program_id"), "worker": worker, "payload": command},
+            **({"lookup_only": True} if send is None else {}))
     except EquipmentDispatchConflict as exc:
         return dict(ok=False, status="blocked", failure_code="UTM_DISPATCH_CONFLICT",
                     execution_id=exc.execution_id, retryable=False, message=str(exc))
     except EquipmentRuntimeContractError as exc:
         return dict(ok=False, status="blocked", failure_code="UTM_DISPATCH_CONFLICT", message=str(exc))
+    if send is None and (not state or owner):
+        return None
     identity = state["execution_id"]
     if not owner:
         receipt = state.get("completion") or {}

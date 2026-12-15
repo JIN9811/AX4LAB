@@ -29,7 +29,10 @@ def test_aliases_preserve_target_revision_and_binary_upload(monkeypatch):
     asyncio.run(exercise())
 
 
-def test_uncertain_command_is_not_replayed(monkeypatch):
+def test_uncertain_command_is_not_replayed(monkeypatch, tmp_path):
+    from experiments.workcell import Workcell
+    from device_bridges.lerobot import task_console
+    monkeypatch.setattr(task_console, "_workcell", lambda: Workcell(tmp_path))
     from device_bridges.lerobot import manipulation_api
     calls=[]
     def upstream(request):

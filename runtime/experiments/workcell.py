@@ -121,6 +121,10 @@ class Workcell(ClaimStore):
             return
         with self.transaction() as db:
             holds = dict(db.execute("SELECT resource,owner FROM cell_owners"))
+        self._check_manual_holds(holds, action, state, handoff)
+
+    @staticmethod
+    def _check_manual_holds(holds, action, state, handoff):
         prefix = "utm:" if action == "equipment.pyautogui.run" else "robot:"
         owners = {v for k, v in holds.items() if k == "utm_platen" or k.startswith(prefix)}
         if not owners:
@@ -133,6 +137,80 @@ class Workcell(ClaimStore):
                     and handoff.get("specimen_id") == identity["specimen_id"]):
                 return
         raise Busy("WORKCELL_OCCUPIED")
+
+    def begin_manual(self, action, *, state=None, handoff=None):
+        """Reserve before sending. A pinned handoff retains the parent graph's hold."""
+        key = "manual:" + uuid4().hex
+        with self.transaction() as db:
+            holds = dict(db.execute("SELECT resource,owner FROM cell_owners"))
+            self._check_manual_holds(holds, action, state, handoff)
+            db.execute("""CREATE TABLE IF NOT EXISTS manual_actions (
+                owner TEXT PRIMARY KEY, action TEXT NOT NULL, session TEXT NOT NULL DEFAULT '',
+                created TEXT DEFAULT CURRENT_TIMESTAMP)""")
+            if db.execute("SELECT 1 FROM manual_actions").fetchone():
+                raise Busy("WORKCELL_OCCUPIED")
+            if "utm_platen" not in holds:
+                db.execute("INSERT INTO cell_owners(resource,owner) VALUES('utm_platen',?)", (key,))
+            db.execute("INSERT INTO manual_actions(owner,action) VALUES(?,?)", (key, action))
+        return key
+
+    @staticmethod
+    def _release_manual(db, key):
+        db.execute("DELETE FROM cell_owners WHERE owner=?", (key,))
+        return bool(db.execute("DELETE FROM manual_actions WHERE owner=?", (key,)).rowcount)
+
+    def record_manual(self, key, result, *, synchronous=False):
+        if not key or not isinstance(result, dict):
+            return False
+        with self.transaction() as db:
+            row = db.execute("SELECT * FROM manual_actions WHERE owner=?", (key,)).fetchone()
+            if not row:
+                return False
+            action = row["action"]
+            trace = result.get("step_trace") or []
+            if (not result.get("session_id") and result.get("ok") is False
+                    and result.get("status") == "blocked" and len(trace) == 1
+                    and isinstance(trace[0], dict) and trace[0].get("step") == "PRECHECK"
+                    and trace[0].get("status") == "blocked" and result.get("failure_code") in {
+                        "LEROBOT_DEVICE_PORT_REQUIRED", "PYAUTOGUI_BRIDGE_DISABLED",
+                        "PYAUTOGUI_LIVE_EXECUTION_BLOCKED", "PYAUTOGUI_BRIDGE_URL_REQUIRED",
+                        "PYAUTOGUI_TOKEN_REQUIRED"}):
+                return self._release_manual(db, key)
+            if action == "lerobot.manipulation.start":
+                if (result.get("completion_status") == "not_started" and result.get("status") == "blocked"
+                        or result.get("execution_policy_mode") == "preflight_only" and result.get("actuation_performed") is False):
+                    return self._release_manual(db, key)
+                if result.get("workflow") == "rollout":
+                    action = "lerobot.rollout.start"
+                    db.execute("UPDATE manual_actions SET action=? WHERE owner=?", (action, key))
+                elif result.get("workflow") == "saved_mtc":
+                    proof = result.get("execution_evidence") or {}
+                    if (result.get("robot_run_id") and result["robot_run_id"] == proof.get("robot_run_id")
+                            and proof.get("observed") is True and _confirmed_manual(result)):
+                        return self._release_manual(db, key)
+            if result.get("not_dispatched") is True or (synchronous and _confirmed_manual(result)):
+                return self._release_manual(db, key)
+            session = _manual_session(action, result)
+            if session and not row["session"]:
+                db.execute("UPDATE manual_actions SET session=? WHERE owner=?", (session, key))
+            return self._settle(db, action, result)
+
+    def observe_manual(self, action, result):
+        if not self.path.exists() or not isinstance(result, dict):
+            return False
+        with self.transaction() as db:
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE name='manual_actions'").fetchone():
+                return False
+            return self._settle(db, action, result)
+
+    def _settle(self, db, action, result):
+        start = action.rsplit(".", 1)[0] + ".start"
+        session = _manual_session(start, result)
+        if not session or not _terminal_manual(start, result):
+            return False
+        row = db.execute("SELECT owner FROM manual_actions WHERE action=? AND session=?",
+                         (start, session)).fetchone()
+        return bool(row and self._release_manual(db, row["owner"]))
 
     def begin(self, state, stage, *, recheck_session=""):
         owner, identity = _identity(state)
@@ -162,6 +240,9 @@ class Workcell(ClaimStore):
         with self.transaction() as db:
             self._schema(db)
             holds = dict(db.execute("SELECT resource, owner FROM cell_owners"))
+            if (db.execute("SELECT 1 FROM sqlite_master WHERE name='manual_actions'").fetchone()
+                    and db.execute("SELECT 1 FROM manual_actions").fetchone()):
+                raise Busy("WORKCELL_OCCUPIED")
             if any(holds.get(key, owner) != owner for key in resources):
                 raise Busy("WORKCELL_OCCUPIED")
             for key, who in holds.items():
@@ -269,3 +350,34 @@ class Workcell(ClaimStore):
                        WHERE owner=? AND session=? AND operation='remove' AND status='waiting'""",
                        (owner, execution["session_id"]))
             return bool(db.execute("DELETE FROM cell_owners WHERE owner=?", (owner,)).rowcount)
+
+
+def _manual_session(action, result):
+    if action == "rs.recovery.start":
+        return json.dumps([result.get("incident_id"), result["attempt_id"]]) if result.get("attempt_id") else ""
+    value = result.get("id" if action == "rs.run.start" else "session_id")
+    return value if isinstance(value, str) and value.strip() else ""
+
+
+def _confirmed_manual(result):
+    return (result.get("ok", result.get("success")) is True
+            and not result.get("failure_code") and not result.get("error")
+            and not result.get("safe_stop_recommended") and result.get("outcome") != "unknown"
+            and not any(result.get(k) for k in ("busy", "pending", "unknown"))
+            and str(result.get("status", "")).lower() in {
+                "", "completed", "success", "ok", "executed", "done", "passed", "verified",
+                "verified_complete", "data_ready", "exported_on_windows", "succeeded"})
+
+
+def _terminal_manual(action, result):
+    status = str(result.get("status", "")).upper()
+    if action == "rs.recovery.start":
+        return (result.get("busy") is False and result.get("available") is True
+                and not result.get("pending") and not result.get("unknown"))
+    if action == "rs.run.start":
+        return (result.get("execution_target", "physical") == "physical"
+                and status in {"SUCCEEDED", "CANCELED", "CANCELLED"} and not result.get("error"))
+    lease = result.get("port_lease")
+    return (status in {"STOPPED", "TELEOP_STOPPED", "COMPLETED"} and result.get("ok") is True
+            and not result.get("virtual_bridge_simulation") and result.get("mode", "live") == "live"
+            and isinstance(lease, dict) and lease.get("current_availability") == "available")

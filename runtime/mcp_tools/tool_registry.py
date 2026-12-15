@@ -56,6 +56,9 @@ class ToolRegistry:
                     or set(declared) != {tool.name for tool in tools}):
                 raise ValueError("Bridge bindings must match declared tools")
             for tool in tools:
+                from agents.module_discovery import installed_contracts
+                if tool.owner not in installed_contracts():
+                    raise ValueError("Unregistered bridge owner: " + tool.owner)
                 if tool.name in self._tools or tool.name in self._installed or tool.name in staged:
                     raise ValueError("Duplicate installed tool: " + tool.name)
                 staged[tool.name] = tool

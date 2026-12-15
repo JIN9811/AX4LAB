@@ -130,7 +130,10 @@ class OwnerDecision:
 
     def _bindings(self, offered):
         allowed = offered.keys() & set(self.settings.allowed_tools)
-        return {_ALIASES.get(tool, tool): tool for tool in sorted(allowed)}
+        bindings = {_ALIASES.get(tool, tool): tool for tool in sorted(allowed)}
+        if len(bindings) != len(allowed):
+            raise ValueError("Conflicting native tool alias")
+        return bindings
 
     def prompt_tools(self, offered):
         """Present only callable names. Keep internal executor IDs in the owner contract."""

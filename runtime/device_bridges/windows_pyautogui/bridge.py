@@ -1488,6 +1488,16 @@ class WindowsPyAutoGUIBridge(BaseBridge):
         self._write_connection_memory(memory)
         return self.connection_status()
 
+    def existing_dispatch(self, payload):
+        """Look up only the identical live operation, without a transport callback."""
+        if self.dispatch_store is None or payload.get("program_id") != "utm_compression_start_v1":
+            return None
+        from device_bridges.windows_pyautogui.dispatch import send_once
+        command = self._public_payload(self._runtime_program_payload(dict(payload)))
+        result = send_once(self.dispatch_store, "live", self.config.equipment_profile_id,
+                           self._request_transport(payload)._bridge_url(payload), command, None)
+        return result if result and result.get("dispatch_replayed") is True else None
+
     def run(self, payload: dict[str, Any] | None = None) -> dict[str, Any]:
         """Execute an allowlisted sequence or registered program."""
         payload = dict(payload or {})

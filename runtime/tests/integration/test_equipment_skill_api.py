@@ -125,6 +125,8 @@ def _png_candidate(width: int, height: int, color: str = "#2563eb") -> dict:
 
 
 def _client(monkeypatch, tmp_path: Path) -> TestClient:
+    from dataclasses import replace
+    monkeypatch.setattr(main_module, "RUNTIME_PATHS", replace(main_module.RUNTIME_PATHS, memory_root=tmp_path))
     monkeypatch.setattr(main_module, "EQUIPMENT_SKILL_ROOT", tmp_path / "skills")
     monkeypatch.setattr(main_module, "EQUIPMENT_RUNTIME_ROOT", tmp_path / "equipment_runtime")
     monkeypatch.setattr(main_module, "EQUIPMENT_SKILL_AUTHORING_JOB_ROOT", tmp_path / "skill_authoring_jobs")

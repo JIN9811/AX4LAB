@@ -26,6 +26,7 @@ class ModuleToolRegistryProxy:
         stage: Stage,
         *,
         module_id: str | None = None,
+        is_current: Callable[[], bool] | None = None,
         state: OrchestratorState | None = None,
         gate_recorder: Callable[[dict[str, Any]], None] | None = None,
         tool_event_emitter: Callable[[dict[str, Any]], None] | None = None,
@@ -34,6 +35,8 @@ class ModuleToolRegistryProxy:
         self._base = base_tools
         self._stage = stage
         self._module_id = module_id
+        self._is_current = is_current
+        self._ticket = None
         self._state = state
         self._gate_recorder = gate_recorder
         self._tool_event_emitter = tool_event_emitter
@@ -45,6 +48,10 @@ class ModuleToolRegistryProxy:
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._base, name)
+
+    def bind_running_step(self, ticket):
+        from copy import deepcopy
+        self._ticket = deepcopy(ticket)
 
     def _ensure_allowed(self, name: str) -> None:
         if self._allowed is not None and name not in self._allowed:
@@ -187,11 +194,25 @@ class ModuleToolRegistryProxy:
         if extension and (self._allowed is None or extension.owner != self._module_id):
             raise PermissionError("Installed tool requires explicit owner and scope")
 
+        def verify_post(payload):
+            gate = guardian_gate(state=self._state, stage=self._stage.value, phase="action",
+                                 payload=payload, tool=name, action="post_tool_call")
+            self._record_gate(gate)
+            return gate
+
+        post_gate = None
+
+        def accepted(payload):
+            nonlocal post_gate
+            post_gate = verify_post(payload)
+            return post_gate.get("decision") in {"allow", "allow_with_warning"}
+
         def dispatch():
             if extension is None:
                 return self._base.call(name, normalized)
             from device_bridges.dispatch import invoke_installed
-            return invoke_installed(extension, self._state, self._stage, normalized, self._base._claim_root)
+            return invoke_installed(extension, self._state, self._stage, normalized, self._base._claim_root,
+                                    current=self._is_current, ticket=self._ticket, accepted=accepted)
 
         if not (tool_requires_action_shield(name) or extension and extension.effect == "device"):
             try:
@@ -266,15 +287,8 @@ class ModuleToolRegistryProxy:
             self._record_tool_call(call_id=call_id, tool=name, status="failed", payload=normalized, result=failed, gate=pre_gate)
             raise
         post_payload = result if isinstance(result, dict) else {"ok": False, "status": "failed", "failure_code": "TOOL_RESULT_NON_DICT"}
-        post_gate = guardian_gate(
-            state=self._state,
-            stage=self._stage.value,
-            phase="action",
-            payload=post_payload,
-            tool=name,
-            action="post_tool_call",
-        )
-        self._record_gate(post_gate)
+        if post_gate is None:
+            post_gate = verify_post(post_payload)
         result_status = "completed" if post_payload.get("ok", True) is not False and str(post_payload.get("status") or "").lower() not in {"blocked", "failed", "error"} else "failed"
         self._record_tool_call(call_id=call_id, tool=name, status=result_status, payload=normalized, result=post_payload, gate=post_gate)
         if str(post_gate.get("decision") or "allow") != "allow":

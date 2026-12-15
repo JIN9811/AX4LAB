@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parents[2]
+
 
 def test_lerobot_camera_usb_link_badge_is_rendered_from_saved_device_metadata() -> None:
-    template = Path("web/templates/lerobot.html").read_text(encoding="utf-8")
-    script = Path("web/static/lerobot.js").read_text(encoding="utf-8")
-    styles = Path("web/static/styles.css").read_text(encoding="utf-8")
+    template = (ROOT / "web/templates/lerobot.html").read_text(encoding="utf-8")
+    script = (ROOT / "web/static/lerobot.js").read_text(encoding="utf-8")
+    styles = (ROOT / "web/static/styles.css").read_text(encoding="utf-8")
 
     assert "function cameraUsbLinkBadge" in script
     assert 'camera.usb_link_label || "USB link unknown"' in script
@@ -23,8 +25,8 @@ def test_lerobot_camera_usb_link_badge_is_rendered_from_saved_device_metadata() 
 
 
 def test_lerobot_active_robot_cam_controls_and_payload_are_wired() -> None:
-    template = Path("web/templates/lerobot.html").read_text(encoding="utf-8")
-    script = Path("web/static/lerobot.js").read_text(encoding="utf-8")
+    template = (ROOT / "web/templates/lerobot.html").read_text(encoding="utf-8")
+    script = (ROOT / "web/static/lerobot.js").read_text(encoding="utf-8")
 
     assert "Active Robot-Cam specimen tracking" in template
     assert "D405 wrist primary" in template
@@ -40,8 +42,8 @@ def test_lerobot_active_robot_cam_controls_and_payload_are_wired() -> None:
 
 
 def test_lerobot_rollout_action_clamp_defaults_off_in_gui() -> None:
-    template = Path("web/templates/lerobot.html").read_text(encoding="utf-8")
-    script = Path("web/static/lerobot.js").read_text(encoding="utf-8")
+    template = (ROOT / "web/templates/lerobot.html").read_text(encoding="utf-8")
+    script = (ROOT / "web/static/lerobot.js").read_text(encoding="utf-8")
 
     assert 'id="lerobot-rollout-action-clamp-input" type="checkbox" checked' not in template
     assert 'id="lerobot-rollout-action-clamp-input" type="checkbox"' in template
@@ -49,8 +51,8 @@ def test_lerobot_rollout_action_clamp_defaults_off_in_gui() -> None:
 
 
 def test_lerobot_rollout_shoulder_lift_backstop_defaults_on_in_gui() -> None:
-    template = Path("web/templates/lerobot.html").read_text(encoding="utf-8")
-    script = Path("web/static/lerobot.js").read_text(encoding="utf-8")
+    template = (ROOT / "web/templates/lerobot.html").read_text(encoding="utf-8")
+    script = (ROOT / "web/static/lerobot.js").read_text(encoding="utf-8")
 
     assert 'id="lerobot-rollout-shoulder-lift-backstop-input" type="checkbox" checked' in template
     assert 'const rolloutShoulderLiftBackstopInput = $("lerobot-rollout-shoulder-lift-backstop-input");' in script
@@ -61,8 +63,8 @@ def test_lerobot_rollout_shoulder_lift_backstop_defaults_on_in_gui() -> None:
 
 
 def test_lerobot_plc_rollout_stop_checkbox_requires_live_plc_status() -> None:
-    template = Path("web/templates/lerobot.html").read_text(encoding="utf-8")
-    script = Path("web/static/lerobot.js").read_text(encoding="utf-8")
+    template = (ROOT / "web/templates/lerobot.html").read_text(encoding="utf-8")
+    script = (ROOT / "web/static/lerobot.js").read_text(encoding="utf-8")
 
     assert 'id="lerobot-plc-rollout-stop-input" type="checkbox" disabled' in template
     assert 'id="lerobot-plc-rollout-stop-status"' in template
@@ -77,8 +79,8 @@ def test_lerobot_plc_rollout_stop_checkbox_requires_live_plc_status() -> None:
 
 
 def test_lerobot_rollout_restores_saved_profile_instead_of_selecting_latest() -> None:
-    template = Path("web/templates/lerobot.html").read_text(encoding="utf-8")
-    script = Path("web/static/lerobot.js").read_text(encoding="utf-8")
+    template = (ROOT / "web/templates/lerobot.html").read_text(encoding="utf-8")
+    script = (ROOT / "web/static/lerobot.js").read_text(encoding="utf-8")
 
     assert 'id="btn-rollout-save"' in template
     assert "Save Rollout Defaults" in template
@@ -91,7 +93,7 @@ def test_lerobot_rollout_restores_saved_profile_instead_of_selecting_latest() ->
 
 
 def test_lerobot_training_progress_uses_sample_count_when_step_is_abbreviated() -> None:
-    script = Path("web/static/lerobot.js").read_text(encoding="utf-8")
+    script = (ROOT / "web/static/lerobot.js").read_text(encoding="utf-8")
 
     assert "function parseTrainingSampleStep" in script
     assert "(?:smpl|samples|sample)" in script
@@ -100,8 +102,8 @@ def test_lerobot_training_progress_uses_sample_count_when_step_is_abbreviated() 
 
 
 def test_lerobot_background_training_checkbox_defaults_on_and_is_submitted() -> None:
-    template = Path("web/templates/lerobot.html").read_text(encoding="utf-8")
-    script = Path("web/static/lerobot.js").read_text(encoding="utf-8")
+    template = (ROOT / "web/templates/lerobot.html").read_text(encoding="utf-8")
+    script = (ROOT / "web/static/lerobot.js").read_text(encoding="utf-8")
 
     assert 'id="lerobot-train-background-input" type="checkbox" checked' in template
     assert 'const trainBackgroundInput = $("lerobot-train-background-input");' in script
@@ -109,8 +111,8 @@ def test_lerobot_background_training_checkbox_defaults_on_and_is_submitted() -> 
 
 
 def test_lerobot_handoff_complete_stops_matching_teleop_then_confirms_transfer() -> None:
-    template = Path("web/templates/lerobot.html").read_text(encoding="utf-8")
-    script = Path("web/static/lerobot.js").read_text(encoding="utf-8")
+    template = (ROOT / "web/templates/lerobot.html").read_text(encoding="utf-8")
+    script = (ROOT / "web/static/lerobot.js").read_text(encoding="utf-8")
 
     assert 'id="lerobot-teleop-handoff-panel"' in template
     assert 'id="btn-teleop-handoff-complete"' in template
@@ -126,8 +128,8 @@ def test_lerobot_handoff_complete_stops_matching_teleop_then_confirms_transfer()
 
 
 def test_lerobot_isaac_augmentation_recipe_controls_and_payload_are_wired() -> None:
-    template = Path("web/templates/lerobot.html").read_text(encoding="utf-8")
-    script = Path("web/static/lerobot.js").read_text(encoding="utf-8")
+    template = (ROOT / "web/templates/lerobot.html").read_text(encoding="utf-8")
+    script = (ROOT / "web/static/lerobot.js").read_text(encoding="utf-8")
 
     for element_id in [
         "lerobot-isaac-augment-profile-input",
@@ -159,8 +161,8 @@ def test_lerobot_isaac_augmentation_recipe_controls_and_payload_are_wired() -> N
 
 
 def test_lerobot_isaac_lab_synthetic_controls_and_payload_are_wired() -> None:
-    template = Path("web/templates/lerobot.html").read_text(encoding="utf-8")
-    script = Path("web/static/lerobot.js").read_text(encoding="utf-8")
+    template = (ROOT / "web/templates/lerobot.html").read_text(encoding="utf-8")
+    script = (ROOT / "web/static/lerobot.js").read_text(encoding="utf-8")
 
     for element_id in [
         "isaac-lab-advanced-settings",
@@ -268,9 +270,9 @@ def test_lerobot_isaac_lab_synthetic_controls_and_payload_are_wired() -> None:
 
 
 def test_lerobot_isaac_lab_gui_tab_shell_is_wired() -> None:
-    template = Path("web/templates/lerobot.html").read_text(encoding="utf-8")
-    script = Path("web/static/lerobot.js").read_text(encoding="utf-8")
-    styles = Path("web/static/styles.css").read_text(encoding="utf-8")
+    template = (ROOT / "web/templates/lerobot.html").read_text(encoding="utf-8")
+    script = (ROOT / "web/static/lerobot.js").read_text(encoding="utf-8")
+    styles = (ROOT / "web/static/styles.css").read_text(encoding="utf-8")
 
     assert 'id="lerobot-main-tab"' in template
     assert 'id="isaac-lab-tab"' in template
@@ -289,8 +291,8 @@ def test_lerobot_isaac_lab_gui_tab_shell_is_wired() -> None:
 
 
 def test_lerobot_section_7_exposes_single_standard_domain_randomization_mimic_action() -> None:
-    template = Path("web/templates/lerobot.html").read_text(encoding="utf-8")
-    script = Path("web/static/lerobot.js").read_text(encoding="utf-8")
+    template = (ROOT / "web/templates/lerobot.html").read_text(encoding="utf-8")
+    script = (ROOT / "web/static/lerobot.js").read_text(encoding="utf-8")
 
     assert '<section id="isaac-augmentation-card"' in template
     assert '<details id="isaac-augmentation-card"' not in template
@@ -364,9 +366,9 @@ def test_lerobot_section_7_exposes_single_standard_domain_randomization_mimic_ac
 
 
 def test_lerobot_section_7_has_separate_lab_rgbd_render_missing_action() -> None:
-    template = Path("web/templates/lerobot.html").read_text(encoding="utf-8")
-    script = Path("web/static/lerobot.js").read_text(encoding="utf-8")
-    app_main = Path("app/lerobot_routes.py").read_text(encoding="utf-8")
+    template = (ROOT / "web/templates/lerobot.html").read_text(encoding="utf-8")
+    script = (ROOT / "web/static/lerobot.js").read_text(encoding="utf-8")
+    app_main = (ROOT / "app/lerobot_routes.py").read_text(encoding="utf-8")
 
     section_start = template.index('id="isaac-augmentation-card"')
     lab_tab_start = template.index('id="isaac-lab-tab"')
@@ -404,7 +406,7 @@ def test_lerobot_section_7_has_separate_lab_rgbd_render_missing_action() -> None
 
 
 def test_lerobot_isaac_lab_synthetic_training_exposure_counts_are_visible() -> None:
-    script = Path("web/static/lerobot.js").read_text(encoding="utf-8")
+    script = (ROOT / "web/static/lerobot.js").read_text(encoding="utf-8")
 
     assert "candidate_row_count" in script
     assert "exposed_row_count" in script
@@ -416,7 +418,7 @@ def test_lerobot_isaac_lab_synthetic_training_exposure_counts_are_visible() -> N
 
 
 def test_lerobot_isaac_lab_synthetic_trajectory_metrics_are_visible() -> None:
-    script = Path("web/static/lerobot.js").read_text(encoding="utf-8")
+    script = (ROOT / "web/static/lerobot.js").read_text(encoding="utf-8")
 
     assert "synthetic_trajectory_metrics" in script
     assert "function syntheticTrajectoryMetricLabel" in script
@@ -427,7 +429,7 @@ def test_lerobot_isaac_lab_synthetic_trajectory_metrics_are_visible() -> None:
 
 
 def test_lerobot_isaac_lab_synthetic_health_metrics_are_visible() -> None:
-    script = Path("web/static/lerobot.js").read_text(encoding="utf-8")
+    script = (ROOT / "web/static/lerobot.js").read_text(encoding="utf-8")
 
     assert "function syntheticSourceTypeSummary" in script
     assert "function syntheticEffectiveSampleLabel" in script
@@ -440,8 +442,8 @@ def test_lerobot_isaac_lab_synthetic_health_metrics_are_visible() -> None:
 
 
 def test_lerobot_isaac_lab_preview_cards_and_visual_generation_are_visible() -> None:
-    template = Path("web/templates/lerobot.html").read_text(encoding="utf-8")
-    script = Path("web/static/lerobot.js").read_text(encoding="utf-8")
+    template = (ROOT / "web/templates/lerobot.html").read_text(encoding="utf-8")
+    script = (ROOT / "web/static/lerobot.js").read_text(encoding="utf-8")
 
     assert 'id="isaac-lab-visualize-generation-input"' in template
     assert 'id="isaac-lab-mimic-cameras-input"' in template
@@ -456,9 +458,9 @@ def test_lerobot_isaac_lab_preview_cards_and_visual_generation_are_visible() -> 
 
 
 def test_isaac_lab_gui_has_basic_defaults_and_collapsed_advanced_settings() -> None:
-    template = Path("web/templates/lerobot.html").read_text(encoding="utf-8")
-    script = Path("web/static/lerobot.js").read_text(encoding="utf-8")
-    styles = Path("web/static/styles.css").read_text(encoding="utf-8")
+    template = (ROOT / "web/templates/lerobot.html").read_text(encoding="utf-8")
+    script = (ROOT / "web/static/lerobot.js").read_text(encoding="utf-8")
+    styles = (ROOT / "web/static/styles.css").read_text(encoding="utf-8")
 
     assert "isaac-lab-quick-start-grid" not in template
     assert 'id="isaac-lab-basic-settings" class="lerobot-details isaac-lab-basic-settings" open' in template
@@ -488,8 +490,8 @@ def test_isaac_lab_gui_has_basic_defaults_and_collapsed_advanced_settings() -> N
 
 
 def test_lerobot_isaac_lab_tab_does_not_mix_live_recording_check_controls() -> None:
-    template = Path("web/templates/lerobot.html").read_text(encoding="utf-8")
-    script = Path("web/static/lerobot.js").read_text(encoding="utf-8")
+    template = (ROOT / "web/templates/lerobot.html").read_text(encoding="utf-8")
+    script = (ROOT / "web/static/lerobot.js").read_text(encoding="utf-8")
 
     assert 'id="isaac-synthetic-run-live-e2e-check"' not in template
     assert "Run 10s x 3 Live Check" not in template
@@ -507,7 +509,7 @@ def test_lerobot_isaac_lab_tab_does_not_mix_live_recording_check_controls() -> N
 
 
 def test_lerobot_isaac_lab_tab_separates_settings_from_user_actions() -> None:
-    template = Path("web/templates/lerobot.html").read_text(encoding="utf-8")
+    template = (ROOT / "web/templates/lerobot.html").read_text(encoding="utf-8")
 
     expected_order = [
         'id="isaac-lab-basic-settings"',
@@ -545,8 +547,8 @@ def test_lerobot_isaac_lab_tab_separates_settings_from_user_actions() -> None:
 
 
 def test_lerobot_isaac_rgbd_render_progress_bar_is_smoothed() -> None:
-    template = Path("web/templates/lerobot.html").read_text(encoding="utf-8")
-    script = Path("web/static/lerobot.js").read_text(encoding="utf-8")
+    template = (ROOT / "web/templates/lerobot.html").read_text(encoding="utf-8")
+    script = (ROOT / "web/static/lerobot.js").read_text(encoding="utf-8")
 
     assert 'id="btn-isaac-rgbd-render-stop"' in template
     assert 'id="btn-isaac-rgbd-render-check"' in template
@@ -576,8 +578,8 @@ def test_lerobot_isaac_rgbd_render_progress_bar_is_smoothed() -> None:
 
 
 def test_lerobot_isaac_rgbd_manual_render_can_override_to_latest_record_session() -> None:
-    template = Path("web/templates/lerobot.html").read_text(encoding="utf-8")
-    script = Path("web/static/lerobot.js").read_text(encoding="utf-8")
+    template = (ROOT / "web/templates/lerobot.html").read_text(encoding="utf-8")
+    script = (ROOT / "web/static/lerobot.js").read_text(encoding="utf-8")
 
     assert 'id="lerobot-isaac-rgbd-render-overwrite-input" type="checkbox" checked' not in template
     assert 'id="lerobot-isaac-rgbd-render-session-override-input"' in template
@@ -615,8 +617,8 @@ def test_lerobot_isaac_rgbd_manual_render_can_override_to_latest_record_session(
 
 
 def test_lerobot_domain_mimic_launcher_uses_three_by_three_defaults() -> None:
-    script = Path("web/static/lerobot.js").read_text(encoding="utf-8")
-    app_main = Path("app/lerobot_routes.py").read_text(encoding="utf-8")
+    script = (ROOT / "web/static/lerobot.js").read_text(encoding="utf-8")
+    app_main = (ROOT / "app/lerobot_routes.py").read_text(encoding="utf-8")
 
     assert "function isaacDomainMimicPayload" in script
     assert '@app.post("/api/lerobot/isaac-lab/domain-mimic/run")' in app_main
@@ -639,8 +641,8 @@ def test_lerobot_domain_mimic_launcher_uses_three_by_three_defaults() -> None:
 
 
 def test_lerobot_domain_mimic_running_progress_uses_job_progress() -> None:
-    script = Path("web/static/lerobot.js").read_text(encoding="utf-8")
-    styles = Path("web/static/styles.css").read_text(encoding="utf-8")
+    script = (ROOT / "web/static/lerobot.js").read_text(encoding="utf-8")
+    styles = (ROOT / "web/static/styles.css").read_text(encoding="utf-8")
 
     function_body = script[
         script.index("function isaacDomainMimicProgressPayload") : script.index(
@@ -662,7 +664,7 @@ def test_lerobot_domain_mimic_running_progress_uses_job_progress() -> None:
 
 
 def test_lerobot_record_restart_auto_resumes_stopped_latest_dataset() -> None:
-    script = Path("web/static/lerobot.js").read_text(encoding="utf-8")
+    script = (ROOT / "web/static/lerobot.js").read_text(encoding="utf-8")
 
     assert "function latestRecordSession()" in script
     assert "function recordRestartShouldResume()" in script
@@ -674,7 +676,7 @@ def test_lerobot_record_restart_auto_resumes_stopped_latest_dataset() -> None:
 
 
 def test_lerobot_fresh_dataset_repo_is_limited_to_record_start_and_non_resume_train_start() -> None:
-    script = Path("web/static/lerobot.js").read_text(encoding="utf-8")
+    script = (ROOT / "web/static/lerobot.js").read_text(encoding="utf-8")
 
     assert "function currentDatasetRepoValue()" in script
     assert "function freshDatasetRepoValue()" in script
@@ -688,7 +690,7 @@ def test_lerobot_fresh_dataset_repo_is_limited_to_record_start_and_non_resume_tr
 
 
 def test_lerobot_local_policy_selection_resumes_training_run_instead_of_replacing_source_policy() -> None:
-    script = Path("web/static/lerobot.js").read_text(encoding="utf-8")
+    script = (ROOT / "web/static/lerobot.js").read_text(encoding="utf-8")
 
     assert "function applyLocalPolicyTrainingResume(policy)" in script
     assert 'if (policy && policy.source === "local") {' in script
@@ -702,8 +704,8 @@ def test_lerobot_local_policy_selection_resumes_training_run_instead_of_replacin
 
 
 def test_lerobot_train_source_policy_is_hidden_from_main_training_form() -> None:
-    template = Path("web/templates/lerobot.html").read_text(encoding="utf-8")
-    script = Path("web/static/lerobot.js").read_text(encoding="utf-8")
+    template = (ROOT / "web/templates/lerobot.html").read_text(encoding="utf-8")
+    script = (ROOT / "web/static/lerobot.js").read_text(encoding="utf-8")
 
     assert "Train Source Policy / HF Base" not in template
     assert 'id="lerobot-train-source-policy-input" type="hidden" value="lerobot/smolvla_base"' in template
@@ -712,8 +714,8 @@ def test_lerobot_train_source_policy_is_hidden_from_main_training_form() -> None
 
 
 def test_lerobot_wandb_local_api_key_controls_are_wired() -> None:
-    template = Path("web/templates/lerobot.html").read_text(encoding="utf-8")
-    script = Path("web/static/lerobot.js").read_text(encoding="utf-8")
+    template = (ROOT / "web/templates/lerobot.html").read_text(encoding="utf-8")
+    script = (ROOT / "web/static/lerobot.js").read_text(encoding="utf-8")
 
     assert 'id="lerobot-train-wandb-api-key-input" type="password"' in template
     assert 'id="btn-wandb-local-api-key-save"' in template
@@ -723,8 +725,8 @@ def test_lerobot_wandb_local_api_key_controls_are_wired() -> None:
 
 
 def test_lerobot_unified_progress_components_are_wired() -> None:
-    template = Path("web/templates/lerobot.html").read_text(encoding="utf-8")
-    script = Path("web/static/lerobot.js").read_text(encoding="utf-8")
+    template = (ROOT / "web/templates/lerobot.html").read_text(encoding="utf-8")
+    script = (ROOT / "web/static/lerobot.js").read_text(encoding="utf-8")
 
     for element_id in [
         "lerobot-isaac-rgbd-render-progress",
@@ -749,7 +751,7 @@ def test_lerobot_unified_progress_components_are_wired() -> None:
 
 
 def test_lerobot_training_eta_prefers_active_step_rate() -> None:
-    script = Path("web/static/lerobot.js").read_text(encoding="utf-8")
+    script = (ROOT / "web/static/lerobot.js").read_text(encoding="utf-8")
 
     assert "function parseTrainingActiveStepsPerSec(log)" in script
     assert 'for (const key of ["updt_s", "data_s"])' in script
@@ -761,14 +763,14 @@ def test_lerobot_training_eta_prefers_active_step_rate() -> None:
 
 
 def test_lerobot_isaac_augmentation_summary_renders_qa_counts() -> None:
-    script = Path("web/static/lerobot.js").read_text(encoding="utf-8")
+    script = (ROOT / "web/static/lerobot.js").read_text(encoding="utf-8")
 
     assert "valid_variant_count" in script
     assert "failed_variant_count" in script
 
 
 def test_lerobot_gui_uses_selected_profile_pipeline_as_default() -> None:
-    script = Path("web/static/lerobot.js").read_text(encoding="utf-8")
+    script = (ROOT / "web/static/lerobot.js").read_text(encoding="utf-8")
 
     assert "let observationPipelineProfileId = \"\";" in script
     assert "const selectedProfileId = profileSelect ? profileSelect.value : selected;" in script
@@ -778,7 +780,7 @@ def test_lerobot_gui_uses_selected_profile_pipeline_as_default() -> None:
 
 
 def test_lerobot_manipulation_profile_does_not_override_global_pipeline_select() -> None:
-    script = Path("web/static/lerobot.js").read_text(encoding="utf-8")
+    script = (ROOT / "web/static/lerobot.js").read_text(encoding="utf-8")
     body = script.split("function applyManipulationProfile", 1)[1].split("async function refreshManipulationProfile", 1)[0]
 
     assert "profileSelect.value = profile.profile_id" not in body
@@ -786,7 +788,7 @@ def test_lerobot_manipulation_profile_does_not_override_global_pipeline_select()
 
 
 def test_lerobot_manipulation_save_reapplies_canonical_server_profile() -> None:
-    script = Path("web/static/lerobot.js").read_text(encoding="utf-8")
+    script = (ROOT / "web/static/lerobot.js").read_text(encoding="utf-8")
     body = script.split("async function persistManipulationTaskProfile", 1)[1].split(
         "function setInputValue", 1
     )[0]
@@ -795,8 +797,8 @@ def test_lerobot_manipulation_save_reapplies_canonical_server_profile() -> None:
 
 
 def test_lerobot_gui_defaults_to_official_rerun_visualizer() -> None:
-    template = Path("web/templates/lerobot.html").read_text(encoding="utf-8")
-    script = Path("web/static/lerobot.js").read_text(encoding="utf-8")
+    template = (ROOT / "web/templates/lerobot.html").read_text(encoding="utf-8")
+    script = (ROOT / "web/static/lerobot.js").read_text(encoding="utf-8")
 
     assert '<option value="rerun" selected>Official LeRobot Rerun viewer</option>' in template
     assert '<option value="distant" selected>distant - serve websocket</option>' in template
@@ -814,8 +816,8 @@ def test_lerobot_gui_defaults_to_official_rerun_visualizer() -> None:
 
 
 def test_lerobot_visualization_supports_multi_episode_and_isaac_preview() -> None:
-    template = Path("web/templates/lerobot.html").read_text(encoding="utf-8")
-    script = Path("web/static/lerobot.js").read_text(encoding="utf-8")
+    template = (ROOT / "web/templates/lerobot.html").read_text(encoding="utf-8")
+    script = (ROOT / "web/static/lerobot.js").read_text(encoding="utf-8")
 
     assert 'id="lerobot-episode-index-input" type="text" value="0" placeholder="0,1,2' in template
     assert "Preview Dataset + Isaac Media" in template
@@ -829,8 +831,8 @@ def test_lerobot_visualization_supports_multi_episode_and_isaac_preview() -> Non
 
 
 def test_lerobot_isaac_augmentation_preview_controls_are_wired() -> None:
-    template = Path("web/templates/lerobot.html").read_text(encoding="utf-8")
-    script = Path("web/static/lerobot.js").read_text(encoding="utf-8")
+    template = (ROOT / "web/templates/lerobot.html").read_text(encoding="utf-8")
+    script = (ROOT / "web/static/lerobot.js").read_text(encoding="utf-8")
 
     assert "btn-isaac-augment-preview" in template
     assert "lerobot-isaac-augment-preview-count-input" in template
@@ -844,8 +846,8 @@ def test_lerobot_isaac_augmentation_preview_controls_are_wired() -> None:
 
 
 def test_lerobot_dataset_health_card_is_wired() -> None:
-    template = Path("web/templates/lerobot.html").read_text(encoding="utf-8")
-    script = Path("web/static/lerobot.js").read_text(encoding="utf-8")
+    template = (ROOT / "web/templates/lerobot.html").read_text(encoding="utf-8")
+    script = (ROOT / "web/static/lerobot.js").read_text(encoding="utf-8")
 
     assert "lerobot-dataset-health" in template
     assert 'const datasetHealthEl = $("lerobot-dataset-health");' in script
@@ -860,8 +862,8 @@ def test_lerobot_dataset_health_card_is_wired() -> None:
 
 
 def test_lerobot_isaac_rgbd_render_failure_list_is_wired() -> None:
-    template = Path("web/templates/lerobot.html").read_text(encoding="utf-8")
-    script = Path("web/static/lerobot.js").read_text(encoding="utf-8")
+    template = (ROOT / "web/templates/lerobot.html").read_text(encoding="utf-8")
+    script = (ROOT / "web/static/lerobot.js").read_text(encoding="utf-8")
 
     assert "lerobot-isaac-rgbd-render-failure-list" in template
     assert 'const isaacRgbdRenderFailureListEl = $("lerobot-isaac-rgbd-render-failure-list");' in script
@@ -872,8 +874,8 @@ def test_lerobot_isaac_rgbd_render_failure_list_is_wired() -> None:
 
 
 def test_lerobot_dataset_mix_controls_are_wired() -> None:
-    template = Path("web/templates/lerobot.html").read_text(encoding="utf-8")
-    script = Path("web/static/lerobot.js").read_text(encoding="utf-8")
+    template = (ROOT / "web/templates/lerobot.html").read_text(encoding="utf-8")
+    script = (ROOT / "web/static/lerobot.js").read_text(encoding="utf-8")
 
     for element_id in [
         "lerobot-dataset-mix-real-weight-input",
@@ -925,8 +927,8 @@ def test_lerobot_dataset_mix_controls_are_wired() -> None:
 
 
 def test_lerobot_dataset_manage_tab_is_wired_for_merge_split_delete() -> None:
-    template = Path("web/templates/lerobot.html").read_text(encoding="utf-8")
-    script = Path("web/static/lerobot.js").read_text(encoding="utf-8")
+    template = (ROOT / "web/templates/lerobot.html").read_text(encoding="utf-8")
+    script = (ROOT / "web/static/lerobot.js").read_text(encoding="utf-8")
 
     for element_id in [
         "dataset-manage-tab-button",
@@ -971,8 +973,8 @@ def test_lerobot_dataset_manage_tab_is_wired_for_merge_split_delete() -> None:
 
 
 def test_manipulation_bridge_runtime_supervisor_cards_are_wired() -> None:
-    template = Path("web/templates/lerobot.html").read_text(encoding="utf-8")
-    script = Path("web/static/lerobot.js").read_text(encoding="utf-8")
+    template = (ROOT / "web/templates/lerobot.html").read_text(encoding="utf-8")
+    script = (ROOT / "web/static/lerobot.js").read_text(encoding="utf-8")
 
     for label in [
         "Bridge State",
@@ -1000,8 +1002,8 @@ def test_manipulation_bridge_runtime_supervisor_cards_are_wired() -> None:
 
 
 def test_manipulation_bridge_defaults_match_rollout_inference_policy() -> None:
-    template = Path("web/templates/lerobot.html").read_text(encoding="utf-8")
-    script = Path("web/static/lerobot.js").read_text(encoding="utf-8")
+    template = (ROOT / "web/templates/lerobot.html").read_text(encoding="utf-8")
+    script = (ROOT / "web/static/lerobot.js").read_text(encoding="utf-8")
 
     assert '<option value="smolvla" selected>smolvla (SmolVLA)</option>' in template
     for policy_type in ["act", "diffusion", "pi0", "pi05", "pi0fast", "xvla", "vqbet"]:
@@ -1025,8 +1027,8 @@ def test_manipulation_bridge_defaults_match_rollout_inference_policy() -> None:
 
 
 def test_manipulation_bridge_reuses_rollout_configuration_layout() -> None:
-    template = Path("web/templates/lerobot.html").read_text(encoding="utf-8")
-    script = Path("web/static/lerobot.js").read_text(encoding="utf-8")
+    template = (ROOT / "web/templates/lerobot.html").read_text(encoding="utf-8")
+    script = (ROOT / "web/static/lerobot.js").read_text(encoding="utf-8")
 
     assert "Use Rollout Settings" not in template
     assert "btn-manipulation-use-rollout-settings" not in template

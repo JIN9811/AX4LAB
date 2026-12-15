@@ -618,7 +618,9 @@ def test_lerobot_wandb_local_api_key_is_saved_locally_without_echoing_secret(tmp
     assert "masked_key" not in status
 
 
-def test_lerobot_rollout_api_hardware_alert_is_guardian_ready(monkeypatch: Any) -> None:
+def test_lerobot_rollout_api_hardware_alert_is_guardian_ready(monkeypatch: Any, tmp_path: Path) -> None:
+    from dataclasses import replace
+    monkeypatch.setattr(main_module, "RUNTIME_PATHS", replace(main_module.RUNTIME_PATHS, memory_root=tmp_path))
     def fake_call(name: str, payload: dict[str, object]) -> dict[str, object]:
         return {
             "ok": False,

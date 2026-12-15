@@ -36,6 +36,7 @@ def api(actual_controller, monkeypatch):
     monkeypatch.setattr(app.bootstrap, "load_runtime", lambda: controller)
     from app import main
     monkeypatch.setattr(main, "controller", controller)
+    monkeypatch.setattr(main, "RUNTIME_PATHS", controller._deps.paths)
     return TestClient(main.app), main, controller, guard
 
 
