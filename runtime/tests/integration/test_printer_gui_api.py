@@ -290,7 +290,8 @@ def test_printer_gui_does_not_treat_profile_ejection_checkbox_as_bambu_ejection_
     assert "function startPrinterLiveMonitor()" not in script
     assert "function runPrinterMonitorTick()" not in script
     assert 'params.set("emit", "1")' in script
-    assert 'event_type != "workspace_monitor_snapshot"' in Path("app/control/artifacts.py").read_text(encoding="utf-8")
+    source = Path(__file__).resolve().parents[2] / "app/control/artifacts.py"
+    assert 'event_type != "workspace_monitor_snapshot"' in source.read_text(encoding="utf-8")
     assert "renderConfig(data);\n  renderDeviceScreen(data);" in script
     sweep_body = script.split("async function runBambuSweepTestArtifact()", 1)[1].split("async function refreshAutoejectionStatus()", 1)[0]
     assert sweep_body.index('await refreshStatus("live");') < sweep_body.rindex("renderAutoejectionStatus(data);")

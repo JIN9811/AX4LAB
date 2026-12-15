@@ -9,8 +9,8 @@ summary: Tracked-file cleanup decisions, preserved consumers, and guarded regres
 evidence_date: 2026-09-14
 method: Tracked-tree inventory, Python import inspection, resource and packaging reference searches, byte comparisons, and guarded regression tests.
 related_docs:
-  - docs/modularity.md
-  - docs/standards/documentation_standard.md
+  - system/modularity.md
+  - system/standards/documentation_standard.md
   - docs/gui/reference/live_gui_reference_alignment.md
 supersedes: []
 -->
@@ -57,7 +57,7 @@ The publication guard also rejects force-added files from the private root
 archive. Regression tests cover both paths.
 
 Archive locations and current replacements are recorded in the
-[Old Version Index](../oldversion/README.md). The 40 binary reference images
+[Retained History Index](../retained-history/README.md). The 40 binary reference images
 remain byte-identical to the baseline. Their exact archive-path SHA-256 approvals
 do not waive private-data or credential checks. Design-token exceptions cover
 only the two reviewed style files, not authentication tokens.
@@ -125,5 +125,5 @@ Windows document-format debt remain outside this change. Archived historical
 documents are link-checked; they are not newly certified as current References.
 
 - [Modularity Reference](../modularity.md)
-- [Live GUI Runtime Contracts](../gui/reference/live_gui_reference_alignment.md)
+- [Live GUI Runtime Contracts](../../docs/gui/reference/live_gui_reference_alignment.md)
 - [Documentation Archive Rules](../standards/documentation_standard.md#document-relocation-and-archive)

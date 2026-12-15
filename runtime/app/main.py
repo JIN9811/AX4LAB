@@ -1095,7 +1095,7 @@ install_robot_datasets(app, services)
 ) = install_knowledge(app, services)
 
 
-install_live_events(app, services)
+get_planning_session = install_live_events(app, services)
 
 
 get_planning_messages, post_planning_message = install_live_planning(app, services)

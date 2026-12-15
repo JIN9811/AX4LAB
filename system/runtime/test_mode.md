@@ -10,6 +10,17 @@
 | Evidence | Physical completion remains owned by executing agents and bridges |
 | Verification scope | Non-actuating regression tests, not new physical validation |
 
+### Requested cycles and the Guardian limit
+
+`app/control/cycles.py` snapshots the requested test length into the planning
+contract. For stages running in TEST mode, `GuardianAgent.TEST_LOOP_CYCLE_LIMIT`
+is loaded separately from `configs/test_modes.yaml` at import. A longer GUI
+request does not raise this cap. At the cap Guardian reports
+`termination_kind=cycle_budget`; compare the completed count to the requested
+count before reporting the full run as complete. The isolated 20-cycle
+regression sets both values for that test only. It does not change the
+installed default or authorize device execution.
+
 ## Starting a scenario
 
 In the Live GUI, select a scenario with one of these Korean command aliases:

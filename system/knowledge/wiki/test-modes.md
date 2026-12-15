@@ -1,5 +1,5 @@
 ---
-{"topic_id":"test-modes","owner":"documentation","source_refs":["system/runtime/test_mode.md","system/agents/specimen_agent.md"],"source_revision":{"system/runtime/test_mode.md":"800f5446fbc0efe4b82784a6d6e5a6db313a2ef3fbede4c64092f53e50627b7b","system/agents/specimen_agent.md":"c3034a01157774a1b3444dfe3f534b7b4b83cdbd66ee07c002a9cb9bed0f7473"},"verified_at":"2026-12-16T00:00:00+09:00","applicability":"Public AX4LAB reference: test-modes","status":"reviewed"}
+{"topic_id":"test-modes","owner":"documentation","source_refs":["system/runtime/test_mode.md","system/agents/specimen_agent.md"],"source_revision":{"system/runtime/test_mode.md":"d73bfa945c36070cc623b49146f1b4d63b7dcb9f61e0ad617ff052868e0d90eb","system/agents/specimen_agent.md":"c3034a01157774a1b3444dfe3f534b7b4b83cdbd66ee07c002a9cb9bed0f7473"},"verified_at":"2026-12-16T00:00:00+09:00","applicability":"Public AX4LAB reference: test-modes","status":"reviewed"}
 ---
 
 # Test Modes — Scenarios and Physical Effects

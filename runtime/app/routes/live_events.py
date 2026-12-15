@@ -170,3 +170,5 @@ def install_live_events(app: FastAPI, services):
             return JSONResponse(session_context.inspect(services.controller, session_id, run_id), headers={"Cache-Control": "no-store"})
         services.controller.restore_live_research(session_id)
         return services.controller.planning_snapshot(session_id=session_id)
+
+    return get_planning_session

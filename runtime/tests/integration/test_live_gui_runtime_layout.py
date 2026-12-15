@@ -915,8 +915,9 @@ def test_windows_equipment_page_uses_general_lab_equipment_bridge_structure() ->
     assert "/stop" in script
     assert "btnImportRecording.disabled = !selectedRecordingId || Boolean(activeSkillAuthoringJobId);" in script
     assert "runEquipmentSkillAction" not in script
-    assert "COMPILING" in Path("app/routes/skill_deployment.py").read_text(encoding="utf-8")
-    assert "VALIDATING" in Path("app/routes/skill_deployment.py").read_text(encoding="utf-8")
+    source = (Path(__file__).resolve().parents[2] / "app/routes/skill_deployment.py").read_text(encoding="utf-8")
+    assert "COMPILING" in source
+    assert "VALIDATING" in source
     assert "refreshEquipmentSkills()" in script.split("Promise.all", 1)[-1]
 
 
@@ -1765,7 +1766,7 @@ def test_live_gui_analysis_and_runtime_shell_expose_current_evidence_contracts()
     assert 'if (editable && !safetyShortcut) return false;' in script
     assert "persistPlanningSessionId(liveLastSession.planning_session_id)" in script
     assert "/api/events/recent" in script
-    app_source = Path("app/routes/live_events.py").read_text(encoding="utf-8")
+    app_source = (Path(__file__).resolve().parents[2] / "app/routes/live_events.py").read_text(encoding="utf-8")
     assert "stream.connected" in app_source
     assert "stream.heartbeat" in app_source
     assert "asyncio.wait_for(queue.get(), timeout=15.0)" in app_source

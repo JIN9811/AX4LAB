@@ -98,6 +98,8 @@ def files(source):
     for folder in ("app/control", "app/routes"):
         names.update(path.relative_to(source).as_posix() for path in (source / folder).glob("*.py"))
     names.update({
+        "app/safe_hot_reload.py",
+        "app/run_recovery.py",
         "orchestrator/gate_records.py",
         "orchestrator/module_context.py",
         "orchestrator/module_steps.py",

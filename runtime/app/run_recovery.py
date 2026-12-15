@@ -10,6 +10,15 @@ import shutil
 from utils.persisted_references import historical_reference, reference_options
 
 
+# Reload the owners before their facade. Imported aliases retain their identity
+# and every policy used by the fresh validation process has a checked digest.
+GUARDIAN_REVIEW_MODULES = (
+    "policies.guardian_risk", "policies.guardian_filters", "policies.guardian_signals",
+    "policies.guardian_response", "policies.guardian_gate", "policies.guardian_gate_lifecycle",
+    "app.guardian_review_recovery",
+)
+
+
 def run_directory(root, run_id, *, exact_child=False):
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,191}", run_id):
         raise ValueError("Invalid recovery run ID")
@@ -614,8 +623,7 @@ def restore_checkpoint(controller, run_id, *, reference_roots=None, relocation_m
         import sys
         from app.safe_hot_reload import assert_idle
         assert_idle(controller)
-        names = ("policies.guardian_gate", "policies.guardian_gate_lifecycle", "app.guardian_review_recovery")
-        sources = {name: Path(importlib.import_module(name).__file__) for name in names}
+        sources = {name: Path(importlib.import_module(name).__file__) for name in GUARDIAN_REVIEW_MODULES}
         digests = {name: _hash(path) for name, path in sources.items()}
         checked = subprocess.run([sys.executable, "-m", "pytest", "tests/unit/test_guardian_image_recheck.py",
             "tests/unit/test_guardian_gate.py", "tests/unit/test_guardian_retry_completion.py", "-q"],

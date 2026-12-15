@@ -3664,6 +3664,11 @@ async def test_live_gui_test_planning_series_runs_twenty_design_cycles(
         save(path, value)
 
     monkeypatch.setattr(archive, "_json", compact_input)
+    # Avoid ldconfig subprocess probes from CUDA and threadpoolctl. Both
+    # libraries support falling back to the system loader in this case.
+    import ctypes.util
+    find_library = ctypes.util.find_library
+    monkeypatch.setattr(ctypes.util, "find_library", lambda name: None if name in {"dl", "c", "pthread"} else find_library(name))
     recording = SimpleNamespace(allowed_tools=set(), simulated_boundary_requests=[])
     equipment = equipment_io(controller, monkeypatch, tmp_path, recording)
     _controlled_design_model(monkeypatch)
@@ -3730,7 +3735,17 @@ async def test_live_gui_test_planning_series_runs_twenty_design_cycles(
     spec.update(cell_size_mm=9.2, wall_thickness_mm=1.05, **_connected_gyroid_space(controller))
     # This long-run regression deliberately exercises twenty cycles regardless
     # of the configurable default for new requests.
+    from agents.core.guardian.agent import GuardianAgent
     spec["test_total_cycles"] = 20
+    monkeypatch.setattr(GuardianAgent, "TEST_LOOP_CYCLE_LIMIT", spec["test_total_cycles"])
+    # This tests orchestration and the previous/next links, not whether
+    # every continuous BO coordinate produces a watertight export. The
+    # first-cycle and archive integration tests use the real STL writer.
+    def simulated_links(experiment_spec):
+        base = f"/simulated/{experiment_spec['specimen_id']}"
+        return {"stl_url": f"{base}/specimen.stl", "preview_url": f"{base}/preview.svg"}
+
+    monkeypatch.setattr(controller, "_write_planning_artifacts", simulated_links)
     spec = controller._apply_specimen_printer_choice_to_spec(spec, "virtual_bridge")
     controller._state.current_experiment_spec = spec
     async def fake_specimen_stage(experiment_spec: dict, *, emit_handoff: bool = True) -> dict:
@@ -3770,10 +3785,13 @@ async def test_live_gui_test_planning_series_runs_twenty_design_cycles(
     assert 1 <= len(design_messages) <= 19
     assert all(message.get("artifact_pair", {}).get("previous") for message in design_messages)
     assert all(message.get("artifact_pair", {}).get("next") for message in design_messages)
+    for message in design_messages:
+        for side in ("previous", "next"):
+            linked = message["artifact_pair"][side]
+            assert linked["artifacts"] == simulated_links(linked["experiment_spec"])
     signatures = {
         (
             message["experiment_spec"].get("cell_size_mm"),
-            message["experiment_spec"].get("relative_density"),
             message["experiment_spec"].get("wall_thickness_mm"),
             message["experiment_spec"].get("orientation_deg"),
             message["experiment_spec"].get("anisotropy_ratio"),

@@ -1,5 +1,5 @@
 ---
-{"topic_id":"specimen-role","owner":"specimen_agent","source_refs":["system/agents/specimen_agent.md","system/runtime/test_mode.md"],"source_revision":{"system/agents/specimen_agent.md":"c3034a01157774a1b3444dfe3f534b7b4b83cdbd66ee07c002a9cb9bed0f7473","system/runtime/test_mode.md":"800f5446fbc0efe4b82784a6d6e5a6db313a2ef3fbede4c64092f53e50627b7b"},"verified_at":"2026-12-16T00:00:00+09:00","applicability":"Public AX4LAB reference: specimen-role","status":"reviewed"}
+{"topic_id":"specimen-role","owner":"specimen_agent","source_refs":["system/agents/specimen_agent.md","system/runtime/test_mode.md"],"source_revision":{"system/agents/specimen_agent.md":"c3034a01157774a1b3444dfe3f534b7b4b83cdbd66ee07c002a9cb9bed0f7473","system/runtime/test_mode.md":"d73bfa945c36070cc623b49146f1b4d63b7dcb9f61e0ad617ff052868e0d90eb"},"verified_at":"2026-12-16T00:00:00+09:00","applicability":"Public AX4LAB reference: specimen-role","status":"reviewed"}
 ---
 
 # Specimen Making Agent — Fabrication

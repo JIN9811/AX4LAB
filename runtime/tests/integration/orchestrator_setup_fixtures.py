@@ -95,7 +95,7 @@ def printer_io(controller, monkeypatch, tmp_path, guard):
     import subprocess
     import zipfile
     import time
-    import app.controller as controller_module
+    from app.control import design_inputs, printer_wait
     from device_bridges.bambu_bridge import (PrinterDeviceBridgeManager, BambuConnectionMemory,
         BambuLiveProbe, BambuMqttReportClient, BambuFtpsClient)
     from mcp_tools.printer_tools import register_printer_tools
@@ -105,13 +105,28 @@ def printer_io(controller, monkeypatch, tmp_path, guard):
     executable = root / "controlled-slicer"
     executable.write_text("Not executable: the scoped process fixture must intercept this file.")
     executable.chmod(0o700)
+    # Resolve the same three standalone presets required by the production
+    # printability check without inheriting any operator's desktop profiles.
+    presets = {}
+    for kind, settings in {
+        "machine": {"nozzle_diameter": ["0.4"], "printable_height": "256",
+                    "printable_area": ["0x0", "256x0", "256x256", "0x256"]},
+        "process": {"layer_height": "0.2"},
+        "filament": {"filament_type": ["PLA"]},
+    }.items():
+        path = root / f"{kind}.json"
+        path.write_text(json.dumps({"type": kind, "name": f"simulated-{kind}", **settings}))
+        presets[f"default_{kind}_profile"] = str(path)
     config = {"devices": {"printer": {"mode": "test", "default_profile_id": "bambulab_x2d_lab_01",
         "allow_automatic_fallback": False, "connection_memory_path": str(root / "fleet.json"),
         "profiles": {"bambulab_x2d_lab_01": {"provider": "bambulab_x2d", "enabled": True,
+            "verified": True, "station": "printer_left", "camera_key": "wrist",
+            "capabilities": {"build_volume_main_mm": [256, 256, 256], "supports": True},
             "connection_memory_path": str(root / "connection.json")}},
         "bambu": {"mqtt": {"timeout_sec": .1}, "video": {"enabled": False},
-            "slicer": {"enabled": True, "executable_path": str(executable), "output_dir": str(root / "sliced")}}}}}
-    manager = PrinterDeviceBridgeManager.from_devices_config(config, repo_root=root)
+            "slicer": {**presets, "enabled": True, "executable_path": str(executable), "output_dir": str(root / "sliced")}}}}}
+    binding = controller._paths
+    manager = PrinterDeviceBridgeManager.from_devices_config(config, repo_root=binding.repository_root, paths=binding)
     BambuConnectionMemory(manager.config.default_profile.connection_memory_path).save_from_payload({
         "host": "192.0.2.42", "serial": "CONTROLLED-PRINTER", "lan_mode_confirmed": True,
         "developer_mode_confirmed": True,
@@ -128,10 +143,18 @@ def printer_io(controller, monkeypatch, tmp_path, guard):
     def probe(self, host, port, timeout_sec):
         record("printer.tls_probe", {"host": host, "port": port})
         return {"ok": True, "port": port}
+    observed_starts = set()
     def snapshot(self, **kwargs):
-        record("printer.mqtt_snapshot", {"force_refresh": kwargs.get("force_refresh")})
-        return {"ok": True, "received_at": time.time(), "report": {"print": {
-            "gcode_state": "FINISH" if published else "IDLE", "mc_percent": 100 if published else 0,
+        # A FINISH report alone may belong to the previous print.
+        job = f"controlled-job-{len(published)}" if published else ""
+        running = bool(job) and job not in observed_starts
+        status = "RUNNING" if running else "FINISH" if job else "IDLE"
+        if running:
+            observed_starts.add(job)
+        record("printer.mqtt_snapshot", {"force_refresh": kwargs.get("force_refresh"),
+                                         "state": status, "task_id": job})
+        return {"ok": True, "received_at": time.time(), "state_age_sec": 0.0, "report": {"print": {
+            "gcode_state": status, "task_id": job, "mc_percent": 5 if running else 100 if job else 0,
             "bed_temper": 29, "ipcam": {"liveview_preview": True},
             "subtask_name": published[-1] if published else ""}}}
     def publish(self, **kwargs):
@@ -149,6 +172,7 @@ def printer_io(controller, monkeypatch, tmp_path, guard):
             "sha256": hashlib.sha256(Path(kwargs["local_path"]).read_bytes()).hexdigest()}
     monkeypatch.setattr(BambuLiveProbe, "probe_tls_port", probe)
     monkeypatch.setattr(BambuMqttReportClient, "read_snapshot", snapshot)
+    monkeypatch.setattr(BambuMqttReportClient, "read_monitor_snapshot", snapshot)
     monkeypatch.setattr(BambuMqttReportClient, "publish_project_file_command", publish)
     monkeypatch.setattr(BambuFtpsClient, "probe_storage", storage)
     monkeypatch.setattr(BambuFtpsClient, "probe_upload_paths", storage)
@@ -170,7 +194,8 @@ def printer_io(controller, monkeypatch, tmp_path, guard):
             mesh = trimesh.load_mesh(obj["path"])
             center = mesh.bounds.mean(axis=0)
             cx, cy = center[0] + obj["pos_x"][0], center[1] + obj["pos_y"][0]
-        gcode = "\n".join(["G90", "M82", "G92 E0", f"G1 X{cx-15} Y{cy-15} Z0.2 E0.1 F1200",
+        gcode = "\n".join(["; generated by controlled test slicer", "G90", "M82", "G92 E0",
+            "; FEATURE: Support", f"G1 X{cx-15} Y{cy-15} Z0.2 E0.1 F1200", "; FEATURE: Outer wall",
             f"G1 X{cx+15} Y{cy-15} Z0.2 E0.2 F1200", f"G1 X{cx+15} Y{cy+15} Z15 E0.3 F1200",
             f"G1 X{cx-15} Y{cy+15} Z30 E0.4 F1200", "M84", "M73 P100 R0"])
         with zipfile.ZipFile(target, "w") as archive:
@@ -178,9 +203,13 @@ def printer_io(controller, monkeypatch, tmp_path, guard):
             archive.writestr("3D/3dmodel.model", "<model />")
         return subprocess.CompletedProcess(command, 0, "controlled slicer output", "")
     monkeypatch.setattr(subprocess, "run", slice_process)
-    monkeypatch.setattr(controller_module, "load_all_configs", lambda *a, **k: deepcopy(config))
-    register_printer_tools(controller._deps.agent_context.tools, config, repo_root=root)
-    return {"calls": calls, "root": root, "published": published}
+    # The saved defaults and the completion poll must read the same simulated fleet.
+    for module in (design_inputs, printer_wait):
+        monkeypatch.setattr(module, "load_all_configs", lambda *a, **k: deepcopy(config))
+    register_printer_tools(controller._deps.agent_context.tools, config, repo_root=binding.repository_root, paths=binding)
+    return {"calls": calls, "root": manager.artifact_root / "bambu_autoejection",
+            "exports": manager.artifact_root / "bambu_http_exports",
+            "published": published}
 
 
 def equipment_io(controller, monkeypatch, tmp_path, guard):

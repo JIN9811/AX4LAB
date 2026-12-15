@@ -64,14 +64,15 @@ def test_slice_api_uses_saved_placement_unless_operator_overrides(monkeypatch):
 
 def test_controller_defaults_keep_placement_for_design_handoff(monkeypatch):
     from app import controller
+    from app.control import design_inputs
     from utils.printer_profile import DEFAULT_PRINT_PROFILE
     from orchestrator.state import Mode
     placement = {"mode": "custom", "center_x_mm": 110, "center_y_mm": 145}
-    monkeypatch.setattr(controller, "load_print_profile", lambda *args, **kwargs: {**DEFAULT_PRINT_PROFILE, "specimen_placement": placement})
+    monkeypatch.setattr(design_inputs, "load_print_profile", lambda *args, **kwargs: {**DEFAULT_PRINT_PROFILE, "specimen_placement": placement})
     obj = object.__new__(controller.MainController)
     from utils.runtime_paths import current_paths
     obj._paths = current_paths()
-    obj._state = SimpleNamespace(loop_count=0, run_id="placement-fixture", mode=Mode.TEST)
+    obj._state = SimpleNamespace(loop_count=0, run_id="placement-fixture", mode=Mode.TEST, run_metadata={})
     assert obj._validated_printer_defaults()["specimen_placement"] == placement
     assert obj._default_test_constraints({})["specimen_placement"] == placement
     assert obj._build_planning_spec(base_spec={}, constraints={})["specimen_placement"] == placement

@@ -347,6 +347,10 @@ async def _confirmed_cycle(actual_controller, monkeypatch, tmp_path, stop_stage,
     from agents.specimen.agent import SpecimenMakingAgent
     original_specimen = SpecimenMakingAgent.run
     async def observed_specimen(self, state, ctx):
+        if profile in {"installed_printer", "physical_print"}:
+            # Model a reviewed support-removal plan for the fixture's overhangs.
+            # This is a simulated operator input, not a production default.
+            state.current_experiment_spec["support_removal_verified"] = True
         result = await original_specimen(self, state, ctx)
         specimen_runs.append(result)
         return result
@@ -526,12 +530,15 @@ async def _confirmed_cycle(actual_controller, monkeypatch, tmp_path, stop_stage,
             assert len(publishes) == (0 if profile == "virtual_bridge" else 1)
             if profile != "virtual_bridge":
                 import zipfile
+                samples = [call["payload"] for call in printer["calls"]
+                           if call["tool"] == "printer.mqtt_snapshot" and call["payload"]["task_id"]]
+                assert samples[0]["state"] == "RUNNING" and samples[-1]["state"] == "FINISH"
+                assert len({sample["task_id"] for sample in samples}) == 1
                 suffix = ".ejection-test.gcode.3mf" if profile == "installed_printer" else ".autoeject.gcode.3mf"
-                archives = list(printer["root"].rglob("*" + suffix))
-                # Original patch and HTTP-export copy must have identical bytes.
-                assert len(archives) == 2, archives
-                assert archives[0].read_bytes() == archives[1].read_bytes()
-                with zipfile.ZipFile(archives[0]) as archive:
+                original, = printer["root"].rglob("*" + suffix)
+                exported, = printer["exports"].rglob("*" + suffix)
+                assert original.read_bytes() == exported.read_bytes()
+                with zipfile.ZipFile(original) as archive:
                     gcode = archive.read("Metadata/plate_1.gcode").decode()
                 assert "atr.bambu.autoejection.v1" in gcode
                 assert ("atr_print_body_omitted=true" in gcode) is (profile == "installed_printer")

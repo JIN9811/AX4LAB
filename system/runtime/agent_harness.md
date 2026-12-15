@@ -33,6 +33,8 @@ source_of_truth:
   - runtime/app/routes/run_control.py
   - runtime/app/control/contracts.py
   - runtime/app/control/safety.py
+  - runtime/app/safe_hot_reload.py
+  - runtime/app/run_recovery.py
   - runtime/orchestrator/stage_admission.py
   - runtime/policies/guardian_gate.py
   - runtime/backends/endpoint_routes.py
@@ -82,6 +84,14 @@ experiment.
 | Session | [Controller](../../runtime/app/controller.py) → [admission](../../runtime/app/control/contracts.py) and [stop/recovery](../../runtime/app/control/safety.py) | Controller capabilities share one session, locks and pending handoff. They do not own separate queues. |
 | Stage execution | [Run loop](../../runtime/orchestrator/langgraph_runtime.py) → [stage admission](../../runtime/orchestrator/stage_admission.py), [module steps](../../runtime/orchestrator/module_steps.py), [artifacts](../../runtime/orchestrator/stage_artifacts.py) | Validate the current run and approval before execution. Artifact publication is not approval. |
 | Safety decision | [Guardian gate](../../runtime/policies/guardian_gate.py) → [signals](../../runtime/policies/guardian_signals.py), [filters](../../runtime/policies/guardian_filters.py), [risk](../../runtime/policies/guardian_risk.py), [response](../../runtime/policies/guardian_response.py) | Collect and classify evidence separately from dispatch. Only the gate returns the final decision. |
+
+For a structural release, restart the idle service. The restricted
+[hot reload](../../runtime/app/safe_hot_reload.py) path stages individual methods
+from [DesignHandoff](../../runtime/app/control/design.py) and
+[PrinterCompletion](../../runtime/app/control/printer_wait.py); `resume` still belongs
+to the controller. [Guardian recovery](../../runtime/app/run_recovery.py) checks
+the policy files together with the gate before reloading them. Neither operation
+grants an approval or restarts a device job.
 
 - [Design module declaration](../../runtime/graphs/modules/design/module.yaml)
   and [configuration schema](../../runtime/graphs/schema.py) define the installed

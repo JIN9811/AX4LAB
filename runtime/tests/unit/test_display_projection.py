@@ -30,7 +30,7 @@ def test_receipt_projection_ignores_archived_history():
 
 
 def test_display_reuses_owner_resolution_only_within_one_call(monkeypatch):
-    import app.controller as module
+    import app.control.setup as module
     controller = load_runtime()
     calls = []
     original = module.load_graph_config

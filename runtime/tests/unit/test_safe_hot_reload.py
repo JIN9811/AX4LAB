@@ -96,10 +96,40 @@ def test_printer_wait_patch_requires_terminal_failure_and_no_active_work():
         assert_printer_wait_inactive(controller)
 
 
+def test_reconciliation_covers_every_guardian_policy_owner():
+    from app.run_recovery import GUARDIAN_REVIEW_MODULES
+    from policies import guardian_gate
+    import inspect
+
+    owners = {value.__module__ for _, value in inspect.getmembers(guardian_gate, inspect.isfunction)
+              if value.__module__.startswith("policies.guardian_")}
+    assert owners <= set(GUARDIAN_REVIEW_MODULES)
+    assert GUARDIAN_REVIEW_MODULES[-1] == "app.guardian_review_recovery"
+
+
+def test_installed_hot_reload_targets_match_executing_controller():
+    from pathlib import Path
+    from app import safe_hot_reload as reload
+    from app.controller import MainController
+
+    root = Path(reload.__file__).resolve().parent
+    for staging, source, current in (
+        (reload.stage_cycle_driver, "control/design.py", MainController._run_planning_cycle_series),
+        (reload.stage_printer_wait_timing, "control/printer_wait.py", MainController._printer_completion_wait_timing.__func__),
+        (reload.stage_resume, "controller.py", MainController.resume),
+    ):
+        live, candidate = staging(root / source)
+        assert live is current and candidate is not current
+        assert candidate.__code__.co_names == current.__code__.co_names
+    current = MainController._run_planning_design_stage
+    live, candidate = reload._stage_design_method(root / "control/design.py", current)
+    assert live is current and candidate.__code__.co_names == current.__code__.co_names
+
+
 def test_printer_timing_staging_compiles_only_allowed_method(tmp_path):
     from app.safe_hot_reload import stage_printer_wait_timing
-    source = tmp_path / 'controller.py'
-    source.write_text('raise RuntimeError("must not execute")\nclass MainController:\n'
+    source = tmp_path / 'printer_wait.py'
+    source.write_text('raise RuntimeError("must not execute")\nclass PrinterCompletion:\n'
         '    @classmethod\n'
         '    def _printer_completion_wait_timing(cls, experiment_spec: dict[str, Any], specimen_payload: dict[str, Any]) -> tuple[float, float]:\n'
         '        return 123.0, 2.0\n')
@@ -114,9 +144,9 @@ async def test_cycle_driver_reload_preserves_controller_instance_and_rejects_sig
     from app.bootstrap import load_runtime
     controller = load_runtime()
     run_id = controller._state.run_id
-    source = tmp_path / "controller.py"
+    source = tmp_path / "design.py"
     source.write_text('raise RuntimeError("module body must not execute")\n'
-        'class MainController:\n'
+        'class DesignHandoff:\n'
         '    async def _run_planning_cycle_series(self, *, first_spec: dict[str, Any], '
         'design_constraints: dict[str, Any], start_cycle: int = 1, resume_tail_stage: Stage | None = None, start_with_design: bool = False) -> dict[str, Any]:\n'
         '        return {"run_id": self._state.run_id, "decision": "paused_after_design"}\n')
@@ -128,6 +158,6 @@ async def test_cycle_driver_reload_preserves_controller_instance_and_rejects_sig
         assert result == {"run_id": run_id, "decision": "paused_after_design"}
     finally:
         current.__code__ = original
-    source.write_text('class MainController:\n    async def _run_planning_cycle_series(self, required): pass\n')
+    source.write_text('class DesignHandoff:\n    async def _run_planning_cycle_series(self, required): pass\n')
     with pytest.raises(ValueError, match="signature"):
         safe_hot_reload.stage_cycle_driver(source)

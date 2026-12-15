@@ -6,6 +6,25 @@ import pytest
 
 from utils.gyroid_contract import parameter_space, validate_candidate
 
+
+def test_campaign_export_of_continuous_bo_point_at_reviewed_resolution(tmp_path):
+    """A real BO point from the long series, not rounded or moved to a grid."""
+    from mcp_tools.mesh_quality import inspect_stl
+    from workspaces.design.tool_adapter import campaign_stl_export, write_campaign_gyroid
+
+    spec = {
+        "specimen_size_mm": [30., 30., 30.], "cell_size_mm": 9.497739505767822,
+        "wall_thickness_mm": 0.9975219994783401, "tpms_resolution": 144,
+        "anisotropy_ratio": 1., "orientation_deg": 0., "defect_seed": 161,
+        "defect_ratio": 0., "skin_thickness_mm": 0., "top_bottom_cap": False,
+    }
+    path = tmp_path / "specimen.stl"
+    receipt = write_campaign_gyroid(path, spec)
+    assert receipt["final_geometry_valid"] is True
+    assert campaign_stl_export(path, spec, receipt)
+    assert inspect_stl(path, spec["specimen_size_mm"])["ok"]
+
+
 @pytest.mark.parametrize("bounds", [[.8, 1.6], [.9, 1.4], [.87321, 1.37654]])
 def test_continuous_contract_endpoints(bounds):
     values = {"cell_size_bounds_mm": [5.123, 9.987], "wall_thickness_bounds_mm": bounds}
@@ -127,13 +146,19 @@ async def test_valid_mesh_reaches_each_printer_dispatch_without_actuation(mode,t
     from orchestrator.state import OrchestratorState, Mode, Stage
     from tests.unit.test_specimen_agent import _valid_spec, _CtxStub
     from mcp_tools.mock_tools import _printer_prepare
-    spec={**_valid_spec(), "cell_size_mm":10., "wall_thickness_mm":1.2, "tpms_resolution":96,
+    # A 10 mm pitch leaves disconnected corners in the uncapped 30 mm
+    # campaign crop. Use a connected crop to exercise the dispatch boundary.
+    spec={**_valid_spec(), "cell_size_mm":9.2, "wall_thickness_mm":1.2, "tpms_resolution":96,
           "cell_size_bounds_mm":[5.,10.], "wall_thickness_bounds_mm":[.8,1.6],
           "fdm_min_wall_thickness_mm":.4,"constraints":{"minimum_feature_size_mm":.4},
           "top_cap_enabled":False,"bottom_cap_enabled":False,"top_bottom_cap":False,"skin_thickness_mm":0.,
           "printer_profile":"bambulab_x2d_pla_0p4_nozzle"}
     if mode!="live":
         spec.update(printer_test_path=mode,test_mode_llm_generated=True)
+    else:
+        # Live dry runs may only reach the printer through explicit preflight.
+        spec.update(execution_policy={"printer": "preflight_only"},
+                    print={"start_immediately": False, "physical_intent": False})
     state=OrchestratorState(run_id="isolated-"+mode,experiment_id="offline",mode=Mode.LIVE,
         stage=Stage.SPECIMEN,current_experiment_spec=spec)
     ctx=_CtxStub();ctx.artifact_run_root=tmp_path
@@ -142,12 +167,15 @@ async def test_valid_mesh_reaches_each_printer_dispatch_without_actuation(mode,t
         received.append(payload)
         assert Path(payload["stl_path"]).is_file()
         assert payload["experiment_spec"]["wall_thickness_mm"]==1.2
-        assert payload["experiment_spec"]["cell_size_mm"]==10.
+        assert payload["experiment_spec"]["cell_size_mm"]==9.2
         return _printer_prepare(payload)
     ctx.tools.register("printer.prepare",dispatch)
     monkeypatch.setattr(SpecimenMakingAgent,"_artifact_dir",lambda *args,**kwargs:tmp_path/"geometry")
     result=await SpecimenMakingAgent().run(state,ctx)
     assert result.success and len(received)==1
+    if mode=="live":
+        assert received[0]["execution_policy_mode"]=="preflight_only"
+        assert received[0]["print"]["start_immediately"] is False
     if mode!="live":
         assert received[0]["test_printer_path"]==mode
         assert received[0]["allow_test_printer_live"] is (mode!="virtual_bridge")
@@ -161,7 +189,8 @@ async def test_rejected_wall_is_reported_without_print_or_parameter_repair(tmp_p
     from agents.specimen.agent import SpecimenMakingAgent
     from orchestrator.state import OrchestratorState, Mode
     from tests.unit.test_specimen_agent import _valid_spec, _CtxStub
-    spec={**_valid_spec(),"cell_size_mm":5.,"wall_thickness_mm":.8,"tpms_resolution":160,
+    # Isolate wall rejection from disconnected-crop rejection.
+    spec={**_valid_spec(),"cell_size_mm":9.2,"wall_thickness_mm":.8,"tpms_resolution":160,
         "top_cap_enabled":False,"bottom_cap_enabled":False,"top_bottom_cap":False,"skin_thickness_mm":0.,
         "constraints":{"minimum_feature_size_mm":2.0},"cell_size_bounds_mm":[5.,10.],"wall_thickness_bounds_mm":[.8,1.6]}
     state=OrchestratorState(run_id="rejected-corner",experiment_id="offline",mode=Mode.LIVE,current_experiment_spec=spec)
@@ -174,4 +203,4 @@ async def test_rejected_wall_is_reported_without_print_or_parameter_repair(tmp_p
     assert gate["status"]=="fail"
     assert gate["evidence"]["wall_thickness_verification"]["minimum_sampled_mm"]<2.0
     assert state.current_experiment_spec["wall_thickness_mm"]==.8
-    assert state.current_experiment_spec["cell_size_mm"]==5.
+    assert state.current_experiment_spec["cell_size_mm"]==9.2

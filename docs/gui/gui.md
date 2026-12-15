@@ -188,6 +188,11 @@ the saved count; changing it does not resize active or resumed runs. Actual
 experiment mode is unaffected. The initial default comes from
 `configs/test_modes.yaml` (`dry_run.max_cycles`, currently **15**).
 
+**Total Cycles** is the requested count, not permission to exceed the
+Guardian limit. For example, a 20-cycle request can stop at 15 if the
+test-mode cap remains 15. Check the Guardian reason before resuming:
+a cycle-budget stop is different from a device or measurement failure.
+
 **Restore this profile** retains the shared count; **Restore all profiles**
 also resets the count to the configured default. Existing profile files without
 this field retain their device settings and use that default until saved.
