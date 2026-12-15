@@ -135,8 +135,12 @@ release requires a completed removal and a matching, non-simulated empty
 fixture verification for the same removal session. Printer claims have
 their own completion checks.
 
-This boundary covers LangGraph experiment dispatch. It does not lock a
-standalone maintenance console or prevent manual operation. Never use a
+AX4LAB manual printer dispatch and installed device extensions reserve
+resources in the same store as the graph. Manual LeRobot starts and Windows
+equipment actions check existing holds at entry. A pending operator handoff
+must match the current run, cycle and specimen. An entry check is not a
+reservation for the lifetime of a manual session. Status and emergency stop
+remain available. These checks cannot lock a standalone vendor console. Never use a
 manual control to work around a held experiment. If the entry check failed
 before any UTM action, use the original **Resume** path: the workflow
 identity and read-only first step must match. For a failed robot startup,

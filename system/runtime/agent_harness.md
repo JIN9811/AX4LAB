@@ -179,6 +179,34 @@ task records. Its node statuses continue to come from real graph-node events.
 
 ## Interfaces and Schemas
 
+### Installed extensions
+
+1. Export an `AgentModule` from `agents/<id>/module.py`. Its `OwnerContract`
+   selects metadata and state fields to fingerprint across queuing. Use
+   `evidence` for derived inputs and a pure `validate_result` returning a
+   boolean for additional result checks. Pre-steps and internal steps resolve
+   the actual handler; top-level stages retain their built-in policy.
+2. For a new native proposal, declare a flat Pydantic model with
+   `extra="forbid"` in `native_inputs`. Offer its field names at the decision
+   checkpoint and enable the tool in the installed module settings. The
+   model receives the typed schema, not a permission to dispatch. Reserve
+   `reason` and `evidence_refs` for the envelope.
+3. A trusted `BridgeModule.install` returns bindings without opening devices.
+   All names must match the declared tools and be unique. A read binding
+   needs an explicit owner and graph allowlist. A device binding also needs
+   canonical workcell resource keys, a trusted approval lookup returning a
+   unique receipt ID bound to this request, and a verifier matching evidence
+   to that receipt and request. Never derive a grant from a client flag.
+4. The module proxy runs Guardian before dispatch. An intent consumes the
+   receipt in the shared SQLite store. Only an affirmative terminal response
+   verified by the installed adapter releases resources. A timeout or failed
+   verification requires reconciliation; there is no generic unlock. These
+   bindings are for synchronous commands, not a background job submission.
+
+See `tests/unit/test_installed_harness.py` and `test_installed_bridge.py`
+for isolated examples. Restart after installing reviewed Python code.
+Imported packages cannot supply a Python factory.
+
 ### Module configuration
 
 Merge these fields into the existing Design module declaration; do not replace

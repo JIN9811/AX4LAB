@@ -173,6 +173,14 @@ covers registration, routing, and credential boundaries.
 
 ## Compatibility Boundaries
 
+An installed agent defines the inputs it depends on and the checks its result
+must pass. A plan can narrow its tools, but cannot install a tool or waive a
+stage check. A change to a tracked input invalidates a queued decision.
+
+If a device stops responding, an action may already have started. Check
+[workcell ownership](workcell.md) before intervening. Do not submit the same
+approval again. Restarting the server does not clear a claim.
+
 When the inference harness is off, the owner keeps its previous decision and routing policy.
 When enabled, it pins the first configured registered vLLM or OpenAI
 endpoint and does not fall back to another one. See

@@ -86,7 +86,9 @@ jobs:
           OLLAMA_BASE_URL: "http://127.0.0.1:9"
         run: |
           pytest -q tests/unit/test_workcell.py tests/unit/test_pipeline_routes.py \
-            tests/unit/test_workcell_recovery.py tests/unit/test_fleet_registration_paths.py
+            tests/unit/test_workcell_recovery.py tests/unit/test_fleet_registration_paths.py \
+            tests/unit/test_installed_harness.py tests/unit/test_installed_bridge.py \
+            tests/unit/test_core_boundaries.py
 
   windows-bridge:
     runs-on: windows-latest

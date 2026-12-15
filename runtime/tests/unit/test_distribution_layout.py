@@ -28,6 +28,27 @@ def test_workcell_deployment_includes_queue_and_observation_owners():
     assert {"/workcell", "/workcell/recovery", "/workcell/proposal"} <= ROUTES["app/experiment_library.py"]
 
 
+def test_installed_harness_and_domain_routes_ship_and_are_checked():
+    from scripts.check_live_deployment import files
+    manifest = json.loads((RUNTIME / "distribution-files.json").read_text())
+    required = {
+        "agents/core/orchestrator/owner.py",
+        "app/equipment_requests.py",
+        "app/lerobot_requests.py",
+        "app/lerobot_routes.py",
+        "app/objective_requests.py",
+        "app/planning_display.py",
+        "app/printer_requests.py",
+        "app/runtime_requests.py",
+        "device_bridges/dispatch.py",
+        "orchestrator/module_tools.py",
+    }
+    assert required <= set(manifest["wheel"]) & set(manifest["sdist"]) & set(files(RUNTIME))
+    checks = {"tests/unit/test_installed_harness.py", "tests/unit/test_installed_bridge.py",
+              "tests/unit/test_core_boundaries.py"}
+    assert checks <= set(manifest["sdist"]) and not checks.intersection(manifest["wheel"])
+
+
 def test_native_owners_ship_with_matching_declarations_and_offline_probes():
     from scripts.check_live_deployment import files
     manifest = json.loads((RUNTIME / "distribution-files.json").read_text())
