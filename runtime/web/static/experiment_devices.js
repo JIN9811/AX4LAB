@@ -16,6 +16,98 @@
     if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Request failed.');
     return data;
   }
+  // A tab is a local view. Only Apply in /printer can change the fleet policy.
+  const escape = value => String(value ?? '').replace(/[&<>"']/g,
+    c => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[c]));
+  const workspace = id => '/printer?profile_id=' + encodeURIComponent(id);
+  function printerName(row, rows) {
+    const name = item => item.label || item.device_name || item.profile_id;
+    const duplicate = rows.some(other => other.profile_id !== row.profile_id && name(other) === name(row));
+    return duplicate ? name(row) + ' · …' + row.profile_id.slice(-6) : name(row);
+  }
+  let rows = [], active = '', viewed = '', scope = '', loading, mounted = false;
+  const assigned = state => state?.run_metadata?.specimen_result?.device_assignment?.printer_profile_id;
+  const primary = state => assigned(state) || active;
+  const key = state => JSON.stringify([state?.run_id, state?.experiment_id, state?.loop_count, primary(state)]);
+  function select(id, state) {
+    if (!rows.some(row => row.profile_id === id)) return;
+    scope = key(state);
+    viewed = id;
+  }
+  function current(state) {
+    const id = scope === key(state) ? viewed : primary(state);
+    return rows.find(row => row.profile_id === id) || rows.find(row => row.profile_id === primary(state))
+      || (!primary(state) ? rows[0] : null);
+  }
+  function secondary(state) {
+    const row = current(state);
+    return Boolean(row && (row.read_only || !row.enabled || row.profile_id !== primary(state)));
+  }
+  async function loadFleet() {
+    if (!loading) loading = request('/api/printer/fleet').then(data => {
+      if (!Array.isArray(data.available_printers)) return;
+      rows = data.available_printers;
+      active = data.active_profile_id || '';
+    }).finally(() => { loading = null; });
+    return loading;
+  }
+  function tabs(position, state) {
+    const row = current(state);
+    if (!row) return '';
+    const selected = row.profile_id;
+    const role = item => item.read_only ? 'Read only' : !item.enabled ? 'Disabled' :
+      item.profile_id === assigned(state) ? 'Assigned' : item.profile_id === active ? 'Selected' : '';
+    const panelId = position + '-printer-info';
+    const tab = item => {
+      const on = item.profile_id === selected;
+      const marker = role(item);
+      return '<button type="button" role="tab" aria-controls="' + panelId + '" id="' +
+        panelId + '-' + escape(item.profile_id) + '" data-printer-id="' + escape(item.profile_id) +
+        '" aria-selected="' + on + '" tabindex="' + (on ? 0 : -1) + '">' + escape(printerName(item,rows)) +
+        (marker ? '<small>' + marker + '</small>' : '') + '</button>';
+    };
+    const details = [row.device_name && row.device_name !== row.label ? row.device_name : '',
+      row.station, row.camera_key && !row.read_only ? row.camera_key : ''].filter(Boolean);
+    if (state && secondary(state)) {
+      const jobs = (state.specimen_pipeline?.items || []).filter(item => item.printer === selected);
+      for (const job of jobs) details.push('#' + job.ordinal + ' · ' + String(job.status || 'pending').replaceAll('_', ' '));
+    }
+    return '<div role="tablist" aria-label="Printers">' + rows.map(tab).join('') + '</div>' +
+      '<div role="tabpanel" id="' + panelId + '" aria-labelledby="' + panelId + '-' + escape(selected) +
+      '"><span>' + escape(details.join(' · ') || selected) + '</span><a data-printer-workspace href="' +
+      escape(workspace(selected)) + '" target="_blank" rel="noopener">' +
+      (row.read_only ? 'Open monitor' : 'Open workspace') + ' ↗</a></div>';
+  }
+  function mount(host, getState, repaint) {
+    if (mounted) return;
+    mounted = true;
+    const reload = () => loadFleet().then(repaint).catch(() => {}); // Keep the generic workspace link available.
+    window.addEventListener('focus', reload);
+    const navigate = event => {
+      const tab = event.target.closest('[role="tab"][data-printer-id]');
+      if (!tab) return;
+      let id = tab.dataset.printerId;
+      if (event.type === 'keydown') {
+        const i = rows.findIndex(item => item.profile_id === id);
+        const next = {ArrowLeft:i-1, ArrowRight:i+1, Home:0, End:rows.length-1}[event.key];
+        if (!Number.isInteger(next)) return;
+        event.preventDefault();
+        id = rows[(next + rows.length) % rows.length].profile_id;
+      }
+      select(id, getState());
+      repaint();
+      host.querySelector('[data-printer-id][aria-selected="true"]')?.focus();
+    };
+    host.addEventListener('click', navigate);
+    host.addEventListener('keydown', navigate);
+    reload();
+  }
+  window.AXPrinterFleet = {load:loadFleet, mount, primary, select, current, secondary, tabs, printerName, workspace};
+  const dashboard = document.getElementById('dashboard-printer-tabs');
+  if (dashboard) mount(dashboard, () => null, () => {
+    dashboard.innerHTML = tabs('dashboard');
+    dashboard.hidden = !rows.length;
+  });
   function render(host, view, apply, notice = '') {
     const panel = node('div');
     panel.className = 'experiment-picker';
@@ -74,12 +166,12 @@
       row.append(label, save);
       panel.append(row);
       if (role === 'robot' && group.requires_task_binding) {
-        const hint = node('small','RS · Transfer task required · Automatic clearance unavailable');
+        const hint = node('small','RS · Checking task console…');
         hint.className = 'device-warning';
         panel.append(hint);
-        request('/api/manipulation/services').then(info => {
-          hint.append(info.services?.tasks?.connected ? ' · Task service online' : ' · Task service offline');
-        }).catch(() => hint.append(' · Task service unknown'));
+        request(base + '/capabilities').then(info => {
+          hint.textContent = view.revision === info.revision ? summary(info) : 'Devices changed · refresh';
+        }).catch(() => { hint.textContent = 'RS · Status unavailable'; });
       } else if (role === 'robot' && selected && !group.policy_matches) {
         panel.append(node('small','Saved policy does not match this robot.'));
       }
@@ -96,13 +188,45 @@
       const state = item.read_only ? 'Read only' : !item.enabled ? 'Disabled' :
         fleet.selected === item.profile_id ? 'Selected' : fleet.allowed.includes(item.profile_id) ? 'Eligible' : 'Not selected';
       const row = node('div');
-      row.append(node('span',item.label), node('small',state));
+      const target = node('a',printerName(item,fleet.options));
+      target.href = workspace(item.profile_id);
+      target.target = '_blank';
+      target.rel = 'noopener';
+      row.append(target, node('small',state));
       panel.append(row);
     }
     panel.append(status);
     host.replaceChildren(panel);
   }
-  window.AXExperimentDevices = {render};
+  function summary(info) {
+    const tasks = info.transfer?.candidates || [];
+    return [info.inventory === 'live_index' ? 'RS · Live index' :
+      info.inventory === 'offline_index' ? 'RS · Saved only' : 'RS · Unavailable',
+      ...tasks.filter(t => ['printer_left','printer_right'].includes(t.pickup))
+        .map(t => (t.pickup === 'printer_left' ? 'Left' : 'Right')+' v'+t.revision),
+      info.scale_connected ? 'CAS connected' : 'Check CAS',
+      info.tasks?.some(t => t.id === 'clear_utm_to_disposal') ? 'Review removal' : 'No removal task'].join('  ·  ');
+  }
+  let cache, pending, refreshed = 0, generation = 0;
+  document.addEventListener('experiment-devices-changed', () => {
+    generation++; cache = null; refreshed = 0; pending = null;
+  });
+  function idleStatus(repaint) {
+    if (!pending && Date.now() - refreshed > 12000 && !document.hidden) {
+      const key = generation;
+      pending = request(base + '/capabilities').catch(() => null).then(info => {
+        if (key !== generation) return;
+        const next = info?.executor === 'saved_mtc' ? {summary:summary(info), inventory:info.inventory,
+          printers:info.roles.printer.options, candidates:info.transfer?.candidates || [],
+          clearance:info.tasks?.find(t => t.id === "clear_utm_to_disposal")?.revision} : null;
+        const changed = JSON.stringify(next) !== JSON.stringify(cache);
+        cache = next; refreshed = Date.now(); pending = null;
+        if (changed) repaint();
+      });
+    }
+    return cache;
+  }
+  window.AXExperimentDevices = {render, idleStatus, summary};
   const dialog = document.getElementById('experiment-devices-dialog');
   const open = document.getElementById('open-experiment-devices');
   if (!dialog || !open) return;

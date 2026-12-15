@@ -11,6 +11,18 @@
   --live-secondary: #a7bbd1;
   --live-accent: #78e1f4;
 }
+.wc-facts, .wc-lanes { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(155px,100%),1fr)); gap:8px; }
+.wc-facts + .wc-facts, .wc-lanes { margin-top:8px; }
+.wc-lanes { max-height:160px; overflow:auto; }
+.wc-fact { display:grid; align-content:start; gap:4px; border:1px solid var(--live-rule); border-radius:6px;
+  background:var(--live-head); color:var(--live-text); padding:8px 10px; overflow-wrap:anywhere; }
+.wc-fact small { color:var(--live-secondary); }
+.wc-fact strong { font-weight:550; font-size:13px; }
+.wc-fact.ok strong { color:#72e1b2; }
+.wc-fact.warn strong, .wc-hold { color:#ffcb74; }
+.wc-track { display:flex; align-items:center; gap:14px; color:var(--live-secondary); }
+.wc-track progress { min-width:0; flex:1; height:8px; accent-color:var(--live-accent); }
+.wc-idle, .wc-track strong { color:var(--live-accent); line-height:1.6; }
 .planning-live-body .planning-runtime-shell :is(.live-runtime-center,.live-center-panel,.live-chat-panel).panel,
 #live-frame #live-experiment-setup-panel .setup-block,
 #live-report-panel .ar-report-grid > .ar-report-card,

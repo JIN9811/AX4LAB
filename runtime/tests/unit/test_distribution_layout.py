@@ -19,12 +19,28 @@ def test_workcell_deployment_includes_queue_and_observation_owners():
     from scripts.check_live_deployment import files, ROUTES
     manifest = json.loads((RUNTIME / "distribution-files.json").read_text())
     required = {"app/specimen_pipeline.py", "app/workcell_review.py", "experiments/specimen_queue.py",
+                "app/rs_startup.py", "app/workcell_display.py", "agents/manipulation/preparation.py",
                 "experiments/transfer_mass.py", "experiments/removal.py", "orchestrator/cycle_progress.py",
                 "agents/vision/agent.py", "agents/vision/pickup.py", "agents/manipulation/saved_task.py",
                 "device_bridges/lerobot/saved_runs.py", "device_bridges/printer_fleet/dispatch.py"}
     assert required <= set(files(RUNTIME))
     assert required <= set(manifest["wheel"]) & set(manifest["sdist"])
     assert {"/workcell", "/workcell/recovery", "/workcell/proposal"} <= ROUTES["app/experiment_library.py"]
+
+
+def test_native_owners_ship_with_matching_declarations_and_offline_probes():
+    from scripts.check_live_deployment import files
+    manifest = json.loads((RUNTIME / "distribution-files.json").read_text())
+    required = {"agents/harness/owner_decision.py", "agents/equipment/agent.py",
+                "agents/equipment/computer_use.py", "agents/equipment/decision.py",
+                "agents/core/knowledge/decision.py", "agents/core/knowledge/source_curation.py",
+                "agents/core/orchestrator/decision.py", "agents/design/decision.py",
+                "agents/bo/decision.py", "agents/analysis/decisions.py", "agents/specimen/decision.py",
+                "graphs/modules/orchestrator/module.yaml", "graphs/modules/equipment/module.yaml"}
+    assert required <= set(files(RUNTIME))
+    assert required <= set(manifest["wheel"]) & set(manifest["sdist"])
+    assert {"tests/unit/test_cognitive_native_gaps.py", "tests/unit/test_operational_native_gaps.py",
+            "tests/unit/test_orc_workcell_native.py"} <= set(manifest["sdist"])
 
 
 def test_computer_use_distribution_contains_host_imports_and_browser_helper():
@@ -103,7 +119,8 @@ def test_live_and_workspace_resources_ship_with_their_templates():
     for template, assets in {
         'planning': ['live_conversation.js', 'live_conversation.css', 'live_frame.js', 'live_frame.css',
                      'artifact_catalog.js', 'artifact_explorer.js', 'artifact_explorer.css'],
-        'index': ['operator_interaction.js'],
+        'index': ['operator_interaction.js', 'experiment_devices.js', 'experiment_devices.css'],
+        'printer': ['printer.js', 'printer_tabs.css'],
         'runtime_ide': ['operator_interaction.js', 'runtime_workbench.js', 'runtime_workbench.css'],
         'windows_equipment': ['knowledge_source_upload.js', 'knowledge_source_upload.css'],
     }.items():

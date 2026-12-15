@@ -27,6 +27,7 @@ Modification guide:
     <link rel="stylesheet" href="/static/styles.css?v=20260917-print-start-1&amp;device-gutter-20261122=1" />
     <link rel="preload" as="image" href="/static/ax4lab-logo-transparent.png">
     <link rel="stylesheet" href="/static/workspace_boot.css?v=1">
+    <link rel="stylesheet" href="/static/printer_tabs.css?v=1">
   </head>
   <body>
     {% set workspace_title = "3D Printer Workspace" %}
@@ -51,7 +52,17 @@ Modification guide:
         </article>
       </section>
 
-      <section class="panel bambu-device-console">
+      <section class="panel fleet-navigation" aria-label="Printer fleet">
+        <div class="fleet-bar">
+          <div id="fleet-tabs" role="tablist" aria-label="Registered printers"></div>
+          <button id="fleet-new" class="btn" type="button" disabled>New printer</button>
+        </div>
+        <strong id="fleet-target">Loading output target…</strong>
+        <div id="fleet-feedback" role="status" class="hint"></div>
+        <div id="fleet-observers"></div>
+      </section>
+      <div id="fleet-panel" role="tabpanel" aria-label="Printer details">
+      <section id="printer-console" class="panel bambu-device-console" hidden>
         <div class="bambu-console-head">
           <div>
             <p class="eyebrow">Bambu Device Screen</p>
@@ -194,18 +205,18 @@ Modification guide:
       </section>
 
       <section class="equipment-setup-grid printer-setup-grid bambu-workspace-grid">
-        <article class="panel printer-workspace-part">
-          <h2>Printer fleet</h2>
+        <article id="fleet-registration" class="panel printer-workspace-part" hidden>
+          <h2 id="fleet-heading">Printer registration</h2>
           <div class="printer-subsection">
             <div class="lerobot-form-grid">
-              <label>Printer<select id="printer-fleet-profile-input" class="text-input"></select></label>
-              <label>Assignment<select id="fleet-policy" class="text-input">
+              <select id="printer-fleet-profile-input" aria-label="Printer" hidden></select>
+              <label id="fleet-assignment">Assignment<select id="fleet-policy" class="text-input">
                 <option value="fixed">Fixed</option><option value="auto">Auto · approved printers</option>
               </select></label>
               <label>Registration name<input id="fleet-label" class="text-input" maxlength="100" /></label>
               <label>Pickup station<input id="fleet-station" class="text-input" maxlength="96" /></label>
               <label>Protocol<select id="fleet-protocol" class="text-input"><option value="bambu_lan_v1">Bambu LAN · MQTT / FTPS</option></select></label>
-              <label>ActiveCam key<input id="fleet-camera" class="text-input" maxlength="96" value="wrist" /></label>
+              <label id="fleet-camera-field">ActiveCam key · saved on Verify<input id="fleet-camera" class="text-input" maxlength="96" value="wrist" /></label>
               <label>Priority<input id="fleet-priority" class="text-input" type="number" min="0" max="999" value="10" /></label>
             </div>
             <div id="fleet-access" hidden>
@@ -214,16 +225,15 @@ Modification guide:
             <div id="fleet-allowed" hidden></div>
             <div class="button-row" style="flex-wrap:wrap">
               <button id="btn-printer-fleet-save" class="btn primary" type="button">Apply</button>
-              <button id="fleet-new" class="btn" type="button">New printer</button>
               <button id="fleet-edit" class="btn" type="button">Save details</button>
               <button id="fleet-verify" class="btn" type="button">Verify</button>
               <button id="fleet-disable" class="btn" type="button">Disable</button>
             </div>
-            <div id="fleet-feedback" role="status" class="hint"></div>
-            <div id="fleet-observers"></div>
+            <p id="fleet-form-feedback" class="hint" role="status"></p>
           </div>
-          <div class="printer-subsection">
+          <div class="printer-subsection" id="fleet-lan">
             <h3>LAN connection</h3>
+            <p class="hint" id="fleet-lan-note"></p>
             <div class="lerobot-form-grid">
               <label>
                 Host / IP
@@ -243,7 +253,7 @@ Modification guide:
               </label>
               <label>
                 Username
-                <input id="printer-connection-username-input" class="text-input" value="bblp" />
+                <input id="printer-connection-username-input" class="text-input" value="bblp" readonly />
               </label>
               <label>
                 LAN Access Code
@@ -262,7 +272,7 @@ Modification guide:
               <button id="btn-printer-connection-save" class="btn primary">Set Bridge Connection</button>
               <button id="btn-printer-connection-reload" class="btn">Reload Connection</button>
             </div>
-            <div class="printer-connection-action-panel" aria-label="Bambu connection action guidance">
+            <div id="fleet-guidance" class="printer-connection-action-panel" aria-label="Bambu connection action guidance">
               <div class="bambu-card-head">
                 <span>Connection Confirmation</span>
                 <strong id="printer-connection-action-summary">Waiting for bridge evidence</strong>
@@ -273,7 +283,7 @@ Modification guide:
               <div id="printer-connection-action-list" class="printer-connection-action-list" aria-live="polite"></div>
             </div>
           </div>
-          <div class="printer-status-grid">
+          <div id="fleet-diagnostics" class="printer-status-grid">
             <div>
               <span class="status-title">Connection Memory</span>
               <strong id="printer-connection-summary">Loading</strong>
@@ -292,7 +302,7 @@ Modification guide:
           </div>
         </article>
 
-        <article class="panel printer-workspace-part">
+        <article class="panel printer-workspace-part" id="fleet-defaults" hidden>
           <h2>Print Defaults</h2>
           <p class="hint">Live/Test workflow에서 생성한 STL을 slicing하고 출력 직전까지 검증할 기본값입니다.</p>
           <div class="lerobot-form-grid">
@@ -464,7 +474,7 @@ Modification guide:
           </div>
         </article>
 
-        <article class="panel printer-workspace-part">
+        <article class="panel printer-workspace-part" id="fleet-ejection" hidden>
           <h2>Bambu G-code Autoejection</h2>
           <p class="hint">
             Bambu 기본 profile은 sliced artifact를 deterministic G-code patch로 변환한 뒤 validator, HTTP route,
@@ -589,14 +599,15 @@ Modification guide:
           </div>
         </article>
 
-        <article class="panel printer-workspace-part">
+        <article class="panel printer-workspace-part" id="fleet-log" hidden>
           <h2>Bridge Evidence Log</h2>
           <pre id="printer-result-log" class="equipment-result-log">{}</pre>
         </article>
       </section>
+      </div>
     </main>
 
     <script src="/static/printer_video_visibility.js?v=20260923-reconnect-1" defer></script>
-    <script src="/static/printer.js?v=20261215-observers" defer></script>
+    <script src="/static/printer.js?v=20261216-tabs" defer></script>
   </body>
 </html>

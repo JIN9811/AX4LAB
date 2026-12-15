@@ -47,7 +47,7 @@ import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import quote, unquote, urlparse
+from urllib.parse import parse_qsl, quote, unquote, urlencode, urlparse
 
 import yaml
 import httpx
@@ -340,7 +340,7 @@ EQUIPMENT_RUNTIME_ROOT = RUNTIME_PATHS.memory_root / "equipment_runtime"
 EQUIPMENT_SKILL_AUTHORING_JOB_ROOT = RUNTIME_PATHS.memory_root / "equipment_runtime/skill_authoring_jobs"
 EQUIPMENT_WORKSPACE_SETTINGS_PATH = RUNTIME_PATHS.memory_root / "equipment_workspace_settings.json"
 KNOWLEDGE_MEMORY_ROOT = RUNTIME_PATHS.memory_root / "knowledge"
-PRIMARY_RUNTIME_GRAPH_ID = "atr_closed_loop"
+from app.runtime_requests import PRIMARY_RUNTIME_GRAPH_ID
 RUNTIME_GRAPH_CONFIG_ROOT = RUNTIME_PATHS.runtime_root / "graphs/configs"
 RUNTIME_GRAPH_CONFIG_PATH = RUNTIME_GRAPH_CONFIG_ROOT / f"{PRIMARY_RUNTIME_GRAPH_ID}.yaml"
 RUNTIME_GRAPH_VERSION_ROOT = RUNTIME_PATHS.memory_root / "graph_versions"
@@ -963,1292 +963,122 @@ from app import experiment_library
 app.include_router(experiment_library.router)
 
 
-class IdeRevisionRequest(BaseModel):
-    """Optional for legacy clients; IDE actions carry the entire reviewed baseline."""
-    expected_graph_digest: str | None = None
-    expected_module_digests: dict[str, str] | None = None
-
-
-class StartRunRequest(IdeRevisionRequest):
-    """Request body for run start endpoint."""
-
-    # A caller-supplied approval or review scope must never be silently discarded.
-    model_config = {"extra": "forbid"}
-
-    reviewed_plan: ReviewedPlanRequest | None = None
-    experiment: experiment_library.Reference | None = None
-
-    mode: Literal["live", "test", "replay", "fault-injection"] = "test"
-    goal: str | None = None
-    backend: Literal["openai", "vllm"] | None = None
-    fault: str = Field(default="none", description="Fault name for fault-injection mode")
-    fault_stage: str = Field(default="", description="Stage where fault is injected")
-
-
-class TestModeExecutionProfileSaveRequest(BaseModel):
-    """Revision-bounded replacement of one complete execution profile."""
-
-    model_config = {"extra": "forbid"}
-
-    expected_revision: int = Field(..., ge=0)
-    profile: dict[str, Any]
-    total_cycles: int | None = Field(default=None, ge=1, strict=True)
-
-
-class TestModeExecutionProfileResetRequest(BaseModel):
-    """Revision-bounded reset of one profile or all profiles."""
-
-    model_config = {"extra": "forbid"}
-
-    expected_revision: int = Field(..., ge=0)
-    profile_id: Literal["virtual_bridge", "installed_printer", "physical_print"] | None = None
-
-
-class OperatorTeleopHandoffConfirmRequest(BaseModel):
-    """Cycle-bound operator confirmation after a matching teleop stop."""
-
-    model_config = {"extra": "forbid"}
-
-    handoff_token: str = Field(..., min_length=20, max_length=256)
-    teleop_session_id: str = Field(..., min_length=1, max_length=256)
-    confirmed_by: str = Field(default="local_operator", min_length=1, max_length=120)
-
-
-class CampaignReviewAction(BaseModel):
-    model_config = {"extra": "forbid"}
-    action: Literal["confirm", "cancel"]
-    review_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
-
-
-class PlanningMessageRequest(BaseModel):
-    """Request body for planning-workspace orchestrator messages."""
-
-    experiment: experiment_library.Reference | None = None
-
-    route_revision: str | None = Field(default=None, min_length=1, max_length=128)
-    message: str = Field(..., min_length=1)
-    attachment: AttachmentInput | None = None
-    goal: str | None = None
-    backend: Literal["openai", "vllm"] | None = None
-    constraints: dict[str, object] = Field(default_factory=dict)
-    session_id: str | None = None
-    setup_context: dict | None = None
-    expected_pending_id: str | None = Field(default=None, min_length=1, max_length=256)
-    campaign_review_action: CampaignReviewAction | None = None
-
-
-class PlanningSetupActionRequest(BaseModel):
-    """Confirmation/discard is next-run scoped and never starts execution."""
-    model_config = {"extra": "forbid"}
-    action: Literal["confirm", "discard"]
-    proposal_id: str = Field(min_length=1)
-    expected_revision: int = Field(ge=1, strict=True)
-    request_id: str = Field(min_length=1)
-    session_id: str = Field(min_length=1)
-    target: Literal["next_run"]
-
-
-class ReviewedSetupProposalRequest(BaseModel):
-    model_config = {"extra": "forbid"}
-    action: Literal["propose_reviewed"]
-    session_id: str = Field(min_length=1, max_length=192)
-    review_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
-
-
-class PlanningBootstrapRequest(BaseModel):
-    """Request body for starting the Live GUI orchestrator before user input."""
-
-    experiment: experiment_library.Reference | None = None
-
-    goal: str | None = None
-    backend: Literal["openai", "vllm"] | None = None
-    constraints: dict[str, object] = Field(default_factory=dict)
-    session_id: str | None = None
-
-
-class KnowledgeRelationDecisionRequest(BaseModel):
-    proposal_version: int = Field(..., ge=1)
-    graph_context_hash: str = Field(..., min_length=1, max_length=128)
-    operator: str = Field(default="local-operator", min_length=1, max_length=120)
-    rationale: str = Field(default="", max_length=2000)
-
-
-class KnowledgeRelationRevisionRequest(KnowledgeRelationDecisionRequest):
-    target_id: str = Field(..., min_length=1, max_length=512)
-    relation_type: str = Field(..., min_length=1, max_length=80)
-
-
-class KnowledgeGraphEditRequest(BaseModel):
-    graph_revision: str = Field(..., min_length=1, max_length=256)
-    operator: str = Field(default="local-operator", min_length=1, max_length=120)
-    draft_id: str = Field(default="", max_length=256)
-    changes: list[dict[str, Any]] = Field(default_factory=list, max_length=100)
-
-
-class VisionSpecimenPlacementRetryRequest(BaseModel):
-    """Operator retry for one run-scoped Vision specimen checkpoint."""
-
-    checkpoint: Literal["active_cam_ejection", "utm_post_place"]
-
-
-class BackendSwitchRequest(BaseModel):
-    """Request body for one-click inference backend switching."""
-
-    backend: Literal["openai", "vllm"]
-
-
-class RuntimeGraphSaveRequest(IdeRevisionRequest):
-    """Request body for saving a validated Runtime IDE graph config."""
-
-    graph: dict[str, object] = Field(default_factory=dict)
-    reason: str = "runtime_ide_save"
-    author: str = "operator"
-    activate: bool = True
-
-
-class RuntimeGraphSaveVersionRequest(BaseModel):
-    """Compatibility request body for package graph save-version calls."""
-
-    graph: dict[str, object] = Field(default_factory=dict)
-    reason: str = "package_save_version"
-    author: str = "operator"
-    activate: bool = False
-
-
-class RuntimeGraphYamlImportRequest(BaseModel):
-    """Request body for importing a graph YAML draft into the Runtime IDE."""
-
-    yaml_text: str = Field(..., min_length=1)
-
-
-class RuntimeModuleSaveRequest(BaseModel):
-    """Request body for saving Runtime IDE module config."""
-
-    owner_plan_only: bool = False
-    module: dict[str, object] = Field(default_factory=dict)
-    reason: str = "runtime_module_save"
-    author: str = "operator"
-    activate: bool = True
-
-
-class RuntimeModuleCreateRequest(BaseModel):
-    """Request body for creating a cataloged Runtime IDE module."""
-
-    module_id: str = Field(..., min_length=1)
-    label: str = Field(..., min_length=1)
-    category: str = ""
-    handler: str = "runtime.step_complete"
-    llm_role: str = ""
-    tools: list[str] = Field(default_factory=list)
-    source_filename: str = ""
-    source_text: str = ""
-    notes: str = ""
-    transform_with_llm: bool = True
-    transform_model: str = ""
-
-
-class RuntimeModuleTemplateRequest(BaseModel):
-    """Request body for creating an inactive draft module template."""
-
-    module_id: str = Field(..., min_length=1)
-    label: str = Field(..., min_length=1)
-    category: str = "custom"
-    notes: str = ""
-    author: str = "runtime_ide"
-
-
-class RuntimeModuleUiSaveRequest(BaseModel):
-    """Request body for saving a module-local ui.yaml descriptor."""
-
-    ui: dict[str, object] = Field(default_factory=dict)
-    reason: str = "runtime_module_ui_save"
-    author: str = "operator"
-
-
-class RuntimeBridgeActionSaveRequest(BaseModel):
-    """Request body for saving graph-backed bridge action descriptor metadata."""
-
-    action: dict[str, object] = Field(default_factory=dict)
-    reason: str = "runtime_bridge_action_save"
-    author: str = "operator"
-    graph_id: str = PRIMARY_RUNTIME_GRAPH_ID
-
-
-class RuntimeGraphDryRunRequest(BaseModel):
-    """Request body for graph dry-run simulation options."""
-
-    start_stage: str = "idle"
-    max_steps: int = 24
-    graph: dict[str, object] = Field(default_factory=dict)
-
-
-class RuntimeModelRequest(BaseModel):
-    """Request body for managed vLLM model load/unload controls."""
-
-    endpoint_id: str | None = Field(default=None, pattern=r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$')
-    model: str | None = Field(default=None, min_length=1)
-
-    def reference(self) -> str:
-        if bool(self.endpoint_id) == bool(self.model):
-            raise HTTPException(400, 'Specify one endpoint_id.')
-        return f'endpoint:{self.endpoint_id}' if self.endpoint_id else str(self.model)
-
-
-class LLMConnectionRequest(BaseModel):
-    model_config = {"extra": "forbid"}
-    provider: Literal['openai', 'vllm']
-    connection: dict[str, Any]
-    role: Literal['orchestrator', 'worker'] = 'worker'
-
-
-class RuntimeApiKeyRequest(BaseModel):
-    """Request body for local API key storage controls."""
-
-    api_key: str = Field(..., min_length=1)
-    enabled: bool = True
-    expected_base_url: str | None = None
-
-
-class LocalModelsRequest(BaseModel):
-    base_url: str = Field(min_length=1, max_length=2048)
-    access_token: str | None = Field(default=None, max_length=4096)
-    models: list[str] = Field(default_factory=list, max_length=128)
-
-
-class LeRobotWandBLocalApiKeyRequest(BaseModel):
-    """Request body for local W&B API key storage controls."""
-
-    api_key: str = Field(..., min_length=1)
-    enabled: bool = True
-
-
-class BOAgentRequest(BaseModel):
-    """Request body for BO Workspace benchmark and agent execution."""
-
-    strategy: str = "bo"
-    strategy_control: Literal["configured", "adaptive"] = "configured"
-    acquisition: str = "expected_improvement"
-    budget: int = 8
-    random_seed: int = 7
-    kappa: float = 2.0
-    xi: float = 0.01
-    exploration_weight: float = 0.35
-    exploitation_weight: float = 0.65
-    llm_preference_enabled: bool = True
-    llm_candidate_weight: float | str = "auto"
-    top_k: int = 5
-    bo_backend: str = "botorch"
-    initial_sampler: str = "latin_hypercube"
-    initial_design_size: int | Literal["auto"] = "auto"
-    num_restarts: int = 12
-    raw_samples: int = 256
-    optimizer_timeout_s: float = 30.0
-    parameter_space: dict[str, object] = Field(default_factory=dict)
-    objective: dict[str, object] = Field(default_factory=dict)
-    multi_fidelity_study: dict[str, object] | None = None
-    llambo_study: LLAMBOStudy | None = None
-    mode: Literal["test", "live", "virtual", "replay"] = "test"
-
-    @model_validator(mode="after")
-    def validate_continuous_domain(self) -> "BOAgentRequest":
-        # Reject malformed bounds at the API boundary before save or execution.
-        if self.strategy.strip().lower() == "llambo" or self.llambo_study is not None:
-            if (self.strategy.strip().lower() != "llambo" or self.llambo_study is None or self.mode != "test"
-                    or self.model_fields_set - {"strategy", "mode", "llambo_study"}):
-                raise ValueError("LLAMBO requires explicit test mode scope and a standalone single-source study")
-            return self
-        if self.multi_fidelity_study:
-            from experiments.multi_fidelity_strategy import STRATEGY, is_sea_followup, is_sea_study
-            if (is_sea_study(self.multi_fidelity_study) or is_sea_followup(self.multi_fidelity_study)) and (self.strategy.strip().lower() != STRATEGY or self.mode != "test"):
-                raise ValueError("SEA proposals require explicit multi_fidelity_bo and test mode")
-        if self.strategy.strip().lower() == "multi_fidelity_bo":
-            if self.mode == "live" or self.bo_backend != "botorch":
-                raise ValueError("Select offline mode and BoTorch for this synthetic strategy")
-            if self.objective or self.parameter_space:
-                raise ValueError("The multi-fidelity study specifies the eligible geometries and objective")
-        if self.parameter_space:
-            BOAgent._two_variable_parameter_space(self.parameter_space)
-        return self
-
-
-class ObjectiveComposeRequest(BaseModel):
-    intent: str = Field(..., min_length=1, max_length=4000)
-
-
-class ObjectiveManualDraftRequest(BaseModel):
-    spec: dict[str, object]
-    operator: str = Field(..., min_length=1, max_length=160)
-    revision_of: str | None = Field(default=None, min_length=1)
-
-
-class ObjectiveReferenceRequest(BaseModel):
-    objective_id: str = Field(..., min_length=1)
-    version: int | None = Field(default=None, ge=1)
-
-
-class ObjectivePreviewRequest(ObjectiveReferenceRequest):
-    observations: list[dict[str, object]] = Field(default_factory=list)
-
-
-class ObjectiveRevisionRequest(BaseModel):
-    objective_id: str = Field(..., min_length=1)
-    instruction: str = Field(..., min_length=1, max_length=4000)
-
-
-class ObjectiveApprovalRequest(ObjectiveReferenceRequest):
-    operator: str = Field(..., min_length=1)
-
-
-class ObjectiveActivationRequest(BaseModel):
-    objective_id: str = Field(..., min_length=1)
-    version: int = Field(..., ge=1)
-    run_id: str = Field(..., min_length=1)
-    operator: str = Field(..., min_length=1)
-
-
-class ObjectiveEvaluationRequest(BaseModel):
-    run_id: str = Field(..., min_length=1)
-    observation_id: str = Field(..., min_length=1)
-    metrics: dict[str, object] = Field(default_factory=dict)
-    uncertainty: float | dict[str, float] | None = None
-    provenance_refs: list[str] = Field(default_factory=list)
-    fidelity: str = "measured"
-
-
-class ObjectiveCompareRequest(BaseModel):
-    candidates: list[dict[str, object]] = Field(default_factory=list)
-    observations: list[dict[str, object]] = Field(default_factory=list)
-
-
-
-
-class PrinterProfileRequest(BaseModel):
-    """Request body for operator-controlled printer defaults."""
-
-    material: str = "PLA"
-    printer_model: str = "Bambu Lab X2D"
-    printer_profile: str = "bambulab_x2d_pla_0p4_nozzle"
-    slicer_profile_hint: str = "0.2mm_quality"
-    specimen_placement: SpecimenPlacement = Field(default_factory=SpecimenPlacement)
-    nozzle_diameter_mm: float = 0.4
-    layer_height_mm: float = 0.2
-    first_layer_height_mm: float = 0.2
-    slow_first_layer_enabled: bool = True
-    first_layer_speed_mm_s: float = 10.0
-    xy_speed_scale_percent: float = Field(default=100.0, ge=1, le=100, allow_inf_nan=False)
-    start_point_prime_mm: float = Field(default=0.1, ge=0, allow_inf_nan=False)
-    start_point_prime_enabled: bool = True
-    early_layer_speed_limit_enabled: bool = True
-    early_layer_z_speed_limit_enabled: bool = True
-    early_layer_speed_mm_s: float = Field(default=50.0, ge=0.1, le=1000, allow_inf_nan=False)
-    early_layer_z_speed_mm_s: float = Field(default=5.0, ge=0.1, le=20, allow_inf_nan=False)
-    bed_temperature_c: float = 60.0
-    first_layer_bed_temperature_c: float = 60.0
-    bed_leveling_enabled: bool = True
-    flow_calibration_enabled: bool = True
-    storage: str = "usb"
-    max_print_time_min: float = 120.0
-    overwrite: bool = True
-    start_immediately_live: bool = True
-    allow_ejection: bool = False
-    skirt_enabled: bool = False
-    top_cap_enabled: bool = False
-    bottom_cap_enabled: bool = True
-    top_bottom_cap: bool = True
-    skin_thickness_mm: float = 0.8
-    require_flat_compression_faces: bool = False
-    test_specimen_size_mm: list[float] = Field(default_factory=lambda: [30.0, 30.0, 30.0])
-    test_unit_cell_size_mm: float = 10.0
-    notes: str = ""
-
-
-class PrinterConnectionRequest(BaseModel):
-    """Request body for editable printer bridge connection memory."""
-
-    host: str = Field(default="", min_length=0)
-    serial: str = ""
-    printer_name: str = ""
-    model: str = "Bambu Lab X2D"
-    access_code: str = ""
-    lan_mode_confirmed: bool = False
-    developer_mode_confirmed: bool = False
-
-
-class FleetInstanceRequest(PrinterConnectionRequest):
-    read_only: bool = False
-    profile_id: str = ""
-    protocol: Literal["bambu_lan_v1"] = "bambu_lan_v1"
-    label: str = Field(default="", max_length=100)
-    priority: int = Field(default=10, ge=0, le=999)
-    station: str = Field(default="", max_length=96)
-    route_confirmed: bool = False
-    camera_key: str = Field(default="wrist", min_length=1, max_length=96)
-    enabled: bool = True
-    revision: int | None = None
-
-
-class PrinterFleetSelectionRequest(BaseModel):
-    """Request body for explicit selected-printer profile changes."""
-
-    profile_id: str = Field(..., min_length=1)
-    policy: Literal["fixed", "auto"] = "fixed"
-    allowed_profile_ids: list[str] = Field(default_factory=list)
-
-
-class PrinterAutoejectionTestRequest(BaseModel):
-    """Request body for standalone 3DP autoejection test programs."""
-
-    position: Literal["left", "center", "right"] = "center"
-    mode: Literal["live", "test"] = "live"
-    object_size_mm: list[float] = Field(default_factory=lambda: [30.0, 30.0, 20.0])
-    start_immediately: bool = True
-    public_base_url: str = ""
-    plate_id: int = Field(default=1, ge=1, le=32)
-    use_ams: bool = False
-    ams_mapping: list[int] | None = None
-    timelapse: bool = False
-    bed_leveling: bool = False
-    flow_cali: bool = False
-    vibration_cali: bool = False
-    layer_inspect: bool = False
-    verify_fetch: bool = True
-    fetch_timeout_sec: float = Field(default=3.0, ge=0.5, le=15.0)
-    operator_confirmed: bool = False
-    guardian_approved: bool = False
-    dry_run: bool = True
-    door_or_front_path_clear: bool = False
-    ejection_ramp_or_bin_ready: bool = False
-    toolhead_cover_secured: bool = False
-    release_surface_confirmed: bool = False
-    release_surface_profile: str = ""
-    first_ejection_supervised: bool = False
-
-
-class PrinterAutoejectionConfigRequest(BaseModel):
-    """Request body for operator-verified Bambu autoejection gate settings."""
-
-    enabled: bool = False
-    provider: str = "bambu_gcode_patch"
-    verified_routine_id: str = ""
-    pre_eject_vision_profile: str = ""
-    post_eject_vision_profile: str = ""
-    require_verified_routine: bool = True
-    require_pre_eject_vision: bool = True
-    require_post_eject_vision: bool = True
-    recovery_to_robot_pickoff: bool = False
-    fallback_to_robot_pickoff: bool | None = None
-    push_direction: Literal["left", "center", "right"] = "center"
-    z_push_offset_mm: float = Field(default=15.0, ge=0.0, le=200.0)
-    push_lane_offset_mm: float = Field(default=30.0, ge=0.0, le=120.0)
-    push_speed_mm_min: int = Field(default=6000, ge=100, le=12000)
-    enable_full_bed_sweep: bool = False
-    sweep_z_mm: float = Field(default=1.0, ge=0.5, le=50.0)
-    sweep_speed_mm_min: int = Field(default=6000, ge=100, le=12000)
-
-
-class PrinterBambuAutoejectionPatchRequest(BaseModel):
-    """Request body for deterministic Bambu G-code autoejection artifact patching."""
-
-    artifact_path: str = ""
-    specimen_id: str = ""
-    position: Literal["left", "center", "right"] = "center"
-    plate_id: int = Field(default=1, ge=1, le=32)
-    loop_index: int = Field(default=1, ge=1, le=10000)
-    run_id: str = ""
-    validate_only: bool = False
-
-
-class PrinterBedClearRequest(BaseModel):
-    """Request body for Bambu post-ejection bed-clear evidence."""
-
-    bed_clear_required: bool = False
-    bed_clear_verified: bool = False
-    verification_method: str = "operator"
-    remote_path: str = ""
-    subtask_name: str = ""
-    source_artifact_path: str = ""
-    source_artifact_sha256: str = ""
-    patched_artifact_path: str = ""
-    patched_artifact_sha256: str = ""
-    manifest_path: str = ""
-    publish_sequence_id: str = ""
-    publish_topic: str = ""
-    post_publish_status: str = ""
-    camera_snapshot_path: str = ""
-
-
-class PrinterBambuAutoejectionProofTemplateRequest(BaseModel):
-    """Request body for writing a fail-closed Bambu physical proof scaffold."""
-
-    proof_package_path: str = ""
-    printer_profile_id: str = ""
-    provider: str = "bambulab"
-
-
-class PrinterBambuAutoejectionCompletionAuditRequest(BaseModel):
-    """Request body for auditing Bambu physical autoejection proof evidence."""
-
-    proof_package_path: str = ""
-    latest: bool = False
-
-
-class PrinterUploadPathProbeRequest(BaseModel):
-    """Request body for safe Bambu FTPS marker write/delete path probing."""
-
-    candidate_dirs: list[str] = Field(default_factory=lambda: ["", "cache", "sdcard", "Metadata", "data/Metadata"])
-    timeout_sec: float = Field(default=8.0, ge=1.0, le=60.0)
-
-
-class PrinterStartCommandDraftRequest(BaseModel):
-    """Request body for draft-only Bambu project_file command inspection."""
-
-    remote_path: str = ""
-    material: str = ""
-    subtask_name: str = ""
-    plate_id: int = Field(default=1, ge=1, le=32)
-    use_ams: bool = False
-    ams_mapping: list[int] | None = None
-    timelapse: bool = False
-    bed_leveling: bool = False
-    flow_cali: bool = False
-    vibration_cali: bool = False
-    layer_inspect: bool = False
-
-
-class PrinterStartGateRequest(PrinterStartCommandDraftRequest):
-    """Request body for guarded Bambu project_file start preflight."""
-
-    operator_confirmed: bool = False
-    guardian_approved: bool = False
-    dry_run: bool = True
-    door_or_front_path_clear: bool = False
-    ejection_ramp_or_bin_ready: bool = False
-    toolhead_cover_secured: bool = False
-    release_surface_confirmed: bool = False
-    release_surface_profile: str = ""
-    first_ejection_supervised: bool = False
-
-
-class PrinterSpcReadinessRequest(PrinterStartGateRequest):
-    """Request body for Specimen Making Agent printer-readiness aggregation."""
-
-    mode: Literal["live", "test"] = "live"
-
-
-class PrinterBambuSliceArtifactRequest(BaseModel):
-    """Request body for creating a real Bambu sliced artifact from an STL/3MF source."""
-
-    source_path: str = ""
-    specimen_placement: SpecimenPlacement | None = None
-    specimen_id: str = ""
-    load_settings: str = ""
-    load_filaments: str = ""
-    extra_args: list[str] = Field(default_factory=list)
-    timeout_sec: float | None = Field(default=None, ge=1.0, le=3600.0)
-
-
-class PrinterHttpArtifactRouteRequest(BaseModel):
-    """Request body for exposing a sliced Bambu artifact over a printer-reachable HTTP route."""
-
-    artifact_path: str = ""
-    material: str = ""
-    public_base_url: str = ""
-    subtask_name: str = ""
-    plate_id: int = Field(default=1, ge=1, le=32)
-    use_ams: bool = False
-    ams_mapping: list[int] | None = None
-    timelapse: bool = False
-    bed_leveling: bool = False
-    flow_cali: bool = False
-    vibration_cali: bool = False
-    layer_inspect: bool = False
-    verify_fetch: bool = True
-    fetch_timeout_sec: float = Field(default=3.0, ge=0.5, le=15.0)
-
-
-class PrinterBambuPrestartCheckRequest(BaseModel):
-    """Request body for the user-facing Bambu pre-start checklist."""
-
-    source_path: str = ""
-    material: str = ""
-    specimen_placement: SpecimenPlacement | None = None
-    artifact_path: str = ""
-    specimen_id: str = ""
-    run_id: str = ""
-    load_settings: str = ""
-    load_filaments: str = ""
-    extra_args: list[str] = Field(default_factory=list)
-    timeout_sec: float | None = Field(default=None, ge=1.0, le=3600.0)
-    public_base_url: str = ""
-    subtask_name: str = ""
-    plate_id: int = Field(default=1, ge=1, le=32)
-    use_ams: bool = False
-    ams_mapping: list[int] | None = None
-    timelapse: bool = False
-    bed_leveling: bool = False
-    flow_cali: bool = False
-    vibration_cali: bool = False
-    layer_inspect: bool = False
-    verify_fetch: bool = True
-    fetch_timeout_sec: float = Field(default=3.0, ge=0.5, le=15.0)
-    operator_confirmed: bool = False
-    guardian_approved: bool = False
-    dry_run: bool = True
-    door_or_front_path_clear: bool = False
-    ejection_ramp_or_bin_ready: bool = False
-    toolhead_cover_secured: bool = False
-    release_surface_confirmed: bool = False
-    release_surface_profile: str = ""
-    first_ejection_supervised: bool = False
-    mode: Literal["live", "test"] = "live"
-
-
-class WindowsBridgeDiscoverRequest(BaseModel):
-    """Request body for discovering Windows PyAutoGUI bridge hosts."""
-
-    subnet: str = ""
-    port: int = 8765
-    token: str = ""
-    timeout_sec: float | None = None
-    max_hosts: int = 256
-
-
-class WindowsBridgeConnectRequest(BaseModel):
-    """Request body for saving a selected Windows PyAutoGUI bridge candidate."""
-
-    candidate_alias: str = ""
-    name: str = Field(default="", min_length=0)
-    host: str = ""
-    bridge_url: str = ""
-    port: int = 8765
-    token: str = ""
-    token_header: str = "X-Bridge-Token"
-
-
-class WindowsBridgePairRequest(BaseModel):
-    """Request body for pairing a discovered bridge with its short-lived local code."""
-
-    candidate_alias: str = Field(..., min_length=1)
-    host: str = ""
-    bridge_url: str = ""
-    port: int = 8765
-    pairing_code: str = Field(..., pattern=r"^\d{4}$")
-
-
-class WindowsBridgeCandidateRequest(BaseModel):
-    """Request body for selecting/deleting a saved Windows PyAutoGUI candidate."""
-
-    candidate_alias: str = Field(..., min_length=1)
-
-
-class WindowsBridgeRunProgramRequest(BaseModel):
-    """Request body for setup-GUI macro execution tests."""
-
-    program_id: str = Field(default="program1", min_length=1)
-    command: str = ""
-    confirm_execute: bool = False
-    require_screen_assertions: bool = False
-    simulate_utm_protocol: bool = False
-    export_glob: str = ""
-    artifact_timeout_s: float | None = None
-    stable_for_sec: float | None = None
-    expected_export_path: str = ""
-    require_window_focus: bool = False
-    manual_save_required_if_no_artifact: bool = True
-    target_window: str = ""
-    target_window_regex: str = ""
-    locators: dict[str, object] = Field(default_factory=dict)
-    sequence: list[dict[str, object]] = Field(default_factory=list)
-
-
-class EquipmentProfileActionRequest(BaseModel):
-    """Bounded action request for a registered common equipment profile."""
-
-    confirm_execute: bool = False
-    program_id: str = ""
-    include_screenshot: bool = True
-    vision_link_enabled: bool | None = None
-
-
-from app.research_branch_readiness import CandidateSelection
-from app.scientific_preflight import MeasurementScope
 from app.research_decision import DecisionRequest
-
-
-class EquipmentPreflightRequest(EquipmentProfileActionRequest):
-    measurement_scope: MeasurementScope | None = None
-    candidate_selection: CandidateSelection | None = None
-
-
-from agents.equipment.qm100t_cycle import TrialParameters as QMTrialParameters
-from agents.equipment.qm100t_retry import RetryRequest as QMRetryRequest
-
-
-class EquipmentAgenticRunRequest(BaseModel):
-    """Explicit operator confirmation for one server-authoritative live Skill Flow."""
-
-    runtime_mode: Literal["live"] = "live"
-    confirm_execute: bool = False
-    qm100t_trial: QMTrialParameters | None = None
-    flow_digest: str | None = None
-    qm100t_retry: QMRetryRequest | None = None
-
-
-class EquipmentProfileSettingsRequest(BaseModel):
-    """Persist operator preferences for one registered equipment Profile."""
-
-    model_config = ConfigDict(extra="forbid")
-    vision_link_enabled: bool | None = None
-    execution_mode: str | None = None
-    computer_use: dict[str, Any] | None = None
-
-
-class EquipmentProfileCreateRequest(BaseModel):
-    label: str = Field(min_length=1, max_length=80)
-    equipment_module: str = Field(default="", pattern="^(qm100t)?$")
-    manufacturer: str = Field(default="", max_length=80)
-    model: str = Field(default="", max_length=80)
-
-
-class EquipmentProfileApplyRequest(BaseModel):
-    worker_id: str = ""
-    revision: int | None = Field(default=None, strict=True, ge=0)
-    confirmed: bool = Field(default=False, strict=True)
-
-
-class EquipmentProfileDeleteRequest(BaseModel):
-    confirmed: bool = False
-
-
-class EquipmentSkillFlowSaveRequest(BaseModel):
-    """Save one Profile-bound middle/low-level Equipment Skill Flow."""
-
-    flow: dict[str, Any] = Field(default_factory=dict)
-    expected_flow_digest: str | None = None
-
-
-class EquipmentSkillDraftRequest(BaseModel):
-    """Create one exact Skill draft from a saved operator demonstration."""
-
-    recording: dict[str, Any]
-    skill_id: str = Field(..., min_length=1, max_length=96)
-    version: str = Field(default="1.0.0", min_length=5, max_length=64)
-    target_profile: str = Field(..., min_length=1, max_length=96)
-
-
-class EquipmentRecordingImportRequest(BaseModel):
-    """Pull one saved worker recording into the Linux-owned Skill registry."""
-
-    skill_id: str = Field(..., min_length=1, max_length=96)
-    version: str = Field(default="1.0.0", min_length=5, max_length=64)
-    target_profile: str = Field(..., min_length=1, max_length=96)
-    bridge_id: str = Field(..., min_length=1, max_length=96)
-
-
-class EquipmentSkillAnnotationRequest(BaseModel):
-    """Run selected-model annotation or persist reviewed annotations."""
-
-    annotations: dict[str, Any] = Field(default_factory=dict)
-    use_model: bool = True
-    teaching_session_id: str | None = None
-    teaching_revision: int | None = None
-
-    @model_validator(mode='after')
-    def validate_teaching_binding(self):
-        if (self.teaching_session_id is None) != (self.teaching_revision is None):
-            raise ValueError('teaching session and revision must be provided together')
-        if self.teaching_session_id and (not self.use_model or self.teaching_revision < 1):
-            raise ValueError('teaching requires model annotation and a positive revision')
-        return self
-
-
-class EquipmentSkillSplitRequest(BaseModel):
-    expected_workflow_sha256: str = Field(..., min_length=64, max_length=64)
-
-
-class EquipmentSkillSplitConfirmRequest(BaseModel):
-    confirm_create: bool = False
-
-
-class EquipmentSkillDeploymentRequest(BaseModel):
-    """Bind one validated Skill version to an exact bridge deployment."""
-
-    bridge_id: str = Field(..., min_length=1, max_length=96)
-    deployment_sha256: str = Field(default="", min_length=0, max_length=64)
-
-
-class EquipmentSkillWorkflowUpdateRequest(BaseModel):
-    """Atomically replace one exact editable Skill workflow revision."""
-
-    expected_workflow_sha256: str = Field(..., min_length=64, max_length=64)
-    workflow: dict[str, Any]
-
-
-class EquipmentSkillWorkflowCheckRequest(BaseModel):
-    """Check a draft workflow without persisting or compiling it."""
-
-    workflow: dict[str, Any]
-
-
-class EquipmentSkillWorkflowStepTestRequest(BaseModel):
-    """Run exactly one selected workflow step against one worker."""
-
-    bridge_id: str = Field(..., min_length=1, max_length=96)
-    confirm_execute: bool = False
-
-
-class EquipmentSkillEnabledRequest(BaseModel):
-    """Enable or disable one exact deployed Skill version."""
-
-    enabled: bool
-
-
-class EquipmentRawCsvExportContext(BaseModel):
-    """Structured identifiers used by the Windows worker to derive one Raw CSV path."""
-
-    mode: Literal["dry_run", "test", "live"]
-    session_id: str = Field(..., min_length=1, max_length=96)
-    specimen_id: str = Field(..., min_length=1, max_length=96)
-    loop_index: int = Field(..., ge=1, le=9999)
-    repeat_index: int = Field(..., ge=1, le=9999)
-
-
-class EquipmentSkillTestRequest(BaseModel):
-    """Execute an exact deployed Skill version through the configured bridge."""
-
-    runtime_mode: Literal["dry_run", "test", "live"] = "dry_run"
-    confirm_execute: bool = False
-    export_context: EquipmentRawCsvExportContext | None = None
-    runtime_context: dict[str, str | int | float | bool] = Field(default_factory=dict)
-
-
-class WindowsBridgeScreenshotRequest(BaseModel):
-    """Request body for manual Windows bridge screenshot capture."""
-
-    checkpoint: str = "manual"
-    run_id: str = "locator-calibration"
-    confirm_capture: bool = False
-
-
-class WindowsBridgeUtmProfileRequest(BaseModel):
-    """Request body for persisting UTM protocol GUI calibration into autonomous runs."""
-
-    program_id: str = Field(default="utm_compression_start_v1", min_length=1)
-    export_glob: str = "*.csv"
-    artifact_timeout_s: float | None = None
-    stable_for_sec: float | None = None
-    robot_entry_clearance_mm: float | None = Field(default=None, gt=0, le=1000)
-    expected_export_path: str = ""
-    require_window_focus: bool = False
-    manual_save_required_if_no_artifact: bool = True
-    target_window: str = ""
-    target_window_regex: str = ""
-    require_screen_assertions: bool = False
-    simulate_utm_protocol: bool = False
-    locators: dict[str, object] = Field(default_factory=dict)
-    sequence: list[dict[str, object]] = Field(default_factory=list)
-
-
-class WindowsBridgeLocatorCaptureRequest(BaseModel):
-    """Request body for Windows bridge image-locator calibration."""
-
-    program_id: str = Field(default="utm_compression_start_v1", min_length=1)
-    name: str = Field(default="ready_state", min_length=1)
-    region: list[float] = Field(default_factory=list)
-    confidence: float = 0.8
-    confirm_capture: bool = False
-
-
-class WindowsBridgeLivePreflightRequest(BaseModel):
-    """Request body for non-actuating live UTM bridge preflight."""
-
-    confirm_preflight: bool = False
-    include_locators: bool = True
-    include_screenshot: bool = False
-    include_request_log: bool = True
-
-
-class WindowsBridgeLiveValidationRequest(BaseModel):
-    """Request body for live UTM validation report generation."""
-
-    confirm_non_actuating: bool = False
-    confirm_live_execute: bool = False
-    confirm_physical_setup_safe: bool = False
-    run_id: str = ""
-    sequence_id: str = ""
-    specimen_id: str = "specimen-live-validation"
-    program_id: str = "utm_compression_start_v1"
-    command: str = "Run UTM compression protocol and export CSV"
-    include_screenshot: bool = False
-    require_screen_assertions: bool = False
-    require_window_focus: bool = False
-    manual_save_required_if_no_artifact: bool = True
-    export_glob: str = ""
-    artifact_timeout_s: float | None = None
-    stable_for_sec: float | None = None
-    expected_export_path: str = ""
-    target_window: str = ""
-    target_window_regex: str = ""
-    locators: dict[str, object] = Field(default_factory=dict)
-    sequence: list[dict[str, object]] = Field(default_factory=list)
-    vision_proof: dict[str, object] = Field(default_factory=dict)
-
-
-class WindowsBridgeRequestLogRequest(BaseModel):
-    """Request body for retrieving Windows bridge request-audit events."""
-
-    runtime_mode: Literal["test", "live"] = "live"
-    confirm_live: bool = False
-
-
-class WindowsBridgeProofPackageVerifyRequest(BaseModel):
-    """Request body for verifying a persisted Windows UTM proof package."""
-
-    path: str = ""
-    use_current: bool = True
-
-
-class WindowsBridgeCompletionAuditRequest(BaseModel):
-    """Request body for strict Improvement 05 completion audit."""
-
-    path: str = ""
-    use_current: bool = True
-    latest: bool = False
-
-
-class WindowsBridgeVisionProofDraftRequest(BaseModel):
-    """Request body for building a non-actuating Vision proof draft."""
-
-    run_id: str = ""
-    specimen_id: str = ""
-
-
-class LeRobotConfigRequest(BaseModel):
-    """Request body for selecting a LeRobot robot profile."""
-
-    profile_id: str = ""
-    native_settings: dict[str, Any] | None = None
-    observation_pipeline_id: str = ""
-    mode: Literal["live", "test", "replay", "fault-injection"] = "test"
-
-
-class LeRobotAPIRequest(BaseModel):
-    """Request body shared by LeRobot GUI action endpoints."""
-
-    mode: Literal["live", "test", "replay", "fault-injection"] = "test"
-    runtime_mode: Literal["live", "test", "replay", "fault-injection"] | None = None
-    profile_id: str = ""
-    observation_pipeline_id: str = ""
-    session_id: str = ""
-    replay_episode: int = Field(default=0, ge=0)
-    run_id: str = ""
-    loop_id: str | int = ""
-    specimen_id: str = ""
-    handoff_token: str = ""
-    handoff_run_id: str = ""
-    plc_rollout_stop_enabled: bool = False
-    isaac_mirror_enabled: bool = False
-    isaac_mirror_endpoint: str = "http://127.0.0.1:8766/joints"
-    isaac_mirror_sample_hz: float = 15.0
-    isaac_mirror_timeout_s: float = 0.5
-    isaac_mirror_max_samples: int | None = None
-    isaac_mirror_record_path: str = ""
-    isaac_mirror_attached_to_session_id: str = ""
-    isaac_mirror_receiver_launch_mode: str = "isaac_extension"
-    isaac_mirror_receiver_isaac_sim_executable: str = ""
-    isaac_mirror_receiver_python: str = ""
-    isaac_mirror_receiver_scene: str = ""
-    isaac_mirror_receiver_start_timeout_s: float | None = None
-    isaac_mirror_receiver_force_restart: bool = False
-    isaac_mirror_receiver_play_timeline_on_startup: bool = False
-    isaac_viewport_frame_on_start: bool = True
-    isaac_rgbd_render_enabled: bool = True
-    isaac_rgbd_render_target_fps: float = 15.0
-    isaac_rgbd_render_cameras: str = "top,front,right"
-    isaac_rgbd_post_render_auto_on_record_success: bool = True
-    isaac_rgbd_post_render_inline: bool = False
-    isaac_rgbd_post_render_poll_timeout_s: float = 10.0
-    isaac_rgbd_post_render_overwrite: bool = False
-    isaac_rgbd_post_render_episode_indices: str = ""
-    isaac_rgbd_post_render_execution_mode: str = "headless_preplay_replay"
-    record_attempt_overwrite: bool = True
-    active_robot_cam_enabled: bool = False
-    active_robot_cam_record_start_enabled: bool = True
-    active_robot_cam_camera_priority: str = "d405,d455f"
-    active_robot_cam_primary_camera_key: str = "wrist"
-    active_robot_cam_fallback_camera_key: str = "top"
-    active_robot_cam_capture_pose_path: str = ""
-    active_robot_cam_home_pose_path: str = ""
-    active_robot_cam_resume_mode: str = "auto"
-    active_robot_cam_d455f_fallback_enabled: bool = True
-    active_robot_cam_trigger_on_first_action: bool = True
-    task_instruction: str = "pick and place specimen"
-    dataset_path: str = ""
-    dataset_root: str = ""
-    dataset_repo_id: str = ""
-    policy_path: str = ""
-    policy_repo_id: str = ""
-    policy_checkpoint_path: str = ""
-    policy_pretrained_path: str = ""
-    policy_type: str = "act"
-    output_dir: str = ""
-    job_name: str = ""
-    device: str = "cuda"
-    seed: int | None = None
-    batch_size: int = 8
-    steps: int = 100000
-    num_workers: int = 4
-    eval_freq: int = 20000
-    log_freq: int = 200
-    save_freq: int = 20000
-    save_checkpoint: bool = True
-    eval_batch_size: int | None = None
-    optimizer_type: str = ""
-    optimizer_lr: float | None = None
-    optimizer_weight_decay: float | None = None
-    optimizer_grad_clip_norm: float | None = None
-    scheduler_type: str = ""
-    scheduler_warmup_steps: int | None = None
-    scheduler_decay_steps: int | None = None
-    scheduler_peak_lr: float | None = None
-    scheduler_decay_lr: float | None = None
-    policy_n_obs_steps: int | None = None
-    policy_chunk_size: int | None = None
-    policy_n_action_steps: int | None = None
-    policy_use_amp: bool = False
-    wandb_enable: bool = False
-    wandb_project: str = ""
-    wandb_mode: str = "disabled"
-    wandb_base_url: str = ""
-    wandb_local_port: int = 8081
-    train_extra_args: list[str] = Field(default_factory=list)
-    dataset_include_real_original: bool = True
-    dataset_include_isaac_rgbd: bool = True
-    dataset_include_isaac_augmentation: bool = True
-    dataset_include_isaac_lab_synthetic: bool = True
-    dataset_mix_real_original_weight: float = 1.0
-    dataset_mix_isaac_rgbd_weight: float = 0.5
-    dataset_mix_isaac_augmentation_weight: float = 0.5
-    dataset_mix_isaac_lab_synthetic_weight: float = 0.5
-    dataset_mix_real_original_max_samples: int | None = None
-    dataset_mix_isaac_rgbd_max_samples: int | None = None
-    dataset_mix_isaac_augmentation_max_samples: int | None = None
-    dataset_mix_isaac_lab_synthetic_max_samples: int | None = None
-    dataset_mix_seed: int = 0
-    dataset_exclude_flagged_episodes: bool = True
-    fidelity_weighting_enabled: bool = True
-    fidelity_real_original_weight: float = 1.0
-    fidelity_isaac_rgbd_weight: float = 0.5
-    fidelity_isaac_augmentation_weight: float = 0.3
-    fidelity_isaac_lab_synthetic_weight: float = 0.2
-    fps: int | None = None
-    camera_fps: int | None = None
-    teleop_time_s: float | None = None
-    warmup_s: float = 2.0
-    episode_s: float = 5.0
-    reset_s: float = 2.0
-    num_episodes: int = 1
-    continuous_rollout: bool = False
-    rollout_action_clamp: bool = False
-    rollout_linear_enabled: bool = False
-    rollout_linear_hz: int = Field(default=100, ge=1, le=100)
-    rollout_max_relative_target: int = 5
-    rollout_shoulder_lift_backstop: bool = True
-    rollout_temporal_ensemble: bool = True
-    rollout_temporal_ensemble_coeff: float = 0.01
-    rollout_inference_type: str = ""
-    rollout_rtc_execution_horizon: int | None = None
-    rollout_rtc_max_guidance_weight: float | None = None
-    rollout_action_queue_size_to_get_new_actions: int | None = None
-    max_duration_s: float | None = None
-    policy_backend: str = "lerobot_cli"
-    camera_enabled: bool = False
-    display_data: bool = False
-    resume: bool = False
-    push_to_hub: bool = False
-    tts_engine: str = ""
-    tts_rate: int | None = None
-    tts_voice: str = ""
-    confirm_live_execute: bool = False
-    episode_index: int = 0
-    episode_indices: str = ""
-    visualization_tool: Literal["html", "rerun"] = "rerun"
-    visualization_mode: Literal["local", "distant"] = "distant"
-    visualization_batch_size: int = 32
-    visualization_num_workers: int = 4
-    visualization_save: bool = False
-    visualization_output_dir: str = ""
-    visualization_web_port: int = 9092
-    visualization_ws_port: int = 9089
-    visualization_tolerance_s: float = 1e-4
-    isaac_data_augmentation_output_dir: str = ""
-    isaac_data_augmentation_variants: int = 8
-    isaac_data_augmentation_max_frames: int = 200
-    isaac_data_augmentation_seed: int | None = 0
-    isaac_data_augmentation_cameras: str = "top,front,right"
-    isaac_data_augmentation_profile: Literal["conservative", "sim2real", "stress"] = "conservative"
-    isaac_data_augmentation_image_enabled: bool = True
-    isaac_data_augmentation_photometric_enabled: bool = True
-    isaac_data_augmentation_sensor_noise_enabled: bool = True
-    isaac_data_augmentation_depth_noise_enabled: bool = True
-    isaac_data_augmentation_render_domain_enabled: bool = True
-    isaac_data_augmentation_camera_pose_enabled: bool = True
-    isaac_data_augmentation_rgb_strength: float = 1.0
-    isaac_data_augmentation_depth_strength: float = 1.0
-    isaac_data_augmentation_render_domain_strength: float = 1.0
-    isaac_data_augmentation_camera_pose_strength: float = 1.0
-    isaac_data_augmentation_preview_count: int = 20
-    isaac_data_augmentation_async: bool = False
-    isaac_data_augmentation_job_id: str = ""
-    observation: dict[str, object] = Field(default_factory=dict)
-    fault: str = ""
-    dry_run: bool = True
-
-
-class ManipulationAgentBridgeRequest(LeRobotAPIRequest):
-    """Request body for running the actual Manipulation Agent from the LeRobot GUI."""
-
-    manipulation_strategy: str = "pi05_lerobot_policy"
-    task_id: str = "transfer_to_utm"
-    skill_id: str = ""
-    source_location: str = "3dp_output_area"
-    target_location: str = "utm_fixture"
-    specimen_result: dict[str, object] = Field(default_factory=dict)
-    task_profiles: dict[str, object] = Field(default_factory=dict)
-
-
-class LeRobotDatasetManageSourceRequest(BaseModel):
-    """One source dataset selection for local dataset management."""
-
-    dataset_repo_id: str = ""
-    repo_id: str = ""
-    dataset_path: str = ""
-    episode_range: str = "all"
-
-
-class LeRobotDatasetManageSplitRequest(BaseModel):
-    """One named split output selection for local dataset management."""
-
-    name: str = ""
-    episode_range: str = "all"
-    output_repo_id: str = ""
-    output_path: str = ""
-    overwrite: bool = False
-
-
-class LeRobotDatasetManageRequest(BaseModel):
-    """Request body for local LeRobot dataset merge/split/delete actions."""
-
-    mode: Literal["live", "test", "replay", "fault-injection"] = "test"
-    runtime_mode: Literal["live", "test", "replay", "fault-injection"] | None = None
-    profile_id: str = ""
-    dataset_root: str = ""
-    namespace: str = "jin"
-    date_prefix: str = ""
-    output_repo_id: str = ""
-    output_path: str = ""
-    overwrite: bool = False
-    sources: list[LeRobotDatasetManageSourceRequest] = Field(default_factory=list)
-    source: LeRobotDatasetManageSourceRequest | None = None
-    splits: list[LeRobotDatasetManageSplitRequest] = Field(default_factory=list)
-    delete_episode_range: str = ""
-
-
-class LeRobotRecordControlAPIRequest(BaseModel):
-    """Request body for LeRobot recording controls."""
-
-    action: Literal["stop", "retry", "next", "finish"] = "stop"
-    mode: Literal["live", "test", "replay", "fault-injection"] = "test"
-    runtime_mode: Literal["live", "test", "replay", "fault-injection"] | None = None
-    profile_id: str = ""
-    session_id: str = ""
-    dry_run: bool = True
-
-
-class LeRobotBrowseRequest(BaseModel):
-    """Request body for local LeRobot path browsing."""
-
-    kind: Literal["dataset", "policy", "output", "any"] = "any"
-    path: str = ""
-    include_files: bool = True
-    select: Literal["directory", "file"] = "directory"
-
-
-class LeRobotDevicePortAPIRequest(BaseModel):
-    """Request body for LeRobot follower/leader/camera port setup."""
-
-    mode: Literal["live", "test", "replay", "fault-injection"] = "test"
-    runtime_mode: Literal["live", "test", "replay", "fault-injection"] | None = None
-    profile_id: str = ""
-    device_role: Literal["follower", "leader", "camera"] = "follower"
-    port: str = ""
-    camera_key: str = "top"
-    camera_index: int | None = None
-    camera_backend: str = "opencv"
-    camera_use_depth: bool = False
-    camera_fps: int | None = None
-    camera_width: int = 640
-    camera_height: int = 480
-    confirm_live_execute: bool = False
-    dry_run: bool = True
-
-
-class LeRobotVisualizationFileRequest(BaseModel):
-    """Request body for safe local dataset visualization file serving."""
-
-    path: str = Field(..., min_length=1)
-
-
-class RuntimeApprovalCreateRequest(BaseModel):
-    """Request body for creating a runtime human-approval request event."""
-
-    title: str = Field(default="Human approval required", min_length=1)
-    reason: str = ""
-    stage: str = ""
-    safety_class: str = "operator_review"
-    requester: str = "runtime_ide"
-    payload: dict[str, object] = Field(default_factory=dict)
-
-
-class RuntimeApprovalResolveRequest(BaseModel):
-    """Request body for resolving a runtime human-approval request."""
-
-    decision: Literal["approved", "rejected", "cancelled"] = "approved"
-    note: str = ""
-    operator: str = "operator"
-
-
-class RuntimeAgentMessageRequest(BaseModel):
-    """Compatibility request body for context-aware agent messages."""
-
-    message: str = Field(..., min_length=1)
-    goal: str | None = None
-    backend: Literal["openai", "vllm"] | None = None
-    mode: Literal["ask", "command", "approval", "edit_report"] = "ask"
-    constraints: dict[str, object] = Field(default_factory=dict)
-    session_id: str | None = None
-
-
-class RuntimeOperatorEventRequest(BaseModel):
-    """Request body for recording an operator UI action into the runtime event stream."""
-
-    event_type: str = Field(default="operator.event", min_length=1, max_length=160)
-    message: str = ""
-    action: str = ""
-    agent_id: str = ""
-    node_id: str = ""
-    trace_id: str = ""
-    event_key: str = ""
-    level: Literal["INFO", "WARNING", "ERROR"] = "INFO"
-    payload: dict[str, object] = Field(default_factory=dict)
-
-
-class GuardianIncidentNoteRequest(BaseModel):
-    """Request body for attaching an operator note to a Guardian incident."""
-
-    note: str = Field(..., min_length=1, max_length=4000)
-    operator: str = "operator"
-    source: str = "live_gui"
+from app.runtime_requests import (
+    IdeRevisionRequest,
+    StartRunRequest,
+    TestModeExecutionProfileSaveRequest,
+    TestModeExecutionProfileResetRequest,
+    OperatorTeleopHandoffConfirmRequest,
+    CampaignReviewAction,
+    PlanningMessageRequest,
+    PlanningSetupActionRequest,
+    ReviewedSetupProposalRequest,
+    PlanningBootstrapRequest,
+    KnowledgeRelationDecisionRequest,
+    KnowledgeRelationRevisionRequest,
+    KnowledgeGraphEditRequest,
+    VisionSpecimenPlacementRetryRequest,
+    BackendSwitchRequest,
+    RuntimeGraphSaveRequest,
+    RuntimeGraphSaveVersionRequest,
+    RuntimeGraphYamlImportRequest,
+    RuntimeModuleSaveRequest,
+    RuntimeModuleCreateRequest,
+    RuntimeModuleTemplateRequest,
+    RuntimeModuleUiSaveRequest,
+    RuntimeBridgeActionSaveRequest,
+    RuntimeGraphDryRunRequest,
+    RuntimeModelRequest,
+    LLMConnectionRequest,
+    RuntimeApiKeyRequest,
+    LocalModelsRequest,
+    RuntimeApprovalCreateRequest,
+    RuntimeApprovalResolveRequest,
+    RuntimeAgentMessageRequest,
+    RuntimeOperatorEventRequest,
+    GuardianIncidentNoteRequest,
+)
+from app.objective_requests import (
+    BOAgentRequest,
+    ObjectiveComposeRequest,
+    ObjectiveManualDraftRequest,
+    ObjectiveReferenceRequest,
+    ObjectivePreviewRequest,
+    ObjectiveRevisionRequest,
+    ObjectiveApprovalRequest,
+    ObjectiveActivationRequest,
+    ObjectiveEvaluationRequest,
+    ObjectiveCompareRequest,
+)
+from app.printer_requests import (
+    PrinterProfileRequest,
+    PrinterConnectionRequest,
+    FleetInstanceRequest,
+    PrinterFleetSelectionRequest,
+    PrinterAutoejectionTestRequest,
+    PrinterAutoejectionConfigRequest,
+    PrinterBambuAutoejectionPatchRequest,
+    PrinterBedClearRequest,
+    PrinterBambuAutoejectionProofTemplateRequest,
+    PrinterBambuAutoejectionCompletionAuditRequest,
+    PrinterUploadPathProbeRequest,
+    PrinterStartCommandDraftRequest,
+    PrinterStartGateRequest,
+    PrinterSpcReadinessRequest,
+    PrinterBambuSliceArtifactRequest,
+    PrinterHttpArtifactRouteRequest,
+    PrinterBambuPrestartCheckRequest,
+)
+from app.equipment_requests import (
+    WindowsBridgeDiscoverRequest,
+    WindowsBridgeConnectRequest,
+    WindowsBridgePairRequest,
+    WindowsBridgeCandidateRequest,
+    WindowsBridgeRunProgramRequest,
+    EquipmentProfileActionRequest,
+    EquipmentPreflightRequest,
+    EquipmentAgenticRunRequest,
+    EquipmentProfileSettingsRequest,
+    EquipmentProfileCreateRequest,
+    EquipmentProfileApplyRequest,
+    EquipmentProfileDeleteRequest,
+    EquipmentSkillFlowSaveRequest,
+    EquipmentSkillDraftRequest,
+    EquipmentRecordingImportRequest,
+    EquipmentSkillAnnotationRequest,
+    EquipmentSkillSplitRequest,
+    EquipmentSkillSplitConfirmRequest,
+    EquipmentSkillDeploymentRequest,
+    EquipmentSkillWorkflowUpdateRequest,
+    EquipmentSkillWorkflowCheckRequest,
+    EquipmentSkillWorkflowStepTestRequest,
+    EquipmentSkillEnabledRequest,
+    EquipmentRawCsvExportContext,
+    EquipmentSkillTestRequest,
+    WindowsBridgeScreenshotRequest,
+    WindowsBridgeUtmProfileRequest,
+    WindowsBridgeLocatorCaptureRequest,
+    WindowsBridgeLivePreflightRequest,
+    WindowsBridgeLiveValidationRequest,
+    WindowsBridgeRequestLogRequest,
+    WindowsBridgeProofPackageVerifyRequest,
+    WindowsBridgeCompletionAuditRequest,
+    WindowsBridgeVisionProofDraftRequest,
+)
+from app.lerobot_requests import (
+    LeRobotWandBLocalApiKeyRequest,
+    LeRobotConfigRequest,
+    LeRobotAPIRequest,
+    ManipulationAgentBridgeRequest,
+    LeRobotDatasetManageSourceRequest,
+    LeRobotDatasetManageSplitRequest,
+    LeRobotDatasetManageRequest,
+    LeRobotRecordControlAPIRequest,
+    LeRobotBrowseRequest,
+    LeRobotDevicePortAPIRequest,
+    LeRobotVisualizationFileRequest,
+)
 
 
 def _load_agent_baseline_markdown() -> str:
@@ -15001,10 +13831,60 @@ def _printer_monitor(assigned=False):
     return manager
 
 
+def _pinned_monitor(assigned, profile_id):
+    """A tab can assert the active/run identity, never select a device."""
+    try:
+        manager = _printer_monitor(assigned)
+        workspace = _printer_request.get()
+        if assigned or profile_id is not None or workspace is not None:
+            profile, _ = manager.fleet_selection()
+            if (not profile.enabled or profile.read_only
+                    or (profile_id is not None and profile.profile_id != profile_id)
+                    or (workspace is not None and workspace.fleet_selection()[0].profile_id != profile.profile_id)):
+                raise ValueError("Printer changed. Refresh the printer list.")
+            profile_id = profile.profile_id
+        return manager, profile_id
+    except (KeyError, ValueError) as exc:
+        raise HTTPException(status_code=409, detail="Printer binding changed. Refresh the printer list.") from exc
+
+
+def _monitor_payload(payload, profile_id, assigned):
+    if profile_id is None:
+        return payload
+    selected = payload.get("selected_printer") or {}
+    if selected.get("profile_id") not in (None, "", profile_id):
+        raise HTTPException(status_code=409, detail="Printer status belongs to a different printer.")
+    params = {"assigned": "1"} if assigned else {}
+    params["profile_id"] = profile_id
+
+    def pin(panel):
+        panel = dict(panel)
+        for key in ("proxy_url", "snapshot_url"):
+            url = panel.get(key)
+            if isinstance(url, str) and url.startswith("/api/printer/video-"):
+                parts = urlparse(url)
+                query = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True)
+                         if k not in ("assigned", "profile_id")]
+                panel[key] = parts._replace(query=urlencode(query + list(params.items()))).geturl()
+        return panel
+
+    result = pin(payload)
+    result["selected_printer"] = {**selected, "profile_id": profile_id}
+    if isinstance(payload.get("video_status"), dict):
+        result["video_status"] = pin(payload["video_status"])
+    if isinstance(payload.get("device_screen"), dict):
+        screen = result["device_screen"] = dict(payload["device_screen"])
+        for key in ("camera", "camera_panel"):
+            if isinstance(screen.get(key), dict):
+                screen[key] = pin(screen[key])
+    return result
+
+
 @app.get("/api/printer/status")
-async def get_printer_status(mode: Literal["live", "test"] = "live", emit: bool = False) -> dict[str, object]:
+async def get_printer_status(mode: Literal["live", "test"] = "live", emit: bool = False,
+                             profile_id: str | None = None) -> dict[str, object]:
     """Return selected-printer fleet/device status for GUI display."""
-    manager = _printer_monitor(emit)
+    manager, pinned = await asyncio.to_thread(_pinned_monitor, emit, profile_id)
     health = await asyncio.to_thread(
         manager.prepare,
         {
@@ -15014,6 +13894,7 @@ async def get_printer_status(mode: Literal["live", "test"] = "live", emit: bool 
             "skip_ftps_probe": True,
         },
     )
+    health = _monitor_payload(health, pinned, emit)
     connection = _redacted_selected_printer_connection(manager)
     profile = _selected_print_profile(manager)
     config = manager.config
@@ -15063,20 +13944,11 @@ async def get_printer_status(mode: Literal["live", "test"] = "live", emit: bool 
 
 
 @app.get("/api/printer/video-status")
-async def get_printer_video_status(assigned: bool = False) -> dict[str, object]:
+async def get_printer_video_status(assigned: bool = False, profile_id: str | None = None) -> dict[str, object]:
     """Probe selected Bambu live-view readiness without exposing access-code secrets."""
-    manager = await asyncio.to_thread(_printer_monitor, assigned)
+    manager, pinned = await asyncio.to_thread(_pinned_monitor, assigned, profile_id)
     payload = _sanitize_bambu_video_payload(await asyncio.to_thread(manager.video_status, {}))
-    if assigned:
-        screen = payload.get("device_screen") or {}
-        for panel in (payload, payload.get("video_status"), screen.get("camera"), screen.get("camera_panel")):
-            if not isinstance(panel, dict):
-                continue
-            for key in ("proxy_url", "snapshot_url"):
-                url = panel.get(key)
-                if isinstance(url, str) and url.startswith("/api/printer/") and "assigned=" not in url:
-                    panel[key] = url + ("&" if "?" in url else "?") + "assigned=1"
-    return payload
+    return _monitor_payload(payload, pinned, assigned)
 
 
 def _sanitize_bambu_video_payload(payload: dict[str, object]) -> dict[str, object]:
@@ -15259,9 +14131,9 @@ def _capture_bambu_video_frame_bytes(manager: PrinterDeviceBridgeManager) -> byt
 
 
 @app.get("/api/printer/video-frame.jpg")
-async def get_printer_video_frame(assigned: bool = False) -> Response:
+async def get_printer_video_frame(assigned: bool = False, profile_id: str | None = None) -> Response:
     """Return one Bambu camera frame as JPEG for reliable browser preview cards."""
-    manager = await asyncio.to_thread(_printer_monitor, assigned)
+    manager, _ = await asyncio.to_thread(_pinned_monitor, assigned, profile_id)
     frame_bytes = await asyncio.to_thread(_capture_bambu_video_frame_bytes, manager)
     return Response(
         content=frame_bytes,
@@ -15271,9 +14143,10 @@ async def get_printer_video_frame(assigned: bool = False) -> Response:
 
 
 @app.get("/api/printer/video-stream.mjpeg")
-async def get_printer_video_stream(request: Request, assigned: bool = False) -> StreamingResponse:
+async def get_printer_video_stream(request: Request, assigned: bool = False,
+                                   profile_id: str | None = None) -> StreamingResponse:
     """Proxy selected Bambu RTSPS live view as MJPEG for the browser device panel."""
-    manager = await asyncio.to_thread(_printer_monitor, assigned)
+    manager, _ = await asyncio.to_thread(_pinned_monitor, assigned, profile_id)
     if _local_monitor_client(request):
         from fastapi.responses import RedirectResponse
         config = await asyncio.to_thread(_bambu_video_config, manager)
@@ -15297,13 +14170,8 @@ async def get_printer_video_stream(request: Request, assigned: bool = False) -> 
 
 @app.get("/api/printer/fleet")
 async def get_printer_fleet() -> dict[str, object]:
-    """Return selectable printer profiles and the active operator-selected profile."""
-    manager = _fleet_editor()
-    try:
-        return manager.fleet_payload()
-    except ValueError:
-        return {"ok": False, "active_profile_id": "", "policy": "fixed",
-                "available_printers": manager.available_printers(), "status": "unconfigured"}
+    """List all registrations, including observers and inactive printers."""
+    return _fleet_editor().fleet_payload()
 
 
 @app.post("/api/printer/fleet")
@@ -18397,402 +17265,14 @@ async def stream_lerobot_joint_telemetry(websocket: WebSocket) -> None:
         return
 
 
-@app.get("/api/lerobot/policies")
-async def get_lerobot_policies() -> dict[str, object]:
-    """Return configured and locally discovered LeRobot policy choices."""
-    return _lerobot_bridge().policies_list({"mode": "test"})
-
-
-@app.post("/api/lerobot/files/browse")
-async def post_lerobot_files_browse(req: LeRobotBrowseRequest) -> dict[str, object]:
-    """Browse allowed local LeRobot dataset/policy/output roots for GUI path selection."""
-    return _lerobot_bridge().browse_paths(req.model_dump())
-
-
-@app.post("/api/lerobot/files/pick")
-async def post_lerobot_files_pick(req: LeRobotBrowseRequest) -> dict[str, object]:
-    """Open a native local file/folder picker for the LeRobot GUI."""
-    return _lerobot_bridge().pick_path(req.model_dump())
-
-
-@app.post("/api/lerobot/visualize/dataset")
-async def post_lerobot_visualize_dataset(req: LeRobotAPIRequest) -> dict[str, object]:
-    """Return local LeRobot dataset metadata and media candidates for lightweight preview."""
-    result = _lerobot_bridge().visualize_dataset(req.model_dump())
-    return await _publish_lerobot_result(result)
-
-
-@app.post("/api/lerobot/augment/isaac")
-async def post_lerobot_augment_isaac(req: LeRobotAPIRequest) -> dict[str, object]:
-    """Build Isaac Sim augmentation sidecars for the selected LeRobot dataset."""
-    result = _lerobot_bridge().augment_isaac_dataset(req.model_dump())
-    return await _publish_lerobot_result(result)
-
-
-@app.post("/api/lerobot/augment/status")
-async def post_lerobot_augment_status(req: LeRobotAPIRequest) -> dict[str, object]:
-    """Return Isaac Sim augmentation job progress."""
-    result = _lerobot_bridge().augment_isaac_status(req.model_dump())
-    return await _publish_lerobot_result(result)
-
-
-@app.post("/api/lerobot/augment/preview")
-async def post_lerobot_augment_preview(req: LeRobotAPIRequest) -> dict[str, object]:
-    """Return deterministic side-by-side preview rows for Isaac augmentation variants."""
-    result = _lerobot_bridge().augment_isaac_preview(req.model_dump())
-    return await _publish_lerobot_result(result)
-
-
-@app.post("/api/lerobot/isaac-lab/validate")
-async def post_lerobot_isaac_lab_validate(req: IsaacLabSyntheticRequest) -> dict[str, object]:
-    """Run non-actuating Isaac Lab synthetic validation checks."""
-    result = _lerobot_bridge().isaac_lab_validate(req.model_dump(mode="json"))
-    return await _publish_lerobot_result(result)
-
-
-@app.post("/api/lerobot/isaac-lab/prepare")
-async def post_lerobot_isaac_lab_prepare(req: IsaacLabSyntheticRequest) -> dict[str, object]:
-    """Run Isaac Lab synthetic digital-twin preflight and write artifacts."""
-    result = _lerobot_bridge().isaac_lab_prepare(req.model_dump(mode="json"))
-    return await _publish_lerobot_result(result)
-
-
-@app.post("/api/lerobot/isaac-lab/build-synthetic")
-async def post_lerobot_isaac_lab_build_synthetic(req: IsaacLabSyntheticRequest) -> dict[str, object]:
-    """Build the validation-first Isaac Lab synthetic manifests."""
-    result = _lerobot_bridge().isaac_lab_build_synthetic(req.model_dump(mode="json"))
-    return await _publish_lerobot_result(result)
-
-
-@app.post("/api/lerobot/isaac-lab/run-replicator-worker")
-async def post_lerobot_isaac_lab_run_replicator_worker(req: IsaacLabSyntheticRequest) -> dict[str, object]:
-    """Run the Isaac Sim Replicator worker and refresh synthetic manifests."""
-    result = _lerobot_bridge().isaac_lab_run_replicator_worker(req.model_dump(mode="json"))
-    return await _publish_lerobot_result(result)
-
-
-@app.post("/api/lerobot/isaac-lab/preview")
-async def post_lerobot_isaac_lab_preview(req: IsaacLabSyntheticRequest) -> dict[str, object]:
-    """Return preview card metadata for the latest Isaac Lab synthetic run."""
-    result = _lerobot_bridge().isaac_lab_preview(req.model_dump(mode="json"))
-    return await _publish_lerobot_result(result)
-
-
-@app.post("/api/lerobot/isaac-lab/export-hdf5")
-async def post_lerobot_isaac_lab_export_hdf5(req: IsaacLabSyntheticRequest) -> dict[str, object]:
-    """Write HDF5 export hook summaries for the latest Isaac Lab synthetic run."""
-    result = _lerobot_bridge().isaac_lab_export_hdf5(req.model_dump(mode="json"))
-    return await _publish_lerobot_result(result)
-
-
-@app.post("/api/lerobot/isaac-lab/annotate")
-async def post_lerobot_isaac_lab_annotate(req: IsaacLabSyntheticRequest) -> dict[str, object]:
-    """Write the Isaac Lab Mimic annotation command summary."""
-    result = _lerobot_bridge().isaac_lab_annotate(req.model_dump(mode="json"))
-    return await _publish_lerobot_result(result)
-
-
-@app.post("/api/lerobot/isaac-lab/generate-mimic")
-async def post_lerobot_isaac_lab_generate_mimic(req: IsaacLabSyntheticRequest) -> dict[str, object]:
-    """Run the named Isaac Lab Mimic generation step."""
-    result = _lerobot_bridge().isaac_lab_generate_mimic(req.model_dump(mode="json"))
-    return await _publish_lerobot_result(result)
-
-
-@app.post("/api/lerobot/isaac-lab/mimic-rgbd/render-missing")
-async def post_lerobot_isaac_lab_mimic_rgbd_render_missing(req: IsaacLabSyntheticRequest) -> dict[str, object]:
-    """Render the Isaac Lab Mimic RGB-D sidecar without using the recording RGB-D renderer."""
-    result = _lerobot_bridge().isaac_lab_render_mimic_rgbd(req.model_dump(mode="json"))
-    return await _publish_lerobot_result(result)
-
-
-@app.post("/api/lerobot/isaac-lab/train-il")
-async def post_lerobot_isaac_lab_train_il(req: IsaacLabSyntheticRequest) -> dict[str, object]:
-    """Write the Isaac Lab robomimic IL training command summary."""
-    result = _lerobot_bridge().isaac_lab_train_il(req.model_dump(mode="json"))
-    return await _publish_lerobot_result(result)
-
-
-@app.post("/api/lerobot/isaac-lab/eval-il")
-async def post_lerobot_isaac_lab_eval_il(req: IsaacLabSyntheticRequest) -> dict[str, object]:
-    """Write the Isaac Lab robomimic IL evaluation command summary."""
-    result = _lerobot_bridge().isaac_lab_eval_il(req.model_dump(mode="json"))
-    return await _publish_lerobot_result(result)
-
-
-@app.post("/api/lerobot/isaac-lab/run-e2e")
-async def post_lerobot_isaac_lab_run_e2e(req: IsaacLabSyntheticRequest) -> dict[str, object]:
-    """Run the non-actuating Isaac Lab Mimic + IL sidecar sequence."""
-    result = _lerobot_bridge().isaac_lab_run_e2e(req.model_dump(mode="json"))
-    return await _publish_lerobot_result(result)
-
-
-@app.post("/api/lerobot/isaac-lab/domain-mimic/run")
-async def post_lerobot_isaac_lab_domain_mimic_run(req: IsaacLabSyntheticRequest) -> dict[str, object]:
-    """Run the live Domain Randomization + Mimic launcher sequence."""
-    result = _lerobot_bridge().isaac_lab_run_e2e(req.model_dump(mode="json"))
-    return await _publish_lerobot_result(result)
-
-
-@app.post("/api/lerobot/isaac-lab/run-live-e2e-check")
-async def post_lerobot_isaac_lab_run_live_e2e_check(req: IsaacLabSyntheticRequest) -> dict[str, object]:
-    """Launch the live Isaac Lab Mimic + IL 10s x 3 validation runner."""
-    result = _lerobot_bridge().isaac_lab_run_live_e2e_check(req.model_dump(mode="json"))
-    return await _publish_lerobot_result(result)
-
-
-@app.post("/api/lerobot/isaac-lab/live-e2e/status")
-async def post_lerobot_isaac_lab_live_e2e_status(req: IsaacLabSyntheticRequest) -> dict[str, object]:
-    """Return the latest or requested live Isaac Lab E2E validation job."""
-    return _lerobot_bridge().isaac_lab_live_e2e_status(req.model_dump(mode="json"))
-
-
-@app.post("/api/lerobot/isaac-lab/live-e2e/stop")
-async def post_lerobot_isaac_lab_live_e2e_stop(req: IsaacLabSyntheticRequest) -> dict[str, object]:
-    """Stop the latest or requested live Isaac Lab E2E validation job."""
-    return _lerobot_bridge().isaac_lab_live_e2e_stop(req.model_dump(mode="json"))
-
-
-@app.post("/api/lerobot/isaac-lab/run-mimic-smoke")
-async def post_lerobot_isaac_lab_run_mimic_smoke(req: IsaacLabSyntheticRequest) -> dict[str, object]:
-    """Validate and write the Isaac Lab Mimic smoke launch artifact."""
-    result = _lerobot_bridge().isaac_lab_run_mimic_smoke(req.model_dump(mode="json"))
-    return await _publish_lerobot_result(result)
-
-
-@app.post("/api/lerobot/isaac-lab/run-mimic")
-async def post_lerobot_isaac_lab_run_mimic(req: IsaacLabSyntheticRequest) -> dict[str, object]:
-    """Run the Isaac Lab Mimic branch or its deterministic dry-run runner."""
-    result = _lerobot_bridge().isaac_lab_run_mimic(req.model_dump(mode="json"))
-    return await _publish_lerobot_result(result)
-
-
-@app.post("/api/lerobot/isaac-lab/mimic/status")
-async def post_lerobot_isaac_lab_mimic_status(req: IsaacLabSyntheticRequest) -> dict[str, object]:
-    """Return the latest or requested Isaac Lab Mimic job state."""
-    return _lerobot_bridge().isaac_lab_mimic_status(req.model_dump(mode="json"))
-
-
-@app.post("/api/lerobot/isaac-lab/mimic/stop")
-async def post_lerobot_isaac_lab_mimic_stop(req: IsaacLabSyntheticRequest) -> dict[str, object]:
-    """Stop the latest or requested Isaac Lab Mimic job."""
-    return _lerobot_bridge().isaac_lab_mimic_stop(req.model_dump(mode="json"))
-
-
-@app.post("/api/lerobot/isaac-lab/run-rl-teacher-smoke")
-async def post_lerobot_isaac_lab_run_rl_teacher_smoke(req: IsaacLabSyntheticRequest) -> dict[str, object]:
-    """Validate and write the Isaac Lab RL teacher smoke launch artifact."""
-    result = _lerobot_bridge().isaac_lab_run_rl_teacher_smoke(req.model_dump(mode="json"))
-    return await _publish_lerobot_result(result)
-
-
-@app.post("/api/lerobot/isaac-lab/run-rl-teacher")
-async def post_lerobot_isaac_lab_run_rl_teacher(req: IsaacLabSyntheticRequest) -> dict[str, object]:
-    """Run the Isaac Lab RL teacher branch or its deterministic dry-run runner."""
-    result = _lerobot_bridge().isaac_lab_run_rl_teacher(req.model_dump(mode="json"))
-    return await _publish_lerobot_result(result)
-
-
-@app.post("/api/lerobot/isaac-lab/rl-teacher/status")
-async def post_lerobot_isaac_lab_rl_teacher_status(req: IsaacLabSyntheticRequest) -> dict[str, object]:
-    """Return the latest or requested Isaac Lab RL teacher job state."""
-    return _lerobot_bridge().isaac_lab_rl_teacher_status(req.model_dump(mode="json"))
-
-
-@app.post("/api/lerobot/isaac-lab/rl-teacher/stop")
-async def post_lerobot_isaac_lab_rl_teacher_stop(req: IsaacLabSyntheticRequest) -> dict[str, object]:
-    """Stop the latest or requested Isaac Lab RL teacher job."""
-    return _lerobot_bridge().isaac_lab_rl_teacher_stop(req.model_dump(mode="json"))
-
-
-@app.post("/api/lerobot/isaac-lab/e2e-smoke")
-async def post_lerobot_isaac_lab_e2e_smoke(req: IsaacLabSyntheticRequest) -> dict[str, object]:
-    """Run a non-actuating 5x10 synthetic workflow smoke through GUI-equivalent bridge methods."""
-    result = _lerobot_bridge().isaac_lab_run_e2e_smoke(req.model_dump(mode="json"))
-    return await _publish_lerobot_result(result)
-
-
-@app.post("/api/lerobot/isaac-lab/status")
-async def post_lerobot_isaac_lab_status(req: IsaacLabSyntheticRequest) -> dict[str, object]:
-    """Return latest Isaac Lab synthetic status without launching runtimes."""
-    return _lerobot_bridge().isaac_lab_status(req.model_dump(mode="json"))
-
-
-@app.post("/api/lerobot/isaac-lab/check-outputs")
-async def post_lerobot_isaac_lab_check_outputs(req: IsaacLabSyntheticRequest) -> dict[str, object]:
-    """Check latest Isaac Lab synthetic artifacts without launching runtimes."""
-    return _lerobot_bridge().isaac_lab_check_outputs(req.model_dump(mode="json"))
-
-
-@app.post("/api/lerobot/isaac-rgbd/render/start")
-async def post_lerobot_isaac_rgbd_render_start(req: LeRobotAPIRequest) -> dict[str, object]:
-    """Start or resume post-record Isaac RGB-D rendering for missing frames."""
-    result = _lerobot_bridge().isaac_rgbd_render_start(req.model_dump())
-    return await _publish_lerobot_result(result)
-
-
-@app.post("/api/lerobot/isaac-rgbd/render/status")
-async def post_lerobot_isaac_rgbd_render_status(req: LeRobotAPIRequest) -> dict[str, object]:
-    """Return post-record Isaac RGB-D render progress."""
-    return _lerobot_bridge().isaac_rgbd_render_status(req.model_dump())
-
-
-@app.post("/api/lerobot/isaac-rgbd/render/stop")
-async def post_lerobot_isaac_rgbd_render_stop(req: LeRobotAPIRequest) -> dict[str, object]:
-    """Request a safe stop for post-record Isaac RGB-D rendering."""
-    return _lerobot_bridge().isaac_rgbd_render_stop(req.model_dump())
-
-
-@app.post("/api/lerobot/visualize/start")
-async def post_lerobot_visualize_start(req: LeRobotAPIRequest) -> dict[str, object]:
-    """Start LeRobot's dataset visualizer."""
-    return await _call_lerobot_backend_tool("lerobot.visualize.start", req.model_dump())
-
-
-@app.post("/api/lerobot/visualize/stop")
-async def post_lerobot_visualize_stop(req: LeRobotAPIRequest) -> dict[str, object]:
-    """Stop a LeRobot dataset visualizer session."""
-    return await _call_lerobot_backend_tool("lerobot.visualize.stop", req.model_dump())
-
-
-@app.post("/api/lerobot/visualize/status")
-async def post_lerobot_visualize_status(req: LeRobotAPIRequest) -> dict[str, object]:
-    """Return LeRobot dataset visualizer status."""
-    return await _call_lerobot_backend_tool("lerobot.visualize.status", req.model_dump(), publish=False)
-
-
-@app.get("/api/lerobot/visualization/file")
-async def get_lerobot_visualization_file(path: str) -> FileResponse:
-    """Serve an allowed local LeRobot dataset media file."""
-    try:
-        file_path = _lerobot_bridge().visualization_file_path(path)
-    except FileNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except PermissionError as exc:
-        raise HTTPException(status_code=403, detail=str(exc)) from exc
-    return FileResponse(file_path, headers={"X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox"})
-
-
-@app.get("/api/lerobot/ports")
-async def get_lerobot_ports(
-    profile_id: str = "",
-    mode: Literal["live", "test", "replay", "fault-injection"] = "test",
-) -> dict[str, object]:
-    """Discover robot/teleop ports or return deterministic test ports."""
-    result = _lerobot_bridge().find_ports({"profile_id": profile_id, "mode": mode})
-    return await _publish_lerobot_result(result)
-
-
-@app.post("/api/lerobot/ports/baseline")
-async def post_lerobot_ports_baseline(req: LeRobotDevicePortAPIRequest) -> dict[str, object]:
-    """Save current serial/camera state before reconnecting a target LeRobot device."""
-    result = _lerobot_bridge().ports_baseline(req.model_dump())
-    return await _publish_lerobot_result(result)
-
-
-@app.post("/api/lerobot/ports/detect")
-async def post_lerobot_ports_detect(req: LeRobotDevicePortAPIRequest) -> dict[str, object]:
-    """Detect and save the target LeRobot device that appeared after the baseline."""
-    result = await asyncio.to_thread(_lerobot_bridge().ports_detect, req.model_dump())
-    return await _publish_lerobot_result(result)
-
-
-@app.post("/api/lerobot/ports/save")
-async def post_lerobot_ports_save(req: LeRobotDevicePortAPIRequest) -> dict[str, object]:
-    """Persist an explicitly selected LeRobot follower/leader/camera port."""
-    result = _lerobot_bridge().ports_save(req.model_dump())
-    return await _publish_lerobot_result(result)
-
-
-@app.post("/api/lerobot/ports/delete")
-async def post_lerobot_ports_delete(req: LeRobotDevicePortAPIRequest) -> dict[str, object]:
-    """Remove a saved LeRobot follower/leader/camera port entry."""
-    result = _lerobot_bridge().ports_delete(req.model_dump())
-    return await _publish_lerobot_result(result)
-
-
-@app.post("/api/lerobot/camera/test")
-async def post_lerobot_camera_test(req: LeRobotDevicePortAPIRequest) -> dict[str, object]:
-    """Capture one LeRobot camera test frame or a deterministic test-mode preview."""
-    result = _lerobot_bridge().camera_test(req.model_dump(exclude_unset=True))
-    return await _publish_lerobot_result(result)
-
-
-@app.post("/api/lerobot/profiles/validate")
-async def post_lerobot_profile_validate(req: LeRobotAPIRequest) -> dict[str, object]:
-    """Validate a LeRobot robot profile."""
-    result = await asyncio.to_thread(_lerobot_bridge().profiles_validate, req.model_dump())
-    return await _publish_lerobot_result(result)
-
-
-@app.post("/api/lerobot/mirror/joint-mapping")
-async def post_lerobot_mirror_joint_mapping(req: LeRobotAPIRequest) -> dict[str, object]:
-    """Return the physical follower to Isaac Sim joint mapping."""
-    result = _lerobot_bridge().mirror_joint_mapping(req.model_dump())
-    return await _publish_lerobot_result(result)
-
-
-@app.post("/api/lerobot/mirror/state-probe")
-async def post_lerobot_mirror_state_probe(req: LeRobotAPIRequest) -> dict[str, object]:
-    """Read current follower joint state for Isaac mirror mode without commanding motion."""
-    result = _lerobot_bridge().mirror_joint_state_probe(req.model_dump())
-    return await _publish_lerobot_result(result)
-
-
-@app.post("/api/lerobot/mirror/receiver-health")
-async def post_lerobot_mirror_receiver_health(req: LeRobotAPIRequest) -> dict[str, object]:
-    """Check the Isaac mirror receiver before synchronized live execution."""
-    result = _lerobot_bridge().mirror_receiver_health(req.model_dump())
-    return await _publish_lerobot_result(result)
-
-
-@app.post("/api/lerobot/mirror/receiver-verify")
-async def post_lerobot_mirror_receiver_verify(req: LeRobotAPIRequest) -> dict[str, object]:
-    """Post one mirror sample and confirm the Isaac receiver reports it as latest state."""
-    result = _lerobot_bridge().mirror_receiver_verify(req.model_dump())
-    return await _publish_lerobot_result(result)
-
-
-@app.post("/api/lerobot/mirror/receiver-process/start")
-async def post_lerobot_mirror_receiver_process_start(req: LeRobotAPIRequest) -> dict[str, object]:
-    """Start the managed Isaac mirror receiver process."""
-    result = _lerobot_bridge().mirror_receiver_process_start(req.model_dump())
-    return await _publish_lerobot_result(result)
-
-
-@app.post("/api/lerobot/mirror/receiver-process/status")
-async def post_lerobot_mirror_receiver_process_status(req: LeRobotAPIRequest) -> dict[str, object]:
-    """Return the managed Isaac mirror receiver process status."""
-    result = _lerobot_bridge().mirror_receiver_process_status(req.model_dump())
-    return await _publish_lerobot_result(result)
-
-
-@app.post("/api/lerobot/mirror/receiver-process/stop")
-async def post_lerobot_mirror_receiver_process_stop(req: LeRobotAPIRequest) -> dict[str, object]:
-    """Stop the managed Isaac mirror receiver process."""
-    result = _lerobot_bridge().mirror_receiver_process_stop(req.model_dump())
-    return await _publish_lerobot_result(result)
-
-
-@app.post("/api/lerobot/mirror/loop/start")
-async def post_lerobot_mirror_loop_start(req: LeRobotAPIRequest) -> dict[str, object]:
-    """Start an Isaac Sim follower-state mirror loop."""
-    result = _lerobot_bridge().mirror_loop_start(req.model_dump())
-    return await _publish_lerobot_result(result)
-
-
-@app.post("/api/lerobot/mirror/loop/stop")
-async def post_lerobot_mirror_loop_stop(req: LeRobotAPIRequest) -> dict[str, object]:
-    """Stop an Isaac Sim follower-state mirror loop."""
-    result = _lerobot_bridge().mirror_loop_stop(req.model_dump())
-    return await _publish_lerobot_result(result)
-
-
-@app.post("/api/lerobot/mirror/loop/status")
-async def post_lerobot_mirror_loop_status(req: LeRobotAPIRequest) -> dict[str, object]:
-    """Return Isaac Sim follower-state mirror loop status."""
-    result = _lerobot_bridge().mirror_loop_status(req.model_dump())
-    return await _publish_lerobot_result(result)
+from app.lerobot_routes import install_lerobot_routes
+
+install_lerobot_routes(
+    app,
+    bridge=lambda: _lerobot_bridge(),
+    publish=lambda result: _publish_lerobot_result(result),
+    call_tool=lambda *args, **kwargs: _call_lerobot_backend_tool(*args, **kwargs),
+)
 
 
 @app.post("/api/lerobot/teleoperate/start")
@@ -19154,10 +17634,13 @@ async def _run_manipulation_agent_bridge(req: ManipulationAgentBridgeRequest, *,
 
 @app.get("/api/lerobot/manipulation-agent/config")
 async def get_lerobot_manipulation_agent_config() -> dict[str, object]:
-    """Return saved Manipulation Agent bridge defaults."""
+    """Distinguish experiment execution from the standalone policy editor."""
+    from experiments.device_selection import execution_profile, selection
+    saved = load_manipulation_agent_profile(paths=RUNTIME_PATHS)
     return {
         "ok": True,
-        "profile": load_manipulation_agent_profile(paths=RUNTIME_PATHS),
+        "profile": execution_profile(saved, selection(RUNTIME_PATHS.memory_root)),
+        "editor_profile": saved,
         "profile_path": str(RUNTIME_PATHS.memory_root / "manipulation_agent_bridge.json"),
     }
 

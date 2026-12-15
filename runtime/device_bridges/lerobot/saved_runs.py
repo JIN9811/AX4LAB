@@ -1,6 +1,8 @@
 """The agent and the UI share the existing console, session and target boundary."""
 import asyncio
 import hashlib
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Literal
 
 from fastapi import HTTPException
@@ -8,6 +10,29 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from . import task_console
 from .console_transport import ConsoleTransport
+
+
+_startup = ContextVar("reviewed_rs_service", default=None)
+
+
+@contextmanager
+def startup_scope(run_id, service, check):
+    """A process-local, one-use grant; not part of tool arguments, logs or replay."""
+    token = _startup.set((run_id, service, check))
+    try:
+        yield
+    finally:
+        _startup.reset(token)
+
+
+def prepare_service(provider, payload):
+    grant = _startup.get()
+    if (not grant or grant[:2] != (payload.get("run_id"), payload.get("service_id"))
+            or payload.get("confirm_live_execute") is not True):
+        raise PermissionError("RS startup is not bound to this run")
+    _startup.set(None)
+    grant[2]()  # Recheck after acquiring the robot queue lock.
+    return provider.prepare_service(grant[1])
 
 
 class Binding(task_console.RunRequest):

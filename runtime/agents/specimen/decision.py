@@ -75,6 +75,7 @@ async def decide_specimen(state, ctx, specimen_id, evidence, execute):
             "execute_fabrication": {"specimen_id": specimen_id},
             "return_to_owner": {},
         }
+        schemas = model.prompt_tools(schemas)
         context = {"specimen_id": specimen_id, "evidence": evidence,
                    "evidence_refs": sorted(evidence), "tools": schemas}
         reference = build_reference_context(ctx, consumer="specimen_agent", query=state.active_goal or "Specimen fabrication contract",

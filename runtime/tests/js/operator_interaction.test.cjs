@@ -92,14 +92,21 @@ test('a successful capability check alone cannot enable an incomplete equipment 
   }
 });
 
+function printerGate(button) {
+  return workspace('printer',{btnStartPublish:button,startGateModeDetail:null,printerOperationLockDepth:0,
+    fleetReady:true,connectionDirty:false,newInstance:false,
+    materialInput:{value:'PLA'},fleetProfileInput:{value:'p1'},lastWritableRemoteDir:'cache',
+    lastFleetPayload:{active_profile_id:'p1',available_printers:[
+      {profile_id:'p1',enabled:true,verified:true},{profile_id:'p2',enabled:true,verified:true}
+    ]},lastHttpArtifactUrl:'a',checkedPublishTarget:''},'activeView','selectedInstance',
+    'applyStartPublishBedClearGate','setPublishEvidence','publishTarget','publishCheckPassed');
+}
+
 test('printer evidence belongs to the checked file, material and printer only',()=>{
   const button={dataset:{},removeAttribute(){}};
-  const ctx=workspace('printer',{btnStartPublish:button,startGateModeDetail:null,printerOperationLockDepth:0,
-    materialInput:{value:'PLA'},fleetProfileInput:{value:'p1'},lastWritableRemoteDir:'cache',
-    lastFleetPayload:{active_profile_id:'p1'},lastHttpArtifactUrl:'a',checkedPublishTarget:''},
-    'applyStartPublishBedClearGate','setPublishEvidence','publishTarget','publishCheckPassed');
+  const ctx=printerGate(button);
   for (const change of [()=>ctx.materialInput.value='ABS',()=>ctx.lastHttpArtifactUrl='b',
-                        ()=>ctx.lastFleetPayload.active_profile_id='p2']){
+                        ()=>{ctx.lastFleetPayload.active_profile_id='p2';ctx.fleetProfileInput.value='p2';}]){
     const before=ctx.publishTarget();
     ctx.setPublishEvidence(true,before);
     assert.equal(button.disabled,false);
@@ -115,9 +122,7 @@ test('printer evidence belongs to the checked file, material and printer only',(
 
 test('publish needs a start signal and bed clearance; neither replaces a pending operation',()=>{
   const button={dataset:{},removeAttribute(key){delete this[key]}};
-  const ctx=workspace('printer',{btnStartPublish:button,startGateModeDetail:null,printerOperationLockDepth:0,
-    checkedPublishTarget:'',publishTarget:()=>({material:'PLA'})},
-    'applyStartPublishBedClearGate','setPublishEvidence');
+  const ctx=printerGate(button);
   ctx.applyStartPublishBedClearGate(false);
   assert.ok(button.disabled);
   ctx.setPublishEvidence(true);
@@ -131,6 +136,18 @@ test('publish needs a start signal and bed clearance; neither replaces a pending
   ctx.setPublishEvidence(false);
   assert.ok(button.disabled);
   assert.match(button.title,/gate/i);
+});
+
+test('even fresh publish evidence cannot override a pending tab, LAN change, or unverified printer',()=>{
+  for (const change of [ctx=>ctx.fleetProfileInput.value='p2',ctx=>ctx.connectionDirty=true,
+                        ctx=>ctx.fleetReady=false,ctx=>ctx.newInstance=true,
+                        ctx=>ctx.selectedInstance().verified=false,ctx=>ctx.selectedInstance().read_only=true]){
+    const button={dataset:{},removeAttribute(){}};
+    const ctx=printerGate(button);
+    change(ctx);
+    ctx.setPublishEvidence(true);
+    assert.ok(button.disabled);
+  }
 });
 
 test('calibration stop stays reachable on uncertain status but not a confirmed stop',()=>{

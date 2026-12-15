@@ -96,8 +96,13 @@ class RebotProvider:
         if controller['connected']:
             controller.update(enabled=snapshot.get('enabled'), input_source=snapshot.get('input_source'),
                               state='enabled' if snapshot.get('enabled') else 'disabled')
+            controller['interrupted'] = any(snapshot.get(k) for k in
+                ('fault', 'released_sides', 'hold_requested', 'teaching', 'teaching_rearm')) or bool(
+                    (snapshot.get('recovery') or {}).get('busy'))
         services['controller'] = controller
-        services['vision'], _ = heartbeat(base / 'grasp-search/status.json')
+        services['vision'], worker = heartbeat(base / 'grasp-search/status.json')
+        if services['vision']['connected']:
+            services['vision']['busy'] = bool(worker.get('busy') or worker.get('recovery_required'))
         installed = Path(__file__).resolve().parent / 'runtime'
         if not services['tasks']['connected']:
             # Display the last saved names read-only, never substitute a cached list for /tasks.
@@ -114,6 +119,18 @@ class RebotProvider:
             'task_backend_ready': bool(services['tasks'].get('status', {}).get('backend', {}).get('ready')),
         }}
 
+    def prepare_service(self, service_id: str) -> dict:
+        """Restricted MAN operation: never reset, rearm, restart or swap a running owner."""
+        if service_id not in ('planning', 'tasks', 'vision'):
+            raise ValueError('Unsupported RS preparation')
+        if service_id == 'planning':
+            result = self.service_action('planning', 'status', {})
+            info = json.loads(result['output']) if result.get('success') else {}
+            if info.get('container_running') is not False or info.get('motor_pids') != []:
+                raise ValueError('Cannot establish exclusive cold startup')
+        result = self.service_action(service_id, 'start', {'mode': 'planning', 'auto_reset_errors': False})
+        return {'success': result.get('success') is True, 'service': service_id}
+
     def service_action(self, service_id: str, action: str, payload: dict) -> dict:
         catalog = {item['id']:item for item in self.capabilities()['services']}
         if service_id not in catalog or action not in catalog[service_id]['actions']:
@@ -124,6 +141,8 @@ class RebotProvider:
         # Host lifecycle scripts use ROS and Linux process APIs independent of the ML environment.
         host = Path('/usr/bin/python3')
         args=[str(host) if host.is_file() else sys.executable,str(script),action]
+        if service_id == 'planning' and action == 'start' and payload.get('auto_reset_errors') is False:
+            args += ['--no-auto-reset-errors']
         if service_id=='tasks' and action=='start':
             mode=payload.get('mode','planning')
             if mode not in ('planning','simulation'):raise ValueError('Unknown task console mode')

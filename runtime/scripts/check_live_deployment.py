@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 import re
 
-PAGES = {"index", "runtime_ide", "planning", "live_canvas"}
+PAGES = {"index", "runtime_ide", "planning", "live_canvas", "printer"}
 ROUTES = {
     "app/main.py": {"/ide/live-canvas", "/api/live-canvas"},
     "app/live_threads.py": {"/api/planning/chat/threads"},
@@ -17,14 +17,26 @@ ROUTES = {
     "app/experimental_planning.py": {"/api/planning/route-design/live-canvas/{digest}"},
 }
 EXTRA = {"app/live_canvas.py", "app/system_changes.py", "app/chat_evidence.py",
+         "agents/harness/owner_decision.py", "agents/equipment/agent.py", "agents/equipment/decision.py",
+         "agents/equipment/computer_use.py", "agents/analysis/decisions.py", "agents/bo/decision.py",
+         "agents/core/orchestrator/decision.py", "agents/core/knowledge/decision.py",
+         "agents/core/knowledge/source_curation.py", "agents/design/decision.py", "agents/specimen/decision.py",
+         "graphs/modules/equipment/module.yaml", "graphs/modules/orchestrator/module.yaml",
          "app/device_capabilities.py", "app/device_conversation.py", "experiments/device_selection.py",
          "experiments/workcell.py", "experiments/resource_claims.py", "app/planning_recovery.py",
          "app/specimen_pipeline.py", "app/workcell_review.py", "app/resume_routing.py",
+         "app/rs_startup.py", "app/workcell_display.py", "agents/manipulation/preparation.py", "policies/guardian_gate.py",
+         "agents/manipulation/agent.py", "agents/manipulation/decision.py", "agents/manipulation/module.py",
+         "agents/manipulation/frontend/live_report.js", "agents/vision/frontend/live_report.js",
+         "graphs/modules/manipulation/module.yaml", "device_bridges/lerobot/tools.py",
+         "device_bridges/lerobot/providers/rebot/provider.py", "web/static/lerobot.js",
          "experiments/specimen_queue.py", "experiments/transfer_mass.py", "experiments/removal.py",
          "orchestrator/cycle_progress.py", "agents/vision/agent.py", "agents/vision/pickup.py",
          "agents/vision/decision.py", "agents/vision/structure.py", "agents/manipulation/saved_task.py",
          "utils/specimen_execution.py", "workspaces/design/catalog.py",
          "device_bridges/lerobot/saved_runs.py", "device_bridges/printer_fleet/dispatch.py",
+         "device_bridges/printer_fleet/bridge.py", "device_bridges/printer_fleet/instances.py",
+         "device_bridges/printer_fleet/management.py",
          "device_bridges/lerobot/bridge.py", "agents/design/geometry_adapter.py", "workspaces/catalog.py",
          "orchestrator/langgraph_runtime.py", "orchestrator/step_receipt.py",
          "app/planning_dialogue.py", "app/route_equipment.py",
@@ -60,11 +72,14 @@ def files(source):
     return sorted(names)
 
 
-def check(source, target):
+def check(source, target, *, rebot_provider_root=None):
     errors, content = [], {}
     for name in files(source):
         path = target / name
-        if not path.is_file() or not path.resolve().is_relative_to(target.resolve()):
+        pinned = (name == "device_bridges/lerobot/providers/rebot/provider.py"
+                  and rebot_provider_root is not None
+                  and path.resolve() == rebot_provider_root.resolve() / "provider.py")
+        if not path.is_file() or not (pinned or path.resolve().is_relative_to(target.resolve())):
             errors.append("missing: " + name)
             continue
         raw = path.read_bytes()
@@ -113,9 +128,10 @@ def check(source, target):
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("target", type=Path, help="deployed runtime directory")
+    cli.add_argument("--rebot-provider-root", type=Path, help="Explicit external provider directory; digest still required")
     args = cli.parse_args()
     root = Path(__file__).resolve().parents[1]
-    problems = check(root, args.target)
+    problems = check(root, args.target, rebot_provider_root=args.rebot_provider_root)
     for problem in problems:
         print(problem)
     print(f"Live: {len(files(root))} files, {len(problems)} issues")

@@ -290,6 +290,31 @@
     }
 
     function renderDashboard(report, status, agentLabel, profile) {
+      const setup = report.rsSelected, rs = report.state?.rs_workcell;
+      if (setup || rs) {
+        const rows = entries => '<div class="wc-facts">'+entries.map(([label,value]) =>
+          '<div class="wc-fact"><small>'+escapeHtml(label)+'</small><strong>'+escapeHtml(String(value || "—"))+
+          '</strong></div>').join("")+'</div>';
+        const slot = (title, eyebrow, id, entries) => renderDashboardCard(title,rows(entries),
+          {span:12,cardId:id,tone:"manipulation",eyebrow});
+        if (setup) {
+          const stations = setup.printers.map(p => [p.label, p.read_only ? "Read only" :
+            !p.enabled ? "Disabled" : p.verified && p.camera_key && p.station ?
+              p.station+" · "+p.camera_key : "Pickup not verified"]);
+          const tasks = setup.candidates.filter(t => t.pickup.startsWith("printer_"))
+            .map(t => [t.pickup.replaceAll("_"," "), t.id+" v"+t.revision]);
+          tasks.push(["Platen removal",setup.clearance ? "Review v"+setup.clearance : "Not registered"]);
+          return slot("Printer assignments","Pickup & camera","interlocks",stations)
+            + slot("Transfer tasks",setup.inventory === "live_index" ? "Console · review required" :
+              "Offline · not verified","execution",tasks);
+        }
+        return slot("Completion & handoff","RS · execution receipts","completion",[
+          ["Observation",rs.observation === "executed" ? "Step executed" : "Awaiting evidence"],
+          ["Scale",rs.mass_g > 0 ? "Mass verified" : "Awaiting evidence"],
+          ["Placement",rs.placed ? "Recorded" : "Awaiting evidence"],
+          ["UTM verification",rs.verified ? "Confirmed" : "Awaiting verification"],
+          ["Platen removal",rs.removal || "No receipt"]]);
+      }
       const layout = global.AX4LABLivePresentation?.current();
       // The viewer hydrates all data-atr-* fields from its last sample. Without
       // a permitted mount it cannot replace that sample with this run's data.

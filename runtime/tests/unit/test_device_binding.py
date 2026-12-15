@@ -116,6 +116,9 @@ def test_explicit_rs_task_uses_saved_executor_not_omx(tmp_path):
     agent = ManipulationAgent()
     assert not role_error(state.current_experiment_spec, tmp_path, "robot")
     assert agent._strategy(state, paths=ctx.paths) == "saved_mtc"
+    merged = agent._spec(state, paths=ctx.paths)
+    assert merged["lerobot_profile_id"] == RS
+    assert not merged.get("policy_path")
     payload = agent._lerobot_payload(state, "", "saved_mtc", paths=ctx.paths)
     assert payload["mtc_task"] == task
     assert payload["profile_id"] == RS

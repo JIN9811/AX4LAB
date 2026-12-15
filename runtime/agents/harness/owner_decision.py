@@ -32,7 +32,12 @@ _OPTIONAL = {
 
 
 def _field(tool, key, hint):
-    if key in _STRINGS:
+    if tool == "propose_workcell_schedule" and key in {"parallel_printers", "first_station"}:
+        kind = int if key == "parallel_printers" else str
+        if not isinstance(hint, list) or not hint or any(type(item) is not kind for item in hint):
+            raise ValueError("Invalid reviewed workcell choices")
+        schema = {"type": "integer" if kind is int else "string", "enum": list(hint)}
+    elif key in _STRINGS:
         schema = {"type": "string"}
         if isinstance(hint, list):
             schema["enum"] = list(hint)
@@ -117,17 +122,27 @@ class OwnerDecision:
                                  {"role": "tool", "tool_call_id": call.id, "content": json.dumps(
                                      result, ensure_ascii=False, allow_nan=False, separators=(",", ":"))}])
 
+    def _bindings(self, offered):
+        allowed = offered.keys() & set(self.settings.allowed_tools)
+        return {_ALIASES.get(tool, tool): tool for tool in sorted(allowed)}
+
+    def prompt_tools(self, offered):
+        """Present only callable names. Keep internal executor IDs in the owner contract."""
+        if not self.native:
+            return offered
+        return {name: offered[tool] for name, tool in self._bindings(offered).items()}
+
     def _native_request(self, offered, refs, exact, options):
-        allowed = set(self.settings.allowed_tools)
-        defs, logical = [], {}
-        for tool in sorted(offered.keys() & allowed):
-            name = _ALIASES.get(tool, tool)
-            logical[name] = tool
+        defs, logical = [], self._bindings(offered)
+        for name, tool in logical.items():
             types = {str: "string", int: "integer", float: "number", bool: "boolean",
                      dict: "object", list: "array", type(None): "null"}
             fields = {k: ({"type": types[type(v)], "enum": [v]} if exact else _field(tool, k, v))
                       for k, v in offered[tool].items()}
             required = set(fields) - _OPTIONAL.get(tool, set())
+            if tool == "search_knowledge" and "markdown" not in fields.get("corpus", {}).get("enum", ("markdown",)):
+                # Omitting the corpus implies markdown, which is not always in scope.
+                required.add("corpus")
             if refs is not None or options:
                 fields["reason"] = {"type": "string", "minLength": 1, "maxLength": 2000}
                 required.add("reason")

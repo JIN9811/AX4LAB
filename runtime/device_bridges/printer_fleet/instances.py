@@ -84,13 +84,15 @@ class InstanceStore:
         host = str(record.get("host") or "").strip().lower()
         if not re.fullmatch(r"[a-z0-9][a-z0-9.-]{0,252}", host):
             raise ValueError("Invalid printer host")
-        for key in set(self.records()) | set(self.configured):
+        rows = self.records()
+        for key in sorted(set(rows) | set(self.configured)):
             if key == exclude:
                 continue
             existing = adapter_for(LAN)(self.path(key)).load()
             if ((existing.get("serial") and identity(existing["serial"]) == serial)
                     or str(existing.get("host", "")).strip().lower() == host):
-                raise ValueError("Printer already registered")
+                label = rows.get(key, {}).get("label") or getattr(self.configured.get(key), "label", key)
+                raise ValueError(f"Printer already registered: {label}. Open the existing registration.")
 
     def register(self, record: dict) -> str:
         protocol = record.get("protocol")

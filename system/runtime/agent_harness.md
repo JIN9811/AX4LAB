@@ -240,11 +240,11 @@ values, evidence, scope and acceptance before dispatch.
 
 | Owner | Native decision boundary |
 |---|---|
-| Orchestrator | Context/availability inspection, setup proposals, owner review, handoff or defer |
+| Orchestrator | Inspect availability, propose setup and workcell scheduling, request owner review, hand off or defer |
 | Specimen | Inspect fabrication evidence, execute the existing fabrication path, or return |
 | Vision | Select verification; separately accept current visual evidence or return |
-| Manipulation | Select the configured rollout/replay/pick-place proposal; separately review results |
-| Equipment | Select a frozen workflow, terminal outcome or eligible recovery proposal |
+| Manipulation | Propose preparation of reviewed RS services or a saved task, configured rollout, replay or pick-place action; review results separately |
+| Equipment | Select the configured program or a frozen workflow, review outcomes, or propose eligible screen actions and recovery |
 | Analysis | Choose existing processing, acceptance or hold options; no model-authored metrics |
 | Knowledge | Scoped evidence/retrieval/note/context choices; separately scoped source curation |
 | BO | Inspect diagnostics, retrieve context, run the configured optimizer, accept or return |
@@ -255,6 +255,14 @@ creating Design-style child tasks. The pin/budget boundary covers inference only
 fabrication, robot and equipment execution stay outside it. Existing owner
 artifacts retain their decision records. Manipulation's dotted execution IDs
 use explicit native aliases; the aliases do not expose arbitrary drivers.
+
+For a standalone workcell proposal, `propose_workcell_schedule` offers only
+the reviewed pickup stations and the permitted printer counts (one or two).
+The server checks the revision again after inference and validates the queue.
+The result is not a reservation, startup permission or a print request.
+The equipment program chooser accepts a preconfigured program, not arbitrary
+instructions. Screen actions still require current observations and worker
+verification. An invalid native response is not retried as a text command.
 
 Module contexts require matching owner configuration. Standalone setup,
 source-curation and recovery contexts load the installed owner's declaration

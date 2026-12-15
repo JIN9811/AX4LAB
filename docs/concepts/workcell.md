@@ -30,13 +30,28 @@ timeout. Test and replay data must not authorize a physical operation.
    measurement review does not authorize acquisition.
 4. For RS, use Fixed for one printer or Auto for eligible left/right pickups.
    Check each station, camera, saved weighing task and specimen fit. Confirm
-   that the connected CAS scale pan is empty. A saved offline list is not enough.
+   that the connected CAS scale pan is empty. **Saved only** means the task
+   console is offline. You can review saved revisions, but they cannot authorize
+   printing. If the cell is safe to energize, select **Allow MAN to start RS
+   planning**. This can enable motor torque after execution approval.
    For QM100T, check the specimen dimensions and enter speed (mm/min), travel
    (mm) and load range (kgf) from the approved procedure.
 5. **Confirm workcell** records inputs for this proposal for 15 minutes. It
    does not start a run. Confirm execution separately in ORC. Recheck after
    edits, a profile or task change, or a server restart. Existing preflight,
    Guardian and operator approvals still apply.
+
+After ORC approval and design, MAN checks existing services first. If startup
+is needed, MAN uses the native `prepare_rs_services` tool to request only the
+reviewed setup. The robot bridge checks ownership and starts missing services;
+it does not issue a transfer or reset faults. Before the first print, the live
+console must match every approved pickup revision, the CAS session and the
+test method. A changed route or an unconfirmed startup blocks dispatch.
+Startup permission is never restored from a queue or conversation.
+
+In Live, ORC and SPC show printer assignments and queue progress. MAN shows
+the task receipt separately from the Vision checks. The mass shown in EQP,
+ANL and BO is the verified, tare-corrected CAS reading for that specimen.
 
 For a standalone ActiveCam pickup, the image must come from the camera assigned
 to that print job. With RS, the saved task owns the observation and pickup.

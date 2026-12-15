@@ -6,7 +6,7 @@ from typing import Callable, Literal
 from fastapi import HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
-from experiments.device_selection import RS, RS_VARIANTS, selection
+from experiments.device_selection import RS, RS_VARIANTS, execution_profile, selection
 from orchestrator.approval_binding import fingerprint
 from utils.equipment_profiles import EquipmentProfileRegistry, EquipmentProfileStore
 from utils.manipulation_profile import load_manipulation_agent_profile
@@ -74,7 +74,7 @@ def _presses(registry):
 
 
 def _printers(fleet):
-    rows = [dict(profile_id=p["profile_id"], label=p.get("device_name") or p.get("label") or p["profile_id"],
+    rows = [dict(profile_id=p["profile_id"], label=p.get("label") or p.get("device_name") or p["profile_id"],
                  read_only=bool(p.get("read_only")), enabled=bool(p.get("enabled")), protocol=p.get("protocol"),
                  station=p.get("station"), camera_key=p.get("camera_key"), verified=p.get("verified") is True)
             for p in fleet.get("available_printers", [])]
@@ -102,10 +102,13 @@ class Devices:
         prefs = selection(root)
         saved = saved_robot(owner._paths)
         robot = prefs.get("robot", saved)
+        effective = execution_profile({"profile_id": saved}, prefs)["profile_id"]
+        options = _robots(self.profiles())
         roles = {
-            "robot": dict(selected=robot, inherited="robot" not in prefs, options=_robots(self.profiles()),
+            "robot": dict(selected=robot, inherited="robot" not in prefs, options=options,
                           executor="saved_mtc" if robot == RS else "lerobot",
-                          requires_task_binding=robot == RS, policy_matches=bool(robot and robot == saved)),
+                          requires_task_binding=robot == RS, policy_matches=bool(
+                              robot and robot == effective and any(r["profile_id"] == robot for r in options))),
             "utm": dict(selected=prefs.get("utm", registry.selected_id), options=_presses(registry)),
             "printer": _printers(self.fleet()),
         }
@@ -158,7 +161,15 @@ def register(app, current, profiles, fleet, busy, paired):
         from app.device_capabilities import review
         local(request)
         response.headers["Cache-Control"] = "no-store"
-        return await review(devices, devices.snapshot())
+        view = await review(devices, devices.snapshot())
+        if view["robot"] == RS:
+            from app.workcell_review import scale_binding
+            try:
+                scale_binding(current())
+                view["scale_connected"] = True
+            except (KeyError, ValueError, RuntimeError, OSError, AttributeError):
+                view["scale_connected"] = False
+        return view
 
     @app.post("/api/experiment/devices/apply")
     async def apply(request: Request, command: Change):

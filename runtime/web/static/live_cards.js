@@ -38,7 +38,53 @@
     </section>`;
   }
 
-  const api = Object.freeze({arrange, applyPage, shell, escape});
+  function workcell(state, agent, render) {
+    const rs = state.rs_workcell;
+    const queue = state.specimen_pipeline;
+    const lane = station => ({printer_left:"Left",printer_right:"Right"})[station] || station || "—";
+    const item = (label, value, tone="") =>
+      '<div class="wc-fact '+tone+'"><small>'+escape(label)+'</small><strong>'+escape(value ?? "—")+'</strong></div>';
+    const strip = parts => '<div class="wc-facts">'+parts.join("")+'</div>';
+    let html = "";
+    if (queue && ["orchestrator","specimen","bo","guardian"].includes(agent)) {
+      const entries = (queue.items || []).map(r => item("#"+r.ordinal+" · "+lane(r.station)+" · "+r.printer,
+        String(r.status || "pending").replaceAll("_"," "), r.status === "accepted" ? "ok" : "")).join("");
+      const count = queue.completed+" / "+queue.limit;
+      html += render("Specimen queue", '<div class="wc-track"><strong>'+escape(count)+'</strong><progress max="'+
+        Number(queue.limit)+'" value="'+Number(queue.completed)+'"></progress><span>'+Number(queue.width)+
+        ' parallel</span></div><div class="wc-lanes">'+entries+'</div>'+
+        (queue.hold ? '<p class="wc-hold">'+escape(queue.hold)+'</p>' : ""),
+        {span:12, eyebrow:"Printer assignments", cardId:"workcell_queue"});
+    }
+    if (!rs) return html;
+    const station = item("Pickup",lane(rs.station));
+    const task = item("Transfer",rs.task_id ? rs.task_id+" v"+rs.revision : "Not bound");
+    const mass = item("CAS · net mass",Number.isFinite(rs.mass_g) ? rs.mass_g+" g" : "Pending",rs.mass_g > 0 ? "ok":"");
+    const observation = item("Task camera",({requested:"Requested",executed:"Step executed"})[rs.observation] || "Pending");
+    const placement = item("Platen",rs.placed ? "Placement recorded" : "Pending");
+    const outcome = item("MTC",rs.execution || "Pending");
+    const phase = item("RS preparation",(rs.phase || "Pending").replaceAll("_"," "),rs.phase==="blocked"?"warn":"");
+    const fields = {
+      orchestrator:[station,phase,observation,outcome,mass,placement],
+      specimen:[item("Printer",rs.printer),station,item("Camera",rs.camera),task],
+      manipulation:[phase,task,station,observation,outcome,mass,placement],
+      vision:[station,item("Camera",rs.camera),task,observation],
+      equipment:[item("Specimen",rs.specimen),placement,mass],
+      analysis:[item("Specimen",rs.specimen),mass,placement],
+      bo:[item("Specimen",rs.specimen),mass],
+    }[agent];
+    if (!fields) return html;
+    let body = strip(fields);
+    if (agent === "manipulation") {
+      body += strip(Object.entries(rs.connected || {}).map(([key,v]) => item("Preflight · "+key,
+        v ? "Connected" : "Offline", v ? "ok":"warn")));
+      body += strip((rs.nodes || []).map(([key,v]) => item(key,v,v === "SUCCESS"?"ok":"")));
+    }
+    return html + render("RS · "+(rs.specimen || "Workcell"),body,
+      {span:12, eyebrow:"Reviewed transfer",cardId:"workcell_transfer"});
+  }
+
+  const api = Object.freeze({arrange, applyPage, shell, escape, workcell});
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.AX4LABLiveCards = api;
 })(globalThis);

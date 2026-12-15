@@ -27,6 +27,7 @@ MANIPULATION_MODULE = AgentModule(
             "new_settings_store": False, "shared_archive": "utils.agent_artifact_archive"},
         "dependencies": {"services": ["AgentContext.complete"],
             "tools": ["lerobot.manipulation.start", "lerobot.manipulation.status", "lerobot.manipulation.cancel",
+                      "lerobot.manipulation.services", "lerobot.manipulation.prepare_service",
                 "lerobot.rollout.start", "lerobot.rollout.status", "lerobot.rollout.stop",
                 "lerobot.replay.start", "lerobot.replay.status", "lerobot.replay.stop", "robot.pick_place"],
             "bridge_modules": ["lerobot"],

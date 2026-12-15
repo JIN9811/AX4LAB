@@ -1,6 +1,10 @@
 {
   "schema": "knowledge_publication.v1",
   "approved_assets": {
+    "docs/tutorials/assets/screenshots/2026-12-14/rehearsal-1920.png": {
+      "sha256": "b36fe0493dfe07cd00d1d2cafd77083d00f8fd3d9e8dd55ba979a37ee45d51b1",
+      "review": "Reviewed the Test-mode rehearsal tutorial: synthetic 200 N example, no user input, identifiers, endpoints or credentials. PNG contains only IHDR, IDAT and IEND."
+    },
     "runtime/sim/robotis_omx/omx.png": {
       "sha256": "5bda69cc017da73a2f92315fceb8d3386a3074af7bf09f081fa5d58f7cc26c35",
       "source": "sim/robotis_omx/omx.png",

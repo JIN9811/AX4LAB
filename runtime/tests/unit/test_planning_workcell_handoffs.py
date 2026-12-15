@@ -219,7 +219,49 @@ async def test_rs_review_binds_only_verified_task_and_size(lab, tmp_path, monkey
     visible = client.get(url+"?pending_id=rs").json()
     assert visible["revision"] == data["revision"]
     assert visible["reviewed_schedule"] == {"specimens":1,"parallel_printers":1,"first_station":"printer_left"}
+    async def offline():
+        return "offline_index", index
+    monkeypatch.setattr(wc.device_capabilities, "_inventory", offline)
+    draft = client.get(url+"?pending_id=rs").json()
+    assert draft["preparation_required"] and draft["revision"] != data["revision"]
+    assert not draft["issues"] and draft["routes"] == data["routes"]
+    command["revision"] = draft["revision"]
+    assert client.post(url, json=command).status_code == 409
+    command["prepare_rs"] = True
+    assert client.post(url, json=command).is_success
+    assert (await wc.for_execution(owner, pending, {}))["prepare_rs"]
+    from app import rs_startup
+    from device_bridges.lerobot import saved_runs
+    from unittest.mock import AsyncMock
+    inputs = await wc.for_execution(owner, pending, {})
+    boundary = {"key":"test-rs"}
+    owner._state.run_metadata["orchestrator_planning_boundary"] = boundary
+    wc.bind_run(owner, boundary, inputs)
+    assert "prepare_rs" not in wc.run_inputs(owner)
+    setup = AsyncMock()
+    verify = AsyncMock()
+    monkeypatch.setattr(rs_startup, "ensure_ready", setup)
+    monkeypatch.setattr(saved_runs, "_check_pickup_task", verify)
+    monkeypatch.setattr(owner, "_execution_context_for_owner", lambda *a: object())
+    monkeypatch.setattr(owner, "_active_safety_sources", lambda: [])
+    spec = dict(fabrication_route=draft["routes"][0], mtc_task=draft["task"], specimen_size_mm=draft["size"])
+    for flags in ({"execution_policy":{"manipulation":"preflight_only"}}, {"dry_run":True}, {"printer_test_path":"virtual_bridge"}):
+        with pytest.raises(rs_startup.PreparationError):
+            await rs_startup.before_fabrication(owner, dict(spec, **flags))
+        setup.assert_not_awaited()
+        wc.bind_run(owner, boundary, inputs)
+    with pytest.raises(rs_startup.PreparationError):
+        await rs_startup.before_fabrication(owner, spec)
+    assert setup.await_args.kwargs["approved"] is True
+    verify.assert_not_awaited()
+    monkeypatch.setattr(wc.device_capabilities, "_inventory", inventory)
+    await rs_startup.before_fabrication(owner, spec)
+    assert setup.await_args.kwargs["approved"] is False
+    verify.assert_awaited_once()
     index[0]["revision"] += 1
+    with pytest.raises(rs_startup.PreparationError):
+        await rs_startup.before_fabrication(owner, spec)
+    verify.assert_awaited_once()
     assert "reviewed_schedule" not in client.get(url+"?pending_id=rs").json()
     with pytest.raises(ValueError):
         await wc.for_execution(owner, pending, {})

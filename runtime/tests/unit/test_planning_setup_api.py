@@ -16,6 +16,7 @@ def controller(tmp_path, handoff_no_external):
     from utils.runtime_paths import current_paths
     from app.controller import MainController, ControllerDeps
     from agents.registry import AgentRegistry
+    from mcp_tools.tool_registry import ToolRegistry
     from agents.core.orchestrator.agent import OrchestratorAgent
     from agents.bo.agent import BOAgent
     registry = AgentRegistry()
@@ -31,7 +32,8 @@ def controller(tmp_path, handoff_no_external):
             {"intent": "question", "reason": "Question", "pending_id": None}))
     return MainController(ControllerDeps(agent_registry=registry,
         orchestrator_agent_name="orchestrator_agent",
-        agent_context=SimpleNamespace(complete=complete, active_backend="controlled", paths=paths),
+        agent_context=SimpleNamespace(complete=complete, active_backend="controlled", paths=paths, tools=ToolRegistry(),
+            primary_backends={"openai": SimpleNamespace(_base_url="https://example.invalid/v1")}),
         run_root=paths.run_root, logging_config={}, system_config={}, runtime_profile={}, paths=paths))
 
 

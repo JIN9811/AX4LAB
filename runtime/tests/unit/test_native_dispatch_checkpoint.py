@@ -8,11 +8,13 @@ import httpx
 import pytest
 
 from test_cas_mass_api import cas
+from test_native_reviewed_cycle import isolated
 
 
 @pytest.mark.asyncio
-async def test_native_api_and_dispatcher_hold_missing_evidence(cas):
+async def test_native_api_and_dispatcher_hold_missing_evidence(cas, isolated):
     # The CAS fixture installs physical/process denial before app import; no lifespan runs.
+    # Install a fresh controller as well: an earlier graph may own the context callback.
     from tools.repository_layout.sandbox import require_boundary
     require_boundary()
     from app import main

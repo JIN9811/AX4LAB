@@ -193,14 +193,15 @@ async def _decide(state, ctx, contract_id, capture=None):
         accepted_tool = "accept_visual_evidence" if review else "execute_verification"
         model = OwnerDecision(ctx, "vision", "vision_observation", state=state,
                               inputs=lambda: capture, valid=lambda: _identity(state) == snapshot)
-        context["tools"] = {key: {"contract_id": contract_id} for key in (accepted_tool, "return_to_owner")}
+        context["tools"] = model.prompt_tools({key: {"contract_id": contract_id} for key in (accepted_tool, "return_to_owner")})
         context["response_examples"] = [{
             "tool": tool, "arguments": {"contract_id": contract_id},
             "reason": reason, "evidence_refs": ["frame:current" if review else "context:task"]}
             for tool, reason in ((accepted_tool, "Brief observable support for this choice." if review else
                                   "Brief reason this acquisition contract fits the current task."),
                                  ("return_to_owner", "Brief specific contradiction or missing evidence." if review else
-                                  "Brief unsupported scope or missing acquisition prerequisite."))]
+                                  "Brief unsupported scope or missing acquisition prerequisite."))
+            if tool in context["tools"]]
         phase_instruction = (
             "For image review, assess the following checks in order. Any material contradiction or unresolved "
             "required check means return_to_owner; a visible object alone cannot establish consistency.\n"

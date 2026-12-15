@@ -52,6 +52,7 @@ ACTION_SHIELDED_TOOLS = {
     "lerobot.rollout_start",
     "robot.pick_place",
     "lerobot.manipulation.start",
+    "lerobot.manipulation.prepare_service",
     "equipment.pyautogui.run",
     "utm.run_protocol",
     "graph.active_config.activate",
@@ -609,6 +610,14 @@ def _tool_action_alarm_signals(
         alarms.append(_alarm(reason, severity, message, source_path))
 
     mode = _runtime_mode(payload=payload, state=state)
+    if name == "lerobot.manipulation.prepare_service":
+        actual = getattr(state, "mode", None)
+        if (getattr(actual, "value", actual) != "live" or mode != "live"
+                or stage != "manipulation" or not payload.get("run_id")
+                or payload["run_id"] != getattr(state, "run_id", None)
+                or payload.get("confirm_live_execute") is not True):
+            add("HUMAN_APPROVAL_REQUIRED", "blocking", "RS startup requires reviewed Live consent", "payload.run_id")
+        return alarms
     if mode != "live":
         return alarms
 

@@ -8,7 +8,7 @@ import uuid
 from experiments.device_assignment import resolve
 from experiments.resource_claims import ClaimStore
 from utils.printer_profile import load_print_profile, adapt_print_profile_for_provider
-from .instances import adapter_for, identity, InstanceStore
+from .instances import LAN, adapter_for, identity, InstanceStore
 from .monitoring import MqttMonitor
 
 
@@ -83,6 +83,24 @@ def requested_ids(payload):
             if isinstance(row, dict) and row.get("printer_profile_id")}
 
 
+def requires_pickup_route(manager, selected, allowed):
+    """Validate auto grouping both when saved and before using a saved selection."""
+    if selected not in allowed:
+        raise ValueError("Include the selected printer in the approved set")
+    profiles = [manager.config.profile(key) for key in allowed]
+    if any(not p.enabled or p.read_only or not p.verified or p.protocol != LAN
+           or not p.station or not p.camera_key for p in profiles):
+        raise ValueError("Choose enabled, verified printers with a pickup station and ActiveCam")
+    stations = {p.station for p in profiles}
+    if len(stations) == 1:
+        if len({p.camera_key for p in profiles}) != 1:
+            raise ValueError("Printers sharing a pickup station must use the same ActiveCam")
+        return False
+    if len(profiles) != 2 or stations != {"printer_left", "printer_right"}:
+        raise ValueError("Choose a shared station or one printer per left and right pickup station")
+    return True
+
+
 def choose(manager, payload, claims):
     spec = payload.get("experiment_spec") or {}
     policy = spec.get("printer_selection")
@@ -96,9 +114,15 @@ def choose(manager, payload, claims):
         raise ValueError("Printer is not in the approved set")
     route = spec.get("fabrication_route")
     station = policy.get("station")
+    if policy["policy"] == "auto" and requires_pickup_route(manager, policy["active_profile_id"], allowed):
+        if not route:
+            raise ValueError("Separate pickup stations require a reviewed fabrication route")
     if route is not None:
         from experiments.workcell import ROUTES
         pin = spec.get("mtc_task") or {}
+        if (not isinstance(route, dict) or not isinstance(pin, dict) or type(pin.get("revision")) is not int
+                or pin["revision"] < 1 or pin.get("mode") != "planning" or pin.get("target") != "physical"):
+            raise ValueError("A reviewed pickup task and revision are required")
         station = route.get("station")
         if (ids != {route.get("printer")} or not station or ROUTES.get(pin.get("task_id")) != station
                 or pin != route.get("task") or not route.get("camera")
@@ -120,7 +144,7 @@ def choose(manager, payload, claims):
         profile = manager.config.profile(key)
         if ids and key not in ids or not profile.enabled or not profile.verified:
             continue
-        if not profile.station or profile.camera_key != camera:
+        if not profile.station or profile.station != station or profile.camera_key != camera:
             continue
         if policy["revisions"][key] != revision(manager, profile):
             raise ValueError("Printer settings changed since approval")
@@ -224,6 +248,15 @@ def admission(manager, payload):
         profile, _ = manager._select_profile(payload)
         payload["printer_profile_id"] = profile.profile_id
         return "printer:" + profile.profile_id
+    spec = payload.get("experiment_spec") or {}
+    if spec.get("fabrication_route") is not None:
+        review = spec.get("workcell_transfer_review")
+        if (not isinstance(review, dict) or not payload.get("run_id") or not payload.get("specimen_id")
+                or review.get("run_id") != payload["run_id"]
+                or not (review.get("specimen_id") == payload["specimen_id"] == spec.get("specimen_id"))
+                or not review.get("size") or review["size"] != spec.get("specimen_size_mm")
+                or review.get("task") != spec.get("mtc_task")):
+            raise ValueError("Review this specimen, size and pickup task before dispatch")
     binding, needs = choose(manager, payload, ClaimStore(manager.memory_root))
     if "reason" in binding:
         payload["_admission_error"] = blocked(binding["reason"], "waiting")

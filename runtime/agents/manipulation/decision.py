@@ -232,7 +232,7 @@ async def _decide(state, ctx, tool, payload, *, checkpoint, capture=None, eligib
     try:
         if _stopped(state) or not eligible:
             raise ValueError("existing execution/verification gates do not permit this decision")
-        if tool not in {"lerobot.rollout.start", "lerobot.replay.start", "robot.pick_place", "lerobot.manipulation.start", "accept_task_result"}:
+        if tool not in {"lerobot.rollout.start", "lerobot.replay.start", "robot.pick_place", "lerobot.manipulation.start", "accept_task_result", "prepare_rs_services"}:
             raise ValueError("unsupported bounded skill")
         if capture is not None:
             for k, expected in {"run_id": state.run_id, "loop_id": state.loop_count,
@@ -253,6 +253,8 @@ async def _decide(state, ctx, tool, payload, *, checkpoint, capture=None, eligib
                               valid=lambda: _scope(state) == snapshot and payload == frozen and capture == frozen_capture)
         use_cache = not model.native
         key = _digest([snapshot, tool, frozen, frozen_capture, explicit_test, task_context])
+        if tool == "prepare_rs_services" and not model.native:
+            raise ValueError("RS service preparation requires the MAN native tool contract")
         result["proposal_id"] = key
         if use_cache and checkpoint == "result_review" and key in cache:
             result = deepcopy(cache[key])
@@ -268,6 +270,7 @@ async def _decide(state, ctx, tool, payload, *, checkpoint, capture=None, eligib
                 "kind": {"lerobot.replay.start": "recorded_episode_replay",
                          "lerobot.rollout.start": "trained_policy_rollout",
                          "lerobot.manipulation.start": "saved_mtc_task",
+                         "prepare_rs_services": "reviewed_service_startup",
                          "robot.pick_place": "configured_pick_place"}[tool],
                 "configured_parameters": _evidence(frozen),
                 "task_contract": _evidence(task_context or {}),
@@ -284,8 +287,16 @@ async def _decide(state, ctx, tool, payload, *, checkpoint, capture=None, eligib
         timeout = (state.run_metadata.get("manipulation_decision_settings") or {}).get("timeout_s", 120.0)
         if type(timeout) not in (float, int) or not math.isfinite(timeout) or not 0 < timeout <= 600:
             raise ValueError("invalid decision timeout")
+        view = _prompt_context(context)
+        view["tools"] = model.prompt_tools(context["tools"])
+        if model.native and "skill_binding" in view:
+            # The proposal name differs from the registered executor for saved tasks.
+            view["skill_binding"]["executor"] = next((k for k in view["tools"] if k != "return_to_owner"), None)
         prompt = (
             "You are the Manipulation agent's bounded decision layer. Select exactly one listed tool. "
+            "prepare_rs_services is a pre-fabrication service proposal only. Check the authorized RS "
+            "task and service status, not grasp poses. Startup may energize motors; no task execution, "
+            "reset or change to the reviewed setup is authorized by this proposal. "
             "For skill_selection, judge whether the configured skill matches the supplied task, source, target "
             "and observation/pose evidence. Pose orientation is meaningful only with its supplied coordinate "
             "frame and quality; missing optional orientation is not a fabricated measured zero. "
@@ -322,7 +333,7 @@ async def _decide(state, ctx, tool, payload, *, checkpoint, capture=None, eligib
             "contradictions in reason, NOT evidence_refs. "
             "Fields ending in _ref point to identical evidence elsewhere in CONTEXT. "
             "Observation raw capture/report dumps are archived separately; use the normalized observation fields.\nCONTEXT:\n"
-            + json.dumps(_prompt_context(context), ensure_ascii=False, allow_nan=False, separators=(",", ":")))
+            + json.dumps(view, ensure_ascii=False, allow_nan=False, separators=(",", ":")))
         result["knowledge_delivery"] = mark_reference_delivered(ctx, reference)
         response = await asyncio.wait_for(model.complete(prompt, context["tools"], refs=context["evidence_refs"],
                                                          exact=True, timeout_s=timeout), timeout)

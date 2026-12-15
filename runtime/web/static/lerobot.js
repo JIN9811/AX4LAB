@@ -1704,7 +1704,7 @@ async function refreshManipulationProfile({ force = false } = {}) {
   try {
     const res = await fetch("/api/lerobot/manipulation-agent/config");
     const data = await res.json();
-    applyManipulationProfile(data.profile || {}, force);
+    applyManipulationProfile(data.editor_profile || data.profile || {}, force);
     return data;
   } catch (err) {
     return { ok: false, error: String(err) };

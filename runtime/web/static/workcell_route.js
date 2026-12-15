@@ -2,6 +2,7 @@
 (() => {
   "use strict";
   const icons = {
+    scale: "M4 25h24v4H4ZM16 25V14M6 14h20l3-6H3ZM12 21h8",
     printer: "M5 28V5h22v23H5ZM5 10h22M13 10v4l3 3 3-3v-4M9 25h14M12 25v-5h8v5M8 7.5h1",
     robot: "M3 28h17M6 28v-4h11v4M8 24l-2-7a4 4 0 0 1 1-4l9-8a4 4 0 0 1 6 1l4 7-4 2-4-5-5 7 2 7M26 13l2 4-1 4M22 15l1 4 2 2M9 16h1M18 8h1",
     utm: "M4 28h24M7 28V5h18v23M4 9h24M16 9v6M12 15h8M10 24h12M13 24v-5h6v5M5 5h22",
@@ -53,6 +54,8 @@
         description:(!devices.robot ? "Select a robot. " : mismatch ? "The saved policy uses a different robot. " : "") +
           (pinned ? "Match the pickup station, task revision and specimen size. Use the CAS scale for net mass. " : "") +
           "Verify placement on the platen."});
+      if (pinned) steps.push({key:"scale", title:"Weigh", name:"CAS MWII Plus", status:"Net mass",
+        description:"MAN records the empty pan and loaded readings. Analysis uses the verified difference."});
     }
     if (testing) {
       const held = has("FIXTURE_RESERVED");
@@ -118,12 +121,17 @@
 
     // Never block loading, launch or approval on the optional label lookup.
     if (!ctx.device_revision) return;
-    fetch("/api/experiment/devices", {cache:"no-store", mode:"same-origin", redirect:"error",
+    fetch(names.scale ? "/api/experiment/devices/capabilities" : "/api/experiment/devices", {cache:"no-store", mode:"same-origin", redirect:"error",
       signal:AbortSignal.timeout(5000)}).then(res => res.ok ? res.json() : null).then(view => {
       if (!view || !row.isConnected) return;
       if (view.revision !== ctx.device_revision) {
         host.replaceChildren(node("div", "wc-alert", "Devices changed. Reload experiments to review the route."));
         return;
+      }
+      if (names.scale && window.AXExperimentDevices?.summary) {
+        heading.lastChild.textContent = window.AXExperimentDevices.summary(view);
+        if (names.removal && !view.tasks?.some(t => t.id === "clear_utm_to_disposal"))
+          names.removal.nextElementSibling.textContent = "No task";
       }
       for (const [key, group] of Object.entries(view.roles)) {
         if (!names[key]) continue;
@@ -135,7 +143,13 @@
           const state = item.read_only ? "Read only" : !item.enabled ? "Disabled" :
             group.policy === "fixed" && group.selected === item.profile_id ? "Selected" :
             group.policy === "auto" && group.allowed.includes(item.profile_id) ? "In pool" : "Not selected";
-          fleet.append(node("span", "", item.label + " · " + state));
+          const profile = window.AXPrinterFleet;
+          const label = profile ? profile.printerName(item, group.options) : item.label;
+          const target = node("a", "", label + " · " + state);
+          target.href = profile ? profile.workspace(item.profile_id) : "/printer";
+          target.target = "_blank";
+          target.rel = "noopener";
+          fleet.append(target);
         }
       }
     }).catch(() => { /* Keep the exact identifiers in the experiment snapshot. */ });

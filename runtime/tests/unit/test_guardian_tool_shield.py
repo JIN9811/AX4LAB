@@ -33,6 +33,21 @@ def _state(stage: Stage) -> OrchestratorState:
     return OrchestratorState(run_id="run-tool-shield", experiment_id="exp-tool-shield", mode=Mode.LIVE, stage=stage)
 
 
+def test_rs_service_start_is_an_action_and_needs_live_consent():
+    state = _state(Stage.MANIPULATION)
+    tool = "lerobot.manipulation.prepare_service"
+    base = FakeTools()
+    proxy = ModuleToolRegistryProxy(base, [tool], state.stage, state=state)
+    proxy.call(tool, {"service_id":"planning"})
+    assert not base.calls
+    payload = {"service_id":"planning", "confirm_live_execute":True, "run_id":state.run_id}
+    proxy.call(tool, payload)
+    assert len(base.calls) == 1
+    state.mode = Mode.TEST
+    proxy.call(tool, payload)
+    assert len(base.calls) == 1
+
+
 @pytest.mark.parametrize("declaration", [[], ["geometry.check_mesh_quality"]])
 def test_module_explicit_tool_scope_denies_and_audits_undeclared_tools(declaration):
     state = _state(Stage.DESIGN)

@@ -214,7 +214,7 @@ async def test_runtime_postprocessing_and_events_remain_in_originating_loop(tmp_
     runtime = LangGraphRunLoop(state=current, agent_registry=AgentRegistry(),
         orchestrator_agent_name="orchestrator_agent", ctx=ctx,
         logger=StructuredLogger(run_dir / "structured.jsonl", run_dir / "summary.log"),
-        graph_config_path="graphs/configs/atr_closed_loop.yaml")
+        graph_config_path=Path(__file__).resolve().parents[2] / "graphs/configs/atr_closed_loop.yaml")
     artifacts = runtime._register_runtime_artifacts(Stage.ANALYSIS, "analysis_agent", result.data)
     assert artifacts and all("loop-000001/analysis_agent/attempt-000001/derived/" in a["path"] for a in artifacts)
     await runtime._emit(event_type="stage_transition", message="fixture", payload={"from_stage": "analysis", "to_stage": "bo"})

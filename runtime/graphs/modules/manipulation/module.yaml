@@ -4,7 +4,7 @@ module:
     enabled: true
     tool_protocol: native
     context_window_tokens: 32768
-    allowed_tools: [lerobot.manipulation.start, lerobot.rollout.start, lerobot.replay.start, robot.pick_place, accept_task_result, return_to_owner]
+    allowed_tools: [prepare_rs_services, lerobot.manipulation.start, lerobot.rollout.start, lerobot.replay.start, robot.pick_place, accept_task_result, return_to_owner]
   orchestration_contract:
     version: orchestration_contract.v1
     admission:
@@ -33,6 +33,8 @@ module:
   - lerobot.rollout.stop
   - lerobot.rollout.status
   - lerobot.manipulation.start
+  - lerobot.manipulation.services
+  - lerobot.manipulation.prepare_service
   - lerobot.manipulation.status
   - lerobot.manipulation.cancel
   - robot.pick_place

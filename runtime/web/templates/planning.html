@@ -57,12 +57,12 @@ Modification guide:
     <link rel="stylesheet" href="/static/artifact_explorer.css?v=20261213-output-1" />
     <link rel="stylesheet" href="/static/knowledge_panels.css?v=20260914-8" />
     {% if not replay %}
-    <link rel="stylesheet" href="/static/experiment_devices.css?v=1" />
+    <link rel="stylesheet" href="/static/experiment_devices.css?v=5" />
     <link rel="stylesheet" href="/static/live_conversation.css?v=20261215-workcell" />
     <link rel="stylesheet" href="/static/live_frame.css?v=10" />
     {% endif %}
     {% if replay %}<link rel="stylesheet" href="/static/run_review.css?v=3" />{% endif %}
-    <link rel="stylesheet" href="/static/live_cards.css?v=1" />
+    <link rel="stylesheet" href="/static/live_cards.css?v=2" />
   </head>
   <body class="planning-live-body{% if replay %} run-replay-mode{% endif %}">
     <div id="live-boot-cover" role="status" aria-label="Loading AX4LAB">
@@ -481,7 +481,7 @@ Modification guide:
     <script src="/static/bo_posterior_surface.js?v=20260919-history-2"></script>
     <script src="/static/bo_visualization.js?v=20260917-surface-1"></script>
     <script src="/static/equipment_agentic_task_model.js?v=20260903-passive-vision-1"></script>
-    <script src="/static/live_cards.js?v=1" defer></script>
+    <script src="/static/live_cards.js?v=2" defer></script>
     <script src="/static/live_presentation.js?v=3" defer></script>
     <script src="/static/experimental_setup.js?v=20261215-workcell-pipeline" defer></script>
     <script src="/static/knowledge_workspace.js?v=20260913-wiki-memory-1" defer></script>
@@ -555,11 +555,11 @@ Modification guide:
     <script src="/static/live_threads.js?v=20261215-handling" defer></script>
     <script src="/static/experiment_recipes.js?v=1" defer></script>
     <script src="/static/route_review.js?v=20261215-experiments" defer></script>
-    <script src="/static/experiment_devices.js?v=1" defer></script>
+    <script src="/static/experiment_devices.js?v=5" defer></script>
     <script src="/static/live_conversation.js?v=20261215-handling" defer></script>
     {% endif %}
     <script src="/static/experimental_route_planning.js?v=20261214-contract-repair" defer></script>
-    <script src="/static/planning.js?v=20261215-workcell-pipeline" defer></script>
+    <script src="/static/planning.js?v=20261216-fleet-tabs" defer></script>
     {% if virtual_review_enabled and not replay %}<script src="/static/offline_airless.js" defer></script>{% endif %}
   </body>
 </html>

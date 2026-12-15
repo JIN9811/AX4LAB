@@ -326,8 +326,12 @@ async def run_knowledge_decision(state, ctx, *, store, evidence: list[dict], sco
                 permitted = _TOOLS if inspected else {"inspect_evidence": {}}
                 if model.native:
                     permitted = {k: v for k, v in permitted.items()
-                                 if not (k == "read_knowledge" and not candidates)
+                                 if k in model.settings.allowed_tools
+                                 and not (k == "search_knowledge" and not corpora)
+                                 and not (k == "read_knowledge" and not candidates)
                                  and not (k == "write_knowledge_note" and (receipts or not available))}
+                    if "search_knowledge" in permitted:
+                        permitted["search_knowledge"] = {**permitted["search_knowledge"], "corpus": corpora}
                     if "publish_context" in permitted:
                         permitted["publish_context"] = {**permitted["publish_context"], "no_knowledge_reason": {
                             "minLength": 0 if receipts else 1,
@@ -342,8 +346,11 @@ async def run_knowledge_decision(state, ctx, *, store, evidence: list[dict], sco
                         "or cite the original inspected evidence instead."
                         if inspected else 'Choose inspect_evidence with no arguments. No scope, query, corpus or other arguments are allowed for this tool.'),
                     "observations": _model_observations(trace)}, ensure_ascii=False, default=str)
+                offered = permitted
+                if model.native and "read_knowledge" in permitted:
+                    offered = {**permitted, "read_knowledge": {"record_id": sorted(candidates)}}
                 result["knowledge_delivery"] = mark_reference_delivered(ctx, reference)
-                response = await asyncio.wait_for(model.complete(prompt, permitted, timeout_s=float(timeout)), float(timeout) + 1)
+                response = await asyncio.wait_for(model.complete(prompt, offered, timeout_s=float(timeout)), float(timeout) + 1)
                 result["model"] = str(getattr(response, "model", ""))
                 try:
                     tool, arguments = _request(response.text)

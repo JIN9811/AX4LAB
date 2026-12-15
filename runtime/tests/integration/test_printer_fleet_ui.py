@@ -158,17 +158,63 @@ def test_selected_tab_conflict_blocks_read(fleet):
     assert client.get("/api/printer/connection", headers={"X-Printer-Id":a}).status_code == 409
 
 
+def test_conflicting_workspace_header_and_assigned_camera_are_rejected(fleet, monkeypatch):
+    client, manager = fleet
+    a, b = register(client, 1), register(client, 2)
+    manager().save_fleet_selection(a)
+    bound = manager().for_profile(manager().config.profile(b))
+    monkeypatch.setattr(main, "_printer_monitor", lambda assigned: bound)
+    monkeypatch.setattr(bound, "video_status", lambda *_: pytest.fail("should not query the other camera"))
+    assert client.get("/api/printer/video-status", params={"assigned": 1, "profile_id": b},
+                      headers={"X-Printer-Id":a}).status_code == 409
+
+
 def test_assigned_stream_links_follow_the_binding(fleet, monkeypatch):
-    client, _ = fleet
+    client, manager = fleet
+    key = register(client, 1)
+    bound = manager().for_profile(manager().config.profile(key))
     stream = "/api/printer/video-stream.mjpeg"
     camera = dict(proxy_url=stream, snapshot_url="/api/printer/video-frame.jpg")
-    monkeypatch.setattr(main, "_printer_monitor", lambda assigned: type("Video", (), {
-        "video_status": lambda self, payload: dict(video_status=dict(camera), device_screen={
-            "camera": dict(camera), "camera_panel":dict(camera)})})())
+    monkeypatch.setattr(main, "_printer_monitor", lambda assigned: bound)
+    monkeypatch.setattr(bound, "video_status", lambda payload: dict(video_status=camera, device_screen={
+        "camera": camera, "camera_panel":camera}))
     data = client.get("/api/printer/video-status?assigned=1").json()
+    assert data["selected_printer"]["profile_id"] == key
     for panel in (data["video_status"], *data["device_screen"].values()):
-        assert panel["proxy_url"] == stream + "?assigned=1"
-        assert panel["snapshot_url"].endswith("?assigned=1")
+        assert panel["proxy_url"] == stream + f"?assigned=1&profile_id={key}"
+        assert panel["snapshot_url"].endswith(f"?assigned=1&profile_id={key}")
+    assert camera["proxy_url"] == stream
+
+
+@pytest.mark.parametrize("path", ["status", "video-status", "video-frame.jpg", "video-stream.mjpeg"])
+def test_monitor_stale_profile_cannot_query_another_printer(fleet, monkeypatch, path):
+    client, manager = fleet
+    a, b = register(client, 1), register(client, 2)
+    manager().save_fleet_selection(a)
+    def unexpected(*args):
+        pytest.fail("wrong printer contacted")
+    for name in ("prepare", "video_status"):
+        monkeypatch.setattr(PrinterDeviceBridgeManager, name, unexpected)
+    for name in ("_capture_bambu_video_frame_bytes", "_shared_bambu_video", "_bambu_video_config"):
+        monkeypatch.setattr(main, name, unexpected)
+    response = client.get(f"/api/printer/{path}", params={"profile_id": b})
+    assert response.status_code == 409
+
+
+@pytest.mark.parametrize("path,method", [("status", "prepare"), ("video-status", "video_status")])
+def test_monitor_response_identity_and_cached_urls(fleet, monkeypatch, path, method):
+    client, manager = fleet
+    a, b = register(client, 1), register(client, 2)
+    manager().save_fleet_selection(a)
+    url = "/api/printer/video-frame.jpg?quality=2&assigned=1&profile_id=old"
+    cached = {"selected_printer": {"profile_id":b}, "device_screen":{"camera":{"snapshot_url":url}}}
+    monkeypatch.setattr(PrinterDeviceBridgeManager, method, lambda *_: cached)
+    assert client.get(f"/api/printer/{path}?profile_id={a}").status_code == 409
+    cached["selected_printer"] = {}
+    data = client.get(f"/api/printer/{path}?profile_id={a}").json()
+    assert data["selected_printer"]["profile_id"] == a
+    assert data["device_screen"]["camera"]["snapshot_url"].endswith(f"?quality=2&profile_id={a}")
+    assert cached["device_screen"]["camera"]["snapshot_url"] == url
 
 
 def test_verify_requires_separate_pickup_confirmation(fleet, monkeypatch):

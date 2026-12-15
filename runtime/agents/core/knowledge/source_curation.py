@@ -193,6 +193,8 @@ async def curate_source(
                             ]
                         },
                     }
+            if transport.native:
+                tools = {name: spec for name, spec in tools.items() if name in transport.settings.allowed_tools}
             current_page = block_plan[cursor - 1]["page"] if cursor else source_pages[0]
             observations = _phase_observations(mode, visible_event, recent_event)
             prompt = json.dumps(

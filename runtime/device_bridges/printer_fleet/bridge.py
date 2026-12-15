@@ -3398,12 +3398,20 @@ class PrinterDeviceBridgeManager:
         return self.config.profile(profile_id), reason
 
     def fleet_payload(self) -> dict[str, Any]:
-        profile, reason = self.fleet_selection()
+        try:
+            profile, reason = self.fleet_selection()
+        except ValueError:
+            # Both fleet and experiment editors need a way to recover a stale
+            # selection. Dispatch still calls fleet_selection() and fails closed.
+            return {"ok": False, "status": "unconfigured", "policy": "fixed",
+                    "active_profile_id": "", "selected_printer": {}, "allowed_profile_ids": [],
+                    "automatic_fallback": False, "available_printers": self.available_printers()}
+        selection = self.fleet_memory().load()
         return {
             "ok": True,
             "tool": "printer.fleet",
-            "policy": self.fleet_memory().load().get("policy", "fixed"),
-            "allowed_profile_ids": self.fleet_memory().load().get("allowed_profile_ids", [profile.profile_id]),
+            "policy": selection.get("policy", "fixed"),
+            "allowed_profile_ids": selection.get("allowed_profile_ids", [profile.profile_id]),
             "active_profile_id": profile.profile_id,
             "default_profile_id": self.config.default_profile_id,
             "selected_printer": self._selected_printer_payload(profile, reason),

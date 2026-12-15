@@ -45,6 +45,8 @@ def register_lerobot_tools(
     registry.register("lerobot.manipulation.cancel", lambda payload: saved_runs.call("cancel", payload))
     registry.register("lerobot.manipulation.capabilities", lambda payload: bridge.rebot_provider.capabilities())
     registry.register("lerobot.manipulation.services", lambda payload: bridge.rebot_provider.service_status())
+    registry.register("lerobot.manipulation.prepare_service", lambda payload:
+        saved_runs.prepare_service(bridge.rebot_provider, payload), device="robot:lerobot")
     registry.register("lerobot.manipulation.service_action", lambda payload: bridge.rebot_provider.service_action(
         str(payload.get("service_id", "")), str(payload.get("action", "")), dict(payload or {})), device="robot:lerobot")
 

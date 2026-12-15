@@ -366,7 +366,7 @@ def test_lerobot_section_7_exposes_single_standard_domain_randomization_mimic_ac
 def test_lerobot_section_7_has_separate_lab_rgbd_render_missing_action() -> None:
     template = Path("web/templates/lerobot.html").read_text(encoding="utf-8")
     script = Path("web/static/lerobot.js").read_text(encoding="utf-8")
-    app_main = Path("app/main.py").read_text(encoding="utf-8")
+    app_main = Path("app/lerobot_routes.py").read_text(encoding="utf-8")
 
     section_start = template.index('id="isaac-augmentation-card"')
     lab_tab_start = template.index('id="isaac-lab-tab"')
@@ -616,7 +616,7 @@ def test_lerobot_isaac_rgbd_manual_render_can_override_to_latest_record_session(
 
 def test_lerobot_domain_mimic_launcher_uses_three_by_three_defaults() -> None:
     script = Path("web/static/lerobot.js").read_text(encoding="utf-8")
-    app_main = Path("app/main.py").read_text(encoding="utf-8")
+    app_main = Path("app/lerobot_routes.py").read_text(encoding="utf-8")
 
     assert "function isaacDomainMimicPayload" in script
     assert '@app.post("/api/lerobot/isaac-lab/domain-mimic/run")' in app_main

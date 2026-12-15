@@ -19,7 +19,79 @@ import test_knowledge_decision as knw
 import test_bo_decision as bo
 
 
-def route(owner, tmp_path, monkeypatch, choose, *, edit=None, state=None, mutate=None):
+@pytest.mark.asyncio
+@pytest.mark.parametrize("owner", ["manipulation", "vision", "specimen", "orchestrator"])
+async def test_narrowed_prompt_and_schema_share_the_same_callable_names(tmp_path, monkeypatch, owner):
+    from agents.manipulation.decision import select_manipulation_tool
+    from agents.vision.decision import select_vision_tool
+
+    def choose(offered, step):
+        name, = offered
+        args = {k: v["enum"][0] for k, v in offered[name]["properties"].items() if "enum" in v}
+        refs = {"manipulation": "task:configured", "vision": "context:task",
+                "specimen": "context:request", "orchestrator": "context:a"}
+        return name, dict(args, evidence_refs=[refs[owner]], reason="Current scope only.")
+
+    allowed = {"manipulation": "lerobot.manipulation.start", "vision": "return_to_owner",
+               "specimen": "return_to_owner", "orchestrator": "prepare_handoff"}[owner]
+    ctx, posts = route(owner, tmp_path, monkeypatch, choose,
+                       edit=lambda cfg: cfg["harness"].update(allowed_tools=[allowed]))
+    if owner == "manipulation":
+        result = await select_manipulation_tool(man.state(), ctx, allowed, {"mtc_task": {"revision": 12}})
+        assert result["request"]["tool"] == allowed
+    elif owner == "vision":
+        await select_vision_tool(man.state(), ctx, "pickup")
+    elif owner == "specimen":
+        state, _, evidence, execute = specimen.setup([])
+        await specimen.decide_specimen(state, ctx, "s1", evidence, execute)
+        execute.assert_not_called()
+    else:
+        handlers = {"prepare_handoff": AsyncMock(return_value={"ok": True}), "defer": AsyncMock()}
+        await orc.decision.decide_orchestration(orc.state(), ctx, context=orc.context(), handlers=handlers)
+    post, = posts
+    prompt = post["messages"][1]["content"]
+    params = {t["function"]["name"]: t["function"]["parameters"] for t in post["tools"]}
+    if owner == "orchestrator":
+        packet = json.JSONDecoder().raw_decode(prompt[prompt.index('{"operation"'):])[0]
+        assert params[allowed]["properties"]["candidate"]["enum"] == ["design"]
+        handlers["prepare_handoff"].assert_awaited_once()
+    elif owner == "specimen":
+        packet = json.JSONDecoder().raw_decode(prompt[prompt.index('{"context"'):])[0]["context"]
+    else:
+        packet = json.loads(prompt.split("\nCONTEXT:\n")[1])
+        if owner == "vision":
+            assert {r["tool"] for r in packet["response_examples"]} == set(params)
+    assert set(packet["tools"]) == set(params)
+
+
+@pytest.mark.asyncio
+async def test_rs_service_proposal_native(tmp_path, monkeypatch):
+    from agents.manipulation.preparation import ensure_ready
+    from device_bridges.lerobot.tools import register_lerobot_tools
+    from mcp_tools.tool_registry import ToolRegistry
+    from orchestrator.state import Mode
+    from test_rs_preparation import status
+    def choose(tools, step):
+        name = "prepare_rs_services"
+        assert set(tools) == {name, "return_to_owner"}
+        return name, dict(proposal_id=tools[name]["properties"]["proposal_id"]["enum"][0],
+                          reason="Reviewed startup", evidence_refs=["task:configured"])
+    state = man.state()
+    state.mode, state.stage = Mode.LIVE, Stage.DESIGN
+    tools = ToolRegistry()
+    provider = register_lerobot_tools(tools, repo_root=tmp_path).rebot_provider
+    starts = []
+    monkeypatch.setattr(provider, "service_status", lambda: {
+        "services":status(True, True, True) if starts else status()})
+    monkeypatch.setattr(provider, "prepare_service", lambda service: starts.append(service) or {"success":True})
+    ctx, posts = route("manipulation", tmp_path, monkeypatch, choose, state=state, tools=tools)
+    task = dict(task_id="printer-scale-utm-left", revision=12, mode="planning", target="physical")
+    await ensure_ready(state, ctx, task, approved=True, guard=lambda: None)
+    assert starts == ["planning"]
+    assert len(posts) == 1
+
+
+def route(owner, tmp_path, monkeypatch, choose, *, edit=None, state=None, mutate=None, tools=None):
     posts = []
     async def post(self, url, **kwargs):
         packet = kwargs["json"]
@@ -41,7 +113,10 @@ def route(owner, tmp_path, monkeypatch, choose, *, edit=None, state=None, mutate
     if edit:
         edit(module)
     stage = Stage.DESIGN if owner == "orchestrator" else Stage(owner)
-    return ModuleRuntimeContext(base_context(tmp_path, backend), module, stage, state=state), posts
+    base = base_context(tmp_path, backend)
+    if tools is not None:
+        base.tools = tools
+    return ModuleRuntimeContext(base, module, stage, state=state), posts
 
 
 @pytest.mark.asyncio

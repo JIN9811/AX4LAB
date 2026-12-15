@@ -313,6 +313,10 @@ async def run_bo_decision(
             if remaining <= 0:
                 raise TimeoutError("BO decision budget expired")
             available_tools = set(tools)
+            if model.native:
+                available_tools.intersection_update(model.settings.allowed_tools)
+                if not inspected:
+                    available_tools.discard("run_optimizer")
             tool_schemas: dict[str, Any] = {
                 "inspect_diagnostics": {"arguments": {}, "effect": "return code-owned counts, duplicates, domain coverage, and finite-result diagnostics"},
                 "retrieve_knowledge": {"arguments": {"query": "nonempty string <= 500 chars", "top_k": "integer 1..8"}, "effect": "search only the local index; returned source IDs become evidence"},
@@ -354,11 +358,12 @@ async def run_bo_decision(
                 else:
                     if not hasattr(ctx, "complete"):
                         raise ValueError("registered bo_policy inference is unavailable")
+                    offered = {name: tool_schemas[name]["arguments"] for name in available_tools}
+                    if model.native and "accept_recommendation" in offered:
+                        offered["accept_recommendation"] = {"candidate_id": [candidate_id]}
                     result["knowledge_delivery"] = mark_reference_delivered(ctx, reference)
                     response = await asyncio.wait_for(
-                        model.complete(prompt, {name: tool_schemas[name]["arguments"] for name in available_tools
-                            if not model.native or name != "run_optimizer" or inspected}, refs=evidence,
-                            timeout_s=remaining), timeout=remaining,
+                        model.complete(prompt, offered, refs=evidence, timeout_s=remaining), timeout=remaining,
                     )
                     if getattr(response, "raw", {}).get("mock"):
                         raise ValueError("mock fallback is not a BO decision")

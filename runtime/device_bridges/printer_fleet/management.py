@@ -1,6 +1,6 @@
 """Instance edits and selection policy. Only a fresh LAN observation verifies a device."""
-from .instances import LAN, InstanceStore, adapter_for, private_json
-from .dispatch import resource, fresh_state
+from .instances import InstanceStore, adapter_for, private_json
+from .dispatch import resource, fresh_state, requires_pickup_route
 from experiments.resource_claims import ClaimStore
 
 
@@ -30,6 +30,14 @@ def change(manager, record, *, verify=False, connection=False):
             raise Conflict("Read-only printer: only the registration name is editable")
     if "read_only" in record:
         raise Conflict("Cannot change read-only access through an instance edit")
+    if not connection and set(record).intersection({
+        "host", "serial", "printer_name", "model", "access_code", "lan_mode_confirmed", "developer_mode_confirmed",
+    }):
+        raise ValueError("Apply the printer first, then save its connection at /api/printer/connection.")
+    if not verify and ("camera_key" in record or "route_confirmed" in record):
+        raise ValueError("Confirm the pickup station and ActiveCam at /api/printer/fleet/verify.")
+    if "station" in record:
+        record = {**record, "station": record["station"].strip()}
     if "label" in record:
         record = {**record, "label": str(record["label"]).strip()}
         if not record["label"]:
@@ -75,18 +83,12 @@ def change(manager, record, *, verify=False, connection=False):
 
 
 def save_policy(manager, key, mode, allowed):
-    profiles = manager.config.profiles
     profile = manager.config.profile(key)
-    if not profile.enabled:
-        raise ValueError("Disabled printer")
+    if not profile.enabled or profile.read_only:
+        raise ValueError("Disabled or read-only printer")
     ids = list(dict.fromkeys(allowed)) if mode == "auto" else [key]
     if mode == "auto":
-        if key not in ids or not profile.station:
-            raise ValueError("Include the selected printer and configure its pickup station")
-        for other in ids:
-            target = manager.config.profile(other)
-            if not target.enabled or not target.verified or target.station != profile.station or target.camera_key != profile.camera_key or target.protocol != LAN:
-                raise ValueError("Choose verified printers with a common pickup station")
+        requires_pickup_route(manager, key, ids)
     private_json(manager.config.connection_memory_path, dict(schema="printer_fleet_selection.v2",
                  active_profile_id=key, policy=mode, allowed_profile_ids=ids))
     return manager.for_profile(profile).fleet_payload()

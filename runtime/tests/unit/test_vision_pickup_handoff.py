@@ -58,6 +58,11 @@ async def test_vision_delegates_observation_not_detection_or_camera_motion(side)
     assert result.data["vision_signal"]["status"] == "awaiting_task_observation"
     assert result.data["vision_signal"]["station"] == "printer_" + side
     assert not result.data["vision_signal"]["physical_detection_claimed"]
+    from app.workcell_display import project
+    assert project(state)["observation"] == "requested"
+    state.loop_count += 1
+    assert "observation" not in project(state)
+    state.loop_count -= 1
     assert result.data["vision_signal"]["producer_agent"] == "vision_agent"
     assert result.data["vision_signal"]["evidence_kind"] == "acquisition_request"
     assert result.data["vision_agent_report"]["camera_health"]["camera_key"] == "wrist_" + side

@@ -148,7 +148,13 @@ async def decide_orchestration(state, ctx, *, context: dict, handlers: dict) -> 
                                     'reason': 'short explanation',
                                     'evidence_refs': {'type': 'array', 'items': {'enum': sorted(evidence)}}},
             }
-            offered = prompt_packet["tools"]
+            offered = prompt_packet["tools"] = model.prompt_tools(prompt_packet["tools"])
+            if model.native and "prepare_handoff" in offered:
+                candidates = public_context.get("handoff_candidates")
+                if candidates:
+                    offered["prepare_handoff"] = {"candidate": list(candidates)}
+                else:
+                    del offered["prepare_handoff"]
             if projection := context.get('prompt_projection'):
                 if model.native:
                     prompt_packet = projection(prompt_packet, user_byte_limit=model.user_prompt_budget(offered, refs=evidence))

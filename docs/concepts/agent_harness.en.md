@@ -138,6 +138,12 @@ response into the existing decision contract. Existing evidence checks and
 dispatch remain in charge; a proposed device action is not executed by the
 adapter.
 
+For example, ORC can suggest a first pickup station and a printer count from
+the [reviewed workcell](workcell.md). Manipulation can request the saved RS
+setup and task; Equipment can choose a configured program. Each owner checks
+the proposal against the current configuration. A model response alone cannot
+reserve a printer, approve a run or certify that a task succeeded.
+
 These checkpoints run inside their graph owner's task; each inference call
 does not create a child task. They share the two-call inference limit,
 endpoint pinning and request-local context admission. Existing read loops remain loops; an

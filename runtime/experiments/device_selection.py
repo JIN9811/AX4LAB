@@ -7,6 +7,15 @@ RS = "rebot_b601_rs"
 RS_VARIANTS = (RS, "rebot_b601_rs_quest")
 
 
+def execution_profile(saved: dict, prefs: dict) -> dict:
+    """RS uses a bound MTC task, not the standalone LeRobot editor's policy."""
+    if prefs.get("robot") != RS:
+        return saved
+    return dict(profile_id=RS, manipulation_strategy="saved_mtc", policy_type="saved_mtc",
+                policy_backend="task_console", policy_path="", policy_repo_id="",
+                policy_checkpoint_path="", task_profiles={})
+
+
 def selection(root: Path) -> dict:
     """Key absent means legacy dispatch. A present null explicitly forbids allocation."""
     data = EquipmentProfileStore(root).read()

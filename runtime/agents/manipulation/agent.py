@@ -133,6 +133,10 @@ class ManipulationAgent(BaseAgent):
             isinstance(state.run_metadata, dict)
             and str(state.run_metadata.get("source") or "") == "lerobot_gui_manipulation_bridge"
         )
+        if not direct_bridge and (state.mode == Mode.LIVE or self._physical_printer_tail_requested(state)):
+            from experiments.device_selection import execution_profile, selection
+            prefs = selection(paths.memory_root) if paths else spec.get("experiment_devices") or {}
+            saved = execution_profile(saved, prefs)
         equipment = state.run_metadata.get("equipment_result") if isinstance(state.run_metadata, dict) else {}
         equipment_complete = isinstance(equipment, dict) and str(equipment.get("status") or "").lower() in {
             "complete",

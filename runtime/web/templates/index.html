@@ -27,7 +27,7 @@ Modification guide:
     <title>{{ title }}</title>
     <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
     <link rel="stylesheet" href="/static/styles.css?v=20261212-operator-ux&amp;device-gutter-20261122=1" />
-    <link rel="stylesheet" href="/static/experiment_devices.css?v=3" />
+    <link rel="stylesheet" href="/static/experiment_devices.css?v=5" />
   </head>
   <body>
     <div id="live-boot-cover" class="main-boot-cover" data-boot-mode="main" role="status" aria-label="Loading AX4LAB Main GUI">
@@ -134,6 +134,7 @@ Modification guide:
           <h2>Device Workspaces</h2>
           <button type="button" id="open-experiment-devices" class="btn" aria-haspopup="dialog">Experiment devices</button>
         </div>
+        <section id="dashboard-printer-tabs" class="printer-tabs" aria-label="Printer workspaces" hidden></section>
         <div class="workspace-grid">
           <article class="workspace-card">
             <a id="btn-open-printer" class="workspace-launch" href="/printer" target="_blank" rel="noopener"><img src="/static/workspace_icons/printer.webp" width="72" height="72" alt=""><span><strong>3D Printer</strong><small>Workspace</small></span></a>
@@ -244,9 +245,9 @@ Modification guide:
     <script src="/static/operator_interaction.js?v=2" defer></script>
     <script src="/static/run_review_picker.js?v=4" defer></script>
   <script src="/static/llm_model_cards.js?v=2" defer></script>
-    <script src="/static/experiment_devices.js?v=2" defer></script>
+    <script src="/static/experiment_devices.js?v=5" defer></script>
     <script src="/static/windows_equipment_selection.js?v=20261027-profile-name" defer></script>
-    <script src="/static/workcell_route.js?v=1" defer></script>
+    <script src="/static/workcell_route.js?v=4" defer></script>
     <script src="/static/app.js?v=20261215-workcell-route" defer></script>
   </body>
 </html>

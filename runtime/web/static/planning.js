@@ -4836,6 +4836,7 @@ function liveCenterRenderKey(session = liveLastSession) {
     stage,
     metadata.live_presentation_id,
     JSON.stringify(metadata.live_presentation_facts || {}),
+    metadata.specimen_result?.device_assignment?.printer_profile_id,
     Number(state.loop_count || 0),
     Number(boVisualization.step || 0),
     String(boVisualization.generated_at || ""),
@@ -13232,6 +13233,8 @@ function specimenVideoUrlWithCacheBuster(url) {
 
 function printerVideoCameraPanel(baseCamera = {}) {
   const base = baseCamera && typeof baseCamera === "object" ? baseCamera : {};
+  const expected = globalThis.window?.AXPrinterFleet?.primary(liveLastSession?.state);
+  if (expected && livePrinterVideoOverride?.result?.selected_printer?.profile_id !== expected) return base;
   const override = livePrinterVideoOverride && livePrinterVideoOverride.cameraPanel && typeof livePrinterVideoOverride.cameraPanel === "object"
     ? livePrinterVideoOverride.cameraPanel
     : {};
@@ -15844,7 +15847,22 @@ function renderAgentSpecializedDashboardSections(session, report, status, agentL
 }
 
 function renderLiveDashboardReportSections(session, report, status, agentLabel) {
-  const specializedCards = renderAgentSpecializedDashboardSections(session, report, status, agentLabel);
+  const agent = String(liveSelectedAgent || "").toLowerCase();
+  const state = report.state || {};
+  let cell = globalThis.AX4LABLiveCards?.workcell?.(state, agent, renderDashboardCard) || "";
+  if (!globalThis.AX4LABReplay && !cell && state.mode !== "replay" && state.stage === "idle"
+      && ["orchestrator","manipulation"].includes(agent)) {
+    const selected = window.AXExperimentDevices?.idleStatus?.(() => {
+      if (liveCurrentView === "report" && liveLastSession?.state?.run_id === state.run_id)
+        renderReportPanel(liveLastSession);
+    });
+    if (selected) {
+      cell = renderDashboardCard("Workcell", '<div class="wc-idle">'+escapeHtml(selected.summary)+'</div>',
+        {span:12,cardId:"workcell_setup",eyebrow:"Next run · selected equipment"});
+      report = {...report, rsSelected:selected};
+    }
+  }
+  const specializedCards = cell + renderAgentSpecializedDashboardSections(session, report, status, agentLabel);
   if (String(liveSelectedAgent || "").toLowerCase() === "orchestrator") return specializedCards;
   const needsAttention = report.warnings.length || (liveApprovals.pending || []).length;
   const supportCards = renderDashboardCard("Runtime Support", renderRuntimeSupportCard(report, status), { cardId:"runtime_support",
@@ -16026,17 +16044,53 @@ function renderReportPanel(session) {
   const agentLabel = liveAgentLabel(liveSelectedAgent);
   const status = eventStatusForAgent(liveSelectedAgent, report.state, liveRunningFlag(session, liveLastSnapshot || {}, report.state));
   renderLiveReportToolbar();
-  const reportContextKey = `agent:${liveSelectedAgent}`;
+  const fleet = liveSelectedAgent === "specimen" && !window.AX4LABReplay ? window.AXPrinterFleet : null;
+  fleet?.mount(liveReportPanel, () => liveLastSession?.state, () => {
+    if (liveCurrentView === "report" && liveSelectedAgent === "specimen" && liveLastSession) {
+      renderReportPanel(liveLastSession);
+    }
+  });
+  const printer = fleet?.current(report.state);
+  const printerId = printer?.profile_id || fleet?.primary(report.state) || "";
+  const alternate = fleet?.secondary(report.state);
+  if ((liveReportPanel.dataset.printer && liveReportPanel.dataset.printer !== printerId)
+      || (alternate && liveSpecimenVideoPlaying)) {
+    stopSpecimenVideoPlayback("printer", {render:false});
+    liveSpecimenProgressDetailStep = "";
+    livePrinterVideoOverride = null;
+    livePrinterVideoStatusInFlight = null;
+  }
+  liveReportPanel.dataset.printer = printerId;
+  const reportContextKey = `agent:${liveSelectedAgent}` + (printerId ? ':' + printerId : '');
+  const tabs = printer ? '<section id="live-printer-tabs" class="printer-tabs" aria-label="Printer monitoring">' +
+    fleet.tabs("live", report.state) + '</section>' : "";
+  let contents;
+  if (alternate) {
+    // Only the runtime binding owns SPC telemetry and camera access. Browsing
+    // another registration never sends a device request or reuses that feed.
+    const event = latestPrinterMonitorEvent(printerId);
+    const record = event && eventPayload(event).monitor_snapshot;
+    const last = record ? [record.status, event.ts].filter(Boolean).join(" · ") : "No report in this run";
+    contents = renderDashboardCard(printer.label || printerId,
+      '<p>' + escapeHtml(last) + '</p><p>' + escapeHtml(printerId) + '</p>',
+      {span:12, eyebrow:printer.read_only ? "Read only · last report" : "Last report"});
+  } else {
+    contents = renderLiveDashboardReportSections(session, report, status, agentLabel)
+      + renderPinnedFindingComparison() + renderPinnedFindings();
+  }
   const reportHtml = `
     <div class="ar-live-report-page live-report-page">
+      ${tabs}
       <div class="ar-report-grid live-report-grid">
-        ${renderLiveDashboardReportSections(session, report, status, agentLabel)}
-        ${renderPinnedFindingComparison()}
-        ${renderPinnedFindings()}
+        ${contents}
       </div>
     </div>
   `;
   const patchResult = updateLiveReportPanel(reportHtml, reportContextKey);
+  if (alternate) {
+    window.ATRPrinterVideoVisibility?.sync(liveReportPanel);
+    return;
+  }
   applyUtmClearCompletionVerification(report.state);
   if (patchResult.fullRender || patchResult.structureChanged || patchResult.chartChanged) scheduleOrcEchartsRender();
   hydrateDesignCaptureCanvases();
@@ -17434,6 +17488,8 @@ function mountWorkcellReview(content, pendingId) {
           <p>${data.routes.map(r => escapeHtml(r.task.task_id) + " v" + Number(r.task.revision) + " · " + escapeHtml(r.camera)).join("<br>")}</p>
           <p><label><input name="fit" type="checkbox" required> Verified pickup routes and specimen fit</label></p>
           <p><label><input name="tare" type="checkbox" required> Scale pan empty</label></p>
+          <p><label><input name="prepare_rs" type="checkbox" ${data.preparation_required ? "required" : ""}>
+            ${data.preparation_required ? "Saved tasks only · " : ""}Allow MAN to start RS planning (motor torque) and task services for this run</label></p>
           ${data.removal ? `<p><label><input name="removal" type="checkbox"> Table reserved and clear for collection · ${escapeHtml(data.removal.task_id)} v${Number(data.removal.revision)}</label></p>`
             : "<small>One specimen only · no verified removal task.</small>"}
           <p role="status" data-clearance>${workcellClearanceWarning(data,false)}</p>` : ""}
@@ -17495,7 +17551,7 @@ function mountWorkcellReview(content, pendingId) {
         const command = {pending_id:pendingId, revision:data.revision, confirmed:true, transfer_fit_confirmed:values.has("fit")};
         if (data.task) Object.assign(command, {specimens:Number(values.get("specimens")),
           parallel_printers:Number(values.get("parallel")), first_station:values.get("station"),
-          removal_confirmed:values.has("removal"), empty_pan_confirmed:values.has("tare")});
+          prepare_rs:values.has("prepare_rs"), removal_confirmed:values.has("removal"), empty_pan_confirmed:values.has("tare")});
         if (data.utm) command.parameters = Object.fromEntries(
           ["speed_mm_min","end_displacement_mm","load_range_kgf"].map(key => [key,Number(values.get(key))]));
         const submit = form.querySelector('[type="submit"]');
@@ -17752,17 +17808,18 @@ function renderDeviceStatusCard(title, event, fallbackStatus = "idle") {
   `;
 }
 
-function latestPrinterMonitorEvent() {
+function latestPrinterMonitorEvent(profileId = globalThis.window?.AXPrinterFleet?.primary(liveLastSession?.state)) {
   const runId = liveCurrentRunId();
   const events = [...timelineSourceEvents(), livePrinterMonitorOverride, livePrinterMonitorEvent].filter(Boolean);
   const currentEvent = events.filter((event) => {
     if (!eventMatchesCurrentRun(event, runId)) return false;
     const payload = eventPayload(event);
     const snapshot = payload.monitor_snapshot || {};
+    if (profileId && snapshot.selected_printer?.profile_id !== profileId) return false;
     return payload.tool === "printer.status" || snapshot.tool === "printer.status";
   }).sort((a, b) => eventTimestampMs(b, 0) - eventTimestampMs(a, 0))[0];
   if (currentEvent) return currentEvent;
-  return runId ? null : latestRuntimeEvent([/printer/, /slicer/, /gcode/, /specimen/]);
+  return runId || profileId ? null : latestRuntimeEvent([/printer/, /slicer/, /gcode/, /specimen/]);
 }
 
 function printerMonitorBridgeStatus(snapshot, event) {
@@ -18909,10 +18966,13 @@ function liveSpecimenAgentWorking(session = liveLastSession) {
 
 async function refreshLivePrinterMonitorStatus(session = liveLastSession, options = {}) {
   if (window.AX4LABReplay) return null;
+  const fleet = window.AXPrinterFleet;
+  const profile = fleet?.primary(session?.state);
+  const query = profile ? "&profile_id=" + encodeURIComponent(profile) : "";
   const permission = options.connectionTest ? "printer.connection_test" : "printer.monitor";
   const permitted = () => !window.AX4LABLivePresentation || window.AX4LABLivePresentation.permits(
     "specimen",permission,liveSelectedAgent,liveCurrentView,liveReportPage);
-  if (!permitted()) return null;
+  if (!permitted() || fleet?.secondary(session?.state)) return null;
   const scope = typeof liveScopeKey === "function" ? liveScopeKey(session) : null;
   if (livePrinterMonitorInFlight) return livePrinterMonitorInFlight;
   if (!options.force && Date.now() - livePrinterMonitorLastRefresh < 2000) return null;
@@ -18920,8 +18980,10 @@ async function refreshLivePrinterMonitorStatus(session = liveLastSession, option
   const requestedRunId = liveCurrentRunId();
   livePrinterMonitorInFlight = (async () => {
     try {
-      const status = await fetchJsonOrThrowWithTimeout("/api/printer/status?mode=live&emit=1", {}, 15000);
+      const status = await fetchJsonOrThrowWithTimeout("/api/printer/status?mode=live&emit=1" + query, {}, 15000);
       if (!permitted() || requestedRunId !== liveCurrentRunId() || (scope !== null && scope !== liveScopeKey())) return null;
+      if (fleet?.secondary(liveLastSession?.state) || profile !== fleet?.primary(liveLastSession?.state)
+          || (profile && status.selected_printer?.profile_id !== profile)) return null;
       applyLivePrinterMonitorStatus(status, requestedRunId);
       renderLiveRuntime(liveLastSession);
       return status;
@@ -18937,14 +18999,20 @@ async function refreshLivePrinterMonitorStatus(session = liveLastSession, option
 async function refreshLivePrinterVideoStatus() {
   if (typeof window !== "undefined" && (window.AX4LABReplay || (window.AX4LABLivePresentation &&
       !window.AX4LABLivePresentation.permits("specimen","printer.monitor",liveSelectedAgent,liveCurrentView,liveReportPage)))) return null;
+  const fleet = globalThis.window?.AXPrinterFleet;
+  if (fleet?.secondary(liveLastSession?.state)) return null;
+  const profile = fleet?.primary(liveLastSession?.state);
+  const query = profile ? "&profile_id=" + encodeURIComponent(profile) : "";
   const scope = typeof liveScopeKey === "function" ? liveScopeKey() : null;
   if (livePrinterVideoStatusInFlight?.scope === scope) return livePrinterVideoStatusInFlight.promise;
   const request = {scope};
   livePrinterVideoStatusInFlight = request;
   request.promise = (async () => {
     try {
-      const result = await fetchJsonOrThrowWithTimeout("/api/printer/video-status?assigned=1", {}, 15000);
+      const result = await fetchJsonOrThrowWithTimeout("/api/printer/video-status?assigned=1" + query, {}, 15000);
       if (request !== livePrinterVideoStatusInFlight || (scope !== null && scope !== liveScopeKey())) return null;
+      if (fleet?.secondary(liveLastSession?.state) || profile !== fleet?.primary(liveLastSession?.state)
+          || (profile && result.selected_printer?.profile_id !== profile)) return null;
       return result;
     } catch (err) {
       return {

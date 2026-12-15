@@ -32,6 +32,16 @@ def test_measured_transfer_replaces_slicer_for_analysis(tmp_path):
     from experiments import transfer_mass as tm
     state, rows, _ = physical()
     tm.seal(state, tmp_path, rows[:3], rows[3:])
+    from app.workcell_display import project
+    from utils.utm_clear_cycle import scope
+    state.run_metadata["utm_verifications"] = dict(scope(state), verification_1={"confirmed": True})
+    assert project(state)["verified"] is True
+    assert project(state)["mass_g"] == 12.5
+    assert "session_id" not in str(project(state))
+    state.loop_count += 1
+    assert project(state).get("mass_g") is None
+    assert not project(state).get("verified")
+    state.loop_count -= 1
     assert tm.require(state, tmp_path)["mass_g"] == pytest.approx(12.5)
     agent = AnalysisAgent()
     geometry = agent._specimen_geometry(state)

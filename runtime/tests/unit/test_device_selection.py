@@ -62,7 +62,11 @@ def test_rs_variants(tmp_path):
 
 def test_real_robot_with_fixture_reference_remains_selectable(tmp_path):
     client, _ = local_client(tmp_path)
-    assert change(client, "robot", RS).status_code == 200
+    from app.device_selection import saved_robot
+    paths = NS(memory_root=tmp_path)
+    old = saved_robot(paths)
+    assert change(client, "robot", RS).json()["roles"]["robot"]["policy_matches"]
+    assert saved_robot(paths) == old
     assert change(client, "robot", "robotis_omx_ai").status_code == 200
     assert change(client, "robot", "fake").status_code == 422
 
