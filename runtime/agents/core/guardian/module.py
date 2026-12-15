@@ -5,10 +5,13 @@ from pathlib import Path
 
 from agents.core.guardian.agent import GuardianAgent
 from agents.core.guardian.presentation import REPORT_PROFILE, project_guardian_report
-from agents.module_contract import AgentModule
+from agents.module_contract import AgentModule, OwnerContract
 
 
 CORE_MODULE = AgentModule(
+    owner=OwnerContract(metadata=("guardian_gates", "incident_records"),
+                        state_fields=("latest_observations", "latest_analysis",),
+                        standalone_decisions=False),
     module_id="guardian",
     agent_name="guardian_agent",
     version="1.0.0",

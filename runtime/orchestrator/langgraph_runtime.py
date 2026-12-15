@@ -77,7 +77,7 @@ from policies.guardian_gate import gate_blocks_execution, guardian_gate, tool_re
 from policies.guardian_condition import guardian_review_hold
 from policies.retry_policy import bump_retry, should_retry
 from policies.safe_stop_policy import safe_stop_reason
-from policies.validation_policy import validate_agent_output
+from policies.validation_policy import validate_bound_output
 from reporting.bo_visualization_artifacts import write_bo_visualization_artifacts
 from utils.active_cam_artifact import apply_active_cam_artifact_update
 from utils.utm_completion_artifact import apply_utm_completion_artifact_update
@@ -2701,6 +2701,9 @@ class LangGraphRunLoop:
                         return
                     step_ctx = self._context_for_stage(stage, active_internal_step=step)
                     result = await self._agent_registry.get(step_agent_name).run(self._state, step_ctx)
+                    ok, reason = validate_bound_output(self._agent_registry, step_agent_name, result.data)
+                    if not ok:
+                        raise ValueError(reason)
                     result_data = result.data
                     summary = result.summary
                     stage_results[step_id] = result_data
@@ -3082,6 +3085,9 @@ class LangGraphRunLoop:
                     result = await self._agent_registry.get(agent_name).run(
                         self._state, self._context_for_owner(agent_name, stage)
                     )
+                    ok, reason = validate_bound_output(self._agent_registry, agent_name, result.data)
+                    if not ok:
+                        raise ValueError(reason)
             except Exception as exc:
                 await self._emit(
                     event_type="module_pre_step_failed",
@@ -3560,7 +3566,7 @@ class LangGraphRunLoop:
                 gate_payload = {}
             if result.success is False:
                 gate_payload.setdefault("failure_code", "AGENT_RESULT_FAILED")
-            ok, validation_msg = validate_agent_output(stage.value, result_data)
+            ok, validation_msg = validate_bound_output(self._agent_registry, agent_name, result_data, stage=stage.value)
             if not ok:
                 gate_payload["failure_code"] = "CONTRACT_SCHEMA_INVALID"
                 existing_blockers = gate_payload.get("blocking_reasons")

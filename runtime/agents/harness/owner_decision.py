@@ -88,6 +88,12 @@ class OwnerDecision:
         settings = getattr(ctx, "owner_decision_settings", None)
         self.settings = settings(owner) if active and callable(settings) else None
         self.native = bool(self.settings and self.settings.enabled and self.settings.tool_protocol == "native")
+        self.contract = None
+        if self.native:
+            from agents.module_discovery import installed_contracts
+            self.contract = installed_contracts().get(owner)
+            if self.contract is None:
+                raise ValueError("Unknown native decision owner")
         if state is None and self.native and callable(getattr(ctx, "owner_decision_state", None)):
             state = ctx.owner_decision_state()
         self.state, self.identity, self.valid = state, _state_identity(state), valid
@@ -137,9 +143,17 @@ class OwnerDecision:
         for name, tool in logical.items():
             types = {str: "string", int: "integer", float: "number", bool: "boolean",
                      dict: "object", list: "array", type(None): "null"}
-            fields = {k: ({"type": types[type(v)], "enum": [v]} if exact else _field(tool, k, v))
-                      for k, v in offered[tool].items()}
-            required = set(fields) - _OPTIONAL.get(tool, set())
+            model = dict(self.contract.native_inputs).get(tool)
+            if model and not exact:
+                schema = model.model_json_schema()
+                fields = schema["properties"]
+                if fields.keys() != offered[tool].keys() or "$defs" in schema:
+                    raise ValueError("Offered arguments differ from installed flat schema")
+                required = set(schema.get("required", ()))
+            else:
+                fields = {k: ({"type": types[type(v)], "enum": [v]} if exact else _field(tool, k, v))
+                          for k, v in offered[tool].items()}
+                required = set(fields) - _OPTIONAL.get(tool, set())
             if tool == "search_knowledge" and "markdown" not in fields.get("corpus", {}).get("enum", ("markdown",)):
                 # Omitting the corpus implies markdown, which is not always in scope.
                 required.add("corpus")
@@ -188,7 +202,11 @@ class OwnerDecision:
             envelope["reason"] = fields.pop("reason", None)
         if refs is not None:
             envelope["evidence_refs"] = fields.pop("evidence_refs", None)
-        if fields.keys() - offered[tool].keys() or (offered[tool].keys() - fields.keys()) - _OPTIONAL.get(tool, set()):
+        if tool in dict(self.contract.native_inputs):
+            self.contract.check_arguments(tool, fields)
+            if exact and json.dumps(fields, sort_keys=True) != json.dumps(offered[tool], sort_keys=True):
+                raise ValueError("Changed frozen owner arguments")
+        elif fields.keys() - offered[tool].keys() or (offered[tool].keys() - fields.keys()) - _OPTIONAL.get(tool, set()):
             raise ValueError("Invalid native owner arguments")
         if options:
             envelope["option_id"] = tool

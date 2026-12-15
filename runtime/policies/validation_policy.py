@@ -30,6 +30,26 @@ _REQUIRED_KEYS: dict[str, tuple[str, ...]] = {
 }
 
 
+def validate_bound_output(registry, agent_name, payload, *, stage=None):
+    """The installed agent can add constraints but cannot relax stage policy."""
+    if stage is not None:
+        ok, message = validate_agent_output(stage, payload)
+        if not ok:
+            return False, message
+    resolve = getattr(registry, "module_for_agent", None)
+    module = resolve(agent_name) if callable(resolve) else None
+    contract = module.owner if module else None
+    if contract and contract.validate_result:
+        from copy import deepcopy
+        try:
+            accepted = isinstance(payload, dict) and contract.validate_result(deepcopy(payload)) is True
+        except Exception:
+            accepted = False
+        if not accepted:
+            return False, "Installed owner rejected its result"
+    return True, "ok"
+
+
 def validate_agent_output(stage: str, payload: dict[str, object]) -> tuple[bool, str]:
     """Validate required payload keys for selected stages."""
     if stage == "equipment" and "equipment_workflow_failure" in payload:

@@ -4,10 +4,12 @@ from pathlib import Path
 
 from agents.analysis.agent import AnalysisAgent
 from agents.analysis.presentation import REPORT_PROFILE, project_analysis_report
-from agents.module_contract import AgentModule
+from agents.module_contract import AgentModule, OwnerContract
 
 
 ANALYSIS_MODULE = AgentModule(
+    owner=OwnerContract(metadata=("equipment_result", "utm_result"),
+                        state_fields=("latest_observations",)),
     module_id="analysis",
     agent_name="analysis_agent",
     version="1.0.0",

@@ -2,11 +2,13 @@
 import json
 from pathlib import Path
 
-from agents.module_contract import AgentModule
+from agents.module_contract import AgentModule, OwnerContract
 from agents.manipulation.agent import ManipulationAgent
 from agents.manipulation.presentation import REPORT_PROFILE, project_manipulation_report
 
 MANIPULATION_MODULE = AgentModule(
+    owner=OwnerContract(metadata=("specimen_result", "vision_result"),
+                        state_fields=("latest_observations",)),
     module_id="manipulation", agent_name="manipulation_agent", version="1.0.0", factory=ManipulationAgent,
     project_report=project_manipulation_report, frontend_root=Path(__file__).parent / "frontend",
     descriptor_json=json.dumps({

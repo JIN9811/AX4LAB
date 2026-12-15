@@ -24,7 +24,7 @@ async def test_chat_authors_native_graph_then_revises_without_activation(monkeyp
     monkeypatch.setattr(main, "controller", c)
     c.prepare_live_gui()
     session = c._planning_session_id
-    prompt1 = "압축 시험의 최대 힘을 조건별 3회 비교하는 경로를 설계해 줘. 분석 뒤 바로 끝내."
+    prompt1 = "압축 시험의 최대 힘을 조건별 3회 비교하는 경로를 설계해 줘. 분석 뒤 검토하고 끝내."
     prompt2 = "분석 뒤 지식 정리 단계를 추가해 줘."
     question = "왜 측정 조건을 같게 두나요?"
     model_calls = []
@@ -35,38 +35,37 @@ async def test_chat_authors_native_graph_then_revises_without_activation(monkeyp
         op = packet["operation"]
         model_calls.append(op)
         if op == "classify_chat_request":
-            result = {"intent":"design_experiment_route", "pending_id":None, "reason":"실험 계획을 편집하는 요청입니다."}
-        elif op == "author_experiment_route":
-            extra = packet["request"] != prompt1
-            stages = ["idle","equipment","analysis"] + (["knowledge"] if extra else []) + ["complete"]
-            result = {"kind":"plan","language":"ko","summary":"압축 최대하중을 비교합니다.","graph_id":"utm_test_flow",
-                      "steps":[{"stage":s,"purpose":f"{s} 실험 계획 검토"} for s in stages],
-                      "protocol":{"question":"두 시편의 압축 최대 힘은 얼마인가?","factors":["시편"],
-                                  "comparison":"조건별 독립 시편 비교","sampling":"시편당 최대 힘 1건",
-                                  "replicates":3,"limitations":["모의 실험 계획"],
-                                  "endpoints":[{"metric":"peak_force_n","unit":"N","stage":"analysis"}]}}
-        elif op == "author_ide_graph":
+            revising = bool(packet["pending_id"])
+            result = {"intent": "revise_route_draft" if revising else "infer_experiment_route",
+                      "pending_id": packet["pending_id"], "reason": "실험 계획을 편집하는 요청입니다."}
+        elif op == "interpret_experiment_behavior":
+            result = {"kind": "protocol_only", "language": "ko", "examples": [],
+                      "explanation": "압축 시험의 절차와 종료 단계를 검토합니다."}
+        elif op == "amend_experiment_graph":
+            raise RuntimeError("No additional response recorded")
+        elif op in {"infer_experiment_graph", "revise_experiment_graph"}:
+            from tests.unit.test_inverse_live import proposal
             if not gate.is_set():
                 gate.set()
                 await release.wait()
-            extra = packet["request"] != prompt1
-            actions = [{"op":"add_node","stage":"equipment","purpose":"시편 압축 곡선을 얻는다."},
-                       {"op":"add_node","stage":"analysis","purpose":"최대 힘을 비교한다."}]
-            if extra:
-                actions += [{"op":"add_node","stage":"knowledge","purpose":"비교 결과를 자료로 정리한다."}]
-            actions += [{"op":"connect","source":"idle","target":"equipment","reason":"시편 확인 후 시험한다."},
-                        {"op":"connect","source":"equipment","target":"analysis","reason":"측정 뒤 분석한다."}]
-            if extra:
-                actions += [{"op":"connect","source":"analysis","target":"knowledge","reason":"분석 근거를 기록한다."},
-                            {"op":"connect","source":"knowledge","target":"complete","reason":"기록 후 종료한다."}]
-            else:
-                actions += [{"op":"connect","source":"analysis","target":"complete","reason":"이번 비교는 분석으로 완료된다."}]
-            if broken_edit:
-                actions[-1]["target"] = "unregistered_target"
-            result = {"title":"압축 최대 힘 비교","actions":actions}
+            result = proposal("fixed")
+            result["protocol"].update(replicates=3, sampling="각 조건별 시편 3회 측정", limitations=["압축 비교"])
+            result["summary"] = result["graph_edit"]["title"] = "압축 최대 힘 비교"
+            if op == "revise_experiment_graph":
+                from tests.unit.test_operator_guided_build import branch
+                stage = {"stage": "knowledge", "purpose": "분석 결과를 보존한다."}
+                target = "unregistered_target" if broken_edit else "guardian"
+                result = {"kind": "revise", "changes": [
+                    {"op": "node", **stage},
+                    {"op": "outbound", "source": "analysis", "routes": [branch("knowledge", "기록", default=True)]},
+                    {"op": "outbound", "source": "knowledge", "routes": [branch(target, "검토", default=True)]},
+                    {"op": "itinerary", "steps": [0, 1, 2, stage, 3, 4]}],
+                    "goals": [{"quote": packet["request"], "changes": [0, 1, 2, 3], "reason": "분석 뒤 결과를 기록한다."}]}
         else:
             raise AssertionError(op)
-        return SimpleNamespace(text=json.dumps(result,ensure_ascii=False),model="recorded-graph-designer",raw={})
+        return SimpleNamespace(text=json.dumps(result,ensure_ascii=False), model="recorded-graph-designer",
+            raw={"ax4lab_delivery": {"provider": "vllm", "endpoint": "endpoint:local-main",
+                                    "model": "recorded-graph-designer", "response_id": "fixture-replay"}})
     monkeypatch.setattr(AgentContext,"complete",model)
     def forbidden(*a, **kw):
         pytest.fail("Graph authoring attempted to dispatch or execute.")
@@ -83,7 +82,11 @@ async def test_chat_authors_native_graph_then_revises_without_activation(monkeyp
         baseline=(await client.get("/api/graphs/utm_test_flow")).json()
         task=asyncio.create_task(send(prompt1))
         try:
-            await asyncio.wait_for(gate.wait(), 8)
+            waiter = asyncio.create_task(gate.wait())
+            done, _ = await asyncio.wait((waiter, task), timeout=12, return_when=asyncio.FIRST_COMPLETED)
+            if waiter not in done:
+                waiter.cancel()
+                pytest.fail(f"Authorship never started: {model_calls}, {task.result().get('message') if task.done() else 'timeout'}")
             active=await view("pending")
             assert active.status_code == 202 and active.json()["status"]=="authoring_graph"
         finally:
@@ -94,12 +97,12 @@ async def test_chat_authors_native_graph_then_revises_without_activation(monkeyp
         first=pending["request"]["draft"]
         response=await view(first["digest"]); assert response.status_code==200,response.text
         native=response.json()
-        graph=native["ide_edit"]["graph"]
-        assert graph["transitions"]["analysis"]=="complete"
-        assert not any(n["stage"]=="knowledge" for n in graph["nodes"])
-        assert first["ide_edit"]["graph_digest"]==native["ide_edit"]["graph_digest"]
-        assert "graph" not in first["ide_edit"] and "action_bindings" not in first["ide_edit"]
-        assert len(native["ide_edit"]["action_bindings"]) == len(native["ide_edit"]["actions"])
+        assert native["compilation_status"] == "compiled", native.get("holds")
+        graph=native["authored_graph"]
+        assert graph["itinerary"] == ["idle", "equipment", "analysis", "guardian", "complete"]
+        assert graph == first["authored_graph"] and graph["execution_enabled"] is False
+        assert graph["program_digest"] == first["inverse_design"]["program_digest"]
+        assert native["actions"] == first["inverse_design"]["program"]["actions"]
         assert (await view(first["digest"],"foreign-session")).status_code==409
         assert main.controller._planning_session_id==session
         changed=await send(prompt2,pending["pending_id"])
@@ -109,21 +112,22 @@ async def test_chat_authors_native_graph_then_revises_without_activation(monkeyp
         edited=second["request"]["draft"]
         assert edited["parent_digest"]==first["digest"]
         fresh=await view(edited["digest"]); assert fresh.status_code==200,fresh.text
-        assert fresh.json()["ide_edit"]["graph"]["transitions"]["analysis"]=="knowledge"
+        assert fresh.json()["authored_graph"]["itinerary"][-4:] == ["analysis", "knowledge", "guardian", "complete"]
         assert (await client.get("/api/graphs/utm_test_flow")).json()==baseline
         broken_edit=True
         assert not (await send(question,second["pending_id"]))["ok"]
         assert (await view(edited["digest"])).status_code==200
         data=json.loads((c._deps.run_root/CHECKPOINT).read_text())
-        assert data["pending"]==second and "graph" not in data["pending"]["request"]["draft"]["ide_edit"]
+        assert data["pending"] == second and not edited["authored_graph"]["execution_enabled"]
         restored=MainController(c._deps)
         restored._state.mode=c._state.mode
         restored.restore_live_research(session)
         monkeypatch.setattr(main,"controller",restored)
         reopened=await view(edited["digest"]); assert reopened.status_code==200,reopened.text
-        assert reopened.json()["ide_edit"]==fresh.json()["ide_edit"]
+        assert reopened.json()["authored_graph"] == fresh.json()["authored_graph"]
         assert not c._run_task and not c._planning_handoff_task and not c._state.run_metadata.get("runtime_approvals")
-        assert model_calls.count("author_ide_graph")==3
+        assert model_calls.count("infer_experiment_graph") == 1
+        assert model_calls.count("revise_experiment_graph") >= 2
         if path:=os.getenv("AX4LAB_IDE_CAPTURE"):
             dest=Path(path).parent
             (dest/"agent-route.json").write_text(json.dumps({"session_id":session,"digest":first["digest"],

@@ -143,8 +143,8 @@ class AgentContext:
 
     def owner_task_binding(self, owner):
         """Base-context direct graph calls keep their normal tool and model routes."""
-        if self.paths is None or owner not in {"design", "specimen", "vision", "manipulation",
-                "equipment", "analysis", "knowledge", "bo", "orchestrator", "guardian"}:
+        from agents.module_discovery import installed_contracts
+        if self.paths is None or owner not in installed_contracts():
             return None
         from graphs import load_module_config
         modules = self.paths.runtime_root / "graphs/modules"
@@ -160,8 +160,9 @@ class AgentContext:
         from graphs import load_module_config
         if self.paths is None:
             return None  # No installation was bound to this standalone context.
-        if owner not in {"orchestrator", "knowledge", "specimen", "vision", "manipulation",
-                         "equipment", "analysis", "bo"}:
+        from agents.module_discovery import installed_contracts
+        contract = installed_contracts().get(owner)
+        if contract is None or not contract.standalone_decisions:
             raise ValueError("Unknown standalone decision owner")
         config = load_module_config(self.paths.runtime_root / "graphs/modules" / owner / "module.yaml")
         if config.id != owner:

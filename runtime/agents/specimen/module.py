@@ -2,11 +2,12 @@
 import json
 from pathlib import Path
 
-from agents.module_contract import AgentModule
+from agents.module_contract import AgentModule, OwnerContract
 from agents.specimen.agent import SpecimenMakingAgent
 from agents.specimen.presentation import REPORT_PROFILE, project_specimen_report
 
 SPECIMEN_MODULE = AgentModule(
+    owner=OwnerContract(metadata=("design_handoff_packet", "design_report")),
     module_id="specimen", agent_name="specimen_agent", version="1.0.0",
     factory=SpecimenMakingAgent, project_report=project_specimen_report,
     frontend_root=Path(__file__).parent / "frontend",
