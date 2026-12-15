@@ -53153,6 +53153,46 @@
   "source_maintenance": {
     "base_revision": "e3f1fdb4c083599758fdc2cb7d163d58f3d16452",
     "files": {
+      "runtime/app/device_selection.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "93b31664e57fdab54c3acc2074a8e9c66b0edd092d9693f0d6a382df61a42cff",
+          "size": 6554,
+          "mode": "100644"
+        }
+      },
+      "runtime/experiments/device_selection.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "08067ed707cd1fd65687fe2f2ad8f96a7053777bee71b53b351077a145eb7d55",
+          "size": 693,
+          "mode": "100644"
+        }
+      },
+      "runtime/tests/unit/test_device_selection.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "15f49a9ebfbe3b9a9eb2ea6c65aed0373a8e743b0071dede4f48912ff1f5dd0a",
+          "size": 4143,
+          "mode": "100644"
+        }
+      },
+      "system/plans/2026-12-15-experiment-device-selection.md": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "8c42f360eb0bfaa2e2f10f8fbcf8d241934a44ac63ee8db0ae43ab81a30fa007",
+          "size": 5091,
+          "mode": "100644"
+        }
+      },
+      "system/specs/2026-12-15-experiment-device-selection-design.md": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "a103cf9945b120674bb668f857a471322b6f8f8667aa1e1da8d2974efa22189c",
+          "size": 2211,
+          "mode": "100644"
+        }
+      },
       "runtime/experiments/api.py": {
         "previous_identity": {
           "sha256": "0fbbf4eedbdd474fc6596c9c771be9732905ea4ea53af2d9267473a23a81d468",
@@ -55884,8 +55924,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "2b51efbb34e661c1b0b23c1154071c106816376b52c2f2026b1030e036d53277",
-          "size": 956110,
+          "sha256": "f6afe300e9cd81f0a8333624ce72ba63ac4cb385ca815fca9526edf029bff3fa",
+          "size": 957127,
           "mode": "100644"
         }
       },
@@ -56844,8 +56884,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "627e2f97a5eebd524ab17c389abdadf2aacaab19cd44363136196f9e84b9afb3",
-          "size": 13667,
+          "sha256": "b247252663d957522159e0e9ea2c4e9146334e97958789a46845e8dd3fa123a5",
+          "size": 13809,
           "mode": "100644"
         }
       },

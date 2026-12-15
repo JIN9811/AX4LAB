@@ -14146,6 +14146,35 @@ def _equipment_profile_state(profile_id: str) -> dict[str, object]:
     }
 
 
+from app.device_selection import ensure_idle as _selection_idle, register as _register_experiment_devices
+
+
+def _equipment_jobs_busy():
+    return bool(_EQUIPMENT_AGENTIC_ACTIVE_PROFILES or _EQUIPMENT_CONSOLE_ACTIVE_PROFILES
+                or _EQUIPMENT_SKILL_AUTHORING_THREADS or _EQUIPMENT_SKILL_DEPLOYMENT_THREADS)
+
+
+def _experiment_devices_busy():
+    with _EQUIPMENT_AGENTIC_RUN_GUARD:
+        if _equipment_jobs_busy():
+            return True
+    return any(bridge._latest_active_session(workflow)
+               for bridge in (_lerobot_bridge(), _registered_lerobot_bridge()) if bridge is not None
+               for workflow in ("teleoperate", "record", "rollout", "replay"))
+
+
+def _experiment_press_paired(key):
+    status = _equipment_bridge(profile_id=key).connection_status()
+    return any(row.get("candidate_alias") == status.get("selected_candidate") and row.get("token_configured")
+               for row in status.get("candidates", []))
+
+
+_register_experiment_devices(
+    app, lambda: controller, lambda: _lerobot_bridge().profiles_list()["profiles"],
+    lambda: _fleet_editor().fleet_payload(), _experiment_devices_busy, _experiment_press_paired,
+)
+
+
 @app.get("/api/equipment/profiles")
 async def get_equipment_profiles() -> dict[str, object]:
     """List registered equipment profiles without exposing bridge secrets."""
@@ -14169,9 +14198,9 @@ async def create_equipment_profile(req: EquipmentProfileCreateRequest) -> dict[s
 @app.post("/api/equipment/profiles/{profile_id}/apply")
 async def apply_equipment_profile(profile_id: str, req: EquipmentProfileApplyRequest) -> dict[str, object]:
     """Persist the chosen device, never execute equipment or retarget an active run."""
+    _selection_idle(controller)
     with _EQUIPMENT_AGENTIC_RUN_GUARD:
-        if (controller.snapshot().get("is_running") or _EQUIPMENT_AGENTIC_ACTIVE_PROFILES or _EQUIPMENT_CONSOLE_ACTIVE_PROFILES
-                or _EQUIPMENT_SKILL_AUTHORING_THREADS or _EQUIPMENT_SKILL_DEPLOYMENT_THREADS):
+        if _equipment_jobs_busy():
             raise HTTPException(status_code=409, detail="Apply is unavailable while a run or equipment job is active")
         try:
             _equipment_profile_registry().get(profile_id)

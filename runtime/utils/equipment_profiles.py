@@ -92,6 +92,10 @@ class EquipmentProfileStore:
             data["profiles"].append({"profile_id": profile_id, "label": clean, **identity})
         return EquipmentProfileRegistry.default(memory_root=self.root).get(profile_id)
 
+    def edit_selection(self):
+        """Serialize experiment choices alongside workspace Apply and deletion."""
+        return self._edit()
+
     def apply(self, profile_id: str) -> None:
         with self._edit() as data:
             EquipmentProfileRegistry.default(memory_root=self.root).get(profile_id)
