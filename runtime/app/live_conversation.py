@@ -18,6 +18,8 @@ from app import system_changes as changes
 from app.chat_attachment import AttachmentInput, decode
 from app.chat_attachment_routes import chat_options
 from app.chat_evidence import local_evidence
+from app.device_selection import Change as DeviceChange
+from app.device_conversation import device_reply
 from backends.chat_cards import CHAT_CARD_REQUEST, COMPAT_PROMPT, Lookup, chat_result, compatible_result
 from knowledge.chat_research import PAPERS, PUBLIC, compare_run, public_terms, search_policy, search_public, valid_query
 from knowledge.credential_guard import admit_credential_free_text
@@ -60,6 +62,10 @@ class MemoryRequest(Scope):
     confirmed: bool = False
     record_id: str = Field(default="", max_length=64)
     expected_revision: int | None = None
+
+
+class DeviceApproval(Scope):
+    change: DeviceChange
 
 
 class Approval(Scope):
@@ -387,6 +393,9 @@ def register(router: APIRouter, get_owner):
                 for item in turn.history:
                     admit_credential_free_text(item.question)
                     admit_credential_free_text(item.answer)
+                device_view = device_reply(request, turn)
+                if device_view is not None:
+                    return device_view
                 if turn.lookup is not None:
                     if system or turn.attachment or turn.public_question:
                         raise HTTPException(422, "Lookup is available only in text Chat.")
@@ -445,6 +454,13 @@ def register(router: APIRouter, get_owner):
                 raise HTTPException(422, "Check your message and attachment. Do not send credentials.") from None
             except (OSError, subprocess.SubprocessError):
                 raise HTTPException(503, "Source checkout or isolated checks unavailable.") from None
+
+    @router.post("/api/planning/chat/devices/apply")
+    async def apply_devices(request: Request, approval: DeviceApproval):
+        from app.device_selection import local
+        local(request)
+        check(get_owner(), request, approval, system=True)
+        return request.app.state.experiment_devices.apply(approval.change)
 
     @router.post("/api/planning/chat/apply")
     async def apply_review(request: Request, approval: Approval):

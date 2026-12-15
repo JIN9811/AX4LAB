@@ -744,8 +744,8 @@
             window.LiveThreads.compact(thread.history,message)})});
       if (destination !== scope || thread !== threads[current]) return;
       if (!data.answer) throw new Error('Empty response. Try again.');
-      if (current === 'chat') window.ORCReview?.offer(outgoing, message);
-      if (current === 'chat' && !data.source) window.setLiveOrchestratorReady?.(true);
+      if (current === 'chat' && !data.device_summary) window.ORCReview?.offer(outgoing, message);
+      if (current === 'chat' && !data.source && !data.device_summary) window.setLiveOrchestratorReady?.(true);
       file?.sent();
       if (choice) source.value = '';
       thread.draft = '';
@@ -757,11 +757,20 @@
       const suggestion = current === 'chat' && !file && data.card;
       const context = suggestion ? data.answer + '\n' + JSON.stringify(suggestion.kind === 'clarify'
         ? {missing:suggestion.missing} : suggestion) : data.answer;
-      thread.history.push({question:message,answer:context});
+      if (!data.device_summary) thread.history.push({question:message,answer:context});
       const follow = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
       const reply = entry(thread,'reply',data.answer);
       replyHeader(reply,data.answer,data.source,data.line);
       if (data.proposal) review(reply,data.proposal,destination);
+      if (current === 'system' && data.device_summary && data.device_review) {
+        const panel = element('div','conversation-review');
+        reply.append(panel);
+        window.AXExperimentDevices.render(panel, data.device_review, change => {
+          if (destination !== scope || current !== mode || thread !== threads[current] || !localSystem())
+            throw new Error('Session changed. Request a new review.');
+          return post('/devices/apply', {...destination, change});
+        });
+      }
       if (current === 'chat' && !file) showEvidence(reply,data,thread,destination,message);
       if (suggestion) {
         window.ORCReview?.suggest(reply, suggestion, text => {
@@ -775,7 +784,7 @@
         });
       }
       if (current === 'chat') {
-        const temporary = file || choice || data.evidence || data.handoff || data.search_offer;
+        const temporary = data.device_summary || file || choice || data.evidence || data.handoff || data.search_offer;
         if (temporary) historyStore.omitted();
         historyStore.change(temporary ? null : {question:message,answer:data.answer},true);
       }

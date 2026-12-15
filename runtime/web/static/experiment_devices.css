@@ -1,0 +1,42 @@
+#open-experiment-devices { font-size: 13px; line-height: 1.2; padding: 8px 12px; }
+#experiment-devices-dialog {
+  width:min(510px, 94vw); box-sizing:border-box; margin:auto; padding:22px;
+  background:#fff; color:var(--text); border:1px solid var(--line); border-radius:18px;
+  box-shadow:var(--shadow);
+}
+#experiment-devices-dialog::backdrop { background:rgba(10,25,50,.38); }
+#experiment-devices-dialog form, .experiment-picker > div {
+  display:flex; align-items:center; justify-content:space-between; gap:12px;
+}
+#experiment-devices-dialog h2 { font-size:19px; margin:0; }
+#experiment-devices-dialog form button {
+  color:var(--muted); background:none; font-size:24px; border:0; padding:0 6px; cursor:pointer;
+}
+.experiment-picker {
+  --pick-muted:#5a6883; --pick-line:#c9d4ed; --pick-accent:#174bc1; --pick-bg:#f7faff;
+  --pick-warning:#955000;
+  display:grid; grid-template-columns:minmax(0, 1fr); gap:10px; font-size:14px;
+  white-space:normal; overflow-wrap:anywhere; line-height:1.5;
+}
+.conversation-review .experiment-picker {
+  --pick-muted:#aec6dc; --pick-line:#35506a; --pick-accent:#75ddff; --pick-bg:#142437;
+  --pick-warning:#ffcc81; color-scheme:dark;
+}
+.experiment-picker label { flex:1; min-width:0; font-size:13px; font-weight:600; }
+.experiment-picker > div:has(select) { align-items:end; }
+.experiment-picker select, .experiment-picker button {
+  box-sizing:border-box; font:inherit; font-weight:500; border-radius:8px;
+  height:38px; padding:0 10px; border:1px solid var(--pick-line);
+}
+.experiment-picker select {
+  display:block; width:100%; margin-top:4px; color:inherit; background:var(--pick-bg);
+  text-overflow:ellipsis;
+}
+.experiment-picker button { cursor:pointer; background:#1b51cf; color:white; }
+.experiment-picker :disabled { opacity:.55; cursor:default; }
+.experiment-picker button:disabled { color:var(--pick-muted); background:var(--pick-bg); }
+.experiment-picker small { font-size:13px; color:var(--pick-muted); }
+.experiment-picker > div:has(strong) { border-top:1px solid var(--pick-line); margin-top:6px; padding-top:14px; }
+.experiment-picker a, .experiment-picker [role=status] { font-size:13px; color:var(--pick-accent); }
+.experiment-picker [role=status]:empty { display:none; }
+.experiment-picker .device-warning, .experiment-picker [role=status].device-warning { color:var(--pick-warning); }
