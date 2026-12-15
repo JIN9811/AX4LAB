@@ -9,7 +9,8 @@ import re
 
 PAGES = {"index", "runtime_ide", "planning", "live_canvas", "printer"}
 ROUTES = {
-    "app/main.py": {"/ide/live-canvas", "/api/live-canvas"},
+    "app/main.py": set(),
+    "app/routes/pages.py": {"/ide/live-canvas", "/api/live-canvas"},
     "app/live_threads.py": {"/api/planning/chat/threads"},
     "app/live_conversation.py": {"/api/planning/chat", "/api/planning/chat/apply"},
     "app/device_selection.py": {"/api/experiment/devices/capabilities"},
@@ -94,6 +95,23 @@ class Links(HTMLParser):
 
 def files(source):
     names = set(ROUTES) | EXTRA | {"distribution-files.json"}
+    for folder in ("app/control", "app/routes"):
+        names.update(path.relative_to(source).as_posix() for path in (source / folder).glob("*.py"))
+    names.update({
+        "orchestrator/gate_records.py",
+        "orchestrator/module_context.py",
+        "orchestrator/module_steps.py",
+        "orchestrator/runtime_payload.py",
+        "orchestrator/stage_admission.py",
+        "orchestrator/stage_artifacts.py",
+        "orchestrator/stage_bindings.py",
+        "orchestrator/stage_events.py",
+        "orchestrator/stage_results.py",
+        "policies/guardian_filters.py",
+        "policies/guardian_response.py",
+        "policies/guardian_risk.py",
+        "policies/guardian_signals.py",
+    })
     names.update(p.relative_to(source).as_posix() for p in (source / "web/static/live_gui_icons").glob("*.svg"))
     for page in PAGES:
         name = f"web/templates/{page}.html"

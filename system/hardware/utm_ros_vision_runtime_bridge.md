@@ -25,7 +25,7 @@ device_bridges/utm_runtime_bridge.py
 device_bridges/utm_state_observer.py
 mcp_tools/camera_tools.py
 app/bootstrap.py
-app/main.py
+app/routes/utm_camera.py
 configs/devices.yaml
 web/templates/index.html
 web/templates/vision_utm_device_bridge.html

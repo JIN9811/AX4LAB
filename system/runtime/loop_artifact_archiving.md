@@ -22,6 +22,9 @@ source_of_truth:
   - runtime/agents
   - runtime/app/bootstrap.py
   - runtime/app/main.py
+  - runtime/app/routes/run_records.py
+  - runtime/app/control/artifacts.py
+  - runtime/orchestrator/stage_artifacts.py
   - runtime/mcp_tools/tool_registry.py
   - runtime/orchestrator/langgraph_runtime.py
   - runtime/device_bridges/lerobot_bridge.py
@@ -77,8 +80,8 @@ results whose loop ownership is unknown.
   locator compatibility.
 - `agents/core/*/agent.py`, `agents/*/agent.py`, `mcp_tools/tool_registry.py`:
   agent-invocation and tool-call boundaries.
-- `orchestrator/langgraph_runtime.py`: stage events and derived Analysis/BO files.
-- `app/main.py`, `web/static/runtime_ide.js`, `web/static/planning.js`: existing
+- `orchestrator/stage_events.py` and `orchestrator/stage_artifacts.py`: stage events and derived Analysis/BO files.
+- `app/routes/run_records.py`, `web/static/runtime_ide.js`, `web/static/planning.js`: existing
   artifact API, filters, and saved-loop views.
 
 ## Storage and Identity

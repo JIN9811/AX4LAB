@@ -19,6 +19,11 @@ source_of_truth:
   - runtime/graphs/modules/guardian/module.yaml
   - runtime/graphs/modules/guardian/ui.yaml
   - runtime/policies/guardian_gate.py
+  - runtime/app/routes/guardian_status.py
+  - runtime/app/control/incidents.py
+  - runtime/policies/guardian_signals.py
+  - runtime/policies/guardian_risk.py
+  - runtime/policies/guardian_response.py
   - runtime/app/controller.py
   - runtime/app/main.py
 last_verified: 2026-12-08
@@ -117,7 +122,7 @@ This Reference does not claim that control presence proves safety effectiveness.
 - Agent: `agents/core/guardian/agent.py`
 - Module: `graphs/modules/guardian/module.yaml`
 - Policy: `policies/guardian_gate.py`
-- State/API aggregation: `app/controller.py`, `app/main.py`
+- State/API aggregation: `app/control/incidents.py`, `app/routes/guardian_status.py`
 
 ## Actual Role
 

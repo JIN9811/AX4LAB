@@ -1,5 +1,5 @@
 ---
-{"topic_id":"orchestrator-role","owner":"orchestrator_agent","source_refs":["system/agents/orchestrator_agent.md","system/runtime/test_mode.md"],"source_revision":{"system/agents/orchestrator_agent.md":"6831b39660b4939324c3fe1854a3f50d6520c53a036cf9ea1f76dfa5f1b64725","system/runtime/test_mode.md":"7b665c056656b0932a2bf381ec2bd13e03f645116ea4e144acb537ef8fa5ff05"},"verified_at":"2026-12-13T00:00:00+09:00","applicability":"Public AX4LAB reference: orchestrator-role","status":"reviewed"}
+{"topic_id":"orchestrator-role","owner":"orchestrator_agent","source_refs":["system/agents/orchestrator_agent.md","system/runtime/test_mode.md"],"source_revision":{"system/agents/orchestrator_agent.md":"57540321bba3cd1f779276351aa1f5001bdaef09e4c61f7962142cf10528cd03","system/runtime/test_mode.md":"800f5446fbc0efe4b82784a6d6e5a6db313a2ef3fbede4c64092f53e50627b7b"},"verified_at":"2026-12-16T00:00:00+09:00","applicability":"Public AX4LAB reference: orchestrator-role","status":"reviewed"}
 ---
 
 # Orchestrator Agent — Conversation and Coordination

@@ -208,15 +208,15 @@ DEVICE_BRIDGE_REQUIRED_SECTIONS = (
 DEVICE_BRIDGE_SOURCE_CONTRACTS = {
     "printer_fleet": (
         ("runtime/mcp_tools/printer_tools.py", 'registry.register("printer.prepare"'),
-        ("runtime/app/main.py", '@app.get("/api/printer/fleet")'),
+        ("runtime/app/routes/printer_fleet.py", '@app.get("/api/printer/fleet")'),
     ),
     "bambu_x2d": (
         ("runtime/device_bridges/printer_fleet/bridge.py", "class PrinterDeviceBridgeManager:"),
-        ("runtime/app/main.py", '@app.post("/api/printer/bambu-prestart-check")'),
+        ("runtime/app/routes/printer_slicing.py", '@app.post("/api/printer/bambu-prestart-check")'),
     ),
     "lerobot": (
         ("runtime/device_bridges/lerobot/tools.py", 'registry.register("lerobot.rollout.start"'),
-        ("runtime/app/main.py", '@app.post("/api/lerobot/rollout/start")'),
+        ("runtime/app/routes/lerobot.py", '@app.post("/api/lerobot/rollout/start")'),
     ),
     "windows_pyautogui": (
         (
@@ -227,11 +227,11 @@ DEVICE_BRIDGE_SOURCE_CONTRACTS = {
                 r'\1[ \t]+registry\.register\(f"equipment\.pyautogui\.\{name\}",'
             ),
         ),
-        ("runtime/app/main.py", '@app.post("/api/equipment/windows/run-program")'),
+        ("runtime/app/routes/windows_bridge.py", '@app.post("/api/equipment/windows/run-program")'),
     ),
     "utm_vision": (
         ("runtime/device_bridges/camera_vision/utm_runtime_bridge.py", "class UTMRuntimeProcessManager:"),
-        ("runtime/app/main.py", '@app.get("/api/equipment/utm-runtime/status")'),
+        ("runtime/app/routes/utm_camera.py", '@app.get("/api/equipment/utm-runtime/status")'),
     ),
     "base_simulator": (
         ("runtime/device_bridges/base_bridge.py", "class BaseBridge(ABC):"),
@@ -267,16 +267,16 @@ RUNTIME_IDE_REFERENCE_FIGURES = (
     "runtime_ide_03_observability_evidence_flow",
 )
 RUNTIME_IDE_SOURCE_CONTRACTS = (
-    ("runtime/app/main.py", '@app.get("/ide", response_class=HTMLResponse)'),
-    ("runtime/app/main.py", '@app.put("/api/graphs/{graph_id}")'),
-    ("runtime/app/main.py", '@app.post("/api/graphs/{graph_id}/dry-run")'),
-    ("runtime/app/main.py", '@app.post("/api/graphs/{graph_id}/run")'),
+    ("runtime/app/routes/pages.py", '@app.get("/ide", response_class=HTMLResponse)'),
+    ("runtime/app/routes/graph_editing.py", '@app.put("/api/graphs/{graph_id}")'),
+    ("runtime/app/routes/graph_editing.py", '@app.post("/api/graphs/{graph_id}/dry-run")'),
+    ("runtime/app/routes/graph_editing.py", '@app.post("/api/graphs/{graph_id}/run")'),
     (
-        "runtime/app/main.py",
+        "runtime/app/routes/run_records.py",
         '@app.post("/api/runs/{run_id}/approvals/{approval_id}/resolve")',
     ),
     (
-        "runtime/app/main.py",
+        "runtime/app/routes/run_records.py",
         '@app.get("/api/runs/{run_id}/artifact-file/{artifact_path:path}")',
     ),
     ("runtime/web/templates/runtime_ide.html", 'id="ide-run-live-confirm"'),

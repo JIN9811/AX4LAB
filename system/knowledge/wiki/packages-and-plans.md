@@ -1,5 +1,5 @@
 ---
-{"topic_id":"packages-and-plans","owner":"documentation","source_refs":["system/modularity.md"],"source_revision":{"system/modularity.md":"afd77b4528d7bb360d43e0e6f40ca6fed3c3859a8b801e6a92615fae853e732d"},"verified_at":"2026-12-13T00:00:00+09:00","applicability":"Public AX4LAB reference: packages-and-plans","status":"reviewed"}
+{"topic_id":"packages-and-plans","owner":"documentation","source_refs":["system/modularity.md"],"source_revision":{"system/modularity.md":"3cb179483250d0e252b02f2c4424ce95491cceeaa18566147fdf65f5a26cac1f"},"verified_at":"2026-12-16T00:00:00+09:00","applicability":"Public AX4LAB reference: packages-and-plans","status":"reviewed"}
 ---
 
 # Packages and Plans — Configuration and Ownership

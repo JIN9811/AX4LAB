@@ -87,7 +87,7 @@ The active BO contract owns initialization, variable domains, acquisition and su
 
 ## Source and verification
 
-- Input producer: `app/test_scenario.py`; conversation decisions: `app/planning_dialogue.py`; shared admission/transcript: `app/controller.py`.
+- Input producer: `app/test_scenario.py`; conversation decisions: `app/planning_dialogue.py`; shared admission/transcript: `app/control/contracts.py` and `app/control/transcript.py`.
 - Tests: `tests/unit/test_test_scenario_chat.py`, `tests/unit/test_controller_planning.py`, `tests/unit/test_utm_clear_cycle.py`.
 - Device-mode resolution: `utils/test_mode_execution_profiles.py`.
 - See [LangGraph runtime](langgraph_runtime.md).

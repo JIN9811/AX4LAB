@@ -15,6 +15,8 @@ source_of_truth:
   - runtime/agents/vision/frontend/live_report.js
   - runtime/agents/base_agent.py
   - runtime/orchestrator/langgraph_runtime.py
+  - runtime/app/routes/utm_camera.py
+  - runtime/app/control/interventions.py
   - runtime/backends/llm_backend.py
   - runtime/graphs/modules/vision/module.yaml
   - runtime/device_bridges/camera_vision/utm_runtime_bridge.py

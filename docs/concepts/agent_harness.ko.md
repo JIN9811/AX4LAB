@@ -10,6 +10,8 @@ source_of_truth:
   - runtime/graphs/configs/atr_closed_loop.yaml
   - runtime/graphs/modules/design/module.yaml
   - runtime/orchestrator/langgraph_runtime.py
+  - runtime/app/routes/run_control.py
+  - runtime/app/control/contracts.py
   - runtime/agents/design/decision.py
   - runtime/agents/design/execution.py
   - runtime/agents/harness/integration.py
@@ -80,7 +82,7 @@ supersedes: []
 - [런타임 초기화](../../runtime/app/bootstrap.py),
   [LLM 호출 조정기](../../runtime/backends/llm_lease.py),
   [엔드포인트 라우팅](../../runtime/backends/endpoint_routes.py)은 공용 실행 한도와
-  모델 요청 경로를 정합니다. [API 핸들러](../../runtime/app/main.py)와
+  모델 요청 경로를 정합니다. [API 등록](../../runtime/app/main.py), [실행 제어](../../runtime/app/routes/run_control.py)와
   [IDE 이벤트 필터](../../runtime/web/static/module_execution_editor.js)에서
   각 인터페이스가 어떤 기록을 보여주는지 확인할 수 있습니다.
 

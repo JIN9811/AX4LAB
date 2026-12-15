@@ -10,6 +10,8 @@ source_of_truth:
   - runtime/graphs/configs/atr_closed_loop.yaml
   - runtime/graphs/modules/design/module.yaml
   - runtime/orchestrator/langgraph_runtime.py
+  - runtime/app/routes/run_control.py
+  - runtime/app/control/contracts.py
   - runtime/agents/design/decision.py
   - runtime/agents/design/execution.py
   - runtime/agents/harness/integration.py
@@ -81,7 +83,8 @@ change experiment-stage order or grant device authority.
 - [Runtime bootstrap](../../runtime/app/bootstrap.py),
   [LLM lease](../../runtime/backends/llm_lease.py), and
   [endpoint routing](../../runtime/backends/endpoint_routes.py) define shared
-  capacity and model routing. [API handlers](../../runtime/app/main.py) and the
+  capacity and model routing. [API registration](../../runtime/app/main.py),
+  [run controls](../../runtime/app/routes/run_control.py) and the
   [IDE trace filter](../../runtime/web/static/module_execution_editor.js)
   define which surfaces expose which records.
 

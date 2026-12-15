@@ -100,7 +100,7 @@ def test_design_workspace_to_live_message_is_a_reviewable_pinned_input(actual_co
     import json
     import re
     from app import bootstrap
-    import app.controller as controller_module
+    import app.control.dialogue as controller_module
     from app.planning_dialogue import dialogue_for
     from workspaces.design.profile_reference import planning_draft
 

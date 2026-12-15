@@ -1,5 +1,5 @@
 ---
-{"topic_id":"vision-role","owner":"vision_agent","source_refs":["system/agents/vision_agent.md"],"source_revision":{"system/agents/vision_agent.md":"9d3623a8d9c7b2f394557ddfcdf14ce6c4f321a77192e81bfb157467c2adcbab"},"verified_at":"2026-12-13T00:00:00+09:00","applicability":"Public AX4LAB reference: vision-role","status":"reviewed"}
+{"topic_id":"vision-role","owner":"vision_agent","source_refs":["system/agents/vision_agent.md"],"source_revision":{"system/agents/vision_agent.md":"5617379ec351ce3c31826880c738b7a41fe9130b46aeccecbc45e93a6bf611fc"},"verified_at":"2026-12-16T00:00:00+09:00","applicability":"Public AX4LAB reference: vision-role","status":"reviewed"}
 ---
 
 # Vision Agent — Observation, Placement and Clearance

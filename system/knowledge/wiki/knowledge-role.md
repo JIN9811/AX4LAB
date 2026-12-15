@@ -1,5 +1,5 @@
 ---
-{"topic_id":"knowledge-role","owner":"knowledge_agent","source_refs":["system/agents/knowledge_agent.md","system/knowledge/wiki_memory.md"],"source_revision":{"system/agents/knowledge_agent.md":"15893fa45a36d0d25c495015ce20a9f7f4fa6b349580f30e4bfa7d64d9347739","system/knowledge/wiki_memory.md":"d295406dcd5e3e6152855faca5eece2fce11ceb36d805a3a1a09922a00ef7f1a"},"verified_at":"2026-12-13T00:00:00+09:00","applicability":"Public AX4LAB reference: knowledge-role","status":"reviewed"}
+{"topic_id":"knowledge-role","owner":"knowledge_agent","source_refs":["system/agents/knowledge_agent.md","system/knowledge/wiki_memory.md"],"source_revision":{"system/agents/knowledge_agent.md":"15893fa45a36d0d25c495015ce20a9f7f4fa6b349580f30e4bfa7d64d9347739","system/knowledge/wiki_memory.md":"da12ded5a60dd545948fd689fa52cc8c2ba8d0940351c9d402883eccbf376c20"},"verified_at":"2026-12-16T00:00:00+09:00","applicability":"Public AX4LAB reference: knowledge-role","status":"reviewed"}
 ---
 
 # Knowledge Agent — Source-Backed Context

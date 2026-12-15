@@ -8,7 +8,7 @@ agent references remain authoritative.
 ## Current Sources
 
 - `web/templates/planning.html`, `web/static/planning.js`, `web/static/styles.css`
-- `app/main.py`, `app/controller.py`, `app/planning_setup.py`
+- `app/main.py`, `app/routes/live_planning.py`, `app/control/setup.py`, `app/planning_setup.py`
 - [Agent References](../../../system/agents/README.md)
 - [Runtime IDE](../../../system/runtime/runtime_ide.md)
 

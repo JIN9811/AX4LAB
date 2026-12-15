@@ -1,5 +1,5 @@
 ---
-{"topic_id":"bo-role","owner":"bo_agent","source_refs":["system/agents/bo_agent.md"],"source_revision":{"system/agents/bo_agent.md":"7a84280d0d317523f6ffe442981c199ec0b1d1539465e8d79a7f405f7a9bf8b2"},"verified_at":"2026-12-13T00:00:00+09:00","applicability":"Public AX4LAB reference: bo-role","status":"reviewed"}
+{"topic_id":"bo-role","owner":"bo_agent","source_refs":["system/agents/bo_agent.md"],"source_revision":{"system/agents/bo_agent.md":"1fde7bb6d52c0fe5fa1a08b89b15dfd43926afdee53998e86c4674b7a36fdf04"},"verified_at":"2026-12-16T00:00:00+09:00","applicability":"Public AX4LAB reference: bo-role","status":"reviewed"}
 ---
 
 # Bayesian Optimization Agent — Initial and Next Designs

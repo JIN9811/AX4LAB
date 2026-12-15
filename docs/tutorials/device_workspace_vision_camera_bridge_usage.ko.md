@@ -10,6 +10,7 @@ source_of_truth:
   - runtime/web/templates/vision_utm_device_bridge.html
   - runtime/web/static/vision_utm_device_bridge.js
   - runtime/app/main.py
+  - runtime/app/routes/utm_camera.py
 last_verified: 2026-09-29
 verified_against: fcfba9f
 related_docs:

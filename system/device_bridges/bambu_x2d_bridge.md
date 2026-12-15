@@ -19,6 +19,8 @@ source_of_truth:
   - runtime/configs/devices.yaml
   - runtime/mcp_tools/printer_tools.py
   - runtime/app/main.py
+  - runtime/app/routes/printer_slicing.py
+  - runtime/app/routes/printer_start.py
   - runtime/utils/specimen_placement.py
   - runtime/utils/bambu_material_priority.py
   - runtime/web/static/printer.js

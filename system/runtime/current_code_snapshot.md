@@ -15,6 +15,10 @@ scope:
 summary: Reproducible snapshot of the routes, graph, workspaces, and runtime contracts, including Knowledge relation reconciliation.
 source_of_truth:
   - runtime/app/main.py
+  - runtime/app/routes/run_control.py
+  - runtime/app/routes/bridge_descriptors.py
+  - runtime/app/control/contracts.py
+  - runtime/orchestrator/module_steps.py
   - runtime/objectives/service.py
   - runtime/objectives/compiler.py
   - runtime/objectives/evaluator.py
@@ -208,20 +212,10 @@ path. Renderer profile behavior is covered by targeted module-template tests.
 artifact, GPU, documentation-baseline, and compatibility endpoints that do not
 fit the primary workspace prefixes.
 
-Historical source-size observations (not current counts and not API contracts):
-
-```text
-app/main.py: 15977 lines
-web/static/planning.js: 19446 lines
-web/static/styles.css: 25484 lines
-web/static/runtime_ide.js: 7659 lines
-web/static/module_management.js: 1592 lines
-web/static/knowledge.js: 407 lines
-web/static/knowledge.css: 439 lines
-graphs/configs/atr_closed_loop.yaml: 963 lines
-app/controller.py: 8871 lines
-orchestrator/supervisor.py: 1251 lines
-```
+To check the current core boundaries, start with [app registration](../../runtime/app/main.py),
+[controller composition](../../runtime/app/controller.py), [stage dispatch](../../runtime/orchestrator/langgraph_runtime.py)
+and the [Guardian gate](../../runtime/policies/guardian_gate.py). The [ownership table](agent_harness.md#source-of-truth)
+lists the modules that implement each responsibility.
 
 2026-08-08 Knowledge browser/runtime verification snapshot:
 
@@ -259,13 +253,13 @@ Historical browser audit results do not establish current feature availability.
 | Group | Primary source | Operator-facing meaning |
 |---|---|---|
 | Main/Live/IDE pages | `web/templates/*`, `web/static/*` | Human control surfaces |
-| Runtime graph/module APIs | `graphs/*`, `app/main.py` | Graph, module, handler, dry-run, version, run gates |
-| Live planning APIs | `app/controller.py`, `app/main.py` | Chat/session transcript and orchestrator handoff |
-| Printer APIs/artifacts | `device_bridges/bambu_*`, `device_bridges/printer_fleet/bridge.py`, `app/main.py` | 3DP provider fleet, printer fleet status, slicing, start, autoejection, proof, Bambu HTTP artifact fetch route |
-| LeRobot APIs | `device_bridges/lerobot_bridge.py`, `app/main.py` | ROBOTIS/LeRobot teleop, record, train, rollout, manipulation bridge, Isaac Sim mirror-state probe and mirror loop |
-| PyAutoGUI equipment APIs | `device_bridges/windows_pyautogui_bridge.py`, `utils/local_pyautogui_bridge.py`, `app/main.py` | Windows bridge discovery plus managed localhost development target, proof, execution |
+| Runtime graph/module APIs | `graphs/*`, `app/routes/graph_editing.py`, `app/routes/runtime_modules.py` | Graph, module, handler, dry-run, version, run gates |
+| Live planning APIs | `app/controller.py`, `app/routes/live_planning.py` | Chat/session transcript and orchestrator handoff |
+| Printer APIs/artifacts | `device_bridges/bambu_*`, `device_bridges/printer_fleet/bridge.py`, `app/routes/printer_fleet.py`, `app/routes/printer_start.py` | 3DP provider fleet, printer fleet status, slicing, start, autoejection, proof, Bambu HTTP artifact fetch route |
+| LeRobot APIs | `device_bridges/lerobot_bridge.py`, `app/routes/lerobot.py`, `app/routes/manipulation.py` | ROBOTIS/LeRobot teleop, record, train, rollout, manipulation bridge, Isaac Sim mirror-state probe and mirror loop |
+| PyAutoGUI equipment APIs | `device_bridges/windows_pyautogui_bridge.py`, `utils/local_pyautogui_bridge.py`, `app/routes/windows_bridge.py` | Windows bridge discovery plus managed localhost development target, proof, execution |
 | Recorded Equipment Skills | `utils/equipment_skill_runtime.py`, `Pyautogui_server_for_window/bridge/windows_pyautogui_bridge_server.py`, `agents/equipment/agent.py`, `policies/guardian_gate.py` | Versioned demonstration packages, v2 image-first click/drag locators, deterministic segment execution, exact-model bounded recovery |
-| Knowledge APIs | `knowledge/`, `app/main.py`, `web/templates/knowledge.html`, `web/static/knowledge.*` | Shared Wiki, scoped private/typed memory, Source Library, Agent Delivery receipts and Ontology; historical graph projections are not an active relation-review UI |
+| Knowledge APIs | `knowledge/`, `app/routes/knowledge.py`, `web/templates/knowledge.html`, `web/static/knowledge.*` | Shared Wiki, scoped private/typed memory, Source Library, Agent Delivery receipts and Ontology; historical graph projections are not an active relation-review UI |
 
 Do not use this document as an instruction prompt. Use it as the "what the code
 currently does" layer when updating operator docs, README files, or improvement
@@ -682,7 +676,7 @@ There are two different device discovery layers in the current code.
 graphs/configs/atr_closed_loop.yaml -> graph.metadata.device_bridges
 ```
 
-and normalizes the metadata through `app/main.py::_normalized_bridge_manifests()`.
+and normalizes the metadata through `app/routes/bridge_descriptors.py::_normalized_bridge_manifests()`.
 It currently returns these graph-level bridge entries:
 
 ```text
@@ -1273,21 +1267,19 @@ for key, value in sorted(Counter(group(r.path) for r in routes).items()):
 PY
 ```
 
-For raw route extraction:
+For a static inventory of domain handlers (not the mounted route count):
 
 ```bash
 python3 - <<'PY'
 import ast
 from pathlib import Path
-p = Path("app/main.py")
-mod = ast.parse(p.read_text())
-for node in mod.body:
-    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-        for d in node.decorator_list:
-            if isinstance(d, ast.Call) and isinstance(d.func, ast.Attribute):
-                if getattr(d.func.value, "id", "") == "app" and d.func.attr in {"get", "post", "put", "delete", "patch"}:
-                    path = d.args[0].value if d.args else ""
-                    print(d.func.attr.upper(), path, node.name)
+for source in [Path("app/main.py"), *sorted(Path("app/routes").glob("*.py"))]:
+    for node in ast.walk(ast.parse(source.read_text(encoding="utf-8"))):
+        for d in getattr(node, "decorator_list", ()):
+            if not isinstance(d, ast.Call) or not isinstance(d.func, ast.Attribute):
+                continue
+            if d.func.attr in {"get", "post", "put", "delete", "patch", "websocket", "api_route"} and d.args:
+                print(source, d.func.attr.upper(), ast.unparse(d.args[0]), node.name)
 PY
 ```
 

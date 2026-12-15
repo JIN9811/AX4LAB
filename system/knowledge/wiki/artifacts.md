@@ -1,5 +1,5 @@
 ---
-{"topic_id":"artifacts","owner":"documentation","source_refs":["system/runtime/loop_artifact_archiving.md","system/knowledge/publication.md"],"source_revision":{"system/runtime/loop_artifact_archiving.md":"3e1ef1e36e81acfd69a7389abdcf61754b8842bd67052dfd12b2294c92fa1610","system/knowledge/publication.md":"f01c50dce937f5cc510570b0cef877ba6a92958bf207669b1909414810127e81"},"verified_at":"2026-12-16T00:00:00+09:00","applicability":"Public AX4LAB reference: artifacts","status":"reviewed"}
+{"topic_id":"artifacts","owner":"documentation","source_refs":["system/runtime/loop_artifact_archiving.md","system/knowledge/publication.md"],"source_revision":{"system/runtime/loop_artifact_archiving.md":"ab518252acdab7a55856011d633dbe5759947a1acd116540e45f1677dc57003a","system/knowledge/publication.md":"f01c50dce937f5cc510570b0cef877ba6a92958bf207669b1909414810127e81"},"verified_at":"2026-12-16T00:00:00+09:00","applicability":"Public AX4LAB reference: artifacts","status":"reviewed"}
 ---
 
 # Artifacts — Run Outputs and Records

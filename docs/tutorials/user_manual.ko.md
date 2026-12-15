@@ -10,6 +10,8 @@ source_of_truth:
   - runtime/web/templates
   - runtime/web/static
   - runtime/app/main.py
+  - runtime/app/routes/pages.py
+  - runtime/app/routes/run_control.py
   - runtime/app/run_review_routes.py
 last_verified: 2026-09-29
 verified_against: fcfba9f

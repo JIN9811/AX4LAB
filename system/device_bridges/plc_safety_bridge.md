@@ -18,6 +18,8 @@ source_of_truth:
   - runtime/utils/plc_safety_state.py
   - runtime/utils/plc_bridge_service.py
   - runtime/app/controller.py
+  - runtime/app/routes/plc.py
+  - runtime/app/control/safety.py
   - runtime/app/main.py
   - runtime/web/templates/plc.html
   - runtime/web/static/plc.js

@@ -43,6 +43,15 @@ def _run_javascript(source: str) -> None:
     assert result.returncode == 0, result.stderr
 
 
+@pytest.fixture(autouse=True)
+def isolated_workspace_memory(tmp_path, monkeypatch):
+    """Give mock manual actions separate durable claims; never clear a live hold."""
+    from dataclasses import replace
+    from app import main
+
+    monkeypatch.setattr(main, "RUNTIME_PATHS", replace(main.RUNTIME_PATHS, memory_root=tmp_path / "memory"))
+
+
 @pytest.fixture
 def operator_reply_controller(actual_controller, monkeypatch):
     """Queue a reply on a held runtime boundary without executing its next step."""
@@ -906,8 +915,8 @@ def test_windows_equipment_page_uses_general_lab_equipment_bridge_structure() ->
     assert "/stop" in script
     assert "btnImportRecording.disabled = !selectedRecordingId || Boolean(activeSkillAuthoringJobId);" in script
     assert "runEquipmentSkillAction" not in script
-    assert "COMPILING" in Path("app/main.py").read_text(encoding="utf-8")
-    assert "VALIDATING" in Path("app/main.py").read_text(encoding="utf-8")
+    assert "COMPILING" in Path("app/routes/skill_deployment.py").read_text(encoding="utf-8")
+    assert "VALIDATING" in Path("app/routes/skill_deployment.py").read_text(encoding="utf-8")
     assert "refreshEquipmentSkills()" in script.split("Promise.all", 1)[-1]
 
 
@@ -1640,7 +1649,8 @@ def test_live_gui_analysis_and_runtime_shell_expose_current_evidence_contracts()
     assert "async function refreshLivePrinterMonitorStatus(session = liveLastSession, options = {})" in script
     assert "function liveSpecimenAgentWorking(" in script
     assert "if (!options.force && !liveSpecimenAgentWorking(session)) return null;" not in script
-    assert 'fetchJsonOrThrowWithTimeout("/api/printer/status?mode=live&emit=1", {}, 15000)' in script
+    assert 'fetchJsonOrThrowWithTimeout("/api/printer/status?mode=live&emit=1" + query, {}, 15000)' in script
+    assert 'status.selected_printer?.profile_id !== profile' in script
     assert "workspace_monitor_snapshot" in script
     assert "function renderSpecimenPrintControlPanel(" in script
     assert "function renderSpecimenAgenticProgress(" in script
@@ -1697,14 +1707,15 @@ def test_live_gui_analysis_and_runtime_shell_expose_current_evidence_contracts()
     assert "function specimenVideoPreviewUrl(" in script
     assert "function specimenVideoStreamUrl(" in script
     assert "function specimenVideoUrlWithCacheBuster(" in script
-    assert 'fetchJsonOrThrowWithTimeout("/api/printer/video-status", {}, 15000)' in script
+    assert 'fetchJsonOrThrowWithTimeout("/api/printer/video-status?assigned=1" + query, {}, 15000)' in script
     assert "function printerVideoCameraPanel(" in script
     assert "const cameraPanel = printerVideoCameraPanel(screen.camera_panel || screen.camera || {});" in script
     assert "function applyPrinterVideoStatusResult(" in script
     assert "livePrinterVideoOverride = {" in script
     assert "mergePrinterMonitorVideoStatusResult(" not in script
     assert "livePrinterMonitorOverride = event" in script
-    monitor = script[script.index("function latestPrinterMonitorEvent()"):script.index("function printerMonitorBridgeStatus(")]
+    monitor = script[script.index("function latestPrinterMonitorEvent(profileId ="):script.index("function printerMonitorBridgeStatus(")]
+    assert "if (profileId && snapshot.selected_printer?.profile_id !== profileId) return false;" in monitor
     assert "livePrinterMonitorOverride" in monitor
     assert "if (!eventMatchesCurrentRun(event, runId)) return false;" in monitor
     assert "const frameSrc = active ? specimenVideoUrlWithCacheBuster(frameUrl) : frameUrl;" in script
@@ -1754,7 +1765,7 @@ def test_live_gui_analysis_and_runtime_shell_expose_current_evidence_contracts()
     assert 'if (editable && !safetyShortcut) return false;' in script
     assert "persistPlanningSessionId(liveLastSession.planning_session_id)" in script
     assert "/api/events/recent" in script
-    app_source = Path("app/main.py").read_text(encoding="utf-8")
+    app_source = Path("app/routes/live_events.py").read_text(encoding="utf-8")
     assert "stream.connected" in app_source
     assert "stream.heartbeat" in app_source
     assert "asyncio.wait_for(queue.get(), timeout=15.0)" in app_source
@@ -3001,7 +3012,7 @@ def test_windows_equipment_workspace_uses_four_digit_pairing_instead_of_token_en
     root = Path(__file__).resolve().parents[2]
     template = (root / "web" / "templates" / "windows_equipment.html").read_text(encoding="utf-8")
     script = (root / "web" / "static" / "windows_equipment.js").read_text(encoding="utf-8")
-    app_source = (root / "app" / "main.py").read_text(encoding="utf-8")
+    app_source = (root / "app" / "routes" / "windows_bridge.py").read_text(encoding="utf-8")
 
     discover_section = template[template.index("<h3>Discover Worker</h3>"):template.index("<h3>Candidates</h3>")]
     assert "Pairing Code" not in discover_section
@@ -5373,8 +5384,7 @@ def test_grasp_outcomes_api_exposes_current_session_artifact(tmp_path, monkeypat
     }
     monkeypatch.setattr(main_module, "_joint_telemetry_session_context", lambda: context)
     monkeypatch.setattr(
-        main_module,
-        "finalize_grasp_outcome_artifact",
+        "app.routes.robot_monitor.finalize_grasp_outcome_artifact",
         lambda path, session: {
             "ok": True,
             "schema": "atr.grasp_outcomes.v1",

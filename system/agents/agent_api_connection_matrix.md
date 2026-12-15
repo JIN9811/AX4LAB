@@ -25,6 +25,8 @@ source_of_truth:
   - runtime/graphs/modules
   - runtime/graphs/configs/atr_closed_loop.yaml
   - runtime/app/main.py
+  - runtime/app/routes/agent_views.py
+  - runtime/app/routes/agent_reports.py
   - runtime/app/controller.py
   - runtime/backends
   - runtime/device_bridges
@@ -342,7 +344,7 @@ decisions without changing their configured commands.
 ## API Collection Notes
 
 This update inspects route declarations and the installer/retirement sequence,
-not a running application's route count. `app/main.py` serves Analysis reports,
+not a running application's route count. `app/routes/agent_views.py` serves Analysis reports,
 replaces Knowledge graph routes with retirement
 handlers, installs Markdown routes, retires manual-specific routes, and installs
 Source Library routes. A raw prefix search would incorrectly count retired

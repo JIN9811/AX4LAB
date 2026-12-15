@@ -259,7 +259,7 @@ or scientific results. If code and a reference disagree, correct the reference.
 - graph classification: `graphs/configs/atr_closed_loop.yaml`;
 - tool/resource registration: `app/bootstrap.py` and `mcp_tools/*_tools.py`;
 - runtime behavior: owning `device_bridges/*.py` implementations;
-- API families: route declarations in `app/main.py`; deployed `/openapi.json` owns the instance schema;
+- API families: routing in `app/main.py`, domain handlers in `app/routes/`; deployed `/openapi.json` owns the instance schema;
 - configuration: `configs/devices.yaml` and `configs/lerobot.yaml`;
 - operator behavior: linked Guides and focused bridge/API tests.
 

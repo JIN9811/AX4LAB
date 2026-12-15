@@ -20,7 +20,7 @@ def _safe_runtime_bootstrap(handoff_no_external, monkeypatch):
     global app_main
     import app.main as application
     app_main = application
-    monkeypatch.setattr(application, "_resolve_nvidia_smi", lambda: None)
+    monkeypatch.setattr("app.routes.resources._resolve_nvidia_smi", lambda: None)
 
 from agents.registry import AgentRegistry
 from agents.base_agent import AgentResult

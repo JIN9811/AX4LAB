@@ -20,6 +20,8 @@ source_of_truth:
   - runtime/device_bridges/lerobot/bridge.py
   - runtime/packages/agents/manipulation/package.yaml
   - runtime/app/main.py
+  - runtime/app/routes/manipulation.py
+  - runtime/app/routes/robot_access.py
   - runtime/utils/utm_clear_cycle.py
 last_verified: 2026-12-12
 verified_against: c0eaebc + Manipulation Bridge integration working tree

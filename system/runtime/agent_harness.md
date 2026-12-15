@@ -30,6 +30,11 @@ source_of_truth:
   - runtime/app/bootstrap.py
   - runtime/app/controller.py
   - runtime/app/main.py
+  - runtime/app/routes/run_control.py
+  - runtime/app/control/contracts.py
+  - runtime/app/control/safety.py
+  - runtime/orchestrator/stage_admission.py
+  - runtime/policies/guardian_gate.py
   - runtime/backends/endpoint_routes.py
   - runtime/backends/llm_lease.py
   - runtime/backends/vllm_client.py
@@ -70,6 +75,13 @@ outer graph stage, a model call, equipment permissions, or a background
 experiment.
 
 ## Source of Truth
+
+| Change | Owner | Invariant |
+|---|---|---|
+| HTTP surface | [Composition](../../runtime/app/main.py) → [run routes](../../runtime/app/routes/run_control.py) | Mount handlers on the existing app in dispatch order. Route imports must not start a runtime or open a device. |
+| Session | [Controller](../../runtime/app/controller.py) → [admission](../../runtime/app/control/contracts.py) and [stop/recovery](../../runtime/app/control/safety.py) | Controller capabilities share one session, locks and pending handoff. They do not own separate queues. |
+| Stage execution | [Run loop](../../runtime/orchestrator/langgraph_runtime.py) → [stage admission](../../runtime/orchestrator/stage_admission.py), [module steps](../../runtime/orchestrator/module_steps.py), [artifacts](../../runtime/orchestrator/stage_artifacts.py) | Validate the current run and approval before execution. Artifact publication is not approval. |
+| Safety decision | [Guardian gate](../../runtime/policies/guardian_gate.py) → [signals](../../runtime/policies/guardian_signals.py), [filters](../../runtime/policies/guardian_filters.py), [risk](../../runtime/policies/guardian_risk.py), [response](../../runtime/policies/guardian_response.py) | Collect and classify evidence separately from dispatch. Only the gate returns the final decision. |
 
 - [Design module declaration](../../runtime/graphs/modules/design/module.yaml)
   and [configuration schema](../../runtime/graphs/schema.py) define the installed

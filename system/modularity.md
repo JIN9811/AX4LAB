@@ -23,6 +23,9 @@ source_of_truth:
   - runtime/graphs/module_store.py
   - runtime/packages
   - runtime/app/main.py
+  - runtime/app/routes/runtime_modules.py
+  - runtime/app/routes/graph_editing.py
+  - runtime/app/control/contracts.py
   - runtime/orchestrator/langgraph_runtime.py
   - runtime/web/static/runtime_ide.js
   - runtime/web/static/experimental_packages.js

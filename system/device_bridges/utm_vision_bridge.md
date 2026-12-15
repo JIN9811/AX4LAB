@@ -24,6 +24,7 @@ source_of_truth:
   - runtime/mcp_tools/utm_tools.py
   - runtime/configs/devices.yaml
   - runtime/app/main.py
+  - runtime/app/routes/utm_camera.py
 last_verified: 2026-09-29
 verified_against: dd0d772
 related_docs:

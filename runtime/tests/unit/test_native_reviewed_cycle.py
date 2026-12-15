@@ -261,7 +261,7 @@ async def test_actual_approved_dispatch_stops_without_attributed_mass(isolated,t
             tools=state.run_metadata.get('tool_call_records',[])
             assert not [r for r in tools if r.get('tool')=='equipment.pyautogui.run' and r.get('status')=='completed' and r.get('result_ok') is True], tools
             assert (await client.post('/api/run/start',json=body)).status_code==409
-            Path('/snapshot/reviewed_cycle.json').write_text(json.dumps(dict(run_id=ids[0],session_id=ids[2],
+            (tmp_path / 'reviewed_cycle.json').write_text(json.dumps(dict(run_id=ids[0],session_id=ids[2],
                 review_digest=draft['digest'],contract_digest=fingerprint(contract),approval_id=aid,setup=contract['setup']['values'],
                 started=start.json(),rejections={'owner_mismatch':mismatch.status_code,'stale_readiness':stale.status_code},
                 handoff={'status':handoff['status'],'checkpoint':checkpoint,'condition':handoff['wait'].get('condition')},cas_attribution='no approved acquisition window',stage=state.stage.value,post_gates=[(g['stage'],g['phase'],g['reason_code']) for g in gates],
@@ -275,7 +275,7 @@ async def test_actual_approved_dispatch_stops_without_attributed_mass(isolated,t
         if main.existing_serial_owner(): main.existing_serial_owner().shutdown()
 
 
-def test_synthetic_sea_changes_real_acquisition(isolated, monkeypatch):
+def test_synthetic_sea_changes_real_acquisition(isolated, monkeypatch, tmp_path):
     import ctypes.util
     from importlib.metadata import version
     from learning.bo_parameter_space import BOParameterSpace
@@ -302,7 +302,7 @@ def test_synthetic_sea_changes_real_acquisition(isolated, monkeypatch):
         runs.append({'synthetic_sea_j_per_g': scores, 'next_cell_mm': cell,
                      'surrogate': proposal.model, 'acquisition': proposal.acquisition})
     assert runs[0]['next_cell_mm'] < 7.5 < runs[1]['next_cell_mm']
-    Path('/snapshot/adaptive.json').write_text(json.dumps({'scope':'independent numerical backend fixture',
+    (tmp_path / 'adaptive.json').write_text(json.dumps({'scope':'independent numerical backend fixture',
         'metric':'specific_energy_absorption_j_per_g','locations_mm':locations,
         'botorch_version':version('botorch'),'random_seed':7,'runs':runs}, indent=2))
 

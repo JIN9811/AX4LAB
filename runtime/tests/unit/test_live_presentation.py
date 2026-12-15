@@ -213,7 +213,7 @@ async def test_start_freezes_applied_readback_despite_new_setup_graph_resume_and
 async def test_planning_start_pins_resolved_facts_before_owner_review(runtime, controller, monkeypatch):
     async def defer(*args, **kwargs):
         return {"status": "deferred"}
-    monkeypatch.setattr("app.controller.review_handoff", defer)
+    monkeypatch.setattr("app.control.design.review_handoff", defer)
     result = await controller._handoff_planning_to_design(
         goal="Compare designs", constraints={"printer_test_path": "virtual_bridge", "mtc_task": {"task_id": "abc"}})
     assert result["status"] == "deferred"

@@ -27,6 +27,8 @@ source_of_truth:
   - runtime/device_bridges/lerobot/tools.py
   - runtime/configs/lerobot.yaml
   - runtime/app/main.py
+  - runtime/app/routes/lerobot.py
+  - runtime/app/routes/robot_monitor.py
   - runtime/scripts/lerobot_managed_replay.py
   - runtime/utils/utm_clear_cycle.py
 last_verified: 2026-12-12

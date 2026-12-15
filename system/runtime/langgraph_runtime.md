@@ -17,6 +17,11 @@ source_of_truth:
   - runtime/graphs/compiler.py
   - runtime/graphs/registry.py
   - runtime/orchestrator/langgraph_runtime.py
+  - runtime/app/routes/graph_editing.py
+  - runtime/app/routes/runtime_modules.py
+  - runtime/orchestrator/module_steps.py
+  - runtime/orchestrator/module_context.py
+  - runtime/orchestrator/stage_admission.py
   - runtime/app/bootstrap.py
   - runtime/agents/harness/integration.py
   - runtime/agents/harness/tasks.py
@@ -279,7 +284,7 @@ versions, or start physical/live execution.
 Device bridge discovery is also exposed as a manifest:
 
 - `GET /api/bridges` reads `graphs/configs/atr_closed_loop.yaml` `metadata.device_bridges`.
-- The response normalizes bridge id, label, workspace route, tools, config file, live boundary, health/preflight endpoints, actions, evidence contracts, and current health snapshot through `app/main.py::_normalized_bridge_manifests()`.
+- The response normalizes bridge id, label, workspace route, tools, config file, live boundary, health/preflight endpoints, actions, evidence contracts, and current health snapshot through `app/routes/bridge_descriptors.py::_normalized_bridge_manifests()`.
 - If a bridge does not declare actions in graph metadata, the backend creates the standard `open_workspace`, `health_check`, and `preflight` actions. Each action has `id`, `label`, `kind`, `method`, `endpoint`, `requires_confirmation`, `read_only`, `tool`, and `mode_support`.
 - The same normalized bridge shape is embedded in `GET /api/runtime/state -> runtime_ide_contract.device_bridges`, so Runtime IDE and Live GUI should not keep separate bridge schemas.
 - Live GUI reads `runtime_ide_contract.device_bridges` through `liveBridgeContracts()` and renders the same registry as device-strip cards via `renderBridgeContractDeviceCards()`. The card shows workspace, health/preflight endpoints, action summary, and evidence-contract count. The standard `open_workspace` action only opens the workspace route in a new window. `health_check` and `preflight` can run from the card only when the manifest action is `read_only=true`, `method=GET`, and points at an `/api/` endpoint.
@@ -433,7 +438,7 @@ Current installed owners use `module.execution_graph` and their registered opera
 catalogs. For migrated modules the runtime skips legacy `internal_graph` execution;
 the checkpoint/explicit-handler rules below apply only to unmigrated modules.
 See [the editable module contract](runtime_ide.md#five-area-editable-module-canvas)
-and [`_module_internal_steps`](../../runtime/orchestrator/langgraph_runtime.py).
+and [`_module_internal_steps`](../../runtime/orchestrator/module_steps.py).
 
 `LangGraphRunLoop` loads `graphs/modules/*/module.yaml` for every stage referenced by the active graph. The module file is not only a UI document: the runtime wraps `AgentContext` with a stage-scoped `ModuleRuntimeContext` before calling `BaseAgent.run(state, ctx)`.
 
@@ -914,7 +919,7 @@ live provider, service, or hardware behavior.
 
 Historical verification: the runtime contract was compared on 2026-08-08 with commit `09bbe32`, including
 `graphs/configs/atr_closed_loop.yaml`, `graphs/compiler.py`,
-`orchestrator/langgraph_runtime.py`, the graph/module APIs in `app/main.py`, and
+`orchestrator/langgraph_runtime.py`, the graph/module APIs in `app/routes/graph_editing.py` and `app/routes/runtime_modules.py`, and
 the Runtime IDE frontend. That revision's primary graph contained 19 nodes, 68 edges, and 12
 stage-dispatch mappings; reproduction commands are maintained in
 `current_code_snapshot.md`.

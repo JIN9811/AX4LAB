@@ -19,6 +19,8 @@ source_of_truth:
   - runtime/mcp_tools/printer_tools.py
   - runtime/configs/devices.yaml
   - runtime/app/main.py
+  - runtime/app/routes/printer_fleet.py
+  - runtime/app/routes/printer_status.py
 last_verified: 2026-09-29
 verified_against: dd0d772
 related_docs:

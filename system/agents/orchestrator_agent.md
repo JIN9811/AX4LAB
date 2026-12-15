@@ -15,6 +15,10 @@ source_of_truth:
   - runtime/agents/core/orchestrator/structure.py
   - runtime/agents/execution_graph.py
   - runtime/app/controller.py
+  - runtime/app/routes/live_planning.py
+  - runtime/app/control/dialogue.py
+  - runtime/app/control/setup.py
+  - runtime/app/control/loop_tail.py
   - runtime/app/main.py
   - runtime/app/planning_setup.py
   - runtime/app/planning_dialogue.py

@@ -214,15 +214,15 @@ TEST_DEVICE_BRIDGE_SECTIONS = (
 TEST_DEVICE_BRIDGE_SOURCE_CONTRACTS = {
     "printer_fleet": (
         ("runtime/mcp_tools/printer_tools.py", 'registry.register("printer.prepare"'),
-        ("runtime/app/main.py", '@app.get("/api/printer/fleet")'),
+        ("runtime/app/routes/printer_fleet.py", '@app.get("/api/printer/fleet")'),
     ),
     "bambu_x2d": (
         ("runtime/device_bridges/printer_fleet/bridge.py", "class PrinterDeviceBridgeManager:"),
-        ("runtime/app/main.py", '@app.post("/api/printer/bambu-prestart-check")'),
+        ("runtime/app/routes/printer_slicing.py", '@app.post("/api/printer/bambu-prestart-check")'),
     ),
     "lerobot": (
         ("runtime/device_bridges/lerobot/tools.py", 'registry.register("lerobot.rollout.start"'),
-        ("runtime/app/main.py", '@app.post("/api/lerobot/rollout/start")'),
+        ("runtime/app/routes/lerobot.py", '@app.post("/api/lerobot/rollout/start")'),
     ),
     "windows_pyautogui": (
         (
@@ -230,11 +230,11 @@ TEST_DEVICE_BRIDGE_SOURCE_CONTRACTS = {
             'for name in ("health", "run"):\n'
             '    registry.register(f"equipment.pyautogui.{name}", handler)',
         ),
-        ("runtime/app/main.py", '@app.post("/api/equipment/windows/run-program")'),
+        ("runtime/app/routes/windows_bridge.py", '@app.post("/api/equipment/windows/run-program")'),
     ),
     "utm_vision": (
         ("runtime/device_bridges/camera_vision/utm_runtime_bridge.py", "class UTMRuntimeProcessManager:"),
-        ("runtime/app/main.py", '@app.get("/api/equipment/utm-runtime/status")'),
+        ("runtime/app/routes/utm_camera.py", '@app.get("/api/equipment/utm-runtime/status")'),
     ),
     "base_simulator": (
         ("runtime/device_bridges/base_bridge.py", "class BaseBridge(ABC):"),
@@ -273,16 +273,16 @@ TEST_RUNTIME_IDE_FIGURES = (
 )
 
 TEST_RUNTIME_IDE_SOURCE_CONTRACTS = (
-    ("runtime/app/main.py", '@app.get("/ide", response_class=HTMLResponse)'),
-    ("runtime/app/main.py", '@app.put("/api/graphs/{graph_id}")'),
-    ("runtime/app/main.py", '@app.post("/api/graphs/{graph_id}/dry-run")'),
-    ("runtime/app/main.py", '@app.post("/api/graphs/{graph_id}/run")'),
+    ("runtime/app/routes/pages.py", '@app.get("/ide", response_class=HTMLResponse)'),
+    ("runtime/app/routes/graph_editing.py", '@app.put("/api/graphs/{graph_id}")'),
+    ("runtime/app/routes/graph_editing.py", '@app.post("/api/graphs/{graph_id}/dry-run")'),
+    ("runtime/app/routes/graph_editing.py", '@app.post("/api/graphs/{graph_id}/run")'),
     (
-        "runtime/app/main.py",
+        "runtime/app/routes/run_records.py",
         '@app.post("/api/runs/{run_id}/approvals/{approval_id}/resolve")',
     ),
     (
-        "runtime/app/main.py",
+        "runtime/app/routes/run_records.py",
         '@app.get("/api/runs/{run_id}/artifact-file/{artifact_path:path}")',
     ),
     ("runtime/web/templates/runtime_ide.html", 'id="ide-run-live-confirm"'),
@@ -353,6 +353,7 @@ def _write_agent_reference(
 
 
 def _write_device_bridge_reference(root: Path, bridge_id: str) -> Path:
+    _write(root, "runtime/app/main.py")
     for source_path, token in TEST_DEVICE_BRIDGE_SOURCE_CONTRACTS[bridge_id]:
         path = root / source_path
         existing = path.read_text(encoding="utf-8") if path.is_file() else ""
@@ -986,8 +987,9 @@ def test_runtime_ide_reference_detects_high_consequence_source_drift(
 ) -> None:
     module = _load_validator()
     document = _write_runtime_ide_reference(tmp_path)
-    source = tmp_path / "runtime/app/main.py"
-    source.write_text("# graph run and gate routes removed\n", encoding="utf-8")
+    for route_module in ("graph_editing", "run_records"):
+        source = tmp_path / f"runtime/app/routes/{route_module}.py"
+        source.write_text("# graph run and gate routes removed\n", encoding="utf-8")
 
     errors = module.validate_document(document, tmp_path)
 

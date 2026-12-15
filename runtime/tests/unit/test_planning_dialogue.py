@@ -140,7 +140,7 @@ async def test_new_human_package_conversation_clears_previous_test_policy(monkey
         return {"intent": "planning_question", "pending_id": None, "reason": "package question"}
     async def model(**kwargs):
         return response("invite", "등록된 실험을 계획해 볼까요?"), "ok"
-    monkeypatch.setattr("app.controller.classify_chat_request", classify)
+    monkeypatch.setattr("app.control.dialogue.classify_chat_request", classify)
     monkeypatch.setattr(c, "_complete_live_planning_prompt", model)
     result = await c.planning_message(message="어떤 실험을 할 수 있나요?")
     assert result["ok"]

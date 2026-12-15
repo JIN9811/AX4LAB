@@ -26,6 +26,8 @@ source_of_truth:
   - runtime/mcp_tools
   - runtime/app/bootstrap.py
   - runtime/app/main.py
+  - runtime/app/routes/bridge_descriptors.py
+  - runtime/app/routes/runtime_state.py
   - runtime/utils/equipment_runtime_service.py
   - runtime/utils/plc_bridge_service.py
   - runtime/configs/devices.yaml
@@ -84,7 +86,7 @@ Analysis uses no device bridge; its package consumes equipment-produced measurem
 
 - `device_bridges/` implementations;
 - `mcp_tools/*_tools.py` and `app/bootstrap.py` registration;
-- route declarations in `app/main.py`;
+- routing in `app/main.py`, domain handlers in `app/routes/`;
 - `utils/equipment_runtime_service.py` and `utils/plc_bridge_service.py`;
 - `configs/devices.yaml` and `configs/lerobot.yaml`;
 - `graphs/configs/atr_closed_loop.yaml` bridge projection.

@@ -105,8 +105,8 @@ def test_live_gui_js_renders_utm_runtime_device_card() -> None:
     assert 'span: 4, tone: liveFrameReady ? "success" : "warning", eyebrow: "camera frame"' in js
     assert 'span: 4, tone: activeCamConfirmed ? "success" : "warning", eyebrow: "SPC confirmation"' in js
     assert 'span: 4, tone: "vision", eyebrow: "pose gate"' not in js
-    assert 'span: 4, tone: (visionRuntimeStatus() && visionRuntimeStatus().status) === "running" ? "success" : "vision", eyebrow: "device bridge"' in js
-    assert 'span: 4, tone: defectSummary.anomaly || !quality.transfer_ready ? "warning" : "success", eyebrow: "runtime steps"' in js
+    assert 'span: 4, cardId:"camera", tone: (visionRuntimeStatus() && visionRuntimeStatus().status) === "running" ? "success" : "vision", eyebrow: "device bridge"' in js
+    assert 'span: 4, cardId:"stages", tone: defectSummary.anomaly || !quality.transfer_ready ? "warning" : "success", eyebrow: "runtime steps"' in js
     assert vision_dashboard_source.index('renderDashboardCard("UTM Verification"') < vision_dashboard_source.index('renderDashboardCard("Camera / Runtime"')
     assert vision_dashboard_source.index('renderDashboardCard("Camera / Runtime"') < vision_dashboard_source.index('renderDashboardCard("Handoff Signal"')
     assert vision_dashboard_source.index('renderDashboardCard("Handoff Signal"') < vision_dashboard_source.index('renderDashboardCard("Agentic Progress"')
@@ -257,12 +257,12 @@ def test_vision_utm_device_bridge_page_wires_camera_api() -> None:
 
 
 def test_utm_runtime_api_offloads_slow_ros_calls_from_event_loop() -> None:
-    main_py = (ROOT / "app/main.py").read_text(encoding="utf-8")
+    main_py = (ROOT / "app/routes/utm_camera.py").read_text(encoding="utf-8")
 
-    assert "return await asyncio.to_thread(_utm_runtime_bridge().graph" in main_py
-    assert "return await asyncio.to_thread(_utm_runtime_bridge().frame" in main_py
+    assert "return await asyncio.to_thread(services._utm_runtime_bridge().graph" in main_py
+    assert "return await asyncio.to_thread(services._utm_runtime_bridge().frame" in main_py
     assert '"/api/equipment/utm-runtime/frame-stream.mjpeg"' in main_py
-    assert "StreamingResponse(" in main_py
+    assert "return ViewerStreamResponse(" in main_py
     assert "_utm_runtime_bridge().frame_stream(topic=topic, fps=fps)" in main_py
     assert "request.is_disconnected()" in main_py
     assert "except asyncio.CancelledError:" in main_py
@@ -274,7 +274,7 @@ def test_utm_runtime_api_offloads_slow_ros_calls_from_event_loop() -> None:
     assert '"X-Accel-Buffering": "no"' in main_py
     assert '"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"' in main_py
     assert '"/api/equipment/utm-runtime/camera/cleanup"' in main_py
-    assert "return _utm_runtime_bridge().cleanup_ports" in main_py
+    assert "return services._utm_runtime_bridge().cleanup_ports" in main_py
 
 
 def test_utm_runtime_mjpeg_stream_passes_source_frames_without_second_rate_limit() -> None:

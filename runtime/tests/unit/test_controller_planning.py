@@ -1315,7 +1315,7 @@ def test_live_gui_test_defaults_use_3dp_gui_saved_test_size(monkeypatch: pytest.
     controller = load_runtime()
 
     monkeypatch.setattr(
-        "app.controller.load_print_profile",
+        "app.control.design_inputs.load_print_profile",
         lambda **kwargs: {
             "material": "PLA",
             "printer_model": "Bambu Lab X2D",
@@ -1367,7 +1367,7 @@ def test_live_gui_live_spec_uses_active_bambu_bridge_by_default(monkeypatch: pyt
     controller._state.mode = Mode.LIVE
     # Use real profile defaults for transport and start policy. Only geometry
     # was customized; a model name must not imply physical print permission.
-    monkeypatch.setattr("app.controller.load_print_profile", lambda path=None: normalize_print_profile({
+    monkeypatch.setattr("app.control.design_inputs.load_print_profile", lambda path=None: normalize_print_profile({
         "top_cap_enabled": False, "bottom_cap_enabled": False,
         "top_bottom_cap": False, "skin_thickness_mm": 0.0,
     }))
@@ -1508,7 +1508,7 @@ def test_live_gui_live_spec_uses_saved_printer_profile(monkeypatch: pytest.Monke
     controller._state.mode = Mode.LIVE
 
     monkeypatch.setattr(
-        "app.controller.load_print_profile",
+        "app.control.design_inputs.load_print_profile",
         lambda path=None: {
             "material": "PETG",
             "printer_model": "Bambu Lab X2D",
@@ -1557,7 +1557,7 @@ def test_live_gui_test_spec_uses_saved_auto_ejection_toggle(monkeypatch: pytest.
     controller._state.mode = Mode.LIVE
 
     monkeypatch.setattr(
-        "app.controller.load_print_profile",
+        "app.control.design_inputs.load_print_profile",
         lambda path=None: {
             "material": "PLA",
             "printer_model": "Bambu Lab X2D",
@@ -2518,7 +2518,7 @@ async def test_live_gui_test_mode_inline_printer_choice_handoffs_without_prompt(
 ) -> None:
     controller = scenario_controller
     monkeypatch.setattr(
-        "app.controller.load_print_profile",
+        "app.control.design_inputs.load_print_profile",
         lambda **kwargs: {
             "material": "PLA",
             "printer_model": "Bambu Lab X2D",
@@ -3652,6 +3652,18 @@ async def test_live_gui_test_planning_series_runs_twenty_design_cycles(
     # including later Design handoffs that rebuild the experiment spec.
     paths = replace(current_paths(), memory_root=tmp_path / "memory", run_root=tmp_path / "runs")
     controller = load_runtime(paths=paths)
+    # Only suppress the bulk input snapshot in this series test. Keep actual
+    # per-invocation manifests, results, artifacts and knowledge intake.
+    from utils import agent_artifact_archive as archive
+    save = archive._json
+
+    def compact_input(path, value):
+        if path.name == "input.json" and isinstance(value, dict) and "state" in value:
+            state = value["state"]
+            value = {"state": {key: state[key] for key in ("run_id", "loop_count", "stage")}}
+        save(path, value)
+
+    monkeypatch.setattr(archive, "_json", compact_input)
     recording = SimpleNamespace(allowed_tools=set(), simulated_boundary_requests=[])
     equipment = equipment_io(controller, monkeypatch, tmp_path, recording)
     _controlled_design_model(monkeypatch)
@@ -3745,7 +3757,10 @@ async def test_live_gui_test_planning_series_runs_twenty_design_cycles(
     )
 
     assert result["ok"] is True
-    assert controller._state.loop_count == 20
+    assert controller._state.loop_count == 20, (
+        result, controller._state.stage, controller._state.run_metadata.get("guardian_recovery_wait"),
+        controller._state.run_metadata.get("module_approval"),
+    )
     assert len(equipment["calls"]) == controller._state.loop_count * len(equipment["programs"]) > 0
     assert all(call["runtime_mode"] == "test" and call["virtual_bridge_simulation"] is True
                for call in equipment["calls"])

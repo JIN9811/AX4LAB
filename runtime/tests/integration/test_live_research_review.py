@@ -27,7 +27,7 @@ def live(isolated_process, api, tmp_path, monkeypatch):
 
 
 def disconnected_live(api, tmp_path, monkeypatch):
-    from app import controller as module
+    from app.control import dialogue as module
     from workspaces.design import agent_inputs
     client, _, controller, guard = api
     # These tests mutate graph/setup bindings, never provider descriptors. Reuse
@@ -155,7 +155,12 @@ def test_chat_review_reload_and_module_approval(live):
     assert request["agreed_inputs"]["objective_type"] == "specific_energy_absorption_J_per_g"
     assert request["review"]["graph"]["version"] == "0.2.0"
     assert request["review"]["graph"]["transitions"]
-    assert request["review"]["settings"]["start_print_on_dispatch"] is True
+    # A device-disconnected rehearsal must not promise an immediate print.
+    from orchestrator.state import Mode
+    if live.controller._state.mode == Mode.TEST:
+        assert "start_print_on_dispatch" not in request["review"]["settings"]
+    else:
+        assert request["review"]["settings"]["start_print_on_dispatch"] is True
     assert request["review"]["settings"]["nozzle_diameter_mm"] != 7.13
     assert live.session()["state"]["pending_request"] == pending
     edited = live.post(EDIT, expected_pending_id=pending["pending_id"])

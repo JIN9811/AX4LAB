@@ -12,6 +12,8 @@ source_of_truth:
   - runtime/install/run_local.sh
   - runtime/utils/launcher_settings.py
   - runtime/app/main.py
+  - runtime/app/routes/dashboard.py
+  - runtime/app/routes/pages.py
 last_verified: 2026-12-12
 verified_against: c0eaebc + Manipulation Bridge integration working tree
 related_docs:

@@ -313,7 +313,7 @@ agent contract:
   `agents/core/<owner>/agent.py`
 - Graph position and transitions: `graphs/configs/atr_closed_loop.yaml`
 - API paths and methods: route declarations and registration/retirement hooks
-  in `app/main.py`, Analysis route modules, and Knowledge API installers;
+  in `app/routes/`, Analysis route modules, and Knowledge API installers;
   deployed `/openapi.json` is the instance-specific schema
 - Tools and connections: module manifests, `AgentContext`, registered tool and
   bridge implementations

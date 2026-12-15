@@ -13,6 +13,7 @@ source_of_truth:
   - runtime/knowledge/delivery.py
   - runtime/agents/core/knowledge/context.py
   - runtime/app/controller.py
+  - runtime/app/control/transcript.py
   - runtime/web/static/knowledge_workspace.js
   - runtime/web/static/knowledge_live.js
   - runtime/web/static/planning.js

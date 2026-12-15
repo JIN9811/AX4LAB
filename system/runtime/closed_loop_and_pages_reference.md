@@ -15,6 +15,10 @@ summary: System reference linking the current closed-loop execution order to pag
 source_of_truth:
   - runtime/graphs/configs/atr_closed_loop.yaml
   - runtime/orchestrator/langgraph_runtime.py
+  - runtime/app/routes/run_control.py
+  - runtime/app/routes/live_planning.py
+  - runtime/app/routes/pages.py
+  - runtime/app/control/setup.py
   - runtime/app/controller.py
   - runtime/app/main.py
   - runtime/web/templates/planning.html
@@ -469,7 +473,7 @@ decision is not virtual success.
 
 | What to inspect | File/folder |
 |---|---|
-| All server routes | `app/main.py` |
+| Server route registration | `app/main.py`, `app/routes/` and installed routers |
 | Default closed-loop graph | `graphs/configs/atr_closed_loop.yaml` |
 | Graph validation rules | `graphs/validator.py` |
 | Graph compilation/adapters | `graphs/compiler.py`, `graphs/generated_adapter.py` |

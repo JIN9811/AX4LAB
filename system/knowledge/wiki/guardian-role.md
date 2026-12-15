@@ -1,5 +1,5 @@
 ---
-{"topic_id":"guardian-role","owner":"guardian_agent","source_refs":["system/agents/guardian_agent.md","system/device_bridges/plc_safety_bridge.md"],"source_revision":{"system/agents/guardian_agent.md":"0216162ee1a4b4627ba26f97344d21c9fe31a80537b11a382f3599d8eedebc3e","system/device_bridges/plc_safety_bridge.md":"cb6f97857c97f14ec59919cc77700e8b55ba4e2da660a445aaab8181ef881588"},"verified_at":"2026-12-16T00:00:00+09:00","applicability":"Public AX4LAB reference: guardian-role","status":"reviewed"}
+{"topic_id":"guardian-role","owner":"guardian_agent","source_refs":["system/agents/guardian_agent.md","system/device_bridges/plc_safety_bridge.md"],"source_revision":{"system/agents/guardian_agent.md":"9150f37fe87616b05905c6dafe360da00102edde14041286f06a34015b6a4066","system/device_bridges/plc_safety_bridge.md":"b2952f225eb00359308ded8b858c3d1144fd1c56364f93339766b46df4911456"},"verified_at":"2026-12-16T00:00:00+09:00","applicability":"Public AX4LAB reference: guardian-role","status":"reviewed"}
 ---
 
 # Guardian Agent — Progression and Safety Boundaries

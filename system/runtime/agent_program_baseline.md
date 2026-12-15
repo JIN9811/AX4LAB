@@ -6,7 +6,7 @@ Use it when replacing mock logic with production device/program logic in each ag
 ## Scope
 
 - Runtime: `FastAPI + LangGraphRunLoop + config-driven LangGraph stage transitions`
-- Control plane: GUI and API endpoints in `app/main.py`
+- Control plane: `app/main.py` mounts the GUI and API handlers in `app/routes/`
 - Agent contract: `BaseAgent.run(state, ctx) -> AgentResult`
 - Model hierarchy: `orchestrator (31B primary, E4B fallback) + e4b subordinate`
 - Tool contract: `ToolRegistry.call(name, payload)`
@@ -383,7 +383,7 @@ Frequently written by run loop merge:
   1. stops active run if needed
   2. scales down managed vLLM deployments, including persistent ones
   3. calls Ollama `/api/ps` and unloads its resident models via `/api/generate` with `keep_alive=0`
-- The response records vLLM and Ollama outcomes separately; a successful vLLM scale-down does not imply a successful Ollama query. This is a mutating model/run control, not a read-only resource refresh. See `MainController.clear_gpu` in [the controller](../../runtime/app/controller.py).
+- The response records vLLM and Ollama outcomes separately; a successful vLLM scale-down does not imply a successful Ollama query. This is a mutating model/run control, not a read-only resource refresh. See `MainController.clear_gpu` in [model lifecycle](../../runtime/app/control/models.py).
 - Designed to free resident GPU model memory without killing the whole process tree.
 
 ## CLI Control Baseline

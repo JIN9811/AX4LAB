@@ -22,6 +22,9 @@ source_of_truth:
   - runtime/device_bridges/printer_fleet/providers/bambu_autoejection.py
   - runtime/packages/agents/specimen/package.yaml
   - runtime/app/main.py
+  - runtime/app/routes/printer_status.py
+  - runtime/app/control/specimen.py
+  - runtime/app/control/printer_wait.py
   - runtime/web/static/planning.js
 last_verified: 2026-12-08
 verified_against: 81c475537d68950ee81287aade9629dfbbad328a

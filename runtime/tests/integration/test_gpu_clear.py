@@ -47,7 +47,7 @@ async def test_gpu_clear_unloads_loaded_ollama_models(monkeypatch: pytest.Monkey
             self.calls.append(("POST", url, json))
             return _FakeResponse({})
 
-    monkeypatch.setattr("app.controller.httpx.AsyncClient", _FakeAsyncClient)
+    monkeypatch.setattr("app.control.models.httpx.AsyncClient", _FakeAsyncClient)
 
     async def fake_vllm_clear(*, include_persistent: bool = False) -> dict:
         return {"enabled": True, "scaled_down": [], "errors": []}

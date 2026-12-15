@@ -18,6 +18,11 @@ scope:
 summary: Current Runtime IDE operator surface, APIs, configuration lifecycle, execution gates, evidence flows, and recovery boundaries.
 source_of_truth:
   - runtime/app/main.py
+  - runtime/app/routes/pages.py
+  - runtime/app/routes/runtime_catalog.py
+  - runtime/app/routes/runtime_modules.py
+  - runtime/app/routes/graph_editing.py
+  - runtime/app/routes/run_records.py
   - runtime/web/templates/runtime_ide.html
   - runtime/web/static/runtime_ide.js
   - runtime/web/static/runtime_ide.css
@@ -75,7 +80,7 @@ supersedes: []
 | Purpose | Configure and inspect orchestration graphs and agent modules |
 | Workspace | `/ide` |
 | Coverage | Editing, validation, versioning, Package/core-owner configuration, run control and evidence inspection |
-| Implementation | [Runtime APIs](../../runtime/app/main.py) · [IDE client](../../runtime/web/static/runtime_ide.js) |
+| Implementation | [Graph APIs](../../runtime/app/routes/graph_editing.py) · [Module APIs](../../runtime/app/routes/runtime_modules.py) · [IDE client](../../runtime/web/static/runtime_ide.js) |
 | Verification | Source inspection and bounded software tests; not equipment certification · [Verification scope](#verification) |
 
 ## Applied Module Membership
@@ -231,7 +236,7 @@ Operators can:
 - start an allowed run mode, resolve approvals, and inspect events and artifacts.
 
 The IDE controls existing components through bounded interfaces; it is not an
-independent workflow engine. `app/main.py` owns its APIs, `graphs/*` owns validation and persistence, and
+independent workflow engine. `app/main.py` mounts the handlers in `app/routes/`, `graphs/*` owns validation and persistence, and
 `orchestrator/langgraph_runtime.py` owns executable stage progression. Device
 workspaces and bridge implementations own device-specific effects.
 
@@ -262,7 +267,7 @@ It does not replace:
 
 | Concern | Current implementation source |
 |---|---|
-| Page route and REST APIs | `app/main.py` |
+| Page route and REST APIs | `app/routes/pages.py`, `app/routes/runtime_catalog.py`, `app/routes/graph_editing.py`, `app/routes/runtime_modules.py` |
 | Visible operator surface | `web/templates/runtime_ide.html` |
 | Client state, editing, API calls, and rendering | `web/static/runtime_ide.js` |
 | Layout, status, and effect styling | `web/static/runtime_ide.css` |

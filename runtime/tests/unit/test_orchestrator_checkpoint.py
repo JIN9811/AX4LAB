@@ -646,7 +646,7 @@ def test_controller_pins_decision_settings_with_owner_catalog(monkeypatch):
     controller._state = OrchestratorState(run_id="settings", experiment_id="exp")
     controller._active_graph_config_path = None
     current = {"max_steps": 2}
-    monkeypatch.setattr("app.controller.load_module_config", lambda path: SimpleNamespace(
+    monkeypatch.setattr("app.control.setup.load_module_config", lambda path: SimpleNamespace(
         model_dump=lambda **kwargs: {"handler": "agent.orchestrator_agent", "decision_settings": dict(current)}))
     controller._run_owner_catalog()
     assert controller._execution_orchestrator_settings == {"max_steps": 2}
@@ -778,8 +778,12 @@ def test_planning_new_series_applies_setup_before_review_preserving_profile(tmp_
             space = {"cell_size_mm": [7, 8], "wall_thickness_mm": [0.6, 0.9]}
             p = store.propose(block["block_id"], block["block_revision"], {"research.goal": "new confirmed goal",
                 "bo.parameter_space": space}, "draft")
-            confirmed = await SetupApplication(store, OwnerCatalog(registry, load_graph_config("graphs/configs/atr_closed_loop.yaml")).snapshot()).confirm(
-                p["proposal_id"], p["block_revision"], "confirm", old)
+            setup = SetupApplication(store, OwnerCatalog(registry, load_graph_config("graphs/configs/atr_closed_loop.yaml")).snapshot())
+            normalized = await setup.confirm(p["proposal_id"], p["block_revision"], "confirm", old)
+            assert normalized["requires_confirmation"] is True
+            assert normalized["original_proposal_id"] == p["proposal_id"]
+            assert normalized["proposal"]["status"] == "draft"
+            confirmed = await setup.confirm(normalized["proposal_id"], normalized["block_revision"], "accept-normalized", old)
             assert confirmed.get("proposal", {}).get("target") == "next_run", confirmed
         result = await controller._handoff_planning_to_design(goal="generated goal", constraints=constraints)
         assert result["status"] == "deferred"

@@ -67,7 +67,7 @@ directories. Event IDs and internal approval/idempotency tokens are unchanged.
 Artifact compatibility references accept both legacy `run-...` and readable
 IDs; neither format changes path-containment checks.
 
-Sources: `utils/ids.py`, `app/controller.py`, `app/main.py`.
+Sources: `utils/ids.py`, `app/control/events.py`, `app/routes/live_events.py`.
 Focused nonactuating checks: `tests/unit/test_readable_ids.py`.
 
 Live GUI planning/tool events:

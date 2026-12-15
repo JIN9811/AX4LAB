@@ -17,6 +17,9 @@ summary: Three-level control model for the AX4LAB automatic experiment loop.
 source_of_truth:
   - runtime/graphs/configs/atr_closed_loop.yaml
   - runtime/orchestrator/langgraph_runtime.py
+  - runtime/app/control/contracts.py
+  - runtime/app/control/safety.py
+  - runtime/orchestrator/stage_admission.py
   - runtime/app/controller.py
   - runtime/orchestrator/state.py
   - runtime/agents

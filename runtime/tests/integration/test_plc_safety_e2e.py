@@ -208,7 +208,7 @@ async def test_virtual_public_paths_cover_resume_reset_and_terminal_error(
             assert reset_state["run_id"] != reset_before["run_id"]
             assert reset_state["experiment_id"] != reset_before["experiment_id"]
             assert reset_state["stage"] == "idle"
-            assert reset_state["active_goal"] == "Build and run autonomous AI researcher loop"
+            assert reset_state["active_goal"] == ""
             assert reset_state["current_experiment_spec"] == {}
             assert reset_state["latest_analysis"] == {}
             assert reset_state["retry_counters"] == {}

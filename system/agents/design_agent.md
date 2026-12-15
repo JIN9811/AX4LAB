@@ -20,6 +20,8 @@ source_of_truth:
   - runtime/graphs/schema.py
   - runtime/agents/harness/integration.py
   - runtime/orchestrator/langgraph_runtime.py
+  - runtime/app/control/design.py
+  - runtime/app/control/design_inputs.py
   - runtime/backends/prompt_registry.py
   - runtime/app/controller.py
   - runtime/policies/validation_policy.py
@@ -550,7 +552,7 @@ tracked in the linked verification records.
 - [Code module declaration](../../runtime/agents/design/module.py)
 - [Module implementation and verification](../retained-history/superpowers/plans/2026-09-13-design-agent-module.md)
 - [Module](../../runtime/graphs/modules/design/module.yaml)
-- [Controller](../../runtime/app/controller.py)
+- [Controller](../../runtime/app/controller.py) and [design handoff](../../runtime/app/control/design.py)
 - [Implementation and verification plan](../retained-history/superpowers/plans/2026-09-07-design-decision-layer.md)
 - [Five-area contract](../retained-history/superpowers/specs/2026-09-07-five-area-agent-restructuring-contract-design.md)
 - [API and Connection Matrix](agent_api_connection_matrix.md)

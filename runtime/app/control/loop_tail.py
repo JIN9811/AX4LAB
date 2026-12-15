@@ -1,0 +1,795 @@
+"""Run the remaining planning stages in graph order."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+from datetime import datetime, timezone
+from typing import Any
+from copy import deepcopy
+from orchestrator.state import Mode, Stage
+
+
+class PlanningLoopTail:
+    async def _run_planning_loop_tail(
+        self,
+        experiment_spec: dict[str, Any],
+        *,
+        cycle_index: int = 1,
+        total_cycles: int = 1,
+        resume_stage: Stage | None = None,
+    ) -> dict[str, Any]:
+        """Continue Live GUI handoff through the configured LangGraph runtime after Specimen."""
+        original_mode = self._state.mode
+        effective_mode = Mode.TEST if self._is_planning_test_spec(experiment_spec) else original_mode
+        guardian_payload: dict[str, Any] = {}
+        active_teleop_handoff_token = ""
+        previous_label = self._planning_stage_label(Stage.SPECIMEN)
+        tail_start = resume_stage if resume_stage is not None else self._planning_tail_start_stage()
+        if tail_start is None or tail_start in {Stage.COMPLETE, Stage.ERROR}:
+            self._state.stage = Stage.COMPLETE if tail_start != Stage.ERROR else Stage.ERROR
+            return {
+                "ok": tail_start != Stage.ERROR,
+                "decision": "complete" if tail_start != Stage.ERROR else "error",
+                "message": "Planning graph has no post-Specimen tail to execute.",
+            }
+        planning_stages = self._planning_tail_stages(tail_start)
+        if not planning_stages:
+            planning_stages = {tail_start}
+        cycle_context = {"cycle_index": cycle_index, "total_cycles": total_cycles}
+
+        async def halt_for_control_flag() -> dict[str, Any]:
+            from utils.utm_clear_cycle import stop_pending_clear
+            await stop_pending_clear(self._state, self._deps.agent_context, reason="UTM_CLEAR_OPERATOR_STOPPED")
+            if self._state.emergency_stop_requested:
+                reason = "emergency_stop_requested"
+            elif self._state.safe_stop_requested:
+                reason = "safe_stop_requested"
+            else:
+                reason = "stop_requested"
+            self._state.stage = Stage.COMPLETE
+            await self._append_planning_message(
+                {
+                    "role": "system",
+                    "content": (
+                        "SYSTEM_EVENT: WORKFLOW_HALTED\n"
+                        f"reason={reason}\n"
+                        f"cycle={cycle_index}\n"
+                        f"total_cycles={total_cycles}"
+                    ),
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "ok": True,
+                    **cycle_context,
+                },
+                event_type="planning_handoff",
+                message=f"Planning LangGraph tail halted by operator control flag: {reason}.",
+                level="WARNING",
+            )
+            return {
+                "ok": True,
+                "decision": "stop",
+                "message": f"Planning LangGraph handoff stopped because {reason} is set.",
+            }
+
+        if self._state.emergency_stop_requested or self._state.safe_stop_requested or self._state.stop_requested:
+            return await halt_for_control_flag()
+
+        async def planning_runtime_event(event: dict[str, Any]) -> None:
+            nonlocal previous_label, guardian_payload
+            await self._broadcast_event(event)
+            if event.get("event_type") == "artifact.created":
+                return  # Already delivered. No planning message or handoff for an artifact alias.
+            from utils.vision_polling import quiet_vision_poll_event
+            if quiet_vision_poll_event(self._state, event):
+                return
+            event_type = str(event.get("type") or event.get("event_type") or "")
+            payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
+            if event_type == "orchestrator.followup":
+                followup = payload.get("orchestrator_followup") if isinstance(payload.get("orchestrator_followup"), dict) else {}
+                if followup:
+                    await self._append_planning_message(
+                        {
+                            "schema": "live_chat_message.v1",
+                            "role": "orchestrator",
+                            "message_type": "warning" if followup.get("concerns") else "decision",
+                            "content": self._format_orchestrator_followup_message(followup),
+                            "timestamp": datetime.now(timezone.utc).isoformat(),
+                            "model": "orchestrator_supervisor",
+                            "ok": followup.get("status") != "error",
+                            "graph_id": event.get("graph_id", ""),
+                            "orchestrator_followup": followup,
+                            "requires_response": bool(followup.get("requires_response")),
+                            "evidence_refs": followup.get("evidence_refs", []),
+                            **cycle_context,
+                        },
+                        event_type="planning_orchestrator_followup",
+                        level=str(event.get("level") or "INFO"),
+                        message="Orchestrator supervisor follow-up streamed from LangGraph runtime.",
+                    )
+                return
+            if event_type == "orchestrator.loop_reflection":
+                reflection = payload.get("loop_reflection") if isinstance(payload.get("loop_reflection"), dict) else {}
+                if reflection:
+                    await self._append_planning_message(
+                        {
+                            "schema": "live_chat_message.v1",
+                            "role": "orchestrator",
+                            "message_type": "decision",
+                            "content": (
+                                "Orchestrator loop reflection\n"
+                                f"- summary: {reflection.get('operator_visible_summary', '-')}\n"
+                                f"- next: {reflection.get('next_loop_recommendation', '-')}\n"
+                                f"- near_miss: {self._runtime_value(reflection.get('what_failed_or_nearly_failed'))}"
+                            ),
+                            "timestamp": datetime.now(timezone.utc).isoformat(),
+                            "model": "orchestrator_supervisor",
+                            "ok": True,
+                            "graph_id": event.get("graph_id", ""),
+                            "loop_reflection": reflection,
+                            **cycle_context,
+                        },
+                        event_type="planning_orchestrator_reflection",
+                        message="Orchestrator loop reflection streamed from LangGraph runtime.",
+                    )
+                return
+            raw_stage = str(payload.get("node_id") or event.get("node_id") or "")
+            try:
+                stage = Stage(raw_stage)
+            except ValueError:
+                return
+            if stage not in planning_stages:
+                return
+
+            module_runtime = self._module_runtime_for_stage(stage, payload)
+            agent_name = self._planning_agent_from_payload(payload)
+            if event_type == "node.started":
+                await self._append_planning_message(
+                    {
+                        "role": "system",
+                        "content": self._planning_stage_handoff_text(previous_label, stage, module_runtime),
+                        "timestamp": datetime.now(timezone.utc).isoformat(),
+                        "ok": True,
+                        "graph_id": event.get("graph_id", ""),
+                        "module_runtime": module_runtime,
+                        **cycle_context,
+                    },
+                    event_type="planning_handoff",
+                    message=f"Planning LangGraph handoff to {agent_name or stage.value} started.",
+                )
+                return
+
+            if event_type == "node.failed":
+                await self._append_planning_message(
+                    {
+                        "role": "system",
+                        "content": (
+                            "SYSTEM_EVENT: NODE_FAILED\n"
+                            f"stage={stage.value}\n"
+                            f"agent={agent_name or 'unknown'}\n"
+                            f"error={payload.get('error') or event.get('message') or 'unknown'}"
+                        ),
+                        "timestamp": datetime.now(timezone.utc).isoformat(),
+                        "ok": False,
+                        "graph_id": event.get("graph_id", ""),
+                        "module_runtime": module_runtime,
+                        **cycle_context,
+                    },
+                    event_type="planning_handoff",
+                    level="ERROR",
+                    message=f"Planning LangGraph node failed at {stage.value}.",
+                )
+                return
+
+            if event_type != "node.completed":
+                return
+            # Legacy agent_result events share the node.completed envelope even
+            # for failed attempts. The failure was already broadcast; do not
+            # publish a success chat/plot or raise a secondary rendering error.
+            if payload.get("status") in {"error", "failed", "blocked"}:
+                return
+            data = payload.get("result") if isinstance(payload.get("result"), dict) else {}
+            if not data:
+                return
+
+            if stage == Stage.BO:
+                lhs_visualization = self._lhs_visualization_from_result({"data": data})
+                if lhs_visualization:
+                    await self.emit_lhs_visualization(lhs_visualization, source="planning_langgraph")
+                visualization = self._bo_visualization_from_result(data)
+                if visualization:
+                    # Runtime state already owns this step. Re-emit only the
+                    # notification so Live GUI hydrates its complete artifact.
+                    await self.emit_bo_visualization(
+                        visualization,
+                        source="planning_langgraph",
+                        force_event=True,
+                    )
+                await self._append_planning_message(
+                    {
+                        "role": "bo_ai",
+                        "content": self._format_planning_bo_message(data),
+                        "timestamp": datetime.now(timezone.utc).isoformat(),
+                        "model": agent_name or "bo_agent",
+                        "ok": True,
+                        "bo_result": data.get("bo_result", {}),
+                        "graph_id": event.get("graph_id", ""),
+                        "module_runtime": module_runtime,
+                        **cycle_context,
+                    },
+                    event_type="planning_bo_result",
+                    message="BOAgent completed next design recommendation through LangGraph runtime.",
+                )
+                previous_label = self._planning_stage_label(stage, module_runtime)
+                return
+
+            content = self._format_planning_stage_message(stage, data, str(event.get("message") or ""))
+            message_payload: dict[str, Any] = {
+                "role": self._planning_stage_role(stage, module_runtime),
+                "content": content,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "model": agent_name or stage.value,
+                "ok": True,
+                "graph_id": event.get("graph_id", ""),
+                "module_runtime": module_runtime,
+                **cycle_context,
+                stage.value: data.get(stage.value, data),
+            }
+            if stage == Stage.VISION:
+                observation = data.get("observation") if isinstance(data.get("observation"), dict) else {}
+                vision_report = data.get("vision_report") if isinstance(data.get("vision_report"), dict) else observation.get("vision_report", {}) if isinstance(observation.get("vision_report"), dict) else {}
+                vision_signal = data.get("vision_signal") if isinstance(data.get("vision_signal"), dict) else observation.get("vision_signal", {}) if isinstance(observation.get("vision_signal"), dict) else {}
+                message_payload["schema"] = "live_chat_message.v1"
+                message_payload["message_type"] = "signal"
+                message_payload["signal_id"] = vision_signal.get("signal_id", "")
+                message_payload["zone_id"] = vision_signal.get("zone_id", "")
+                message_payload["confidence"] = vision_signal.get("confidence", None)
+                message_payload["stability_ms"] = vision_signal.get("stable_for_ms", None)
+                message_payload["vision_report"] = vision_report
+                message_payload["vision_signal"] = vision_signal
+                message_payload["agent_signals"] = vision_report.get("signal_board", []) if isinstance(vision_report.get("signal_board"), list) else []
+            if stage == Stage.EQUIPMENT:
+                equipment_report = data.get("equipment_report") if isinstance(data.get("equipment_report"), dict) else {}
+                equipment_result = data.get("equipment_result") if isinstance(data.get("equipment_result"), dict) else {}
+                utm_packet = data.get("utm_data_ready") if isinstance(data.get("utm_data_ready"), dict) else {}
+                handoff_packet = data.get("equipment_handoff") if isinstance(data.get("equipment_handoff"), dict) else {}
+                runtime_execution = data.get("equipment_runtime_execution") if isinstance(data.get("equipment_runtime_execution"), dict) else {}
+                runtime_projection = data.get("equipment_runtime_projection") if isinstance(data.get("equipment_runtime_projection"), dict) else {}
+                decision = equipment_report.get("decision") if isinstance(equipment_report.get("decision"), dict) else {}
+                bridge = equipment_report.get("bridge") if isinstance(equipment_report.get("bridge"), dict) else {}
+                data_ledger = equipment_report.get("data_ledger") if isinstance(equipment_report.get("data_ledger"), dict) else equipment_report.get("data_acquisition", {}) if isinstance(equipment_report.get("data_acquisition"), dict) else {}
+                message_payload.update(
+                    {
+                        "schema": "live_chat_message.v1",
+                        "message_type": "handoff" if decision.get("handoff_status") == "ready_for_analysis" else "warning",
+                        "command_id": equipment_result.get("sequence_id") or handoff_packet.get("sequence_id") or "",
+                        "windows_host": bridge.get("bridge_url_host") or bridge.get("host") or bridge.get("provider") or "",
+                        "visual_assertion": equipment_report.get("visual_verification", {}),
+                        "physical_cross_check": equipment_report.get("physical_verification", {}),
+                        "data_file_ref": data_ledger.get("linux_path") or handoff_packet.get("result_file") or utm_packet.get("result_file") or "",
+                        "data_ledger": data_ledger,
+                        "recovery": equipment_report.get("recovery", {}),
+                        "handoff_packet": utm_packet or handoff_packet,
+                        "equipment_report": equipment_report,
+                        "equipment_result": equipment_result,
+                        "equipment_runtime_execution": runtime_execution,
+                        "equipment_runtime_projection": runtime_projection,
+                        "evidence_refs": utm_packet.get("evidence_refs", []) if isinstance(utm_packet.get("evidence_refs"), list) else [],
+                    }
+                )
+            if stage == Stage.GUARDIAN:
+                guardian_payload = data.get("guardian", {}) if isinstance(data.get("guardian", {}), dict) else {}
+            await self._append_planning_message(
+                message_payload,
+                event_type=f"planning_{stage.value}_result",
+                message=f"{agent_name or stage.value} completed through LangGraph runtime.",
+            )
+            previous_label = self._planning_stage_label(stage, module_runtime)
+
+        try:
+            self._state.mode = effective_mode
+            self._state.current_experiment_spec = experiment_spec
+            self._state.stage = tail_start
+            loop = self._new_execution_run_loop(
+                interval_seconds=0.0,
+                on_event=planning_runtime_event,
+            )
+            max_steps = max(16, len(planning_stages) * 4)
+            ordinary_steps = 0
+            while ordinary_steps < max_steps:
+                before_stage = self._state.stage
+                from utils.vision_polling import vision_poll_pending
+                was_clear_poll = vision_poll_pending(self._state)
+                await loop.step()
+                guardian_wait = self._state.run_metadata.get("guardian_recovery_wait") or {}
+                if (self._state.is_paused and self._state.stage == Stage.GUARDIAN and
+                        guardian_wait.get("status") == "waiting" and guardian_wait.get("run_id") == self._state.run_id):
+                    if self._state.emergency_stop_requested or self._state.safe_stop_requested or self._state.stop_requested:
+                        return await halt_for_control_flag()
+                    return {"ok": True, "decision": "pending_guardian_review", "message": guardian_wait["reason"]}
+                if self._state.stage not in {Stage.COMPLETE, Stage.ERROR} and (self._state.run_metadata.get("orchestrator_pending_handoff")
+                        or self._state.run_metadata.get("orchestrator_waiting_entry")):
+                    if self._state.emergency_stop_requested or self._state.safe_stop_requested or self._state.stop_requested:
+                        return await halt_for_control_flag()
+                    await asyncio.sleep(0.25)
+                    continue
+                from utils.vision_polling import placement_poll_pending
+                placement_wait = before_stage == Stage.VISION and placement_poll_pending(self._state)
+                if not was_clear_poll and not placement_wait:
+                    ordinary_steps += 1
+                elif placement_wait:
+                    # A read-only poll while the current robot execution settles
+                    # is not a new experiment step. Preserve stop checks below.
+                    await asyncio.sleep(0.25)
+                if self._state.emergency_stop_requested or self._state.safe_stop_requested or self._state.stop_requested:
+                    return await halt_for_control_flag()
+                if (
+                    before_stage == Stage.MANIPULATION
+                    and self._state.stage not in {Stage.ERROR, Stage.COMPLETE}
+                    and self._hybrid_operator_teleop_required(experiment_spec)
+                ):
+                    handoff = await self._wait_for_operator_teleop_handoff(
+                        experiment_spec,
+                        cycle_index=cycle_index,
+                        total_cycles=total_cycles,
+                    )
+                    if handoff.get("status") != "operator_confirmed":
+                        self._state.stage = Stage.ERROR
+                        return {
+                            "ok": False,
+                            "decision": "error",
+                            "failure_code": handoff.get("failure_code") or "OPERATOR_TELEOP_HANDOFF_NOT_CONFIRMED",
+                            "message": "Operator teleop handoff did not complete.",
+                        }
+                    active_teleop_handoff_token = str(handoff.get("handoff_token") or "")
+                    # A hybrid profile may be loaded on a graph revision whose
+                    # manipulation edge points directly to Equipment. The
+                    # operator confirmation never substitutes for UTM evidence:
+                    # always route the same cycle through Vision first.
+                    if self._state.stage != Stage.VISION:
+                        self._state.run_metadata["operator_teleop_forced_next_stage"] = {
+                            "from": self._state.stage.value,
+                            "to": Stage.VISION.value,
+                            "reason": "utm_vision_required_after_operator_teleop",
+                            "handoff_token": active_teleop_handoff_token,
+                        }
+                        self._state.stage = Stage.VISION
+                    continue
+                if before_stage == Stage.VISION and active_teleop_handoff_token:
+                    handoff_status = self._operator_teleop_handoffs.status(
+                        str(self._state.run_id or ""), active_teleop_handoff_token
+                    )
+                    if handoff_status.get("status") == "operator_confirmed":
+                        observation = (
+                            self._state.run_metadata.get("latest_vision_observation")
+                            if isinstance(self._state.run_metadata.get("latest_vision_observation"), dict)
+                            else self._state.latest_observations
+                            if isinstance(self._state.latest_observations, dict)
+                            else {}
+                        )
+                        verification = self._utm_vision_verification_from_observation(
+                            observation,
+                            specimen_id=str(experiment_spec.get("specimen_id") or ""),
+                        )
+                        completed_handoff = self._operator_teleop_handoffs.attach_vision_verification(
+                            run_id=str(self._state.run_id or ""),
+                            handoff_token=active_teleop_handoff_token,
+                            vision_verification=verification,
+                        )
+                        self._state.run_metadata["operator_teleop_handoff"] = completed_handoff
+                        self._state.run_metadata["pending_operator_teleop_handoff"] = completed_handoff
+                        if completed_handoff.get("status") != "confirmed":
+                            self._state.stage = Stage.ERROR
+                            return {
+                                "ok": False,
+                                "decision": "error",
+                                "failure_code": completed_handoff.get("failure_code") or "UTM_VISION_VERIFICATION_FAILED",
+                                "message": "Fresh UTM Vision verification failed after teleop handoff.",
+                            }
+                if self._state.is_paused:
+                    if await self._wait_for_vision_intervention_resume():
+                        continue
+                    if self._state.emergency_stop_requested or self._state.safe_stop_requested or self._state.stop_requested:
+                        return await halt_for_control_flag()
+                    return {
+                        "ok": True,
+                        "decision": "pending_operator_approval",
+                        "message": "Planning LangGraph tail is waiting for runtime approval.",
+                    }
+                if (Stage.GUARDIAN in planning_stages and before_stage == Stage.GUARDIAN) or self._state.stage in {Stage.DESIGN, Stage.COMPLETE, Stage.ERROR}:
+                    break
+            else:
+                raise RuntimeError("Planning LangGraph tail exceeded max_steps without reaching Guardian/terminal stage.")
+
+            runtime_terminal_without_guardian = self._state.stage == Stage.COMPLETE and not guardian_payload
+            if self._state.stage == Stage.ERROR:
+                decision = "error"
+            elif runtime_terminal_without_guardian:
+                # A stage-level Guardian gate may terminate the graph before the
+                # Guardian node. Preserve that terminal decision instead of
+                # allowing the outer test-cycle loop to restart at Design.
+                decision = "stop"
+            else:
+                decision = guardian_payload.get("decision")
+                if decision not in ("continue", "stop", "error"):
+                    decision = "error"
+            planned_final_stop = (
+                guardian_payload.get("termination_kind") == "cycle_budget"
+                and decision == "stop"
+                and (effective_mode == Mode.TEST or bool(self._state.run_metadata.get("specimen_pipeline")))
+                and cycle_index >= total_cycles
+            )
+            if self._state.stage == Stage.ERROR or decision == "error":
+                self._state.stage = Stage.ERROR
+                await self._append_planning_message(
+                    {
+                        "role": "system",
+                        "content": f"SYSTEM_EVENT: WORKFLOW_HALTED\nagent=GuardianAgent\ndecision={decision}",
+                        "timestamp": datetime.now(timezone.utc).isoformat(),
+                        "ok": False,
+                        **cycle_context,
+                    },
+                    event_type="planning_handoff",
+                    message="Planning LangGraph tail halted by Guardian decision.",
+                    level="ERROR",
+                )
+            elif runtime_terminal_without_guardian:
+                self._state.stage = Stage.COMPLETE
+                await self._append_planning_message(
+                    {
+                        "role": "system",
+                        "content": (
+                            "SYSTEM_EVENT: WORKFLOW_HALTED\n"
+                            "agent=RuntimeGraph\n"
+                            "decision=terminal_complete\n"
+                            f"cycle={cycle_index}"
+                        ),
+                        "timestamp": datetime.now(timezone.utc).isoformat(),
+                        "ok": True,
+                        **cycle_context,
+                    },
+                    event_type="planning_handoff",
+                    message="Planning LangGraph tail preserved an early terminal completion.",
+                    level="WARNING",
+                )
+            elif planned_final_stop or (decision == "continue" and cycle_index >= total_cycles):
+                self._state.stage = Stage.COMPLETE
+                health = guardian_payload.get("health_validation") or {}
+                completion_status = "health_unconfirmed" if health.get("status") == "unknown" else "passed_guardian"
+                await self._append_planning_message(
+                    {
+                        "role": "system",
+                        "content": f"SYSTEM_EVENT: WORKFLOW_COMPLETE\nstatus={completion_status}\ncycle={cycle_index}\ntotal_cycles={total_cycles}",
+                        "timestamp": datetime.now(timezone.utc).isoformat(),
+                        "ok": True,
+                        **cycle_context,
+                    },
+                    event_type="planning_handoff",
+                    message="Planning LangGraph tail completed.",
+                )
+            elif decision == "stop":
+                self._state.stage = Stage.COMPLETE
+                await self._append_planning_message(
+                    {
+                        "role": "system",
+                        "content": f"SYSTEM_EVENT: WORKFLOW_HALTED\nagent=GuardianAgent\ndecision={decision}\ncycle={cycle_index}",
+                        "timestamp": datetime.now(timezone.utc).isoformat(),
+                        "ok": True,
+                        **cycle_context,
+                    },
+                    event_type="planning_handoff",
+                    message="Planning LangGraph tail halted by Guardian decision.",
+                    level="WARNING",
+                )
+            else:
+                self._state.stage = Stage.DESIGN
+                await self._append_planning_message(
+                    {
+                        "role": "system",
+                        "content": f"SYSTEM_EVENT: CYCLE_COMPLETE\ncycle={cycle_index}\ntotal_cycles={total_cycles}\nstatus=next_design",
+                        "timestamp": datetime.now(timezone.utc).isoformat(),
+                        "ok": True,
+                        **cycle_context,
+                    },
+                    event_type="planning_handoff",
+                    message="Planning LangGraph cycle completed; next design cycle queued.",
+                )
+            return {
+                "ok": decision != "error" and self._state.stage != Stage.ERROR,
+                "decision": decision,
+                "planned_final_stop": planned_final_stop,
+                "message": f"Planning LangGraph handoff cycle {cycle_index}/{total_cycles} completed.",
+            }
+        finally:
+            self._state.mode = original_mode
+
+    async def _run_specimen_guardian_tail(self, experiment_spec: dict[str, Any]) -> dict[str, Any]:
+        await self._append_planning_message(
+            {
+                "role": "system",
+                "content": "SYSTEM_EVENT: HANDOFF\nfrom=OperatorInput\nto=SpecimenMakingAgent\nstatus=retry",
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "ok": True,
+            },
+            event_type="planning_handoff",
+            message="Planning handoff back to Specimen Making Agent started.",
+        )
+        specimen = await self._run_planning_specimen_stage(experiment_spec, emit_handoff=False)
+        if specimen.get("pending"):
+            return {"ok": True, "message": "SpecimenMakingAgent waiting for operator input."}
+
+        constraints = experiment_spec.get("constraints") if isinstance(experiment_spec.get("constraints"), dict) else {}
+        return await self._run_planning_cycle_series(
+            first_spec=experiment_spec,
+            design_constraints={**constraints, **experiment_spec},
+            start_cycle=1,
+        )
+
+    def _build_planning_spec(
+        self,
+        *,
+        base_spec: dict[str, Any],
+        constraints: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Bind both catalog and legacy geometry to the same experiment preferences."""
+        from experiments.device_selection import bind_spec, selection
+        root = self._paths.memory_root
+        defaults = selection(root)
+        from app.workcell_review import run_inputs
+        reviewed = run_inputs(self)
+        if reviewed:
+            constraints = {**constraints, "experiment_devices": reviewed["experiment_devices"]}
+            if "mtc_task" in reviewed:
+                constraints["mtc_task"] = reviewed["mtc_task"]
+        if "utm" in defaults:
+            base_spec = {"equipment_profile_id": defaults["utm"], **base_spec}
+        result = self._build_geometry_spec(base_spec=base_spec, constraints=constraints)
+        for key in ("mtc_task", "lerobot_profile_id", "experiment_devices"):
+            if key in constraints:
+                result[key] = constraints[key]
+            elif key in base_spec:
+                result[key] = base_spec[key]
+        result = bind_spec(result, root)
+        if reviewed and list(result.get("specimen_size_mm") or []) != reviewed["size"]:
+            raise ValueError("Workcell dimensions differ from the reviewed specimen.")
+        if "mtc_task" in reviewed:
+            if "schedule" in reviewed:
+                route = reviewed["schedule"]["routes"][0]
+                if removal := reviewed["schedule"].get("removal"):
+                    from experiments.removal import issue
+                    self._state.current_experiment_spec = result
+                    issue(self._state, removal)
+                result.update(cas_scale=reviewed["cas_scale"], fabrication_route=route,
+                              active_cam_camera_key=route["camera"], printer_profile_id=route["printer"])
+            result["workcell_transfer_review"] = {
+                "run_id": self._state.run_id, "specimen_id": result["specimen_id"],
+                "task": deepcopy(reviewed["mtc_task"]), "size": deepcopy(reviewed["size"])}
+        if "qm100t_trial" in reviewed:
+            from agents.equipment.qm100t_cycle import planned_trial
+            from utils.equipment_profiles import is_qm_profile
+            if not is_qm_profile(result.get("equipment_profile_id") or "", root):
+                raise ValueError("QM100T trial requires the selected QM100T profile")
+            result["qm100t_trial"] = planned_trial(self._state, result, reviewed["qm100t_trial"])
+            result["equipment_agentic_confirm_execute"] = True
+        return result
+
+    def _build_geometry_spec(self, *, base_spec, constraints):
+        if "geometry_request" in base_spec:
+            from app.design_geometry_bridge import planning_spec
+            return planning_spec(self, base_spec, constraints)
+        def pick(key: str, default: Any) -> Any:
+            return constraints.get(key, base_spec.get(key, default))
+
+        candidate_id = str(base_spec.get("candidate_id", f"cand-{self._state.loop_count + 1}"))
+        size = constraints.get("specimen_size_mm", constraints.get("max_specimen_size_mm", base_spec.get("specimen_size_mm", [30.0, 30.0, 30.0])))
+        if not isinstance(size, list) or len(size) != 3:
+            size = [30.0, 30.0, 30.0]
+        specimen_size = [float(item) for item in size]
+        validated_defaults = self._validated_printer_defaults(paths=self._paths)
+        test_handoff = bool(constraints.get("test_mode_autofill") or constraints.get("test_mode_llm_generated"))
+        print_constraints = constraints.get("print") if isinstance(constraints.get("print"), dict) else {}
+        if "start_immediately" in print_constraints:
+            requested_live_start = bool(print_constraints.get("start_immediately"))
+        else:
+            requested_live_start = bool(pick("start_immediately_live", validated_defaults.get("start_immediately_live", True)))
+        live_physical_print = self._state.mode == Mode.LIVE and not test_handoff and requested_live_start
+        default_cell_size_mm = 10.0 if self._state.mode == Mode.TEST or test_handoff else 5.0
+        max_print_time_min = float(pick("max_print_time_min", validated_defaults.get("max_print_time_min", 120.0)))
+        geometry_type = (
+            self._normalize_planning_geometry_type(pick("geometry_type", ""))
+            or self._normalize_planning_geometry_type(base_spec.get("geometry_type"))
+            or (self.TEST_MODE_FIXED_GEOMETRY if self._state.mode == Mode.TEST else "gyroid")
+        )
+        base_geometry_type = self._normalize_planning_geometry_type(base_spec.get("geometry_type"))
+        digest = hashlib.sha1(
+            json.dumps(
+                {
+                    "candidate_id": candidate_id,
+                    "geometry_type": geometry_type,
+                    "size": specimen_size,
+                    "run_id": self._state.run_id,
+                    "cell_size_mm": pick("cell_size_mm", default_cell_size_mm),
+                    "wall_thickness_mm": pick("wall_thickness_mm", 1.0),
+                    "relative_density": pick("relative_density", 0.35),
+                    "anisotropy_ratio": pick("anisotropy_ratio", 1.0),
+                    "orientation_deg": pick("orientation_deg", 0.0),
+                    "tpms_thickness": pick("tpms_thickness", base_spec.get("tpms_thickness")),
+                },
+                sort_keys=True,
+            ).encode("utf-8")
+        ).hexdigest()[:8]
+        base_specimen_id = str(base_spec.get("specimen_id") or "")
+        if base_specimen_id and (not base_geometry_type or base_geometry_type == geometry_type):
+            specimen_id = base_specimen_id
+        else:
+            specimen_id = f"specimen-{candidate_id}-{geometry_type}-{digest}"
+        planning_spec = {
+            **base_spec,
+            "specimen_placement": pick("specimen_placement", validated_defaults.get("specimen_placement", {"mode": "auto"})),
+            "candidate_id": candidate_id,
+            "specimen_id": specimen_id,
+            "objective_type": str(pick("objective_type", "maximize_energy_absorption_per_mass")),
+            "objective_direction": str(pick("objective_direction", "maximize")),
+            "geometry_type": geometry_type,
+            "specimen_size_mm": specimen_size,
+            "cell_size_mm": float(pick("cell_size_mm", default_cell_size_mm)),
+            "wall_thickness_mm": float(pick("wall_thickness_mm", 1.0)),
+            "relative_density": float(pick("relative_density", 0.35)),
+            "porosity": float(pick("porosity", 0.65)),
+            "anisotropy_ratio": float(pick("anisotropy_ratio", 1.0)),
+            "orientation_deg": float(pick("orientation_deg", 0.0)),
+            "defect_seed": int(pick("defect_seed", self._state.loop_count + 1)),
+            "defect_ratio": float(pick("defect_ratio", 0.0)),
+            "skin_thickness_mm": float(pick("skin_thickness_mm", validated_defaults.get("skin_thickness_mm", 0.8))),
+            "top_cap_enabled": bool(pick("top_cap_enabled", validated_defaults.get("top_cap_enabled", False))),
+            "bottom_cap_enabled": bool(pick("bottom_cap_enabled", validated_defaults.get("bottom_cap_enabled", True))),
+            "top_bottom_cap": bool(pick("top_bottom_cap", validated_defaults.get("top_bottom_cap", True))),
+            "skirt_enabled": bool(pick("skirt_enabled", validated_defaults.get("skirt_enabled", False))),
+            "require_flat_compression_faces": bool(
+                pick(
+                    "require_flat_compression_faces",
+                    validated_defaults.get("require_flat_compression_faces", False),
+                )
+            ),
+            "fdm_min_wall_thickness_mm": float(pick("fdm_min_wall_thickness_mm", 0.4)),
+            "fdm_max_bridge_distance_mm": float(pick("fdm_max_bridge_distance_mm", 10.0)),
+            "fdm_max_unsupported_overhang_deg": float(pick("fdm_max_unsupported_overhang_deg", 45.0)),
+            "fdm_max_gyroid_wall_cell_ratio": float(pick("fdm_max_gyroid_wall_cell_ratio", 0.28)),
+            "material": str(pick("material", validated_defaults.get("material", "PLA"))),
+            "printer_selection": pick("printer_selection", validated_defaults.get("printer_selection")),
+            "printer_profile_id": pick("printer_profile_id", ""),
+            "printer_model": str(pick("printer_model", validated_defaults["printer_model"])),
+            "printer_profile": str(pick("printer_profile", validated_defaults["printer_profile"])),
+            "slicer_profile_hint": str(pick("slicer_profile_hint", validated_defaults["slicer_profile_hint"])),
+            "layer_height_mm": float(pick("layer_height_mm", validated_defaults["layer_height_mm"])),
+            "first_layer_height_mm": float(pick("first_layer_height_mm", validated_defaults.get("first_layer_height_mm", pick("layer_height_mm", validated_defaults["layer_height_mm"])))),
+            "slow_first_layer_enabled": bool(pick("slow_first_layer_enabled", validated_defaults.get("slow_first_layer_enabled", True))),
+            "first_layer_speed_mm_s": float(pick("first_layer_speed_mm_s", validated_defaults.get("first_layer_speed_mm_s", 10.0))),
+            "bed_temperature_c": float(pick("bed_temperature_c", validated_defaults.get("bed_temperature_c", 60.0))),
+            "first_layer_bed_temperature_c": float(
+                pick("first_layer_bed_temperature_c", validated_defaults.get("first_layer_bed_temperature_c", validated_defaults.get("bed_temperature_c", 60.0)))
+            ),
+            "nozzle_diameter_mm": float(pick("nozzle_diameter_mm", validated_defaults["nozzle_diameter_mm"])),
+            "storage": str(pick("storage", validated_defaults["storage"])),
+            "max_print_time_min": max_print_time_min,
+            "expected_mass_g": round(float(pick("expected_mass_g", 18.0)), 3),
+            "expected_volume_mm3": round(float(pick("expected_volume_mm3", 14500.0)), 3),
+            "expected_print_time_min": round(float(pick("expected_print_time_min", max_print_time_min * 0.62)), 2),
+            "expected_manufacturability_score": float(pick("expected_manufacturability_score", 0.82)),
+            "expected_objective_proxy_score": float(pick("expected_objective_proxy_score", 0.74)),
+            "generation_strategy": str(pick("generation_strategy", "planning_chat_design_agent_with_artifact_adaptation")),
+            "generation_reason": str(pick("generation_reason", "Operator requested experiment execution from planning chat.")),
+            "print": {
+                **(
+                    {
+                        "storage": validated_defaults["storage"],
+                        "overwrite": bool(pick("overwrite", validated_defaults.get("overwrite", True))),
+                    }
+                    | print_constraints
+                ),
+                "storage": str(pick("storage", validated_defaults["storage"])),
+                "skirt_enabled": bool(pick("skirt_enabled", validated_defaults.get("skirt_enabled", False))),
+                "start_immediately": bool(live_physical_print),
+                "physical_intent": bool(live_physical_print),
+                "confirm_physical_print": bool(live_physical_print),
+                "bed_leveling": bool(
+                    print_constraints.get(
+                        "bed_leveling",
+                        self._print_start_calibration_flags(validated_defaults)["bed_leveling"],
+                    )
+                ),
+                "flow_cali": bool(
+                    print_constraints.get(
+                        "flow_cali",
+                        self._print_start_calibration_flags(validated_defaults)["flow_cali"],
+                    )
+                ),
+            },
+            "ejection": {
+                **(constraints.get("ejection") if isinstance(constraints.get("ejection"), dict) else {}),
+                "enabled": bool((constraints.get("ejection") or {}).get("enabled",
+                    (constraints.get("ejection") or {}).get("allow_ejection",
+                        live_physical_print or validated_defaults.get("allow_ejection", False))))
+                    if isinstance(constraints.get("ejection", {}), dict) else bool(live_physical_print),
+            },
+            "equipment_profile_id": pick("equipment_profile_id", "utm_windows_v1"),
+        }
+        raw_execution_policy = pick("execution_policy", None)
+        normalized_execution_policy = self._normalize_execution_policy(raw_execution_policy)
+        if normalized_execution_policy:
+            planning_spec["execution_policy"] = normalized_execution_policy
+        raw_test_mode_profile = pick("test_mode_profile", None)
+        if isinstance(raw_test_mode_profile, dict):
+            planning_spec["test_mode_profile"] = dict(raw_test_mode_profile)
+        if test_handoff and pick("test_total_cycles", None) is not None:
+            from utils.test_mode_execution_profiles import validate_total_cycles
+            planning_spec["test_total_cycles"] = validate_total_cycles(pick("test_total_cycles", None))
+        explicit_top_cap = "top_cap_enabled" in constraints or "top_cap_enabled" in base_spec
+        explicit_bottom_cap = "bottom_cap_enabled" in constraints or "bottom_cap_enabled" in base_spec
+        explicit_legacy_cap = "top_bottom_cap" in constraints or "top_bottom_cap" in base_spec
+        if explicit_top_cap or explicit_bottom_cap:
+            planning_spec["top_cap_enabled"] = bool(planning_spec.get("top_cap_enabled", False))
+            planning_spec["bottom_cap_enabled"] = bool(planning_spec.get("bottom_cap_enabled", False))
+        elif explicit_legacy_cap:
+            legacy_cap = bool(planning_spec.get("top_bottom_cap", validated_defaults.get("top_bottom_cap", True)))
+            planning_spec["top_cap_enabled"] = False
+            planning_spec["bottom_cap_enabled"] = legacy_cap
+        else:
+            planning_spec["top_cap_enabled"] = bool(validated_defaults.get("top_cap_enabled", False))
+            planning_spec["bottom_cap_enabled"] = bool(validated_defaults.get("bottom_cap_enabled", True))
+        planning_spec["top_bottom_cap"] = bool(planning_spec["top_cap_enabled"] or planning_spec["bottom_cap_enabled"])
+        if planning_spec["top_bottom_cap"]:
+            planning_spec["skin_thickness_mm"] = max(0.2, float(planning_spec.get("skin_thickness_mm") or 0.8))
+            planning_spec["require_flat_compression_faces"] = bool(
+                planning_spec.get("require_flat_compression_faces", False)
+                and planning_spec["top_cap_enabled"]
+                and planning_spec["bottom_cap_enabled"]
+            )
+        else:
+            planning_spec["skin_thickness_mm"] = 0.0
+            planning_spec["require_flat_compression_faces"] = False
+        if geometry_type == "gyroid":
+            from mcp_tools.tpms_geometry import tpms_thickness_level, relative_density_for_wall
+            from utils.gyroid_contract import BOUNDS, validate_candidate
+            for key in BOUNDS:
+                value = pick(key, None)
+                if value is not None:
+                    planning_spec[key] = value
+            validate_candidate(planning_spec)
+            planning_spec["tpms_surface"] = str(pick("tpms_surface", planning_spec.get("tpms_surface", "gyroid")))
+            planning_spec["relative_density"] = relative_density_for_wall(planning_spec["wall_thickness_mm"], planning_spec["cell_size_mm"])
+            planning_spec["porosity"] = 1.0 - planning_spec["relative_density"]
+            planning_spec["gyroid_parameterization"] = "wall_cell_v1"
+            planning_spec["tpms_thickness"] = tpms_thickness_level(wall_thickness_mm=planning_spec["wall_thickness_mm"], cell_size_mm=planning_spec["cell_size_mm"], relative_density=planning_spec["relative_density"])
+            planning_spec["tpms_resolution"] = int(pick("tpms_resolution", planning_spec.get("tpms_resolution", 72)))
+            planning_spec["printability_mode"] = str(pick("printability_mode", planning_spec.get("printability_mode", "fdm_closed_shell")))
+        # Preserve Live GUI test-mode handoff markers across the DesignAgent
+        # adaptation step so SpecimenMakingAgent can request the printer path.
+        passthrough_keys = (
+            "test_mode_autofill",
+            "test_mode_llm_generated",
+            "printer_test_path",
+            "test_printer_path",
+            "printer_bridge_mode",
+            "printer_test_mode",
+            "test_printer_transport",
+            "allow_test_printer_live",
+            "allow_test_equipment_live",
+            "equipment_agentic_confirm_execute",
+            "equipment_profile_id",
+        )
+        for key in passthrough_keys:
+            if key in constraints:
+                planning_spec[key] = constraints[key]
+            elif key in base_spec:
+                planning_spec[key] = base_spec[key]
+        # Design adaptation intentionally rebuilds conservative print defaults.
+        # Re-apply a selected test-mode profile afterwards so its executable
+        # printer/ejection contract is not silently downgraded to preflight.
+        selected_test_path = self._specimen_printer_path(planning_spec)
+        if test_handoff and selected_test_path and isinstance(planning_spec.get("test_mode_profile"), dict):
+            planning_spec = self._apply_specimen_printer_choice_to_spec(
+                planning_spec,
+                selected_test_path,
+            )
+        return planning_spec

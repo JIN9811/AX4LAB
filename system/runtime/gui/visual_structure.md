@@ -8,6 +8,8 @@ scope: [gui_structure, page_navigation, screenshot_reference]
 summary: Screenshot-backed map of the Main GUI, Live GUI, device workspaces, Runtime IDE, Knowledge and Replay.
 source_of_truth:
   - runtime/app/main.py
+  - runtime/app/routes/dashboard.py
+  - runtime/app/routes/pages.py
   - runtime/app/run_review_routes.py
   - runtime/web/templates
   - runtime/web/static
@@ -49,7 +51,7 @@ was started for these figures.
 
 ## Source of Truth
 
-Page routes are defined in `app/main.py` and `app/run_review_routes.py`. Templates
+Page routes live in `app/routes/dashboard.py`, `app/routes/pages.py`, `app/routes/plc.py` and `app/run_review_routes.py`. Templates
 live in `web/templates/`, shared browser behavior in `web/static/`, and installed
 agent report renderers in `agents/<agent>/frontend/`. Runtime APIs and recorded
 artifacts supply the values. A screenshot records a presentation, not a second

@@ -22,6 +22,9 @@ source_of_truth:
   - runtime/reporting/bo_visualization_artifacts.py
   - runtime/graphs/modules/bo/module.yaml
   - runtime/app/main.py
+  - runtime/app/routes/bo_runs.py
+  - runtime/app/routes/bo_settings.py
+  - runtime/app/control/visualization.py
   - runtime/objectives/authoring.py
   - runtime/objectives/service.py
 last_verified: 2026-09-29

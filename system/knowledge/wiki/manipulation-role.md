@@ -1,5 +1,5 @@
 ---
-{"topic_id":"manipulation-role","owner":"manipulation_agent","source_refs":["system/agents/manipulation_agent.md"],"source_revision":{"system/agents/manipulation_agent.md":"459068b9ce5f1292db1f7c63c063b32abe31c05d3cd83cfbb5a1bd04ee5340b0"},"verified_at":"2026-12-13T00:00:00+09:00","applicability":"Public AX4LAB reference: manipulation-role","status":"reviewed"}
+{"topic_id":"manipulation-role","owner":"manipulation_agent","source_refs":["system/agents/manipulation_agent.md"],"source_revision":{"system/agents/manipulation_agent.md":"4aec191b11e816e9dd93c30330a677a7993c35a67e86a09b474acfa1ce861f8d"},"verified_at":"2026-12-16T00:00:00+09:00","applicability":"Public AX4LAB reference: manipulation-role","status":"reviewed"}
 ---
 
 # Manipulation Agent — Robot Tasks and Result Review
