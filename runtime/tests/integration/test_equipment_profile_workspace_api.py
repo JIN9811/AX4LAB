@@ -20,7 +20,7 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "EQUIPMENT_SKILL_ROOT", tmp_path / "skills")
     monkeypatch.setattr(main, "EQUIPMENT_SKILL_FLOW_PATH", tmp_path / "flows.json")
     monkeypatch.setattr(main, "EQUIPMENT_SKILL_FLOW_RUNTIME_ROOT", tmp_path / "flows")
-    return TestClient(main.app)
+    return TestClient(main.app, base_url="http://127.0.0.1", client=("127.0.0.1", 5041))
 
 
 def create(client, name="Other UTM"):
@@ -47,7 +47,14 @@ def test_new_profile_and_apply_use_its_own_worker(client):
     assert client.post(f"/api/equipment/profiles/{profile}/apply", json={}).status_code == 409
     bridge = main._equipment_bridge(profile_id=profile)
     bridge.save_connection({"candidate_alias": "new-worker", "bridge_url": "http://192.168.0.24:8765", "token": "private-value"})
-    response = client.post(f"/api/equipment/profiles/{profile}/apply", json={})
+    url = f"/api/equipment/profiles/{profile}/apply"
+    assert client.post(url, json={}).status_code == 409
+    revision = client.get("/api/equipment/profiles").json()["selection_revision"]
+    approved = {"revision": revision, "confirmed": True}
+    assert client.post(url, json=approved, headers={"Origin": "https://other.test"}).status_code == 403
+    assert client.post(url, json={"revision": revision, "confirmed": False}).status_code == 422
+    response = client.post(url, json=approved)
+    assert client.post(url, json=approved).status_code == 409
     assert response.status_code == 200, response.text
     assert response.json()["worker_id"] == "new-worker"
     assert "private-value" not in response.text

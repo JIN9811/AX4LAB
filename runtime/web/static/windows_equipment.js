@@ -953,7 +953,9 @@ async function stopSkillDeployment() {
   }
 }
 
+let profileSelectionRevision = null;
 function renderEquipmentProfiles(payload) {
+  profileSelectionRevision = payload.selection_revision;
   const profiles = Array.isArray(payload && payload.profiles) ? payload.profiles : [];
   if (!profiles.some((profile) => profile.profile_id === selectedEquipmentProfileId)) {
     throw new Error("Selected equipment profile is unavailable. Select a registered profile.");
@@ -1010,10 +1012,12 @@ async function createEquipmentProfile() {
 }
 
 async function applyEquipmentProfile() {
+  const label = profileItems?.selectedOptions[0]?.textContent || selectedEquipmentProfileId;
+  if (!window.confirm("Apply " + label + " with worker " + selectedBridgeId + "?")) return;
   setBusy(btnApplyProfile, true);
   try {
     await apiJson(`/api/equipment/profiles/${encodeURIComponent(selectedEquipmentProfileId)}/apply`, {
-      method: "POST", body: JSON.stringify({worker_id: selectedBridgeId}),
+      method: "POST", body: JSON.stringify({worker_id: selectedBridgeId, revision: profileSelectionRevision, confirmed: true}),
     });
     await refreshConfig({logResult: false});
     if (profileApplyStatus) profileApplyStatus.textContent = "Profile applied.";

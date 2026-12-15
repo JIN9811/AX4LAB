@@ -22,6 +22,7 @@
     const status = node('div', notice);
     status.setAttribute('role','status');
     panel.append(node('small', 'For new experiments only. Selection does not start equipment.'));
+    const controls = [];
     for (const [role, title] of [['robot','Robot'], ['utm','UTM']]) {
       const group = view.roles[role];
       const row = node('div');
@@ -40,24 +41,30 @@
       const save = node('button','Apply');
       save.type = 'button';
       save.setAttribute('aria-label','Apply ' + title);
-      save.disabled = true;
+      const inherited = group.inherited && !select.selectedOptions[0].disabled;
+      save.disabled = !inherited;
+      if (inherited) save.textContent = 'Pin';
+      controls.push({select,save,inherited});
       select.onchange = () => {
-        save.disabled = select.value === selected;
-        for (const other of panel.querySelectorAll('select')) {
-          if (other !== select) other.disabled = !save.disabled;
+        const changed = select.value !== selected;
+        save.textContent = inherited && !changed ? 'Pin' : 'Apply';
+        for (const item of controls) {
+          item.select.disabled = changed && item.select !== select;
+          item.save.disabled = changed ? item.select !== select : !item.inherited;
         }
-        status.textContent = save.disabled ? '' : 'Pending · ' + title + ': ' + original + ' → ' + select.selectedOptions[0].text;
+        status.textContent = !changed ? '' : 'Pending · ' + title + ': ' + original + ' → ' + select.selectedOptions[0].text;
       };
       save.onclick = async () => {
         const target = select.selectedOptions[0].text;
-        if (!confirm(title + ': ' + original + ' → ' + target + '\nApply to new experiments?')) return;
-        save.disabled = select.disabled = true;
+        const description = select.value === selected ? 'Pin ' + target : original + ' → ' + target;
+        if (!confirm(title + ': ' + description + '\nApply to new experiments?')) return;
+        for (const item of controls) item.save.disabled = item.select.disabled = true;
         status.textContent = 'Saving…';
         try {
           const updated = await apply({role, profile_id:select.value || null, revision:view.revision, confirmed:true});
           if (panel.isConnected) render(host, updated, apply, title + ' · ' + target + ' saved');
         } catch (error) {
-          save.disabled = select.disabled = false;
+          select.onchange();
           status.textContent = error.message || 'Check the current selection before retrying.';
           status.className = 'device-warning';
         }

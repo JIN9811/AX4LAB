@@ -19,7 +19,8 @@ def local_client(root):
                _planning_request_lock=asyncio.Lock(), snapshot=lambda: {"is_running": False})
     profiles = [{"profile_id": key, "display_name": key, "robot_port": "private-port"}
                 for key in ["robotis_omx_ai", RS, RS + "_quest"]]
-    profiles.append({"profile_id": "fake", "test_fixture": "sim"})
+    profiles[0]["test_fixture"] = "fake"
+    profiles.append({"profile_id": "fake", "test_fixture": "fake"})
     app = FastAPI()
     fleet = {"active_profile_id": "one", "policy": "fixed", "available_printers": [
         {"profile_id": "one", "enabled": True}, {"profile_id": "two", "read_only": True}]}
@@ -59,6 +60,22 @@ def test_rs_variants(tmp_path):
     assert change(client, "robot", RS + "_quest").status_code == 422
 
 
+def test_real_robot_with_fixture_reference_remains_selectable(tmp_path):
+    client, _ = local_client(tmp_path)
+    assert change(client, "robot", RS).status_code == 200
+    assert change(client, "robot", "robotis_omx_ai").status_code == 200
+    assert change(client, "robot", "fake").status_code == 422
+
+
+def test_inherited_quest_is_rs_until_explicitly_pinned(tmp_path):
+    from utils.manipulation_profile import save_manipulation_agent_profile
+    save_manipulation_agent_profile({"profile_id": RS + "_quest"}, paths=NS(memory_root=tmp_path))
+    client, _ = local_client(tmp_path)
+    robot = client.get(URL).json()["roles"]["robot"]
+    assert robot["selected"] == RS and robot["requires_task_binding"] and robot["inherited"]
+    assert not change(client, "robot", RS).json()["roles"]["robot"]["inherited"]
+
+
 def test_stale_or_busy(tmp_path):
     client, owner = local_client(tmp_path)
     prior = client.get(URL).json()["revision"]
@@ -70,6 +87,14 @@ def test_stale_or_busy(tmp_path):
     owner._run_starting = True
     assert change(client, "robot", None).status_code == 409
     assert client.get(URL).json()["roles"]["robot"]["selected"] == RS
+
+
+def test_specimen_wait_blocks_reassignment_even_when_idle(tmp_path):
+    client, owner = local_client(tmp_path)
+    owner._state.run_metadata = {"pending_specimen_input": {"specimen_id": "sample"}}
+    assert change(client, "robot", RS).status_code == 409
+    assert change(client, "utm", None).status_code == 409
+    assert not EquipmentProfileStore(tmp_path).path.exists()
 
 
 def test_utm_requires_paired_worker(tmp_path):

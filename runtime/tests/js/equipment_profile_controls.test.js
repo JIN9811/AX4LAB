@@ -13,6 +13,7 @@ function setup(value, api) {
     window: {prompt: () => null, confirm: () => false},
     profileItems: {selectedOptions: [{textContent: "Second UTM"}]},
     profileNameInput: {value, focus() {this.focused = true;}},
+    profileModuleInput: null, profileSelectionRevision: 4,
     profileManufacturerInput: {value: ""}, profileModelInput: {value: ""},
     profileApplyStatus: {textContent: ""},
     btnNewProfile: {disabled: false}, btnApplyProfile: {disabled: false}, btnDeleteProfile: {disabled: false},
@@ -79,7 +80,12 @@ test("repeated Enter or clicks cannot create twice while saving", async () => {
 test("Apply uses the existing Saved Workers selection without another selector", async () => {
   const {ctx, calls} = setup("");
   await ctx.applyEquipmentProfile();
-  assert.deepEqual(calls, [{url: "/api/equipment/profiles/utm_second/apply", body: {worker_id: "paired-worker"}}]);
+  assert.equal(calls.length, 0);
+  ctx.window.confirm = () => true;
+  await ctx.applyEquipmentProfile();
+  assert.deepEqual(calls, [{url: "/api/equipment/profiles/utm_second/apply", body: {
+    worker_id: "paired-worker", revision: 4, confirmed: true,
+  }}]);
   assert.equal(ctx.btnApplyProfile.disabled, false);
 });
 

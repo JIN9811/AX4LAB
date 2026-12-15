@@ -47,8 +47,11 @@ def role_error(spec: dict, root: Path, role: str, *, clearance=False, executor=N
     if spec.get("experiment_devices", current) != current:
         return "DEVICE_SELECTION_CHANGED"
     if role not in current:
-        return None
-    selected = current[role]
+        if role != "robot" or executor not in RS_VARIANTS:
+            return None
+        selected = RS
+    else:
+        selected = current[role]
     if not selected:
         return role.upper() + "_NOT_ASSIGNED"
     if role == "utm":

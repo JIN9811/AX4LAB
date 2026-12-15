@@ -40,6 +40,32 @@ def test_review_changed(tmp_path):
     assert environment_evidence(owner, [])["experiment_devices"]["robot"] == RS
 
 
+def test_review_projection_is_current_until_selection_changes(tmp_path):
+    from app.route_authoring import draft_header, fingerprint
+    from app.route_conversation import projection
+    choose(tmp_path)
+    owner = NS(_paths=NS(memory_root=tmp_path), _state=OrchestratorState(run_id="run", experiment_id="exp"),
+               _planning_session_id="session", _run_task=None, _planning_handoff_active=lambda: False,
+               _test_scenario=NS(active=False))
+    context = dict(environment_evidence(owner, []), graphs=[])
+    draft = draft_header(NS(summary="", study_id=None, kind="plan", language="en"), context, [], {}, "test", "model")
+    draft["setup_revision"] = 1
+    draft["digest"] = fingerprint(draft)
+    view = {"pending_request": {"purpose": "route_design", "request": {"draft": draft}}, "setup": {"revision": 1}}
+    projection(owner, view)
+    assert not view["route_design_stale"]
+    choose(tmp_path, None)
+    projection(owner, view)
+    assert view["route_design_stale"]
+
+
+def test_inherited_rs_or_quest_cannot_use_legacy_disposal(tmp_path):
+    from experiments.device_selection import role_error
+    for executor in (RS, RS + "_quest"):
+        assert role_error({}, tmp_path, "robot", executor=executor, clearance=True) == "RS_CLEARANCE_TASK_REQUIRED"
+        assert role_error({}, tmp_path, "robot", executor=executor) == "RS_TRANSFER_TASK_REQUIRED"
+
+
 def physical(tmp_path):
     choose(tmp_path)
     state = OrchestratorState(run_id="run", experiment_id="exp", mode=Mode.LIVE,
@@ -95,6 +121,16 @@ def test_explicit_rs_task_uses_saved_executor_not_omx(tmp_path):
     assert payload["profile_id"] == RS
     assert "policy_path" not in payload
     assert not payload["confirm_live_execute"]
+
+
+@pytest.mark.asyncio
+async def test_changed_selection_rejects_specimen_retry_before_handoff(tmp_path):
+    from app.controller import MainController
+    owner = NS(_paths=NS(memory_root=tmp_path))
+    choose(tmp_path)
+    for plan in ({}, {"experiment_devices": {"robot": "robotis_omx_ai"}}):
+        with pytest.raises(ValueError, match="device selection changed"):
+            await MainController._run_planning_specimen_stage(owner, plan, emit_handoff=False)
 
 
 def test_blank_selection_leaves_legacy_spec_unchanged(tmp_path):

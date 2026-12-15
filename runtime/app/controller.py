@@ -8980,6 +8980,10 @@ class MainController:
         return experiment_spec
 
     async def _run_planning_specimen_stage(self, experiment_spec: dict[str, Any], *, emit_handoff: bool = True) -> dict[str, Any]:
+        from experiments.device_selection import selection
+        if not emit_handoff or "experiment_devices" in experiment_spec:
+            if experiment_spec.get("experiment_devices", {}) != selection(self._paths.memory_root):
+                raise ValueError("Experiment device selection changed. Review the plan again.")
         if emit_handoff:
             await self._append_planning_message(
                 {

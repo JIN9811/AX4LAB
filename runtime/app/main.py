@@ -1700,6 +1700,8 @@ class EquipmentProfileCreateRequest(BaseModel):
 
 class EquipmentProfileApplyRequest(BaseModel):
     worker_id: str = ""
+    revision: int | None = Field(default=None, strict=True, ge=0)
+    confirmed: bool = Field(default=False, strict=True)
 
 
 class EquipmentProfileDeleteRequest(BaseModel):
@@ -14182,6 +14184,7 @@ async def get_equipment_profiles() -> dict[str, object]:
     return {
         "ok": True,
         "selected_profile_id": registry.selected_id,
+        "selection_revision": EquipmentProfileStore(RUNTIME_PATHS.memory_root).read().get("experiment_revision", 0),
         "profiles": [profile.to_safe_dict() for profile in registry.list()],
     }
 
@@ -14196,9 +14199,15 @@ async def create_equipment_profile(req: EquipmentProfileCreateRequest) -> dict[s
 
 
 @app.post("/api/equipment/profiles/{profile_id}/apply")
-async def apply_equipment_profile(profile_id: str, req: EquipmentProfileApplyRequest) -> dict[str, object]:
+async def apply_equipment_profile(request: Request, profile_id: str, req: EquipmentProfileApplyRequest) -> dict[str, object]:
     """Persist the chosen device, never execute equipment or retarget an active run."""
+    from app.device_selection import local
+    local(request)
     _selection_idle(controller)
+    if req.revision is None:
+        raise HTTPException(409, "Reload the workspace to review the current selection.")
+    if not req.confirmed:
+        raise HTTPException(422, "Confirm the equipment selection first.")
     with _EQUIPMENT_AGENTIC_RUN_GUARD:
         if _equipment_jobs_busy():
             raise HTTPException(status_code=409, detail="Apply is unavailable while a run or equipment job is active")
@@ -14212,10 +14221,14 @@ async def apply_equipment_profile(profile_id: str, req: EquipmentProfileApplyReq
         candidate = next((item for item in connection.get("candidates", []) if item["candidate_alias"] == worker_id), None)
         if not candidate or not candidate.get("token_configured"):
             raise HTTPException(status_code=409, detail="Pair and select a Worker for this profile first")
-        selected = bridge.select_candidate({"candidate_alias": worker_id})
-        if not selected.get("ok"):
-            raise HTTPException(status_code=409, detail="Worker selection failed")
-        EquipmentProfileStore(RUNTIME_PATHS.memory_root).apply(profile_id)
+        with EquipmentProfileStore(RUNTIME_PATHS.memory_root).edit_selection() as data:
+            if data.get("experiment_revision", 0) != req.revision:
+                raise HTTPException(409, "Device selection changed. Refresh and review again.")
+            _equipment_profile_registry().get(profile_id)
+            selected = bridge.select_candidate({"candidate_alias": worker_id})
+            if not selected.get("ok"):
+                raise HTTPException(status_code=409, detail="Worker selection failed")
+            data.update(selected_profile_id=profile_id, selection_applied=True, experiment_revision=req.revision + 1)
         return {"ok": True, "profile_id": profile_id, "worker_id": worker_id, "status": "applied", "non_actuating": True}
 
 

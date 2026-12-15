@@ -13,7 +13,7 @@ from tests.unit.test_primary_planning_backend import planning_clients
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("handoff_no_external")
 @pytest.mark.parametrize("provider,fail", [("vllm", False), ("openai", False), ("vllm", True)])
-async def test_live_calls_registered_owner_once(monkeypatch, tmp_path, planning_clients, provider, fail):
+async def test_live_calls_registered_owner_for_intent_and_graph(monkeypatch, tmp_path, planning_clients, provider, fail):
     from app import main
     from app.controller import MainController
 
@@ -21,7 +21,10 @@ async def test_live_calls_registered_owner_once(monkeypatch, tmp_path, planning_
     selected, _, _ = planning_clients
     ctx = replace(deps.agent_context, primary_backends=selected.primary_backends, model_routers=selected.model_routers,
                   llm_lease=selected.llm_lease)
-    paths = replace(deps.paths, run_root=tmp_path / "runs")
+    paths = replace(deps.paths, run_root=tmp_path / "runs", memory_root=tmp_path / "memory")
+    from utils.equipment_profiles import EquipmentProfileStore
+    with EquipmentProfileStore(paths.memory_root).edit_selection() as catalog:
+        catalog["experiment_robot"] = "rebot_b601_rs"
     controller = MainController(replace(deps, agent_context=ctx, run_root=paths.run_root, paths=paths))
     monkeypatch.setattr(main, "controller", controller)
     controller.prepare_live_gui()
@@ -37,10 +40,14 @@ async def test_live_calls_registered_owner_once(monkeypatch, tmp_path, planning_
         operations.append(operation)
         if operation == "classify_chat_request":
             answer = {"intent": "infer_experiment_route", "pending_id": None, "reason": "입력 경로 검사"}
+        elif operation == "interpret_experiment_behavior":
+            assert ctx.llm_lease.owners[-1] == owner.name
+            answer = {"kind":"protocol_only", "language":"ko", "examples":[], "explanation":"시편 압축 비교"}
         else:
             assert operation == "infer_experiment_graph" and "inputs" in packet
             assert ctx.llm_lease.owners[-1] == owner.name
             assert not {"graphs", "editor_palette", "default_connections"}.intersection(packet["inputs"])
+            assert packet["inputs"]["equipment"]["experiment_devices"] == {"robot": "rebot_b601_rs"}
             if fail:
                 return httpx.Response(503, json={"error": {"message": "fixture-unavailable"}})
             # Only an availability/control-path test. No scientific plan is supplied.
@@ -60,8 +67,8 @@ async def test_live_calls_registered_owner_once(monkeypatch, tmp_path, planning_
             "session_id": controller._planning_session_id, "backend": provider})
     assert response.status_code == 200, response.text
     result = response.json()
-    assert operations == ["classify_chat_request", "infer_experiment_graph"]
-    assert ctx.llm_lease.owners.count(owner.name) == 1
+    assert operations == ["classify_chat_request", "interpret_experiment_behavior", "infer_experiment_graph"]
+    assert ctx.llm_lease.owners.count(owner.name) == 2
     assert not controller._run_task and not controller._planning_handoff_task
     assert not controller._state.run_metadata.get("runtime_approvals")
     if fail:

@@ -37,16 +37,19 @@ def ensure_idle(owner):
     from app.live_conversation import idle
     idle(owner)
     state = owner.snapshot()
-    if state.get("is_running") or owner._state.is_paused or (state.get("state") or {}).get("is_paused"):
+    metadata = getattr(owner._state, "run_metadata", {}) or {}
+    if (state.get("is_running") or owner._state.is_paused or (state.get("state") or {}).get("is_paused")
+            or metadata.get("pending_specimen_input")):
         raise HTTPException(409, "An active or paused experiment owns the device selection.")
 
 
 def _robots(rows):
     variants = [key for key in RS_VARIANTS if any(row["profile_id"] == key for row in rows)]
+    fixtures = {row.get('test_fixture') for row in rows}
     result = []
     for row in rows:
         key = row["profile_id"]
-        if row.get("test_fixture") or (key in RS_VARIANTS and key != variants[0]):
+        if key in fixtures or (key in RS_VARIANTS and key != variants[0]):
             continue
         if key in RS_VARIANTS:
             result.append(dict(profile_id=RS, label="Rebot B601 RS", variants=variants, executor="saved_mtc"))
@@ -92,9 +95,11 @@ class Devices:
         registry = EquipmentProfileRegistry.default(memory_root=root)
         prefs = selection(root)
         saved = load_manipulation_agent_profile(paths=owner._paths)["profile_id"]
+        if saved in RS_VARIANTS:
+            saved = RS
         robot = prefs.get("robot", saved)
         roles = {
-            "robot": dict(selected=robot, options=_robots(self.profiles()),
+            "robot": dict(selected=robot, inherited="robot" not in prefs, options=_robots(self.profiles()),
                           executor="saved_mtc" if robot == RS else "lerobot",
                           requires_task_binding=robot == RS, policy_matches=bool(robot and robot == saved)),
             "utm": dict(selected=prefs.get("utm", registry.selected_id), options=_presses(registry)),

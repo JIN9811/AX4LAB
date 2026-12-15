@@ -240,7 +240,8 @@ def review_protocol(protocol, stages, context, language="en", *, study_reference
 
 def draft_header(answer, context, owners, previous, trigger, model):
     return {"summary": answer.summary, "model": model, "trigger": trigger, "environment": environment_digest(context, answer.study_id),
-               "owner_names": owners, "availability_digest": fingerprint({k: context[k] for k in ("owner_reports", "device_health")}),
+               "owner_names": owners, "availability_digest": fingerprint({
+                   k: context[k] for k in ("owner_reports", "device_health", "experiment_devices") if k in context}),
                "revision": 1 + (previous or {}).get("revision", 0), "parent_digest": (previous or {}).get("digest"),
                "kind": answer.kind, "language": answer.language, "stages": [], "transitions": []}
 
