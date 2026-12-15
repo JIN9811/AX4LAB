@@ -203,7 +203,11 @@ def test_profile_selection_filters_skills_and_rejects_conflicting_path(client, m
         def list(self):
             return [{"skill_id": "old", "target_profile": "utm_windows_v1"}, {"skill_id": "new", "target_profile": profile}]
     monkeypatch.setattr(main, "_equipment_skill_registry", Registry)
-    assert client.get(f"/api/equipment/skills?profile_id={profile}").json()["skills"] == [{"skill_id": "new", "target_profile": profile}]
+    assert client.get(f"/api/equipment/skills?profile_id={profile}").json()["skills"] == [{
+        "skill_id": "new", "target_profile": profile,
+        "equipment": {"profile_id": profile, "label": "Other UTM", "bridge_provider": "windows_pyautogui",
+                      "manufacturer": None, "model": None},
+    }]
     assert client.get(f"/api/equipment/profiles/{profile}/state?profile_id=utm_windows_v1").status_code == 422
 
 

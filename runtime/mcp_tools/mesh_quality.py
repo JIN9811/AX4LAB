@@ -111,10 +111,18 @@ def finalize_generated_stl(path, expected_bbox=None):
             'final_validation': checked}
 
 
-PRINTABILITY_FACE_LIMIT = 2_000_000
+DIRECT_FACE_LIMIT = 2_000_000
+FACE_BATCH_SIZE = 500_000
+PRINTABILITY_FACE_LIMIT = 4_000_000
 
 
-def compact_crop_planes(mesh, face_limit=PRINTABILITY_FACE_LIMIT):
+def inspection_mode(face_count):
+    if face_count > PRINTABILITY_FACE_LIMIT:
+        return "over_limit"
+    return "batched" if face_count > DIRECT_FACE_LIMIT else "direct"
+
+
+def compact_crop_planes(mesh, face_limit=DIRECT_FACE_LIMIT):
     """Retriangulate only flat interior vertex fans on the six clipping planes.
 
     Each replacement uses the identical oriented boundary on the exact plane.
@@ -124,6 +132,16 @@ def compact_crop_planes(mesh, face_limit=PRINTABILITY_FACE_LIMIT):
     import numpy as np
     if len(mesh.faces) <= face_limit:
         return 0
+    from math import hypot
+    from trimesh.constants import tol
+
+    def valid_triangle(x, y, a, b, c, d, sign):
+        # Positive area alone admits almost collinear diagonals. Require the
+        # shortest altitude to clear the same tolerance as the STL inspector.
+        ax, ay, bx, by = a - x, b - y, c - x, d - y
+        twice_area = sign * (ax * by - ay * bx)
+        return twice_area > tol.merge * max(hypot(ax, ay), hypot(bx, by), hypot(c - a, d - b))
+
     before = len(mesh.faces)
     bounds = mesh.bounds.copy()
     for _ in range(4):
@@ -162,7 +180,7 @@ def compact_crop_planes(mesh, face_limit=PRINTABILITY_FACE_LIMIT):
                     for j in range(len(ring)):
                         pts = xy[j:] + xy[:j]
                         x, y = pts[0]
-                        if all(sign*((a-x)*(d-y)-(b-y)*(c-x)) > 0
+                        if all(valid_triangle(x, y, a, b, c, d, sign)
                                for (a,b),(c,d) in zip(pts[1:-1],pts[2:])):
                             ordered = ring[j:] + ring[:j]
                             replacements.extend((ordered[0],a,b) for a,b in zip(ordered[1:-1],ordered[2:]))

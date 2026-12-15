@@ -23,7 +23,8 @@ async def test_every_new_qm_agentic_run_gets_a_new_number_and_preserves_parent(m
         {'id': key, 'skill': {'skill_id': key, 'skill_version': '0.5.0'}} for key in ORDER]}
     monkeypatch.setattr(main, 'controller', SimpleNamespace(_state=state,
         _deps=SimpleNamespace(agent_context=None), emit_workspace_result=emit))
-    monkeypatch.setattr(main, '_equipment_profile_registry', lambda: SimpleNamespace(get=lambda _: {}))
+    monkeypatch.setattr(main, '_equipment_profile_registry', lambda: SimpleNamespace(
+        get=lambda key: SimpleNamespace(profile_id=key, equipment_module='qm100t')))
     monkeypatch.setattr(main, '_equipment_skill_flow_store', lambda: SimpleNamespace(get=lambda _: flow))
     monkeypatch.setattr(main, '_reset_equipment_agentic_progress', lambda _: True)
     monkeypatch.setattr(main.LabEquipmentAgent, '_run_equipment_skill_flow', run)

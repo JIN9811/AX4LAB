@@ -55,6 +55,12 @@ class OwnerCatalog:
     def _bindings(self):
         if self._pinned_bindings is not None:
             return deepcopy(self._pinned_bindings)
+        return self.resolve_with_modules()[0]
+
+    def resolve_with_modules(self):
+        """Read a fresh set of bindings and their source declarations in one pass."""
+        if self._pinned_bindings is not None:
+            raise ValueError("A pinned run cannot resolve new module declarations")
         # Multiple graph nodes may reference one module (e.g. Vision entry and
         # verification). Read it once per resolution, never across resolutions.
         module_values, modules = {}, {}
@@ -92,7 +98,7 @@ class OwnerCatalog:
                     if isinstance(step, dict) and step.get("enabled", True):
                         handler = str(step.get("handler") or "").strip()
                         append(node, handler, "pre_execution", contracts.get(handler), step.get("id"))
-        return rows
+        return rows, modules
 
     def snapshot(self):
         frozen = OwnerCatalog(self.registry, deepcopy(self.graph_config), graph_root=self.graph_root)

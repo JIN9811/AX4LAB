@@ -12,9 +12,23 @@ ROUTES = {
     "app/main.py": {"/ide/live-canvas", "/api/live-canvas"},
     "app/live_threads.py": {"/api/planning/chat/threads"},
     "app/live_conversation.py": {"/api/planning/chat", "/api/planning/chat/apply"},
+    "app/device_selection.py": {"/api/experiment/devices/capabilities"},
+    "app/experiment_library.py": {"/select", "/{graph_id}/review", "/workcell", "/workcell/recovery", "/workcell/proposal"},
     "app/experimental_planning.py": {"/api/planning/route-design/live-canvas/{digest}"},
 }
 EXTRA = {"app/live_canvas.py", "app/system_changes.py", "app/chat_evidence.py",
+         "app/device_capabilities.py", "app/device_conversation.py", "experiments/device_selection.py",
+         "experiments/workcell.py", "experiments/resource_claims.py", "app/planning_recovery.py",
+         "app/specimen_pipeline.py", "app/workcell_review.py", "app/resume_routing.py",
+         "experiments/specimen_queue.py", "experiments/transfer_mass.py", "experiments/removal.py",
+         "orchestrator/cycle_progress.py", "agents/vision/agent.py", "agents/vision/pickup.py",
+         "agents/vision/decision.py", "agents/vision/structure.py", "agents/manipulation/saved_task.py",
+         "utils/specimen_execution.py", "workspaces/design/catalog.py",
+         "device_bridges/lerobot/saved_runs.py", "device_bridges/printer_fleet/dispatch.py",
+         "device_bridges/lerobot/bridge.py", "agents/design/geometry_adapter.py", "workspaces/catalog.py",
+         "orchestrator/langgraph_runtime.py", "orchestrator/step_receipt.py",
+         "app/planning_dialogue.py", "app/route_equipment.py",
+         "app/controller.py", "app/reviewed_run.py", "app/route_authoring.py", "app/planning_setup.py",
          "knowledge/chat_memory.py", "knowledge/chat_research.py", "backends/chat_cards.py"}
 
 

@@ -9,6 +9,11 @@ from types import SimpleNamespace
 
 import pytest
 
+# Simulated runs include real mesh generation, analysis and evidence archives.
+# These are test watchdogs only. A completed or failed task still returns early.
+FULL_CYCLE_TIMEOUT_S = 300
+PARTIAL_CYCLE_TIMEOUT_S = 120
+
 
 def test_guard_rejects_network_native_camera_process_and_unlisted_tool_before_bootstrap():
     import socket
@@ -91,7 +96,9 @@ def test_live_state_compaction_preserves_exact_setup_and_once_only_authority(act
     keys = ("experimental_setup_snapshot", "bo_settings", "execution_policy", "test_mode_profile",
         "orchestrator_checkpoints", "orchestrator_planning_boundary", "orchestrator_observation_refresh",
         "orchestrator_review_revision", "availability_reports", "orchestrator_incoming_handoff",
-        "orchestrator_pending_handoff", "orchestrator_waiting_entry", "experimental_setup_source")
+        "orchestrator_pending_handoff", "orchestrator_waiting_entry", "experimental_setup_source",
+        "specimen_pipeline", "workcell", "fixture_release", "transfer_tare", "transfer_mass",
+        "mtc_execution", "mtc_clear_execution", "completed_cycle_retries")
     values = {key: {"nested": {"complete_untruncated": list(range(40))}, "identity": key} for key in keys}
     controller._state.run_metadata.update(deepcopy(values), raw_trace=["unbounded presentation"] * 40)
     metadata = controller._state.run_metadata
@@ -158,7 +165,7 @@ async def test_original_replay_copies_trace_without_owners_or_setup_activation(a
     monkeypatch.setattr(controller, "_broadcast_event", observe)
     result = await controller.start(mode=Mode.REPLAY)
     assert result["ok"]
-    await asyncio.wait_for(controller._run_task, timeout=3)
+    await asyncio.wait_for(controller._run_task, timeout=15)
     assert controller._state.mode == Mode.REPLAY and controller._state.stage == Stage.COMPLETE
     assert controller._state.agent_status == {}
     assert store.snapshot() == before
@@ -312,7 +319,7 @@ def test_virtual_worker_curve_reaches_approved_30mm_specimen_half_strain():
 @pytest.mark.parametrize("actual_controller", ["native_fake_wire"], indirect=True)
 @pytest.mark.parametrize("repeat", range(3))
 async def test_native_wire_confirmed_cycle(actual_controller, monkeypatch, tmp_path, repeat):
-    await _confirmed_cycle(actual_controller, monkeypatch, tmp_path, "next_design", "virtual_bridge", 120)
+    await _confirmed_cycle(actual_controller, monkeypatch, tmp_path, "next_design", "virtual_bridge", None)
 
 
 async def _confirmed_cycle(actual_controller, monkeypatch, tmp_path, stop_stage, profile, cycle_timeout_s):
@@ -442,7 +449,8 @@ async def _confirmed_cycle(actual_controller, monkeypatch, tmp_path, stop_stage,
     task = asyncio.create_task(controller._handoff_planning_to_design(goal="controlled bounds verification", constraints=constraints))
     event_task = asyncio.create_task(reached.wait())
     try:
-        await asyncio.wait({task, event_task}, timeout=cycle_timeout_s or (120 if stop_stage == "next_design" else 40),
+        budget = FULL_CYCLE_TIMEOUT_S if stop_stage == "next_design" else PARTIAL_CYCLE_TIMEOUT_S
+        await asyncio.wait({task, event_task}, timeout=cycle_timeout_s or budget,
             return_when=asyncio.FIRST_COMPLETED)
         if hasattr(guard, "native_wire"):
             assert not guard.native_wire.errors, guard.native_wire.errors
@@ -662,7 +670,7 @@ async def test_actual_tail_preserves_profile_preflight_or_deployed_csv_contract(
                 if path == "virtual_manip_real_equipment":
                     held_task = asyncio.create_task(held.wait())
                     try:
-                        await asyncio.wait({tail_task, held_task}, timeout=45, return_when=asyncio.FIRST_COMPLETED)
+                        await asyncio.wait({tail_task, held_task}, timeout=PARTIAL_CYCLE_TIMEOUT_S, return_when=asyncio.FIRST_COMPLETED)
                         assert held.is_set(), tail_task.result() if tail_task.done() else "No teleop hold event"
                     finally:
                         held_task.cancel()
@@ -674,7 +682,7 @@ async def test_actual_tail_preserves_profile_preflight_or_deployed_csv_contract(
                     await confirm_original_teleop_api(controller, monkeypatch, guard, pending)
                 reached_task = asyncio.create_task(reached.wait())
                 try:
-                    await asyncio.wait({tail_task, reached_task}, timeout=45, return_when=asyncio.FIRST_COMPLETED)
+                    await asyncio.wait({tail_task, reached_task}, timeout=PARTIAL_CYCLE_TIMEOUT_S, return_when=asyncio.FIRST_COMPLETED)
                     assert reached.is_set(), tail_task.result() if tail_task.done() else "No Equipment boundary"
                 finally:
                     reached_task.cancel()
@@ -707,7 +715,7 @@ async def test_actual_tail_preserves_profile_preflight_or_deployed_csv_contract(
             tail_task = asyncio.create_task(controller._run_planning_loop_tail(spec))
             wait_task = asyncio.create_task(waiting.wait())
             try:
-                await asyncio.wait({tail_task, wait_task}, timeout=50, return_when=asyncio.FIRST_COMPLETED)
+                await asyncio.wait({tail_task, wait_task}, timeout=PARTIAL_CYCLE_TIMEOUT_S, return_when=asyncio.FIRST_COMPLETED)
                 assert waiting.is_set(), tail_task.result() if tail_task.done() else "No native hold"
                 assert controller._state.run_metadata["utm_clear_execution"]["failure_code"] == "UTM_CLEAR_MANUAL_CLEARANCE_REQUIRED"
                 calls_before = deepcopy(equipment["calls"])
@@ -721,7 +729,7 @@ async def test_actual_tail_preserves_profile_preflight_or_deployed_csv_contract(
         else:
             # This now includes actual CSV analysis and disposal-owner archives,
             # not the former virtual preflight prefix.
-            result = await asyncio.wait_for(controller._run_planning_loop_tail(spec), timeout=120)
+            result = await asyncio.wait_for(controller._run_planning_loop_tail(spec), timeout=FULL_CYCLE_TIMEOUT_S)
     finally:
         (tmp_path / "tail-evidence.json").write_text(json.dumps({"result": result,
             "metadata": controller._state.run_metadata, "events": controller.recent_events(),

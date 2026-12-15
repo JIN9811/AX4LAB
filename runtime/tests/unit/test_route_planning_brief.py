@@ -58,7 +58,7 @@ async def test_new_experiment_clarifies_then_designs_without_selecting_a_study(m
 @pytest.mark.usefixtures("handoff_no_external")
 async def test_live_packet_and_editor_bind_only_current_instrument(monkeypatch, tmp_path, serial_owner):
     from orchestrator.state import Mode
-    from tests.unit.test_authored_route_flow import fixture_program
+    from tests.unit.test_plan_revision_wire import fixed_plan
     from tests.unit.test_inverse_live import live_route, pending
 
     owner, session = serial_owner
@@ -70,7 +70,7 @@ async def test_live_packet_and_editor_bind_only_current_instrument(monkeypatch, 
         row = connected[0]
         assert row["channels"] == ["weight"] and "read" in row["capabilities"]
         assert not inputs["studies"]
-        draft = fixture_program("fixed")
+        draft = fixed_plan()
         draft["graph_edit"]["title"] = "시편 질량 비교"
         draft["summary"] = "시편별 질량을 g 단위로 비교합니다."
         draft["protocol"].update(question="두 시편 질량이 다른가?", sampling="시편별 한 번 측정합니다.",

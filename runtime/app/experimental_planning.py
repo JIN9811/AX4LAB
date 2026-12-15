@@ -172,15 +172,23 @@ def review_summary(owner, ref):
         holds.append("operation_unbound")
     if not holds:
         try:
+            from app.experiment_library import has_guardian_terminals
             _, _, native, _, _ = reviewed_route(owner, ReviewedPlanRequest(
-                session_id=ref.session_id, review_digest=ref.review_digest), draft_only=True)
+                session_id=ref.session_id, review_digest=ref.review_digest), draft_only=True,
+                package_draft=has_guardian_terminals(draft["authored_graph"]))
             result.update(installed_match=True, graph_digest=native["graph_digest"])
         except ValueError:
             holds.append("installed_graph")
+    from app.experiment_recipes import suggest
+    if len(protocol.get("endpoints", [])) == 1 and len(operations) == len(result["operations"]):
+        result["rehearsal"] = suggest(result, record.get("proposed_itinerary", []), protocol["endpoints"][0])
     return result
 
 
 def register(router, get_controller):
+    from app import experiment_recipes
+    experiment_recipes.register(router, get_controller)
+
     @router.post("/api/planning/route-design/validate")
     async def validate(body: ReviewRef):
         from orchestrator.experimental_setup import SetupValidationError

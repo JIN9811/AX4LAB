@@ -146,6 +146,33 @@ def test_requested_candidate_mesh_failure_is_unknown_not_rectangle_success(tmp_p
     assert result["failure_code"] == "VIRTUAL_SPECIMEN_MESH_INVALID"
 
 
+def test_preview_does_not_weld_vertices_or_discard_faces(tmp_path, monkeypatch):
+    import trimesh
+    from PIL import ImageDraw
+    from mcp_tools.mock_tools import _try_write_stl_iso_capture_png
+
+    mesh = Path(mesh_request(tmp_path, "sphere")["virtual_specimen_mesh"]["stl_path"])
+    source = mesh.read_bytes()
+    faces = int.from_bytes(source[80:84], "little")
+    rendered = []
+    original = ImageDraw.ImageDraw.polygon
+
+    def record(self, points, *args, **kwargs):
+        rendered.append(kwargs["fill"])
+        return original(self, points, *args, **kwargs)
+
+    def unexpected_weld(*args, **kwargs):
+        pytest.fail("image projection needs triangle coordinates, not adjacency")
+
+    monkeypatch.setattr(ImageDraw.ImageDraw, "polygon", record)
+    monkeypatch.setattr(trimesh.Trimesh, "merge_vertices", unexpected_weld)
+    image = tmp_path / "preview.png"
+    assert _try_write_stl_iso_capture_png(image, stl_path=mesh, specimen_id="s", geometry_type="gyroid")
+    assert len(rendered) == faces and len(set(rendered)) > 1
+    assert Image.open(image).size == (760, 420)
+    assert mesh.read_bytes() == source
+
+
 def test_render_material_option_does_not_change_default_preview_or_use_schematic_fallback(tmp_path):
     from mcp_tools.mock_tools import _try_write_stl_iso_capture_png
     request = mesh_request(tmp_path)
@@ -159,6 +186,24 @@ def test_render_material_option_does_not_change_default_preview_or_use_schematic
     assert before.read_bytes() == after.read_bytes()
     assert Image.open(before).size == (760, 420) and Image.open(material).size == (640, 480)
     assert before.read_bytes() != material.read_bytes()
+
+
+def test_opaque_triangles_match_alpha_reference(tmp_path, monkeypatch):
+    from PIL import ImageDraw
+    from mcp_tools.mock_tools import _try_write_stl_iso_capture_png
+    mesh = Path(mesh_request(tmp_path, "sphere")["virtual_specimen_mesh"]["stl_path"])
+    params = dict(stl_path=mesh, specimen_id="s", geometry_type="gyroid")
+    draw = ImageDraw.Draw
+    modes = []
+    def observe(image, mode=None):
+        modes.append(mode or image.mode)
+        return draw(image, mode)
+    monkeypatch.setattr(ImageDraw, "Draw", observe)
+    assert _try_write_stl_iso_capture_png(tmp_path / "direct.png", **params)
+    assert modes[-1] == "RGB"
+    monkeypatch.setattr(ImageDraw, "Draw", lambda image, mode=None: draw(image, "RGBA"))
+    assert _try_write_stl_iso_capture_png(tmp_path / "alpha.png", **params)
+    assert (tmp_path / "direct.png").read_bytes() == (tmp_path / "alpha.png").read_bytes()
 
 
 @pytest.mark.asyncio

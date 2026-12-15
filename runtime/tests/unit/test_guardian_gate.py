@@ -141,6 +141,24 @@ def test_equipment_skill_recovery_gate_blocks_unbounded_or_disallowed_recovery()
     assert gate_blocks_execution(blocked) is True
 
 
+@pytest.mark.parametrize("cause", [{"blocks_workflow": True}, {"missing_fields": ["project"]}])
+def test_approval_does_not_replace_independent_hard_block(cause):
+    gate = guardian_gate(state=_state(Stage.DESIGN), stage="design", phase="post",
+                         payload={"requires_human_approval": True, **cause})
+    assert gate["decision"] == "block" and gate_blocks_execution(gate)
+    assert gate["reason_code"] != "HUMAN_APPROVAL_REQUIRED"
+
+
+@pytest.mark.parametrize("count", [0, 40])
+def test_emergency_alone_takes_priority_over_payload_alarms(count):
+    state = _state(Stage.DESIGN)
+    state.emergency_stop_requested = True
+    gate = guardian_gate(state=state, stage="design", phase="action",
+                         payload={"warnings": [f"warning-{index}" for index in range(count)]})
+    assert gate["decision"] == "safe_stop"
+    assert gate["reason_code"] == "OPERATOR_STOP_REQUESTED"
+
+
 def test_guardian_gate_routes_human_approval_without_execution_block() -> None:
     gate = guardian_gate(
         state=_state(Stage.MANIPULATION),

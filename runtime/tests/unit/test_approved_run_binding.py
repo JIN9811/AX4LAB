@@ -112,7 +112,28 @@ async def make_case(tmp_path, monkeypatch):
     async def emit(**kw): events.append(kw); return kw
     owner._broadcast_event = broadcast; owner.emit_runtime_event = emit
     monkeypatch.setattr(main, 'controller', owner)
-    monkeypatch.setattr(route_authoring, 'inventory', lambda *a, **kw: ({base.id: base}, env, []))
+    # Only the recorded acquisition is synthetic. Run the actual owner recheck
+    # (freshness, source digest, selection and expiry) on every admission.
+    import time
+    from app import scientific_review, scientific_preflight
+    selection = scientific_preflight.MeasurementScope(
+        run_id=state.run_id, experiment_id=state.experiment_id, specimen_id='fixture-specimen',
+        loop_count=0, objective_hash=env['objective']['objective_hash'])
+    snapshot = {'frame': 'recorded-curve'}
+    offer = {'operation': 'qm100te.compression', 'units': ['N', 'mm']}
+    now = time.time()
+    evidence = dict(observed_at=now, expires_at=now+60, evidence_refs=['owner-preflight:' + fingerprint(snapshot)])
+    state.run_metadata['availability_reports'] = {'equipment_agent': {
+        offer['operation']: dict(**evidence, status='ready', owner_selection=selection.model_dump())}}
+    plan = dict(**env['objective'], requirements={'compression_curve': {
+        'offer': offer, 'readiness': evidence, 'status': 'ready'}})
+    def inventory(*args, include_measurement_plan=False, **kwargs):
+        return {base.id: base}, ({**env, 'execution_measurement_plan': deepcopy(plan)}
+                                  if include_measurement_plan else env), []
+    monkeypatch.setattr(route_authoring, 'inventory', inventory)
+    monkeypatch.setattr(scientific_review, 'measurement_plan', lambda *a: deepcopy(plan))
+    monkeypatch.setattr(scientific_preflight, 'owner_sources', lambda *a: (
+        {'compression_curve': offer}, {'compression_curve': snapshot}))
     # Recorded owner inventory is the fixture boundary; scope hashing and restoration are real.
     monkeypatch.setattr(inverse_route, '_inputs', lambda *a, **kw: deepcopy(inputs))
     monkeypatch.setattr(planning_dialogue, 'dialogue_for', lambda c: SimpleNamespace(values=lambda: inputs['setup']))
@@ -205,7 +226,7 @@ async def test_same_approved_numbers_reach_actual_run_loop_once_without_new_ids(
         assert case.owner._state is state and state.stage == Stage.COMPLETE
         assert len(calls) == 1
         assert any(e['event_type'] == 'guardian.gate' and e['payload']['guardian_gate']['decision'] == 'allow' for e in case.events)
-        Path('/snapshot/approved_run_trace.json').write_text(json.dumps({'calls': calls, 'events': [e['event_type'] for e in case.events], 'claim': json.loads((case.root / 'recovery/reviewed-run-claim.json').read_text())}, indent=2))
+        (tmp_path / 'approved_run_trace.json').write_text(json.dumps({'calls': calls, 'events': [e['event_type'] for e in case.events], 'claim': json.loads((case.root / 'recovery/reviewed-run-claim.json').read_text())}, indent=2))
         assert calls[0]['specimen'] == {'specimen_id': 'fixture-specimen', 'gauge_length_mm': 20.0}
         assert calls[0]['objective'] == {'op': 'metric', 'metric_id': 'peak_force_n'} and calls[0]['unit'] == 'N'
         assert calls[0]['run_id'] == 'fixture-run' and calls[0]['session_id'] == 'fixture-session'
@@ -225,7 +246,8 @@ async def test_same_approved_numbers_reach_actual_run_loop_once_without_new_ids(
 @pytest.mark.asyncio
 @pytest.mark.usefixtures('handoff_no_external')
 @pytest.mark.parametrize('mutation', ['review', 'unit', 'objective', 'receipt', 'setup_value', 'missing_setup',
-                                     'missing_objective', 'unapproved_objective', 'readiness', 'session', 'goal', 'graph'])
+                                     'missing_objective', 'unapproved_objective', 'readiness', 'session', 'goal', 'graph',
+                                     'measurement_report'])
 async def test_changed_or_missing_authority_cannot_reuse_execution_approval(tmp_path, monkeypatch, mutation):
     from app import main
     case = await make_case(tmp_path, monkeypatch)
@@ -249,6 +271,8 @@ async def test_changed_or_missing_authority_cannot_reuse_execution_approval(tmp_
             p = case.service.store.decisions_path
             p.write_text('\n'.join(line for line in p.read_text().splitlines() if json.loads(line).get('action') != 'approve') + '\n')
         if mutation == 'readiness': case.inputs['capabilities']['analysis']['state'] = 'stale'
+        if mutation == 'measurement_report':
+            case.owner._state.run_metadata['availability_reports']['equipment_agent'].clear()
         if mutation == 'session': body['reviewed_plan']['session_id'] = 'foreign-session'
         if mutation == 'goal': case.owner._state.active_goal = 'A changed goal'
         if mutation == 'graph':

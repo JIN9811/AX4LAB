@@ -247,7 +247,7 @@ class OrchestratorAgent(BaseAgent):
                 # stale scope or foreign replies never enter this correction branch.
                 apply_amendment(initial, inputs, revision)
             except AuthoredPlanConflict as exc:
-                if attempt:
+                if attempt or "contract_repair" in packet:
                     raise
                 correction = {"provider_text_sha256": revision.provider_text_sha256,
                               "packet_digest": revision.packet_digest, "delivery": revision.receipt,

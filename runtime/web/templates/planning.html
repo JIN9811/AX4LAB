@@ -58,8 +58,8 @@ Modification guide:
     <link rel="stylesheet" href="/static/knowledge_panels.css?v=20260914-8" />
     {% if not replay %}
     <link rel="stylesheet" href="/static/experiment_devices.css?v=1" />
-    <link rel="stylesheet" href="/static/live_conversation.css?v=20261213-continuity" />
-    <link rel="stylesheet" href="/static/live_frame.css?v=8" />
+    <link rel="stylesheet" href="/static/live_conversation.css?v=20261215-workcell" />
+    <link rel="stylesheet" href="/static/live_frame.css?v=10" />
     {% endif %}
     {% if replay %}<link rel="stylesheet" href="/static/run_review.css?v=3" />{% endif %}
     <link rel="stylesheet" href="/static/live_cards.css?v=1" />
@@ -109,7 +109,7 @@ Modification guide:
           {% else %}
           <div class="frame-identity">
             <button type="button" id="live-experiment" popovertarget="live-run-details">
-              <span id="live-experiment-name">No experiment</span>
+              <span id="live-experiment-name">Loading experiment…</span>
               <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
                 <path d="m4 6 4 4 4-4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
               </svg>
@@ -137,6 +137,9 @@ Modification guide:
           <section id="live-run-details" popover aria-label="Experiment details">
             <h2>Experiment details</h2>
             <p id="live-experiment-goal"></p>
+            <p id="live-applied-graph" hidden></p>
+            <p id="live-queue" hidden></p>
+            <button type="button" id="live-header-review" class="btn" hidden aria-haspopup="dialog">Review plan</button>
             <div id="live-mobile-metrics"></div>
             <dl>
               <dt>Run ID</dt><dd id="live-run-id">—</dd>
@@ -480,7 +483,7 @@ Modification guide:
     <script src="/static/equipment_agentic_task_model.js?v=20260903-passive-vision-1"></script>
     <script src="/static/live_cards.js?v=1" defer></script>
     <script src="/static/live_presentation.js?v=3" defer></script>
-    <script src="/static/experimental_setup.js?v=20261212-live" defer></script>
+    <script src="/static/experimental_setup.js?v=20261215-workcell-pipeline" defer></script>
     <script src="/static/knowledge_workspace.js?v=20260913-wiki-memory-1" defer></script>
     <script src="/static/knowledge_live.js?v=20260913-wiki-memory-1" defer></script>
     <script src="/static/knowledge_panels.js?v=20260914-7" defer></script>
@@ -490,9 +493,41 @@ Modification guide:
     <script src="/static/loop_chat_history.js?v=20260919-loop-history-1" defer></script>
     <script src="/static/live_chat_attachment.js?v=20261212-compose" defer></script>
     {% if not replay %}
-    <script src="/static/live_frame.js?v=3" defer></script>
+    <script src="/static/live_frame.js?v=4" defer></script>
     <details id="orc-workspace" hidden>
       <summary><span>Research brief</span><small data-brief-summary></small></summary>
+      <section id="orc-inline-route" aria-label="Route preview" hidden></section>
+      <details id="experiment-recipe">
+        <summary>Experiment rehearsal <small>No equipment</small></summary>
+        <form hidden>
+          <div class="recipe-fields">
+            <label>Starting point<select name="route" required>
+              <option value="compression">Placed specimen</option>
+              <option value="transfer">Before transfer</option>
+              <option value="analysis">Loading curve</option>
+            </select></label>
+            <label>Measurement · 0–50% strain<select name="metric" required></select></label>
+            <label>Objective<select name="direction"><option value="maximize">Maximize</option><option value="minimize">Minimize</option></select></label>
+            <label>Gauge height (mm)<input type="number" name="height_mm" step="any" min="0.001" max="100000" required></label>
+            <label>Loading axis<select name="axis"><option>z</option><option>x</option><option>y</option></select></label>
+            <label hidden>Mass (g)<input type="number" name="mass_g" step="any" min="0.000001" max="100000000" required disabled></label>
+          </div>
+          <div data-curve hidden>
+            <label>Loading points · optional JSON<input type="file" name="points" accept=".json,application/json"></label>
+            <button type="button" data-clear hidden>Use example</button>
+          </div>
+          <div data-path></div>
+          <div class="recipe-actions">
+            <button type="button" data-load>Load recipe</button>
+            <input type="file" data-document accept=".json,application/json" hidden>
+            <button type="button" data-export disabled>Save recipe</button>
+            <button type="button" data-to-brief disabled>Use in brief</button>
+            <button type="submit">Rehearse</button>
+          </div>
+        </form>
+        <div role="status"></div>
+        <div data-result hidden></div>
+      </details>
       <section id="orc-brief" aria-label="Research brief">
         <form>
           <div data-destination></div>
@@ -505,6 +540,8 @@ Modification guide:
           <div role="status"></div>
           <footer>
             <button type="button" data-import>Load brief</button>
+            <button type="button" data-open-graph hidden>Preview graph</button>
+            <input type="file" hidden accept=".json,application/json" data-graph-file>
             <input type="file" hidden accept=".json,application/json" data-file>
             <button type="button" data-save>Save brief</button>
             <button type="submit">Create draft</button>
@@ -515,13 +552,14 @@ Modification guide:
     </details>
     <script src="/static/vendor/katex-0.19.1.min.js" defer></script>
     <script src="/static/live_math.js?v=1" defer></script>
-    <script src="/static/live_threads.js?v=1" defer></script>
-    <script src="/static/route_review.js?v=20261213-continuity" defer></script>
+    <script src="/static/live_threads.js?v=20261215-handling" defer></script>
+    <script src="/static/experiment_recipes.js?v=1" defer></script>
+    <script src="/static/route_review.js?v=20261215-experiments" defer></script>
     <script src="/static/experiment_devices.js?v=1" defer></script>
-    <script src="/static/live_conversation.js?v=20261215-devices" defer></script>
+    <script src="/static/live_conversation.js?v=20261215-handling" defer></script>
     {% endif %}
-    <script src="/static/experimental_route_planning.js?v=20261213-review" defer></script>
-    <script src="/static/planning.js?v=20261213-canvas-brief1-math1" defer></script>
+    <script src="/static/experimental_route_planning.js?v=20261214-contract-repair" defer></script>
+    <script src="/static/planning.js?v=20261215-workcell-pipeline" defer></script>
     {% if virtual_review_enabled and not replay %}<script src="/static/offline_airless.js" defer></script>{% endif %}
   </body>
 </html>

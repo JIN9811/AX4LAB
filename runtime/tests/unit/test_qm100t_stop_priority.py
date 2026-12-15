@@ -16,6 +16,7 @@ def test_stop_executes_while_the_device_queue_is_waiting_for_monitor(tmp_path, m
     stop_program = f'qm100t_stop_{version}_segment_001'
     class Bridge:
         def __init__(self, config): self.config = config
+        def _bridge_url(self): return 'http://127.0.0.1:12345'
         def pin_computer_use_transport(self, payload): return self
         def qm100t_measurement(self, payload): return {'ok': True, 'source': 'windows_native'}
         def run(self, payload):

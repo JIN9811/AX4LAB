@@ -224,10 +224,15 @@ def _docx_markdown(path: Path) -> str:
             total = 0
             for name in names:
                 info = archive.getinfo(name)
-                total += info.file_size
-                if total > MAX_SOURCE_BYTES:
+                remaining = MAX_SOURCE_BYTES - total
+                if info.file_size > remaining:
                     raise ValueError("DOCX text-bearing XML exceeds extraction size limit")
-                parts.append((name, archive.read(info)))
+                with archive.open(info) as stream:
+                    xml = stream.read(remaining + 1)
+                if len(xml) > remaining or len(xml) != info.file_size:
+                    raise ValueError("DOCX XML length exceeds budget or differs from directory")
+                total += len(xml)
+                parts.append((name, xml))
     except (KeyError, zipfile.BadZipFile, OSError) as exc:
         raise ValueError(f"invalid DOCX source: {type(exc).__name__}") from exc
     rendered: list[str] = []

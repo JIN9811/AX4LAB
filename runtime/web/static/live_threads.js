@@ -13,12 +13,14 @@
   }
   function compact(rows, query) {
     const older = rows.length > 4 ? rows.slice(0,-3) : [];
-    const recent = rows.slice(older.length).map(({question,answer})=>({
-      question:bounded(question,1400), answer:bounded(answer,1500)
+    const recent = rows.slice(older.length).map(({question,answer,source})=>({
+      question:bounded(question,1400), answer:bounded(answer,1500),
+      ...(source === 'device_capabilities' ? {source} : {})
     }));
     if (!older.length) return recent;
     const terms = new Set(query.toLowerCase().match(/[\p{L}\d]{2,}/gu) || []);
-    const scored = older.map(({question,answer},i)=>{
+    const scored = older.map(({question,answer,source},i)=>{
+      if (source === 'device_capabilities') answer = '';
       const text = question+' '+answer;
       const matches = new Set((text.toLowerCase().match(/[\p{L}\d]{2,}/gu)||[]).filter(t=>terms.has(t)));
       const score = (i===0?100:0) + Math.min(20,matches.size*5)

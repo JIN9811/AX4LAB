@@ -58,6 +58,13 @@ async def test_finished_run_can_offer_next_setup_draft_but_cannot_restart(tmp_pa
     from test_approved_run_binding import make_case
     c=await make_case(tmp_path,monkeypatch)
     catalog=c.owner._planning_setup_catalog(); original=catalog.describe
+    # Reviewed Setup resolves the registry for the sealed graph, not the editor.
+    fixture_agent = SimpleNamespace(
+        setup_descriptor=lambda: catalog.describe(None, None)[0]["setup"],
+        validate_setup=lambda values,state: catalog.validate("analysis_agent",values,state),
+        read_setup=lambda state: catalog.readback("analysis_agent",state),
+        apply_setup=catalog.apply)
+    c.owner._deps.agent_registry.get = lambda name: {"analysis_agent":fixture_agent}[name]
     def describe(*args):
         rows=original(*args); rows[0]['setup']['fields'][0]['unit']='mm'; return rows
     catalog.describe=describe
@@ -225,7 +232,7 @@ async def test_actual_analysis_guardian_bo_through_approved_run(tmp_path,monkeyp
             assert len(reopened.store.list_evaluations(run_id=state.run_id))==1
             assert len(trace['commands'])==1
             await fresh_process_readback(c,ctx,trace,analysis,tmp_path)
-            Path('/snapshot/analysis_cas_trace.json').write_text(json.dumps(trace,indent=2,default=str))
+            (tmp_path/'analysis_cas_trace.json').write_text(json.dumps(trace,indent=2,default=str))
     finally: c.serial.shutdown()
 
 
@@ -332,7 +339,7 @@ async def test_selected_mass_allocation_is_bounded_by_window(tmp_path,monkeypatc
             results[label]={'selected_peak_bytes':selected_peak,'full_history_api_peak_bytes':history_peak,
                 'retained_receipt_bytes':len(json.dumps(value).encode()),'retained_samples':len(value['samples'])}
             assert len(value['samples'])==6 and len(json.dumps(value))<6000
-        Path('/snapshot/analysis_cas_allocation.json').write_text(json.dumps(results,indent=2))
+        (tmp_path/'analysis_cas_allocation.json').write_text(json.dumps(results,indent=2))
     finally:c.serial.shutdown()
 
 
@@ -354,6 +361,7 @@ async def test_reviewed_units_map_uses_real_bo_owner_and_standard_next_run_confi
     agent=BOAgent()
     registry=SimpleNamespace(names=lambda:['bo_agent'],active_names=lambda:['bo_agent'],get=lambda name:{'bo_agent':agent}[name])
     catalog=OwnerCatalog(registry,c.base,graph_root=Path('graphs'))
+    c.owner._deps.agent_registry.get=registry.get
     c.owner._planning_setup_catalog=lambda:catalog
     c.owner._state.stage=Stage.COMPLETE;c.owner._state.loop_count=1
     before=c.owner._state.model_dump()

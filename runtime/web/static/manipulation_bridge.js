@@ -7,7 +7,21 @@
   const tasks = find('[data-task-list]');
   const target = find('[data-task-target]');
   const open = find('[data-task-open]');
-  let editorUrl;
+  const nextMode = find('[data-manipulation-mode]');
+  const summary = document.getElementById('workspace-summary');
+  const evidence = document.getElementById('workspace-evidence');
+  const modeName = value => ({planning:'Robot · Planning', simulation:'Simulation'})[value] || 'Unknown';
+  let editorUrl, revisionChange = '';
+  function report(title, detail, service) {
+    summary.dataset.operations = title;
+    evidence.dataset.service = service;
+    evidence.dataset.detail = detail;
+    if (panel.classList.contains('active')) {
+      summary.textContent = title;
+      evidence.href = '#service-' + service;
+      evidence.textContent = detail;
+    }
+  }
   const copy = find('[data-task-copy]');
   const download = find('[data-run-export]');
   const binding = find('[data-task-binding]');
@@ -29,9 +43,12 @@
   }
   async function request(url, options = {}) {
     const response = await fetch(url, {cache: 'no-store', ...options});
-    if (response.ok) return response.json();
-    const data = await response.json().catch(() => ({}));
-    throw new Error(data.detail || data.error || 'Request failed (' + response.status + ')');
+    const data = await response.json().catch(() => null);
+    if (response.ok && data && data.ok !== false && data.success !== false) return data;
+    const reason = data?.detail?.message || data?.message || data?.detail;
+    if (typeof reason === 'string' && !/[\r\n<>]|token|password|traceback|secret/i.test(reason))
+      throw new Error(reason.slice(0,180) + ' Check service status.');
+    throw new Error('Request unconfirmed. Refresh service status before retrying.');
   }
   function select() {
     const chosen = taskData.find(item => item.id === tasks.value);
@@ -40,7 +57,17 @@
     const selection = find('#task-selection');
     if (selection.textContent !== title) selection.textContent = title;
     copy.disabled = !chosen || !catalogReady || !['planning','simulation'].includes(mode) || (isaac && mode !== 'planning');
-    open.hidden = !chosen || !catalogReady || !editorUrl;
+    const local = modeName(mode);
+    const destination = isaac ? 'Isaac Sim' : local;
+    const pending = mode && mode !== nextMode.value;
+    find('[data-current-console]').textContent = (mode ? 'Running now · ' + local : 'Current mode unavailable') +
+      (pending ? ' · ' + modeName(nextMode.value) + ' on next start' : '');
+    target.options[0].textContent = 'Local · ' + local;
+    target.options[1].disabled = mode === 'simulation';
+    open.hidden = copy.disabled || !editorUrl;
+    open.textContent = 'Open latest · ' + destination;
+    copy.textContent = 'Copy binding' + (chosen ? ' · r' + chosen.revision : '') + ' · ' + destination;
+    download.textContent = 'Export recent runs · ' + destination + ' · JSONL';
     if (!open.hidden) {
       const url = new URL(editorUrl, location.href);
       url.searchParams.set('task', chosen.id);
@@ -54,14 +81,19 @@
     binding.textContent = copy.disabled ? '' : JSON.stringify({mtc_task: {
       task_id: chosen.id, revision: chosen.revision, target: target.value, mode
     }});
-    hint.textContent = !catalogReady ? 'Console offline · Saved names are read-only. Start the task console to reconnect.'
+    hint.textContent = refreshError ? 'Status unknown. Refresh to check the current target.' : !catalogReady ? 'Console offline · Saved names are read-only. Start the task console to reconnect.'
       : copy.disabled ? 'Select an available task and target.'
-      : 'Use this revision in an experiment. Copying does not run the task or grant motion approval.';
+      : revisionChange + 'Open loads the latest saved task. Copy pins this revision. Export includes all tasks on this target.';
   }
   function updateTasks(items, ready, currentMode) {
     const previous = tasks.value;
+    const old = taskData.find(t => t.id === previous);
+    const updated = items.find(t => t.id === previous);
+    if (old && updated && old.revision !== updated.revision)
+      revisionChange = 'Saved revision changed from r' + old.revision + ' to r' + updated.revision + '. ';
     catalogReady = ready;
     mode = currentMode;
+    if (!nextMode.dataset.edited && ['simulation','planning'].includes(mode)) nextMode.value = mode;
     if (JSON.stringify(items) !== JSON.stringify(taskData) || !tasks.options.length) {
       taskData = items;
       tasks.replaceChildren(...items.map(item => new Option((legacyTitles.get(item.name) || item.name) + ' · r' + item.revision, item.id)));
@@ -78,8 +110,8 @@
     const parts = [value.connected ? 'Connected' : value.state || 'Offline'];
     if (value.connected && value.state && value.state !== 'connected') parts.push(value.state);
     if (id === 'tasks' && value.connected) {
-      const backend = value.status.backend;
-      parts.push(backend.mode, backend.ready ? 'ready' : 'not ready');
+      const backend = value.status?.backend || {};
+      parts.push(modeName(backend.mode), backend.ready === true ? 'ready' : backend.ready === false ? 'not ready' : 'readiness unknown');
     }
     if (value.state === 'stale' && value.timestamp) parts.push('last seen ' + new Date(value.timestamp * 1000).toLocaleString('en-GB', {hour12: false}));
     if (value.revision != null) parts.push('layout ' + value.revision, 'beds ' + value.bed_revision);
@@ -101,13 +133,25 @@
       const runtime = find('[data-manipulation-runtime]');
       runtime.textContent = 'Execution source · ' + deployment.source + ' · ' + deployment.runtime_root;
       const online = services.tasks.connected;
+      const backend = services.tasks.status?.backend;
+      const isaac = target.value === 'isaac';
+      const blocker = !online ? 'tasks' : isaac ? 'isaac'
+        : backend?.mode === 'planning' && !services.planning?.connected ? 'planning'
+        : backend?.mode === 'planning' && services.controller?.state === 'disabled' ? 'controller' : 'tasks';
+      const status = blocker === 'isaac' && services.isaac?.connected ? 'Isaac scene connected · Check readiness in editor'
+        : blocker === 'tasks' && online && backend?.ready === true ? 'Console ready'
+        : 'Check ' + fields.get(blocker)?.closest('.service-line').firstChild.textContent;
+      report((online ? 'Editor connected' : 'Console offline') + ' · ' + status, 'View ' + blocker + ' status', blocker);
       const items = online ? (await request(endpoints.tasks)).tasks : services.tasks.offline_index || [];
-      updateTasks(items, online, services.tasks.status?.backend?.mode);
+
       if (refreshError && output.textContent === refreshError) notice('');
       refreshError = '';
+      updateTasks(items, online, backend?.mode);
     } catch (error) {
+      refreshError = 'Service status unavailable. Refresh status to reconnect.';
+      report('Service status unknown', 'Check task console', 'tasks');
+      for (const id of fields.keys()) showState(id,{state:'Unknown'});
       updateTasks(taskData, false);
-      refreshError = error.message;
       notice(refreshError);
     } finally { refreshing = false; }
   }
@@ -115,6 +159,8 @@
     const row = document.createElement('div');
     row.className = 'service-line';
     row.dataset.service = service.id;
+    row.id = 'service-' + service.id;
+    row.tabIndex = -1;
     const label = document.createElement('strong');
     label.textContent = service.label;
     const state = document.createElement('span');
@@ -124,6 +170,7 @@
     const actions = document.createElement('div');
     actions.className = 'button-row';
     row.append(label, state, actions);
+    if (service.id === 'tasks') row.append(find('[data-console-options]'));
     for (const action of service.actions || []) {
       const button = document.createElement('button');
       button.type = 'button';
@@ -132,14 +179,15 @@
       button.textContent = action === 'rviz' ? 'RViz' : action[0].toUpperCase() + action.slice(1);
       button.setAttribute('aria-label', service.label + ' ' + action);
       button.addEventListener('click', async () => {
-        const buttons = Array.from(actions.children);
+        const buttons = Array.from(actions.children).filter(b => b === button ||
+          (b.dataset.action !== 'stop' && action !== 'stop' && !b.disabled));
         buttons.forEach(item => item.disabled = true);
         notice(service.label + ' · ' + action + ' requested');
         try {
           const url = endpoints.service_action.replace('{id}', service.id).replace('{action}', action);
           const result = await request(url, {method: 'POST', headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({mode: find('[data-manipulation-mode]').value})});
-          notice(result.output || result.message || (result.success ? 'Completed' : 'Failed'));
+            body: JSON.stringify(service.id === 'tasks' && action === 'start' ? {mode: nextMode.value} : {})});
+          notice(service.label + ' · ' + action + (result.success === true ? ' acknowledged.' : ' unconfirmed. Refresh status.'));
         } catch (error) { notice(error.message); }
         finally { buttons.forEach(item => item.disabled = false); await refresh(); }
       });
@@ -154,6 +202,19 @@
       for (const item of capabilities.workspaces) {
         const link = document.createElement('a');
         if (item.id === 'tasks') editorUrl = item.url;
+        if (item.id === 'vision') {
+          for (const [label, hash] of [['Cameras','vision'],['Grasp models','grasp-models'],['STL files','grasp-stls']]) {
+            const tool = link.cloneNode();
+            tool.textContent = label;
+            tool.className = 'btn';
+            const url = new URL(item.url, location.href);
+            url.hash = hash;
+            tool.href = url.href;
+            tool.target = '_blank'; tool.rel = 'noopener';
+            find('[data-manipulation-workspaces]').append(tool);
+          }
+          continue;
+        }
         link.className = 'btn'; link.textContent = item.label; link.href = item.url;
         link.target = '_blank'; link.rel = 'noopener';
         find('[data-manipulation-workspaces]').append(link);
@@ -161,7 +222,10 @@
       for (const service of capabilities.services) serviceRow(service);
       serviceRow({id: 'controller', label: 'Motor controller'});
       serviceRow({id: 'isaac', label: 'Isaac scene'});
-      if (panel.classList.contains('active')) await refresh();
+      if (panel.classList.contains('active')) {
+        await refresh();
+        if (location.hash.startsWith('#service-')) document.getElementById(location.hash.slice(1))?.focus();
+      }
     } catch (error) { notice(error.message); }
   }
   copy.addEventListener('click', async () => {
@@ -182,8 +246,14 @@
     tasks.closest('section').scrollIntoView({block:'start'});
     (tasks.disabled ? target : tasks).focus({preventScroll:true});
   });
-  target.addEventListener('change', select);
-  tasks.addEventListener('change', select);
+  nextMode.addEventListener('change', () => { nextMode.dataset.edited = 'true'; select(); });
+  target.addEventListener('change', () => { select(); refresh(); });
+  tasks.addEventListener('change', () => { revisionChange = ''; select(); });
+  evidence.addEventListener('click', event => {
+    if (!panel.classList.contains('active')) return;
+    event.preventDefault();
+    document.getElementById('service-' + evidence.dataset.service)?.focus();
+  });
   find('[data-manipulation-refresh]').addEventListener('click', refresh);
   const visibleRefresh = () => { if (!document.hidden && panel.classList.contains('active')) refresh(); };
   new MutationObserver(visibleRefresh).observe(panel, {attributes:true, attributeFilter:['class']});

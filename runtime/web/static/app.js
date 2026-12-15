@@ -481,6 +481,10 @@ async function postJson(url, body = {}) {
 function openLiveGuiWindow() {
   const planningUrl = new URL("/live", window.location.origin);
   planningUrl.searchParams.set("auto", "1");
+  if (experimentLibrary?.selection) {
+    planningUrl.searchParams.set("experiment", experimentLibrary.selection.id);
+    planningUrl.searchParams.set("revision", experimentLibrary.selection.revision);
+  }
   if (backendSelect && backendSelect.value) {
     planningUrl.searchParams.set("backend", backendSelect.value);
   }
@@ -563,8 +567,8 @@ function renderTimeline() {
     const item = document.createElement("article");
     item.className = timelineClass(event.level);
     item.innerHTML = `
-      <small>${event.level || "INFO"} • ${event.event_type || "event"}</small>
-      <div>${event.message || ""}</div>
+      <small>${escapeHtml(event.level || "INFO")} • ${escapeHtml(event.event_type || "event")}</small>
+      <div>${escapeHtml(event.message)}</div>
     `;
     timelineEl.appendChild(item);
   }
@@ -579,8 +583,8 @@ function renderLogs() {
     const entry = document.createElement("div");
     entry.className = "log-entry";
     entry.innerHTML = `
-      <small>${level} • ${event.event_type || "event"}</small>
-      <div>${event.message || ""}</div>
+      <small>${escapeHtml(level)} • ${escapeHtml(event.event_type || "event")}</small>
+      <div>${escapeHtml(event.message)}</div>
     `;
     logViewerEl.appendChild(entry);
   }
@@ -612,13 +616,197 @@ function captureVisitedStage(state, isRunning = false) {
   }
 }
 
-async function initLangGraph() {
+const experimentPicker = document.getElementById("experiment-picker");
+const experimentSelect = document.getElementById("experiment-select");
+const experimentGoal = document.getElementById("experiment-goal");
+const experimentDry = document.getElementById("experiment-dry-run");
+const experimentStatus = document.getElementById("experiment-status");
+const workcellRoute = document.getElementById("workcell-route");
+const experimentReload = document.getElementById("experiment-reload");
+const reviewRunButton = document.getElementById("experiment-review-run");
+let initialReview = new URLSearchParams(location.search).get("review");
+let experimentLibrary = null, experimentBusy = false, experimentReady = false;
+
+function pickedExperiment() {
+  return experimentLibrary?.experiments.find(item => item.id === experimentSelect.value);
+}
+
+function syncExperimentControls() {
+  if (!experimentPicker) return;
+  experimentPicker.hidden = modeSelect.value === "replay";
+  document.getElementById("experiment-goal-field").hidden = modeSelect.value === "live";
+  const row = pickedExperiment();
+  const locked = experimentBusy || submitting.size > 0 || runSnapshot.is_running === true || runSnapshot.state?.is_paused;
+  const link = document.getElementById("experiment-plan");
+  if (experimentReady && experimentLibrary?.selection) {
+    const {id, revision} = experimentLibrary.selection;
+    link.href = "/live?" + new URLSearchParams({auto:"1",experiment:id,revision});
+    link.textContent = row?.review_only ? "Open current ORC" : "Plan in Chat / ORC";
+  } else {
+    link.removeAttribute("href");
+  }
+  experimentReload.disabled = experimentBusy;
+  experimentSelect.disabled = locked || !experimentLibrary;
+  experimentDry.disabled = locked || !row || row.holds.length > 0 || !experimentReady;
+  reviewRunButton.hidden = !row?.review_only;
+  reviewRunButton.disabled = locked || !row?.dry_run || row?.holds.length > 0 || !experimentReady;
+  if (experimentPicker.hidden) return;
+  if (experimentBusy || !experimentReady || !row || row.review_only || row.holds.length ||
+      (row.origin !== "installed" && !row.dry_run && modeSelect.value !== "live")) btnStart.disabled = true;
+}
+
+async function experimentRequest(url, body) {
+  const res = await fetch(url, {cache:"no-store",signal:AbortSignal.timeout(15000),
+    ...(body ? {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)} : {})});
+  const result = await res.json();
+  if (!res.ok || (result.ok === false && result.status !== "awaiting_approval")) {
+    throw Error(result.errors?.join("; ") || (typeof result.detail === "string" ? result.detail : "Reload and check this experiment."));
+  }
+  return result;
+}
+
+function showExperiment(row) {
+  const ctx = experimentLibrary.context, parts = [row.modules.length + " modules"];
+  reviewRunButton.textContent = row.approval_id ? "Start approved test" : "Request test approval";
+  if (row.review_only) parts.push("ORC review only · original approval required");
+  else if (!row.live_enabled) parts.push("Test only");
+  parts.push(row.dry_run ? "Dry-run passed" : "Not dry-run");
+  if (row.holds.length) parts.push("Changed: "+row.holds.join(", ")+" · Save a new version");
+  const evidence = document.getElementById("experiment-evidence");
+  evidence.replaceChildren();
+  const add = text => {
+    const line = document.createElement("div");
+    line.textContent = text;
+    evidence.append(line);
+  };
+  add("Available stages: " + row.stages.join(", "));
+  if (ctx.objective) add("Session objective: " + ctx.objective.objective_id + " · v" + ctx.objective.version);
+  else add("Session objective: not bound");
+  add("Session Setup: "+ctx.setup_confirmed+" confirmed · "+ctx.setup_drafts+" proposed");
+  add("Modules: " + (row.modules.join(", ") || "None"));
+  if (row.bindings.length) add("Bindings: " + row.bindings.join(", "));
+  for (const [role, stage] of [["printer","specimen"],["robot","manipulation"],["utm","equipment"]]) {
+    if (row.stages.includes(stage)) add(role.toUpperCase()+": "+(ctx.devices[role] || "Not assigned"));
+  }
+  if (row.stages.includes("equipment")) add("Registered skills: "+ctx.skills);
+  // A missing visualization must never invalidate an experiment or gate execution.
+  if (workcellRoute && window.AXWorkcellRoute) {
+    try {
+      window.AXWorkcellRoute.render(workcellRoute, row.stages, ctx);
+    } catch (error) {
+      workcellRoute.hidden = true;
+      console.warn("Workcell preview unavailable", error);
+    }
+  }
+  if (ctx.workcell && row.stages.includes("manipulation")) {
+    const cell = ctx.workcell;
+    const pickups = cell.routes.map(edge => edge.source.replaceAll("_"," ") + (edge.occupied ? " (reserved)" : ""));
+    add("Specimen route: " + (pickups.join(" / ") || "No verified pickup") + " → UTM platen");
+    add("After test: " + (cell.clearance.status === "unsupported" ?
+      "No automatic removal task" : "Verify removal task and empty fixture"));
+    if (!workcellRoute || workcellRoute.hidden) {
+      if (cell.reasons.includes("FIXTURE_RESERVED")) parts.push("Platen reserved");
+      if (cell.reasons.includes("PICKUP_OCCUPIED")) parts.push("Pickup reserved");
+      if (cell.reasons.includes("NO_VERIFIED_PICKUP")) parts.push("Check pickup");
+      if (cell.reasons.includes("RS_CLEARANCE_TASK_REQUIRED")) parts.push("No automatic removal");
+    }
+    if (cell.reasons.includes("ROBOT_PROFILE_MISMATCH")) add("Robot policy does not match the selected device");
+  }
+  if (row.stages.includes("manipulation") && ctx.handling?.transfer) {
+    if (!workcellRoute || workcellRoute.hidden) parts.push("Check transfer & removal");
+    add("Transfer: "+ctx.handling.transfer.requires.join(", "));
+    add("Automatic removal: "+ctx.handling.clearance.status);
+  }
+  if (row.stages.includes("bo")) add("BO settings: "+ctx.bo_revision.slice(0,10));
+  for (const metric of row.science.metrics || []) add(metric.metric+" · "+metric.unit);
+  for (const field of row.science.setup || []) add(field.field+": "+field.requested+" "+field.units+" · "+field.status);
+  add("Setup and approvals are checked separately for each run.");
+  experimentStatus.textContent = parts.join(" · ");
+  experimentStatus.dataset.error = String(Boolean(row.holds.length));
+  const url = "/ide?graph="+encodeURIComponent(row.id);
+  for (const id of ["btn-open-runtime-ide","experiment-ide"]) document.getElementById(id).href = url;
+}
+
+async function loadExperiments(action = "list") {
+  if (experimentBusy) return;
+  const choice = pickedExperiment();
+  const previous = experimentLibrary?.selection;
+  experimentBusy = true;
+  experimentReady = false;
+  syncControls();
+  experimentStatus.textContent = "Checking experiment…";
+  if (workcellRoute) {
+    workcellRoute.hidden = true;
+    workcellRoute.replaceChildren();
+  }
+  try {
+    if (action === "select" && !choice.review_only && choice.id !== previous.id) {
+      if (!confirm("Switch experiment? A new Setup will open. Previous session records are retained; approvals are not copied.")) {
+        experimentSelect.value = previous.id;
+      } else {
+        await experimentRequest("/api/experiments/select", {graph_id:choice.id,revision:choice.revision,current:previous,confirmed:true});
+        experimentGoal.value = "";
+        visitedStages.clear();
+        visitedEdges.clear();
+      }
+    }
+    if (action === "dry") await experimentRequest("/api/graphs/"+encodeURIComponent(choice.id)+"/dry-run", {});
+    experimentLibrary = await experimentRequest("/api/experiments");
+    const {selection,experiments} = experimentLibrary;
+    experimentSelect.replaceChildren();
+    for (const [kind,label] of [["installed","Installed"],["ide","Saved experiments"],["orc","ORC reviews"]]) {
+      const group = document.createElement("optgroup");
+      group.label = label;
+      for (const item of experiments.filter(item => item.origin === kind)) {
+        group.append(new Option(item.name+" · "+item.version+(item.holds.length ? " · Changed" : ""),item.id));
+      }
+      if (group.childElementCount) experimentSelect.append(group);
+    }
+    const requested = initialReview || (choice?.review_only ? choice.id : "");
+    initialReview = null;
+    experimentSelect.value = experiments.find(item => item.review_only && item.id === requested)?.id || selection.id;
+    const row = pickedExperiment();
+    if (!row) throw Error("Selected experiment unavailable. Reload the library.");
+    await initLangGraph(row.id, row.graph_digest);
+    if (!row.review_only && selection.revision !== row.revision) throw Error("Selection changed. Choose a current experiment.");
+    showExperiment(row);
+    experimentReady = true;
+    if (action === "select") await refreshRunState();
+  } catch (error) {
+    experimentStatus.textContent = error.message;
+    experimentStatus.dataset.error = "true";
+    if (previous && action === "select") experimentSelect.value = previous.id;
+  } finally {
+    experimentBusy = false;
+    syncControls();
+  }
+}
+
+experimentSelect?.addEventListener("change", () => loadExperiments("select"));
+experimentDry?.addEventListener("click", () => loadExperiments("dry"));
+experimentReload?.addEventListener("click", () => loadExperiments());
+document.addEventListener("experiment-devices-changed", () => {
+  if (experimentPicker) loadExperiments();
+});
+reviewRunButton?.addEventListener("click", async () => {
+  const row = pickedExperiment();
+  if (!row?.review_only || !confirm(row.approval_id ? "Start this separately approved disconnected test?" : "Request approval for a disconnected test of this exact review?")) return;
+  experimentBusy = true; syncControls();
+  try {
+    const result = await experimentRequest("/api/experiments/"+row.id+"/review", {revision:row.revision,approval_id:row.approval_id});
+    experimentStatus.textContent = result.status === "awaiting_approval" ? "Approve in Live, then reload experiments." : "Disconnected test admitted.";
+  } catch (err) { experimentStatus.textContent = err.message; experimentStatus.dataset.error = "true"; }
+  finally { experimentBusy = false; syncControls(); }
+});
+
+async function initLangGraph(graphId, digest) {
   if (!langGraphNodesEl || !langGraphCellsEl) return;
   langGraphNodesEl.innerHTML = "";
   langGraphCellsEl.innerHTML = "";
   try {
-    const response = await fetch("/api/graphs/atr_closed_loop");
-    const payload = await response.json();
+    const payload = await experimentRequest("/api/graphs/"+encodeURIComponent(graphId));
+    if (digest !== payload.graph_digest || payload.graph?.id !== graphId) throw Error("Graph revision changed. Reload.");
+    langGraphShellEl.classList.remove("runtime-map-error");
     runtimeGraphConfig = payload.graph || null;
     if (!runtimeGraphConfig || !renderRuntimeGraphCanvas(runtimeGraphConfig)) {
       throw new Error("Runtime graph payload is empty");
@@ -627,6 +815,7 @@ async function initLangGraph() {
   } catch (err) {
     langGraphShellEl?.classList.add("runtime-readonly-map", "runtime-map-error");
     langGraphCellsEl.innerHTML = `<div class="runtime-map-load-error">Runtime graph load failed: ${escapeHtml(err.message || String(err))}</div>`;
+    throw err;
   }
 }
 
@@ -944,8 +1133,8 @@ function renderAgentStatus(agentStatus) {
     const row = document.createElement("div");
     row.className = "list-item";
     row.innerHTML = `
-      <span>${name}</span>
-      <span class="state-pill">${item.state || "idle"}</span>
+      <span>${escapeHtml(name)}</span>
+      <span class="state-pill">${escapeHtml(item?.state || "idle")}</span>
     `;
     agentStatusEl.appendChild(row);
   }
@@ -962,8 +1151,8 @@ function renderDeviceStatus(deviceHealth) {
     const row = document.createElement("div");
     row.className = "list-item";
     row.innerHTML = `
-      <span>${name}</span>
-      <span class="state-pill">${deviceHealth[name]}</span>
+      <span>${escapeHtml(name)}</span>
+      <span class="state-pill">${escapeHtml(deviceHealth[name])}</span>
     `;
     deviceStatusEl.appendChild(row);
   }
@@ -987,6 +1176,7 @@ function syncControls() {
     btn.disabled = review || submitting.has(btn) || label === "IDLE";
   }
   backendSelect.disabled = review || submitting.has(backendSelect);
+  syncExperimentControls();
 }
 
 function updateIndicators(snapshot) {
@@ -1304,7 +1494,8 @@ btnStart.addEventListener("click", () => {
   if (mode === "replay") return window.AX4LABRunReviewPicker.open();
   if (mode === "live") return openLiveGuiWindow();
   return runCommand(btnStart, "/api/run/start", {
-    mode, goal:goalInput?.value || "", backend:backendSelect.value || "vllm",
+    mode, experiment:experimentLibrary.selection, goal:experimentGoal.value.trim() || goalInput?.value || runSnapshot.state?.active_goal || "",
+    backend:backendSelect.value || "vllm",
     fault:faultInput?.value || "none", fault_stage:faultStageInput?.value || "",
   });
 });
@@ -1437,7 +1628,7 @@ async function safeBootstrapStep(label, fn) {
 }
 
 async function bootstrap() {
-  await safeBootstrapStep("initLangGraph", initLangGraph);
+  await safeBootstrapStep("initLangGraph", loadExperiments);
   await safeBootstrapStep("refreshState", refreshState);
   window.dispatchEvent(new Event('ax4lab:live-ready'));
   await safeBootstrapStep("refreshModelStatuses", refreshModelStatuses);

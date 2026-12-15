@@ -146,12 +146,13 @@ def test_archive_failure_summary_is_not_a_new_hazard_but_contract_failure_is():
 
 
 @pytest.mark.asyncio
-async def test_recovery_resumes_guardian_not_completed_physical_stages():
+async def test_recovery_resumes_guardian_not_completed_physical_stages(tmp_path):
     import asyncio
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
     from app.guardian_review_recovery import resume_review
     from orchestrator.state import Stage
+    from policies.guardian_condition import recovery_inputs
 
     state = OrchestratorState(run_id="run", experiment_id="exp", stage=Stage.COMPLETE, loop_count=6)
     state.run_metadata.update(guardian={"reason": "Guardian graph-wide gate requested safe stop: SYSTEM_SAFE_STOP_RECOMMENDED"},
@@ -159,10 +160,15 @@ async def test_recovery_resumes_guardian_not_completed_physical_stages():
         guardian_review_retry={"run_id": "run", "experiment_id": "exp", "cycle": 6, "status": "ready"})
     tasks = []
     controller = SimpleNamespace(_state=state, snapshot=lambda: {"is_running": False},
+        _deps=SimpleNamespace(run_root=tmp_path),
         _planning_handoff_active=lambda: False, _active_safety_sources=lambda: [],
         _error_resume_lock=asyncio.Lock(), _plc_service_start_rejection=AsyncMock(return_value=None),
         _run_planning_cycle_series=AsyncMock(), _set_planning_handoff_task=tasks.append,
         _emit_control_event=AsyncMock())
+    with pytest.raises(ValueError, match="fresh Guardian review"):
+        await resume_review(controller)
+    assert not tasks
+    state.run_metadata["guardian_review_retry"]["reviewed_inputs"] = recovery_inputs(state)
     result = await resume_review(controller)
     await tasks[0]
     assert result["resume_stage"] == "guardian"

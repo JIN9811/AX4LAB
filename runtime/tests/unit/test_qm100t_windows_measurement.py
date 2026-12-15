@@ -126,7 +126,7 @@ async def test_windows_reader_still_rejects_unusable_primary_measurements(fault)
 def test_qm_preflight_pins_measurement_to_the_worker_used_by_all_skills(tmp_path, monkeypatch, second_worker):
     from agents.equipment import agent as module
     monkeypatch.setattr(module.EquipmentProfileRegistry, 'default',
-                        lambda: SimpleNamespace(get=lambda _: {}))
+                        lambda: SimpleNamespace(get=lambda _: SimpleNamespace(equipment_module="qm100t")))
     monkeypatch.setattr(module.EquipmentSkillRegistry, 'get', lambda self, key, version: {
         'manifest': {'lifecycle': 'deployed', 'target_profile': qm.PROFILE,
                      'deployment': {'bridge_id': 'same-worker' if key == 'first' else second_worker}}})

@@ -8,7 +8,22 @@ const render = replay => execFileSync(process.env.AX4LAB_PYTHON || 'python3',['-
   'import jinja2; print(jinja2.Environment(loader=jinja2.FileSystemLoader("web/templates")).get_template("planning.html").render(title="Live GUI",replay='+(replay?'True':'False')+'))'
 ],{encoding:'utf8'});
 const html = render(false);
-// Route only the private thread API to the real app code in a disposable store.
+const {graph: runtimeGraph} = JSON.parse(execFileSync(process.env.AX4LAB_PYTHON || 'python3',
+  ['-c','import json,sys,yaml; print(json.dumps(yaml.safe_load(sys.stdin)))'],
+  {input:fs.readFileSync('graphs/configs/atr_closed_loop.yaml')}));
+const runtimeLinks = runtimeGraph.edges.filter(e=>e.metadata?.runtime_edge);
+const previewGraph = {
+  schema_version:'agent_route_preview.v1', compiler:'langgraph.StateGraph', execution_enabled:false,
+  title:'Compression test', itinerary:['idle','equipment','analysis','complete'],
+  nodes:['idle','equipment','analysis','complete','error'].map(id=>({id})),
+  edges:[
+    {source:'equipment',target:'error',when:'timeout',reason:'Missing measurement'},
+    {source:'idle',target:'equipment',reason:'Start the test'},
+    {source:'equipment',target:'analysis',reason:'Transfer the measured curve'},
+    {source:'analysis',target:'complete',reason:'Finish review'}
+  ]
+};
+// Use the real thread and rehearsal routes with no equipment or external services.
 function threadServer() {
   const child = require('node:child_process').spawn(process.env.AX4LAB_PYTHON || 'python3',['-u','-c',`
 import json,sys,tempfile
@@ -17,18 +32,23 @@ from types import SimpleNamespace
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from app.live_conversation import register
+from app.experiment_recipes import register as recipes
 with tempfile.TemporaryDirectory() as root:
     app=FastAPI()
     register(app,lambda:SimpleNamespace(_paths=SimpleNamespace(memory_root=Path(root))))
+    recipes(app,lambda:None)
     client=TestClient(app,base_url='http://127.0.0.1',client=('127.0.0.1',12345))
     for line in sys.stdin:
-        r=client.post('/api/planning/chat/threads',json=json.loads(line),headers={'Origin':'http://127.0.0.1'})
+        request=json.loads(line)
+        r=client.request(**request,headers={'Origin':'http://127.0.0.1'})
         print(json.dumps(dict(status=r.status_code,json=r.json())))
 `],{stdio:['pipe','pipe','inherit']});
   const pending=[];
   require('node:readline').createInterface({input:child.stdout}).on('line',line=>pending.shift()(JSON.parse(line)));
   return {close:()=>child.stdin.end(),handle:route=>new Promise(resolve=>{
-    pending.push(resolve);child.stdin.write(JSON.stringify(route.request().postDataJSON())+'\n');
+    const req=route.request();
+    pending.push(resolve);child.stdin.write(JSON.stringify({url:new URL(req.url()).pathname,
+      method:req.method(),json:req.postDataJSON()})+'\n');
   }).then(data=>route.fulfill(data))};
 }
 const equation = String.raw`\mathrm{SEA}=\frac{1}{1000m}\int_0^{0.5H_0} F\,d\delta`;
@@ -75,7 +95,10 @@ assert.ok(!render(true).includes('id="orc-brief"'));
           route_revision:'a'.repeat(64),formats:{'.txt':{mime_type:'text/plain',max_bytes:16384}}}};
       let gate = false, releaseChat, memoryEnabled = false;
       const store=threadServer();
-      const stubEvents=()=>{window.EventSource=class {constructor(){queueMicrotask(()=>this.onopen?.());} addEventListener(){} close(){}};};
+      const stubEvents=()=>{window.EventSource=class extends EventTarget {
+        constructor(url){super();if (url.includes('/api/events/stream')) window.testStream=this;queueMicrotask(()=>this.onopen?.());}
+        close(){this.closed=true}
+      };};
       await page.addInitScript(stubEvents);
       const intercept=route=>{
         const req=route.request(),url=new URL(req.url()),p=url.pathname;
@@ -86,7 +109,8 @@ assert.ok(!render(true).includes('id="orc-brief"'));
           if(file.startsWith(path.resolve('web/static')+path.sep)&&fs.existsSync(file))return route.fulfill({path:file});
         }
         if(p==='/api/planning/session')return route.fulfill({json:session});
-        if(p==='/api/planning/chat/threads')return store.handle(route);
+        if(p==='/api/graphs/'+runtimeGraph.id)return route.fulfill({json:{graph:runtimeGraph}});
+        if(p==='/api/planning/chat/threads'||p.startsWith('/api/planning/recipes'))return store.handle(route);
         if(p==='/api/runtime/agent-manifests')return route.fulfill({json:{agents:agents.map(id=>({id}))}});
         if(p==='/api/devices/state')return route.fulfill({json:{system_resources:{
           updated_at:new Date().toISOString(),gpu:{aggregate:{utilization_percent:36}},ram:{used_gb:61,total_gb:128}}}});
@@ -107,10 +131,19 @@ assert.ok(!render(true).includes('id="orc-brief"'));
           const body=req.postDataJSON();
           posts.push({p,body});
           if(p.endsWith('/brief')) {
-            if(posts.filter(x=>x.p===p).length===1)return route.fulfill({status:409,json:{detail:'Try review again'}});
+            if(posts.filter(x=>x.p===p).length===1) {
+              return req.frame().page().evaluate(s=>{
+                ORCReview.render({...s,route_design_activity:'checking_transitions',route_design_build:[
+                  {op:'add_node',stage:'equipment'}, {op:'add_node',stage:'analysis'},
+                  {op:'connect',source:'equipment',target:'analysis'}]});
+                ORCReview.render(s);
+              },{...session.state,planning_session_id:session.planning_session_id}).then(
+                ()=>route.fulfill({status:409,json:{detail:'Try review again'}}));
+            }
             const revision=body.alternative_to?2:1;
             session.state.pending_request={purpose:'route_design',pending_id:'id'+revision,request:{draft:{
               kind:'plan',language:'en',summary:'Compare the specimens',revision,stages:[],transitions:[],
+              authored_graph:previewGraph,
               digest:String(revision).repeat(64),setup_revision:3,
               brief_fields:{goal:body.goal,conditions:body.conditions,references:body.references,unknowns:body.unknowns},
               planning_brief:{initial_request:'Goal: '+body.goal+'\nConditions: '+body.conditions,clarifications:[]}
@@ -176,6 +209,30 @@ assert.ok(!render(true).includes('id="orc-brief"'));
           return [x,y,width,height];
         }));
         const original = await frame();
+        if (width > 760) {
+          const header = await page.evaluate(() => {
+            const frame = document.querySelector('.frame-identity');
+            const nodes = ['#live-experiment-name','#live-mode','#planning-chat-status']
+              .map(selector => frame.querySelector(selector));
+            const saved = nodes.map(el => [el.textContent, el.className, el.hidden]);
+            const [name,mode,status] = nodes;
+            name.textContent = 'Long compression experiment · '.repeat(12);
+            mode.textContent = 'Live';
+            status.hidden = false;
+            status.className = 'badge warning';
+            status.textContent = 'STREAM';
+            const line = document.createRange();
+            line.selectNodeContents(status);
+            const middle = rect => rect.top + rect.height / 2;
+            const inside = Math.abs(middle(line.getBoundingClientRect()) - middle(mode.getBoundingClientRect())) < 2 &&
+              status.scrollWidth <= status.clientWidth && status.clientWidth > 0 &&
+              status.getBoundingClientRect().right <= frame.getBoundingClientRect().right + 1 &&
+              name.getBoundingClientRect().right < mode.getBoundingClientRect().left;
+            nodes.forEach((el,i) => { [el.textContent, el.className, el.hidden] = saved[i]; });
+            return inside;
+          });
+          assert.ok(header, 'STREAM must be centered and only the experiment title may shrink');
+        }
         await pick('#conversation-history:not([disabled])').waitFor();
         await pick('#conversation-history').click();
         await pick('#thread-dialog[open]').waitFor();
@@ -184,6 +241,48 @@ assert.ok(!render(true).includes('id="orc-brief"'));
           return node.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
         }), 'History must not intercept the emergency control');
         await pick('#thread-close').click();
+        await pick('#conversation-brief').click();
+        const recipe=pick('#experiment-recipe');
+        await recipe.locator(':scope > summary').click();
+        await recipe.locator('[name=route]').selectOption('transfer');
+        await recipe.locator('button[type=submit]').click();
+        await recipe.locator('[data-result]').getByText('200 N',{exact:true}).waitFor();
+        assert.equal(await recipe.locator('[data-trace] li').count(),6);
+        assert.ok(await recipe.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+        await shot('rehearsal');
+        if (width===1920 && process.env.AX4LAB_TUTORIAL_SHOT)
+          await page.screenshot({path:process.env.AX4LAB_TUTORIAL_SHOT});
+        const [file]=await Promise.all([page.waitForEvent('download'),recipe.locator('[data-export]').click()]);
+        // A graph edit can remove an operation after the initial catalog request.
+        await page.route('**/api/planning/recipes/rehearse', route=>route.fulfill({json:{
+          status:'blocked',trace:[],stages:{lab_perception:'vision',specimen_transfer:'manipulation',
+            utm_compression_cycle:'equipment',utm_measurement_analysis:'analysis',guardian_decision:'guardian'},
+          issues:[{operation:'placement_verification',action:'Check module',href:'/ide'}]
+        }}),{times:1});
+        await recipe.locator('button[type=submit]').click();
+        await recipe.locator('[data-result]').getByText('Blocked',{exact:true}).waitFor();
+        assert.match(await recipe.locator('[data-path]').innerText(), /Missing: placement_verification/);
+        assert.match(await recipe.locator('[data-result]').innerText(), /placement verification/);
+        assert.ok(await recipe.locator('[data-export]').isDisabled());
+        await recipe.locator('[name=metric]').selectOption('specific_energy_absorption_j_per_g');
+        assert.ok(await recipe.locator('[data-export]').isDisabled());
+        await recipe.locator('[name=mass_g]').fill('10');
+        await recipe.locator('button[type=submit]').click();
+        await recipe.locator('[data-result]').getByText('0.1 J/g',{exact:true}).waitFor();
+        assert.doesNotMatch(await recipe.locator('[data-path]').innerText(), /Missing/);
+        page.once('dialog',dialog=>dialog.accept());
+        await recipe.locator('[data-document]').setInputFiles(await file.path());
+        await recipe.locator('[data-result]').getByText('200 N',{exact:true}).waitFor();
+        assert.equal(await recipe.locator('[name=metric]').inputValue(),'peak_force_n');
+        await recipe.locator('[data-to-brief]').click();
+        assert.match(await pick('#orc-brief [name=goal]').inputValue(), /peak_force_n/);
+        assert.match(await pick('#orc-brief [name=conditions]').inputValue(), /20 mm/);
+        assert.doesNotMatch(await pick('#orc-brief [name=conditions]').inputValue(), /200 N/);
+        assert.equal(posts.filter(x=>x.p.endsWith('/brief')).length,0);
+        await pick('#orc-brief [name=goal]').fill('');
+        await pick('#orc-brief [name=conditions]').fill('');
+        await recipe.locator(':scope > summary').click();
+        await pick('#conversation-brief').click();
         if(width===1920){
           const saved=()=>page.waitForFunction(()=>document.querySelector('#thread-state').textContent==='Saved');
           await chat.fill('What is the design goal?');
@@ -495,6 +594,12 @@ assert.ok(!render(true).includes('id="orc-brief"'));
         const collapsedBorder=await outline(group);
         await group.locator('.planning-agent-chat-open').click();
         await group.locator('.planning-agent-chat-hide').waitFor();
+        const messageBox = await pick('#planning-chat-log .planning-chat-operator-direct').boundingBox();
+        assert.ok(messageBox.width < box.width * .65, 'A short ORC question should fit its text like Chat');
+        const avatar = await group.locator('.planning-agent-chat-meta .planning-agent-chat-icon').first().boundingBox();
+        assert.ok(avatar.width <= 20 && avatar.height <= 20, 'ORC should have a compact inline logo');
+        assert.equal(await pick('#planning-chat-log').evaluate(n=>getComputedStyle(n).rowGap),
+                     await pick('#conversation-chat-log').evaluate(n=>getComputedStyle(n).rowGap));
         await shot('orc-open');
         assert.equal(await outline(group),collapsedBorder);
         await group.locator('.planning-agent-chat-hide').click();
@@ -816,6 +921,77 @@ assert.ok(!render(true).includes('id="orc-brief"'));
         if (width >= 1280) assert.ok(await card.evaluate(c=>c.scrollHeight <= c.clientHeight+1),
           'Brief footer must fit on desktop');
         await shot('brief-orc');
+        const routeCard = pick('#planning-chat-log #orc-inline-route');
+        assert.ok(await pick('#planning-chat-log #orc-brief').isVisible(),'Brief belongs inside the ORC conversation');
+        const runtimeMap = routeCard.locator('.langgraph-shell.runtime-readonly-map');
+        assert.equal(await runtimeMap.isVisible(),false,'Do not pass off a preloaded template as the new plan');
+        await routeCard.getByRole('button',{name:'Show registered map'}).click();
+        assert.ok(await runtimeMap.isVisible());
+        assert.equal(await runtimeMap.locator('.runtime-map-node').count(),runtimeGraph.nodes.length,
+          'ORC offers the bound runtime graph without requiring a file or a generated draft');
+        const localFile = graph => form.locator('[data-graph-file]').setInputFiles({
+          name:'plan.json', mimeType:'application/json', buffer:Buffer.from(JSON.stringify(graph))
+        });
+        const beforePreview = posts.length;
+        await localFile({...previewGraph,execution_enabled:true});
+        await form.locator('[role=status]').getByText(/read-only/).waitFor();
+        assert.equal(await routeCard.locator('[data-proposed-edge]').count(),0);
+        await localFile(previewGraph);
+        await routeCard.getByText(/Local preview/).waitFor();
+        const action = name=>routeCard.getByRole('button',{name,exact:true});
+        const visibleNodes = runtimeMap.locator('.runtime-map-node:visible');
+        const visibleWires = runtimeMap.locator('path.runtime-map-edge:visible,path[data-proposed-edge]:visible');
+        assert.ok(await action('Pause build').isVisible(),'Show map construction, not a tour of an already completed graph');
+        await action('Pause build').click();
+        assert.equal(await visibleNodes.count(),1);
+        assert.equal(await visibleWires.count(),0);
+        await action('Next edit').click();
+        assert.equal(await visibleNodes.count(),2);
+        await action('Previous edit').click();
+        assert.equal(await visibleNodes.count(),1);
+        await action('Show full map').click();
+        assert.equal(await runtimeMap.locator('.runtime-map-node').count(),runtimeGraph.nodes.length,
+          'The ORC plan must use every node of the bound LangGraph, not a separate preview topology');
+        assert.equal(await runtimeMap.locator('.runtime-map-edge').count(),runtimeLinks.length);
+        assert.equal(await runtimeMap.locator('.erp-map-node').count(),0);
+        assert.equal(await runtimeMap.locator('[data-graph-node-id="device_bridge_plane"]').count(),1);
+        assert.equal(await runtimeMap.locator('.runtime-map-edge.edge-type-device-bridge').count(),
+          runtimeLinks.filter(e=>e.metadata.runtime_edge==='device_bridge').length);
+        assert.ok(await routeCard.locator('[data-proposed-edge]').count()>0,'Unregistered links must be distinct');
+        await shot('orc-map-local');
+        const fitted = await runtimeMap.getAttribute('data-live-graph-scale');
+        await routeCard.getByRole('button',{name:'Zoom in',exact:true}).click();
+        assert.ok(Number(await runtimeMap.getAttribute('data-live-graph-scale')) > Number(fitted));
+        await routeCard.getByRole('button',{name:'Fit map',exact:true}).click();
+        assert.equal(await runtimeMap.getAttribute('data-live-graph-scale'),fitted);
+        await routeCard.getByRole('button',{name:'Close preview'}).click();
+        assert.equal(await routeCard.locator('[data-proposed-edge]').count(),0);
+        assert.equal(await runtimeMap.locator('.runtime-map-node').count(),runtimeGraph.nodes.length);
+        // A compiled graph includes fixed roles that never had their own add_node edits.
+        const recorded = {...previewGraph, title:'압축 시험',nodes:previewGraph.nodes.map(({id})=>({
+          id,role:['equipment','analysis'].includes(id)?'capability':id==='idle'?'entry':id==='complete'?'success':'failure',
+          purpose:id==='equipment'?'측정':id==='analysis'?'해석':undefined
+        }))};
+        const program = {title:recorded.title, actions:[
+          {op:'add_node',stage:'equipment',purpose:'측정'}, {op:'add_node',stage:'analysis',purpose:'해석'},
+          ...recorded.edges.map(e=>({...e,op:'connect'}))
+        ]};
+        recorded.program_digest = execFileSync(process.env.AX4LAB_PYTHON || 'python3',
+          ['-c','import json,sys; from orchestrator.approval_binding import fingerprint; print(fingerprint(json.load(sys.stdin)))'],
+          {input:JSON.stringify(program),encoding:'utf8'}).trim();
+        await localFile(recorded);
+        await routeCard.getByText(/Local preview/).waitFor();
+        assert.ok(await routeCard.getByText(/Edit sequence/).isVisible());
+        await action('Pause build').click();
+        await action('Next edit').click();
+        await action('Next edit').click();
+        assert.ok(await routeCard.getByText('Build · 3 / 6').isVisible());
+        assert.equal(await visibleWires.count(),1);
+        await action('Close preview').click();
+        await localFile({...recorded, title:'Changed'});
+        await routeCard.getByText(/Reconstructed build/).waitFor();
+        await action('Close preview').click();
+        assert.equal(posts.length,beforePreview);
         assert.equal(await form.locator('[name=conditions]').inputValue(),'keep across tabs');
         await mode('system');
         assert.equal(await card.isVisible(),false);
@@ -848,13 +1024,104 @@ assert.ok(!render(true).includes('id="orc-brief"'));
         const create = form.getByRole('button',{name:'Create draft'});
         await create.click();
         await form.getByText('Try review again').waitFor();
+        await page.evaluate(()=>refreshPlanningState({force:true}));
+        assert.ok(await routeCard.getByText(/Unconfirmed · Preview only/).isVisible());
+        assert.ok(await action('Show full map').isVisible());
+        assert.equal(await pick('#orc-review').isVisible(),false);
         assert.equal(await form.locator('[name=conditions]').inputValue(),'30 mm');
         await create.evaluate(b=>{b.click();b.click()});
         const check = pick('#orc-review').getByRole('button',{name:'Recheck',exact:true});
         await check.waitFor();
+        assert.ok(await pick('#conversation-runtime #orc-review').isVisible(),
+          'Create draft from Chat follows the build into ORC without another tab click');
+        await mode('chat');
         assert.ok(await pick('#conversation-chat-log #orc-review').isVisible());
         await mode('orc');
         assert.ok(await pick('#conversation-runtime #orc-review').isVisible());
+        assert.ok(await routeCard.isVisible(),'A compiled ORC draft opens in the transcript, not just the Graph tab');
+        await action('Show full map').click();
+        const detail = routeCard.locator('.erp-stage-detail');
+        assert.match(await detail.innerText(), /Start the test/);
+        await routeCard.getByRole('button',{name:'Next connection'}).click();
+        assert.match(await detail.innerText(), /Transfer the measured curve/);
+        assert.equal(await runtimeMap.locator('.runtime-map-edge.edge-active').count(),1);
+        assert.equal(await runtimeMap.locator('[data-graph-node-id="analysis"].is-target').count(),1);
+        // A changed setup invalidates approval but not the position in the same proposal.
+        await page.evaluate(s=>ORCReview.render({...s,route_design_stale:true}),
+          {...session.state,planning_session_id:session.planning_session_id});
+        assert.match(await detail.innerText(), /Transfer the measured curve/);
+        await page.evaluate(()=>refreshPlanningState({force:true}));
+        await page.evaluate(()=>renderPlanningMessageDom([]));
+        assert.match(await detail.innerText(), /Transfer the measured curve/);
+        assert.ok(await detail.evaluate(el=>{
+          const r=el.getBoundingClientRect(), log=el.closest('[role=log]').getBoundingClientRect();
+          return r.top>=log.top && r.bottom<=log.bottom && el.scrollWidth<=el.clientWidth+1;
+        }),'Current handoff must be visible without scrolling past the map');
+        await shot('orc-langgraph');
+        await runtimeMap.locator('[data-graph-node-id="equipment"]').click();
+        assert.ok(await routeCard.isVisible(),'A node inspection must not take the user out of ORC');
+        assert.match(await detail.innerText(), /Missing measurement/);
+        assert.match(await detail.innerText(), /Transfer the measured curve/);
+        await routeCard.getByRole('button',{name:'Play route'}).click();
+        await routeCard.getByRole('button',{name:'Pause route'}).click();
+        const currentRoute = {...session.state,planning_session_id:session.planning_session_id};
+        await page.evaluate(s=>ORCReview.render({...s,route_design_activity:'authoring_graph'}),currentRoute);
+        assert.equal(await routeCard.locator('[data-proposed-edge]').count(),0);
+        assert.equal(await visibleNodes.count(),0,'Do not display the registered route as new work while waiting');
+        assert.ok(await pick('#planning-chat-log .erp-build-steps [data-state=active]').isVisible());
+        const updateBuild = (session_id,len=4,status='checking_transitions')=>page.evaluate(([session_id,len,status])=>window.testStream.dispatchEvent(
+          new MessageEvent('update',{data:JSON.stringify({event_type:'route_design_progress',run_id:'run',
+            payload:{session_id,status,build:[
+              {op:'add_node',stage:'analysis'}, {op:'add_node',stage:'equipment'},
+              {op:'connect',source:'equipment',target:'analysis'},
+              {op:'connect',source:'analysis',target:'complete'}
+            ].slice(0,len)}})})),[session_id,len,status]);
+        await updateBuild('foreign');
+        assert.equal(await visibleNodes.count(),0);
+        await updateBuild('example-session',1,'streaming_graph');
+        assert.deepEqual(await visibleNodes.evaluateAll(ns=>ns.map(n=>n.dataset.graphNodeId)),['analysis']);
+        await updateBuild('example-session',2,'streaming_graph');
+        assert.equal(await visibleNodes.count(),2);
+        assert.equal(await action('Pause build').count(),0);
+        assert.equal(await visibleWires.count(),0);
+        await updateBuild('example-session',3,'streaming_graph');
+        assert.ok(await routeCard.getByText(/Streaming/).isVisible());
+        assert.equal(await visibleWires.count(),1);
+        assert.equal(await visibleWires.getAttribute('data-from'),'equipment');
+        const center = await visibleNodes.evaluateAll(ns=>{
+          const r = ns[0].closest('.langgraph-shell').getBoundingClientRect();
+          const boxes = ns.map(n=>n.getBoundingClientRect());
+          return (Math.min(...boxes.map(b=>b.left)) + Math.max(...boxes.map(b=>b.right)))/2 - r.left - r.width/2;
+        });
+        assert.ok(Math.abs(center) < 25,'Center the partially constructed map in its viewport');
+        await page.waitForFunction(()=> {
+          const log=document.querySelector('#planning-chat-log'), map=log.querySelector('.langgraph-shell');
+          const a=log.getBoundingClientRect(), b=map?.getBoundingClientRect();
+          return b && b.top>=a.top-1 && b.bottom<=a.bottom+1;
+        },null,{timeout:1700});
+        await shot('orc-building');
+        await updateBuild('example-session',4,'repairing_contract');
+        assert.match(await pick('.orc-route-progress').innerText(),/Repairing route contracts/);
+        assert.ok(await routeCard.getByText('Repairing · Draft only').isVisible());
+        const drawnLinks = () => runtimeMap.locator('path[data-from][data-to]').evaluateAll(lines =>
+          lines.filter(p=>getComputedStyle(p).display!=='none' && p.getTotalLength()>0).length);
+        assert.equal(await drawnLinks(),2);
+        await shot('orc-repair');
+        await updateBuild('example-session');
+        // A horizontal SVG path can have a zero-height bounding box even when stroked.
+        assert.equal(await drawnLinks(),2);
+        assert.equal(await action('Pause build').count(),0);
+        for (const [outcome, message] of [['applied', 'Route repair verified'], ['held', 'Previous draft retained']]) {
+          await page.evaluate(([s,outcome])=>{
+            const draft = s.pending_request.request.draft;
+            draft.inverse_design = {...draft.inverse_design, structured_review: {contract_repair:{outcome}}};
+            draft.digest = (outcome === 'applied' ? '3' : '4').repeat(64);
+            ORCReview.render(s);
+          },[currentRoute,outcome]);
+          assert.ok((await pick('#orc-review').innerText()).includes(message));
+        }
+        await page.evaluate(s=>ORCReview.render(s),currentRoute);
+        assert.ok(await routeCard.isVisible());
         await mode('chat');
         assert.equal(await pick('#orc-review').count(),1);
         const sent = posts.filter(x=>x.p.endsWith('/brief'));
@@ -938,6 +1205,25 @@ assert.ok(!render(true).includes('id="orc-brief"'));
         assert.equal(posts.length,previousCount);
         assert.equal(await orc.inputValue(),"don't retarget");
         assert.equal(await page.evaluate(()=>collectPlanningPayload("stop").message),"stop");
+        assert.deepEqual(await page.evaluate(()=>{
+          const stream = window.testStream;
+          const hide = hidden=>{
+            Object.defineProperty(document,'hidden',{configurable:true,value:hidden});
+            document.dispatchEvent(new Event('visibilitychange'));
+          };
+          liveLastSession.is_running=true;
+          hide(true);
+          const keptRunning=!stream.closed;
+          hide(false);
+          liveLastSession.is_running=false;
+          liveLastSession.state.stage='idle';
+          hide(true);
+          const released=!!stream.closed;
+          hide(false);
+          const current=window.testStream;
+          hide(false);
+          return [keptRunning,released,current!==stream,window.testStream===current];
+        }),[true,true,true,true],'Only hidden idle tabs should release their event connection and reconnect once');
         assert.deepEqual(errors,[]);
         console.log('PASS Live conversation',width);
       } catch(e) {

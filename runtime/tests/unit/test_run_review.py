@@ -183,8 +183,9 @@ def test_review_reuses_live_template_with_archive_transport_and_csp():
     assert '/static/planning.js' in html
     assert 'if (!window.AX4LABReplay) setInterval' in Path('web/static/planning.js').read_text()
     main = Path("web/static/app.js").read_text()
-    replay = main[main.index('if (selectedMode === "replay")'):]
-    assert replay.index("return;") < replay.index('postJson("/api/run/start"')
+    start = main.split('btnStart.addEventListener("click"', 1)[1].split("\n});", 1)[0]
+    assert 'const mode = modeSelect.value;' in start
+    assert start.index('if (mode === "replay") return window.AX4LABRunReviewPicker.open();') < start.index('"/api/run/start"')
 
 
 def test_broken_sink_preserves_existing_broadcast():

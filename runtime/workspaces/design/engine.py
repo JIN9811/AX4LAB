@@ -103,11 +103,11 @@ def normalize_request(request: dict, catalog: DesignCatalog, *, check_sampling=T
         cap_count = int(parameters["top_cap_enabled"]) + int(parameters["bottom_cap_enabled"])
         if cap_count * parameters["skin_thickness_mm"] >= size[2]:
             raise ValueError("Combined enabled skin_thickness_mm must be below specimen height")
-        from mcp_tools.tpms_geometry import SMOOTH_GYROID_MAX_RESOLUTION
+        from mcp_tools.tpms_geometry import SMOOTH_GYROID_MAX_RESOLUTION, gyroid_sampling_size
         # Base resolution is a GUI input, not the writer's adaptive-grid limit.
         # Use the writer's existing bounded capacity; never silently clamp a
         # required wall sampling grid down to that capacity.
-        effective = max(48, resolution, math.ceil(max(size) * 3 / max(wall, .05)) + 1)
+        effective = gyroid_sampling_size(max(size), wall, resolution)
         if effective > SMOOTH_GYROID_MAX_RESOLUTION:
             raise ValueError(f"Gyroid sheet requires {effective} samples per axis; "
                 f"adaptive limit is {SMOOTH_GYROID_MAX_RESOLUTION}. "
@@ -166,11 +166,51 @@ def active_design_fields(descriptor, representation, parameters):
     return active
 
 
+def _sheet_mesh_plan(request):
+    """Estimate marching-cubes vertices from sign changes on sparse grid lines.
+
+    A closed triangulated surface has roughly twice as many faces as vertices.
+    This is an editor hint only; cropping, topology and cleanup change the count.
+    """
+    import numpy as np
+    from mcp_tools.mesh_quality import inspection_mode, PRINTABILITY_FACE_LIMIT
+    from mcp_tools.tpms_geometry import gyroid_field, gyroid_sampling_size, tpms_thickness_level
+    size = request["specimen_size_mm"]
+    p = request["parameters"]
+    wall, cell = p["wall_thickness_mm"], p["cell_size_mm"]
+    n = gyroid_sampling_size(max(size), wall, request["resolution"])
+    level = tpms_thickness_level(wall_thickness_mm=wall, cell_size_mm=cell)
+    # At most 3 * 32² lines, sampled at the writer's actual spacing.
+    spans = [np.linspace(0, length, n) for length in size]
+    picks = np.linspace(0, n-1, min(n, 32)).round().astype(int)
+    rng = np.random.default_rng(request["seed"] or 0)
+    crossings = 0
+    for axis in range(3):
+        coordinates = np.meshgrid(*(span if i == axis else span[picks]
+                                    for i, span in enumerate(spans)), indexing="ij", sparse=True)
+        centered = [x - length/2 for x, length in zip(coordinates, size)]
+        field = gyroid_field(*centered, cell, p["anisotropy_ratio"], math.radians(request["orientation_deg"][2]))
+        solid = np.abs(field) <= level
+        if p["defect_ratio"]:
+            solid &= rng.random(solid.shape) >= p["defect_ratio"]
+        skin = p["skin_thickness_mm"]
+        if skin > 0 and p["bottom_cap_enabled"]:
+            solid |= coordinates[2] <= skin
+        if skin > 0 and p["top_cap_enabled"]:
+            solid |= coordinates[2] >= size[2] - skin
+        crossings += np.count_nonzero(np.diff(solid, axis=axis, prepend=False, append=False))
+    count = round(2 * crossings * (n / len(picks))**2)
+    return dict(samples_per_axis=n, estimated_triangles=count,
+                inspection=inspection_mode(count), limit=PRINTABILITY_FACE_LIMIT)
+
+
 def describe_request(request, catalog, *, include_layout=False):
     """Describe validated inputs without changing the request or running a job."""
     record=catalog.resolve(request['module_id'],request['geometry_id'],request['provider_version'])
     fields = active_design_fields(record["descriptor"], request["representation"], request["parameters"])
     result = {"active_parameter_keys": [field["key"] for field in fields]}
+    if record['descriptor'].get('engine') == 'legacy_gyroid' and request['representation'] == 'sheet':
+        result['mesh_plan'] = _sheet_mesh_plan(request)
     if record['descriptor'].get('engine') != 'legacy_gyroid':
         hook=_load_provider_namespace(record).get('describe_parameters')
         if hook is not None:
@@ -284,6 +324,9 @@ def generate_geometry(request: dict, output_dir: Path, *, identity: dict, catalo
     checked = validate_mesh(stl, normalized["specimen_size_mm"])
     if not checked["ok"]:
         raise ValueError(f"Generated mesh failed checks: {checked['reject_reasons']}")
+    from mcp_tools.mesh_quality import inspection_mode, PRINTABILITY_FACE_LIMIT
+    checked["inspection"] = inspection_mode(checked["triangle_count"])
+    checked["inspection_limit"] = PRINTABILITY_FACE_LIMIT
     checked["provider_validation"] = provider_validation
     final = normalized["quality"] == "final"
     receipt = {

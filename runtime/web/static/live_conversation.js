@@ -757,7 +757,9 @@
       const suggestion = current === 'chat' && !file && data.card;
       const context = suggestion ? data.answer + '\n' + JSON.stringify(suggestion.kind === 'clarify'
         ? {missing:suggestion.missing} : suggestion) : data.answer;
+      // Device answers stay in this endpoint-scoped conversation, never the saved transcript.
       if (!data.device_summary) thread.history.push({question:message,answer:context});
+      else if (localSystem()) thread.history.push({question:message,answer:context,source:'device_capabilities'});
       const follow = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
       const reply = entry(thread,'reply',data.answer);
       replyHeader(reply,data.answer,data.source,data.line);

@@ -7,6 +7,7 @@ from time import monotonic
 from httpx import HTTPError
 
 from agents.core.orchestrator.decision import FEEDBACK_EDIT, feedback_review_codes
+from agents.core.orchestrator.experiment_route import observe_route_build
 from agents.core.orchestrator.operator_revision import (
     RejectedOperatorDelta, build_revision_packet, canonical_edits, correction_edits_document, correction_question, document_goals, read_operator_document,
     restore_effective_plan,
@@ -268,13 +269,17 @@ def _inspect_attempt(candidate, inputs, *, native=True):
     return graph, bindings, findings, compiler_error
 
 
-async def _review_with_author(propose, amend, ctx, request, scope, prior_request, prior_design, timeout_s, unchanged):
+async def _review_with_author(propose, amend, ctx, request, scope, prior_request, prior_design, timeout_s, unchanged,
+                              *, progress=None):
     deadline = monotonic() + timeout_s
-    initial = await propose(ctx, request=request, inputs=scope, previous_operator_request=prior_request,
-                            previous_design=prior_design, timeout_s=timeout_s)
+    with observe_route_build(scope, progress):
+        initial = await propose(ctx, request=request, inputs=scope, previous_operator_request=prior_request,
+                                previous_design=prior_design, timeout_s=timeout_s)
     unchanged()
     candidate = initial.candidate
     author_trace = {"author_correction": initial.correction} if initial.correction else {}
+    if progress and candidate.graph_edit:
+        await progress("checking_transitions", candidate.graph_edit)
     graph, bindings, findings = _review_attempt(candidate, scope)
     if not findings:
         status = "clarify" if candidate.kind == "clarify" else "accepted"
@@ -285,10 +290,75 @@ async def _review_with_author(propose, amend, ctx, request, scope, prior_request
         "provider_json_digest": initial.provider_json_digest, "provider_text": initial.provider_text,
         "delivery": initial.receipt, "findings": findings,
     }, "findings": findings, "amendment_outcome": "not_requested"}
+
+    async def attempt(feedback, display):
+        return await _amend_once(amend, ctx, request, scope, initial, bindings, graph, feedback, display,
+                                 deadline, unchanged, progress)
+
+    first = await attempt(trace, candidate.graph_edit)
+    _, current, _, compiled, review = first
+    outstanding = review["findings"]
+    # A completed table can expose obligations that could not be exercised before compilation.
+    # Do not repeat a lost request, an identical defect, or a correction already retried by the author.
+    if (review["amendment_outcome"] != "applied" or review["amendment"].get("correction")
+            or not compiled or not outstanding or monotonic() >= deadline
+            or scope.get("source_policy") != "operator_and_current_capabilities"
+            or "outbound" not in (json.loads(initial.provider_text).get("graph_edit") or {})
+            or not all(f["code"] in {"handoff_port_mismatch", "phase_signals_missing"} for f in outstanding)
+            or all(f in findings for f in outstanding)):
+        return first
+
+    prior = review["amendment"]
+    feedback = [*findings, *({**f, "reviewed_amendment": prior["provider_text_sha256"]} for f in outstanding)]
+    retry = {"status": "held", **author_trace, "initial": trace["initial"],
+             "findings": feedback, "amendment_outcome": "not_requested"}
+    second = await attempt(retry, current.graph_edit)
+    _, replacement, _, recompiled, revised = second
+    accepted = (revised["status"] == "revised" and recompiled is not None
+                and _preserves_contract(current, replacement, outstanding))
+    selected = second if accepted else first
+    outcome = revised["amendment_outcome"]
+    selected[-1]["contract_repair"] = {
+        "outcome": "held" if outcome == "applied" and not accepted else outcome,
+        "findings": outstanding, "previous_amendment_sha256": prior["provider_text_sha256"],
+        "replacement_sha256": revised.get("amendment", {}).get("provider_text_sha256"),
+    }
+    if not accepted and progress:
+        await progress("checking_transitions", current.graph_edit)
+    unchanged()
+    return selected
+
+
+def _preserves_contract(current, replacement, outstanding):
+    """A clean review cannot be bought by dropping evidence or changing the experiment."""
+    exclude = {"graph_edit": True, "design_basis": {"handoffs"}}
+    if current.model_dump(exclude=exclude) != replacement.model_dump(exclude=exclude):
+        return False
+    invalid = {tuple(f["evidence"]) for f in outstanding if f["code"] == "handoff_port_mismatch"}
+    links = replacement.design_basis.handoffs if replacement.design_basis else []
+    for h in current.design_basis.handoffs if current.design_basis else []:
+        if (h.producer, h.artifact, h.consumer) not in invalid:
+            if h not in links:
+                return False
+        elif not any((new.producer, new.consumer, new.use) == (h.producer, h.consumer, h.use) for new in links):
+            return False
+    return True
+
+
+async def _amend_once(amend, ctx, request, scope, initial, bindings, graph, trace, display, deadline, unchanged, progress):
+    candidate = initial.candidate
+    findings = trace["findings"]
     remaining = deadline - monotonic()
     if remaining <= 0 or not initial.provider_text or not callable(amend):
         return initial, candidate, bindings, graph, trace
 
+    if progress:
+        phase = "repairing_contract" if any(f.get("reviewed_amendment") for f in findings) else "authoring_graph"
+        await progress(phase, display)
+    unchanged()
+    remaining = deadline - monotonic()
+    if remaining <= 0:
+        return initial, candidate, bindings, graph, trace
     try:
         revision = await amend(ctx, request=request, inputs=scope, initial=initial,
                                findings=findings, timeout_s=remaining)
@@ -338,6 +408,8 @@ async def _review_with_author(propose, amend, ctx, request, scope, prior_request
                                          "evidence": ["base", "changes"]}]
         return initial, candidate, bindings, graph, trace
 
+    if progress and amended.graph_edit:
+        await progress("checking_transitions", amended.graph_edit)
     revised_graph, revised_bindings, outstanding = _review_attempt(amended, scope)
     if (candidate.study_id in scope["studies"] and amended.kind == "plan" and amended.study_id != candidate.study_id):
         outstanding.append({"code": "selected_evidence_changed",
@@ -397,7 +469,7 @@ def _reviewed_findings(previous, scope, prior):
     return compiled, previous_findings
 
 
-async def _operator_review(owner, ctx, request, scope, prior, timeout_s, unchanged, answer_to, recheck_science, edit_contract=None, *, controller=None, feedback_reference=None):
+async def _operator_review(owner, ctx, request, scope, prior, timeout_s, unchanged, answer_to, recheck_science, edit_contract=None, *, controller=None, feedback_reference=None, progress=None):
     previous = _effective_parent(prior, owner.name)
     revise = getattr(owner, "revise_experiment_route", None)
     if not callable(revise):
@@ -519,6 +591,8 @@ async def _operator_review(owner, ctx, request, scope, prior, timeout_s, unchang
     candidate = result.candidate
     if candidate.kind == "clarify":
         raise OperatorEditQuestion(candidate.summary, resolution_receipt=(resolution or {}).get("issued_question"))
+    if progress and candidate.graph_edit:
+        await progress("checking_transitions", candidate.graph_edit)
     graph, bindings, findings, compiler_error = _inspect_attempt(candidate, scope)
     if "operating_notes" in original and (compiler_error is not None or graph is None):
         raise ValueError(f"The named routing edits do not compile. The previous review is intact. {compiler_error}")
@@ -564,7 +638,7 @@ async def _operator_review(owner, ctx, request, scope, prior, timeout_s, unchang
 
 
 async def author(controller, message, prior, configs, context, owners, setup, trigger, unchanged, *,
-                 operator_edit=False, edit_question=None, edit_contract=None, feedback_reference=None):
+                 operator_edit=False, edit_question=None, edit_contract=None, feedback_reference=None, progress=None):
     inherited = None if trigger == "new_experiment" else prior
     if inherited and not independent_review(inherited):
         message = ("이전 초안의 생성 근거를 분리할 수 없습니다. 새 실험 계획을 요청해 주세요."
@@ -623,6 +697,8 @@ async def author(controller, message, prior, configs, context, owners, setup, tr
     if operator_edit and intent["kind"] == "clarify":
         raise OperatorEditQuestion(intent["explanation"])
     compact_intent = {k: intent[k] for k in ("kind", "explanation", "examples", "edit_case_indices")}
+    if progress:
+        await progress("authoring_graph")
     # Recovery receipts address the exact previously issued packet. Check new obligations on the
     # recovered result without changing its historical input digest.
     if not edit_contract:
@@ -661,11 +737,11 @@ async def author(controller, message, prior, configs, context, owners, setup, tr
                 raise ValueError("The scientific evidence changed before this correction could be admitted.")
         result, candidate, bindings, graph, review, edit = await _operator_review(
             owner, ctx, message, scope, prior, timeout_s, unchanged, answer_to, recheck_science, edit_contract,
-            controller=controller, feedback_reference=previous_feedback)
+            controller=controller, feedback_reference=previous_feedback, progress=progress)
     else:
         result, candidate, bindings, graph, review = await _review_with_author(
             propose, getattr(owner, "amend_experiment_route", None), ctx, message, scope,
-            parent.get("operator_request"), previous_design, timeout_s, unchanged)
+            parent.get("operator_request"), previous_design, timeout_s, unchanged, progress=progress)
     if any(intent["delivery"].get(key) != result.receipt.get(key) for key in ("provider", "endpoint", "model")):
         raise ValueError("The interpretation and program came from different planning providers.")
     outcomes = exercise_examples(graph, inputs["capabilities"], intent["examples"]) if graph is not None else []

@@ -28,7 +28,8 @@ module:
   safety:
     live_requires_validation: true
     dry_run_supported: true
-  tools: []
+  tools:
+  - geometry.generate_metamaterial_stl
   pre_execution:
     - id: orchestrator_plan
       label: Orchestrator Planning

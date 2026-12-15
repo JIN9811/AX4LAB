@@ -1,5 +1,5 @@
 ---
-{"topic_id":"workspaces","owner":"documentation","source_refs":["system/runtime/runtime_ide.md","system/device_bridges/README.md","system/knowledge/wiki_memory.md","system/agents/orchestrator_agent.md"],"source_revision":{"system/runtime/runtime_ide.md":"01fe6ebad26f1f3998c760625855221bf2038883069e75ad06b6a3dd55eea304","system/device_bridges/README.md":"27dcd05a40103f735439fe134685a3deb7b9e00f88eb19bc73ad36b30c8fe9b1","system/knowledge/wiki_memory.md":"d295406dcd5e3e6152855faca5eece2fce11ceb36d805a3a1a09922a00ef7f1a","system/agents/orchestrator_agent.md":"6831b39660b4939324c3fe1854a3f50d6520c53a036cf9ea1f76dfa5f1b64725"},"verified_at":"2026-12-13T00:00:00+09:00","applicability":"Public AX4LAB reference: workspaces","status":"reviewed"}
+{"topic_id":"workspaces","owner":"documentation","source_refs":["system/runtime/runtime_ide.md","system/device_bridges/README.md","system/knowledge/wiki_memory.md","system/agents/orchestrator_agent.md"],"source_revision":{"system/runtime/runtime_ide.md":"4777d01615ae4b7871088b98023e8428c80a537946b9f612ba047c829f638c2a","system/device_bridges/README.md":"e27b474967c6b46a6d5378e34550ac2673a1f3a0ba7c35a735488922b01d6421","system/knowledge/wiki_memory.md":"d295406dcd5e3e6152855faca5eece2fce11ceb36d805a3a1a09922a00ef7f1a","system/agents/orchestrator_agent.md":"6831b39660b4939324c3fe1854a3f50d6520c53a036cf9ea1f76dfa5f1b64725"},"verified_at":"2026-12-16T00:00:00+09:00","applicability":"Public AX4LAB reference: workspaces","status":"reviewed"}
 ---
 
 # Workspaces — Where to Inspect the System
@@ -29,6 +29,8 @@ Experimental Setup shows conditions and setting state. Message expansion and Cha
 Package configuration, graph attachment, module application and execution are different states. Structural edits pass existing validation, save and activation boundaries. Deleting a node does not automatically create an alternative path.
 
 Read LLM, LLM call and CODE relationships using the [control-level guide](control-levels.md).
+
+Approval of a generated adapter is tied to the reviewed source. A new or edited handler must be reviewed and registered before use. Registration does not isolate untrusted Python code.
 
 ## Device workspaces
 

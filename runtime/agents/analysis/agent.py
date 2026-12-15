@@ -240,6 +240,12 @@ class AnalysisAgent(BaseAgent):
             for key, expected in (("run_id", state.run_id), ("specimen_id", spec.get("specimen_id")))
         ) and (specimen.get("loop_id") is None or specimen["loop_id"] == state.loop_count)
         mass_evidence = slicer_mass_evidence(specimen if identity_matches else {})
+        from experiments import transfer_mass
+        if transfer_mass.required(state):
+            try:
+                mass_evidence = transfer_mass.require(state)
+            except (KeyError, TypeError, ValueError):
+                mass_evidence = {"source": "cas_required", "mass_g": None, "estimated": False}
         if mass_evidence["mass_g"] is None and is_resolved_all_virtual_bridge(spec, mode=state.mode):
             # Explicit synthetic-only execution has no physical sliced specimen.
             from utils.slicer_mass import positive_mass
@@ -800,12 +806,18 @@ class AnalysisAgent(BaseAgent):
         }
 
     def _metrics(self, curve: list[dict[str, float]], geometry: dict[str, Any]) -> dict[str, Any]:
+        """Keep full-curve channels raw; measure 50% travel from the first sample.
+
+        Peak load/strength retain the instrument's load channel. Elastic fitting,
+        stress/strain and 50% energy/SEA use first-sample-zeroed channels.
+        """
         if not curve:
             return {}
         full_peak_index, full_peak = max(enumerate(curve), key=lambda item: item[1]["force_N"])
         full_peak_force = full_peak["force_N"]
         full_peak_disp = full_peak["displacement_mm"]
-        stiffness = self._linear_slope(curve, full_peak_force)
+        canonical_curve = self._canonical_curve(curve, geometry)
+        stiffness = self._linear_slope(canonical_curve, canonical_curve[full_peak_index]["force_N"])
         energy = self._integrate_energy(curve)
         area = self._safe_float(geometry.get("cross_section_area_mm2"), 400.0)
         gauge = self._safe_float(geometry.get("gauge_length_mm"), 20.0)
@@ -817,10 +829,14 @@ class AnalysisAgent(BaseAgent):
         measured_displacement_max = max(float(point["displacement_mm"]) for point in curve)
         energy_limit_fraction = 0.5
         energy_limit_mm = max(gauge, 1e-6) * energy_limit_fraction
-        canonical_curve = self._canonical_curve(curve, geometry)
         limited_curve, energy_limit_reached = self._curve_through_displacement(canonical_curve, energy_limit_mm)
-        peak_limited_curve, peak_limit_reached = self._curve_through_displacement(curve, energy_limit_mm)
-        peak_curve = peak_limited_curve if peak_limit_reached else curve
+        # Clip at the same travel as SEA without removing the raw load offset.
+        peak_samples = [
+            {"displacement_mm": normalized["displacement_mm"], "force_N": raw["force_N"]}
+            for raw, normalized in zip(curve, canonical_curve, strict=True)
+        ]
+        peak_limited_curve, peak_limit_reached = self._curve_through_displacement(peak_samples, energy_limit_mm)
+        peak_curve = peak_limited_curve if peak_limit_reached else peak_samples
         peak = max(peak_curve, key=lambda point: float(point["force_N"]))
         peak_force = float(peak["force_N"])
         peak_disp = float(peak["displacement_mm"])
@@ -853,6 +869,7 @@ class AnalysisAgent(BaseAgent):
             "peak_force_limit_reached": peak_limit_reached,
             "full_curve_peak_force_N": round(full_peak_force, 6),
             "full_curve_displacement_at_peak_mm": round(full_peak_disp, 6),
+            "raw_initial_stiffness_N_per_mm": round(self._linear_slope(curve, full_peak_force), 6),
             "initial_stiffness_N_per_mm": round(stiffness, 6),
             "compressive_strength_MPa": round(strength, 6),
             "apparent_modulus_MPa": round(modulus, 6),
@@ -1015,8 +1032,6 @@ class AnalysisAgent(BaseAgent):
         gauge = max(AnalysisAgent._safe_float(geometry.get("gauge_length_mm"), 20.0), 1e-6)
         force_offset = float(curve[0].get("force_N", 0.0)) if curve else 0.0
         disp_offset = float(curve[0].get("displacement_mm", 0.0)) if curve else 0.0
-        peak_force = max((float(point.get("force_N", 0.0)) for point in curve), default=0.0)
-        contact_threshold = max(2.0, 0.01 * peak_force)
         canonical: list[dict[str, Any]] = []
         for index, point in enumerate(curve):
             displacement = max(0.0, float(point.get("displacement_mm", 0.0)) - disp_offset)
@@ -1029,10 +1044,17 @@ class AnalysisAgent(BaseAgent):
                     "force_N": round(force, 9),
                     "stress_MPa": round(force / area, 9),
                     "strain": round(displacement / gauge, 9),
-                    "segment": "post_contact" if force > contact_threshold else "pre_contact",
                 }
             )
+        threshold = AnalysisAgent._contact_threshold(canonical)
+        for row in canonical:
+            row["segment"] = "post_contact" if row["force_N"] > threshold else "pre_contact"
         return canonical
+
+    @staticmethod
+    def _contact_threshold(canonical_curve: list[dict[str, Any]]) -> float:
+        peak = max((row["force_N"] for row in canonical_curve), default=0.0)
+        return max(2.0, 0.01 * peak)
 
     @staticmethod
     def _stress_strain_curve(curve: list[dict[str, float]], geometry: dict[str, Any]) -> dict[str, Any]:
@@ -1080,8 +1102,7 @@ class AnalysisAgent(BaseAgent):
 
     @staticmethod
     def _preprocessing_report(curve: list[dict[str, float]], canonical_curve: list[dict[str, Any]]) -> dict[str, Any]:
-        peak = max((float(point.get("force_N", 0.0)) for point in curve), default=0.0)
-        contact_threshold = max(2.0, 0.01 * peak)
+        contact_threshold = AnalysisAgent._contact_threshold(canonical_curve)
         contact_index = None
         for row in canonical_curve:
             if float(row.get("force_N", 0.0) or 0.0) > contact_threshold:
@@ -1094,6 +1115,12 @@ class AnalysisAgent(BaseAgent):
             "sorted_by_displacement": True,
             "force_zero_offset_N": float(curve[0].get("force_N", 0.0)) if curve else 0.0,
             "displacement_zero_offset_mm": float(curve[0].get("displacement_mm", 0.0)) if curve else 0.0,
+            "metric_basis": {
+                "full_curve_peak_and_work": "raw_force_and_displacement",
+                "peak_and_strength_50pct": "raw_force_first_sample_relative_travel",
+                "stiffness_modulus_contact": "first_sample_zeroed",
+                "energy_density_and_sea_50pct": "first_sample_zeroed",
+            },
             "smoothing": {"method": "none", "window": 0},
             "contact_detection": {
                 "method": "first_force_above_max_2N_or_1pct_peak",
@@ -1470,6 +1497,23 @@ class AnalysisAgent(BaseAgent):
             and quality_ready is True
             and trust_gate in {"allow_bo", "allow_physical"}
         )
+        objective = state.current_experiment_objective if isinstance(state.current_experiment_objective, dict) else {}
+        direction = analysis.get("objective_direction") or objective.get("direction") or "maximize"
+        identity = {
+            "objective_id": objective_evaluation.get("objective_id") or objective.get("objective_id") or "bo-specimen-objective",
+            "objective_version": objective_evaluation.get("objective_version") or objective.get("objective_version") or objective.get("version"),
+            "objective_hash": objective_evaluation.get("objective_hash", ""),
+            "direction": direction,
+            # The evaluator has already negated minimized raw values.
+            "score_direction": "maximize" if compiled_objective_active else direction,
+        }
+        observed_objective = {
+            **identity,
+            "metric_name": bo_metric_name,
+            "name": bo_metric_label,
+            "unit": bo_metric_unit,
+            "score": bo_score if bo_score_available else None,
+        }
         bo_observation = {
             "schema": "bo_observation.v1",
             "run_id": state.run_id,
@@ -1480,9 +1524,10 @@ class AnalysisAgent(BaseAgent):
             "consumer_agent": "bo_agent",
             "status": "ready" if bo_ready else "blocked",
             "ok_for_bo": bo_ready,
-            "feasible": True,
+            "feasible": objective_feasible,
             "fidelity": observation_fidelity,
             "provenance_refs": provenance_refs,
+            **identity,
             "objective_score": bo_score if bo_score_available else None,
             "metric_name": bo_metric_name,
             "unit": bo_metric_unit,
@@ -1497,7 +1542,6 @@ class AnalysisAgent(BaseAgent):
             "failure_tags": failure_tags,
             "source": source_meta,
         }
-        objective = state.current_experiment_objective if isinstance(state.current_experiment_objective, dict) else {}
         experiment_evaluation = {
             "schema": "experiment_evaluation.v1",
             "ok": bool(analysis.get("ok")),
@@ -1507,12 +1551,11 @@ class AnalysisAgent(BaseAgent):
             "session_id": state.active_session_id or state.run_id,
             "evaluation_id": f"eval-analysis-{state.experiment_id}-loop-{state.loop_count}",
             "observation_id": observation_id,
+            "objective_hash": identity["objective_hash"],
+            "objective_evaluation": objective_evaluation,
+            "ok_for_bo": bo_ready,
             "objective": {
-                "objective_id": objective.get("objective_id") or "bo-specimen-objective",
-                "name": bo_metric_label,
-                "metric_name": bo_metric_name,
-                "unit": bo_metric_unit,
-                "direction": "maximize",
+                **observed_objective,
                 "constraints": objective.get("constraints") if isinstance(objective.get("constraints"), dict) else {},
             },
             "candidate_id": candidate_id,
@@ -1526,7 +1569,7 @@ class AnalysisAgent(BaseAgent):
                 else "analysis_blocked"
             ),
             "fidelity": observation_fidelity,
-            "feasible": True,
+            "feasible": objective_feasible,
             "provenance_refs": provenance_refs,
             "objective_score": bo_score if bo_score_available else None,
             "uncertainty": analysis.get("uncertainty", 1.0),
@@ -1549,7 +1592,8 @@ class AnalysisAgent(BaseAgent):
             "schema_version": "analysis_bo_handoff_v2",
             "ok_for_bo": bo_ready,
             "fidelity": observation_fidelity,
-            "feasible": True,
+            "feasible": objective_feasible,
+            "objective_hash": identity["objective_hash"],
             "provenance_refs": provenance_refs,
             "run_id": state.run_id,
             "experiment_id": state.experiment_id,
@@ -1557,11 +1601,7 @@ class AnalysisAgent(BaseAgent):
             "candidate_id": experiment_evaluation["candidate_id"],
             "parameters": parameters,
             "objective": {
-                "metric_name": bo_metric_name,
-                "name": bo_metric_label,
-                "unit": bo_metric_unit,
-                "direction": "maximize",
-                "score": bo_score if bo_score_available else None,
+                **observed_objective,
                 "uncertainty": analysis.get("uncertainty", 1.0),
             },
             "objective_evaluation": analysis.get("objective_evaluation", {}),
@@ -1728,6 +1768,17 @@ class AnalysisAgent(BaseAgent):
                           "source": source_meta, "specimen_geometry": geometry},
                 metrics={}, source_meta=source_meta, equipment_result=equipment_result)
         sea_receipt = None
+        from experiments import transfer_mass
+        if transfer_mass.required(state):
+            try:
+                proof = transfer_mass.require(state, ctx.paths.memory_root)
+                if (equipment_result.get("run_id") != state.run_id
+                        or equipment_result.get("specimen_id") != proof["identity"]["specimen_id"]
+                        or equipment_result.get("loop_id") != state.loop_count or equipment_result.get("synthetic")):
+                    raise ValueError("UTM result does not match CAS specimen")
+                source_meta["cas_mass"] = {"mass_g": proof["mass_g"], "sha256": proof["sha256"]}
+            except (ValueError, KeyError, TypeError, OSError, RuntimeError) as exc:
+                return blocked_decision("Analysis held: CAS mass required", "CAS_MASS_REQUIRED", str(exc))
         compiled = (objective_service.compiled_for_run(state.run_id)
                     if objective_service and objective_service.store.load_binding(state.run_id) else None)
         from experiments.disconnected_lab import sea
@@ -1924,6 +1975,7 @@ class AnalysisAgent(BaseAgent):
             "ok": True,
             "decisions": decisions,
             "objective_semantics": "compiled_or_physical_observation",
+            "objective_direction": compiled.spec.direction if compiled else None,
             "uncertainty_status": {"status": "not_estimated", "kind": "observation", "reason": "no_validated_measurement_error_model"},
             "source": source_meta,
             "objective_score": objective,

@@ -58,6 +58,35 @@ def test_discovers_third_module_without_registration_or_provider_import(tmp_path
     ]
 
 
+def test_rediscovery_reuses_unmodified_yaml_but_checks_current_assets(tmp_path, monkeypatch):
+    from workspaces.catalog import discover_modules
+    from utils.yaml_cache import _parse
+
+    root = _install(tmp_path, "hot_reload")
+    _parse.cache_clear()
+    parsed = []
+    load = yaml.safe_load
+
+    def count(text):
+        parsed.append(text)
+        return load(text)
+
+    monkeypatch.setattr(yaml, "safe_load", count)
+    first, _ = discover_modules(tmp_path, _validate_workspace)
+    first[0]["descriptor"]["actions"].clear()
+    second, _ = discover_modules(tmp_path, _validate_workspace)
+    assert second[0]["descriptor"]["actions"] == ["preview"]
+    assert len(parsed) == 1
+    path = root / "module.yaml"
+    path.write_text(path.read_text().replace("1.2.3", "1.2.4"))
+    updated, _ = discover_modules(tmp_path, _validate_workspace)
+    assert updated[0]["version"] == "1.2.4"
+    (root / "provider.py").unlink()
+    missing, errors = discover_modules(tmp_path, _validate_workspace)
+    assert not missing and errors
+    assert len(parsed) == 2
+
+
 def test_duplicate_ids_are_all_excluded_and_malformed_module_is_isolated(tmp_path):
     from workspaces.catalog import discover_modules
 

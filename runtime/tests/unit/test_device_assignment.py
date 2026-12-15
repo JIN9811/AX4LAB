@@ -57,6 +57,16 @@ def test_clearance_is_separate(tmp_path):
     assert not store.reserve(ACTION, BINDING)["dispatch"]
 
 
+def test_clearance_holds_pickup_until_transfer(tmp_path):
+    from experiments.resource_claims import ClaimStore
+    store = ClaimStore(tmp_path)
+    store.reserve(ACTION, BINDING)
+    store.record(ACTION, {"task_id": "78"})
+    evidence = dict(resource="p:a", task_id="78", terminal=True, cleared=True, reserve_pickup=True)
+    assert store.reconcile(ACTION, evidence)["station_released"]
+    assert not store.reserve(dict(ACTION, cycle=2), BINDING)["dispatch"]
+
+
 def test_operator_receipts_require_exact_job_and_two_records(tmp_path):
     import json
     from app.printer_wait_recovery import reconcile_operator_receipts

@@ -51,6 +51,91 @@
   const heading = card.querySelector('summary');
   const summary = heading.querySelector('small');
   const steps = form.querySelector('[data-plan-steps]');
+  const inline = document.getElementById('orc-inline-route');
+  const openGraphFile = form.querySelector('[data-open-graph]');
+  const graphInput = form.querySelector('[data-graph-file]');
+  const progress = node('section',null,'erp-authored orc-route-progress');
+  progress.setAttribute('role','status');
+  progress.hidden = true;
+  inline.before(progress);
+  let preview, player, activity, runtimeKey;
+  function clearPreview() {
+    player?.disconnect();
+    player = preview = null;
+    inline.hidden = true;
+    inline.replaceChildren();
+  }
+  function showPreview(graph, local = false, language, build, state) {
+    const sequence = build?.map(({op,stage,source,target,when})=>[op,stage,source,target,when]);
+    const signature = sequence && JSON.stringify(sequence);
+    const live = activity === 'streaming_graph' && !local;
+    const resume = live ? {live:true} : !local || state ? {latest:true}
+      : signature && signature === preview?.signature && player?.position();
+    clearPreview();
+    preview = {graph, local, language, build, state, signature, resume};
+    renderPreview();
+  }
+  function showEdits(build, state, title, local = false) {
+    const nodes = new Map(), edges = [];
+    for (const edit of build) {
+      if (edit.op === 'add_node') nodes.set(edit.stage,{id:edit.stage,purpose:edit.purpose});
+      else if (edit.op === 'connect') {
+        for (const id of [edit.source,edit.target]) if (!nodes.has(id)) nodes.set(id,{id});
+        edges.push(edit);
+      }
+    }
+    showPreview({nodes:[...nodes.values()],edges,itinerary:[],title},local,null,build,state);
+  }
+  function renderPreview() {
+    inline.hidden = surface !== 'orc' || (!preview && !!(activity || submitting));
+    if (inline.hidden || !card.open || card.hidden) {
+      player?.pause?.();
+      return;
+    }
+    const binding = window.currentLiveRuntimeMap?.();
+    if (player && runtimeKey === binding?.key) return;
+    player?.disconnect();
+    player = null;
+    if (!binding) {
+      inline.textContent = 'LangGraph Runtime Map · Waiting for the bound graph';
+      return;
+    }
+    runtimeKey = binding.key;
+    const {graph, local, language, build, state, resume} = preview || {};
+    const head = node('header');
+    head.append(node('strong','LangGraph Runtime Map'), node('small', binding.graph.id));
+    const figure = node('div', null, 'erp-graph-inspector');
+    if (!graph) {
+      figure.hidden = true;
+      const toggleMap = button('Show registered map',()=>{
+        figure.hidden = !figure.hidden;
+        toggleMap.textContent = figure.hidden ? 'Show registered map' : 'Hide registered map';
+        toggleMap.setAttribute('aria-expanded',String(!figure.hidden));
+        for (const control of head.querySelectorAll('[data-zoom]')) control.hidden = figure.hidden;
+      });
+      toggleMap.setAttribute('aria-expanded','false');
+      head.append(toggleMap);
+    }
+    for (const [text,name,factor] of [['−','Zoom out',1/1.4],['Fit','Fit map',0],['+','Zoom in',1.4]]) {
+      const control = button(text,()=>player?.zoom(factor));
+      control.dataset.zoom = '';
+      control.hidden = !graph;
+      control.setAttribute('aria-label',name);
+      head.append(control);
+    }
+    inline.replaceChildren(head,figure);
+    if (graph) {
+      const caption = node('div',null,'orc-proposal-label');
+      caption.append(node('span',graph.title || 'Experiment route'),
+        node('small',state || (local ? (build ? 'Local preview · Edit sequence' : 'Local preview · Reconstructed build')
+          : 'Review only · Edit sequence')));
+      if (local) caption.append(button('Close preview',()=>{ clearPreview(); renderPreview(); }));
+      head.after(caption);
+    }
+    const ko = language === 'ko';
+    player = window.ExperimentalRoutePlanning.mountAuthoredGraph(figure,graph || {nodes:[],edges:[],itinerary:[]},
+      {runtime:binding.graph, build, resume, t:(en,kr)=>ko ? kr : en});
+  }
   const savedShelf = node('div',null,'orc-shelf');
   brief.append(savedShelf);
   const changed = () => document.dispatchEvent(new Event('orc-text-change'));
@@ -65,8 +150,9 @@
     return {brief:handoff ? {...values(),steps:planSteps} : lastBrief, alternatives,suggestions};
   }
   function restore(snap, sameScope) {
+    if (preview?.local) clearPreview();
     anchor = handoff = null;
-    card.open = false;
+    card.open = surface === 'orc' && (!!activity || !host.hidden);
     status.textContent = '';
     form.reset();
     lastBrief = sameScope ? snap?.brief : null;
@@ -110,20 +196,25 @@
 
   function present() {
     const reviewing = !host.hidden;
+    const designing = surface === 'orc' && !!activity;
+    progress.hidden = !designing;
     const reuse = host.querySelector('[data-reuse-text]');
     if(reuse) reuse.hidden=!lastBrief || Boolean(handoff);
-    brief.hidden = !handoff && reviewing;
-    card.hidden = surface === 'system' || (surface !== 'graph' && !handoff && !reviewing);
+    brief.hidden = !handoff && (reviewing || designing);
+    card.hidden = surface === 'system' || (surface !== 'graph' && !handoff && !reviewing && !designing);
     toggle.hidden = surface === 'system';
     toggle.disabled = !scope;
-    toggle.textContent = reviewing && !handoff ? 'ORC review' : 'Research brief';
+    toggle.textContent = designing ? 'Planning…' : reviewing && !handoff ? 'ORC review' : 'Research brief';
     toggle.setAttribute('aria-expanded', String(!card.hidden && card.open));
     heading.querySelector('span').textContent = steps.hidden ? toggle.textContent : 'ORC plan · proposed';
     const preview = handoff ? field('goal').value.trim() || 'Draft' : host.querySelector('strong')?.textContent;
-    summary.textContent = submitting ? 'Planning…' : card.open ? '' : preview || '';
+    summary.textContent = submitting || card.open ? '' : preview || '';
     submit.disabled = submitting || !options?.available || !scope;
     fields.forEach(key => field(key).readOnly = submitting);
     form.querySelector('[data-import]').disabled = submitting;
+    openGraphFile.hidden = surface !== 'orc' || reviewing;
+    openGraphFile.disabled = submitting || designing;
+    renderPreview();
     form.querySelector('[data-destination]').textContent = options?.available
       ? 'ORC  /  ' + options.provider + '  ·  ' + options.model : 'Waiting for the Live endpoint.';
   }
@@ -133,17 +224,21 @@
     if (next === 'graph' && surface !== next && !host.hidden) card.open = true;
     surface = next;
     const container = next === 'chat' ? document.getElementById('conversation-chat-log')
-      : next === 'orc' ? document.querySelector('#conversation-runtime .live-chat-panel')
+      : next === 'orc' ? document.getElementById('planning-chat-log')
       : document.getElementById('orc-graph-slot');
     if (container !== card.parentElement) {
+      if (next === 'orc' && (activity || !host.hidden) && !handoff) card.open = true;
       if (anchor?.parentElement === container) anchor.after(card);
       else container.append(card);
+      if (next === 'orc' && card.open) scrollToReview();
     }
     present();
   }
 
   function sync(next, target) {
     if (JSON.stringify(scope) !== JSON.stringify(next)) {
+      clearPreview();
+      activity = null;
       scope = next;
       shelf = [];
       lastBrief = null;
@@ -152,6 +247,7 @@
       anchor = null;
       handoff = view = reviewKey = setupRevision = null;
       card.open = submitting = false;
+      window.ExperimentRecipes?.reset();
       form.reset();
       showSteps();
       status.textContent = '';
@@ -162,6 +258,18 @@
     present();
   }
 
+  function scrollToReview() {
+    requestAnimationFrame(()=>{
+      if (surface !== 'orc' || card.hidden || !card.open) return;
+      card.scrollIntoView({block:'start'});
+      const shell = inline.querySelector('.langgraph-shell');
+      const thread = card.parentElement;
+      if (shell && !inline.hidden && !shell.closest('[hidden]')) {
+        const overflow = shell.getBoundingClientRect().bottom - thread.getBoundingClientRect().bottom;
+        if (overflow > 0) thread.scrollTop += overflow + 8;
+      }
+    });
+  }
   function reveal() {
     card.open = true;
     present();
@@ -170,7 +278,7 @@
     (brief.hidden ? heading : field('goal')).focus({preventScroll:true});
   }
   function openBrief(seed = {}, parent = null) {
-    if (submitting) return reveal();
+    if (submitting || activity) return reveal();
     if (handoff && (parent || seed.goal && seed.goal !== field('goal').value)) {
       if (Object.values(values()).some(Boolean) && !confirm('Replace the brief you are editing?')) return reveal();
       handoff = null;
@@ -276,7 +384,9 @@
       heading.focus();
     }
   };
-  form.oninput = () => {
+  form.oninput = event => {
+    if (event.target.type === 'file') return;
+    if (preview?.local && preview.state) clearPreview();
     if (handoff) handoff.suggested = false;
     changed();
     present();
@@ -296,6 +406,54 @@
     }
   };
   const file = form.querySelector('[data-file]');
+  // File previews never become a draft, a message, a saved brief or a review token.
+  async function previewEdits({title,nodes,edges,program_digest}) {
+    // StateGraph also includes fixed roles. Only capabilities have add_node edits.
+    // v1 stores nodes and edges separately. Do not claim the original order for
+    // interleaved programs, or use this consistency check as authentication.
+    if (!globalThis.crypto?.subtle || !/^[a-f0-9]{64}$/.test(program_digest)) return;
+    const actions = [
+      ...nodes.filter(n=>n.role === 'capability').map(n=>({op:'add_node',stage:n.id,purpose:n.purpose})),
+      ...edges.map(({source,target,reason,when,default_route})=>({op:'connect',source,target,reason,when,default_route}))
+    ];
+    if (actions.length > 96) return;
+    // Same sorted ASCII JSON as approval_binding.fingerprint, including UTF-16 surrogate pairs.
+    const keys = ['actions','default_route','op','purpose','reason','source','stage','target','title','when'];
+    const canonical = JSON.stringify({title,actions},keys).replace(/[\x7f-\uffff]/g,
+      c=>'\\u'+c.charCodeAt(0).toString(16).padStart(4,'0'));
+    const hash = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(canonical));
+    const hex = Array.from(new Uint8Array(hash),x=>x.toString(16).padStart(2,'0')).join('');
+    if (hex === program_digest) return actions;
+  }
+  openGraphFile.onclick = () => graphInput.click();
+  graphInput.onchange = async () => {
+    const selected = graphInput.files[0], ticket = handoff;
+    graphInput.value = '';
+    if (!selected || !ticket) return;
+    const valid = () => handoff === ticket && surface === 'orc' && card.open && host.hidden && !submitting;
+    try {
+      if (selected.size > 262144) throw Error();
+      const graph = JSON.parse(await selected.text());
+      if (!valid()) return;
+      const {nodes, edges, itinerary} = graph;
+      const text = (value, limit) => typeof value === 'string' && value.length <= limit;
+      if (graph.schema_version !== 'agent_route_preview.v1' || graph.compiler !== 'langgraph.StateGraph'
+          || graph.execution_enabled !== false || !text(graph.title,256)
+          || !Array.isArray(nodes) || !nodes.length || nodes.length > 64
+          || !Array.isArray(edges) || !edges.length || edges.length > 256
+          || !Array.isArray(itinerary) || !itinerary.length || itinerary.length > 128) throw Error();
+      const ids = new Set(nodes.map(n=>n.id));
+      if (ids.size !== nodes.length || !nodes.every(n=>text(n.id,80) && /^[\w.-]+$/.test(n.id) && text(n.purpose ?? '',2000))
+          || !edges.every(e=>ids.has(e.source) && ids.has(e.target) && text(e.reason ?? '',2000) && text(e.when ?? '',256))
+          || !itinerary.every((id,i)=>ids.has(id) && (!i || edges.some(e=>e.source === itinerary[i-1] && e.target === id)))) throw Error();
+      const build = await previewEdits(graph);
+      if (!valid()) return;
+      showPreview(graph,true,null,build);
+      scrollToReview();
+    } catch {
+      if (valid()) status.textContent = 'Select a read-only AX4LAB LangGraph preview file.';
+    }
+  };
   form.querySelector('[data-import]').onclick = () => file.click();
   file.onchange = async () => {
     const selection = handoff, input = file.files[0];
@@ -307,6 +465,7 @@
       if (handoff !== selection || !card.open || card.hidden || submitting) return;
       if (data.schema !== 'ax4lab.brief.v1' || Object.keys(data).length !== 5 ||
           !fields.every(k => typeof data[k] === 'string' && data[k].length <= field(k).maxLength)) throw Error();
+      if (preview?.local) clearPreview();
       fields.forEach(k => field(k).value = data[k]);
       handoff.suggested = false;
       showSteps();
@@ -323,7 +482,10 @@
       ticket.setup_revision = setupRevision;
       status.textContent = 'Setup changed or unavailable. Review it before submitting again.'; return;
     }
+    if (preview?.local) clearPreview();
     submitting = true;
+    ticket.edits = null;
+    if (surface === 'chat') window.LiveConversation?.openOrc();
     present();
     status.textContent = 'ORC is designing the route…';
     try {
@@ -343,8 +505,17 @@
       status.textContent = '';
       if (card.open && !card.hidden) reveal();
     } catch (error) {
-      if (ticket === handoff) status.textContent = error.message;
+      if (ticket === handoff) {
+        status.textContent = error.message;
+        // A finished event may precede a rejected HTTP response. Keep only
+        // the transient topology for this submission, never a review token.
+        if (ticket.edits && host.hidden && ticket.setup_revision === setupRevision) {
+          showEdits(ticket.edits,'Unconfirmed · Preview only','ORC',true);
+          scrollToReview();
+        }
+      }
     } finally {
+      delete ticket.edits;
       if (scope === ticket.scope) {
         submitting = false;
         present();
@@ -447,6 +618,9 @@
         panel.focus();
       }));
     }
+    if (report.rehearsal && window.ExperimentRecipes) {
+      next.append(button('Try in rehearsal', () => window.ExperimentRecipes.open(report.rehearsal)));
+    }
     target.append(next);
     target.append(node('small', 'Author '+ms(report.author_ms)+' · Check '+ms(report.validation_ms)+
       ' · '+(report.connections ?? '—')+' connections · '+(report.registered_skills ?? '—')+' skills'));
@@ -492,16 +666,28 @@
     const foreign = draft?.live_route_revision && draft.live_route_revision !== scope.route_revision;
     const stale = state.route_design_stale || draft?.setup_revision !== state.setup?.revision;
     const key = JSON.stringify([scope, state.run_id, state.planning_session_id, pending?.pending_id,
-      draft?.digest, !!stale, state.route_design_activity, pending?.request?.reviewed_digest]);
+      draft?.digest, !!stale, state.route_design_activity, state.route_design_build, pending?.request?.reviewed_digest]);
     if (key === reviewKey) return;
     reviewKey = key;
     const current = view = {digest:draft?.digest};
+    const wasStreaming = activity === 'streaming_graph';
+    activity = state.route_design_activity === 'authoring_graph' && state.route_design_build?.length
+      ? 'revising_graph' : state.route_design_activity;
+    if (activity) window.ExperimentalRoutePlanning.paintDesignProgress({activity,draft:{language:card.closest('[lang]')?.lang || 'en'}},progress);
+    else progress.replaceChildren();
     host.replaceChildren();
     host.hidden = !draft || !!foreign || !!state.route_design_activity;
     if (host.hidden) {
+      if (activity && state.route_design_build?.length) {
+        if (submitting && handoff && !draft) handoff.edits = state.route_design_build;
+        const status = activity === 'streaming_graph' ? 'Streaming · Draft only'
+          : activity === 'repairing_contract' ? 'Repairing · Draft only' : 'Proposed edits · Not approved';
+        showEdits(state.route_design_build,status,'ORC');
+      } else if (!preview?.local || draft || activity) clearPreview();
       comparison(savedShelf);
-      if (!handoff) card.open = false;
+      if (!handoff) card.open = surface === 'orc' && !!activity;
       present();
+      if (surface === 'orc' && activity && !wasStreaming) scrollToReview();
       return;
     }
     savedShelf.replaceChildren();
@@ -526,6 +712,41 @@
     const graph = button('Open graph', openGraph);
     graph.classList.add('orc-open-graph');
     controls.append(title,check,graph);
+    if (draft.authored_graph && !pending.request.edit_question && !stale) {
+      async function packageAction(path, body) {
+        const response = await fetch(path, {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+        const data = await response.json();
+        if (!response.ok || data.ok === false) throw Error(typeof data.detail === "string" ? data.detail : "Recheck the current plan.");
+        return data;
+      }
+      const save = button("Save as experiment", async () => {
+        const name = prompt("Experiment name", draft.authored_graph.title || "Experiment");
+        if (!name?.trim() || view !== current) return;
+        save.disabled = true;
+        try {
+          const {experiment} = await packageAction("/api/experiments", {display_name:name.trim(),review:ref});
+          if (view !== current) return;
+          panel.replaceChildren(node("span",experiment.name+" · "+experiment.version+" · Review only "));
+          for (const [label,href] of [["Run Control","/?review="+experiment.id],["Runtime IDE","/ide?graph="+experiment.id]]) {
+            const link = node("a",label+" ↗ ");
+            link.href = href; link.target = "_blank"; link.rel = "noopener";
+            panel.append(link);
+          }
+        } catch (err) { if (view===current) panel.textContent=err.message; }
+        finally { save.disabled=false; }
+      });
+      const setup = button("Propose Setup",async () => {
+        if (view !== current || !confirm("Create Setup drafts from this review? Confirm values separately, then recheck the plan.")) return;
+        setup.disabled=true;
+        try {
+          const data=await packageAction("/api/planning/setup/actions", {action:"propose_reviewed",session_id:ref.session_id,review_digest:ref.review_digest});
+          if (view===current) panel.textContent=data.proposals.length+" draft(s) · Review Experimental Setup before revising the plan.";
+          document.dispatchEvent(new Event("ax4lab:refresh-setup"));
+        } catch (err) { if (view===current) panel.textContent=err.message; }
+        finally { setup.disabled=false; }
+      });
+      controls.append(save,setup);
+    }
     if (draft.kind === 'plan' && !pending.request.edit_question) {
       const reuse=button('Use saved brief',()=>{
         if (view!==current || !lastBrief || submitting || handoff) return;
@@ -541,6 +762,9 @@
       }));
     }
     host.append(controls);
+    const repair = draft.inverse_design?.structured_review?.contract_repair;
+    if (repair) host.append(node('small', repair.outcome === 'applied'
+      ? 'Route repair verified · Review only' : 'Previous draft retained · Review required'));
     if (draft.summary) host.append(node('p', draft.summary));
     if (original) facts(host,'Operator brief',[original,...(brief.clarifications || []).map(row=>row.question+' → '+row.answer)]);
     if (pending.request.edit_question) host.append(node('p',pending.request.edit_question.question));
@@ -580,8 +804,21 @@
     controls.append(button('Compare file',()=>input.click()),input);
     host.append(panel,notice,alternatives);
     comparison(alternatives);
-    if (surface === 'graph' && !handoff) card.open = true;
+    const compiled = draft.authored_graph;
+    const program = draft.inverse_design?.program || draft.ide_edit;
+    if (compiled?.nodes?.length && compiled.edges && compiled.itinerary) {
+      // Revalidation changes the review controls, not the connection under inspection.
+      // A different proposal or runtime binding still mounts its own map.
+      const mapKey = JSON.stringify([pending.pending_id,draft.digest,draft.language,compiled,program?.actions]);
+      if (preview?.mapKey !== mapKey) {
+        showPreview(compiled,false,draft.language,program?.actions);
+        preview.mapKey = mapKey;
+      }
+    } else if (program?.actions?.length) showEdits(program.actions,'Uncompiled · Review only',program.title);
+    else clearPreview();
+    if ((surface === 'graph' || surface === 'orc') && !handoff) card.open = true;
     present();
+    if (surface === 'orc' && !handoff) scrollToReview();
   }
   function addSource(reply, citation) {
     if (!scope || submitting || !host.hidden) return 'Finish the current review first.';
@@ -597,5 +834,5 @@
     refs.focus();
     return '';
   }
-  window.ORCReview = {offer,suggest,sync,render,place,addSource,snapshot,restore,get busy(){return submitting;}};
+  window.ORCReview = {offer,suggest,sync,render,place,addSource,snapshot,restore,refreshMap:renderPreview,get busy(){return submitting;}};
 })();

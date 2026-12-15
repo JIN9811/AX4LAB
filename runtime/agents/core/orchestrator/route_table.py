@@ -142,6 +142,10 @@ class RouteDecisionConflict(ValueError):
     """The local repair grammar cannot express the reviewed signal obligations."""
 
 
+class RequiredFallbackConflict(RouteDecisionConflict):
+    """Changing the itinerary is not permission to override an explicit empty-state decision."""
+
+
 class AuthoredPlanConflict(ValueError):
     """A received plan is intact but has a locally reproducible structural defect."""
 
@@ -177,11 +181,13 @@ def _cover_visits(choice, visits, signals):
             fields["case_order"] = {"type": "array", "items": {"type": "string", "enum": sorted(signals)}, "maxItems": 31}
         variants.append({**choice, "properties": fields})
     if not variants:
+        if "const" in target_rule:
+            raise RequiredFallbackConflict("The required empty-state route leaves too few signals for the planned visits.")
         raise RouteDecisionConflict("The selected owner cannot distinguish the requested visits with its published signals.")
     return variants[0] if len(variants) == 1 else {"anyOf": variants}
 
 
-def completion_contract(plan, inputs, *, preserve_itinerary=True):
+def completion_contract(plan, inputs, *, preserve_itinerary=True, protect=()):
     """Require decisions for the stages selected in the author's own original program."""
     steps = [step["stage"] for step in plan["steps"]]
     visits = {}
@@ -198,6 +204,14 @@ def completion_contract(plan, inputs, *, preserve_itinerary=True):
     if preserve_itinerary:
         for source, choice in outbound["properties"].items():
             signals = set(owners.get(source, {}).get("predicates", ()))
+            if source in protect:
+                fallback = choice["properties"]["fallback"]["properties"]
+                target = fallback["target"]
+                allowed = {roles["failure"], roles["guard"]}
+                if "const" in target and target["const"] not in allowed:
+                    raise RequiredFallbackConflict("The requested empty-state route conflicts with the phase guard.")
+                if "enum" in target:
+                    fallback["target"] = {"type": "string", "enum": sorted(allowed.intersection(target["enum"]))}
             outbound["properties"][source] = _cover_visits(choice, visits.get(source, []), signals)
     outbound["required"] = sorted(outbound["properties"])
     return outbound, visits

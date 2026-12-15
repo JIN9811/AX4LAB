@@ -1827,12 +1827,13 @@ class ManipulationAgent(BaseAgent):
         if root is not None and not workspace and state.mode != Mode.REPLAY and not is_resolved_all_virtual_bridge(spec, mode=state.mode):
             merged = self._spec(state, paths=paths)
             executor = merged.get("lerobot_profile_id") or merged.get("robot_profile_id") or merged.get("profile_id") or ""
-            problem = role_error(spec, root, "robot", clearance=clearing, executor=executor)
+            from experiments.removal import authorized
+            problem = role_error(spec, root, "robot", clearance=clearing and not authorized(state), executor=executor)
             if problem:
                 return AgentResult(success=False, summary="Check experiment robot and task binding: " + problem,
                                    data={"failure_code": problem, "safe_stop_recommended": True})
         if clearing:
-            return await run_clear_manipulation(state, ctx, spec=self._spec(state, paths=paths))
+            return await run_clear_manipulation(state, ctx, spec=self._spec(state, paths=paths), agent=self)
         from agents.manipulation.startup_retry import prepare_retry, admit_vision
         retry_blocked = await prepare_retry(state, ctx)
         if retry_blocked is not None:

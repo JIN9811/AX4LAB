@@ -150,7 +150,7 @@ class GuardianAgent(BaseAgent):
                   else "Safety checks passed.")
         termination = {}
 
-        if state.safe_stop_requested or state.stop_requested:
+        if state.emergency_stop_requested or state.safe_stop_requested or state.stop_requested:
             decision = "stop"
             action = "safe_stop"
             reason = "Operator requested stop."

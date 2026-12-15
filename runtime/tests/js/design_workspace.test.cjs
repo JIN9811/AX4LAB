@@ -8,6 +8,14 @@ const load = (name) => {
 };
 const Fields = load("workspace_fields.js"),
   Design = load("design_workspace.js");
+test("preview is an estimate and results show inspected triangle count", () => {
+  const plan = {samples_per_axis:150, estimated_triangles:2130000, inspection:"batched", limit:4000000};
+  assert.match(Design.meshPlanLabel(plan), /150³.*≈ 2,130,000.*[Bb]atch/);
+  assert.match(Design.meshPlanLabel({...plan,inspection:'over_limit'}), /4,000,000/);
+  const rows = Object.fromEntries(Design.receiptMetrics({checks:{triangle_count:2108520}}));
+  assert.equal(rows.Triangles, "2,108,520");
+  assert.equal(Design.meshPlanLabel(null), "");
+});
 test("VF rows distinguish post-join sampling from historical estimates", () => {
   const density = {mode:"volume_fraction", target:.3, sampled_achieved:.29};
   const data = {provider_metadata:{density}, checks:{watertight:true}, volume_fraction:.22};

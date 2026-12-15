@@ -2,6 +2,13 @@ const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const source = '../../web/static/live_threads.js';
+test('device follow-ups keep provenance without copying stale inventory into long-term context',()=>{
+  const {compact} = require(source);
+  const record={question:'what about these?',answer:'stale device details',source:'device_capabilities'};
+  assert.deepEqual(compact([record],'where?'),[record]);
+  const rows=[record,...Array(5).fill({question:'question',answer:'answer'})];
+  assert.doesNotMatch(JSON.stringify(compact(rows,'where?')),/stale device details/);
+});
 test('a long chat keeps the goal, corrections and related details inside the four-pair budget',()=>{
   assert.ok(fs.existsSync(__dirname+'/'+source),'Chat context helper missing');
   const {compact} = require(source);

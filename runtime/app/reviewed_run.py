@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 from orchestrator.approval_binding import fingerprint, graph_config_digest, pending_module_gate
 from orchestrator.state import Mode, Stage
+from graphs.schema import GraphConfig
 
 
 class ReviewedPlanRequest(BaseModel):
@@ -14,6 +15,7 @@ class ReviewedPlanRequest(BaseModel):
     session_id: str = Field(min_length=1, max_length=192)
     review_digest: str = Field(pattern=r'^[0-9a-f]{64}$')
     approval_id: str | None = Field(default=None, min_length=1, max_length=192)
+    package_id: str | None = Field(default=None, pattern=r'^exp_[a-f0-9]{24}_v[1-9][0-9]{0,8}$')
 
 
 def _boundary(controller):
@@ -193,7 +195,7 @@ def check_started(controller):
         raise ValueError('Approved Design or loading interval changed before loop entry; review again.')
 
 
-def reviewed_route(controller, request, *, draft_only=False):
+def reviewed_route(controller, request, *, draft_only=False, package_draft=False):
     from app.route_authoring import environment_digest, inventory, verify_draft
     from app.route_conversation import current
     from app.inverse_route import verify_scope, _effective_parent
@@ -229,11 +231,18 @@ def reviewed_route(controller, request, *, draft_only=False):
         raise ValueError('Environment or Setup changed after review.')
     inputs = verify_scope(controller, draft, environment, dialogue_for(controller).values())
     candidate = _effective_parent(draft, record['author_agent'])
-    native = materialize_review(controller._active_graph_config(), candidate, inputs,
+    base = controller._active_graph_config()
+    if request.package_id or (draft_only and package_draft):
+        from app.experiment_library import project_stages
+        base = project_stages(base, draft['authored_graph'])
+    native = materialize_review(base, candidate, inputs,
         review_digest=draft['digest'], agent_names=registry.names(),
         module_ids=module_ids(controller._paths.runtime_root / 'graphs/modules'))
     if native['operation_holds']:
         raise ValueError('Operation-level dispatch is not bound to the installed handler.')
+    if request.package_id:
+        from app.experiment_library import match_review
+        native = match_review(request, native)
     if not draft_only:
         objective = environment.get('objective') or {}
         if (not isinstance(measurement, dict) or measurement.get('sha256') != objective.get('sha256')
@@ -287,7 +296,7 @@ def contract(controller, request):
             'measurement_digest': current_objective['sha256'],
             'source_context': _source_context(controller, compiled),
             'measurement_requirements_digest': fingerprint(requirements),
-            'modules_digest': _modules_digest(controller, controller._active_graph_config())}
+            'modules_digest': _modules_digest(controller, GraphConfig.model_validate(native['graph']))}
     return body, native
 
 
@@ -304,7 +313,8 @@ def resolution(controller, record):
 
 async def start(controller, req, *, graph_id=None):
     from fastapi import HTTPException
-    from graphs.schema import GraphConfig, load_graph_config
+    from graphs.schema import load_graph_config
+    from app.main import _graph_config_digest
     from graphs.version_store import GraphVersionStore
     from app.run_recovery import claim_recovery
     try:
@@ -338,7 +348,8 @@ async def start(controller, req, *, graph_id=None):
                 or existing.get('status') != 'approved' or existing.get('binding') != binding):
             raise ValueError('No separate approval matches this exact Run contract.')
         module_root = controller._active_graph_module_root()
-        version = GraphVersionStore(Path(controller._active_graph_config_path), root / 'graph_versions').save_version(
+        source_path = controller._active_graph_config_path or controller._paths.runtime_root / 'graphs/configs/atr_closed_loop.yaml'
+        version = GraphVersionStore(Path(source_path), root / 'graph_versions').save_version(
             graph.id, native['graph'], reason='approved_disconnected_review', author='runtime_api')
         if graph_config_digest(load_graph_config(version['path'])) != body['graph_digest']:
             raise ValueError('The detached executable graph differs from its approved digest.')
@@ -351,7 +362,8 @@ async def start(controller, req, *, graph_id=None):
         controller._active_graph_id = graph.id
         controller._state.run_metadata['runtime_graph'] = {
             'graph_id': graph.id, 'config_path': version['path'], 'primary': graph.id == 'atr_closed_loop',
-            'graph_hash': body['graph_digest'], 'graph_version': graph.version,
+            'graph_hash': (_graph_config_digest(graph)
+                           if req.reviewed_plan.package_id else body['graph_digest']), 'graph_version': graph.version,
             'graph_version_id': version['version_id'], 'graph_version_path': version['path']}
         controller._owner_catalog_run_id = None
         controller._state.run_metadata['reviewed_run'] = {**binding, 'approval_id': existing['approval_id'],

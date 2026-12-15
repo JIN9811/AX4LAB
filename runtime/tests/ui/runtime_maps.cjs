@@ -28,6 +28,9 @@ async function open(t, route = '/ide', sessionDown = false, recover = null) {
     const url = new URL(r.request().url()), p = url.pathname;
     if (p === '/api/ui/live-fullscreen') return r.fulfill({json:{ok:false}});
     if (p.endsWith('/approvals')) return r.fulfill({json:{pending:[]}});
+    // History lookup is a read-only POST. Still flag all mutations on session recovery.
+    if (p === '/api/planning/chat/threads' && r.request().method() === 'POST' &&
+        r.request().postDataJSON().action === 'list') return r.fulfill({json:{threads:[]}});
     if (recover && r.request().method() !== 'GET') recover.writes.push(p);
     if (recover?.idle && p === '/api/planning/bootstrap' && r.request().method() === 'POST') {
       recover.sent = r.request().postDataJSON();

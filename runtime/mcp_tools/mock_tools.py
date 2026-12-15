@@ -273,7 +273,9 @@ def _try_write_stl_iso_capture_png(
     if not stl_path.exists():
         return False
     try:
-        mesh = trimesh.load_mesh(str(stl_path), force="mesh")
+        # This renderer projects triangles only; do not build mesh topology
+        # or weld the STL's repeated vertices just to draw a PNG.
+        mesh = trimesh.load_mesh(str(stl_path), force="mesh", process=False)
         vertices = np.asarray(mesh.vertices, dtype=float)
         faces = np.asarray(mesh.faces, dtype=int)
     except Exception:
@@ -282,9 +284,6 @@ def _try_write_stl_iso_capture_png(
             or vertices.ndim != 2 or vertices.shape[1] != 3 or faces.ndim != 2 or faces.shape[1] != 3
             or faces.min() < 0 or faces.max() >= len(vertices)):
         return False
-    if not math.isfinite(float(mesh.area)) or mesh.area <= 0:
-        return False
-
     # Never discard triangles: subsampling faces opens holes in closed sheets.
 
     width, height = canvas_size
@@ -327,6 +326,11 @@ def _try_write_stl_iso_capture_png(
     tri_vertices = centered[faces]
     normals = np.cross(tri_vertices[:, 1] - tri_vertices[:, 0], tri_vertices[:, 2] - tri_vertices[:, 0])
     lengths = np.linalg.norm(normals, axis=1)
+    # Reuse the cross products (twice each triangle area) for the same
+    # finite, positive mesh-area check instead of rebuilding mesh.area.
+    area = float(lengths.sum() * 0.5)
+    if not math.isfinite(area) or area <= 0:
+        return False
     normals = normals / np.maximum(lengths[:, None], 1e-9)
     light = np.array([-0.35, -0.55, 0.78], dtype=float)
     light = light / np.linalg.norm(light)
@@ -346,17 +350,20 @@ def _try_write_stl_iso_capture_png(
     }
     base = material_color if material_color is not None else palette.get(str(geometry_type), (96, 165, 250))
     screen_points = np.column_stack([px, py])
-    for face_index in order:
-        face = faces[face_index]
-        pts = [(float(screen_points[idx, 0]), float(screen_points[idx, 1])) for idx in face]
-        s = float(shade[face_index])
-        fill = (
-            int(base[0] * s + 12 * (1.0 - s)),
-            int(base[1] * s + 22 * (1.0 - s)),
-            int(base[2] * s + 38 * (1.0 - s)),
-            255,
-        )
-        draw.polygon(pts, fill=fill)
+    # Only the shadow is translucent. Opaque triangle fills can write RGB
+    # directly without blending every covered pixel against the canvas.
+    draw = ImageDraw.Draw(image)
+    # Batch projection and shading without changing painter order or
+    # material color. Pillow accepts flat [x1,y1,x2,y2,x3,y3] lists.
+    batch_size = 8192
+    shadow = np.array([12, 22, 38])
+    for start in range(0, len(order), batch_size):
+        indices = order[start:start + batch_size]
+        points = screen_points[faces[indices]].reshape(-1, 6).tolist()
+        intensity = shade[indices, None]
+        colors = (intensity * base + (1.0 - intensity) * shadow).astype(int).tolist()
+        for pts, (r, g, b) in zip(points, colors):
+            draw.polygon(pts, fill=(r, g, b))
 
     try:
         resample = Image.Resampling.LANCZOS

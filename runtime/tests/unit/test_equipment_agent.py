@@ -941,6 +941,61 @@ async def test_qm_trial_values_survive_reviewed_skill_version_updates(tmp_path, 
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("version,segment", [
+    ("0.5.0", "qm100t_prepare_specimen_0_5_0_segment_001"),
+    ("0.5.8", "qm100t_prepare_specimen_0_5_8_segment_001"),
+])
+async def test_qm_retry_only_consumes_the_original_worker_and_revision_once(tmp_path, version, segment):
+    from agents.equipment.qm100t_cycle import Cycle, ORDER, PROFILE, QMInterlock
+    from agents.equipment.qm100t_retry import RetryRequest, prepare_retry
+
+    registry = EquipmentSkillRegistry(tmp_path / "skills")
+    store = registry.runtime
+    skill = ORDER[0]
+    registry.create_draft(recording=_saved_recording(), skill_id=skill, version=version,
+                          target_profile=PROFILE, model_snapshot={})
+    package = registry.compile(skill, version)
+    registry.validate(skill, version)
+    registry.mark_deployed(skill, version, bridge_id="worker-b", deployment_sha256=canonical_sha256(package["programs"]))
+    flow = {"blocks": [{"id": key, "skill": {"skill_id": key, "skill_version": version if key == skill else "0.5.0"}}
+                       for key in ORDER]}
+    params = dict(x_mm=50., y_mm=50., z_mm=50., end_displacement_mm=35., speed_mm_min=50., load_range_kgf=2000)
+    trial = dict(parameters=params, test_no="E-1", source="operator_entered", confirmed=True, flow_digest=canonical_sha256(flow))
+    state = SimpleNamespace(run_id="run", experiment_id="E-1", current_experiment_spec={"specimen_id": "E-1", "qm100t_trial": trial})
+    cycle = Cycle(state, flow, lambda: {"ok": False}, store, None)
+    claim, _ = store.claim_dispatch(run_id="run", specimen_id="E-1", sequence_id="qm-cycle-" + skill,
+                                    profile_id=PROFILE, mode="live", command={"program_id": skill, "trial": cycle.scope})
+    inner = registry.begin_execution(skill_id=skill, version=version, target_profile=PROFILE, sequence_id="attempt",
+        model_snapshot={}, mode="live", run_id="run", experiment_id="E-1", specimen_id="E-1", worker={"worker_id": "worker-b"})
+    failure = "QM100T_TRIAL_SCOPE_INVALID"
+    registry.transition_execution(inner["execution_id"], "EXCEPTION",
+        exception={"checkpoint_id": "HEALTH", "failure_code": failure, "segment_id": segment})
+    claim = store.transition(claim["execution_id"], "EFFECT_UNKNOWN")
+    retry = RetryRequest(execution_id=claim["execution_id"], skill_execution_id=inner["execution_id"],
+                         expected_updated_at=claim["updated_at"])
+    common = dict(sequence_id=inner["execution_id"] + "-segment-001", program_id=segment, method="POST",
+                  path="/execute", run_id="run", specimen_id="E-1", auth_ok=True)
+    url = "http://worker-b.invalid"
+    bridge = SimpleNamespace(_bridge_url=lambda _: url, request_log=lambda _: {"ok": True, "bridge_url": url, "events": [
+        dict(common, audit_kind="execute_payload", payload_sha256="b"*64),
+        dict(common, audit_kind="execute_result", result_ok=False, result_status="blocked", failure_code=failure)]})
+    binding = prepare_retry(store, registry, bridge, retry, params, trial["flow_digest"])
+    state.current_experiment_spec["qm100t_retry"] = binding
+    request = {"skill_id": skill, "version": version, "_qm_worker": "worker-b"}
+    for mismatch in ({"version": "0.5.1"}, {"_qm_worker": "worker-a"}):
+        with pytest.raises(ValueError):
+            await cycle.run(None, None, {**request, **mismatch})
+        assert store.get(retry.execution_id) == claim
+    with pytest.raises(QMInterlock):
+        await cycle.run(None, None, request)
+    rejected = store.get(retry.execution_id)
+    assert rejected["recovery"]["receipt"]["events"][0]["program_id"] == segment
+    with pytest.raises(ValueError):
+        prepare_retry(store, registry, bridge, retry.model_copy(update={"expected_updated_at": rejected["updated_at"]}),
+                      params, trial["flow_digest"])
+
+
+@pytest.mark.asyncio
 async def test_equipment_flow_passes_saved_windows_csv_path_to_validation_skill(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -3492,6 +3547,12 @@ async def test_qm_priority_stop_keeps_worker_completion_receipt(tmp_path, qm_reg
     registry.validate('qm100t_stop','0.5.1')
     registry.mark_deployed('qm100t_stop','0.5.1',bridge_id='equipment-worker',
                            deployment_sha256=canonical_sha256(package['programs']))
+    stale = await LabEquipmentAgent()._run_equipment_skill(
+        _state(mode=Mode.LIVE, experiment_spec={'equipment_agentic_confirm_execute':True}),
+        _CtxStub(tools,'unused'), {'skill_id':'qm100t_stop','version':'0.5.1',
+        'target_profile':qm_registered_profile, 'registry_root':str(root), '_qm_worker': 'other-worker',
+        'skip_profile_vision_preflight':True,'completion_scope':'skill_step'})
+    assert not stale.success and not calls
     result = await LabEquipmentAgent()._run_equipment_skill(
         _state(mode=Mode.LIVE, experiment_spec={'equipment_agentic_confirm_execute':True}),
         _CtxStub(tools,'unused'), {'skill_id':'qm100t_stop','version':'0.5.1',
@@ -3515,7 +3576,8 @@ async def test_qm_flow_exposes_interlock_reason_and_verified_stop(tmp_path, monk
     tools = _tools(tmp_path)
     tools.register_resource('equipment.qm100t_measurement_reader', lambda payload: lambda: None)
     agent = LabEquipmentAgent()
-    monkeypatch.setattr(agent, '_preflight_skill_flow_resources', lambda **kw: {'ok':True})
+    monkeypatch.setattr(agent, '_preflight_skill_flow_resources', lambda **kw: {
+        'ok': True, 'equipment_module': 'qm100t', 'bridge_id': 'test-worker'})
     flow = build_utm_compression_flow_template(qm.PROFILE)
     flow['agentic_task_id'] = ''
     for block in flow['blocks']:
@@ -3538,6 +3600,7 @@ async def test_qm_edited_branch_skips_to_return2_and_ends_without_csv(tmp_path, 
     class Cycle:
         def __init__(self, *args): pass
         async def run(self, agent, ctx, request):
+            assert request["_qm_worker"] == "test-worker"
             key=request['skill_id'];calls.append(key)
             if key=='qm100t_monitor' and outcome!='normal':
                 error=qm.QMInterlock('QM_MEASUREMENT_UNAVAILABLE' if outcome=='measurement_lost' else 'QM_SPECIMEN_NO_CONTACT', outcome)
@@ -3551,7 +3614,8 @@ async def test_qm_edited_branch_skips_to_return2_and_ends_without_csv(tmp_path, 
     tools = _tools(tmp_path)
     tools.register_resource('equipment.qm100t_measurement_reader', lambda payload: lambda: None)
     agent=LabEquipmentAgent()
-    monkeypatch.setattr(agent,'_preflight_skill_flow_resources',lambda **kw:{'ok':True})
+    monkeypatch.setattr(agent,'_preflight_skill_flow_resources',lambda **kw:{
+        'ok': True, 'equipment_module': 'qm100t', 'bridge_id': 'test-worker'})
     flow={'profile_id':qm.PROFILE,'flow_id':'branch-test','blocks':[]}
     for index,key in enumerate(qm.ORDER):
         flow['blocks'].append({'id':key,'label':key,'skill':{'skill_id':key,'skill_version':'0.5.0'},

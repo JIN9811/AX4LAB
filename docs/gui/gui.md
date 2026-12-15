@@ -37,6 +37,41 @@ Web dashboard panels:
 
 Real-time updates are streamed via SSE endpoint `/api/events/stream`.
 
+### Choose an experiment
+
+Open **Run Control → Experimental Package** on the local dashboard. The
+LangGraph map shows the selected graph. **Setup & requirements** lists
+its stages, owner modules, device references, skills and BO settings where
+applicable. A registered skill is not evidence that the machine is ready.
+
+- **Installed:** pick an existing graph and confirm the switch. Switch only
+  when idle or after clean completion. A new session gets its own Setup;
+  the previous records remain on disk. Approvals do not transfer.
+- **Saved experiments:** open **Edit in IDE**, edit the graph, then use
+  **File → Save as experiment**. Reload the list in Run Control (↻) and
+  select the saved version. Saving the selected copy under the same name
+  adds a revision. It never edits the installed graph or starts a run.
+- **ORC reviews:** open **Plan in Chat / ORC**. Use **Propose Setup** to
+  review the proposed values with their owners. Confirm them in
+  **Experimental Setup**, then request a fresh plan. The route must use
+  installed handlers and include explicit Guardian stop and error exits.
+  **Save as experiment** stores the reviewed route. Selecting it previews
+  the graph without replacing the session that owns the review.
+
+For a saved experiment, click **Dry run** before execution. If dependencies
+changed, review them and save a new revision. For a test, enter the research
+objective and check the saved hardware paths before starting. For Live,
+review Setup and confirm the required operator decisions. The Live intake
+requires an eligible graph beginning with Idle → Design → Specimen. Dry run
+checks the graph; it does not approve hardware actions.
+
+An ORC review can run only in the disconnected test environment, with the
+original review, matching Setup and an active Objective. After **Dry run**,
+choose **Request test approval**, review the request in Live, reload the
+list and choose **Start approved test**. A stale review needs a new plan.
+Restarting the server retains saved packages but not the active selection
+or permission to run them. Replay uses its own recording picker.
+
 ### Before you act
 
 - **Start test** can involve hardware. Expand **Saved test paths** to compare
@@ -263,6 +298,8 @@ Use **Enter** to send or **Shift+Enter** for a new line in Chat and System. Syst
 
 All three modes use the displayed endpoint. Live follows the orchestrator’s local-first route. If the destination changes, check the new model and resend. An in-flight request never silently switches providers. Two requests can use the model at once; a third waits.
 
+**Check the setup before a run.** With a local model on localhost, ask Chat which device would move your specimen. Follow up with “Who clears the fixture afterwards?” Chat can check the selected profiles and saved task revisions again. A saved transfer is only a candidate, not proof that the robot can remove a tested specimen or that the fixture is empty. These checks do not move equipment or save inventory to chat history. Review device changes in System.
+
 **Memory.** Open Live on localhost and select **Chat → Memory**. Memory starts off. Local Chat and each registered HTTPS API destination have separate preferences. When using an API, check the displayed model and endpoint before enabling: subsequent text questions include the preferences saved for that destination.
 
 Type `Remember: use SI units` or add a preference in Memory, then confirm. Open Memory to inspect or forget individual entries. Switching off clears the Chat context without deleting saved entries. Public Wiki search stays available. ORC, System and attachments do not receive saved preferences.
@@ -488,14 +525,18 @@ Manipulation Bridge workspace (LeRobot compatibility)
 - The device workspace uses the common header, status card and section navigation. On narrow screens, use the section selector to jump to a panel.
 - The task editor keeps the dark Runtime IDE theme. Star a node in the library, resize the side panels or Shift-click nodes to copy, align or group compatible selections. Panel and library preferences are local to the browser.
 - Open **Manipulation** and select **Tasks · Vision · Workcell** for service health, saved task bindings and receipt export.
-- **Tasks / MTC** opens `/manipulation/tasks/`. **Open selected task** follows the selected ID and target. **Vision / Grasp / STL** opens the STL manager with links to cameras and grasp models. **Virtual Lab / Workcell** opens the scene and D555 alignment tools.
+- **Tasks / MTC** opens `/manipulation/tasks/`. **Next start mode** applies to the next console start. Check **Running now** for the current mode. **Open latest** opens the latest saved version of the selected task on the displayed target. **Copy binding** pins the displayed revision. Run export covers all tasks on that target.
+- **Cameras**, **Grasp models** and **STL files** open their respective tools. In **Virtual Lab / Workcell**, review D555 results separately for the device position and bed height. A retained value is the last accepted value. A measurement timestamp describes the observation, which may have been rejected.
+- The profile section shows both the selected and saved profiles. Live confirmation starts cleared and resets on a profile or mode change. Episode controls follow the active recording for the selected profile and mode. The stop action remains separately available.
+- Review the checkpoint, instruction source and PLC Stop setting beside the policy action. **Restore task default** returns the current instruction to the preset. Use **Save task defaults** to persist it. Preview again after changing the inputs.
+- Dataset Manage suggests an 80/20 split from the source episode count. A hyphen includes the final ID and a colon excludes it. Review overlaps, bounds and output location before applying. Select the second merge source explicitly. Training links open augmentation settings and provide a return path to training.
 - Task and service operations use the HTTP endpoints declared by `GET /api/manipulation/capabilities`. Selecting a revision or copying its binding does not start a run.
 - Use English for all interface text, including errors, empty states, default task names, node labels, tooltips and accessible names. Preserve user input, recorded evidence and stored task IDs. Use display translations for known legacy labels. Test a browser with an existing locale preference after changing the editor.
 - Route: `/lerobot`
 - API surface: `/api/lerobot/config`, `/api/lerobot/ports`, `/api/lerobot/ports/*`, `/api/lerobot/camera/test`, `/api/lerobot/mirror/*`, `/api/lerobot/teleoperate/*`, `/api/lerobot/record/*`, `/api/lerobot/train/*`, `/api/lerobot/rollout/*`, `/api/lerobot/manipulation-agent/*`, `/api/lerobot/dataset/inspect`, `/api/lerobot/sessions`.
 - The route is a control/configuration workspace for ROBOTIS/LeRobot manipulation workflows.
 - **Rebot profiles:** choose **Rebot B601 RS · Dual-arm Leader** or **Rebot B601 RS · Quest VR**. Both use the existing Teleoperation and Recording buttons, with the installed Rebot LeRobot environment instead of OMX wrappers. Policy inference, replay, training and OMX-specific camera/Isaac controls are not connected for these profiles and are hidden.
-- **Rebot setup:** enter the Rebot environment's absolute Python executable and native robot/leader/camera JSON; click **Use Profile**, then **Validate Profile**. Settings are local to each profile in `memory/lerobot_device_ports.json`. Validation imports the installed plugins and parses their configuration without connecting hardware. `test` mode generates a command preview only; `live` starts the native CLI after confirmation. Control FPS and recording dataset/episode fields are taken from the existing GUI. Camera settings come from the native JSON.
+- **Rebot setup:** enter the Rebot environment's absolute Python executable and native robot/leader/camera JSON. Click **Save profile**, then **Validate Profile**. Settings are local to each profile in `memory/lerobot_device_ports.json`. Validation imports the installed plugins and parses their configuration without connecting hardware. `test` mode generates a command preview only; `live` starts the native CLI after confirmation. Control FPS and recording dataset/episode fields are taken from the existing GUI. Camera settings come from the native JSON.
 - **Rebot recording controls:** Next, Retry and Finish send keys only to that recording subprocess. **Stop Record** requests native cleanup; it is not an emergency stop. `STOPPING` remains visible until the process exits, and success requires a cleanup marker. Hardware emergency controls remain necessary. Settings/parser checks and isolated lifecycle tests do not substitute for a supervised physical test.
 - The dual-leader profile uses `bi_rebot_b601_follower` with RS/SocketCAN arm options and `bi_rebot_102_leader`. Quest uses `rebot_vr` / `quest3` from the actual VR workspace, not the deployment checkout. Quest action tickets are not a generic VLA policy interface. Existing OMX defaults and external Rebot sources are unchanged.
 - Opening the route does not start robot motion. Actions require explicit button calls.

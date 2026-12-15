@@ -670,8 +670,10 @@ async def test_full_controller_tail_waits_for_replay_beyond_step_budget(tmp_path
     controller._state = state
     controller._active_graph_config_path = None
     controller._active_graph_id = "atr_closed_loop"
+    from dataclasses import replace
+    paths = replace(controller._paths, memory_root=tmp_path / "memory", run_root=tmp_path / "runs")
     controller._deps = SimpleNamespace(agent_registry=registry, orchestrator_agent_name="orchestrator_agent",
-        agent_context=SimpleNamespace(tools=tools, complete=complete), system_config={})
+        agent_context=SimpleNamespace(tools=tools, complete=complete, paths=paths), system_config={})
     controller._logger_bundle = SimpleNamespace(logger=StructuredLogger(tmp_path / "events.jsonl", tmp_path / "summary.log"))
     controller._planning_tail_start_stage = lambda: Stage.MANIPULATION
     async def sink(*args, **kwargs): return None
@@ -691,12 +693,17 @@ async def test_full_controller_tail_waits_for_replay_beyond_step_budget(tmp_path
     controller._wait_for_vision_intervention_resume = lambda: asyncio.sleep(0, result=False)
     # Fail promptly if fixture admission breaks again; replay duration uses the
     # injected clock and never needs a corresponding real-time wait.
-    result = await asyncio.wait_for(controller._run_planning_loop_tail(state.current_experiment_spec), 10)
+    # Timeout exercises the full polling budget through LangGraph even on a
+    # CPU-limited disconnected runner. The replay clock above is unchanged.
+    result = await asyncio.wait_for(controller._run_planning_loop_tail(state.current_experiment_spec),
+                                    30 if ending == "timeout" else 10)
     assert tools.polls > 32  # Exceeds the ordinary full-tail stage budget.
     assert sleeps and sum(sleeps) >= 8
     assert sum(name == "lerobot.replay.start" for name, _ in tools.calls) == 1
     assert tools.active is False
     assert state.stage != Stage.EQUIPMENT
+    from experiments.workcell import Workcell
+    assert ("utm_platen" in Workcell(paths.memory_root).occupied()) == (ending != "complete")
     if ending == "complete":
         assert result["ok"]
         assert state.run_metadata["utm_verifications"]["verification_2"]["confirmed"] is True

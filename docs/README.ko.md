@@ -157,6 +157,7 @@ High-Level은 작업 판단을, Middle-Level은 절차 감독을, Low-Level 도�
 
 - 제어 계층별 책임과 공유 근거 — [제어 모델](../system/runtime/three_level_control_model.md).
 - 모델 응답과 작업 실행의 경계 — [에이전트 하네스](concepts/agent_harness.ko.md), [그래프 호출 태스크와 판단 런타임](../system/runtime/agent_harness.md).
+- 시편 이송 경로와 장비 점유 확인 — [워크셀과 장비 인계(영문)](concepts/workcell.md).
 
 ### 장비 연동
 

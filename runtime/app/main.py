@@ -68,6 +68,7 @@ from fastapi.responses import (
 )
 from fastapi.routing import APIRoute
 from fastapi.staticfiles import StaticFiles
+from app.request_boundary import RequestBoundary
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from mcp_tools.lerobot_schemas import IsaacLabSyntheticRequest
@@ -86,7 +87,7 @@ from app import live_canvas
 from app.bootstrap import load_runtime
 from graphs import ATRLangGraphCompiler, GraphConfig, GraphVersionStore, HandlerRegistry, ModuleConfig, ModuleConfigStore, load_graph_config
 from graphs import review_catalog
-from graphs.generated_adapter import GENERATED_MODULE_HANDLER_ID, generated_adapter_enabled, generated_adapter_path, validate_generated_adapter_file
+from graphs.generated_adapter import GENERATED_MODULE_HANDLER_ID, generated_adapter_enabled, generated_adapter_path, review_generated_adapter
 from knowledge.graph_backend import NullGraphBackend, graph_backend_from_env
 from knowledge.graph_importer import import_store_to_graph
 from knowledge.graphify_bridge import import_project_graph, scan_project_graph
@@ -253,6 +254,7 @@ async def equipment_workspace_profile_scope(request: Request, call_next):
         return await call_next(request)
 
 app.add_middleware(ViewerStreamShutdown)
+app.add_middleware(RequestBoundary)
 
 app.state.specimen_pose_server_started_at_ms = int(time.time() * 1000)
 templates = Jinja2Templates(directory=str(resolve_runtime_path("web/templates", paths=RUNTIME_PATHS)))
@@ -282,6 +284,7 @@ _EQUIPMENT_AGENTIC_RUN_GUARD = threading.Lock()
 _EQUIPMENT_AGENTIC_ACTIVE_PROFILES: set[str] = set()
 _EQUIPMENT_CONSOLE_ACTIVE_PROFILES: dict[str, int] = {}
 _EQUIPMENT_AGENTIC_CANCEL_EVENTS: dict[str, threading.Event] = {}
+_EQUIPMENT_AGENTIC_QM_WORKERS: dict[str, str] = {}
 _EQUIPMENT_AGENTIC_RESET_PROFILES: set[str] = set()
 _BO_VISUALIZATION_UPGRADE_CACHE: dict[tuple[str, int, str], dict[str, Any]] = {}
 _PLC_BRIDGE_SERVICE: PLCBridgeService | None = None
@@ -955,6 +958,9 @@ async def shutdown_lerobot_subprocesses() -> None:
 
 
 from app.reviewed_run import ReviewedPlanRequest
+from app import experiment_library
+
+app.include_router(experiment_library.router)
 
 
 class IdeRevisionRequest(BaseModel):
@@ -970,6 +976,7 @@ class StartRunRequest(IdeRevisionRequest):
     model_config = {"extra": "forbid"}
 
     reviewed_plan: ReviewedPlanRequest | None = None
+    experiment: experiment_library.Reference | None = None
 
     mode: Literal["live", "test", "replay", "fault-injection"] = "test"
     goal: str | None = None
@@ -1016,6 +1023,8 @@ class CampaignReviewAction(BaseModel):
 class PlanningMessageRequest(BaseModel):
     """Request body for planning-workspace orchestrator messages."""
 
+    experiment: experiment_library.Reference | None = None
+
     route_revision: str | None = Field(default=None, min_length=1, max_length=128)
     message: str = Field(..., min_length=1)
     attachment: AttachmentInput | None = None
@@ -1048,6 +1057,8 @@ class ReviewedSetupProposalRequest(BaseModel):
 
 class PlanningBootstrapRequest(BaseModel):
     """Request body for starting the Live GUI orchestrator before user input."""
+
+    experiment: experiment_library.Reference | None = None
 
     goal: str | None = None
     backend: Literal["openai", "vllm"] | None = None
@@ -1694,6 +1705,7 @@ class EquipmentProfileSettingsRequest(BaseModel):
 
 class EquipmentProfileCreateRequest(BaseModel):
     label: str = Field(min_length=1, max_length=80)
+    equipment_module: str = Field(default="", pattern="^(qm100t)?$")
     manufacturer: str = Field(default="", max_length=80)
     model: str = Field(default="", max_length=80)
 
@@ -4397,6 +4409,9 @@ def _graph_config_items() -> list[tuple[str, Path, GraphConfig]]:
 
 def _graph_config_path(graph_id: str) -> Path:
     """Resolve one graph id to its config file."""
+    if experiment_library.saved(graph_id):
+        experiment_library.read(graph_id)
+        return experiment_library.file_for(graph_id)
     for item_id, path, _config in _graph_config_items():
         if item_id == graph_id:
             return path
@@ -4560,7 +4575,7 @@ def _runtime_ide_contract_payload(snapshot: dict[str, Any] | None = None) -> dic
     state = snapshot.get("state", {}) if isinstance(snapshot.get("state"), dict) else {}
     run_metadata = state.get("run_metadata", {}) if isinstance(state.get("run_metadata"), dict) else {}
     try:
-        config = (controller._active_graph_config() if snapshot.get("is_running")
+        config = (controller._active_graph_config() if snapshot.get("is_running") or getattr(controller, "_experiment_selection", None)
                   else _load_runtime_graph_config(PRIMARY_RUNTIME_GRAPH_ID))
         graph_payload = config.model_dump(mode="json")
         pinned = snapshot.get("run_graph") or run_metadata.get("runtime_graph") or {}
@@ -7510,7 +7525,16 @@ def _graph_dry_run_sequence(
 async def get_runtime_graphs() -> dict[str, object]:
     """List runtime graph configs exposed to the GUI/IDE."""
     graphs = [_graph_list_item(config, path) for _graph_id, path, config in _graph_config_items()]
-    return {"ok": True, "active_graph_id": PRIMARY_RUNTIME_GRAPH_ID, "graphs": graphs}
+    for path in sorted(experiment_library.root().glob("exp_*.json")):
+        if experiment_library.saved(path.stem):
+            try:
+                config = _load_runtime_graph_config(path.stem)
+            except (HTTPException, ValueError, OSError):
+                continue
+            graphs.append({**_graph_list_item(config, path), "immutable": True,
+                           "name": config.metadata["experimental_package"]["display_name"]})
+    selected = getattr(controller, "_experiment_selection", None)
+    return {"ok": True, "active_graph_id": selected["id"] if selected else PRIMARY_RUNTIME_GRAPH_ID, "graphs": graphs}
 
 
 def _module_file_digest(module_id: str) -> str:
@@ -7842,7 +7866,7 @@ async def register_generated_runtime_module(module_id: str) -> dict[str, object]
         raise HTTPException(status_code=400, detail="Invalid module payload.")
     safe_id = ModuleConfigStore.safe_module_id(module_id)
     adapter_path = generated_adapter_path(RUNTIME_MODULE_ROOT, safe_id)
-    errors = validate_generated_adapter_file(adapter_path)
+    source_digest, errors = review_generated_adapter(adapter_path)
     if errors:
         return {"ok": False, "module_id": safe_id, "registered": False, "errors": errors, "adapter_path": str(adapter_path)}
     metadata = module.setdefault("metadata", {})
@@ -7860,6 +7884,7 @@ async def register_generated_runtime_module(module_id: str) -> dict[str, object]
         safety["dry_run_supported"] = True
     metadata["pending_handler_registration"] = False
     metadata["generated_adapter_approved"] = True
+    metadata["generated_adapter_sha256"] = source_digest
     metadata["generated_adapter_handler_id"] = GENERATED_MODULE_HANDLER_ID
     metadata["generated_adapter_registered_at"] = datetime.now(timezone.utc).isoformat()
     metadata["generated_adapter_path"] = str(adapter_path)
@@ -8202,6 +8227,8 @@ async def get_runtime_graph_version(graph_id: str, version_id: str) -> dict[str,
 @app.put("/api/graphs/{graph_id}")
 async def save_runtime_graph(graph_id: str, req: RuntimeGraphSaveRequest) -> dict[str, object]:
     """Validate, version, and optionally activate a Runtime IDE graph config."""
+    if experiment_library.saved(graph_id):
+        raise HTTPException(409, "Saved experiments are immutable. Use Save as experiment.")
     if controller.snapshot().get("is_running") and req.activate:
         raise HTTPException(status_code=409, detail="Cannot modify runtime graph while a run is active.")
     if not req.graph:
@@ -8355,9 +8382,14 @@ async def get_runtime_graph_dry_run_gate(graph_id: str) -> dict[str, object]:
 @app.post("/api/graphs/{graph_id}/run")
 async def run_runtime_graph(graph_id: str, req: StartRunRequest) -> dict[str, object]:
     """Compile-check one graph config and start it through the shared LangGraph run loop."""
+    if req.experiment is not None:
+        experiment_library.check_request(req.experiment)
+        if req.experiment.id != graph_id or req.reviewed_plan is not None:
+            raise HTTPException(409, "Conflicting experiment references.")
     if req.reviewed_plan is not None:
         from app.reviewed_run import start
         return await start(controller, req, graph_id=graph_id)
+    experiment_library.admit(controller, graph_id, live=req.mode == "live")
     config_path = _graph_config_path(graph_id)
     config = load_graph_config(config_path)
     _require_ide_revision(config, req)
@@ -8523,6 +8555,8 @@ async def post_objective_activate(req: ObjectiveActivationRequest) -> dict[str, 
     try:
         service = _objective_service()
         if DISCONNECTED_LAB_ENABLED:
+            if importlib.util.find_spec("app.campaign_revision") is None:
+                raise ValueError("Campaign activation requires the campaign revision module.")
             from app.campaign_revision import activate as activate_campaign_revision
             revision = activate_campaign_revision(controller, service, req)
             if revision is not None:
@@ -8569,7 +8603,7 @@ async def get_objective_status(run_id: str = "") -> dict[str, object]:
     try:
         service = _objective_service()
         status = service.status(run_id=run_id)
-        if DISCONNECTED_LAB_ENABLED:
+        if DISCONNECTED_LAB_ENABLED and importlib.util.find_spec("app.campaign_revision") is not None:
             from app.campaign_revision import current_revision
             revision = current_revision(controller, service, run_id)
             if revision is not None:
@@ -12771,7 +12805,7 @@ async def _generate_equipment_teaching(target_id, prompt):
 def _compose_equipment_teaching_preview(profile_id, result):
     from utils.equipment_skill_teaching import ProgressDraft, compose_flow
     from device_bridges.lab_equipment.modules.qm100t_teaching import installed_bindings
-    if profile_id != 'utm_6db4e847e56c439a':
+    if _equipment_profile_registry().get(profile_id).equipment_module != "qm100t":
         raise HTTPException(501, 'This Profile has no semantic Skill binding adapter.')
     draft = ProgressDraft.model_validate(result['draft'])
     flow = compose_flow(draft, profile_id, installed_bindings(_equipment_skill_flow_store().get(profile_id)))
@@ -13901,7 +13935,7 @@ def _equipment_skill_flow_payload(
                      if isinstance(item, dict) and item.get("outcome") == "skipped"}
     active_node = str(execution.get("active_node") or "")
     from device_bridges.lab_equipment.branches import branch_catalog, branch_targets
-    branch_modules = branch_catalog(profile_id)
+    branch_modules = branch_catalog(profile_id, equipment_module=profile.equipment_module)
     for node in graph.get("nodes", []):
         if not isinstance(node, dict):
             continue
@@ -13917,7 +13951,7 @@ def _equipment_skill_flow_payload(
         "vision_tasks": list_equipment_vision_tasks(),
         "branch_conditions": branch_modules,
         "branch_modules": branch_modules,
-        "branch_targets": branch_targets(profile_id, flow["blocks"]),
+        "branch_targets": branch_targets(profile_id, flow["blocks"], equipment_module=profile.equipment_module),
         "agentic_tasks": list_equipment_agentic_tasks(),
         "flow_templates": [build_utm_compression_flow_template(profile.profile_id)],
         "migration_notes": list(migration_notes_override if migration_notes_override is not None else migration_notes),
@@ -14192,7 +14226,8 @@ async def get_equipment_profiles() -> dict[str, object]:
 @app.post("/api/equipment/profiles")
 async def create_equipment_profile(req: EquipmentProfileCreateRequest) -> dict[str, object]:
     try:
-        profile = EquipmentProfileStore(RUNTIME_PATHS.memory_root).create(req.label, manufacturer=req.manufacturer, model=req.model)
+        profile = EquipmentProfileStore(RUNTIME_PATHS.memory_root).create(
+            req.label, manufacturer=req.manufacturer, model=req.model, equipment_module=req.equipment_module)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return {"ok": True, "profile": profile.to_safe_dict()}
@@ -14372,7 +14407,7 @@ async def put_equipment_profile_skill_flow(
             raise EquipmentSkillFlowError(
                 "exact deployed Skill version is unavailable for this Profile: " + ", ".join(unavailable)
             )
-        if profile_id == "utm_6db4e847e56c439a":
+        if profile.equipment_module == "qm100t":
             from agents.equipment.qm100t_cycle import check_flow
             try:
                 check_flow(normalized)
@@ -14457,12 +14492,23 @@ async def post_equipment_profile_preflight(profile_id: str, req: EquipmentPrefli
             raise HTTPException(409, str(exc)) from exc
         return {"action":"preflight", "non_actuating":True, **result}
     state = _equipment_profile_state(profile_id)
-    if profile_id == "utm_6db4e847e56c439a":
+    if profile.equipment_module == "qm100t":
         from device_bridges.windows_pyautogui.qm_collection import preflight_qm_raw_csv
-        raw = await asyncio.to_thread(preflight_qm_raw_csv, _equipment_bridge_for_profile(profile_id))
+        payload = _equipment_skill_flow_payload(profile_id)
+        resources = LabEquipmentAgent._preflight_skill_flow_resources(
+            profile_id=profile_id, blocks=payload["flow"]["blocks"],
+            registry_root=str(EQUIPMENT_SKILL_ROOT), memory_root=RUNTIME_PATHS.memory_root,
+        )
+        if resources.get("ok") and resources.get("bridge_id"):
+            raw = await asyncio.to_thread(
+                preflight_qm_raw_csv, _equipment_bridge_for_profile(profile_id),
+                {"bridge_id": resources["bridge_id"], "equipment_profile_id": profile_id},
+            )
+        else:
+            raw = {"ok": False, "failure_code": "QM_WORKER_BINDING_UNAVAILABLE"}
         # QM auto-saves the exact test/sample CSV; TRAPEZIUM export glob and
         # legacy macro locators do not describe this registered Skill Flow.
-        skill_ready = _equipment_skill_flow_payload(profile_id)["readiness"]["ready"]
+        skill_ready = payload["readiness"]["ready"]
         blockers = ([] if raw.get("ok") else [raw.get("failure_code", "QM_RAW_SETTINGS_UNAVAILABLE")])
         if not skill_ready:
             blockers.append("EQUIPMENT_SKILL_FLOW_NOT_READY")
@@ -14487,11 +14533,11 @@ async def post_equipment_profile_preflight(profile_id: str, req: EquipmentPrefli
 async def get_equipment_profile_agentic_run(profile_id: str) -> dict[str, object]:
     """Advertise the server-authoritative runner without executing equipment."""
     try:
-        _equipment_profile_registry().get(profile_id)
+        profile = _equipment_profile_registry().get(profile_id)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     common_api = (f"/api/equipment/profiles/{profile_id}/bridge"
-                  if profile_id in _LAB_EQUIPMENT_BRIDGE.bindings else "")
+                  if profile_id in _LAB_EQUIPMENT_BRIDGE.bindings or profile.equipment_module == "qm100t" else "")
     return {"ok": True, "available": True, "non_actuating": True, "profile_id": profile_id,
             "bridge_api": common_api}
 
@@ -14518,7 +14564,7 @@ async def post_equipment_profile_agentic_run(
     if not req.confirm_execute:
         raise HTTPException(status_code=422, detail="confirm_execute=true is required for live Agentic Progress")
     try:
-        _equipment_profile_registry().get(profile_id)
+        qm = _equipment_profile_registry().get(profile_id).equipment_module == "qm100t"
         flow = _equipment_skill_flow_store().get(profile_id)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -14530,7 +14576,7 @@ async def post_equipment_profile_agentic_run(
     if req.flow_digest is not None and req.flow_digest != canonical_sha256(flow):
         raise HTTPException(status_code=409, detail="Review the current equipment flow before running")
 
-    if profile_id == "utm_6db4e847e56c439a":
+    if qm:
         from agents.equipment.qm100t_cycle import check_flow, trial_values
         try:
             check_flow(flow)
@@ -14552,7 +14598,7 @@ async def post_equipment_profile_agentic_run(
         state = copy.deepcopy(controller._state)
         retry_binding = None
         if req.qm100t_retry is not None:
-            if (profile_id != "utm_6db4e847e56c439a" or req.qm100t_trial is None
+            if (not qm or req.qm100t_trial is None
                     or controller.snapshot().get("is_running") or state.stage != Stage.IDLE
                     or state.is_paused or controller._planning_pending_request()
                     or state.stop_requested or state.safe_stop_requested or state.emergency_stop_requested):
@@ -14561,14 +14607,14 @@ async def post_equipment_profile_agentic_run(
             try:
                 retry_binding = await asyncio.to_thread(prepare_retry, _equipment_runtime_service(),
                     _equipment_skill_registry(), _equipment_bridge_for_profile(profile_id),
-                    req.qm100t_retry, req.qm100t_trial.model_dump(), req.flow_digest)
+                    req.qm100t_retry, req.qm100t_trial.model_dump(), req.flow_digest, profile_id=profile_id)
             except (ValueError, KeyError, TypeError, OSError) as exc:
                 raise HTTPException(409, str(exc)) from exc
             # Restore only the detached standalone attempt's verified identity.
             # The controller's current session and its approvals remain untouched.
             state.run_id = retry_binding["run_id"]
             state.experiment_id = retry_binding["experiment_id"]
-        elif profile_id == "utm_6db4e847e56c439a":
+        elif qm:
             # Each operator-started Agentic Progress is a new instrument trial,
             # even when the parent controller session has not changed.
             from utils.ids import make_experiment_id
@@ -14590,16 +14636,23 @@ async def post_equipment_profile_agentic_run(
         if retry_binding is not None:
             state.current_experiment_spec["specimen_id"] = retry_binding["specimen_id"]
             state.current_experiment_spec["qm100t_retry"] = retry_binding
-        if req.qm100t_trial is not None and profile_id == "utm_6db4e847e56c439a":
+        if req.qm100t_trial is not None and qm:
             state.current_experiment_spec["specimen_id"] = state.experiment_id
             state.current_experiment_spec["qm100t_trial"] = {
                 "parameters": req.qm100t_trial.model_dump(), "test_no": state.experiment_id,
                 "source": "operator_entered", "confirmed": True, "flow_digest": req.flow_digest}
+        def bind_qm_worker(worker: str) -> None:
+            with _EQUIPMENT_AGENTIC_RUN_GUARD:
+                if _EQUIPMENT_AGENTIC_CANCEL_EVENTS.get(profile_id) is not cancel_event or cancel_event.is_set():
+                    raise ValueError("QM run cancelled before worker binding")
+                _EQUIPMENT_AGENTIC_QM_WORKERS[profile_id] = worker
+
         result = await LabEquipmentAgent()._run_equipment_skill_flow(
             state,
             controller._deps.agent_context,
             flow,
             cancel_requested=cancel_event.is_set,
+            **({"bind_qm_worker": bind_qm_worker} if qm else {}),
             require_entry_handoff=False,
         )
         payload = {"ok": bool(result.success), "summary": result.summary, "data": result.data,
@@ -14620,6 +14673,7 @@ async def post_equipment_profile_agentic_run(
         with _EQUIPMENT_AGENTIC_RUN_GUARD:
             _EQUIPMENT_AGENTIC_ACTIVE_PROFILES.discard(profile_id)
             _EQUIPMENT_AGENTIC_CANCEL_EVENTS.pop(profile_id, None)
+            _EQUIPMENT_AGENTIC_QM_WORKERS.pop(profile_id, None)
             _EQUIPMENT_AGENTIC_RESET_PROFILES.discard(profile_id)
         _reset_equipment_agentic_progress(profile_id)
 
@@ -14628,20 +14682,21 @@ async def post_equipment_profile_agentic_run(
 async def post_equipment_profile_agentic_run_cancel(profile_id: str) -> dict[str, object]:
     """Stop the active UTM action, cancel future Skill dispatch, and reset progress."""
     try:
-        _equipment_profile_registry().get(profile_id)
+        qm = _equipment_profile_registry().get(profile_id).equipment_module == "qm100t"
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     with _EQUIPMENT_AGENTIC_RUN_GUARD:
         event = _EQUIPMENT_AGENTIC_CANCEL_EVENTS.get(profile_id)
+        stop_worker = _EQUIPMENT_AGENTIC_QM_WORKERS.get(profile_id, "")
         reset_pending = profile_id in _EQUIPMENT_AGENTIC_ACTIVE_PROFILES
         if event is not None:
             event.set()
         if reset_pending:
             _EQUIPMENT_AGENTIC_RESET_PROFILES.add(profile_id)
     physical_stop: dict[str, object] = {}
-    if reset_pending and profile_id in {DEFAULT_UTM_PROFILE_ID, "utm_6db4e847e56c439a"}:
+    if reset_pending and ((not qm and profile_id == DEFAULT_UTM_PROFILE_ID) or (qm and stop_worker)):
         qm_stop_version = "0.5.2"
-        if profile_id == "utm_6db4e847e56c439a":
+        if qm:
             from agents.equipment.qm100t_cycle import stop_version_for_step
             projection = _equipment_skill_flow_payload(profile_id).get("execution", {})
             qm_stop_version = stop_version_for_step(projection.get("active_block"))
@@ -14650,7 +14705,7 @@ async def post_equipment_profile_agentic_run_cancel(profile_id: str) -> dict[str
             or "specimen-stop"
         )
         physical_stop = await asyncio.to_thread(
-            _equipment_bridge().run,
+            _equipment_bridge_for_profile(profile_id).run,
             {
                 "runtime_mode": "live",
                 "force_live_bridge": True,
@@ -14658,10 +14713,9 @@ async def post_equipment_profile_agentic_run_cancel(profile_id: str) -> dict[str
                 "sequence_id": f"agentic-stop-{profile_id}",
                 "run_id": controller._state.run_id,
                 "specimen_id": specimen_id,
-                "program_id": (f"qm100t_stop_{qm_stop_version.replace('.', '_')}_segment_001" if profile_id == "utm_6db4e847e56c439a" else "utm_stop_or_abort_v1"),
+                "program_id": (f"qm100t_stop_{qm_stop_version.replace('.', '_')}_segment_001" if qm else "utm_stop_or_abort_v1"),
                 "confirm_execute": True,
-                "bridge_id": (_equipment_skill_registry().get("qm100t_stop", qm_stop_version)["manifest"]["deployment"]["bridge_id"]
-                              if profile_id == "utm_6db4e847e56c439a" else ""),
+                "bridge_id": stop_worker,
                 "command": "Stop active Agentic UTM run",
                 "require_screen_assertions": False,
                 "simulate_utm_protocol": False,
@@ -18616,7 +18670,7 @@ async def get_lerobot_visualization_file(path: str) -> FileResponse:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
-    return FileResponse(file_path)
+    return FileResponse(file_path, headers={"X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox"})
 
 
 @app.get("/api/lerobot/ports")
@@ -19860,6 +19914,7 @@ async def get_planning_messages(
 @app.post("/api/planning/bootstrap")
 async def post_planning_bootstrap(req: PlanningBootstrapRequest) -> dict[str, object]:
     """Start the Live GUI orchestrator model before the operator sends a message."""
+    experiment_library.check_request(req.experiment)
     return await controller.bootstrap_live_orchestrator(
         goal=req.goal,
         backend=req.backend,
@@ -19871,6 +19926,12 @@ async def post_planning_bootstrap(req: PlanningBootstrapRequest) -> dict[str, ob
 @live_messages.post("/api/planning/message")
 async def post_planning_message(req: PlanningMessageRequest) -> dict[str, object]:
     """Ask the OrchestratorAgent model for live-planning guidance."""
+    stop = req.message.strip().casefold() in {"stop", "정지", "emergency stop", "긴급정지", "긴급 정지"}
+    if not stop:
+        if req.experiment is not None and req.experiment.model_dump() != experiment_library.current():
+            raise HTTPException(409, "Experiment changed. Reopen Live from Run Control.")
+        if getattr(controller, "_experiment_selection", None) and req.session_id != controller._planning_session_id:
+            raise HTTPException(409, "Planning session changed. Reload the selected experiment.")
     if "attachment" in req.model_fields_set:
         if req.campaign_review_action is not None:
             raise HTTPException(409, "Submit attachments separately from campaign decisions.")
@@ -19879,7 +19940,6 @@ async def post_planning_message(req: PlanningMessageRequest) -> dict[str, object
     try:
         from contextlib import nullcontext
         from app.chat_attachment_routes import live_destination
-        stop = req.message.strip().casefold() in {"stop", "정지", "emergency stop", "긴급정지", "긴급 정지"}
         pinned = req.route_revision is not None and not stop
         with live_destination(controller, req.route_revision) if pinned else nullcontext():
             return await controller.planning_message(
@@ -19931,9 +19991,14 @@ async def get_planning_artifact(run_id: str, specimen_id: str, filename: str) ->
 @app.post("/api/run/start")
 async def start_run(req: StartRunRequest) -> dict[str, object]:
     """Start a new orchestration run."""
+    if req.experiment is not None:
+        experiment_library.check_request(req.experiment)
+        result = await run_runtime_graph(req.experiment.id, req)
+        return result.get("run") or result
     if req.reviewed_plan is not None:
         from app.reviewed_run import start
         return await start(controller, req)
+    experiment_library.check_request(None)
     if req.mode == "live":
         config = _load_runtime_graph_config(PRIMARY_RUNTIME_GRAPH_ID)
         compiler = _runtime_graph_compiler(config)
@@ -20336,6 +20401,7 @@ async def get_runtime_run_artifact_file(run_id: str, artifact_path: str, downloa
     media_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
     return FileResponse(
         path,
+        headers={"X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox"},
         media_type=media_type,
         filename=path.name if download else None,
         content_disposition_type="attachment" if download else "inline",

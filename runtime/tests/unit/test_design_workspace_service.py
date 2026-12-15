@@ -65,6 +65,23 @@ def service(tmp_path):
     service.shutdown()
 
 
+def test_validate_explains_adaptive_gyroid_without_changing_the_design(service):
+    workspace, worker = service
+    job = dict(request(), geometry_id='gyroid', resolution=96, specimen_size_mm=[30]*3,
+                  parameters=dict(cell_size_mm=5.859315333372083, wall_thickness_mm=.6077089649272818))
+    result = workspace.validate(job)
+    info = result["mesh_plan"]
+    assert info["samples_per_axis"] == 150
+    assert 2_000_000 < info["estimated_triangles"] < 2_600_000
+    assert info["inspection"] == "batched"
+    assert result["request"]["resolution"] == 96
+    assert result["request"]["specimen_size_mm"] == [30]*3
+    assert not worker.calls
+    assert "mesh_plan" not in workspace.validate(request())
+    job["specimen_size_mm"] = [40]*3
+    assert workspace.validate(job)["mesh_plan"]["inspection"] == "over_limit"
+
+
 def test_job_order_is_newest_first_after_reload_and_retry_does_not_reorder(tmp_path):
     worker = Worker()
     service = DesignService(tmp_path/'memory', tmp_path/'artifacts', executor=worker)

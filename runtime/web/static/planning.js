@@ -1639,7 +1639,7 @@ function resetLiveRunScopedStateForAuthoritativeSession(serverSession = {}) {
   };
   liveBrowserCacheRestoredRunId = serverRunId;
   clearLiveBoVisualization();
-  if (planningChatLog) planningChatLog.innerHTML = "";
+  if (planningChatLog) replacePlanningTranscript("");
   return true;
 }
 
@@ -3735,6 +3735,18 @@ function resetPlanningMessageDisplayState() {
   }
 }
 
+// Keep the inline editor mounted while a transcript refresh replaces the messages.
+// Detaching and re-appending it would lose keyboard focus and the current selection.
+function replacePlanningTranscript(html) {
+  const review = document.getElementById("orc-workspace");
+  if (!review || review.parentNode !== planningChatLog) {
+    planningChatLog.innerHTML = html;
+    return;
+  }
+  for (const child of [...planningChatLog.childNodes]) if (child !== review) child.remove();
+  review.insertAdjacentHTML("beforebegin", html);
+}
+
 function renderPlanningMessageDom(messages, options = {}) {
   if (!planningChatLog) return;
   const shouldScrollToBottom = options.scrollToBottom === true;
@@ -3743,7 +3755,7 @@ function renderPlanningMessageDom(messages, options = {}) {
   window.LiveConversation?.showRuntimeIntro?.(chatMessages.length === 1 ? chatMessages.map(display) : chatMessages);
   if (!chatMessages.length) {
     syncPlanningChatAutoExpansion([]);
-    planningChatLog.innerHTML = `
+    replacePlanningTranscript(`
       <article class="planning-chat-item planning-agent-chat-group orchestrator is-collapsed">
         <button class="planning-agent-chat-collapsed" type="button" disabled>
           <span class="planning-agent-chat-icon"><img src="/static/live_gui_icons/orchestrator.svg" alt="" aria-hidden="true" loading="eager"></span>
@@ -3753,7 +3765,7 @@ function renderPlanningMessageDom(messages, options = {}) {
           <span class="planning-agent-chat-state">ready</span>
         </button>
       </article>
-    `;
+    `);
     schedulePlanningChatLayoutSync({ scrollToBottom: shouldScrollToBottom });
     return;
   }
@@ -3769,7 +3781,7 @@ function renderPlanningMessageDom(messages, options = {}) {
     }, index);
   }).join("");
 
-  planningChatLog.innerHTML = chatItems;
+  replacePlanningTranscript(chatItems);
   if (window.LiveMath) planningChatLog.querySelectorAll(".live-math-text").forEach(window.LiveMath.render);
   bindPlanningChatGroupToggles();
   bindPlanningChatHeightTriggers();
@@ -4364,9 +4376,27 @@ function liveHumanizeStatus(value, fallback = "-") {
 }
 
 function liveMissionTopbarLabel(state = {}) {
+  const graph = state.run_metadata?.runtime_graph || {};
+  const applied = state.selected_experiment || graph.experiment || {};
+  const label = [applied.name, applied.id, graph.graph_name, graph.graph_id]
+    .find(value => typeof value === "string" && value.trim());
+  if (label) return normalizeDisplayText(label).trim();
+  const draft = state.pending_request?.request?.review?.graph;
+  if (draft?.id) return "Draft · " + normalizeDisplayText(draft.id);
   const raw = [state.mission_name, state.mission, state.active_goal, state.goal, queryGoal]
     .find(value => typeof value === "string" && value.trim());
-  return raw ? normalizeDisplayText(raw).trim() : "No experiment selected";
+  return raw ? normalizeDisplayText(raw).trim() : "Awaiting experiment";
+}
+
+function liveQueueLabel(queue) {
+  if (!Array.isArray(queue?.items)) return "";
+  const active = queue.items.filter(r => r && r.status !== "accepted").map(r => {
+    const dimensions = [["cell_size_mm","cell"],["wall_thickness_mm","wall"]]
+      .filter(([key]) => Number.isFinite(r.parameters?.[key]))
+      .map(([key,label]) => label + " " + Number(r.parameters[key].toFixed(3)) + " mm");
+    return ["#" + r.ordinal + " " + r.printer, ...dimensions, String(r.status).replaceAll("_"," ")].join(" · ");
+  });
+  return [queue.completed + "/" + queue.limit + " tested", ...active, queue.hold].filter(Boolean).join(" · ");
 }
 
 function liveRunTopbarLabel(runId, mode, running) {
@@ -6732,9 +6762,12 @@ function renderLiveSetupEditContext() {
 
 function renderLiveExperimentSetupPanel() {
   if (!liveExperimentSetupPanel) return;
+  const selected = liveLastSession?.state?.selected_experiment;
+  const graph = liveGraphPayload?.graph || liveGraphPayload || {};
   ExperimentalSetup.renderBlocks(liveExperimentSetupPanel, liveSetupSnapshot, {
     presentation: window.AX4LABLivePresentation?.current(),
-    graph: (liveGraphPayload && liveGraphPayload.graph) || liveGraphPayload || {},
+    graph: selected && graph.id !== selected.id ? {} : graph,
+    selection: selected,
     onEdit: onEditSetupBlock,
     onConfirm: block => onSetupBlockAction("confirm", block),
     onDiscard: block => onSetupBlockAction("discard", block),
@@ -6743,6 +6776,8 @@ function renderLiveExperimentSetupPanel() {
     notice: liveSetupNotice,
   });
 }
+
+document.addEventListener("ax4lab:refresh-setup", () => refreshLiveSetupState().catch(err => setChatStatus(String(err), "warning")));
 
 async function refreshLiveSetupState(scope) {
   const version = ++liveSetupTransportVersion;
@@ -16699,6 +16734,196 @@ async function runLiveGraphGateAction(action) {
   renderGraphMiniPanel(liveLastSession);
 }
 
+// Graph tab and ORC share one runtime canvas. The chat instance has no gate controls,
+// selection side effects, or live error state from a different run.
+function liveRuntimeMapMarkup({nodes, edges, bounds, scale, canvasHeight, graphLayoutMode,
+  focusNodeId = "", activeStage = "", state = {}, selection = "", review = false}) {
+  const scaledWidth = Math.ceil(bounds.width * scale);
+  const scaledHeight = Math.ceil(bounds.height * scale);
+  const marker = review ? "orc-runtime-arrow" : "main-runtime-arrow";
+  const activeEdges = new Set(edges.filter((edge) => {
+    const ids = [edge.sourceStage, edge.targetStage, edge.source?.id, edge.target?.id].map((value) => String(value || "").toLowerCase());
+    return activeStage && ids.includes(activeStage);
+  }).map((edge) => edge.key));
+  const edgeMarkup = edges.map((edge) => {
+    const type = liveRuntimeMapEdgeType(edge);
+    const activeClass = activeEdges.has(edge.key) ? " edge-active" : "";
+    return `<path class="runtime-map-edge live-graph-edge edge-type-${liveRuntimeMapClassToken(type)}${activeClass}" data-from="${escapeHtml(edge.source.id)}" data-to="${escapeHtml(edge.target.id)}" data-edge="${escapeHtml(edge.key)}" d="${liveRuntimeMapEdgePath(edge)}"><title>${escapeHtml(edge.sourceStage)} -&gt; ${escapeHtml(edge.targetStage)} · ${escapeHtml(liveRuntimeMapEdgeLabel(edge))}</title></path>`;
+  }).join("");
+  const nodeHtml = nodes.map((node) => {
+    const stage = liveRuntimeMapNodeStage(node);
+    const kind = liveRuntimeMapClassToken(node.kind || "runtime");
+    const runtimeNode = liveRuntimeMapClassToken(node.metadata?.runtime_node || "executable");
+    const selectedClass = node.id === selection ? "node-selected" : "";
+    const nodeClass = review ? '' : liveGraphNodeClass(node, state);
+    const label = node.label || node.id;
+    const sub = node.metadata?.plane || node.handler || stage;
+    return `
+      <button type="button" class="graph-node runtime-map-node live-graph-mini-node ${selectedClass} ${nodeClass} kind-${kind} runtime-${runtimeNode}" data-agent-id="${escapeHtml(agentIdFromStage(stage))}" data-graph-node-id="${escapeHtml(node.id)}" data-stage="${escapeHtml(stage)}" style="left:${Number(node.position?.x || 0)}px;top:${Number(node.position?.y || 0)}px;" title="${escapeHtml(node.handler || stage || "")}">
+        <span class="node-light"></span>
+        <span class="node-copy"><strong>${escapeHtml(label)}</strong><small>${escapeHtml(sub)}</small></span>
+      </button>
+    `;
+  }).join("");
+  const legendTypes = ["logical_transition", "control_overlay", "device_bridge", "evidence_flow", "runtime_sidecar"].filter((type) => edges.some((edge) => liveRuntimeMapEdgeType(edge) === type));
+  return `
+        <div class="live-graph-mini-canvas langgraph-shell runtime-readonly-map live-runtime-map-lite" data-live-graph-scale="${scale}" data-live-graph-layout="${escapeHtml(graphLayoutMode)}" data-live-graph-focus-node="${escapeHtml(focusNodeId)}" style="height:${canvasHeight}px;min-height:${canvasHeight}px;">
+          <div class="live-graph-scroll-world" style="width:${scaledWidth}px;height:${scaledHeight}px;">
+            <div class="langgraph-cells" style="width:${bounds.width}px;height:${bounds.height}px;transform:scale(${scale});transform-origin:0 0;">
+              <svg class="runtime-map-edge-svg" viewBox="0 0 ${bounds.width} ${bounds.height}" aria-hidden="true">
+                <defs>
+                  <marker id="${marker}" markerWidth="12" markerHeight="10" refX="9" refY="5" orient="auto" markerUnits="userSpaceOnUse" overflow="visible">
+                    <path d="M0,0 L10,5 L0,10 L2.6,5 z" fill="context-stroke" stroke="none"></path>
+                  </marker>
+                </defs>
+                ${edgeMarkup}
+              </svg>
+            </div>
+            <div class="langgraph-nodes" style="width:${bounds.width}px;height:${bounds.height}px;transform:scale(${scale});transform-origin:0 0;">
+              ${nodeHtml || "<p class='hint'>Graph not loaded.</p>"}
+            </div>
+            <aside class="runtime-map-legend live-runtime-map-legend" aria-label="Live runtime map legend">
+              <div class="runtime-map-legend-head"><strong>Legend</strong><span>${escapeHtml(String(edges.length))} edge(s)</span></div>
+              <div class="runtime-map-legend-list">
+                ${(legendTypes.length ? legendTypes : ["logical_transition"]).slice(0, 5).map((type) => `<div class="runtime-map-legend-row"><span class="runtime-map-legend-line edge-type-${liveRuntimeMapClassToken(type)}" aria-hidden="true"></span><span><strong>${escapeHtml(liveRuntimeMapEdgeLabel({ runtimeEdgeType: type, metadata: {} }))}</strong></span></div>`).join("")}
+              </div>
+            </aside>
+          </div>
+        </div>
+  `;
+}
+
+function currentLiveRuntimeMap() {
+  if (!liveLastSession || !LIVE_RUNTIME_MAP_GEOMETRY) return null;
+  ensureLiveGraphMap();
+  const graph = liveGraphPayload?.graph;
+  const hash = liveLastSession.state?.run_metadata?.runtime_graph?.graph_hash;
+  if (graph?.id !== liveGraphBinding() || !graph.nodes?.length || (hash && hash !== liveGraphPayload.graph_hash)) return null;
+  return {graph, key: JSON.stringify([graph.id, liveGraphPayload.graph_hash || graph])};
+}
+
+function mountReviewRuntimeMap(target, source, proposal, inspect) {
+  // Normalization resolves collisions in place. Keep the registered graph untouched.
+  const graph = LIVE_RUNTIME_MAP_GEOMETRY.normalizeNodePositions({
+    ...source, nodes:source.nodes.map(n=>({...n}))
+  }, {grid:16});
+  const nodes = graph.nodes, lookup = liveRuntimeMapNodeLookup(nodes);
+  const edges = liveRuntimeMapEdges(graph), bounds = liveRuntimeMapBounds(nodes);
+  target.innerHTML = liveRuntimeMapMarkup({nodes,edges,bounds,scale:1,canvasHeight:bounds.height,
+    graphLayoutMode:'review',review:true});
+  const section = target.querySelector('.langgraph-shell');
+  const world = section.querySelector('.live-graph-scroll-world');
+  const layers = world.querySelectorAll('.langgraph-cells,.langgraph-nodes');
+  const svg = world.querySelector('svg');
+  const legend = world.querySelector('.runtime-map-legend');
+  target.append(legend);
+  const buttons = [...world.querySelectorAll('[data-graph-node-id]')];
+  const nodeId = stage => lookup.get(stage)?.id;
+  const links = [...svg.querySelectorAll('.runtime-map-edge.edge-type-logical-transition')];
+  const connects = (line,a,b) => line.dataset.from === a && line.dataset.to === b;
+  // Extra wires are visual annotations only, never new entries in graph.edges.
+  const extra = liveRuntimeMapEdges({nodes,edges:proposal.map(e=>({
+    source:e.from_stage, target:e.to_stage, metadata:{runtime_edge:'logical_transition'}
+  }))});
+  for (const edge of extra) {
+    if (links.some(line=>connects(line,edge.source.id,edge.target.id))) continue;
+    const line = document.createElementNS(svg.namespaceURI,'path');
+    line.dataset.proposedEdge = '';
+    line.dataset.from = edge.source.id;
+    line.dataset.to = edge.target.id;
+    line.setAttribute('d',liveRuntimeMapEdgePath(edge));
+    svg.append(line);
+    links.push(line);
+  }
+  if (links.some(line=>line.hasAttribute('data-proposed-edge'))) {
+    const key = document.createElement('span');
+    key.textContent = 'Draft only';
+    key.className = 'orc-unbound-key';
+    legend.append(key);
+  }
+  const wires = [...svg.querySelectorAll('.runtime-map-edge,[data-proposed-edge]')];
+  const legendText = legend.querySelector('.runtime-map-legend-head span');
+  const fullCount = legendText.textContent;
+  let frame;
+  function assemble(prefix) {
+    // Keep layout and ports fixed. Only reveal modules and wires introduced so far.
+    const stages = new Set(), drawn = new Set();
+    for (const action of prefix || []) {
+      if (action.op === 'add_node') stages.add(nodeId(action.stage));
+      if (action.op === 'connect') {
+        const a = nodeId(action.source), b = nodeId(action.target);
+        stages.add(a);
+        stages.add(b);
+        const link = links.find(line=>connects(line,a,b));
+        if (link) drawn.add(link);
+      }
+    }
+    for (const b of buttons) b.classList.toggle('orc-not-built',!!prefix && !stages.has(b.dataset.graphNodeId));
+    for (const line of wires) line.classList.toggle('orc-not-built',!!prefix && !drawn.has(line));
+    legendText.textContent = prefix ? drawn.size+' / '+proposal.length+' links' : fullCount;
+    const placed = nodes.filter(n=>stages.has(n.id));
+    frame = null;
+    if (prefix && placed.length) {
+      const xs = placed.map(n=>Number(n.position.x)), ys = placed.map(n=>Number(n.position.y));
+      const left = Math.min(...xs), top = Math.min(...ys);
+      const right = Math.max(...xs)+LIVE_RUNTIME_MAP_NODE_WIDTH, bottom = Math.max(...ys)+LIVE_RUNTIME_MAP_NODE_HEIGHT;
+      frame = {x:(left+right)/2,y:(top+bottom)/2,width:right-left+128,height:bottom-top+128};
+    }
+    fit();
+    return stages.has(undefined);
+  }
+  function highlight(id, to) {
+    const from = nodeId(id), dest = nodeId(to);
+    for (const b of buttons) {
+      const selected = b.dataset.graphNodeId === from;
+      b.classList.toggle('node-selected',selected);
+      b.classList.toggle('is-target',b.dataset.graphNodeId === dest);
+      b.setAttribute('aria-pressed',String(selected));
+    }
+    for (const line of links) {
+      const active = to ? connects(line,from,dest) : line.dataset.from === from;
+      line.classList.toggle('edge-active',active);
+      if (active) svg.append(line);
+    }
+  }
+  for (const b of buttons) {
+    const id = b.dataset.graphNodeId, stage = b.dataset.stage;
+    const localId = proposal.some(e=>e.from_stage === id || e.to_stage === id) ? id : stage;
+    b.onclick = ()=>{ highlight(localId); inspect(localId,lookup.get(id)); };
+  }
+  section.addEventListener('click',event=>event.stopPropagation());
+  let zoom = 1;
+  const thread = section.closest('#planning-chat-log');
+  function fit() {
+    if (!section.clientWidth) return;
+    const w = Math.max(1,section.clientWidth-2);
+    // The conversation has a separate, resizable composer below the scrollport.
+    const h = Math.max(152,Math.min(window.innerHeight*.36,thread ? thread.clientHeight-156 : Infinity));
+    // Full-map inspection needs room for the selected connection and its caption.
+    const available = thread ? Math.max(152, thread.clientHeight - 96) : Infinity;
+    const base = frame ? Math.min(1.3,w/frame.width,h/frame.height)
+      : Math.min(w/bounds.width,available/bounds.height);
+    const scale = Math.min(2,base*zoom);
+    const width = Math.ceil(frame ? Math.max(w,frame.width*scale) : bounds.width*scale);
+    const height = Math.ceil(frame ? Math.max(h,frame.height*scale) : bounds.height*scale);
+    const offset = frame ? 'translate('+(width/2-frame.x*scale)+'px,'+(height/2-frame.y*scale)+'px) ' : '';
+    for (const layer of layers) layer.style.transform = offset+'scale('+scale+')';
+    world.style.marginInline = 'auto';
+    world.style.width = width+'px';
+    world.style.height = height+'px';
+    section.style.height = height+3+'px';
+    section.dataset.liveGraphScale = String(scale);
+  }
+  const observer = new ResizeObserver(fit);
+  observer.observe(section);
+  if (thread) observer.observe(thread);
+  fit();
+  return {section, observer, highlight, assemble, zoom(factor) {
+    zoom = factor ? Math.min(8,Math.max(1,zoom * factor)) : 1;
+    fit();
+  }};
+}
+
 function renderGraphMiniPanel(session) {
   if (!liveGraphPanel) return;
   const state = session.state || {};
@@ -16720,35 +16945,9 @@ function renderGraphMiniPanel(session) {
   const graphLayoutMode = liveGraphLayoutMode();
   const graphPanelWidth = liveGraphPanel.clientWidth || liveGraphPanel.getBoundingClientRect().width || 1180;
   const scale = liveRuntimeMapScaleForPanel(bounds, graphPanelWidth, graphLayoutMode);
-  const scaledWidth = Math.ceil(bounds.width * scale);
   const scaledHeight = Math.ceil(bounds.height * scale);
   const canvasViewportHeight = Math.round(Math.min(720, Math.max(560, (window.innerHeight || 900) * 0.58)));
   const canvasHeight = Math.min(Math.max(560, scaledHeight + 40), canvasViewportHeight);
-  const activeEdges = new Set(edges.filter((edge) => {
-    const ids = [edge.sourceStage, edge.targetStage, edge.source?.id, edge.target?.id].map((value) => String(value || "").toLowerCase());
-    return activeStage && ids.includes(activeStage);
-  }).map((edge) => edge.key));
-  const edgeMarkup = edges.map((edge) => {
-    const type = liveRuntimeMapEdgeType(edge);
-    const activeClass = activeEdges.has(edge.key) ? " edge-active" : "";
-    return `<path class="runtime-map-edge live-graph-edge edge-type-${liveRuntimeMapClassToken(type)}${activeClass}" data-edge="${escapeHtml(edge.key)}" d="${liveRuntimeMapEdgePath(edge)}"><title>${escapeHtml(edge.sourceStage)} -&gt; ${escapeHtml(edge.targetStage)} · ${escapeHtml(liveRuntimeMapEdgeLabel(edge))}</title></path>`;
-  }).join("");
-  const nodeHtml = nodes.map((node) => {
-    const stage = liveRuntimeMapNodeStage(node);
-    const kind = liveRuntimeMapClassToken(node.kind || "runtime");
-    const runtimeNode = liveRuntimeMapClassToken(node.metadata?.runtime_node || "executable");
-    const selectedClass = node.id === liveSelectedGraphNodeId ? "node-selected" : "";
-    const nodeClass = liveGraphNodeClass(node, state);
-    const label = node.label || node.id;
-    const sub = node.metadata?.plane || node.handler || stage;
-    return `
-      <button class="graph-node runtime-map-node live-graph-mini-node ${selectedClass} ${nodeClass} kind-${kind} runtime-${runtimeNode}" data-agent-id="${escapeHtml(agentIdFromStage(stage))}" data-graph-node-id="${escapeHtml(node.id)}" data-stage="${escapeHtml(stage)}" style="left:${Number(node.position?.x || 0)}px;top:${Number(node.position?.y || 0)}px;" title="${escapeHtml(node.handler || stage || "")}">
-        <span class="node-light"></span>
-        <span class="node-copy"><strong>${escapeHtml(label)}</strong><small>${escapeHtml(sub)}</small></span>
-      </button>
-    `;
-  }).join("");
-  const legendTypes = ["logical_transition", "control_overlay", "device_bridge", "evidence_flow", "runtime_sidecar"].filter((type) => edges.some((edge) => liveRuntimeMapEdgeType(edge) === type));
   const activeNode = nodes.find((node) => String(node.stage || node.id || "").toLowerCase() === activeStage) || null;
   const selectedNodeForFocus = liveGraphSelectionCleared ? activeNode : (nodes.find((node) => node.id === liveSelectedGraphNodeId) || activeNode || nodes[0] || null);
   const focusNodeId = selectedNodeForFocus ? selectedNodeForFocus.id : "";
@@ -16775,29 +16974,7 @@ function renderGraphMiniPanel(session) {
       </div>
       ${renderGraphGateControls(graph)}
       <div class="live-graph-mini-body">
-        <div class="live-graph-mini-canvas langgraph-shell runtime-readonly-map live-runtime-map-lite" data-live-graph-scale="${scale}" data-live-graph-layout="${escapeHtml(graphLayoutMode)}" data-live-graph-focus-node="${escapeHtml(focusNodeId)}" style="height:${canvasHeight}px;min-height:${canvasHeight}px;">
-          <div class="live-graph-scroll-world" style="width:${scaledWidth}px;height:${scaledHeight}px;">
-            <div class="langgraph-cells" style="width:${bounds.width}px;height:${bounds.height}px;transform:scale(${scale});transform-origin:0 0;">
-              <svg class="runtime-map-edge-svg" viewBox="0 0 ${bounds.width} ${bounds.height}" aria-hidden="true">
-                <defs>
-                  <marker id="main-runtime-arrow" markerWidth="12" markerHeight="10" refX="9" refY="5" orient="auto" markerUnits="userSpaceOnUse" overflow="visible">
-                    <path d="M0,0 L10,5 L0,10 L2.6,5 z" fill="context-stroke" stroke="none"></path>
-                  </marker>
-                </defs>
-                ${edgeMarkup}
-              </svg>
-            </div>
-            <div class="langgraph-nodes" style="width:${bounds.width}px;height:${bounds.height}px;transform:scale(${scale});transform-origin:0 0;">
-              ${nodeHtml || "<p class='hint'>Graph not loaded.</p>"}
-            </div>
-            <aside class="runtime-map-legend live-runtime-map-legend" aria-label="Live runtime map legend">
-              <div class="runtime-map-legend-head"><strong>Legend</strong><span>${escapeHtml(String(edges.length))} edge(s)</span></div>
-              <div class="runtime-map-legend-list">
-                ${(legendTypes.length ? legendTypes : ["logical_transition"]).slice(0, 5).map((type) => `<div class="runtime-map-legend-row"><span class="runtime-map-legend-line edge-type-${liveRuntimeMapClassToken(type)}" aria-hidden="true"></span><span><strong>${escapeHtml(liveRuntimeMapEdgeLabel({ runtimeEdgeType: type, metadata: {} }))}</strong></span></div>`).join("")}
-              </div>
-            </aside>
-          </div>
-        </div>
+        ${liveRuntimeMapMarkup({nodes, edges, bounds, scale, canvasHeight, graphLayoutMode, focusNodeId, activeStage, state, selection: liveSelectedGraphNodeId})}
         ${renderSelectedGraphNodeView(graph, state)}
       </div>
     </div>
@@ -17173,6 +17350,13 @@ function renderAttentionApprovalCard(item, runId = "") {
 
 const researchReviewButton = document.getElementById("live-research-review-open");
 const researchReviewDialog = document.getElementById("live-research-review");
+// The review belongs to the session, not to the currently visible chat panel.
+if (researchReviewDialog && !window.AX4LABReplay) document.body.append(researchReviewDialog);
+const headerReview = document.getElementById("live-header-review");
+headerReview?.addEventListener("click", () => {
+  document.getElementById("live-run-details")?.hidePopover?.();
+  researchReviewButton?.click();
+});
 researchReviewButton?.addEventListener("click", () => {
   if (researchReviewDialog.dataset.objectiveKey) {
     researchReviewDialog.dataset.viewedObjective = researchReviewDialog.dataset.objectiveKey;
@@ -17206,6 +17390,142 @@ function campaignReviewHtml(edit) {
     <ul>${branches}</ul><p>${escapeHtml(note)}</p><small>SHA-256 <code>${escapeHtml(edit.sha256)}</code></small></section>`;
 }
 
+function workcellClearanceWarning(view, approved) {
+  return view.task && view.stages?.includes("equipment") && !approved
+    ? "No approved removal. Even one test needs manual clearance and verification to finish."
+    : "";
+}
+
+function mountWorkcellReview(content, pendingId) {
+  const panel = document.createElement("section");
+  panel.innerHTML = '<button type="button" class="btn" id="workcell-review-open">Review workcell</button> <small role="status"></small><div></div>';
+  content.prepend(panel);
+  const [open, status, body] = panel.children;
+  const path = "/api/experiments/workcell";
+  async function request(url, options = {}) {
+    const response = await fetch(url, {cache:"no-store", ...options});
+    const data = await response.json();
+    if (!response.ok) throw Error(typeof data.detail === "string" ? data.detail : "Check the workcell inputs.");
+    return data;
+  }
+  open.onclick = async () => {
+    open.disabled = true;
+    status.textContent = "Checking devices…";
+    body.replaceChildren();
+    try {
+      const data = await request(path + "?pending_id=" + encodeURIComponent(pendingId));
+      if (!data.revision) {
+        status.textContent = "No additional inputs required.";
+        return;
+      }
+      status.textContent = data.issues.join(" ");
+      if (data.issues.length) return;
+      const form = document.createElement("form");
+      form.id = "workcell-parameters";
+      const dim = data.size.map(Number);
+      form.innerHTML = `<h3>${escapeHtml(data.utm || "RS transfer")} · ${dim.join(" × ")} mm</h3>
+        ${data.task ? `<dl>
+          <dt>Specimens</dt><dd><input aria-label="Specimens" name="specimens" type="number" min="1" max="${data.removal ? 100 : 1}" value="1" required></dd>
+          <dt>Parallel printers</dt><dd><select aria-label="Parallel printers" name="parallel"><option>1</option></select></dd>
+          <dt>First pickup</dt><dd><select aria-label="First pickup" name="station">${data.routes.map(r =>
+            `<option value="${escapeHtml(r.station)}">${escapeHtml(r.station)} · ${escapeHtml(r.printer)}</option>`).join("")}</select></dd>
+          <dt>Net mass</dt><dd>CAS · ${escapeHtml(data.cas_scale.profile_id)}</dd></dl>
+          <button type="button" class="btn" data-plan>Suggest with ORC</button>
+          <p>${data.routes.map(r => escapeHtml(r.task.task_id) + " v" + Number(r.task.revision) + " · " + escapeHtml(r.camera)).join("<br>")}</p>
+          <p><label><input name="fit" type="checkbox" required> Verified pickup routes and specimen fit</label></p>
+          <p><label><input name="tare" type="checkbox" required> Scale pan empty</label></p>
+          ${data.removal ? `<p><label><input name="removal" type="checkbox"> Table reserved and clear for collection · ${escapeHtml(data.removal.task_id)} v${Number(data.removal.revision)}</label></p>`
+            : "<small>One specimen only · no verified removal task.</small>"}
+          <p role="status" data-clearance>${workcellClearanceWarning(data,false)}</p>` : ""}
+        ${data.utm ? `<dl>
+          <dt><label for="trial-speed">Speed (mm/min)</label></dt>
+          <dd><input id="trial-speed" type="number" min="0.1" max="600" step="any" required name="speed_mm_min"></dd>
+          <dt><label for="trial-travel">Travel (mm)</label></dt>
+          <dd><input id="trial-travel" type="number" min="0" max="${dim[2]}" step="any" required name="end_displacement_mm"></dd>
+          <dt><label for="trial-load">Range (kgf)</label></dt>
+          <dd><select id="trial-load" required name="load_range_kgf"><option value="">Select range</option>
+          <option>2000</option><option>5000</option><option>10000</option></select></dd></dl>` : ""}
+        <p><small>For this Live run only. Confirming does not start the equipment.</small></p>
+        <button type="submit" class="btn">Confirm workcell</button>`;
+      body.append(form);
+      if (data.task) {
+        const fields = form.elements;
+        if (fields.removal) fields.removal.onchange = () => {
+          form.querySelector("[data-clearance]").textContent = workcellClearanceWarning(data,fields.removal.checked);
+        };
+        const plan = form.querySelector("[data-plan]");
+        fields.specimens.oninput = () => {
+          const count = fields.specimens.valueAsNumber;
+          if (fields.removal) fields.removal.required = count > 1;
+          const multi = count > 1 && new Set(data.routes.map(r => r.station)).size > 1;
+          if (multi && fields.parallel.length === 1) fields.parallel.add(new Option("2","2"));
+          if (!multi) fields.parallel.length = 1;
+          status.textContent = "";
+        };
+        if (data.reviewed_schedule) {
+          const previous = data.reviewed_schedule;
+          fields.specimens.value = previous.specimens;
+          fields.specimens.oninput();
+          fields.parallel.value = String(previous.parallel_printers);
+          fields.station.value = previous.first_station;
+          status.textContent = "Previously reviewed schedule · execution is separate";
+          form.addEventListener("input", () => { status.textContent = "Changes not confirmed"; });
+        }
+        plan.onclick = async () => {
+          if (!fields.specimens.reportValidity()) return;
+          const specimens = fields.specimens.valueAsNumber;
+          status.textContent = "ORC is comparing pickup routes…";
+          plan.disabled = true;
+          const submit = form.querySelector('[type="submit"]');
+          submit.disabled = true;
+          try {
+            const choice = await request(path + "/proposal", {method:"POST", headers:{"Content-Type":"application/json"},
+              body:JSON.stringify({pending_id:pendingId, revision:data.revision, specimens})});
+            if (!form.isConnected || fields.specimens.valueAsNumber !== specimens) return;
+            fields.parallel.value = String(choice.parallel_printers);
+            fields.station.value = choice.first_station;
+            status.textContent = "ORC suggestion · review before confirming";
+          } catch (e) { if (form.isConnected) status.textContent = e.message; }
+          finally { plan.disabled = submit.disabled = false; }
+        };
+      }
+      form.onsubmit = async event => {
+        event.preventDefault();
+        const values = new FormData(form);
+        const command = {pending_id:pendingId, revision:data.revision, confirmed:true, transfer_fit_confirmed:values.has("fit")};
+        if (data.task) Object.assign(command, {specimens:Number(values.get("specimens")),
+          parallel_printers:Number(values.get("parallel")), first_station:values.get("station"),
+          removal_confirmed:values.has("removal"), empty_pan_confirmed:values.has("tare")});
+        if (data.utm) command.parameters = Object.fromEntries(
+          ["speed_mm_min","end_displacement_mm","load_range_kgf"].map(key => [key,Number(values.get(key))]));
+        const submit = form.querySelector('[type="submit"]');
+        open.disabled = submit.disabled = true;
+        try {
+          const result = await request(path, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(command)});
+          if (!result.reviewed) throw Error("Workcell review was not saved.");
+          body.replaceChildren();
+          const summary = data.task ? [command.specimens + " specimen(s)",
+            command.parallel_printers + " printer(s)", "first: " + command.first_station, "CAS net mass"] : [];
+          if (data.utm) summary.push(data.utm, command.parameters.speed_mm_min + " mm/min",
+            command.parameters.end_displacement_mm + " mm", command.parameters.load_range_kgf + " kgf");
+          const warning = workcellClearanceWarning(data,command.removal_confirmed);
+          if (warning) summary.push(warning);
+          body.textContent = summary.join(" · ");
+          status.textContent = "Workcell confirmed · 15 min. Confirm execution separately in ORC.";
+        } catch (e) {
+          status.textContent = e.message;
+        } finally {
+          open.disabled = submit.disabled = false;
+        }
+      };
+    } catch (e) {
+      status.textContent = e.message;
+    } finally {
+      open.disabled = false;
+    }
+  };
+}
+
 function renderResearchReview(state) {
   if (!researchReviewButton || !researchReviewDialog) return;
   const pending = state.pending_request;
@@ -17218,6 +17538,7 @@ function renderResearchReview(state) {
   researchReviewDialog.dataset.objectiveKey = objectiveKey;
   const visible = !window.AX4LABReplay && Boolean(gate || review || objective);
   researchReviewButton.hidden = !visible;
+  if (headerReview) headerReview.hidden = !visible;
   if (visible && review && !gate) researchReviewDialog.dataset.pendingId = pending.pending_id;
   else delete researchReviewDialog.dataset.pendingId;
   if (!visible) {
@@ -17231,6 +17552,7 @@ function renderResearchReview(state) {
   researchReviewDialog.dataset.reviewKey = key;
   const title = gate ? `Approval required · ${gate.stage}` : objective ? "Review objective change" : "Review setup and route";
   researchReviewButton.textContent = title;
+  if (headerReview) headerReview.textContent = title;
   document.getElementById("live-review-title").textContent = title;
   const content = document.getElementById("live-review-content");
   if (gate) {
@@ -17285,6 +17607,7 @@ function renderResearchReview(state) {
     ${settings ? `<h3>Configured settings</h3><dl>${settings}</dl>` : ""}
     ${measurements}<h3>Configured route</h3><p>${escapeHtml(graph.id)} · v${escapeHtml(graph.version)} · entry ${escapeHtml(graph.entry)}</p>
     <ul>${transitions}</ul><small>Graph SHA-256 <code>${escapeHtml(identity.graph_digest)}</code></small>`;
+  if (!stale && !plan && state.mode === "live") mountWorkcellReview(content, pending.pending_id);
 }
 
 function renderAttentionReportPage(session = liveLastSession) {
@@ -18458,6 +18781,7 @@ function applyPlanningSession(session, options = {}) {
         run_id: state.run_id, loop_count: state.loop_count, stage: state.stage, setup: {revision: state.setup?.revision},
         pending_request: state.pending_request, module_approval: Boolean(state.module_approval),
         route_design_stale: state.route_design_stale, route_design_activity: state.route_design_activity,
+        route_design_build: state.route_design_build,
         run_metadata: {latest_orchestration_plan: state.run_metadata?.latest_orchestration_plan}
       }};
     }
@@ -18482,9 +18806,11 @@ function applyPlanningSession(session, options = {}) {
   setCompactTextWithTitle(planningCycleLabel, cycleLabel, `Cycle: ${cycleLabel}`);
   window.AX4LABLiveFrame?.session({
     name:liveMissionTopbarLabel(state), goal:state.active_goal || state.goal, runId,
+    experiment:state.selected_experiment || metadata.runtime_graph?.experiment,
+    queue:liveQueueLabel(state.specimen_pipeline),
     mode:liveHumanizeStatus(state.mode, "—"), cycleLabel,
     cycleContract:state.run_metadata?.planning_cycle_contract,
-    currentCycle:window.ATRRuntimeCycle.current(state, running),
+    currentCycle:state.specimen_pipeline?.completed ?? window.ATRRuntimeCycle.current(state, running),
     running,
   });
   setCompactTextWithTitle(
@@ -18527,6 +18853,7 @@ function ensureLiveGraphMap() {
     if (liveMapRequest !== request || scope !== liveScopeKey()) return;
     request.pending = false;
     request.next = Date.now() + (payload ? 15000 : 3000);
+    window.ORCReview?.refreshMap?.();
     if (liveCurrentView === "graph" || (liveCurrentView === "report" && liveSelectedAgent === "orchestrator")) {
       renderActiveLiveCenterPanel(liveLastSession);
     }
@@ -18855,6 +19182,8 @@ async function sendPlanningMessage(message, fromComposer = false) {
       setChatStatus("UNSENT", "warning", error.message);
       return;
     }
+    const experiment = planningExperiment();
+    if (experiment && !attachment) body.experiment = experiment;
     attachment?.sending?.();
     const res = await fetch("/api/planning/message", {
       method: "POST",
@@ -18908,6 +19237,17 @@ async function sendPlanningMessage(message, fromComposer = false) {
   }
 }
 
+function planningExperiment() {
+  const params = new URLSearchParams(location.search);
+  if (params.has("experiment") || params.has("revision")) {
+    return {id:params.get("experiment"), revision:params.get("revision")};
+  }
+  const state = liveLastSession?.state;
+  const selected = state?.selected_experiment;
+  if (selected?.id && selected.revision) return {id:selected.id, revision:selected.revision};
+  return state?.run_metadata?.runtime_graph?.experiment;
+}
+
 function collectPlanningContextPayload() {
   return {
     goal: planningGoalInput ? planningGoalInput.value : queryGoal,
@@ -18939,12 +19279,15 @@ async function bootstrapLiveOrchestrator() {
   ]);
 
   try {
+    const body = collectPlanningContextPayload();
+    body.experiment = planningExperiment();
     const res = await fetch("/api/planning/bootstrap", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(collectPlanningContextPayload()),
+      body: JSON.stringify(body),
     });
     const data = await res.json();
+    if (!res.ok) throw Error(typeof data.detail === "string" ? data.detail : "Reload Run Control to verify this experiment.");
     applyPlanningSession(data.session || {});
     setChatStatus(data.ok ? "READY" : "ERROR", data.ok ? "idle" : "warning");
   } catch (err) {
@@ -19074,14 +19417,33 @@ async function hydrateLiveBoVisualization() {
   }
 }
 
+let planningStream = null;
+function releasePlanningEventStream() {
+  planningStream?.close();
+  planningStream = null;
+}
+
+function syncPlanningStreamVisibility() {
+  if (window.AX4LABReplay) return;
+  if (!document.hidden) connectPlanningEventStream();
+  else if (liveLastSession?.is_running === false && liveLastSession.state?.stage === "idle") {
+    // Keep a socket free for state reads during a long route POST. onopen
+    // resynchronizes from the current session, never by resending the request.
+    releasePlanningEventStream();
+  }
+}
+
 function connectPlanningEventStream() {
+  if (planningStream || window.AX4LABReplay) return;
   if (!window.EventSource) {
     markLiveStreamState("unsupported");
     return;
   }
   markLiveStreamState("connecting");
   const source = new EventSource("/api/events/stream");
+  planningStream = source;
   source.onopen = () => {
+    if (source !== planningStream) return;
     markLiveStreamState("live");
     // Fetch only the canonical planning snapshot on (re)connect, including when
     // ordinary completed-run polling is frozen. Never reconnect by replaying an action.
@@ -19091,20 +19453,23 @@ function connectPlanningEventStream() {
     }).catch(() => {});
   };
   source.addEventListener("update", (event) => {
+    if (source !== planningStream) return;
     try {
       const data = JSON.parse(event.data || "{}");
       const eventType = String(data.event_type || data.type || "");
       const eventTime = data.ts || data.timestamp || new Date().toISOString();
       markLiveStreamState("live", eventTime);
       if (eventType === "route_design_progress") {
-        const {status, session_id} = data.payload || {};
+        const {status, session_id, build} = data.payload || {};
         const projection = acceptedRouteSession;
         if (!projection || !session_id || !data.run_id || session_id !== projection.planning_session_id
             || session_id !== liveLastSession?.planning_session_id || data.run_id !== projection.state.run_id
             || data.run_id !== liveLastSession?.state?.run_id || window.AX4LABReplay
-            || !["awaiting_model", "authoring_graph", "checking_transitions", "finished"].includes(status)) return;
+            || !["awaiting_model", "authoring_graph", "streaming_graph", "checking_transitions", "revising_graph", "repairing_contract", "finished"].includes(status)) return;
         projection.state.route_design_activity = status === "finished" ? null : status;
-        renderAcceptedRoutePlanning(liveLastSession);
+        projection.state.route_design_build = status === "finished" ? null : build;
+        // On finish the old projection can still reference the previous draft.
+        if (status !== "finished") renderAcceptedRoutePlanning(liveLastSession);
         if (status === "finished" && (liveCurrentView === "graph" || window.LiveConversation?.active)) {
           refreshLiveSetupState({sessionId: session_id, runId: data.run_id}).catch(markLiveSyncError);
         }
@@ -19148,6 +19513,7 @@ function connectPlanningEventStream() {
     }
   });
   source.onerror = () => {
+    if (source !== planningStream) return;
     markLiveStreamState("error");
     setChatStatus("STREAM", "warning");
   };
@@ -19652,6 +20018,19 @@ ${sectionText}` : ""}`;
     return;
   }
   if (action === "resume_run") {
+    if (state.specimen_pipeline || state.run_metadata?.specimen_pipeline) {
+      try {
+        const review = await fetchJsonOrThrow("/api/experiments/workcell/recovery", {cache:"no-store"});
+        if (!state.run_id || review.run_id !== state.run_id || liveLastSession.state?.run_id !== state.run_id) {
+          throw Error("No matching workcell checkpoint. Refresh the run before resuming.");
+        }
+        if (review.status === "review_required") return openWorkcellRecovery(review);
+        if (review.status !== "ready") throw Error("Review the suspended workcell before resuming.");
+      } catch (err) {
+        openWorkcellRecovery(null, err.message);
+        return;
+      }
+    }
     setChatStatus("RESUME", "running");
     await recordLiveIntentEvent("runtime_command_requested", "resume_run", "Live GUI resume command requested.", { command: "resume_run" });
     const endpoint = state.run_id ? `/api/runs/${encodeURIComponent(state.run_id)}/resume` : "/api/run/resume";
@@ -19693,6 +20072,66 @@ ${sectionText}` : ""}`;
     const stage = state.stage || "idle";
     sendPlanningMessage(`현재 Live GUI에서 선택된 ${selected}와 runtime stage=${stage}의 역할, 최근 backend trace, 다음 handoff를 간단히 설명해줘.`);
   }
+}
+
+function openWorkcellRecovery(review, error = "") {
+  // Keep this separate from the auto-refreshed ORC dialog and the E-STOP controls.
+  const id = "workcell-recovery-review";
+  if (document.getElementById(id)?.open) return;
+  const dialog = document.createElement("dialog");
+  dialog.id = id;
+  dialog.setAttribute("aria-labelledby", "workcell-recovery-title");
+  dialog.innerHTML = `<header><h2 id="workcell-recovery-title">Review suspended workcell</h2>
+    <button class="btn" type="button">Close</button></header>
+    <p role="status"></p>`;
+  const status = dialog.querySelector('[role="status"]');
+  status.textContent = error || "Confirming the workcell does not resume the run.";
+  dialog.querySelector("button").onclick = () => dialog.close();
+  dialog.onclose = () => dialog.remove();
+  dialog.onkeydown = event => { if (event.key === "Escape") dialog.close(); };
+  if (review) {
+    const plan = review.schedule;
+    const trial = review.parameters;
+    const form = document.createElement("form");
+    const task = t => escapeHtml(t.task_id) + " v" + Number(t.revision);
+    form.innerHTML = `<dl>
+      <dt>Run</dt><dd>${escapeHtml(review.run_id)}</dd>
+      <dt>Specimens</dt><dd>${Number(plan.limit)} · ${review.size.map(Number).join(" × ")} mm</dd>
+      <dt>Parallel printers</dt><dd>${Number(plan.width)}</dd>
+      <dt>Transfer</dt><dd>${escapeHtml(review.devices.robot)}</dd>
+      ${plan.routes.map(r => `<dt>${escapeHtml(r.station)}</dt><dd>${escapeHtml(r.printer)} · ${escapeHtml(r.camera)}<br>${task(r.task)}</dd>`).join("")}
+      <dt>Net mass</dt><dd>CAS${review.scale_reconnected ? " · new session" : ""}</dd>
+      <dt>Test</dt><dd>${escapeHtml(review.devices.utm || "UTM")}${trial ?
+        `<br>${Number(trial.speed_mm_min)} mm/min · ${Number(trial.end_displacement_mm)} mm · ${Number(trial.load_range_kgf)} kgf` : ""}</dd>
+      <dt>Removal</dt><dd>${task(plan.removal)}</dd></dl>
+      <p><label><input type="checkbox" name="fit" required> Pickup routes and specimen fit verified</label></p>
+      <p><label><input type="checkbox" name="tare" required> Scale pan empty</label></p>
+      <p><label><input type="checkbox" name="removal" required> Collection area reserved and clear</label></p>
+      <button type="submit" class="btn primary">Confirm workcell</button>`;
+    form.onsubmit = async event => {
+      event.preventDefault();
+      const btn = form.querySelector("button");
+      if (btn.disabled || !form.reportValidity()) return;
+      btn.disabled = true;
+      const checks = new FormData(form);
+      try {
+        if (liveLastSession.state?.run_id !== review.run_id) throw Error("Run changed. Refresh and review again.");
+        const result = await fetchJsonOrThrow("/api/experiments/workcell/recovery", {
+          method:"POST", headers:{"Content-Type":"application/json"},
+          body:JSON.stringify({revision:review.revision,confirmed:true,transfer_fit_confirmed:checks.has("fit"),
+            empty_pan_confirmed:checks.has("tare"),removal_confirmed:checks.has("removal")})});
+        if (result.status !== "ready") throw Error("Workcell not confirmed.");
+        status.textContent = "Workcell confirmed. Close this review, then select Resume when ready.";
+      } catch (err) {
+        status.textContent = err.message;
+      }
+      form.remove();
+    };
+    dialog.append(form);
+  }
+  document.body.append(dialog);
+  // Non-modal so the operator can still use the emergency controls.
+  dialog.show();
 }
 
 async function runSelectedEventAction(action) {
@@ -20616,9 +21055,13 @@ async function initializeLiveGuiRuntime() {
       scheduleLiveMissionMarquee();
     }).catch?.(() => {});
   }
+  document.addEventListener("visibilitychange", syncPlanningStreamVisibility);
+  window.addEventListener("pagehide", releasePlanningEventStream);
+  window.addEventListener("pageshow", syncPlanningStreamVisibility);
   connectPlanningEventStream();
   return refreshPlanningState()
     .then((session) => {
+      if (document.hidden) syncPlanningStreamVisibility();
       window.dispatchEvent(new Event('ax4lab:live-ready'));
       return session;
     })

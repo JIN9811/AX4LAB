@@ -943,6 +943,49 @@ def test_bo_agent_uses_declared_energy_density_instead_of_composite_objective_sc
     assert prior["unit"] == "MJ/m3"
 
 
+def test_signed_objective_history_keeps_only_admissible_finite_scores() -> None:
+    state = OrchestratorState(run_id="signed", experiment_id="exp", mode=Mode.TEST, stage=Stage.BO)
+    base = {
+        "source": "analysis_agent", "parameters": {"cell_size_mm": 7.5, "wall_thickness_mm": 1.0},
+        "objective": {"metric_name": "objective_score", "direction": "maximize", "objective_hash": "sha256:h"},
+        "ok_for_bo": True, "feasible": True, "fidelity": "measured", "provenance_refs": ["fixture"],
+    }
+    state.experiment_evaluations = [
+        {**base, "observation_id": "negative", "objective_score": -1.5},
+        {**base, "observation_id": "zero", "objective_score": 0},
+        {**base, "observation_id": "blocked", "objective_score": 2, "ok_for_bo": False},
+        {**base, "observation_id": "bad", "objective_score": True},
+        {**base, "observation_id": "bad-numeric", "objective_score": float("nan")},
+        {**base, "observation_id": "trust-blocked", "objective_score": 3, "trust_score": {"gate": "block"}},
+        {**base, "observation_id": "infeasible", "objective_score": 4, "feasible": False},
+        {**base, "observation_id": "from-evaluation", "objective_score": 9,
+         "objective_evaluation": {"score": -2.0, "objective_hash": "sha256:h", "feasible": True}},
+    ]
+    accepted, _ = BOAgent.objective_observations(
+        BOAgent._prior_evaluations_from_state(state), objective_hash="sha256:h", mode=state.mode,
+    )
+    assert {row["observation_id"]: row["score"] for row in accepted} == {
+        "negative": -1.5, "zero": 0.0, "from-evaluation": -2.0,
+    }
+
+
+def test_compiled_lhs_progress_uses_only_the_current_objective():
+    state = OrchestratorState(
+        run_id="signed", experiment_id="exp", mode=Mode.TEST, stage=Stage.BO,
+        current_experiment_objective={"objective_hash": "sha256:new"},
+    )
+    point = BOAgent.initial_design_request(state)["constraints"]
+    state.experiment_evaluations.append({
+        "source": "analysis_agent", "parameters": point, "observation_id": "obs",
+        "objective": {"metric_name": "objective_score", "direction": "minimize"},
+        "ok_for_bo": True, "feasible": True, "fidelity": "measured", "provenance_refs": ["fixture"],
+        "objective_score": -3, "objective_hash": "sha256:old",
+    })
+    assert BOAgent.initial_design_request(state)["index"] == 1
+    state.experiment_evaluations[0]["objective_hash"] = "sha256:new"
+    assert BOAgent.initial_design_request(state)["index"] == 2
+
+
 def test_bo_agent_uses_declared_50pct_energy_from_analysis_handoff() -> None:
     state = OrchestratorState(
         run_id="run-energy-50pct",

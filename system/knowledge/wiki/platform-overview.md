@@ -1,5 +1,5 @@
 ---
-{"topic_id":"platform-overview","owner":"documentation","source_refs":["docs/README.md","system/modularity.md","system/runtime/three_level_control_model.md"],"source_revision":{"docs/README.md":"834dc9840143c9c416f6b43850b60ac631efd731419f938b93f166d14edcb67f","system/modularity.md":"afd77b4528d7bb360d43e0e6f40ca6fed3c3859a8b801e6a92615fae853e732d","system/runtime/three_level_control_model.md":"581b7287f2423c0cb12f40453a02eed1e92697b08e7b22265d13631d6b9e151f"},"verified_at":"2026-12-15T00:00:00+09:00","applicability":"Public AX4LAB reference: platform-overview","status":"reviewed"}
+{"topic_id":"platform-overview","owner":"documentation","source_refs":["docs/README.md","system/modularity.md","system/runtime/three_level_control_model.md"],"source_revision":{"docs/README.md":"6566a0e72402f5fdb04992794d1feb3748fce1cb1b92cb08c546771c9fb90d13","system/modularity.md":"afd77b4528d7bb360d43e0e6f40ca6fed3c3859a8b801e6a92615fae853e732d","system/runtime/three_level_control_model.md":"581b7287f2423c0cb12f40453a02eed1e92697b08e7b22265d13631d6b9e151f"},"verified_at":"2026-12-16T00:00:00+09:00","applicability":"Public AX4LAB reference: platform-overview","status":"reviewed"}
 ---
 
 # AX4LAB Platform — System Guide

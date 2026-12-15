@@ -27,6 +27,30 @@ def test_box_has_no_support_and_pending_slice_not_final_pass(tmp_path):
     assert r['checks']['bed_contact_area_mm2'] == pytest.approx(100)
 
 
+@pytest.mark.parametrize("thin", [True, False])
+def test_batched_inspection_keeps_cross_batch_wall_hits_and_global_areas(tmp_path, monkeypatch, thin):
+    from mcp_tools import mesh_quality
+    from mcp_tools.printability import assess_mesh_printability
+    path = tmp_path / 'part.stl'
+    shape = (trimesh.creation.box([10, 10, .25]) if thin else
+             trimesh.creation.revolve([[0,0],[2,0],[2,8],[8,8],[8,10],[0,10]]))
+    shape.export(path)
+    original = path.read_bytes()
+    expected = assess_mesh_printability(path, PROCESS)
+    monkeypatch.setattr(mesh_quality, 'DIRECT_FACE_LIMIT', 10)
+    monkeypatch.setattr(mesh_quality, 'FACE_BATCH_SIZE', 5)
+    got = assess_mesh_printability(path, PROCESS)
+    assert got['checks']['mesh']['inspection'] == 'batched'
+    assert got['checks']['mesh']['triangle_count'] == len(shape.faces)
+    assert got['checks']['wall']['minimum_sampled_mm'] == pytest.approx(expected['checks']['wall']['minimum_sampled_mm'])
+    assert got['checks']['wall']['sample_count'] == expected['checks']['wall']['sample_count']
+    assert got['checks']['wall']['status'] == ('fail' if thin else 'pass')
+    assert got['support_required'] == expected['support_required']
+    for key in ('bed_contact_area_mm2', 'unsupported_face_area_mm2'):
+        assert got['checks'][key] == pytest.approx(expected['checks'][key])
+    assert path.read_bytes() == original
+
+
 def test_unsupported_roof_is_reported_and_bambu_override_is_detached(tmp_path):
     from mcp_tools.printability import assess_mesh_printability
     from device_bridges.printer_fleet.slicer_profiles import support_process_profile

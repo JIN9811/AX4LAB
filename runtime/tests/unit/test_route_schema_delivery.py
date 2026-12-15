@@ -11,6 +11,50 @@ from tests.unit.test_primary_planning_backend import planning_clients
 
 
 @pytest.mark.asyncio
+async def test_live_author_publishes_only_observed_topology_before_generation_finishes(planning_clients, monkeypatch):
+    import httpx
+    from app.inverse_route import _review_with_author
+    ctx, _, _ = planning_clients
+    observed = []
+    inputs = {"source_policy": "operator_and_current_capabilities",
+              "capabilities": {"equipment": {}, "analysis": {}},
+              "roles": {"entry": "idle", "guard": "guardian", "success": "complete", "failure": "error"}}
+
+    async def progress(phase, edits=None):
+        if edits:
+            observed.append((phase, edits))
+
+    def chunk(content="", finish=None, **other):
+        event = {"model": "gemma4:31b", "id": "draft1", "choices": [
+            {"index": 0, "delta": {"content": content, **other}, "finish_reason": finish}]}
+        return ("data: " + json.dumps(event) + "\n\n").encode()
+
+    class Wire(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield chunk('{"kind":"plan","steps":[{"stage":"equip', reasoning_content="private")
+            assert not observed
+            yield chunk('ment","purpose":"private"}')
+            assert observed == [("streaming_graph", [{"op":"add_node","stage":"equipment"}])]
+            yield chunk(',{"stage":"analysis","purpose":"review"}],"graph_edit":{"title":"draft","outbound":{')
+            assert len(observed[-1][1]) == 2
+            yield chunk('"equipment":{"fallback":{"target":"analysis","reason":"private"},"cases":[]}')
+            assert observed[-1][1][-1] == {"op":"connect","source":"equipment","target":"analysis"}
+            assert "private" not in str(observed)
+            yield chunk('}}}', "length")
+            yield b'data: [DONE]\n\n'
+
+    async def wire(self, request):
+        assert json.loads(request.content)["stream"] is True
+        return httpx.Response(200, stream=Wire(), headers={"Content-Type":"text/event-stream"})
+
+    monkeypatch.setattr(httpx.MockTransport, "handle_async_request", wire)
+    with primary_planning_backend("vllm"), pytest.raises(ValueError, match="complete route response"):
+        await _review_with_author(OrchestratorAgent().propose_experiment_route, None, ctx,
+                                  "Measure SEA", inputs, None, None, 5, lambda: None, progress=progress)
+    assert len(observed) == 3
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("provider", ["vllm", "openai"])
 async def test_owner_grammar_delivery_does_not_change_ordinary_calls(planning_clients, provider):
     ctx, calls, replies = planning_clients

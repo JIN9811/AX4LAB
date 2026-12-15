@@ -66,7 +66,7 @@
       if (cell === null || density === null) return "";
       const status = String(item.status || "planned").toLowerCase();
       const index = Number(item.index || fallbackIndex + 1);
-      const label = status === "measured" ? "Measured design" : status === "designed" ? "Design complete" : status === "next" ? "Next design" : "Planned design";
+      const label = status === "pending" ? "Awaiting measurement" : status === "measured" ? "Measured design" : status === "designed" ? "Design complete" : status === "next" ? "Next design" : "Planned design";
       const title = `${label} ${index} · cell=${numberText(cell, 3)} mm · wall=${numberText(density, 4)} mm`;
       if (status === "next") {
         return `<g class="lhs-viz-next" transform="translate(${xScale(cell)} ${yScale(density)})"><line x1="-8" y1="-8" x2="8" y2="8"></line><line x1="-8" y1="8" x2="8" y2="-8"></line><title>${escapeHtml(title)}</title></g>`;

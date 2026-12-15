@@ -72,6 +72,53 @@ def _reports_serving(payload, expected: str) -> bool:
     )
 
 
+async def _read_route_stream(response, on_prefix):
+    """Reassemble one OpenAI-compatible choice; partial content is never a receipt."""
+    if 'text/event-stream' not in response.headers.get('content-type', '').lower():
+        # Some compatible servers ignore stream=true. Do not replay their reply.
+        await response.aread()
+        return response.json()
+    identity, text, finish, usage = {}, '', None, None
+    async for line in response.aiter_lines():
+        if not line or line.startswith(':'):
+            continue
+        if not line.startswith('data:'):
+            raise ValueError('Malformed route event')
+        data = line[5:].strip()
+        if data == '[DONE]':
+            break
+        event = json.loads(data)
+        if not isinstance(event, dict) or event.get('error') or event.get('mock'):
+            raise ValueError('Invalid route event')
+        for key in ('model', 'id'):
+            value = event.get(key)
+            if value and identity.setdefault(key, value) != value:
+                raise ValueError('Route event identity changed')
+        if isinstance(event.get('usage'), dict):
+            usage = event['usage']
+        choices = event.get('choices')
+        if choices == [] and usage is not None:
+            continue
+        if not isinstance(choices, list) or len(choices) != 1 or not isinstance(choices[0], dict):
+            raise ValueError('Expected one route choice')
+        choice = choices[0]
+        delta = choice.get('delta') or {}
+        if (finish is not None or choice.get('index', 0) != 0 or not isinstance(delta, dict)
+                or delta.get('refusal') or delta.get('tool_calls') or delta.get('function_call')):
+            raise ValueError('Invalid route delta')
+        part = delta.get('content') or ''
+        if not isinstance(part, str) or len(text) + len(part) > 24000:
+            raise ValueError('Invalid route content')
+        text += part
+        if '}' in part:
+            await on_prefix(text)
+        finish = choice.get('finish_reason')
+    else:
+        raise ValueError('Route stream ended before DONE')
+    return {**identity, 'usage': usage, 'choices': [
+        {'message': {'role': 'assistant', 'content': text}, 'finish_reason': finish}]}
+
+
 class VLLMBackend(BaseLLMBackend):
     """LLM backend backed by a vLLM OpenAI-compatible server."""
 
@@ -351,11 +398,14 @@ class VLLMBackend(BaseLLMBackend):
         inverse_route_schema: InverseRouteResponseSchema | None = None,
     ) -> LLMResponse:
         response_format = self._response_format_for_metadata(metadata)
+        on_prefix = None
         if inverse_route_schema is not None:
-            from agents.core.orchestrator.experiment_route import InverseRouteResponseSchema
+            from agents.core.orchestrator.experiment_route import InverseRouteResponseSchema, route_observer
             if (not isinstance(inverse_route_schema, InverseRouteResponseSchema) or not metadata
                     or metadata.get("task_type") != "orchestrator_plan" or images or reference_check is not None):
                 raise ValueError("Invalid inverse-route schema binding.")
+            if 'graph_edit' in inverse_route_schema.schema.get('properties', {}):
+                on_prefix = route_observer.get()
             # The owner supplies this session's registered vocabulary separately from the operator's text.
             response_format = {"type": "json_schema", "json_schema": {
                 "name": "ax4lab_inverse_route", "strict": True, "schema": inverse_route_schema.schema}}
@@ -375,7 +425,7 @@ class VLLMBackend(BaseLLMBackend):
 
         payload: dict[str, Any] = {
             "model": endpoint['model'] if endpoint is not None else model,
-            "stream": False,
+            "stream": on_prefix is not None,
             "temperature": 0.2,
             "messages": [
                 {"role": "system", "content": system_prompt},
@@ -411,13 +461,15 @@ class VLLMBackend(BaseLLMBackend):
                 reference_check()
             if harness_pre_send is not None:
                 harness_pre_send()
-            response = await client.post(
-                f"{base_url}/chat/completions",
-                json=payload,
-                headers=headers,
-            )
-            response.raise_for_status()
-            data = tool_request.decode_http_body(response, model=model) if tool_request is not None else response.json()
+            url = f"{base_url}/chat/completions"
+            if on_prefix is not None:
+                async with client.stream("POST", url, json=payload, headers=headers) as response:
+                    response.raise_for_status()
+                    data = await _read_route_stream(response, on_prefix)
+            else:
+                response = await client.post(url, json=payload, headers=headers)
+                response.raise_for_status()
+                data = tool_request.decode_http_body(response, model=model) if tool_request is not None else response.json()
 
         usage = data.get("usage") or {}
         if tool_request is not None and not isinstance(usage, dict):

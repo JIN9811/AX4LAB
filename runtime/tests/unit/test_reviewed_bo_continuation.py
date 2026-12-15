@@ -32,6 +32,22 @@ def test_bound_bo_preserves_fixed_control_after_geometry_realization():
     assert BOAgent._fixed_surface_space_for_state(space,state)['tpms_thickness'] == [0.4948534821341618]
 
 
+@pytest.mark.parametrize("completed", [0, 1])
+def test_fully_fixed_review_replicates_only_its_single_point(tmp_path, monkeypatch, completed):
+    c = controller(tmp_path)
+    space = approved_domain()
+    space.update(cell_size_mm=[7.0], wall_thickness_mm=[0.8])
+    state = state_for(space, c._state.run_id)
+    c._state.run_metadata.update(state.run_metadata, bo_settings={"parameter_space":space},
+        specimen_pipeline={"limit":2, "completed":completed, "items":[
+            dict(status="accepted" if completed else "printing", parameters={k:v[0] for k,v in space.items()})]})
+    bind = state.run_metadata['orchestrator_planning_boundary']['bo_setup_binding']
+    monkeypatch.setattr(setup_design_space, 'approved_bo_space', lambda *a, **k: (space, bind))
+    result = c._publish_orchestrator_design_contract({"geometry_type":"gyroid"}, cycle_index=2, total_cycles=2)
+    assert (result["cell_size_mm"], result["wall_thickness_mm"]) == (7, .8)
+    assert c._state.run_metadata["orchestrator_design_contract"]["phase"] == "fixed_replicate"
+
+
 @pytest.mark.parametrize('change',['scope','run','config','design','missing'])
 def test_stale_or_damaged_binding_cannot_rewrite_the_bo_domain(change):
     space = approved_domain()

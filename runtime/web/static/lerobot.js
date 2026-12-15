@@ -312,6 +312,7 @@ let lastBrowseKind = "any";
 let lastBrowseOptions = {};
 let lastPortCandidates = [];
 let lastConfigData = null;
+let lastIsaacState = "";
 let extraCameraKeys = [];
 let policyCatalogByValue = new Map();
 let manipulationTaskProfiles = {};
@@ -432,6 +433,7 @@ function activateLeRobotGuiTab(targetId) {
     button.classList.toggle("active", active);
     button.setAttribute("aria-selected", active ? "true" : "false");
   });
+  updateWorkspaceSummary(targetId);
   target.scrollIntoView({ block: "start" });
   target.focus({ preventScroll: true });
 }
@@ -1016,12 +1018,15 @@ async function applyBrowseSelection(path) {
 
 function applyDatasetProfileFromInspect(data) {
   const dataset = (data && data.dataset) || {};
+  if (data?.ok && dataset.path) inspectedDataset = dataset;
   const changes = [];
   const profileId = dataset.robot_profile_id || dataset.profile_id || "";
   if (profileSelect && profileId) {
     const hasProfile = Array.from(profileSelect.options || []).some((opt) => opt.value === profileId);
     if (hasProfile && profileSelect.value !== profileId) {
+      confirmLiveInput.checked = false;
       profileSelect.value = profileId;
+      if (lastConfigData) renderConfig(lastConfigData);
       changes.push(`profile=${profileId}`);
     }
   }
@@ -1033,6 +1038,7 @@ function applyDatasetProfileFromInspect(data) {
       changes.push(`pipeline=${pipelineId}`);
     }
   }
+  updateWorkflowEvidence();
   if (changes.length) {
     renderResult("dataset profile restored", {
       ok: true,
@@ -1510,7 +1516,7 @@ async function handleManipulationTaskChange() {
   }
   const taskId = selectedManipulationTaskId();
   applyManipulationTaskProfile(taskId, manipulationTaskProfiles[taskId] || defaultManipulationTaskProfile(taskId));
-  await persistManipulationTaskProfile();
+  updatePolicyEvidence();
 }
 
 function currentManipulationTaskProfile(taskId = selectedManipulationTaskId()) {
@@ -1616,10 +1622,12 @@ function applyDevicePLCStopAvailability(status = {}) {
   const available = status.connection_state === "online"
     && status.plc_layer_active === true
     && status.fast_stop_monitor?.running === true;
+  const changed = plcRolloutStopInput.disabled === available || (!available && plcRolloutStopInput.checked);
   plcRolloutStopInput.disabled = !available;
   if (!available) plcRolloutStopInput.checked = false;
   if (plcRolloutStopStatusEl) {
-    plcRolloutStopStatusEl.textContent = available ? "online" : "offline";
+    plcRolloutStopStatusEl.textContent = available ? "available" : "unavailable";
+    if (changed) updatePolicyEvidence();
   }
   return available;
 }
@@ -1645,10 +1653,8 @@ async function persistManipulationTaskProfile({ statusTarget = null, render = fa
   const save = async () => {
     try {
       const data = await postJson("/api/lerobot/manipulation-agent/config", payload);
-      if (data && data.profile && data.profile.task_profiles) {
-        manipulationTaskProfiles = { ...data.profile.task_profiles };
-      }
-      if (data && data.ok) {
+      if (data?.ok && data.profile && taskId === selectedManipulationTaskId() &&
+          JSON.stringify(currentManipulationTaskProfile()) === JSON.stringify(payload.task_profiles[taskId])) {
         manipulationProfileLoaded = true;
         applyManipulationProfile(data.profile || {}, true);
       }
@@ -1685,10 +1691,13 @@ function applyManipulationProfile(profile, force = false) {
   const taskId = MANIPULATION_TASK_PRESETS[profile.task_id] ? profile.task_id : selectedManipulationTaskId();
   setInputValue(manipulationTaskIdInput, taskId);
   const taskProfile = manipulationTaskProfiles[taskId] || profile;
+  for (const [key,item] of Object.entries(manipulationTaskProfiles)) savedInstructions.set(key,item.task_instruction);
+  savedInstructions.set(taskId,taskProfile.task_instruction);
   applyManipulationTaskProfile(taskId, taskProfile);
   if (deviceInput && profile.device) deviceInput.value = profile.device;
   if (fpsInput && profile.fps) fpsInput.value = String(profile.fps);
   if (cameraFpsInput && profile.camera_fps) cameraFpsInput.value = String(profile.camera_fps);
+  updateWorkflowEvidence();
 }
 
 async function refreshManipulationProfile({ force = false } = {}) {
@@ -1955,14 +1964,246 @@ async function postJson(url, body = {}, timeoutMs = 30000) {
   if (!res.ok) {
     return { ok: false, status: "http_error", status_code: res.status, error: data.detail || data.error || text, response: data };
   }
+  if (["failed","blocked","rejected","error"].includes(String(data?.status).toLowerCase()))
+    return {...data,ok:false};
   return data;
 }
 
-function renderResult(label, data) {
-  if (!outputEl) return;
-  outputEl.textContent = `${label}\n${JSON.stringify(data, null, 2)}`;
+const profileDrafts = new Map();
+const savedInstructions = new Map();
+let lastPreview = "", recordPending = false;
+let configKnown = false, configGeneration = 0;
+const launchPermissions = {
+  "btn-teleop-start":"allow_teleoperation","btn-record-start":"allow_recording","btn-train-start":"allow_training",
+  "btn-rollout-start":"allow_policy_rollout","btn-manipulation-run":"allow_policy_rollout",
+};
+
+function updateLaunchControls() {
+  const profile = lastConfigData?.profiles?.find(p => p.profile_id === profileSelect.value);
+  const gates = profile?.live_gate_summary || {};
+  const live = modeSelect.value === "live";
+  for (const [id,permission] of Object.entries(launchPermissions)) {
+    const button = $(id);
+    const reason = !profile || !configKnown ? "Refresh profile status." :
+      live && (gates.live_enabled === false || gates[permission] === false) ? "Live action unavailable for this profile." :
+      live && !confirmLiveInput.checked ? "Confirm live execution in Profile." : "";
+    button.disabled = Boolean(reason || button.dataset.rebotDisabled !== undefined);
+    let link = $(id + "-reason");
+    if (!link) {
+      link = document.createElement("a");
+      link.id = id + "-reason";
+      link.href = "#profile-execution";
+      link.className = "inline-panel-link";
+      button.after(link);
+      button.setAttribute("aria-describedby",id + "-evidence " + link.id);
+    }
+    link.hidden = !reason;
+    link.textContent = reason;
+  }
+}
+const portChecks = new Map();
+
+function evidence(id, text) {
+  const button = $(id);
+  if (!button) return;
+  let region = $(id + "-evidence");
+  if (!region) {
+    region = document.createElement("div");
+    region.id = id + "-evidence";
+    region.className = "workflow-evidence";
+    region.setAttribute("role", "status");
+    const row = button.closest(".button-row") || button;
+    row.before(region);
+    button.setAttribute("aria-describedby", region.id);
+  }
+  if (region.textContent !== text) region.textContent = text;
+}
+
+function updateProfileEvidence() {
+  const profile = profileSelect.value;
+  const saved = lastConfigData?.selected_profile_id || lastConfigData?.default_profile_id;
+  const native = $("lerobot-rebot-settings").dataset.profileId === profile && !!profile;
+  const pipeline = observationPipelineSelect.value;
+  const changed = profile !== saved || (native ? profileDrafts.has(profile) :
+    pipeline && pipeline !== lastConfigData?.selected_observation_pipeline_id);
+  const scope = modeSelect.value === "live" ? (confirmLiveInput.checked ? "Live confirmed" : "Live unconfirmed") : "Mode · " + modeSelect.value;
+  $("profile-evidence").textContent = [changed ? "Unsaved selection" : "Saved selection", "Selected · " + (profile || "—"),
+    "Saved · " + (saved || "Unknown"), scope, native ? "Teleop & Record" : pipeline].filter(Boolean).join("  /  ");
+  confirmLiveInput.disabled = modeSelect.value !== "live";
+  updateLaunchControls();
+}
+
+function recordForProfile() {
+  if (!sessionListKnown) return;
+  return lastSessions.findLast(session => session.workflow === "record" &&
+    session.profile_id === profileSelect.value && (!session.mode || session.mode === modeSelect.value) &&
+    session.session_id && ["RUNNING","RECORDING","READY","EPISODE_COMPLETE"].includes(String(session.status).toUpperCase()));
+}
+function updateRecordControls() {
+  const session = recordForProfile();
+  const saving = (session?.record_phase || session?.phase) === "saving";
+  for (const action of ["next","retry","finish"])
+    $("btn-record-" + action).disabled = recordPending || !session || (saving && action !== "finish");
+  const label = !sessionListKnown ? "Recording unknown · Refresh profile status." : !session
+    ? "No matching recording · Start Record to use episode controls."
+    : [session.session_id, session.status, saving ? "Saving episode" : "", session.episode_index != null ? "Episode " + session.episode_index : "",
+      recordSessionDatasetIdentifier(session)].filter(Boolean).join(" · ");
+  evidence("btn-record-next", label);
+}
+
+function deviceSummary() {
+  const id = profileSelect.value;
+  if ($("lerobot-rebot-settings").dataset.profileId === id && id) {
+    try {
+      const {robot={},teleop={},fps} = JSON.parse($("lerobot-rebot-config").value);
+      const describe = (name,arm) => [name,arm?.port, ...Object.keys(arm?.cameras || {})].filter(Boolean).join(" ");
+      return [describe("Left",robot.left_arm_config),describe("Right",robot.right_arm_config),
+        "Leader " + [teleop.type, teleop.left_arm_config?.port,teleop.right_arm_config?.port].filter(Boolean).join(" "),
+        "Cameras " + (Object.keys(robot.cameras || {}).join(", ") || "per arm"), (fps || fpsInput.value) + " FPS"].join(" · ");
+    } catch { return "Native settings · Check JSON before saving."; }
+  }
+  const devices = lastConfigData?.device_memory?.profiles?.[id]?.devices || {};
+  const checks = portChecks.get(id) || {};
+  const describe = role => {
+    const port = devices[role]?.port;
+    const check = checks[role];
+    return [role === "leader" ? "Leader" : "Follower", id.includes("omx") ? (role === "leader" ? "1–6" : "11–16") : "",
+      port || "no port",check && check.port === port ? check.status :
+        devices[role]?.source?.startsWith("id_detect") ? "ID detected · " + (devices[role].saved_at ? new Date(devices[role].saved_at).toLocaleString("en-GB") : "time unknown") :
+          "not checked"].filter(Boolean).join(" ");
+  };
+  return [describe("follower"),describe("leader"),devices.leader?.port && devices.leader.port === devices.follower?.port ? "Shared port" : "",
+    isaacMirrorEnabledInput?.checked ? "Mirror requested" : "Mirror off"].filter(Boolean).join(" · ");
+}
+function updatePolicyEvidence() {
+  const id = selectedManipulationTaskId();
+  const preset = MANIPULATION_TASK_PRESETS[id];
+  const instruction = manipulationInstructionInput.value.trim() || preset.instruction;
+  const saved = savedInstructions.get(id) || preset.instruction;
+  const source = instruction === preset.instruction
+    ? (saved === instruction ? "Task default" : "Task default · Unsaved")
+    : instruction === saved ? "Saved custom instruction" : "Unsaved instruction";
+  const plc = "PLC Stop · " + (plcRolloutStopInput.disabled ? "unavailable" : "available") +
+    " · " + (plcRolloutStopInput.checked ? "On" : "Off") + " for this run";
+  const scope = profileSelect.value + " · " + modeSelect.value;
+  const policy = manipulationPolicyFields();
+  const checkpoint = policy.policy_path || policy.policy_checkpoint_path || policy.policy_repo_id || "No checkpoint selected";
+  let change = "";
+  if (lastPreview) {
+    try { change = lastPreview === JSON.stringify(manipulationAgentPayload()) ? "Preview current" : "Changed since preview"; }
+    catch { change = "Check input before preview"; }
+  }
+  evidence("btn-manipulation-run", [scope + " · " + id + " · " + preset.source + " → " + preset.target,
+    source + " · " + instruction,
+    instruction !== preset.instruction ? "Custom text overrides the task default. Review before running." : "",checkpoint + " · " + plc,change].filter(Boolean).join("\n"));
+  const rollout = policyFields();
+  evidence("btn-rollout-start", [scope, rollout.policy_path || rollout.policy_checkpoint_path || rollout.policy_repo_id || "No checkpoint selected",
+    rolloutInstructionInput.value.trim() || DEFAULT_PI05_ROLLOUT_TASK,plc].join(" · "));
+}
+function updateWorkflowEvidence() {
+  const scope = profileSelect.value + " · " + modeSelect.value;
+  const source = splitPathOrRepo(datasetInput.value.trim());
+  const dataset = source.path || [datasetRootInput.value.replace(/\/$/,""),source.repo || lastWorkflowDefaults.dataset_repo_id].filter(Boolean).join("/");
+  const devices = deviceSummary();
+  evidence("btn-teleop-start", scope + " · " + devices);
+  evidence("btn-record-start", scope + " · " + devices + "\n" + dataset + " · " + episodesInput.value + " episodes");
+  evidence("btn-train-start", dataset + " → " + (outputDirInput.value || "Default training output"));
+  evidence("btn-dataset-visualize", (visualizationPathInput.value.trim() || dataset) + " · Episode IDs " + (episodeIndexInput.value || "0"));
+  evidence("btn-lerobot-find-ports",devices);
+  updateLaunchControls();
+  updateTrainingSources(dataset);
+  const sourcePath = visualizationPathInput.value.trim() || dataset;
+  evidence("isaac-lab-domain-mimic-pipeline",sourcePath + " → Randomize → Mimic → " +
+    (isaacLabDomainMimicRgbdInput.checked ? "RGB-D → " : "") + "Filter → HDF5 · Check Lab outputs before training.");
+  evidence("isaac-lab-generate-mimic", sourcePath +
+    "\nMimic + IL E2E · Generate trajectories, train and evaluate a policy." +
+    "\nIndividual steps · Generate trajectories, train IL or evaluate IL. Check Lab outputs before repeating a step.");
+  evidence("isaac-synthetic-build",sourcePath + " → Synthetic dataset · Inspect the source report before training.");
+  evidence("isaac-synthetic-run-mimic", sourcePath + " → Mimic runner · Check Mimic Status for trajectories.");
+  evidence("isaac-synthetic-run-rl-teacher", sourcePath + " → RL teacher · Check RL Status for policy output.");
+  evidence("btn-isaac-augment-run",sourcePath + " → Augmentation sidecar · Enable augmentation in Training sources.");
+  updateRecordControls();
+  updatePolicyEvidence();
+}
+
+const labEvidence = new Map();
+function updateTrainingSources(dataset) {
+  const matches = inspectedDataset && inspectedDataset.path === dataset;
+  const report = labEvidence.get(dataset);
+  const detail = report?.source_labels?.details || {};
+  const sources = [
+    ["Real","real",datasetIncludeRealOriginalInput,matches ? inspectedDataset.frame_count : undefined],
+    ["Isaac RGB-D","isaac-rgbd",datasetIncludeIsaacRgbdInput,detail.isaac_rgbd_render?.trainable_count],
+    ["Augmentation","isaac-augmentation",datasetIncludeIsaacAugmentationInput,detail.isaac_augmentation?.trainable_count],
+    ["Isaac Lab","isaac-lab-synthetic",datasetIncludeIsaacLabSyntheticInput,report?.synthetic_trajectory_metrics?.total?.training_row_count],
+  ];
+  const weighted = $("lerobot-fidelity-weighting-enabled-input").checked;
+  const rows = sources.map(([label,key,include,available]) => {
+    const row = document.createElement("tr");
+    const mix = $("lerobot-dataset-mix-" + key + "-weight-input");
+    const loss = $("lerobot-fidelity-" + key + "-weight-input");
+    for (const text of [label,include.checked ? "Yes" : "No",mix.value || "—",weighted ? loss.value : "Off",available ?? "Not reported"]) {
+      const cell = document.createElement("td");
+      cell.textContent = String(text);
+      row.append(cell);
+    }
+    return row;
+  });
+  $("training-inputs").replaceChildren(...rows);
+  const source = visualizationPathInput.value.trim() || dataset;
+  const features = inspectedDataset?.features;
+  const channels = source === inspectedDataset?.path && Array.isArray(features)
+    ? features.filter(f=>typeof f === "string" && f.startsWith("observation.images.")).map(f=>f.slice(19)) : [];
+  const requested = (isaacAugmentCamerasInput.value.trim() || "top,front,right").split(",").map(key=>key.trim()).filter(Boolean);
+  $("camera-mapping").textContent = "Dataset RGB · " + (channels.join(", ") || "Unverified · Inspect dataset in Rollout") +
+    " / Requested virtual channels · " + requested.map(key => key + (channels.length ? channels.includes(key) ? " (matched)" : " (no RGB match)" : "")).join(", ");
+}
+
+function reportIsaacJob(data) {
+  if (!data) return;
+  const job = data.job_id || data.job?.job_id;
+  const status = data.status || data.job?.status;
+  const summary = data.job?.summary || data.summary || {};
+  const output = data.hdf5?.output_path || data.output_dir || data.output_root || data.job?.output_dir ||
+    summary.output_root || summary.output_dir || data.manifest_path || data.job?.job_manifest_path;
+  if (!job && !status && !output) return;
+  const dataset = data.dataset_path || data.job?.dataset_path || summary.dataset_path;
+  if (dataset && data.source_labels) {
+    labEvidence.set(dataset, {source_labels:{details:data.source_labels.details},synthetic_trajectory_metrics:{total:data.synthetic_trajectory_metrics?.total}});
+    updateWorkflowEvidence();
+  }
+  const state = String(status || "Unknown").toUpperCase();
+  lastIsaacState = [job,state].filter(Boolean).join(" · ");
+  const done = ["COMPLETED","SUCCEEDED"].includes(state) && data.ok !== false;
+  if (done && output) {
+    $("isaac-last-output").textContent = ["Last successful output in this view",job,dataset,output].filter(Boolean).join(" · ");
+  }
+  const next = done ? "Review outputs before training." : data.ok === false || ["FAILED","ERROR","BLOCKED","REJECTED"].includes(state)
+    ? "Check the job report before retrying the affected step." : "Check Lab outputs for progress.";
+  $("isaac-job-evidence").textContent = [lastIsaacState,dataset,output || "Output path not reported",next].filter(Boolean).join(" · ");
+  updateWorkspaceSummary();
+}
+function commandDetail(key,value) {
+  if (/password|api.?key|token|secret|authorization|traceback|raw_response|stderr|stdout|^logs?$|^env(ironment)?$/i.test(key)) return undefined;
+  if (typeof value === "string" && /traceback|<html|bearer |(?:password|api[_-]?key|token|secret)\s*[:=]|[가-힣]/i.test(value)) return "Details omitted";
+  return value;
+}
+function renderResult(label, data, background = false) {
+  if (!outputEl || !data) return;
   rememberWorkflowSession(data);
+  if (data.session_id && data.workflow && data.status) {
+    const old = lastSessions.find(s => s.session_id === data.session_id);
+    lastSessions = [...lastSessions.filter(s => s !== old), {...old,...data}];
+    updateRecordControls();
+  }
   renderSessionBadge(data);
+  if (background || /^(dataset manage list|config error|dataset profile restore.*|.* status|.* progress)$/i.test(label)) return;
+  const failed = data.ok === false;
+  const status = failed ? "Not confirmed · Check status before retrying" :
+    data.status || (label.includes("preview") ? "Preview only" : data.ok === true ? "Accepted" : "Unconfirmed");
+  $("command-summary").textContent = [new Date().toLocaleTimeString("en-GB"),label,data.profile_id || profileSelect.value,
+    data.session_id,status].filter(Boolean).join(" · ");
+  outputEl.textContent = JSON.stringify(data, commandDetail, 2);
 }
 
 function renderSessionBadge(update) {
@@ -2036,8 +2277,8 @@ function renderIsaacMirror(data) {
 function isActiveSession(session) {
   if (!session || !session.session_id) return false;
   const status = String(session.status || "").toUpperCase();
-  const terminal = new Set(["STOPPED", "FAILED", "COMPLETED", "CANCELLED", "DATASET_COMPLETE"]);
-  if (terminal.has(status)) return false;
+  const terminal = new Set(["STOPPED", "FAILED", "COMPLETED", "CANCELLED", "DATASET_COMPLETE","CANCELED","ERROR","PREVIEW","UNKNOWN","IDLE","BLOCKED","REJECTED"]);
+  if (!status || terminal.has(status)) return false;
   return session.returncode === undefined || session.returncode === null;
 }
 
@@ -2728,12 +2969,15 @@ function setActionStatus(target, state, label, data = null) {
   if (expectedWorkflow && actualWorkflow && expectedWorkflow !== actualWorkflow) return;
   const normalized = state || "idle";
   const prefix = normalized === "ok" ? "OK" : normalized === "error" ? "ERROR" : normalized === "running" ? "RUNNING" : "IDLE";
+  el.setAttribute("role","status");
   const logTail = compactLogTail(data);
   const progressHtml = expectedWorkflow === "train" ? "" : trainingProgressHtml(data);
   const runtimeHtml = runtimeStatusHtml(data);
-  const logHtml = logTail ? `<pre class="lerobot-inline-log">${escapeHtml(logTail)}</pre>` : "";
+  const logHtml = logTail && commandDetail("text",logTail) === logTail ?
+    `<details><summary>Process log</summary><pre class="lerobot-inline-log">${escapeHtml(logTail)}</pre></details>` : "";
   el.className = `lerobot-action-status ${normalized}`;
-  el.innerHTML = `<strong>${prefix}</strong><span>${escapeHtml(label || "action")}</span><small>${escapeHtml(actionSummary(data))}</small>${runtimeHtml}${progressHtml}${logHtml}`;
+  const summary = commandDetail("text", actionSummary(data));
+  el.innerHTML = `<strong>${prefix}</strong><span>${escapeHtml(label || "action")}</span><small>${escapeHtml(summary)}</small>${runtimeHtml}${progressHtml}${logHtml}`;
 }
 
 function normalizeCameraKey(value) {
@@ -2974,7 +3218,7 @@ function renderRebotSettings(data, profile) {
     }
   }
   const stop = $("btn-record-stop");
-  if (stop) stop.textContent = native ? "Stop Record" : "Force Stop";
+  if (stop) stop.textContent = native ? "Stop this recording" : "Force stop · LeRobot processes";
   if (!native) { panel.dataset.profileId = ""; return; }
   if (panel.dataset.profileId !== profile.profile_id) {
     const settings = (data.rebot_native_settings || {})[profile.profile_id] || {};
@@ -2998,7 +3242,7 @@ function renderConfig(data) {
   }
   const profiles = data.profiles || [];
   const selected = data.selected_profile_id || data.default_profile_id || "";
-  if (confirmLiveInput && !confirmLiveInput.dataset.userEdited) confirmLiveInput.checked = true;
+  const previousProfile = profileSelect?.value;
   if (profileSelect) {
     const prior = profileSelectionInitialized ? profileSelect.value || selected : selected;
     profileSelect.innerHTML = "";
@@ -3013,7 +3257,14 @@ function renderConfig(data) {
   }
   const selectedProfileId = profileSelect ? profileSelect.value : selected;
   const profile = profiles.find((p) => p.profile_id === selectedProfileId) || profiles[0] || {};
+  if (previousProfile !== selectedProfileId) confirmLiveInput.checked = false;
   renderRebotSettings(data, profile);
+  const draft = profileDrafts.get(selectedProfileId);
+  if (draft) {
+    $("lerobot-rebot-config").value = draft.config;
+    $("lerobot-rebot-python").value = draft.python;
+  }
+  syncSectionChoices();
   const pipelineOptions = Array.isArray(data.observation_pipelines) ? data.observation_pipelines : [];
   const selectedPipeline = data.selected_observation_pipeline_id || data.default_observation_pipeline_id || "raw_depth_adapter";
   if (observationPipelineSelect) {
@@ -3075,6 +3326,9 @@ function renderConfig(data) {
   renderDeviceMemory(data);
   sessionListKnown = data.ok !== false && Array.isArray(data.sessions);
   renderSessions(data.sessions || []);
+  updateWorkspaceSummary();
+  updateProfileEvidence();
+  updateWorkflowEvidence();
   restoreActiveTrainingStatus(data.sessions || []);
 }
 
@@ -3089,17 +3343,28 @@ function restoreActiveTrainingStatus(sessions) {
 }
 
 async function refreshConfig() {
+  const generation = ++configGeneration;
   try {
     const res = await fetch("/api/lerobot/config");
     const data = await res.json();
+    if (generation !== configGeneration) return;
+    if (!res.ok || data.ok !== true) throw new Error("Config unavailable");
+    configKnown = true;
     renderConfig(data);
     await refreshPolicies();
     await refreshRolloutProfile();
     await refreshManipulationProfile();
     return data;
   } catch (err) {
+    if (generation !== configGeneration) return;
+    configKnown = false;
+    confirmLiveInput.checked = false;
+    updateLaunchControls();
     sessionListKnown = false;
-    renderResult("config error", { ok: false, error: String(err) });
+    renderSessionBadge();
+    updateRecordControls();
+    statusLabelEl.textContent = "Profile unavailable · Refresh";
+    gateLabelEl.textContent = "Live gates unknown";
     setStatusDot(statusDotEl, "warn");
     return { ok: false };
   }
@@ -3320,6 +3585,7 @@ async function runAction(label, url, payload = null, statusTarget = null, timeou
 
 function renderTeleopHandoff(message = "") {
   if (!teleopHandoffPanel || !teleopHandoffToken || !teleopHandoffRunId) return;
+  teleopHandoffPanel.hidden = false;
   teleopHandoffPanel.classList.remove("hidden");
   const context = teleopHandoffContext || {};
   teleopHandoffContextEl.innerHTML = [
@@ -3338,6 +3604,8 @@ function renderTeleopHandoff(message = "") {
 
 async function loadTeleopHandoff() {
   if (!teleopHandoffToken || !teleopHandoffRunId) return;
+  teleopHandoffPanel.hidden = false;
+  $("retry-handoff").hidden = true;
   if (modeSelect) modeSelect.value = "live";
   showWorkspaceMode();
   try {
@@ -3349,7 +3617,9 @@ async function loadTeleopHandoff() {
     renderTeleopHandoff("Start teleop, move the specimen, then click Teleop Complete.");
   } catch (error) {
     teleopHandoffPanel.classList.remove("hidden");
-    teleopHandoffStatusEl.textContent = String(error);
+    $("retry-handoff").hidden = false;
+    teleopHandoffContextEl.textContent = "Handoff unavailable or expired.";
+    teleopHandoffStatusEl.textContent = "Check the run and request a new handoff if needed.";
     teleopHandoffStatusEl.className = "lerobot-action-status error";
   }
 }
@@ -3435,9 +3705,16 @@ function startRecordStatusPolling(sessionId = "") {
   const generation = recordStatusGeneration;
   let pending = false;
   const target = $("lerobot-record-action-status");
-  const unavailable = () => setActionStatus(target, "running", "record status reconnecting", {
+  const unavailable = () => {
+    if (typeof updateRecordControls === "function") {
+      sessionListKnown = false;
+      updateRecordControls();
+      renderSessionBadge();
+    }
+    setActionStatus(target, "running", "record status reconnecting", {
     status: "Status unavailable; retrying. Recording state is not yet confirmed.",
   });
+  };
   recordStatusTimer = window.setInterval(async () => {
     if (generation !== recordStatusGeneration || pending) return;
     pending = true;
@@ -3450,7 +3727,8 @@ function startRecordStatusPolling(sessionId = "") {
       }
       const failed = String(data.status || "").toUpperCase() === "FAILED";
       setActionStatus(target, failed || !data.ok ? "error" : "ok", "record status", data);
-      renderResult("record status", data);
+      if (typeof updateRecordControls === "function") sessionListKnown = true;
+      renderResult("record status", data, true);
       syncFieldsFromWorkflowResponse(data);
       handleIsaacRgbdRenderResponse(data);
       if (!recordIsActive(data)) {
@@ -3741,16 +4019,20 @@ function renderPortCandidates(data) {
 function renderCameraTest(data) {
   if (!cameraPreviewEl) return;
   if (!data.ok) {
-    cameraPreviewEl.innerHTML = `<pre class="command-output">${JSON.stringify(data, null, 2)}</pre>`;
+    cameraPreviewEl.innerHTML = `<pre class="command-output">${escapeHtml(JSON.stringify(data, null, 2))}</pre>`;
     return;
   }
   const capture = data.capture || {};
-  const img = capture.serve_url ? `<img src="${capture.serve_url}" alt="LeRobot camera test frame" />` : "";
+  // The capture bridge returns one URL-quoted path on this local endpoint.
+  const frameUrl = capture.serve_url;
+  const localFrame = typeof frameUrl === "string" &&
+    /^\/api\/lerobot\/visualization\/file\?path=(?:[A-Za-z0-9_./~-]|%[A-Fa-f0-9]{2})+$/.test(frameUrl);
+  const img = localFrame ? `<img src="${escapeHtml(frameUrl)}" alt="LeRobot camera test frame" />` : "";
   cameraPreviewEl.innerHTML = `
     ${img}
     <div class="visual-summary">
-      <strong>${capture.path || "capture complete"}</strong>
-      <span>${data.camera_key || "camera"} · ${data.camera_port || ""} · ${capture.synthetic ? "synthetic" : "live"}</span>
+      <strong>${escapeHtml(capture.path || "capture complete")}</strong>
+      <span>${escapeHtml(data.camera_key || "camera")} · ${escapeHtml(String(data.camera_port ?? ""))} · ${capture.synthetic ? "synthetic" : "live"}</span>
     </div>
   `;
 }
@@ -3769,7 +4051,14 @@ async function runDevicePortAction(label, url, role, overrides = {}, statusTarge
   renderResult(`${label} running`, { ok: true, status: "request_sent", role });
   setActionStatus(statusTarget, "running", label, { status: "request sent" });
   try {
-    const data = await postJson(url, devicePayload(role, overrides));
+    const request = devicePayload(role, overrides);
+    const data = await postJson(url, request);
+    if (url.endsWith("/ports/detect")) {
+      const id = request.profile_id;
+      const checks = portChecks.get(id) || {};
+      checks[role] = {port:data.port || data.device?.port, status:(data.ok ? "detected " : "not confirmed ") + new Date().toLocaleTimeString("en-GB")};
+      portChecks.set(id,checks);
+    }
     renderResult(label, data);
     setActionStatus(statusTarget, data && data.ok ? "ok" : "error", label, data);
     renderPortCandidates(data);
@@ -3935,6 +4224,7 @@ function renderVisualization(data) {
 }
 
 function renderIsaacAugmentation(data) {
+  reportIsaacJob(data);
   if (!isaacAugmentationEl) return;
   renderIsaacAugmentationProgress(data);
   if (!data || !data.ok) {
@@ -4217,6 +4507,7 @@ function renderIsaacLabPreviewCards(sourceLabels) {
 }
 
 function renderIsaacSynthetic(data) {
+  reportIsaacJob(data);
   if (!isaacSyntheticOutputEl) return;
   renderIsaacSyntheticProgress(data);
   const compatibility = (data && data.compatibility) || {};
@@ -4649,7 +4940,7 @@ async function pollIsaacDomainMimicJob(jobId, basePayload, statusTarget = null) 
     latest = await postJson("/api/lerobot/isaac-lab/mimic/status", payload, 30000);
     renderIsaacDomainMimicLauncherProgress(latest);
     renderIsaacSynthetic(latest);
-    renderResult(label, latest);
+    renderResult(label, latest, true);
     if (isaacSyntheticJobIsTerminal(latest)) {
       const status = String(latest && latest.status ? latest.status : "").toUpperCase();
       if (latest && latest.ok && status === "COMPLETED") {
@@ -5395,14 +5686,110 @@ function datasetManageDeletePayload() {
   });
 }
 
+let managedSources = new Map();
+let datasetScope = "", datasetListGeneration = 0;
+let inspectedDataset;
+const managedScope = () => [datasetManageRootInput,datasetManageNamespaceInput,datasetManageDatePrefixInput].map(el => el.value.trim()).join("\n");
+
+// Match the manager's dense episode indexes, inclusive a-b and stop-exclusive a:b.
+function episodeSelection(range, total) {
+  const ids = new Set();
+  let outside = 0, duplicate = 0;
+  for (const token of (range.trim() || "all").split(/[\s,]+/)) {
+    let a = 0, b = total;
+    if (/^\d+(-\d+)?$/.test(token)) {
+      const parts = token.split("-").map(Number);
+      a = parts[0]; b = (parts[1] ?? a) + 1;
+    } else if (/^\d*:\d*$/.test(token)) {
+      const [first,last] = token.split(":");
+      a = Number(first); b = last ? Number(last) : total;
+    } else if (!/^(all|\*)$/i.test(token)) return {error:"Check range syntax."};
+    if (!Number.isSafeInteger(b) || !Number.isSafeInteger(a) || b <= a) return {error:"Select a non-empty range."};
+    outside += Math.max(0,b - Math.max(total,a));
+    for (let id=a; id<Math.min(b,total); ++id) {
+      if (ids.has(id)) ++duplicate;
+      ids.add(id);
+    }
+  }
+  return {ids,duplicate,outside};
+}
+function suggestSplit(force=false) {
+  if (!force && datasetManageSplitSpecInput.dataset.edited) return;
+  delete datasetManageSplitSpecInput.dataset.edited;
+  const total = managedSources.get(datasetManageSplitSourceInput.value)?.total_episodes || 0;
+  const cut = Math.max(1,Math.floor(total * .8));
+  datasetManageSplitSpecInput.value = !total ? "" : total === 1 ? "train=0" :
+    "train=0-" + (cut-1) + "\nval=" + cut + "-" + (total-1);
+}
+function datasetPreviews() {
+  const changed = datasetScope !== managedScope();
+  const source = input => managedSources.get(input.value);
+  for (const type of ["merge","split","delete"]) {
+    const id = "btn-dataset-manage-" + type;
+    const lines = [];
+    let error = changed ? "Refresh datasets after changing the location or filters." : "";
+    const selected = type === "merge" ? [source(datasetManageMergeSourceAInput),source(datasetManageMergeSourceBInput)]
+      : [source(type === "split" ? datasetManageSplitSourceInput : datasetManageDeleteSourceInput)];
+    if (!error && selected.some(item => !item?.total_episodes)) error = "Choose a source with episodes or refresh the list.";
+    const output = [];
+    if (!error) {
+      const payload = type === "split" ? datasetManageSplitPayload() : type === "merge" ? datasetManageMergePayload() : datasetManageDeletePayload();
+      const rows = payload.splits || payload.sources || [{episode_range:payload.delete_episode_range}];
+      if (!rows.length || type === "delete" && !payload.delete_episode_range) error = "Enter episode IDs or a range.";
+      const seen = new Set();
+      let duplicate = 0, outside = 0, sum = 0;
+      for (const [i,row] of rows.entries()) {
+        if (error) break;
+        const input = selected[type === "merge" ? i : 0];
+        const selection = episodeSelection(row.episode_range,input.total_episodes);
+        if (selection.error) {error = selection.error; break;}
+        const count = selection.ids.size;
+        outside += selection.outside;
+        duplicate += selection.duplicate;
+        sum += count;
+        if (type === "split") {
+          for (const key of selection.ids) {
+            if (seen.has(key)) ++duplicate;
+            seen.add(key);
+          }
+          const repo = input.repo_id + "_" + row.name;
+          if (output.includes(repo)) error = "Choose distinct split names.";
+          output.push(repo);
+          lines.push(repo + " · " + count + " episodes");
+        } else if (type === "delete") {
+          if (count === input.total_episodes) error = "Keep at least one episode.";
+          lines.push("Exclude " + count + " (" + row.episode_range + ") · Keep " + (input.total_episodes-count));
+          output.push(payload.output_repo_id || input.repo_id + "_compact");
+        } else lines.push(input.repo_id + " · " + count);
+      }
+      if (type === "merge") {
+        output.push(payload.output_repo_id || "Auto");
+        lines.push("Merged · " + sum + " episodes");
+      }
+      if (outside) error = outside + " outside source range.";
+      if (duplicate) lines.push(duplicate + " overlapping IDs · Check ranges.");
+      if (output.length) {
+        const existing = output.filter(repo=>managedSources.has(repo));
+        const replaces = selected.some(item => output.includes(item.repo_id));
+        if (existing.length && !payload.overwrite) error = "Output exists. Choose another name or enable backup and overwrite.";
+        lines.push("Output · " + payload.dataset_root + "/" + output.join(", ") + " · Renumbered from 0");
+        lines.push(existing.length && payload.overwrite ? "Back up and replace " + existing.join(", ") + (replaces ? " (source)" : "") : "Sources unchanged");
+      }
+    }
+    $(id).disabled = Boolean(error);
+    evidence(id,[...lines,error].filter(Boolean).join("\n"));
+  }
+}
 function datasetManagePopulateSelect(selectEl, datasets, preferred = "") {
   if (!selectEl) return;
   const current = preferred || selectEl.value;
-  selectEl.innerHTML = "";
+  selectEl.replaceChildren(new Option("Choose a dataset", ""));
   datasets.forEach((dataset) => {
     const option = document.createElement("option");
     option.value = dataset.repo_id || "";
-    option.textContent = `${dataset.repo_id || ""} (${dataset.total_episodes || 0} ep / ${dataset.total_frames || 0} frames)`;
+    option.disabled = !dataset.total_episodes;
+    option.textContent = dataset.repo_id + " (" + (dataset.total_episodes ?? "unknown") + " ep / " +
+      (dataset.total_frames ?? "unknown") + " frames)" + (/_backup(_\d+)?$/.test(dataset.repo_id) ? " · Backup" : "");
     selectEl.appendChild(option);
   });
   if (current && Array.from(selectEl.options).some((option) => option.value === current)) {
@@ -5413,19 +5800,23 @@ function datasetManagePopulateSelect(selectEl, datasets, preferred = "") {
 function datasetManageRenderList(data) {
   const datasets = Array.isArray(data && data.datasets) ? data.datasets : [];
   const suggested = data && data.suggested_repo_id ? String(data.suggested_repo_id) : "";
-  const previousMergeA = datasetManageMergeSourceAInput ? datasetManageMergeSourceAInput.value : "";
+  managedSources = new Map(datasets.map(d => [d.repo_id,d]));
+  datasetScope = managedScope();
+  const recording = currentRecordDatasetIdentifier();
+  const normal = datasets.filter(d => d.total_episodes > 0 && !/_backup(_\d+)?$/.test(d.repo_id));
+  const first = normal.find(d => d.repo_id === recording)?.repo_id || normal[0]?.repo_id || "";
+  const previousMergeA = datasetManageMergeSourceAInput.value || first;
   const previousMergeB = datasetManageMergeSourceBInput ? datasetManageMergeSourceBInput.value : "";
   if (datasetManageOutputRepoInput && suggested && !datasetManageOutputRepoInput.value.trim()) {
     datasetManageOutputRepoInput.value = suggested;
   }
   datasetManagePopulateSelect(datasetManageMergeSourceAInput, datasets, previousMergeA);
-  datasetManagePopulateSelect(datasetManageMergeSourceBInput, datasets, previousMergeB || (datasets.length >= 2 ? datasets[datasets.length - 1].repo_id : ""));
-  datasetManagePopulateSelect(datasetManageSplitSourceInput, datasets, datasetManageSplitSourceInput ? datasetManageSplitSourceInput.value : "");
-  datasetManagePopulateSelect(datasetManageDeleteSourceInput, datasets, datasetManageDeleteSourceInput ? datasetManageDeleteSourceInput.value : "");
-  if (datasetManageMergeSourceAInput && datasets.length >= 1 && !datasetManageMergeSourceAInput.value) datasetManageMergeSourceAInput.value = datasets[0].repo_id || "";
-  if (datasetManageMergeSourceBInput && datasets.length >= 2 && (!datasetManageMergeSourceBInput.value || datasetManageMergeSourceBInput.value === datasetManageMergeSourceAInput.value)) {
-    datasetManageMergeSourceBInput.value = datasets[datasets.length - 1].repo_id || "";
-  }
+  datasetManagePopulateSelect(datasetManageMergeSourceBInput, datasets, previousMergeB);
+  datasetManagePopulateSelect(datasetManageSplitSourceInput, datasets, datasetManageSplitSourceInput.value || first);
+  datasetManagePopulateSelect(datasetManageDeleteSourceInput, datasets, datasetManageDeleteSourceInput.value || first);
+  suggestSplit();
+  datasetPreviews();
+  updateWorkspaceSummary();
   if (!datasetManageListEl) return;
   if (!datasets.length) {
     datasetManageListEl.innerHTML = `<div class="lerobot-report-empty">No local datasets found.</div>`;
@@ -5434,8 +5825,8 @@ function datasetManageRenderList(data) {
   const rows = datasets.map((dataset) => `
     <tr>
       <td><code>${escapeHtml(dataset.repo_id || "")}</code></td>
-      <td>${escapeHtml(dataset.total_episodes ?? 0)}</td>
-      <td>${escapeHtml(dataset.total_frames ?? 0)}</td>
+      <td>${escapeHtml(String(dataset.total_episodes ?? "Unknown"))}</td>
+      <td>${escapeHtml(String(dataset.total_frames ?? "Unknown"))}</td>
       <td>${escapeHtml(dataset.codebase_version || "")}</td>
       <td>${escapeHtml((dataset.sidecars || []).join(", "))}</td>
     </tr>
@@ -5450,17 +5841,22 @@ function datasetManageRenderList(data) {
 }
 
 async function refreshDatasetManageList(statusTarget = null) {
+  const generation = ++datasetListGeneration;
+  syncDatasetManageRootFromLocalPaths();
+  const scope = managedScope();
   setActionStatus(statusTarget || datasetManageStatusEl, "running", "dataset list", { status: "request sent" });
   try {
     const data = await postJson("/api/lerobot/dataset-manage/list", datasetManageCommonPayload(), 60000);
+    if (generation !== datasetListGeneration || scope !== managedScope()) return;
     datasetManageRenderList(data);
-    renderResult("dataset manage list", data);
+
     setActionStatus(statusTarget || datasetManageStatusEl, data && data.ok ? "ok" : "error", "dataset list", data);
     return data;
   } catch (err) {
     const error = { ok: false, status: "request_failed", error: String(err) };
+    if (generation !== datasetListGeneration || scope !== managedScope()) return;
     datasetManageRenderList(error);
-    renderResult("dataset manage list", error);
+
     setActionStatus(statusTarget || datasetManageStatusEl, "error", "dataset list", error);
     return error;
   }
@@ -5472,7 +5868,10 @@ async function runDatasetManageAction(label, url, payload, statusTarget = null) 
     const data = await postJson(url, payload, 300000);
     renderResult(label, data);
     setActionStatus(statusTarget || datasetManageStatusEl, data && data.ok ? "ok" : "error", label, data);
-    await refreshDatasetManageList(datasetManageStatusEl);
+    if (data?.ok) {
+      await refreshDatasetManageList(datasetManageStatusEl);
+      setActionStatus(statusTarget || datasetManageStatusEl,"ok",label,data);
+    }
     return data;
   } catch (err) {
     const error = { ok: false, status: "request_failed", error: String(err) };
@@ -5484,7 +5883,17 @@ async function runDatasetManageAction(label, url, payload, statusTarget = null) 
 
 function bind(id, handler) {
   const el = $(id);
-  if (el) el.addEventListener("click", handler);
+  if (el) el.addEventListener("click", async event => {
+    if (el.getAttribute("aria-busy") === "true") return;
+    el.setAttribute("aria-busy", "true");
+    try { await handler(event); }
+    catch {
+      const status = actionStatusFromEvent(event);
+      const message = "Result unconfirmed. Check the current status before retrying.";
+      if (status) setActionStatus(status, "error", "Request", {message});
+      $("command-summary").textContent = message;
+    } finally { el.removeAttribute("aria-busy"); }
+  });
 }
 
 // A narrow workspace displays one section at a time. Keep the actual forms
@@ -5492,13 +5901,56 @@ function bind(id, handler) {
 function showWorkspaceMode() {
   $("bridge-lerobot-mode").textContent = "LeRobot · Mode: " + modeSelect.selectedOptions[0].textContent;
 }
-modeSelect.addEventListener("change", showWorkspaceMode);
+modeSelect.addEventListener("change", () => {
+  confirmLiveInput.checked = false;
+  showWorkspaceMode();
+  updateProfileEvidence();
+  updateWorkflowEvidence();
+});
 showWorkspaceMode();
 const sectionPicker = $("lerobot-section-picker");
 const sectionLinks = Array.from(document.querySelectorAll(".lerobot-quick-nav a"));
 const narrowWorkspace = window.matchMedia("(max-width: 760px)");
-function showLeRobotSection(id) {
-  const all = id === "all";
+const sectionNav = sectionPicker.closest("nav");
+let currentSection = "profile-execution";
+const supported = link => !link.classList.contains("rebot-hidden") && !$(link.hash.slice(1))?.classList.contains("rebot-hidden");
+
+function updateWorkspaceSummary(id = document.querySelector(".lerobot-tab-panel.active")?.id) {
+  const box = $("workspace-summary"), link = $("workspace-evidence");
+  const operations = id === "manipulation-operations-tab";
+  const local = id === "lerobot-main-tab";
+  box.closest("details").classList.toggle("other-workspace", !local);
+  box.hidden = local;
+  link.hidden = local;
+  if (operations) {
+    box.textContent = box.dataset.operations || "Checking services…";
+    link.href = "#service-" + (link.dataset.service || "tasks");
+    link.textContent = link.dataset.detail || "Task console";
+  } else if (!local) {
+    const datasets = id === "dataset-manage-tab";
+    link.href = datasets ? "#dataset-manage-root" : "#isaac-job-evidence";
+    link.textContent = datasets ? "Review dataset location and filters" : "Review job and output";
+    box.textContent = datasets ? "Datasets · " + (datasetManageRootInput.value || "Local root")
+      : "Isaac Lab · " + (lastIsaacState || "No job selected");
+  }
+}
+
+function focusSection(panel) {
+  const heading = panel.querySelector("h2, summary") || panel;
+  heading.tabIndex = -1;
+  heading.focus({preventScroll:true});
+  panel.style.scrollMarginTop = (sectionNav.offsetHeight + 22) + "px";
+  panel.scrollIntoView({block:"start",behavior:"instant"});
+}
+function showLeRobotSection(id, navigate = false) {
+  const available = sectionLinks.filter(supported);
+  const unavailable = id !== "all" && !available.some(link => link.hash === "#" + id);
+  if (unavailable) id = "profile-execution";
+  if (unavailable || navigate) {
+    $("section-notice").textContent = unavailable ? "This profile does not support that section. Choose another profile or section." : "";
+    if (unavailable) history.replaceState(history.state, "", "#" + id);
+  }
+  currentSection = id;
   sectionPicker.value = id;
   sectionLinks.forEach(link => {
     const panel = $(link.hash.slice(1));
@@ -5506,46 +5958,79 @@ function showLeRobotSection(id) {
     if (selected) link.setAttribute("aria-current", "location");
     else link.removeAttribute("aria-current");
     if (!panel) return;
-    panel.classList.toggle("compact-hidden", !selected && !all);
+    panel.classList.toggle("compact-hidden", !selected && id !== "all");
     if (selected && panel.tagName === "DETAILS") panel.open = true;
   });
+  if (navigate && id !== "all") focusSection($(id));
+}
+function syncSectionChoices() {
+  const options = sectionLinks.filter(supported).map(link => new Option(link.textContent,link.hash.slice(1)));
+  if (options.length + 1 !== sectionPicker.options.length)
+    sectionPicker.replaceChildren(...options,new Option("All sections","all"));
+  if ($("isaac-lab-tab-button").classList.contains("rebot-hidden") && $("isaac-lab-tab").classList.contains("active"))
+    activateLeRobotGuiTab("lerobot-main-tab");
+  showLeRobotSection(currentSection);
 }
 function showWorkspaceHash() {
   const id = location.hash.slice(1);
-  if (lerobotTabPanels.some(panel => panel.id === id)) {
+  if (id.startsWith("service-")) {
+    activateLeRobotGuiTab("manipulation-operations-tab");
+    $(id)?.focus();
+  } else if (lerobotTabPanels.some(panel => panel.id === id)) {
     activateLeRobotGuiTab(id);
+    syncSectionChoices();
+  } else if (id === "augmentation-settings" && !$("isaac-lab-tab-button").classList.contains("rebot-hidden")) {
+    activateLeRobotGuiTab("isaac-lab-tab");
+    $(id).open = true;
+    focusSection($(id));
   } else if (sectionLinks.some(link => link.hash === location.hash)) {
     activateLeRobotGuiTab("lerobot-main-tab");
-    showLeRobotSection(id);
-    if (!narrowWorkspace.matches) $(id).scrollIntoView({block:"start"});
+    showLeRobotSection(id,true);
   }
 }
+syncSectionChoices();
 for (const link of sectionLinks) {
-  sectionPicker.add(new Option(link.textContent, link.hash.slice(1)));
-  link.addEventListener("click", () => showLeRobotSection(link.hash.slice(1)));
+  link.addEventListener("click", event => {
+    event.preventDefault();
+    history.replaceState(history.state,"",link.hash);
+    showLeRobotSection(link.hash.slice(1),true);
+  });
 }
-sectionPicker.add(new Option("All sections", "all"));
-showLeRobotSection("profile-execution");
 sectionPicker.addEventListener("change", () => {
-  showLeRobotSection(sectionPicker.value);
-  const id = sectionPicker.value === "all" ? "lerobot-main-tab" : sectionPicker.value;
-  history.replaceState(history.state, "", "#" + id);
-  window.scrollTo({top:0, behavior:"instant"});
+  const id = sectionPicker.value;
+  history.replaceState(history.state, "", "#" + (id === "all" ? "lerobot-main-tab" : id));
+  showLeRobotSection(id,true);
 });
-lerobotTabButtons.forEach((button, index) => {
+let scrollScheduled = false;
+window.addEventListener("scroll", () => {
+  if (scrollScheduled || narrowWorkspace.matches || !$("lerobot-main-tab").classList.contains("active")) return;
+  scrollScheduled = true;
+  requestAnimationFrame(() => {
+    scrollScheduled = false;
+    const available = sectionLinks.filter(supported);
+    const top = sectionNav.getBoundingClientRect().bottom + 28;
+    const reached = available.filter(link => $(link.hash.slice(1)).getBoundingClientRect().top <= top);
+    const current = reached.find(link => link.hash === "#" + currentSection && $(currentSection).getBoundingClientRect().bottom > top);
+    const link = current || reached.at(-1) || available[0];
+    if (link && link.hash !== "#" + currentSection && !narrowWorkspace.matches) showLeRobotSection(link.hash.slice(1));
+  });
+},{passive:true});
+lerobotTabButtons.forEach(button => {
   button.addEventListener("click", () => {
     const id = button.dataset.lerobotTabTarget || "lerobot-main-tab";
     activateLeRobotGuiTab(id);
+    if (id === "lerobot-main-tab") showLeRobotSection(currentSection,true);
     history.replaceState(history.state, "", "#" + id);
   });
   button.addEventListener("keydown", event => {
-    const count = lerobotTabButtons.length;
+    const visible = Array.from(lerobotTabButtons).filter(tab => !tab.classList.contains("rebot-hidden"));
+    const index = visible.indexOf(button), count = visible.length;
     if (event.altKey || event.ctrlKey || event.metaKey) return;
     const next = {ArrowLeft:(index+count-1)%count, ArrowRight:(index+1)%count, Home:0, End:count-1}[event.key];
     if (next === undefined) return;
     event.preventDefault();
-    lerobotTabButtons[next].click();
-    lerobotTabButtons[next].focus({preventScroll:true});
+    visible[next].click();
+    visible[next].focus({preventScroll:true});
   });
 });
 window.addEventListener("hashchange", showWorkspaceHash);
@@ -5570,24 +6055,27 @@ bind("btn-lerobot-refresh", async (event) => {
 });
 bind("btn-lerobot-save-profile", async (event) => {
   const statusTarget = actionStatusFromEvent(event);
-  setActionStatus(statusTarget, "running", "config saved", { status: "request sent" });
+  setActionStatus(statusTarget, "running", "Save profile", { status: "request sent" });
   let nativeSettings;
   if (["rebot_b601_rs", "rebot_b601_rs_quest"].includes(profileSelect.value)) {
     try {
       nativeSettings = { python: $("lerobot-rebot-python").value.trim(), config: JSON.parse($("lerobot-rebot-config").value) };
     } catch (err) {
-      setActionStatus(statusTarget, "error", "config saved", { message: `Invalid native configuration: ${err.message}` });
+      setActionStatus(statusTarget, "error", "Save profile", { message: `Invalid native configuration: ${err.message}` });
       return;
     }
   }
+  const submittedProfile = profileSelect.value;
+  const submittedDraft = profileDrafts.get(submittedProfile);
   const data = await postJson("/api/lerobot/config", {
     ...(nativeSettings ? { native_settings: nativeSettings } : {}),
     profile_id: profileSelect ? profileSelect.value : "",
     observation_pipeline_id: observationPipelineSelect ? observationPipelineSelect.value : "raw_depth_adapter",
     mode: modeSelect ? modeSelect.value : "test",
   });
-  renderResult("config saved", data);
-  setActionStatus(statusTarget, data && data.ok ? "ok" : "error", "config saved", data);
+  if (data?.ok && submittedDraft === profileDrafts.get(submittedProfile)) profileDrafts.delete(submittedProfile);
+  renderResult("Save profile", data);
+  setActionStatus(statusTarget, data && data.ok ? "ok" : "error", "Save profile", data);
   await refreshConfig();
 });
 bind("btn-lerobot-validate", (event) => runAction("profile validate", "/api/lerobot/profiles/validate", null, actionStatusFromEvent(event)));
@@ -5740,7 +6228,14 @@ document.addEventListener("click", (event) => {
 
 bind("btn-record-start", (event) => runAction("record start", "/api/lerobot/record/start", recordPayload(), actionStatusFromEvent(event)));
 async function runRecordControl(label, action, event) {
-  return runAction(label, "/api/lerobot/record/control", sessionPayload("record", { action }), actionStatusFromEvent(event));
+  if (action === "stop") return runAction(label, "/api/lerobot/record/control", sessionPayload("record", {action}), actionStatusFromEvent(event));
+  const session = recordForProfile();
+  if (!session || recordPending) return;
+  recordPending = true;
+  updateRecordControls();
+  try {
+    return await runAction(label, "/api/lerobot/record/control", sessionPayload("record", { action, session_id: session.session_id }), actionStatusFromEvent(event));
+  } finally { recordPending = false; updateRecordControls(); }
 }
 
 bind("btn-record-stop", (event) => runRecordControl("record force stop", "stop", event));
@@ -5815,6 +6310,8 @@ bind("btn-manipulation-save", async (event) => {
 bind("btn-manipulation-test", (event) => runAction("manipulation agent test", "/api/lerobot/manipulation-agent/test", manipulationAgentPayload(), actionStatusFromEvent(event), 300000));
 bind("btn-manipulation-preview", (event) => {
   const payload = manipulationAgentPayload();
+  lastPreview = JSON.stringify(payload);
+  updatePolicyEvidence();
   renderResult("manipulation agent payload preview", payload);
   setActionStatus(actionStatusFromEvent(event), "ok", "manipulation preview", { status: "payload generated", payload });
 });
@@ -5905,6 +6402,24 @@ bind("btn-dataset-visualize-stop", async (event) => {
   renderVisualizationSession(data);
 });
 bind("btn-dataset-preview", (event) => previewDataset(actionStatusFromEvent(event)));
+datasetManageSplitSpecInput.addEventListener("input", () => {datasetManageSplitSpecInput.dataset.edited = "1";});
+datasetManageSplitSourceInput.addEventListener("change", () => {suggestSplit(); datasetPreviews();});
+$("dataset-manage-tab").addEventListener("input",datasetPreviews);
+bind("suggest-dataset-split", () => {suggestSplit(true);datasetPreviews();});
+bind("use-recording-dataset", async () => {
+  const repo = currentRecordDatasetIdentifier();
+  syncDatasetManageRootFromLocalPaths(true);
+  datasetManageNamespaceInput.value = repo?.split("/")[0] || "";
+  datasetManageDatePrefixInput.value = "";
+  await refreshDatasetManageList(datasetManageStatusEl);
+  if (!managedSources.get(repo)?.total_episodes) {
+    datasetManageStatusEl.textContent = "Recording dataset unavailable or empty. Check Local Paths.";
+    return;
+  }
+  for (const select of [datasetManageMergeSourceAInput,datasetManageSplitSourceInput,datasetManageDeleteSourceInput]) select.value = repo;
+  suggestSplit();
+  datasetPreviews();
+});
 bind("btn-dataset-manage-refresh", (event) => refreshDatasetManageList(actionStatusFromEvent(event)));
 bind("btn-dataset-manage-merge", (event) => {
   return runDatasetManageAction("dataset merge", "/api/lerobot/dataset-manage/merge", datasetManageMergePayload(), actionStatusFromEvent(event));
@@ -5916,7 +6431,26 @@ bind("btn-dataset-manage-delete", (event) => {
   return runDatasetManageAction("dataset delete compact", "/api/lerobot/dataset-manage/delete", datasetManageDeletePayload(), actionStatusFromEvent(event));
 });
 
-if (profileSelect) profileSelect.addEventListener("change", refreshConfig);
+bind("retry-handoff", loadTeleopHandoff);
+bind("reset-task-instruction", () => {
+  manipulationInstructionInput.value = MANIPULATION_TASK_PRESETS[selectedManipulationTaskId()].instruction;
+  updatePolicyEvidence();
+});
+for (const input of [$("lerobot-rebot-config"), $("lerobot-rebot-python")]) {
+  input.addEventListener("input", () => {
+    profileDrafts.set(profileSelect.value, {config:$("lerobot-rebot-config").value, python:$("lerobot-rebot-python").value});
+    confirmLiveInput.checked = false;
+  });
+}
+document.querySelector(".lerobot-page").addEventListener("input", () => {
+  updateProfileEvidence();
+  updateWorkflowEvidence();
+});
+if (profileSelect) profileSelect.addEventListener("change", () => {
+  confirmLiveInput.checked = false;
+  if (lastConfigData) renderConfig(lastConfigData);
+  refreshConfig();
+});
 if (policyTypeInput) policyTypeInput.addEventListener("change", () => {
   applyPolicyTypeDefaults();
   syncTrainNamingFromDataset({ policyChanged: true });
@@ -6041,8 +6575,7 @@ applyManipulationTaskProfile(selectedManipulationTaskId(), defaultManipulationTa
 applyPolicyTypeDefaults();
 syncRolloutPolicyOptions();
 syncManipulationPolicyOptions();
-refreshConfig();
-refreshDatasetManageList(datasetManageStatusEl);
+refreshConfig().then(() => refreshDatasetManageList(datasetManageStatusEl));
 refreshWandbLocalApiKeyStatus();
 restoreIsaacDomainMimicPipelineStatus();
 refreshDevicePLCStopAvailability();

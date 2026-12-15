@@ -1,4 +1,6 @@
 """Scientific route proposal contract for the registered OrchestratorAgent and Live review."""
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from hashlib import sha256
 import json
@@ -6,6 +8,7 @@ import re
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
+from pydantic_core import from_json
 
 from backends.llm_backend import LLMResponse
 from graphs.agent_edits import GraphEditProgram
@@ -383,6 +386,68 @@ def uses_authored_table(inputs):
     return (inputs.get("source_policy") == "operator_and_current_capabilities"
             and {"entry", "guard", "success"} <= inputs.get("roles", {}).keys()
             and bool(inputs.get("capabilities")))
+
+
+route_observer = ContextVar("live_route_observer", default=None)
+
+
+def _visible_route_edits(prefix, inputs):
+    """Project typed declarations only. Never infer a connection from two visits."""
+    doc = from_json(prefix[:prefix.rfind('}') + 1], allow_partial=True)
+    if not isinstance(doc, dict) or doc.get('kind') != 'plan':
+        return []
+    graph = doc.get('graph_edit') or {}
+    if not isinstance(graph, dict):
+        return []
+    steps, extras = doc.get('steps', []), graph.get('extra_stages', [])
+    if not isinstance(steps, list) or not isinstance(extras, list):
+        return []
+    fixed = set(inputs['roles'].values())
+    stages = {}
+    for item in steps + extras:
+        if not isinstance(item, dict) or not item.get('purpose'):
+            continue
+        step = Step.model_validate(item)
+        if step.stage in inputs['capabilities'] and step.stage not in fixed:
+            stages.setdefault(step.stage, step.purpose)
+    edits = [{'op': 'add_node', 'stage': name} for name in stages]
+    outbound = graph.get('outbound')
+    if isinstance(outbound, dict):
+        from agents.core.orchestrator.route_table import expand_table
+        for source, group in outbound.items():
+            # Reuse the same stage, signal and fallback checks as the final compiler.
+            # The last group can still be split across provider chunks.
+            try:
+                program = expand_table({'title':'preview','outbound':{source: group}},
+                    [{'stage':name,'purpose':purpose} for name,purpose in stages.items()],
+                    inputs, review_incomplete=True)
+            except ValueError:
+                continue
+            edits.extend({k:v for k,v in row.items() if k in ('op','source','target','when')}
+                         for row in program['actions'] if row['op'] == 'connect')
+    return edits if len(edits) <= 96 else []
+
+
+@contextmanager
+def observe_route_build(inputs, progress):
+    """Only this Live proposal receives provisional snapshots, never sibling calls."""
+    previous = []
+
+    async def observe(prefix):
+        nonlocal previous
+        try:
+            edits = _visible_route_edits(prefix, inputs)
+        except (ValueError, TypeError, KeyError):
+            return  # An incomplete object never changes the last usable preview.
+        if edits and edits != previous:
+            previous = edits
+            await progress("streaming_graph", edits)
+
+    token = route_observer.set(observe if progress and uses_authored_table(inputs) else None)
+    try:
+        yield
+    finally:
+        route_observer.reset(token)
 
 
 def author_response_schema(inputs):

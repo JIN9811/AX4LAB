@@ -78,6 +78,12 @@ def inventory(controller, *, include_studies=True, include_measurement_plan=Fals
     root = controller._paths.runtime_root / "graphs"
     names = sorted(controller._deps.agent_registry.names())
     installed = review_catalog.config_items(root / "configs", "atr_closed_loop")
+    selected = getattr(controller, "_experiment_selection", None)
+    if selected and selected["id"] not in {item[0] for item in installed}:
+        active_graph = controller._active_graph_config()
+        if not active_graph or active_graph.id != selected["id"]:
+            raise ValueError("Selected experiment is unavailable.")
+        installed = [(active_graph.id, controller._active_graph_config_path, active_graph), *installed]
     configs, choices = {}, []
     ids = Counter(key for key, _, _ in installed)
     for key, _, graph in installed:

@@ -177,6 +177,7 @@ def _best_nonduplicate_candidate(
     fixed_features: Sequence[Mapping[int, float]],
     random_seed: int,
     raw_samples: int,
+    pending: Any = None,
 ) -> tuple[Any, Any]:
     """Rescore a deterministic mixed-space pool after an optimizer duplicate.
 
@@ -217,7 +218,12 @@ def _best_nonduplicate_candidate(
             failure_code="BOTORCH_ACQUISITION_NONFINITE",
         )
     finite_indexes = torch.nonzero(finite, as_tuple=False).reshape(-1)
-    best_index = finite_indexes[torch.argmax(acquisition_values[finite])]
+    merit = acquisition_values[finite]
+    if pending is not None:
+        d = torch.cdist(available[finite], pending).amin(dim=1)
+        span = (merit.max() - merit.min()).clamp_min(torch.finfo(merit.dtype).eps)
+        merit = merit - span * torch.exp(-0.5 * (d / .08).square())
+    best_index = finite_indexes[torch.argmax(merit)]
     return available[best_index].reshape(1, -1), acquisition_values[best_index].reshape(1)
 
 
@@ -490,6 +496,7 @@ def propose_next(
     fit_max_iter: int = 50,
     projection_candidate: Mapping[str, Any] | None = None,
     report_only: bool = False,
+    pending: Sequence[Mapping[str, Any]] = (),
 ) -> BoTorchProposal:
     """Fit a SingleTaskGP and directly optimize one next mixed-space candidate."""
     from utils.compute_pool import compute_enabled, compute_sync
@@ -502,7 +509,7 @@ def propose_next(
             'objective_direction': objective_direction, 'random_seed': random_seed,
             'kappa': kappa, 'num_restarts': num_restarts, 'raw_samples': raw_samples,
             'optimizer_timeout_s': optimizer_timeout_s, 'fit_max_iter': fit_max_iter,
-            'projection_candidate': projection_candidate})
+            'projection_candidate': projection_candidate, 'pending': list(pending)})
         return BoTorchProposal(**result)
     if not is_available():
         raise BoTorchBackendError(
@@ -609,11 +616,20 @@ def propose_next(
             )
         else:
             candidate_tensor, acquisition_value = optimize_acqf(**optimizer_kwargs)
-        duplicate_replaced = _matches_observed_vector(candidate_tensor, train_x)
-        if duplicate_replaced:
+        # Penalize nearby open jobs in the normalized search space without
+        # conditioning the GP on unobserved outcomes or changing its report.
+        excluded = train_x
+        if pending:
+            busy = train_x.new_tensor([parameter_space.encode(p) for p in pending])
+            excluded = torch.cat([train_x, busy])
+            model_info["pending_count"] = len(pending)
+        duplicate_replaced = _matches_observed_vector(candidate_tensor, excluded)
+        near_pending = pending and _matches_observed_vector(candidate_tensor, busy, tolerance=.08)
+        if duplicate_replaced or near_pending:
             candidate_tensor, acquisition_value = _best_nonduplicate_candidate(
                 acquisition_function=acq_function,
-                observed=train_x,
+                observed=excluded,
+                pending=busy if pending else None,
                 dimension_count=parameter_space.active_dimension_count,
                 fixed_features=fixed_features,
                 random_seed=random_seed,

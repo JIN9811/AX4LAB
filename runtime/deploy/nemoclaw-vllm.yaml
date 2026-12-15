@@ -22,11 +22,14 @@ spec:
         app: vllm-gemma4-31b
     spec:
       runtimeClassName: nvidia
+      automountServiceAccountToken: false
       enableServiceLinks: false
       containers:
         - name: vllm
           image: vllm/vllm-openai:v0.21.0-cu129-ubuntu2404
           imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
           args:
             - --model
             - nvidia/Gemma-4-31B-IT-NVFP4
@@ -61,8 +64,6 @@ spec:
               value: /root/.cache/huggingface
             - name: VLLM_CACHE_ROOT
               value: /root/.cache/vllm
-            - name: VLLM_SERVER_DEV_MODE
-              value: "1"
             - name: VLLM_NVFP4_GEMM_BACKEND
               value: marlin
             - name: NVIDIA_VISIBLE_DEVICES
@@ -109,18 +110,3 @@ spec:
       port: 8000
       targetPort: http
       nodePort: 31001
----
-apiVersion: v1
-kind: Service
-metadata:
-  name: vllm-gemma4-e2b
-  namespace: nemoclaw-vllm
-spec:
-  type: NodePort
-  selector:
-    app: vllm-gemma4-e2b
-  ports:
-    - name: http
-      port: 8000
-      targetPort: http
-      nodePort: 31003

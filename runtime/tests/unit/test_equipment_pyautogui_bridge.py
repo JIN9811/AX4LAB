@@ -554,6 +554,91 @@ def test_requested_bridge_id_resolves_exact_candidate_without_changing_selection
     assert bridge.load_connection_memory()["selected_candidate"] == "worker-a"
 
 
+def test_artifact_pull_stays_on_post_worker_and_preserves_same_named_evidence(tmp_path, monkeypatch):
+    bridge = _bridge(tmp_path, mode="live", allow_live=True)
+    memory = {"selected_candidate": "a", "candidates": {
+        key: {"bridge_url": f"http://{key}.invalid:8765", "internal_key": f"test-key-{key}"}
+        for key in ("a", "b")}}
+    bridge._write_connection_memory(memory)
+    requests = []
+
+    def endpoint(request):
+        worker = request.url.host[0]
+        requests.append((request.url.host, request.url.path, request.headers["X-Bridge-Token"]))
+        if request.method == "POST":
+            assert b"test-key-" not in request.content
+            # A saved alias can be edited while Windows is still executing.
+            if worker == "b":
+                memory["candidates"]["b"] = memory["candidates"]["a"]
+                bridge._write_connection_memory(memory)
+            return httpx.Response(200, json={"ok": True, "run_id": "shared", "bridge_host": "stale.invalid",
+                                             "bridge_url": "http://stale.invalid:8765", "output_artifacts": [
+                {"kind": "utm_csv", "artifact_id": "csv", "filename": "data.csv"},
+                {"kind": "screen_png", "artifact_id": "screen", "filename": "before.png"}]})
+        content = ("time_s,displacement_mm,force_N\n0,0,0\n1,1," + ("2" if worker == "b" else "1") + "\n"
+                   if request.url.path == "/artifacts/csv" else f"screen-{worker}")
+        return httpx.Response(200, json={"ok": True, "content_text": content})
+
+    original = httpx.Client
+    monkeypatch.setattr(httpx, "Client", lambda **kw: original(transport=httpx.MockTransport(endpoint), **kw))
+    first = bridge.run({"runtime_mode": "live", "program_id": "program1", "bridge_id": "b",
+                        "token": "test-key-input", "internal_key": "test-key-input"})
+    second = bridge.run({"runtime_mode": "live", "program_id": "program1", "candidate_alias": "a"})
+    assert requests == [(f"{key}.invalid", path, f"test-key-{key}") for key in ("b", "a")
+                        for path in ("/execute", "/artifacts/csv", "/artifacts/screen")]
+    assert first["bridge_host"] == "b.invalid" and second["bridge_host"] == "a.invalid"
+    for result, force, key in ((first, "2", "b"), (second, "1", "a")):
+        assert Path(result["result_file"]).read_text().endswith(f"1,1,{force}\n")
+        assert Path(result["artifact_pull"]["screen_artifact_paths"][0]).read_text() == f"screen-{key}"
+        assert "test-key-" not in json.dumps(result)
+
+
+def test_explicit_candidate_never_borrows_flat_or_environment_token(tmp_path, monkeypatch):
+    bridge = _bridge(tmp_path, mode="live", allow_live=True)
+    monkeypatch.setenv(bridge.config.token_env, "other-worker-key")
+    bridge._write_connection_memory({"token": "legacy-key", "candidates": {
+        "b": {"bridge_url": "http://b.invalid:8765"}}})
+    failure = bridge._live_precheck(require_execute=True, payload={"bridge_id": "b"})
+    assert failure and failure["failure_code"] == "PYAUTOGUI_TOKEN_REQUIRED"
+    bridge.config.token_env = ""  # Applied profiles disable legacy env credentials.
+    failure = bridge._live_precheck(require_execute=True, payload={"bridge_id": "b"})
+    assert failure and failure["failure_code"] == "PYAUTOGUI_TOKEN_REQUIRED"
+
+
+def test_direct_run_uses_the_connection_that_passed_execution_precheck(tmp_path, monkeypatch):
+    bridge = _bridge(tmp_path, mode="live")
+    bridge.save_connection({"candidate_alias": "lab", "host": "10.0.0.1", "internal_key": "first-key"})
+    validate = bridge._validate_sequence_payload
+    def change_while_validating(payload):
+        bridge.save_connection({"candidate_alias": "lab", "host": "10.0.0.2", "internal_key": "second-key",
+                                "allow_live_execute": False})
+        return validate(payload)
+    monkeypatch.setattr(bridge, "_validate_sequence_payload", change_while_validating)
+    requests = []
+    def endpoint(request):
+        requests.append((request.url.host, request.headers["X-Bridge-Token"]))
+        return httpx.Response(200, json={"ok": True})
+    original = httpx.Client
+    monkeypatch.setattr(httpx, "Client", lambda **kw: original(transport=httpx.MockTransport(endpoint), **kw))
+    payload = {"runtime_mode": "live", "bridge_id": "lab", "program_id": "program1"}
+    assert bridge.run(payload)["ok"]
+    assert requests == [("10.0.0.1", "first-key")]
+    assert bridge.run(payload)["failure_code"] == "PYAUTOGUI_LIVE_EXECUTION_BLOCKED"
+
+
+def test_retargeting_an_alias_or_environment_url_never_forwards_saved_credentials(tmp_path, monkeypatch):
+    bridge = _bridge(tmp_path, mode="live")
+    bridge.save_connection({"candidate_alias": "lab", "host": "10.0.0.1", "internal_key": "old-secret"})
+    monkeypatch.setenv(bridge.config.bridge_url_env, "http://10.0.0.2:8765")
+    monkeypatch.setenv(bridge.config.token_env, "env-key")
+    assert bridge._headers()["X-Bridge-Token"] == "env-key"
+    assert bridge._live_precheck(require_execute=True)["failure_code"] == "PYAUTOGUI_LIVE_EXECUTION_BLOCKED"
+    assert bridge._headers({"bridge_id": "lab"})["X-Bridge-Token"] == "old-secret"
+    changed = bridge.save_connection({"candidate_alias": "lab", "host": "10.0.0.2"})
+    assert changed.get("failure_code") == "PYAUTOGUI_TOKEN_REQUIRED"
+    assert bridge._bridge_url({"bridge_id": "lab"}) == "http://10.0.0.1:8765"
+
+
 def test_unknown_requested_bridge_id_is_blocked_instead_of_using_selected_candidate(tmp_path: Path) -> None:
     bridge = _bridge(tmp_path, mode="live", allow_live=True)
     bridge.config.connection_memory_path.write_text(
@@ -1028,6 +1113,7 @@ def test_pair_connection_rejects_public_or_credentialed_bridge_urls(tmp_path: Pa
 
     assert public["failure_code"] == "PYAUTOGUI_BRIDGE_URL_NOT_PRIVATE"
     assert credentialed["failure_code"] == "PYAUTOGUI_BRIDGE_URL_INVALID"
+    assert "user:pass" not in json.dumps(credentialed)
 
 
 def test_save_local_candidate_preserves_platform_metadata_without_selecting(tmp_path: Path) -> None:
@@ -1829,6 +1915,23 @@ def test_simulator_health_exposes_bridge_audit_paths(tmp_path: Path) -> None:
     assert response["artifacts"]["request_log"].endswith("bridge_requests.jsonl")
     assert response["locator_root"].endswith("simulated_locators")
     assert response["utm_export_root"].endswith("simulated_utm_exports")
+
+
+@pytest.mark.parametrize("mode", ["test", "live"])
+def test_request_log_omits_legacy_command_and_credentials(tmp_path, monkeypatch, mode):
+    bridge = _bridge(tmp_path, mode=mode)
+    event = {"path": "/execute", "auth_ok": True, "token_header_present": True,
+             "command_preview": "run --token legacy-secret", "metadata": {"internal_key": "legacy-secret"}}
+    if mode == "live":
+        monkeypatch.setenv(bridge.config.bridge_url_env, "http://worker.invalid")
+        monkeypatch.setenv(bridge.config.token_env, "test-key")
+        monkeypatch.setattr(bridge, "_live_get", lambda *_: {"ok": True, "events": [event]})
+    else:
+        bridge.config.artifact_dir.mkdir(parents=True)
+        (bridge.config.artifact_dir / "bridge_requests.jsonl").write_text(json.dumps(event))
+    result = bridge.request_log({"runtime_mode": mode})
+    assert result["events"][0]["token_header_present"] is True
+    assert "legacy-secret" not in json.dumps(result)
 
 
 def test_request_log_simulator_returns_recent_events_without_token_requirement(tmp_path: Path) -> None:

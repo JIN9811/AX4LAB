@@ -114,7 +114,7 @@
       if (block.source_blocks.some(b=>shortStatus(b)==='Needs attention')) return 'Needs attention';
       return Object.entries(block.current_run_values).some(([k,v])=>JSON.stringify(v)!==JSON.stringify(block.draft_values[k])) ? 'Differs from run' : 'Saved inputs';
     }
-    if (block.package_summary) return block.active ? 'Bound' : 'Not bound';
+    if (block.package_summary) return block.active ? 'Bound' : block.selected ? 'Selected' : 'Not bound';
     if (block.active === false) return 'Inactive';
     if (['failed','invalid','blocked'].includes(block.validation_status) || ['failed','blocked','rejected','partial','unknown'].includes(block.application_status)) return 'Needs attention';
     if (block.application_status === 'applying') return 'Applying';
@@ -297,6 +297,18 @@
     setText(view.notice, callbacks.notice || ''); view.notice.hidden = !callbacks.notice;
     const ids = new Set();
     const blocks = [...groupedBlocks(snapshot)];
+    const step = snapshot?.workcell;
+    if (step?.operation && step.status) {
+      const values = {operation:step.operation, status:step.status};
+      if (step.specimen_id) values.specimen = step.specimen_id;
+      if (step.resources?.length) values.reserved = step.resources.join(", ");
+      if (step.reason) values.reason = step.reason;
+      if (step.released) values.fixture = "Released after verification";
+      const fields = Object.entries(values).map(([key,value])=>({key,value,owner:"Workcell"}));
+      blocks.unshift({block_id:"__workcell__", title:"Workcell · "+step.status, revision:0,
+        active:true, editable:false, live_fields:fields, effective_values:fields,
+        owners:["Workcell"], readonly_reason:"Last recorded step"});
+    }
     const presentation = callbacks.presentation;
     if (presentation?.fields?.length) {
       const title = {run:'Current run',recorded:'Recorded setup',preview:'Setup preview'}[presentation.source];
@@ -307,12 +319,17 @@
     if (callbacks.graph !== undefined) {
       const graph = callbacks.graph || {};
       const pkg = graph.metadata && graph.metadata.experimental_package;
-      const bound = Boolean(pkg && pkg.id && pkg.version);
-      blocks.unshift({block_id:'__experimental_package__', title:'Experimental Package',
+      const installed = !pkg && graph.id && graph.name && graph.version;
+      const bound = Boolean(installed || (pkg && pkg.id && pkg.version));
+      const selected = callbacks.selection;
+      blocks.unshift({block_id:'__experimental_package__', title:selected?.name || 'Experimental Package', selected:!!selected,
         revision:0, package_summary:true, active:bound, editable:false,
         readonly_reason:'Composition follows the active orchestration plan. Configure packages in Runtime IDE.',
-        draft_values:bound ? {package:pkg.display_name || pkg.id, package_id:pkg.id,
-          version:pkg.version, orchestration_plan:graph.name || graph.id} : {package:'Not bound',
+        draft_values:installed ? {package:graph.name, package_id:graph.id,version:graph.version,orchestration_plan:graph.id}
+          : bound ? {package:pkg.display_name || pkg.id, package_id:pkg.id,
+          version:pkg.version, orchestration_plan:graph.name || graph.id} : selected ? {
+          package_id:selected.id, revision:selected.revision || 'Installed', orchestration_plan:selected.name
+          } : {package:'Not bound',
           orchestration_plan:graph.name || graph.id || 'Not bound'},
         owners:[], agreement_status:'unknown', application_status:'not_applied'});
     }

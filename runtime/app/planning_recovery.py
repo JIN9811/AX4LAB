@@ -60,7 +60,7 @@ def _replace(controller, status, fields=None, *, explicit_reset=False):
         if status == "writing" and old.get("status") == "closed" and old.get("session_id") == controller._planning_session_id:
             raise ResearchRecoveryConflict("The prior research decision is closed.")
         if status == "writing" and old.get("status") == "ready" and getattr(controller, "_restored_research_pending_id", None):
-            if _journal_end(controller._logger_bundle.json_log_path) != old["journal_end"]:
+            if not journal_matches(controller._logger_bundle.json_log_path, old):
                 raise ResearchRecoveryConflict("The restored research evidence changed before submission.")
             with controller._planning_transcript_path().open("rb") as stream:
                 _verify_recorded_turn(stream, old)
@@ -154,6 +154,7 @@ def finish_turn(dialogue, *, consumed):
     _replace(c, "ready", {
         "run_id":c._state.run_id, "experiment_id":c._state.experiment_id,
         "active_session_id":c._state.active_session_id, "goal":c._state.active_goal,
+        "experiment_selection":getattr(c, "_experiment_selection", None),
         "origin":str(path.parent.relative_to(c._deps.run_root)), "setup_revision":c._setup_store().revision(),
         "message_total":c._planning_message_total, "transcript_bytes":transcript_bytes,
         "turn_bytes":len(encoded), "turn_sha256":sha256(encoded).hexdigest(),
@@ -161,16 +162,60 @@ def finish_turn(dialogue, *, consumed):
         "pending":dialogue.pending, "language":dialogue.language})
 
 
+def _prefix_digest(stream, size):
+    digest = sha256()
+    last = b""
+    while size > 0:
+        chunk = stream.read(min(size, 128 * 1024))
+        if not chunk:
+            return None
+        digest.update(chunk)
+        size -= len(chunk)
+        last = chunk[-1:]
+    return digest.hexdigest() if last == b"\n" else None
+
+
 def _journal_end(path):
     # An intervening controller event can be a hold, dispatch, or a new approval.
     # Do not infer continued admission from a newer or incomplete journal.
     with path.open("rb") as stream:
         size = os.fstat(stream.fileno()).st_size
-        stream.seek(max(0, size - 4096))
-        tail = stream.read(4096)
-    if not tail.endswith(b"\n"):
-        raise ResearchRecoveryConflict("Incomplete run journal. Reconciliation is required.")
-    return [size, sha256(tail).hexdigest()]
+        digest = _prefix_digest(stream, size)
+        if not digest or os.fstat(stream.fileno()).st_size != size:
+            raise ResearchRecoveryConflict("Incomplete run journal. Reconciliation is required.")
+    return [size, digest]
+
+
+def display_only(event, payload):
+    action = payload.get("action")
+    return (action in ("chat_expanded", "chat_collapsed", "backend_opened")
+            and event.get("event_type") == payload.get("runtime_event_type") == f"operator.report.{action}"
+            and event.get("level") == "INFO" and payload.get("status") == "recorded"
+            and payload.get("operator_source") == "live_gui")
+
+
+def journal_matches(path, record):
+    """Keep the original checkpoint hash. Only tolerate legacy GUI-only suffixes."""
+    offset, digest = record["journal_end"]
+    with path.open("rb") as stream:
+        size = os.fstat(stream.fileno()).st_size
+        if type(offset) is not int or not 0 < offset <= size or size - offset > 4 * 1024**2:
+            return False
+        if not isinstance(digest, str) or _prefix_digest(stream, offset) != digest:
+            return False
+        for line in stream:
+            try:
+                event = json.loads(line)
+            except (ValueError, RecursionError):
+                return False
+            if not line.endswith(b"\n") or not isinstance(event, dict):
+                return False
+            payload = event.get("payload")
+            if (event.get("layer") != "system" or not isinstance(payload, dict)
+                    or event.get("run_id") != record["run_id"] or payload.get("run_id") != record["run_id"]
+                    or not display_only(event, payload)):
+                return False
+        return stream.tell() == size == os.fstat(stream.fileno()).st_size
 
 
 def _verify_recorded_turn(stream, record):
@@ -226,6 +271,8 @@ def restore_review(c, requested_session, *, limit):
         raise ResearchRecoveryConflict("This session does not own the current research decision.")
     if record["status"] != "ready":
         raise ResearchRecoveryConflict("An interrupted research turn requires reconciliation or an explicit new session.")
+    if record.get("experiment_selection") != getattr(c, "_experiment_selection", None):
+        raise ResearchRecoveryConflict("The selected experiment changed. Start a new review for this package.")
     mode = record.get("review_mode", Mode.LIVE.value)
     if mode not in (Mode.TEST.value, Mode.LIVE.value):
         raise ResearchRecoveryConflict("Invalid research checkpoint mode.")
@@ -249,7 +296,7 @@ def restore_review(c, requested_session, *, limit):
         if not setup.is_file() or setup.is_symlink() or transcript.is_symlink():
             raise ResearchRecoveryConflict("Required research evidence is unavailable.")
         journal = root / origin.parts[0] / c._logger_bundle.json_log_path.relative_to(c._logger_bundle.run_dir)
-        if journal.resolve() != journal or _journal_end(journal) != record["journal_end"]:
+        if journal.resolve() != journal or not journal_matches(journal, record):
             raise ResearchRecoveryConflict("The run journal changed after the reviewed turn. Reconciliation is required.")
         if (record["run_id"] != origin.parts[0] or record["language"] not in {"en", "ko"}
                 or not isinstance(record["goal"], str) or not all(isinstance(record.get(key), str) and record[key]

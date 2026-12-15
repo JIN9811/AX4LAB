@@ -21,7 +21,7 @@ from knowledge.credential_guard import admit_credential_free_text
 # Every dependency is copied from the same Git tree, never from the running server.
 SUITES = {
     "live_boot": ("live_boot", []),
-    "live_presentation": ("live_presentation", ["experimental_setup"]),
+    "live_presentation": ("live_presentation", ["experimental_setup", "planning", "run_review"]),
     "loop_chat_history": ("loop_chat_history", ["planning"]),
     "bo_posterior_surface": ("bo_posterior_surface", ["bo_visualization"]),
     "bo_visualization": ("bo_posterior_surface", ["bo_posterior_surface"]),
@@ -156,7 +156,9 @@ def prepare(root: Path, scope: tuple, commit: str, path: str, before: str, after
     test = f"tests/js/{suite}.test.cjs"
     with tempfile.TemporaryDirectory(prefix="ax4lab-review-") as tmp:
         work = Path(tmp)
-        for name in [test, *(f"web/static/{item}.js" for item in imports), path]:
+        fixtures = ("agents/manipulation/frontend/live_report.js", "agents/design/frontend/live_report.js"
+                    ) if suite == "live_presentation" else ()
+        for name in [test, *(f"web/static/{item}.js" for item in imports), *fixtures, path]:
             dest = work / name
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(updated.encode() if name == path else source(root, commit, name))

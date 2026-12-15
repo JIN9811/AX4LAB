@@ -2,9 +2,38 @@ import numpy as np
 import pytest
 import trimesh
 
-from mcp_tools.mesh_quality import finalize_generated_stl, inspect_stl
+from mcp_tools.mesh_quality import compact_crop_planes, finalize_generated_stl, inspect_stl
 from mcp_tools.mock_tools import _check_mesh_quality, _generate_geometry_stl, _check_manufacturability
 from utils import compute_pool
+
+
+def test_crop_compaction_avoids_nearly_collinear_diagonal():
+    # A fan starting at vertex 1 would create a positive-area needle (1,2,3).
+    # The opposite diagonal can replace the same planar patch without a sliver.
+    mesh = trimesh.Trimesh(
+        vertices=[[1, 0.5, 1], [0, 0, 1], [1, -1e-9, 1], [2, 0, 1], [1, 1, 1]],
+        faces=[[0, 1, 2], [0, 2, 3], [0, 3, 4], [0, 4, 1]], process=False,
+    )
+    assert mesh.nondegenerate_faces().all()
+    area = mesh.area
+    assert compact_crop_planes(mesh, face_limit=2) == 2
+    assert mesh.nondegenerate_faces().all()
+    assert mesh.area == pytest.approx(area)
+    assert (mesh.face_normals[:, 2] > 0).all()
+
+
+def test_printability_still_rejects_mesh_over_face_budget(tmp_path, monkeypatch):
+    from mcp_tools import mesh_quality
+    from mcp_tools.printability import assess_mesh_printability
+
+    path = tmp_path / "over-budget.stl"
+    trimesh.creation.box(extents=[30] * 3).export(path)
+    monkeypatch.setattr(compute_pool, "compute_enabled", lambda: False)
+    monkeypatch.setattr(mesh_quality, "PRINTABILITY_FACE_LIMIT", 11)
+    process = dict(nozzle_diameter_mm=0.4, layer_height_mm=0.2, minimum_feature_size_mm=0.4,
+                   build_volume_mm=[30] * 3, material="PLA", max_unsupported_overhang_deg=45)
+    with pytest.raises(ValueError, match="Mesh face budget exceeded"):
+        assess_mesh_printability(path, process)
 
 
 def test_remove_only_degenerate_and_duplicate_faces(tmp_path):

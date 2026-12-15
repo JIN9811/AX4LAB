@@ -106,6 +106,14 @@ def _state(
 
 
 @pytest.mark.asyncio
+async def test_guardian_stops_on_emergency_flag_alone():
+    state = _state()
+    state.emergency_stop_requested = True
+    result = await GuardianAgent().run(state, _CtxStub())
+    assert result.data["guardian"]["action"] == "safe_stop"
+
+
+@pytest.mark.asyncio
 async def test_guardian_passes_valid_spec_with_continue_action() -> None:
     agent = GuardianAgent()
     ctx = _CtxStub()

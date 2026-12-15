@@ -2788,6 +2788,61 @@ def test_windows_bridge_mutating_routes_require_json_content_type(tmp_path: Path
 
 
 
+def test_worker_rejects_concurrent_macros_but_not_confirmed_registered_stop(monkeypatch):
+    module = _load_helper_module()
+    stop = "qm100t_stop_0_5_3_segment_001"
+    monkeypatch.setattr(module, "_all_programs", lambda: {
+        stop: {"managed_by": "atr_equipment_skill", "integrity_ok": True, "enabled": True}})
+    calls = []
+
+    def post(program_id, **extra):
+        handler = object.__new__(module.Handler)
+        handler.path = "/execute"
+        handler._require_auth = lambda *_: True
+        handler._require_json_content_type = lambda: True
+        handler._write_audit_event = lambda *_: None
+        handler._read_json_body = lambda **_: (True, {"runtime_mode": "live", "program_id": program_id,
+                                                       "confirm_execute": True, **extra})
+        replies = []
+        handler._send = lambda status, body: replies.append(body)
+        handler._legacy_POST()
+        return replies[0]
+
+    during = []
+    def execute(payload):
+        calls.append(payload["program_id"])
+        if payload["program_id"] == "monitor":
+            during.extend([post("other"), post(stop, confirm_execute=False),
+                           post(stop, sequence=[{"action": "click"}]), post(stop)])
+        return {"ok": True, "status": "completed"}
+
+    monkeypatch.setattr(module, "_execute", execute)
+    assert post("monitor")["ok"]
+    assert [result.get("failure_code") for result in during] == ["PYAUTOGUI_WORKER_BUSY"] * 3 + [None]
+    assert post("after")["ok"]
+    assert calls == ["monitor", stop, "after"]
+
+
+def test_worker_logs_keep_receipt_identity_without_command_or_query_secrets(capsys):
+    module = _load_helper_module()
+    module.TOKEN = "private-worker-key"
+    handler = object.__new__(module.Handler)
+    handler.path = "/execute?token=private-worker-key"
+    handler.requestline = "POST " + handler.path + " HTTP/1.1"
+    handler.command = "POST"
+    handler.client_address = ("127.0.0.1", 1)
+    handler.headers = {module.TOKEN_HEADER: module.TOKEN}
+    event = module._request_audit_event_from_payload({
+        "command": "run --token private-worker-key", "sequence_id": "seq-1", "program_id": "program1"})
+    handler._write_audit_event({"audit_kind": "execute_payload", "auth_ok": True, **event})
+    handler.log_request(200)
+    audit = module._request_log_payload("seq-1")
+    assert audit["events"][0]["program_id"] == "program1"
+    assert audit["events"][0]["token_header_present"] is True
+    assert "private-worker-key" not in json.dumps(audit)
+    assert "private-worker-key" not in capsys.readouterr().out
+
+
 def test_windows_worker_request_audit_allows_local_health_without_secret_leak(tmp_path: Path) -> None:
     module = _load_helper_module()
     module.TOKEN = "audit-token"

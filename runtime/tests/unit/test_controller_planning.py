@@ -48,6 +48,30 @@ def controlled_chat_intake(monkeypatch, handoff_no_external):
     monkeypatch.setattr(AgentContext, "complete", complete)
 
 
+@pytest.fixture
+def json_decision_transport(monkeypatch):
+    """These cases supply JSON via complete(); native wire has its own loop suite."""
+    from app import bootstrap
+    from orchestrator.langgraph_runtime import ModuleRuntimeContext
+    from tests.integration import native_loop_wire
+    load_configs = bootstrap._load_configs
+
+    def configured(paths):
+        configs = copy.deepcopy(load_configs(paths))
+        native_loop_wire.configure(configs)
+        return configs
+
+    monkeypatch.setattr(bootstrap, "_load_configs", configured)
+    initialize = ModuleRuntimeContext.__init__
+
+    def configure(self, *args, **kwargs):
+        initialize(self, *args, **kwargs)
+        if self._module.get("id") in {"design", "orchestrator"}:
+            self.harness_settings = self.harness_settings.model_copy(update={"tool_protocol": "json"})
+
+    monkeypatch.setattr(ModuleRuntimeContext, "__init__", configure)
+
+
 def _controlled_design_model(monkeypatch):
     """Keep the configured graph/context route; replace only its model response."""
     from orchestrator.langgraph_runtime import ModuleRuntimeContext
@@ -1338,31 +1362,15 @@ def test_live_gui_test_defaults_use_3dp_gui_saved_test_size(monkeypatch: pytest.
 
 
 def test_live_gui_live_spec_uses_active_bambu_bridge_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    from utils.printer_profile import normalize_print_profile
     controller = load_runtime()
     controller._state.mode = Mode.LIVE
-    monkeypatch.setattr(
-        "app.controller.load_print_profile",
-        lambda **kwargs: {
-            "material": "PLA",
-            "printer_model": "Bambu Lab X2D",
-            "printer_profile": "bambulab_x2d_pla_0p4_nozzle",
-            "slicer_profile_hint": "0.2mm_quality",
-            "nozzle_diameter_mm": 0.4,
-            "layer_height_mm": 0.2,
-            "storage": "usb",
-            "max_print_time_min": 120.0,
-            "overwrite": True,
-            "start_immediately_live": True,
-            "allow_ejection": False,
-            "skirt_enabled": False,
-            "top_cap_enabled": False,
-            "bottom_cap_enabled": False,
-            "top_bottom_cap": False,
-            "skin_thickness_mm": 0.0,
-            "require_flat_compression_faces": False,
-            "notes": "",
-        },
-    )
+    # Use real profile defaults for transport and start policy. Only geometry
+    # was customized; a model name must not imply physical print permission.
+    monkeypatch.setattr("app.controller.load_print_profile", lambda path=None: normalize_print_profile({
+        "top_cap_enabled": False, "bottom_cap_enabled": False,
+        "top_bottom_cap": False, "skin_thickness_mm": 0.0,
+    }))
 
     spec = controller._build_planning_spec(
         base_spec={
@@ -1480,18 +1488,19 @@ def test_planning_specimen_display_preserves_bambu_spc_bridge_evidence() -> None
     assert runtime["autoejection_handoff"]["next_tool"] == "lerobot.manipulation-agent.run"
 
 
-def test_live_gui_text_parser_routes_explicit_bambu_choice_to_bambu_bridge() -> None:
+def test_printer_model_in_free_text_does_not_select_one_of_two_identical_printers() -> None:
     controller = load_runtime()
 
     values = controller._extract_design_values_from_text(
         "PLA 30 x 30 x 30 mm gyroid 시편. 프린터는 Bambu Lab X2D, nozzle 0.4 mm, layer 0.2 mm."
     )
 
-    assert values["printer_model"] == "Bambu Lab X2D"
-    assert values["printer_profile_id"] == "bambulab_x2d_lab_01"
-    assert values["printer_profile"] == "bambulab_x2d_pla_0p4_nozzle"
-    assert values["storage"] == "ftps"
-    assert values["print"]["storage"] == "ftps"
+    assert values["material"] == "PLA"
+    assert values["specimen_size_mm"] == [30, 30, 30]
+    assert values["nozzle_diameter_mm"] == 0.4
+    assert values["layer_height_mm"] == 0.2
+    assert not {"printer_profile_id", "printer_profile", "storage", "printer_selection"} & values.keys()
+    assert not (values.get("print") or {}).get("physical_intent")
 
 
 def test_live_gui_live_spec_uses_saved_printer_profile(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1500,7 +1509,7 @@ def test_live_gui_live_spec_uses_saved_printer_profile(monkeypatch: pytest.Monke
 
     monkeypatch.setattr(
         "app.controller.load_print_profile",
-        lambda **kwargs: {
+        lambda path=None: {
             "material": "PETG",
             "printer_model": "Bambu Lab X2D",
             "printer_profile": "petg_quality_0p4",
@@ -1531,7 +1540,7 @@ def test_live_gui_live_spec_uses_saved_printer_profile(monkeypatch: pytest.Monke
 
     assert spec["material"] == "PETG"
     assert spec["printer_model"] == "Bambu Lab X2D"
-    assert spec["printer_profile"] == "bambulab_x2d_pla_0p4_nozzle"
+    assert spec["printer_profile"] == "petg_quality_0p4"
     assert spec["slicer_profile_hint"] == "0.15mm_quality"
     assert spec["nozzle_diameter_mm"] == 0.6
     assert spec["layer_height_mm"] == 0.15
@@ -1539,16 +1548,17 @@ def test_live_gui_live_spec_uses_saved_printer_profile(monkeypatch: pytest.Monke
     assert spec["print"]["overwrite"] is False
     assert spec["print"]["start_immediately"] is False
     assert spec["print"]["physical_intent"] is False
-    assert spec["ejection"]["enabled"] is False
+    assert spec["ejection"]["enabled"] is True
 
 
-def test_live_gui_test_spec_uses_saved_auto_ejection_toggle(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("enabled", [False, True])
+def test_live_gui_test_spec_uses_saved_auto_ejection_toggle(monkeypatch: pytest.MonkeyPatch, enabled) -> None:
     controller = load_runtime()
     controller._state.mode = Mode.LIVE
 
     monkeypatch.setattr(
         "app.controller.load_print_profile",
-        lambda **kwargs: {
+        lambda path=None: {
             "material": "PLA",
             "printer_model": "Bambu Lab X2D",
             "printer_profile": "bambulab_x2d_pla_0p4_nozzle",
@@ -1559,7 +1569,7 @@ def test_live_gui_test_spec_uses_saved_auto_ejection_toggle(monkeypatch: pytest.
             "max_print_time_min": 120.0,
             "overwrite": True,
             "start_immediately_live": True,
-            "allow_ejection": True,
+            "allow_ejection": enabled,
             "notes": "",
         },
     )
@@ -1579,7 +1589,9 @@ def test_live_gui_test_spec_uses_saved_auto_ejection_toggle(monkeypatch: pytest.
     )
 
     assert spec["test_mode_llm_generated"] is True
-    assert spec["ejection"]["enabled"] is False
+    assert spec["ejection"]["enabled"] is enabled
+    assert spec["print"]["physical_intent"] is False
+    assert spec["print"]["start_immediately"] is False
 
 
 def test_installed_printer_profile_survives_design_spec_adaptation() -> None:
@@ -2108,6 +2120,24 @@ def test_printer_completion_classifier_does_not_treat_communication_ready_as_com
 
     assert result["status"] == "waiting"
     assert result["state"] == "COMMUNICATION_READY"
+
+
+@pytest.mark.asyncio
+async def test_assigned_printer_fails_fast_on_fresh_conflicting_job(monkeypatch):
+    controller = load_runtime()
+    spec = {"specimen_id":"specimen-current", "printer_completion_poll_sec":0, "printer_completion_timeout_sec":0}
+    packet = {"printer_path":"installed_printer", "printer_prepare_status":"TEST_PRINTER_EJECTION_PROJECT_STARTED",
+              "device_assignment":{"printer_profile_id":"a"},
+              "print_result":{"published": True, "post_publish_status":{
+                  "status":"running", "file_name":"specimen-current", "task_id":"this-task"}}}
+    async def read():
+        return {"ok":True, "mqtt_snapshot":{"ok": True, "state_age_sec": 1},
+                "selected_printer":{"profile_id":"a"}, "device_screen":{"progress_panel":{
+            "state":"RUNNING", "task_id":"other", "job_name":"specimen-current"}}}
+    monkeypatch.setattr(controller, "_bound_printer", lambda assignment: None)
+    monkeypatch.setattr(controller, "_read_specimen_printer_completion_status", read)
+    with pytest.raises(RuntimeError, match="^Assigned printer task identity"):
+        await controller._await_specimen_printer_completion_before_vision(spec, packet)
 
 
 @pytest.mark.asyncio
@@ -2714,9 +2744,19 @@ async def test_live_gui_test_mode_virtual_bridge_handoff_returns_before_loop_fin
 
 
 @pytest.mark.asyncio
-async def test_planning_tail_continues_original_loop_after_specimen(tmp_path: Path) -> None:
-    controller = load_runtime()
-    _bind_equipment_simulator(controller, tmp_path)
+async def test_planning_tail_continues_original_loop_after_specimen(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from dataclasses import replace
+    from tests.integration.orchestrator_setup_fixtures import equipment_io
+    from utils.runtime_paths import current_paths
+
+    # Bind the real stacked UTM packages to an isolated simulated worker.
+    # A transport stub alone does not satisfy the exact-version preflight.
+    paths = replace(current_paths(), memory_root=tmp_path / "memory", run_root=tmp_path / "runs")
+    controller = load_runtime(paths=paths)
+    recording = SimpleNamespace(allowed_tools=set(), simulated_boundary_requests=[])
+    equipment = equipment_io(controller, monkeypatch, tmp_path, recording)
     controller._state.mode = Mode.LIVE
     # This actual-agent tail previously launched the background UTM runtime.
     # Explicitly simulate that I/O; the suite-wide process denial stays active.
@@ -2785,6 +2825,7 @@ async def test_planning_tail_continues_original_loop_after_specimen(tmp_path: Pa
         "handoff_status": "ready",
         "stl_path": "/tmp/specimen-tail.stl",
     }
+    spec["equipment_skill_registry_root"] = equipment["skills"]
     spec = controller._apply_specimen_printer_choice_to_spec(spec, "virtual_bridge")
     controller._state.current_experiment_spec = spec
     result = await controller._run_planning_loop_tail(spec)
@@ -2812,7 +2853,11 @@ async def test_planning_tail_continues_original_loop_after_specimen(tmp_path: Pa
     assert controller._state.latest_observations["transfer_readiness"]["ready"] is True
     assert controller._state.run_metadata["manipulation_result"]["ok"] is True
     assert controller._state.run_metadata["equipment_handoff"]["status"] == "ready_for_analysis"
-    analysis_result = next(Path("runs", controller._state.run_id).glob(
+    assert len(equipment["calls"]) == len(equipment["programs"]) > 0
+    assert all(call["runtime_mode"] == "test" and call["virtual_bridge_simulation"] is True
+               for call in equipment["calls"])
+    run_dir = controller._deps.run_root / controller._state.run_id
+    analysis_result = next(run_dir.glob(
         "runtime/loops/loop-*/analysis_agent/attempt-000001/result.json"))
     analysis = json.loads(analysis_result.read_text())["data"]["analysis"]
     assert analysis["ok"] is True
@@ -2831,7 +2876,7 @@ async def test_planning_tail_continues_original_loop_after_specimen(tmp_path: Pa
     assert any(event.get("type") == "node.completed" and event.get("node_id") == "bo" for event in events)
     # Owner modules publish execution traces; the old module.step events were
     # replaced during modularization. Read durable logs, not the recent ring.
-    traces = [json.loads(line) for line in Path("runs", controller._state.run_id, "structured.jsonl").read_text().splitlines()]
+    traces = [json.loads(line) for line in (run_dir / "structured.jsonl").read_text().splitlines()]
     assert any(event.get("event_type") == "execution.node.completed"
                and event.get("payload", {}).get("module_id") == "vision" for event in traces)
     assert any(
@@ -2841,7 +2886,7 @@ async def test_planning_tail_continues_original_loop_after_specimen(tmp_path: Pa
 
 
 @pytest.mark.asyncio
-async def test_specimen_retry_merges_result_before_loop_tail(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_specimen_retry_merges_result_before_loop_tail(monkeypatch: pytest.MonkeyPatch, tmp_path, json_decision_transport) -> None:
     _controlled_design_model(monkeypatch)
     controller = load_runtime()
     controller._state.mode = Mode.LIVE
@@ -2862,6 +2907,9 @@ async def test_specimen_retry_merges_result_before_loop_tail(monkeypatch: pytest
             "test_total_cycles": 1,
         },
     )
+    spec.update(cell_size_mm=6.0, wall_thickness_mm=1.2)
+    source = tmp_path / "specimen-retry-tail.stl"
+    controller._write_planning_stl(source, spec)
     controller._state.current_experiment_spec = spec
 
     class FakeSpecimenAgent:
@@ -2880,7 +2928,7 @@ async def test_specimen_retry_merges_result_before_loop_tail(monkeypatch: pytest
                         "handoff_status": "ready",
                         "printer_prepare_status": "simulated_printed",
                         "printer_path": "virtual_bridge",
-                        "stl_path": "/tmp/specimen-retry-tail.stl",
+                        "stl_path": str(source),
                         "sliced_path": "/tmp/specimen-retry-tail.gcode",
                     },
                 },
@@ -3088,7 +3136,7 @@ async def test_design_pregate_block_cannot_reuse_previous_acceptance(monkeypatch
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("response", ["return", "timeout", "invalid"])
-async def test_planning_design_failure_does_not_adapt_previous_spec(monkeypatch, response):
+async def test_planning_design_failure_does_not_adapt_previous_spec(monkeypatch, response, json_decision_transport):
     from orchestrator.langgraph_runtime import ModuleRuntimeContext
     original_complete = ModuleRuntimeContext.complete
 
@@ -3118,8 +3166,16 @@ async def test_planning_design_failure_does_not_adapt_previous_spec(monkeypatch,
     assert controller._state.run_metadata["design_report"]["handoff_to_specimen"]["required_fields_present"] is False
 
 
+def _connected_gyroid_space(controller):
+    # Avoid detached corners in this 30 mm test crop while keeping both
+    # coordinates free, with the same limits in BO and in the request.
+    space = {"cell_size_mm": [8.9, 9.5], "wall_thickness_mm": [0.95, 1.15]}
+    controller._state.run_metadata["bo_settings"] = {"parameter_space": copy.deepcopy(space)}
+    return {"cell_size_bounds_mm": space["cell_size_mm"], "wall_thickness_bounds_mm": space["wall_thickness_mm"]}
+
+
 @pytest.mark.asyncio
-async def test_first_live_gui_test_design_cycle_uses_single_artifact(monkeypatch) -> None:
+async def test_first_live_gui_test_design_cycle_uses_single_artifact(monkeypatch, json_decision_transport) -> None:
     selected_ids = _controlled_design_model(monkeypatch)
     controller = load_runtime()
     controller._state.mode = Mode.LIVE
@@ -3129,6 +3185,7 @@ async def test_first_live_gui_test_design_cycle_uses_single_artifact(monkeypatch
         design_constraints={
             "geometry_type": "gyroid",
             "specimen_size_mm": [30, 30, 30],
+            **_connected_gyroid_space(controller),
             "test_mode_autofill": True,
             "test_mode_llm_generated": True,
             "printer_test_path": "virtual_bridge",
@@ -3585,9 +3642,18 @@ async def test_live_gui_planning_tail_agent_messages_keep_cycle_metadata(monkeyp
 async def test_live_gui_test_planning_series_runs_twenty_design_cycles(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
+    json_decision_transport,
 ) -> None:
-    controller = load_runtime()
-    _bind_equipment_simulator(controller, tmp_path)
+    from dataclasses import replace
+    from tests.integration.orchestrator_setup_fixtures import equipment_io
+    from utils.runtime_paths import current_paths
+
+    # Use the simulator's deployed skill versions throughout the series,
+    # including later Design handoffs that rebuild the experiment spec.
+    paths = replace(current_paths(), memory_root=tmp_path / "memory", run_root=tmp_path / "runs")
+    controller = load_runtime(paths=paths)
+    recording = SimpleNamespace(allowed_tools=set(), simulated_boundary_requests=[])
+    equipment = equipment_io(controller, monkeypatch, tmp_path, recording)
     _controlled_design_model(monkeypatch)
     controller._state.mode = Mode.LIVE
     utm_frame = tmp_path / "utm-confirmed.png"
@@ -3648,6 +3714,8 @@ async def test_live_gui_test_planning_series_runs_twenty_design_cycles(
         "handoff_status": "ready",
         "stl_path": "/tmp/specimen-series-1.stl",
     }
+    spec["equipment_skill_registry_root"] = equipment["skills"]
+    spec.update(cell_size_mm=9.2, wall_thickness_mm=1.05, **_connected_gyroid_space(controller))
     # This long-run regression deliberately exercises twenty cycles regardless
     # of the configurable default for new requests.
     spec["test_total_cycles"] = 20
@@ -3678,6 +3746,9 @@ async def test_live_gui_test_planning_series_runs_twenty_design_cycles(
 
     assert result["ok"] is True
     assert controller._state.loop_count == 20
+    assert len(equipment["calls"]) == controller._state.loop_count * len(equipment["programs"]) > 0
+    assert all(call["runtime_mode"] == "test" and call["virtual_bridge_simulation"] is True
+               for call in equipment["calls"])
     design_messages = [message for message in controller.planning_snapshot()["messages"] if message["role"] == "design_ai"]
     # Completed loops are compacted in the session transcript; only the recent
     # expanded Design messages remain even though loop_count is authoritative.
@@ -3782,8 +3853,10 @@ def test_test_mode_printer_routes_use_configured_cycle_bo_budget(printer_path: s
 
 
 @pytest.mark.asyncio
-async def test_live_gui_experiment_trigger_requests_missing_design_values(monkeypatch: pytest.MonkeyPatch) -> None:
-    controller = load_runtime()
+async def test_live_gui_experiment_trigger_requests_missing_design_values(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    from dataclasses import replace
+    from utils.runtime_paths import current_paths
+    controller = load_runtime(paths=replace(current_paths(), memory_root=tmp_path / "memory", run_root=tmp_path / "runs"))
     controller._state.mode = Mode.LIVE
 
     async def fail_handoff(*, goal: str | None, constraints: dict) -> dict:
@@ -3869,7 +3942,7 @@ async def test_live_gui_experiment_trigger_uses_session_values(scenario_controll
     assert constraints["printer_model"] == "Bambu Lab X2D"
     assert constraints["nozzle_diameter_mm"] == 0.4
     assert constraints["layer_height_mm"] == 0.2
-    assert constraints["storage"] == "usb"
+    assert constraints["storage"] == "ftps"
     assert constraints["cell_size_bounds_mm"] == [5.0, 10.0]
     assert constraints["wall_thickness_bounds_mm"] == [0.8, 1.6]
 
@@ -4075,6 +4148,11 @@ async def test_live_gui_busy_runtime_message_queues_only_a_held_review_reply(tmp
         metadata["orchestrator_pending_handoff"] = "held-design-review"
     async def classify(self, task_type, prompt, **kwargs):
         packet = json.loads(prompt)
+        if packet["operation"] == "answer_grounded_question":
+            assert not held
+            return SimpleNamespace(text=json.dumps({
+                "answer": "No held review.", "citation_ids": [], "owner_readback_owners": [],
+            }), model="controlled-runtime-reply", raw={})
         assert packet["operation"] == "classify_chat_request"
         assert packet["pending_id"] == ("held-design-review" if held else None)
         return SimpleNamespace(text=json.dumps({
@@ -4103,7 +4181,8 @@ async def test_live_gui_busy_runtime_message_queues_only_a_held_review_reply(tmp
         controller._planning_request_lock.release()
 
     if not held:
-        assert result["ok"] is False
+        # A read-only answer is allowed, but cannot be routed to a review queue.
+        assert result["ok"] is True and result["answer"]
         assert not controller._state.run_metadata.get("operator_followup_queue")
         return
     assert result["ok"] is True

@@ -300,11 +300,20 @@
     return profile;
   }
 
+  function meshPlanLabel(plan) {
+    if (!plan) return '';
+    const suffix = plan.inspection === 'over_limit'
+      ? 'Above print check limit (' + plan.limit.toLocaleString('en-US') + ')'
+      : plan.inspection === 'batched' ? 'Batched print check' : 'Standard print check';
+    return 'Grid ' + plan.samples_per_axis + '³ · ≈ ' + plan.estimated_triangles.toLocaleString('en-US') + ' triangles · ' + suffix;
+  }
   function receiptMetrics(receipt) {
     const {checks, provider_metadata: meta} = receipt;
     const rows = [['Watertight', checks.watertight ? 'Yes' : 'No']];
     const percent = x => (100*x).toFixed(2) + '%';
     if (checks.component_count != null) rows.push(['Bodies', checks.component_count]);
+    if (Number.isInteger(checks.triangle_count)) rows.push(['Triangles', checks.triangle_count.toLocaleString('en-US')]);
+    if (checks.inspection) rows.push(['Inspection', {direct:'Standard', batched:'Batched', over_limit:'Over limit'}[checks.inspection]]);
     if (Number.isFinite(receipt.volume_mm3)) rows.push(['Volume', receipt.volume_mm3.toFixed(1) + ' mm³']);
     if (Number.isFinite(receipt.volume_fraction)) rows.push(['Envelope VF', percent(receipt.volume_fraction)]);
     const d = meta?.density, c = meta?.boundary_cleanup;
@@ -389,7 +398,22 @@
         else if (response?.layout_mesh) showLayout(response);
       },
     );
+    const plan = $('mesh-plan');
+    const planValidator = createLayoutValidator(
+      request => api('/validate', 'POST', {request}),
+      (message, error, response) => {
+        plan.textContent = error ? message : meshPlanLabel(response?.mesh_plan);
+        plan.dataset.warning = String(error || response?.mesh_plan?.inspection === 'over_limit');
+        plan.hidden = !plan.textContent;
+      },
+    );
+    function resetPlan() {
+      planValidator.invalidate();
+      plan.hidden = true;
+      plan.textContent = '';
+    }
     function scheduleLayout() {
+      resetPlan();
       clearTimeout(layoutTimer);
       layoutValidator.invalidate();
       desiredJob = null;
@@ -399,17 +423,19 @@
       el.hidden = true;
       const annular = model.geometry?.dimension_mode === 'annular';
       markResultCurrent();
-      if (!annular) {
-        clearLayout('Select a tire pattern');
-        return;
-      }
-      clearLayout('Updating preview…');
+      const sheet = model.geometry?.engine === 'legacy_gyroid' && model.draft?.representation === 'sheet';
+      clearLayout(annular ? 'Updating preview…' : 'Select a tire pattern');
+      if (!annular && !sheet) return;
       layoutTimer = setTimeout(() => {
         try {
           const request = readDraft();
           request.resolution = Number($('final-resolution').value);
-          void layoutValidator.update(request);
+          void (annular ? layoutValidator : planValidator).update(request);
         } catch (error) {
+          if (!annular) {
+            plan.hidden = false; plan.dataset.warning = 'true'; plan.textContent = error.message;
+            return;
+          }
           el.hidden = false; el.dataset.error = 'true'; el.textContent = error.message;
           clearLayout('Invalid layout');
         }
@@ -507,6 +533,7 @@
       $('expand-inputs').textContent = all ? 'Compact parameters' : 'Show all parameters';
     };
     function renderFields() {
+      resetPlan();
       clearTimeout(layoutTimer); layoutValidator.invalidate();
       $('effective-layout').hidden = true;
       const generation = ++fieldGeneration;
@@ -1297,6 +1324,12 @@
     };
     async function refreshPrintCheck() {
       const token = ++printToken, jobId = loadedJob, profileId = $('printer-profile').value;
+      const checks = lastStl?.receipt?.checks;
+      if (checks?.inspection === 'over_limit') {
+        $('check-print').disabled = true;
+        $('print-check-status').textContent = 'Above print check limit (' + checks.inspection_limit.toLocaleString('en-US') + ' triangles). STL available.';
+        return;
+      }
       $('print-check-status').textContent = 'Not checked';
       $('check-print').disabled = !jobId || !profileId;
       if (!jobId || !profileId) return;
@@ -1423,6 +1456,7 @@
     }
     progressTimer = setTimeout(refreshElapsed, 1000);
     window.addEventListener("pagehide", () => {
+      resetPlan();
       clearTimeout(timer); clearTimeout(progressTimer); clearTimeout(layoutTimer); layoutValidator.invalidate();
     });
   }
@@ -1430,7 +1464,7 @@
     createGenerationTracker,
     createIntroMotion,
     layoutLabel, placementPreviewLabel, createLayoutValidator, selectSubmittedJob,
-    samplingLabel,
+    samplingLabel, meshPlanLabel,
     printCheckLabel, selectedPrintCheck, receiptMetrics, wallLabel,
     designTypes, geometriesForType, derivedSize,
     parameterGroups,

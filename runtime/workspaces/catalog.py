@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 import yaml
 
 from utils.source_identity import attest_module_source
+from utils.yaml_cache import read_yaml
 
 attest_module_source(__file__)
 
@@ -127,7 +128,7 @@ def discover_modules(
             descriptor_path = _contained_file(
                 module_root, Path("module.yaml"), "module descriptor"
             )
-            descriptor = yaml.safe_load(descriptor_path.read_text(encoding="utf-8"))
+            descriptor = read_yaml(descriptor_path)
             if not isinstance(descriptor, dict):
                 raise ValueError("Module descriptor must be an object")
             reference_urls = descriptor.get("schema") == "ax4lab.geometry_provider.v1"

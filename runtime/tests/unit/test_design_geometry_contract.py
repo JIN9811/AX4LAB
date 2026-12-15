@@ -254,6 +254,30 @@ def test_discovery_does_not_execute_and_seed_is_required(tmp_path):
     assert normalize_request({**req, "seed": 42}, cat)["seed"] == 42
 
 
+def test_shared_sources_hashed_once_per_catalog_but_rechecked_on_resolve(monkeypatch):
+    from workspaces.design import catalog
+
+    calls = []
+    original = catalog.version
+
+    def tracked_version(name):
+        if name == "numpy":
+            calls.append(name)
+        return original(name)
+
+    monkeypatch.setattr(catalog, "version", tracked_version)
+    first = catalog.DesignCatalog()
+    assert len(first.geometries) > 1 and not first.errors
+    assert calls == ["numpy"]
+    second = catalog.DesignCatalog()
+    assert calls == ["numpy", "numpy"]
+    assert first.geometries == second.geometries
+
+    monkeypatch.setattr(catalog, "version", lambda name: "changed" if name == "numpy" else original(name))
+    with pytest.raises(ValueError, match="source changed"):
+        first.resolve(MODULE, "gyroid", "1.0.0")
+
+
 def test_source_fingerprint_pins_provider_and_shared_numeric_dependencies(tmp_path, catalog):
     from workspaces.design.catalog import DesignCatalog
     geometry = install_provider(tmp_path)

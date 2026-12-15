@@ -5,7 +5,7 @@ accepting physical ejection evidence; the display uses the same check.
 """
 from typing import Any
 
-from orchestrator.state import AgentRuntimeStatus, OrchestratorState, Stage
+from orchestrator.state import AgentRuntimeStatus, Mode, OrchestratorState, Stage
 
 
 def current_printer_execution_verified(state: OrchestratorState, specimen: dict[str, Any]) -> bool:
@@ -30,6 +30,59 @@ def current_printer_execution_verified(state: OrchestratorState, specimen: dict[
         and receipt.get("loop_id") == state.loop_count
         and receipt.get("specimen_id") == specimen_id
         and receipt.get("completion_scope") == "printer_job_only"
+    )
+
+
+def confirm_printer_pickup(state, specimen, observation, paths):
+    """Identical camera and job checks in a graph run and a manual recheck."""
+    signal = observation.get("spc_autoejection_confirmation") or {}
+    camera = observation.get("active_cam_ejection_check") or {}
+    if (not isinstance(signal, dict) or not isinstance(camera, dict)
+            or not current_printer_execution_verified(state, specimen)
+            or (signal and signal.get("confirmed") is not True)
+            or (camera and camera.get("spc_autoejection_confirmed") is not True)):
+        return False
+    binding = specimen.get("device_assignment")
+    if not binding:
+        return bool(signal or camera)
+    from experiments.transfer_mass import job_id
+    action = binding.get("action") or {}
+    identity = state.current_experiment_spec.get("specimen_id")
+    job = job_id(specimen)
+    if not (paths and specimen.get("printer_completion_verified") is True
+            and not state.current_experiment_spec.get("fabrication_route")
+            and job and job == str((specimen.get("printer_completion_wait") or {}).get("task_id") or "")
+            and action.get("run_id") == state.run_id and action.get("cycle") == state.loop_count
+            and identity and action.get("specimen_id") == camera.get("specimen_id") == specimen.get("specimen_id") == identity
+            and camera.get("camera_key") and camera["camera_key"] == binding.get("camera_key")
+            and binding.get("station") and camera.get("capture_path") and camera.get("status") == "confirmed"):
+        return False
+    from device_bridges.bambu_bridge import PrinterDeviceBridgeManager
+    from device_bridges.printer_fleet.dispatch import reconcile
+    from utils.config_loader import load_all_configs
+    manager = PrinterDeviceBridgeManager.from_devices_config(
+        load_all_configs(paths.runtime_root / "configs", paths=paths),
+        repo_root=paths.repository_root, paths=paths)
+    return reconcile(manager, binding, dict(printer_profile_id=binding["printer_profile_id"],
+                                           task_id=job, cleared=True))["station_released"]
+
+
+def _verified_transfer(state, data, execution):
+    """Project a finished transfer without representing it as ActiveCam ejection."""
+    from agents.manipulation.saved_task import placement_context
+    action = state.run_metadata.get("manipulation_result") or {}
+    completion = (data.get("observation") or {}).get("vision_manipulation_completion") or {}
+    return bool(
+        data.get("transition_decision") == "vision_equipment_handoff"
+        and completion.get("schema") == "vision_manipulation_completion.v1"
+        and not completion.get("virtualized") and state.mode == Mode.LIVE
+        and all(completion.get(k) == execution[k] for k in ("run_id", "loop_id", "specimen_id"))
+        and completion.get("detected") is True and completion.get("ready_to_stop_rollout") is True
+        and completion.get("rollout_stopped") is True and completion.get("evidence_path")
+        and action.get("handoff_status") == "ready_for_equipment"
+        and action.get("completion_status") == "verified_complete"
+        and placement_context(state, completion.get("session_id"))
+        and current_printer_execution_verified(state, state.run_metadata.get("specimen_result") or {})
     )
 
 
@@ -61,8 +114,13 @@ def sync_specimen_execution_status(
         or execution.get("specimen_id") != state.current_experiment_spec.get("specimen_id")
     ):
         return
+    embedded = bool(state.current_experiment_spec.get("fabrication_route"))
     if failed:
         execution.update(state="error", success=False)
+    elif stage == Stage.VISION and embedded:
+        if execution.get("state") != "running" or not _verified_transfer(state, data, execution):
+            return
+        execution.update(state="done", success=True)
     elif stage == Stage.VISION:
         # Later UTM observation owns placement verification, not fabrication.
         if data.get("transition_decision") in {"vision_utm_monitoring", "vision_equipment_handoff"}:
@@ -86,12 +144,16 @@ def sync_specimen_execution_status(
             checks.append(confirmation.get("confirmed") is True and confirmation.get("status") == "confirmed")
         if isinstance(active_check, dict):
             checks.append(active_check.get("spc_autoejection_confirmed") is True and active_check.get("status") == "confirmed")
-        verified = all(checks) and current_printer_execution_verified(state, metadata.get("specimen_result") or {})
+        specimen = metadata.get("specimen_result") or {}
+        verified = all(checks) and current_printer_execution_verified(state, specimen)
+        if specimen.get("device_assignment"):
+            verified = verified and specimen.get("autoejection_completion_verified") is True
         execution.update(state="done" if verified else "running", success=True if verified else None)
 
     status = state.agent_status.setdefault("specimen_agent", AgentRuntimeStatus(mode=state.mode.value))
     status.state, status.success = execution["state"], execution["success"]
     status.last_result = {
-        "done": "Specimen ejection verified by ActiveCam",
+        "done": "Specimen transfer verified at UTM" if embedded else "Specimen ejection verified by ActiveCam",
         "error": "Specimen execution failed or was blocked",
-    }.get(execution["state"], "Printer execution / ActiveCam verification pending")
+    }.get(execution["state"], "Printer execution / transfer pending" if embedded
+          else "Printer execution / ActiveCam verification pending")

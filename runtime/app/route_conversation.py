@@ -54,11 +54,29 @@ def revision_reply(draft):
     return "\n".join(lines)
 
 
+def compact_progress(payload):
+    """Bounded topology identifiers only; no prompts, purposes, reasons or tool arguments."""
+    if not isinstance(payload, dict):
+        return {}
+    event = {k: payload[k][:192] for k in ("session_id", "status") if isinstance(payload.get(k), str)}
+    digest = payload.get("digest")
+    if (event.get("status") == "finished" and isinstance(digest, str) and len(digest) == 64
+            and all(c in "0123456789abcdef" for c in digest)):
+        event["digest"] = digest
+    actions = payload.get("build")
+    if isinstance(actions, list) and 0 < len(actions) <= 96:
+        event["build"] = [{key: item[key][:160] for key in ("op", "stage", "source", "target", "when")
+                           if isinstance(item.get(key), str)} for item in actions if isinstance(item, dict)]
+    return event
+
+
 def projection(controller, state):
     activity = getattr(controller, "_route_design_activity", None)
     owner = (controller._state.run_id, controller._planning_session_id)
     if activity and activity[0] == owner:
         state["route_design_activity"] = activity[1]
+        if len(activity) > 2 and activity[2]:
+            state["route_design_build"] = activity[2]
     draft = current(state["pending_request"])
     if draft:
         try:
@@ -95,11 +113,15 @@ async def turn(controller, message, intent, scope, *, edit_contract=None, brief_
         live_route()
         return planning_recovery.start_turn(dialogue, route_review=True)
 
-    async def progress(phase):
-        c._route_design_activity = (owner, phase)
+    async def progress(phase, program=None):
+        if owner != (c._state.run_id, c._planning_session_id):
+            return
+        actions = program if isinstance(program, list) else program.model_dump()["actions"] if program else None
+        payload = compact_progress({"status": phase, "session_id": session, "build": actions})
+        c._route_design_activity = (owner, phase, payload.get("build"))
         # Transient work must not append to the approval/restart journal before the turn commits.
         await c._broadcast_event({"type": "route_design_progress", "event_type": "route_design_progress",
-                                  "run_id": owner[0], "payload": {"status": phase, "session_id": session}})
+                                  "run_id": owner[0], "payload": payload})
 
     try:
         unchanged()
@@ -165,7 +187,7 @@ async def turn(controller, message, intent, scope, *, edit_contract=None, brief_
                 trigger = "new_experiment"
             else:
                 trigger = "environment_changed" if stale else "operator_revision" if prior else "initial_request"
-            await progress("authoring_graph")
+            await progress("awaiting_model")
             try:
                 edit_question = (pending or {}).get("request", {}).get("edit_question")
                 if intent == "revise_route_draft" and edit_question and "question_evidence" in edit_question:
@@ -190,7 +212,7 @@ async def turn(controller, message, intent, scope, *, edit_contract=None, brief_
                     from app.feedback_resolution import quoted_answer
                     reference, _ = quoted_answer(edit_question["requested_change"])
                 draft = await inverse_route.author(c, author_message, prior, configs, context, owners, dialogue.values(), trigger,
-                                                   unchanged, operator_edit=intent == "revise_route_draft",
+                                                   unchanged, operator_edit=intent == "revise_route_draft", progress=progress,
                                                    edit_question=edit_question,
                                                    **({"edit_contract": edit_contract} if edit_contract else {}),
                                                    **({"feedback_reference": reference} if reference else {}))

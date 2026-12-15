@@ -20,7 +20,8 @@ function setup() {
     fetch:()=>{calls++;return network.promise;}});
   function classList(){ const list=new Set(); list.remove=list.delete.bind(list); return list; }
   c.renderPlanningMessages=messages=>{c.planningMessagesCache=c.limitPlanningMessageCache(messages);};
-  c.applyPlanningSession=session=>{c.liveLastSession=session;c.renderPlanningMessages([...c.planningMessagesCache,...(session.messages||[])]);};
+  c.location=c.window.location;
+  c.applyPlanningSession=session=>{c.liveLastSession=session;c.syncLiveEndpointReady(session);c.renderPlanningMessages([...c.planningMessagesCache,...(session.messages||[])]);};
   c.pushPlanningThinking=()=>c.planningThinkingCount++;
   c.popPlanningThinking=()=>c.planningThinkingCount--;
   c.refreshPlanningState=async({background})=>{
@@ -42,7 +43,7 @@ test('restored busy run keeps bootstrap ready glow but clears only its response 
   assert.equal(c.planningMessagesCache.some(m=>m.pendingReasoning),true);
   assert.equal(c.liveOrchestratorReady,false);
   network.resolve({ok:true,json:async()=>({ok:true,session:{
-    is_running:true,is_planning_busy:true,messages:[{content:'Original greeting'}]}})});
+    is_running:true,is_planning_busy:true,chat_options:{available:true,ready:true},messages:[{content:'Original greeting'}]}})});
   await p;
   assert.equal(c.liveOrchestratorReady,true);
   assert.equal(c.document.body.classList.has('live-orchestrator-ready'),true);
@@ -71,7 +72,7 @@ test('successful bootstrap removes placeholder without discarding events receive
   const {c,network}=setup();const p=c.bootstrapLiveOrchestrator();
   assert.equal(c.planningMessagesCache[0].pendingReasoning,true);
   c.renderPlanningMessages([...c.planningMessagesCache,{content:'print progress'}]);
-  network.resolve({ok:true,json:async()=>({ok:true,session:{messages:[{content:'Hello'}]}})});await p;
+  network.resolve({ok:true,json:async()=>({ok:true,session:{messages:[{role:'orchestrator',bootstrap:true,ok:true,model:'local',content:'Hello'}]}})});await p;
   assert.deepEqual(Array.from(c.planningMessagesCache,m=>m.content),['print progress','Hello']);
   assert.equal(c.planningPendingRequestIds.size,0);assert.equal(c.planningThinkingCount,0);
   assert.equal(c.liveOrchestratorReady,true);

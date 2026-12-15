@@ -133,7 +133,7 @@ def parameter_schema(descriptor, representation):
     return group.get("fields", []), group.get("defaults", {})
 
 
-def source_files(record, module):
+def source_files(record, module, *, shared_hashes=None):
     """Dependencies are code-owned, never executable paths supplied in YAML.
 
     Hash all shared provider implementation files conservatively: changing one
@@ -150,6 +150,13 @@ def source_files(record, module):
         owner = module if name.startswith("module/") else record
         if not path.resolve().is_relative_to(owner["root"]):
             raise ValueError("Provider source escapes installed module")
+    hashes = _shared_source_hashes() if shared_hashes is None else shared_hashes.copy()
+    hashes.update({name: hashlib.sha256(path.read_bytes()).hexdigest() for name, path in files.items()})
+    return dict(sorted(hashes.items()))
+
+
+def _shared_source_hashes():
+    files = {}
     paths = [RUNTIME_ROOT / name for name in (
         "workspaces/catalog.py", "workspaces/fields.py", "workspaces/design/catalog.py",
         "workspaces/design/engine.py", "workspaces/design/contracts.py", "workspaces/design/dimensions.py", "workspaces/design/meshing.py", "workspaces/design/tool_adapter.py",
@@ -171,7 +178,7 @@ def source_files(record, module):
             dependencies[name] = "unavailable"
     hashes.update({"environment/" + name: hashlib.sha256(value.encode()).hexdigest()
                    for name, value in dependencies.items()})
-    return dict(sorted(hashes.items()))
+    return hashes
 
 
 def _fingerprint(files):
@@ -184,6 +191,9 @@ class DesignCatalog:
         self.modules, self.errors = discover_modules(self.root, _module_schema)
         self.modules.sort(key=lambda m: (m["descriptor"].get("display_order", 100), m["id"]))
         self.geometries = {}
+        # Only this discovery pass shares the numerical environment snapshot.
+        # resolve() always rehashes both the provider and its dependencies.
+        shared_hashes = None
         for module in self.modules:
             geometry_root = module["root"] / "geometries"
             if not geometry_root.resolve().is_relative_to(module["root"]):
@@ -193,7 +203,9 @@ class DesignCatalog:
             self.errors.extend({**error, "module_id": module["id"]} for error in errors)
             for record in records:
                 try:
-                    sources = source_files(record, module)
+                    if shared_hashes is None:
+                        shared_hashes = _shared_source_hashes()
+                    sources = source_files(record, module, shared_hashes=shared_hashes)
                     record.update(module_id=module["id"], module_version=module["version"],
                                   source_files=sources, source_fingerprint=_fingerprint(sources))
                     self.geometries[(module["id"], record["id"])] = record

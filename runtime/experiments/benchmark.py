@@ -439,13 +439,24 @@ def _run_botorch_strategy(
     backend_active = "lhs"
     failure: dict[str, Any] = {}
     planned_lhs = space.lhs_points(initial_target, seed=seed)
+    pending = payload.get("pending_designs") or []
+    pending_signatures = {space.signature(p) for p in pending}
 
     for step in range(iterations):
         observation_count_before = len(observations)
         next_experiment_step = observation_count_before + 1
         candidate_id = f"bo-candidate-{next_experiment_step:03d}"
-        if len(observations) < initial_target:
-            excluded = {space.signature(item["parameters"]) for item in observations}
+        excluded = {space.signature(item["parameters"]) for item in observations} | pending_signatures
+        if (pending and len(observations) < 2
+                and all(space.signature(p) in excluded for p in planned_lhs)):
+            # A reserved warm-up point isn't a measurement. Retain the reviewed
+            # LHS prefix and draw one additional feasible candidate, not a GP fit.
+            extra = next((p for p in space.lhs_points(initial_target + len(excluded), seed=seed + 1)
+                          if space.signature(p) not in excluded), None)
+            if extra is None:
+                raise ValueError("Wait for a pending warm-up observation")
+            planned_lhs.append(extra)
+        if len(observations) < initial_target and any(space.signature(p) not in excluded for p in planned_lhs):
             lhs_candidates = [item for item in planned_lhs if space.signature(item) not in excluded]
             if not lhs_candidates:
                 raise RuntimeError("canonical LHS plan has no unobserved point before initialization completed")
@@ -477,6 +488,7 @@ def _run_botorch_strategy(
                 proposal = propose_botorch_next(
                     parameter_space=space,
                     observations=observations,
+                    **({"pending": pending} if pending else {}),
                     acquisition=acquisition,
                     objective_direction=direction,
                     random_seed=seed + step,
@@ -554,6 +566,8 @@ def _run_botorch_strategy(
         for point_index, point in enumerate(planned_lhs, start=1):
             signature = space.signature(point)
             status = "measured" if signature in observed_signatures else ("next" if signature == next_signature else "planned")
+            if signature in pending_signatures:
+                status = "pending"
             initial_points.append(
                 {
                     "index": point_index,
@@ -721,6 +735,10 @@ def run_benchmark(
                     output["failure"] = botorch_payload.get("failure", {})
                 continue
             candidates = list(grid_pool)
+            if payload.get("pending_designs"):
+                space = BOParameterSpace.from_mapping(parameter_space)
+                reserved = {space.signature(p) for p in payload["pending_designs"]}
+                candidates = [p for p in candidates if space.signature(p) not in reserved]
             vectors = [_numeric_vector(candidate, parameter_keys) for candidate in candidates]
             seen: set[int] = set()
             scores: list[float] = list(prior_scores)

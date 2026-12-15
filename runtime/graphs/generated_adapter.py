@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import ast
 import hashlib
-import importlib.util
+from types import ModuleType
 import inspect
 from pathlib import Path
 from typing import Any, Awaitable, Callable
@@ -25,51 +25,17 @@ from agents.base_agent import AgentResult
 
 GENERATED_MODULE_HANDLER_ID = "module.generated_adapter"
 
-_ALLOWED_IMPORT_ROOTS = {
-    "agents",
-    "collections",
-    "dataclasses",
-    "datetime",
-    "enum",
-    "json",
-    "math",
-    "orchestrator",
-    "statistics",
-    "typing",
+# Registration accepts a small Python subset, not a sandbox for untrusted code.
+_ALLOWED_MODULES = {"collections", "dataclasses", "datetime", "enum", "json", "math", "statistics", "typing"}
+_ALLOWED_EXPORTS = {
+    "__future__": {"annotations"},
+    "agents.base_agent": {"AgentResult", "AgentContext"},
+    "orchestrator.state": {"Mode", "OrchestratorState", "Stage"},
 }
-
-_BLOCKED_IMPORT_ROOTS = {
-    "asyncio",
-    "ctypes",
-    "device_bridges",
-    "fcntl",
-    "glob",
-    "httpx",
-    "importlib",
-    "mcp_tools",
-    "multiprocessing",
-    "os",
-    "pathlib",
-    "pickle",
-    "requests",
-    "shutil",
-    "signal",
-    "socket",
-    "subprocess",
-    "sys",
-    "urllib",
-}
-
-_ALLOWED_TOP_LEVEL = (
-    ast.Import,
-    ast.ImportFrom,
-    ast.Assign,
-    ast.AnnAssign,
-    ast.Expr,
-    ast.FunctionDef,
-    ast.AsyncFunctionDef,
-    ast.ClassDef,
-)
+_UNSAFE_NAMES = frozenset({
+    "open", "input", "eval", "exec", "compile", "breakpoint", "globals", "locals", "vars",
+    "getattr", "setattr", "delattr", "dir", "help", "memoryview",
+})
 
 
 def safe_generated_module_id(module_id: str) -> str:
@@ -88,17 +54,24 @@ def generated_adapter_path(modules_root: Path, module_id: str) -> Path:
     return Path(modules_root) / safe_generated_module_id(module_id) / "handler.py"
 
 
-def _import_roots(node: ast.Import | ast.ImportFrom) -> list[str]:
+def _import_allowed(node: ast.Import | ast.ImportFrom) -> bool:
     if isinstance(node, ast.Import):
-        return [alias.name.split(".")[0] for alias in node.names]
-    if node.module:
-        return [node.module.split(".")[0]]
-    return []
+        return all(alias.name in _ALLOWED_MODULES for alias in node.names)
+    if node.level or not node.module:
+        return False
+    return all(not name.name.startswith("_") and name.name != "*" and
+               (node.module in _ALLOWED_MODULES or name.name in _ALLOWED_EXPORTS.get(node.module, ()))
+               for name in node.names)
 
 
-def _top_level_assignment_has_call(node: ast.Assign | ast.AnnAssign) -> bool:
-    value = node.value if isinstance(node, ast.AnnAssign) else node.value
-    return any(isinstance(child, (ast.Call, ast.Await, ast.Yield, ast.YieldFrom)) for child in ast.walk(value))
+def _constant(value: ast.expr | None) -> bool:
+    if value is None:
+        return True
+    try:
+        ast.literal_eval(value)
+    except (ValueError, TypeError, RecursionError):
+        return False
+    return True
 
 
 def validate_generated_adapter_source(source: str) -> list[str]:
@@ -119,33 +92,51 @@ def validate_generated_adapter_source(source: str) -> list[str]:
         if len(args) < 2:
             errors.append("generated adapter run must accept state and ctx arguments")
 
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            if node not in tree.body or not _import_allowed(node):
+                errors.append(f"blocked import in generated adapter at line {node.lineno}")
+        elif isinstance(node, ast.ClassDef):
+            errors.append("generated adapter classes are not supported")
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            defaults = node.args.defaults + node.args.kw_defaults
+            if node.decorator_list or not all(_constant(value) for value in defaults):
+                errors.append("adapter functions require literal defaults and no decorators")
+        elif isinstance(node, ast.Name) and (node.id in _UNSAFE_NAMES or node.id.startswith("__")):
+            errors.append(f"unsupported adapter name at line {node.lineno}")
+        elif isinstance(node, ast.Attribute) and node.attr.startswith("_"):
+            errors.append(f"private attribute access at line {node.lineno}")
+
     for node in tree.body:
+        if isinstance(node, (ast.Import, ast.ImportFrom, ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
         if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
             continue
-        if not isinstance(node, _ALLOWED_TOP_LEVEL):
-            errors.append(f"top-level statement is not allowed: {node.__class__.__name__}")
-            continue
-        if isinstance(node, (ast.Import, ast.ImportFrom)):
-            for root in _import_roots(node):
-                if root in _BLOCKED_IMPORT_ROOTS:
-                    errors.append(f"blocked import in generated adapter: {root}")
-                elif root not in _ALLOWED_IMPORT_ROOTS:
-                    errors.append(f"unapproved import in generated adapter: {root}")
-        if isinstance(node, (ast.Assign, ast.AnnAssign)) and _top_level_assignment_has_call(node):
-            errors.append("top-level assignments may not call functions")
-
+        if isinstance(node, (ast.Assign, ast.AnnAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            if all(isinstance(t, ast.Name) and t.id != "run" for t in targets) and _constant(node.value):
+                continue
+        errors.append(f"top-level statement is not allowed: {node.__class__.__name__}")
     return errors
 
 
-def validate_generated_adapter_file(path: Path) -> list[str]:
-    """Validate one generated adapter file path and source."""
-    if not path.exists() or not path.is_file():
-        return [f"generated adapter file is missing: {path}"]
+def _read_adapter(path: Path) -> tuple[str, str]:
+    if path.is_symlink() or path.parent.is_symlink() or not path.is_file():
+        raise ValueError("generated adapter file is missing or linked")
+    data = path.read_bytes()
+    return data.decode("utf-8"), hashlib.sha256(data).hexdigest()
+
+
+def review_generated_adapter(path: Path) -> tuple[str, list[str]]:
     try:
-        source = path.read_text(encoding="utf-8")
-    except OSError as exc:
-        return [f"generated adapter file is unreadable: {exc}"]
-    return validate_generated_adapter_source(source)
+        source, digest = _read_adapter(path)
+    except (OSError, ValueError) as exc:
+        return "", [f"cannot read generated adapter: {exc}"]
+    return digest, validate_generated_adapter_source(source)
+
+
+def validate_generated_adapter_file(path: Path) -> list[str]:
+    return review_generated_adapter(path)[1]
 
 
 def generated_adapter_enabled(module_id: str, module_payload: dict[str, Any], modules_root: Path) -> tuple[bool, list[str]]:
@@ -156,31 +147,30 @@ def generated_adapter_enabled(module_id: str, module_payload: dict[str, Any], mo
     errors: list[str] = []
     if module.get("handler") != GENERATED_MODULE_HANDLER_ID:
         errors.append(f"module.handler must be {GENERATED_MODULE_HANDLER_ID}")
-    if not bool(metadata.get("generated_adapter_approved")):
+    if metadata.get("generated_adapter_approved") is not True:
         errors.append("metadata.generated_adapter_approved must be true")
     if metadata.get("pending_handler_registration") is True:
         errors.append("metadata.pending_handler_registration must be false")
-    errors.extend(validate_generated_adapter_file(generated_adapter_path(modules_root, module_id)))
+    digest, review_errors = review_generated_adapter(generated_adapter_path(modules_root, module_id))
+    errors.extend(review_errors)
+    if not digest or metadata.get("generated_adapter_sha256") != digest:
+        errors.append("Generated source has no matching approval. Review and register it again.")
     return not errors, errors
 
 
-def load_generated_adapter_run(modules_root: Path, module_id: str) -> Callable[[Any, Any], Awaitable[AgentResult]]:
-    """Load one validated generated adapter run coroutine."""
+def load_generated_adapter_run(modules_root: Path, module_id: str, *, expected_hash: str) -> Callable[[Any, Any], Awaitable[AgentResult]]:
+    """Validate and compile one immutable snapshot, without consulting pyc files."""
     path = generated_adapter_path(modules_root, module_id)
-    errors = validate_generated_adapter_file(path)
+    source, digest = _read_adapter(path)
+    if digest != expected_hash:
+        raise RuntimeError("Generated adapter changed after approval")
+    errors = validate_generated_adapter_source(source)
     if errors:
         raise RuntimeError("; ".join(errors))
-    source_hash = hashlib.sha256(path.read_bytes()).hexdigest()[:16]
-    safe_id = safe_generated_module_id(module_id)
-    module_name = f"atr_generated_{safe_id}_{source_hash}"
-    spec = importlib.util.spec_from_file_location(module_name, path)
-    if spec is None or spec.loader is None:
-        raise RuntimeError(f"Cannot import generated adapter: {path}")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    module = ModuleType(f"atr_generated_{safe_generated_module_id(module_id)}_{digest[:16]}")
+    # Postpone annotations, as in this module, to keep imports free of annotation evaluation.
+    exec(compile(source, str(path), "exec"), module.__dict__)
     run = getattr(module, "run", None)
-    if not callable(run):
-        raise RuntimeError("generated adapter does not expose callable run")
     if not inspect.iscoroutinefunction(run):
         raise RuntimeError("generated adapter run must be async")
     return run

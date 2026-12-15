@@ -13,15 +13,22 @@ def assess_mesh_printability(stl_path: Path, process: dict) -> dict:
         return compute_sync("geometry.printability", {"stl_path":str(stl_path), "process":process})
     import numpy as np
     import trimesh
-    from mcp_tools.mesh_quality import PRINTABILITY_FACE_LIMIT, inspect_stl
+    from mcp_tools.mesh_quality import FACE_BATCH_SIZE, PRINTABILITY_FACE_LIMIT, inspection_mode, inspect_stl
     from mcp_tools.wall_thickness import inspect_wall_thickness
     path = Path(stl_path)
-    if path.stat().st_size > 256*1024*1024: raise ValueError("STL exceeds print-check budget")
+    size = path.stat().st_size
+    if size > 256*1024*1024: raise ValueError("STL exceeds print-check budget")
+    if size > 84 + PRINTABILITY_FACE_LIMIT * 50:
+        with path.open("rb") as stream:
+            stream.seek(80)
+            count = int.from_bytes(stream.read(4), "little")
+        if size == 84 + count * 50:
+            raise ValueError(f"Mesh face budget exceeded: {count:,} > {PRINTABILITY_FACE_LIMIT:,}")
     result = initial_requirements(path)
     resolved = {k:v for k,v in process.items() if k in PROCESS_KEYS}
     result.update(stage="preflight", process=resolved, process_sha256=digest(resolved))
     quality = inspect_stl(path)
-    result["checks"]["mesh"] = {k:quality.get(k) for k in ("ok", "watertight", "disconnected_components", "reject_reasons")}
+    result["checks"]["mesh"] = {k:quality.get(k) for k in ("ok", "watertight", "disconnected_components", "reject_reasons", "triangle_count")}
     if not quality["ok"]:
         result.update(printable=False, reasons=["mesh_checks_failed"])
         return result
@@ -33,10 +40,13 @@ def assess_mesh_printability(stl_path: Path, process: dict) -> dict:
             or not isinstance(resolved.get("material"), str) or not resolved["material"].strip()):
         result["reasons"] = ["process_incomplete"]
         return result
-    mesh = trimesh.load_mesh(path, process=True)
-    if len(mesh.faces) > PRINTABILITY_FACE_LIMIT: raise ValueError("Mesh face budget exceeded")
+    count = quality["triangle_count"]
+    mode = inspection_mode(count)
+    if mode == "over_limit":
+        raise ValueError(f"Mesh face budget exceeded: {count:,} > {PRINTABILITY_FACE_LIMIT:,}")
+    result["checks"]["mesh"]["inspection"] = mode
     reasons = result["reasons"]
-    if np.any(mesh.extents > np.asarray(volume)+1e-5): reasons.append("outside_build_volume")
+    if np.any(np.asarray(quality["bbox"]) > np.asarray(volume)+1e-5): reasons.append("outside_build_volume")
     if resolved["layer_height_mm"] > .75*resolved["nozzle_diameter_mm"]: reasons.append("layer_exceeds_nozzle_rule")
     angle = resolved["max_unsupported_overhang_deg"]
     if not 0 < angle <= 60: reasons.append("unsupported_overhang_limit")
@@ -46,13 +56,26 @@ def assess_mesh_printability(stl_path: Path, process: dict) -> dict:
         wall = inspect_wall_thickness(path, max(resolved["minimum_feature_size_mm"], resolved["nozzle_diameter_mm"]), exclude_crop=False)
     result["checks"]["wall"] = wall
     if wall["status"] != "pass": reasons.append("minimum_feature_" + wall["status"])
-    tri = mesh.triangles
-    bed = (tri[:,:,2].max(axis=1) <= mesh.bounds[0,2] + 1e-4) & (mesh.face_normals[:,2] < -.99)
-    contact = float(np.sum(mesh.area_faces[bed]))
+    mesh = trimesh.load_mesh(path, process=True)
+    step = FACE_BATCH_SIZE if mode == "batched" else count
+    floor = mesh.bounds[0,2] + 1e-4
+    threshold = -math.sin(math.radians(angle))
+    contact = area = 0.
+    for start in range(0, count, step):
+        tri = mesh.vertices[mesh.faces[start:start + step]]
+        crosses = trimesh.triangles.cross(tri)
+        normals, valid = trimesh.triangles.normals(crosses=crosses)
+        if not valid.all():
+            raise ValueError("Invalid face normal during print check")
+        areas = trimesh.triangles.area(crosses=crosses)
+        bed = (tri[:,:,2].max(axis=1) <= floor) & (normals[:,2] < -.99)
+        contact += float(np.sum(areas[bed]))
+        area += float(np.sum(areas[(normals[:,2] < threshold) & ~bed]))
     result["checks"]["bed_contact_area_mm2"] = contact
     if contact <= 1e-6: reasons.append("no_planar_bed_contact")
-    overhang = (mesh.face_normals[:,2] < -math.sin(math.radians(angle))) & ~bed
-    area = float(np.sum(mesh.area_faces[overhang]))
+    if (len(mesh.faces) != count or quality["stl_sha256"] != result["geometry_sha256"]
+            or wall.get("stl_sha256") != result["geometry_sha256"]):
+        raise ValueError("STL changed during print check")
     required = area > max(1e-6, resolved["nozzle_diameter_mm"]**2)
     result["support_required"] = required
     result["support_reason"] = ["downward_faces_exceed_process_angle"] if required else []

@@ -106,6 +106,57 @@ async def test_public_planning_handoff_blocks_before_design_when_plc_latched(
 
 
 @pytest.mark.asyncio
+async def test_emergency_stop_latches_before_replay_wait_and_rejects_early_resume(controller, monkeypatch):
+    import threading
+    from orchestrator.langgraph_runtime import ModuleToolRegistryProxy
+    from tests.unit.test_guardian_tool_shield import FakeTools
+
+    entered = asyncio.Event()
+    release = threading.Event()
+    loop = asyncio.get_running_loop()
+
+    def delayed_replay_stop(*, reason):
+        loop.call_soon_threadsafe(entered.set)
+        assert release.wait(timeout=5)
+        return {"ok": True}
+
+    monkeypatch.setattr(controller, "_stop_managed_replay", delayed_replay_stop)
+    state = controller._state
+    tools = FakeTools()
+    proxy = ModuleToolRegistryProxy(tools, ["experiment.evaluate"], Stage.SPECIMEN, state=state)
+    pending = asyncio.create_task(controller.emergency_stop())
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=3)
+        result = proxy.call("experiment.evaluate")
+        assert tools.calls == [] and result["guardian_gate"]["decision"] == "safe_stop"
+        assert state.emergency_stop_requested and state.stop_requested
+        assert not (await controller.emergency_resume())["ok"]
+        assert state.emergency_stop_requested and controller._active_safety_sources()
+    finally:
+        release.set()
+        await pending
+    assert (await controller.emergency_resume())["ok"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["module_gate", "guardian_gate"])
+async def test_emergency_resume_cannot_skip_pending_execution_review(controller, monkeypatch, source):
+    monkeypatch.setattr(controller, "_stop_managed_replay", lambda **kwargs: {"ok": True})
+    state = controller._state
+    state.stage = Stage.DESIGN
+    state.run_metadata["runtime_approvals"] = {"held": {
+        "source": source, "status": "pending", "stage": "design", "approval_id": "held",
+        "binding": {"run_id": state.run_id, "loop": 0, "stage": "design"},
+        "guardian_gate": {"run_id": state.run_id, "loop_id": 0, "stage": "design"},
+    }}
+    await controller.emergency_stop()
+    state.stage = Stage.COMPLETE
+    result = await controller.emergency_resume()
+    assert not result["ok"] and state.emergency_stop_requested
+    assert controller._active_safety_sources() and controller._planning_handoff_task is None
+
+
+@pytest.mark.asyncio
 async def test_no_argument_emergency_controls_keep_gui_compatibility(controller) -> None:
     stopped = await controller.emergency_stop()
 

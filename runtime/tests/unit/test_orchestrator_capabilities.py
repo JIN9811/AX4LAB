@@ -123,7 +123,8 @@ async def test_setup_is_consumed_by_real_initial_design_and_run(monkeypatch):
     assert all(6 <= point["parameters"]["cell_size_mm"] <= 7 for point in initial["points"])
     assert fresh.run_metadata["next_design_request"] == prior
     consumed_settings = {}
-    async def consume(state, ctx, settings):
+    async def consume(state, ctx, settings, *, verify_admission):
+        verify_admission()
         consumed_settings.update(settings)
         return AgentResult(success=True, summary="captured owner settings")
     monkeypatch.setattr(owner, "_execute", consume)

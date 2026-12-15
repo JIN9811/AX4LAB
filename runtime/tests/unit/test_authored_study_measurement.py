@@ -118,7 +118,10 @@ async def test_recorded_r3_plan_post_and_current_ide_keep_receipt_free_control_h
         science=body["scientific_review"]
         assert science["status"]=="held"
         metric,=science["endpoints"]
-        assert metric["binding"]=="registered_study_measurement" and metric["evidence_status"]=="planned"
+        # Current-capability authoring cannot acquire an archived study binding from a provider ID.
+        assert not draft.get("study_reference") and "binding" not in metric
+        assert metric["method"] == plan["protocol"]["endpoints"][0]["method"]
+        assert "No current planning input supports this study ID." in science["findings"]
         assert not any("ordered Design" in item for item in science["findings"])
         counter=next(row for row in science["branch_findings"] if row["code"]=="phase_signals_missing" and row["source"]=="vision")
         assert counter["source"]=="vision" and counter["witness"]["selected_target"]=="equipment"
@@ -127,7 +130,19 @@ async def test_recorded_r3_plan_post_and_current_ide_keep_receipt_free_control_h
         reopen(monkeypatch,live.controller,live.session)
         assert (await live.editor(draft["digest"])).json()==body
         reply_body = await live.post(followup, p)
-        assert reply_body["ok"] and len(seen) == 1
+        assert not reply_body["ok"] and not seen
+        assert live.controller._planning_pending_request() == p
+        assert not live.controller._state.run_metadata.get("runtime_approvals")
+
+    # Repeat as a new, editable plan, without claiming an unavailable study.
+    study = plan.pop("study_id")
+    assert plan.pop("evidence_ids") == [study]
+    async with live_route(monkeypatch,tmp_path / "fresh",reply,scoped_edit=followup) as live:
+        p = pending(await live.post(REQUESTS["gyroid"]))
+        draft = p["request"]["draft"]
+        assert "study_reference" not in draft
+        reply_body = await live.post(followup, p)
+        assert reply_body["ok"] and len(seen) == 1, reply_body.get("message")
         prompt, = seen
         assert prompt["base"]["parent_digest"] == draft["digest"]
         assert any(row.get("witness") == counter["witness"] and row["source"] == "vision" for row in prompt["findings"])

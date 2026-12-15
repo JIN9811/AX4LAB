@@ -27,7 +27,7 @@ Modification guide:
     <title>{{ title }}</title>
     <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
     <link rel="stylesheet" href="/static/styles.css?v=20261212-operator-ux&amp;device-gutter-20261122=1" />
-    <link rel="stylesheet" href="/static/experiment_devices.css?v=1" />
+    <link rel="stylesheet" href="/static/experiment_devices.css?v=3" />
   </head>
   <body>
     <div id="live-boot-cover" class="main-boot-cover" data-boot-mode="main" role="status" aria-label="Loading AX4LAB Main GUI">
@@ -56,6 +56,26 @@ Modification guide:
           <span id="metric-cycle" class="badge idle" title="Current closed-loop cycle">C:0</span>
           <span id="run-indicator" class="badge idle" role="status">UNKNOWN</span>
         </div>
+        <section id="experiment-picker" aria-label="Experiment selection">
+          <div class="experiment-row">
+            <label>Experimental Package
+              <select id="experiment-select" disabled><option>Loading experiments…</option></select>
+            </label>
+            <label id="experiment-goal-field">Research objective
+              <input id="experiment-goal" type="text" maxlength="1000" placeholder="Objective for this test" />
+            </label>
+            <button id="experiment-dry-run" type="button" class="btn" disabled>Dry run</button>
+            <button id="experiment-review-run" class="btn" type="button" hidden>Request test approval</button>
+            <a id="experiment-ide" class="btn" href="/ide" target="_blank" rel="noopener">Edit in IDE</a>
+            <a id="experiment-plan" class="btn" target="_blank" rel="noopener">Plan in Chat / ORC</a>
+            <button id="experiment-reload" class="btn" type="button" aria-label="Reload experiments">↻</button>
+          </div>
+          <section id="workcell-route" aria-label="Planned specimen route" hidden></section>
+          <div class="experiment-checks">
+            <span id="experiment-status" role="status"></span>
+            <details><summary>Setup &amp; requirements</summary><div id="experiment-evidence"></div></details>
+          </div>
+        </section>
         <div id="main-run-control-grid" class="control-grid">
           <label>
             Mode
@@ -224,8 +244,9 @@ Modification guide:
     <script src="/static/operator_interaction.js?v=2" defer></script>
     <script src="/static/run_review_picker.js?v=4" defer></script>
   <script src="/static/llm_model_cards.js?v=2" defer></script>
-    <script src="/static/experiment_devices.js?v=1" defer></script>
+    <script src="/static/experiment_devices.js?v=2" defer></script>
     <script src="/static/windows_equipment_selection.js?v=20261027-profile-name" defer></script>
-    <script src="/static/app.js?v=20261212-control-sync" defer></script>
+    <script src="/static/workcell_route.js?v=1" defer></script>
+    <script src="/static/app.js?v=20261215-workcell-route" defer></script>
   </body>
 </html>

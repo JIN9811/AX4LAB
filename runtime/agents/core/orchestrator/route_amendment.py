@@ -12,9 +12,9 @@ from agents.core.orchestrator.experiment_route import (
     normalize_authored_document, read_route_reply, validate_owned_operations,
 )
 from agents.core.orchestrator.route_table import (
-    RouteDecisionConflict, completion_contract, replace_execution_plan, replace_routes,
+    RequiredFallbackConflict, RouteDecisionConflict, completion_contract, replace_execution_plan, replace_routes,
 )
-from graphs.planning_ports import observation_dependency
+from graphs.planning_ports import evidence_ports, observation_dependency
 from backends.llm_backend import LLMResponse
 from orchestrator.approval_binding import fingerprint
 
@@ -124,9 +124,12 @@ def _targets(inputs, plan, findings, *, table=False):
     if table and codes & routing:
         # Indexed descriptions reference the old action array and cannot be composed with its replacement.
         result.pop("set_action_description", None)
+        protect = {f["source"] for f in findings if f.get("reviewed_amendment") and f["code"] == "phase_signals_missing"}
         try:
-            outbound, _ = completion_contract(plan, inputs)
-        except RouteDecisionConflict:
+            outbound, _ = completion_contract(plan, inputs, protect=protect)
+        except RouteDecisionConflict as exc:
+            if protect or isinstance(exc, RequiredFallbackConflict):
+                raise
             # The author's conflicting itinerary is not an invariant. Let that same author
             # revise visits and decisions together; keep owners, evidence and predicates fixed.
             outbound, _ = completion_contract(plan, inputs, preserve_itinerary=False)
@@ -217,6 +220,21 @@ def _original(initial, inputs):
     return plan
 
 
+def _repair_constraints(plan, inputs, remaining):
+    roles = inputs["roles"]
+    caps = inputs["capabilities"]
+    aliases = inputs.get("evidence_bindings", {})
+    protected = {f["source"]: sorted({roles["failure"], roles["guard"]}) for f in remaining
+                 if f["code"] == "phase_signals_missing"}
+    links = []
+    for index, link in enumerate((plan.get("design_basis") or {}).get("handoffs", [])):
+        reads = evidence_ports(caps.get(link["consumer"], {}), "input")
+        outputs = evidence_ports(caps.get(link["producer"], {}), "output")
+        compatible = sorted(p for p in outputs if reads.intersection((p, *aliases.get(p, ()))))
+        links.append({"index": index, "compatible": compatible})
+    return {"protected_fallbacks": protected, "handoffs": links}
+
+
 def amendment_request(request: str, inputs: dict, initial: ExperimentRouteProposal, findings: list[dict]):
     if initial.author_scope_digest != fingerprint({"request": request, "inputs": inputs}):
         raise ValueError("The original provider response was not authored for this exact request and scope.")
@@ -259,6 +277,16 @@ def amendment_request(request: str, inputs: dict, initial: ExperimentRoutePropos
             packet["instruction"] += " Bind the first operation at its ORIGINAL index with set_initial_operation."
     if "replace_routes" in targets:
         _, packet["source_decisions"] = completion_contract(plan, inputs)
+    remaining = [f for f in findings if f.get("reviewed_amendment")]
+    if remaining:
+        packet["contract_repair"] = _repair_constraints(plan, inputs, remaining)
+        packet["instruction"] += (
+            " Replace the previous amendment, using the ORIGINAL proposal and indices. Resolve both the "
+            "original findings and the counterexamples marked reviewed_amendment. For protected_fallbacks "
+            "use a listed fallback and explicit published signals for every normal destination. "
+            "Keep valid evidence. Use only compatible artifacts for the indicated producer/consumer; "
+            "remove a redundant invalid handoff if another link already supplies the evidence. "
+            "Preserve the protocol, operations and trial scope.")
     if "replace_execution_plan" in targets:
         packet["itinerary_conflict"] = (
             "Your repeated visits require different successors that the selected owner cannot distinguish "

@@ -118,7 +118,7 @@ async def test_one_approved_run_records_virtual_curve_same_specimen_sea_then_hol
                     assert obs['evaluation']['fidelity']=='synthetic'
                     assert trace['hold']=='BO_EXACT_OBJECTIVE_OBSERVATION_REQUIRED'
                     assert c.owner._state.stage == Stage.COMPLETE
-                    Path('/snapshot/approved_virtual_cycle_trace.json').write_text(json.dumps(trace,indent=2))
+                    (tmp_path / 'approved_virtual_cycle_trace.json').write_text(json.dumps(trace,indent=2))
             restored=OrchestratorState.model_validate_json(c.owner._state.model_dump_json())
             restored.stage=Stage.IDLE
             restored.run_metadata.pop('reviewed_run')

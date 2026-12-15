@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import importlib
+import json
 from pathlib import Path
+
+import httpx
 
 
 TOOL_IDS = {
@@ -105,6 +108,47 @@ def test_windows_equipment_tool_ids_queue_names_and_resources_are_unchanged(tmp_
         ("equipment:windows_pyautogui", "equipment.pyautogui.run"),
         ("equipment:windows_pyautogui", "equipment.pyautogui.capture_locator"),
     ]
+
+
+def test_queue_tracks_the_actual_desktop_through_alias_and_lease_changes(tmp_path, monkeypatch):
+    from device_bridges.windows_pyautogui.tools import register_equipment_tools
+    from mcp_tools.tool_registry import ToolRegistry
+
+    registry = ToolRegistry()
+    bridge = register_equipment_tools(registry, repo_root=tmp_path)
+    for alias, host, port in (("a", "10.0.0.1", 8765), ("b", "10.0.0.2", 8765), ("b2", "10.0.0.2", 8766)):
+        bridge.save_connection({"candidate_alias": alias, "host": host, "port": port,
+                                "internal_key": "worker-secret", "select": alias == "a"})
+
+    def endpoint(request):
+        assert request.headers["X-Bridge-Token"] == "worker-secret"
+        assert b"worker-secret" not in request.content
+        if request.url.path == "/capabilities":
+            return httpx.Response(200, json={"ok": True, "computer_use_v1": True})
+        status = "acquired" if request.url.path == "/computer-use/acquire" else "completed"
+        return httpx.Response(200, json={"ok": True, "status": status})
+
+    original = httpx.Client
+    monkeypatch.setattr(httpx, "Client", lambda **kw: original(transport=httpx.MockTransport(endpoint), **kw))
+    def call(name, **payload):
+        result = registry.call(f"equipment.pyautogui.{name}", {"runtime_mode": "live", **payload})
+        assert result["ok"], result
+        return result["bridge_host"], result["job"]["device"]
+
+    a = call("run", program_id="program1", bridge_id="a")
+    b = call("run", program_id="program1", candidate_alias="b")
+    assert a[1] != b[1]
+    assert call("capture_locator", region=[1, 2, 3, 4], bridge_id="b2") == b
+    scope = dict(execution_id="ex", run_id="run", cycle_id="cycle", specimen_id="sample", bridge_id="b",
+                 equipment_profile_id="utm_windows_v1")
+    start = registry.resource("equipment.computer_use_flow_transport")
+    flow = start("start", dict(scope, flow_execution_id="flow"))
+    bridge.save_connection({"candidate_alias": "b", "host": "10.0.0.1", "internal_key": "changed-key"})
+    assert call("computer_use_acquire", **scope, flow_transport_id=flow) == b
+    assert call("computer_use_act", **scope) == b
+    invalid = registry.call("equipment.pyautogui.computer_use_acquire", {**scope, "runtime_mode": "live", "execution_id": []})
+    assert invalid["failure_code"] == "invalid_identity"
+    assert "worker-secret" not in json.dumps(registry.queue_status())
 
 
 def test_equipment_package_resolves_one_installed_windows_bridge_without_activation(monkeypatch):

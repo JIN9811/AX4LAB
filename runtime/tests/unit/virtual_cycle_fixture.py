@@ -182,7 +182,12 @@ def prepare_devices(case, tmp_path, monkeypatch):
                   'balance_profile_id':p['id']}
     def environment(*args, **kwargs):
         plan = measurement_plan(owner, case.base, {})
-        return {case.base.id:case.base}, {'objective':plan}, []
+        public = {key: plan[key] for key in ('objective_hash', 'metrics', 'holds', 'sha256')}
+        public['required_stages'] = sorted({row['node_id'] for row in plan['owners'].values()})
+        context = {'objective': public}
+        if kwargs.get('include_measurement_plan'):
+            context['execution_measurement_plan'] = plan
+        return {case.base.id:case.base}, context, []
     monkeypatch.setattr(route_authoring, 'inventory', environment)
     case.environment = environment
     case.measurement_plan = lambda: measurement_plan(owner, case.base, {})

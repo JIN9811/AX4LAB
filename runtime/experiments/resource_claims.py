@@ -26,7 +26,14 @@ class ClaimStore:
                 updated TEXT DEFAULT CURRENT_TIMESTAMP)""")
             db.execute("""CREATE TABLE IF NOT EXISTS owners (
                 action TEXT PRIMARY KEY, pid INTEGER NOT NULL)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS cell_owners (
+                resource TEXT PRIMARY KEY, owner TEXT NOT NULL, acquired TEXT DEFAULT CURRENT_TIMESTAMP)""")
             yield db
+
+    @staticmethod
+    def _pickup_busy(db, station):
+        return bool(station and db.execute("SELECT 1 FROM cell_owners WHERE resource=?",
+                                           ("pickup:" + station,)).fetchone())
 
     def active(self, resource, station=""):
         if not self.path.exists():
@@ -37,7 +44,12 @@ class ClaimStore:
             return dict(row) if row else None
 
     def busy(self, resource, station=""):
-        return self.active(resource, station) is not None
+        if self.active(resource, station) is not None:
+            return True
+        if not station or not self.path.exists():
+            return False
+        with self.transaction() as db:
+            return self._pickup_busy(db, station)
 
     def reserve(self, action: dict, binding: dict) -> dict:
         key = action_key(action)
@@ -52,7 +64,7 @@ class ClaimStore:
                 if old["status"] != "aborted" or not same or old["profile_id"] != binding["printer_profile_id"]:
                     return dict(dispatch=False, task_id=old["task_id"] if same else "",
                                 status=old["status"] if same and old["status"] != "intent" else "reconciliation_required")
-            if db.execute("""SELECT 1 FROM claims WHERE status NOT IN ('released','aborted')
+            if self._pickup_busy(db, station) or db.execute("""SELECT 1 FROM claims WHERE status NOT IN ('released','aborted')
                      AND (resource=? OR (station<>'' AND station=?))""", (resource, station)).fetchone():
                 return dict(dispatch=False, status="waiting")
             # Only a proven no-send on this same device, revision and plan can be retried.
@@ -119,6 +131,14 @@ class ClaimStore:
             if row["status"] != "terminal" and evidence.get("terminal") is not True:
                 return mismatch
             cleared = evidence.get("cleared") is True
+            if cleared and evidence.get("reserve_pickup") is True:
+                if not row["station"]:
+                    return mismatch
+                pickup = "pickup:" + row["station"]
+                owner = json.dumps([action["run_id"], action["cycle"], action["specimen_id"]])
+                db.execute("INSERT OR IGNORE INTO cell_owners(resource,owner) VALUES(?,?)", (pickup, owner))
+                if db.execute("SELECT owner FROM cell_owners WHERE resource=?", (pickup,)).fetchone()[0] != owner:
+                    return mismatch
             status = "released" if cleared else "terminal"
             db.execute("UPDATE claims SET status=?,updated=CURRENT_TIMESTAMP WHERE action=?", (status, row["action"]))
             return dict(status=status, station_released=cleared)

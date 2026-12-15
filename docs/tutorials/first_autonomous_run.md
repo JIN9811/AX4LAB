@@ -6,6 +6,7 @@ expected evidence and a recovery checkpoint.
 
 | Task | English | Korean |
 |---|---|---|
+| Check a compression recipe without a model or hardware | [Rehearsal](experiment_recipes.en.md) | [장비 없는 리허설](experiment_recipes.ko.md) |
 | Start a first virtual experiment and inspect its results | [First run](first_autonomous_run.en.md) | [First run](first_autonomous_run.ko.md) |
 | Configure devices, record demonstrations and review a session | [Operator walkthroughs](user_manual.en.md) | [Operator walkthroughs](user_manual.ko.md) |
 | Save print settings, slice and inspect before printing | [3D Printer](device_workspace_3dp_usage.en.md) | [3D Printer](device_workspace_3dp_usage.ko.md) |
@@ -17,7 +18,8 @@ For installation, begin with [Requirements](../project/REQUIREMENTS.md).
 
 ## Before following a screenshot
 
-Figures are **1920 × 1080** browser-content captures from 29 September 2026.
+Figures are **1920 × 1080** browser-content captures from 29 September 2026,
+except for the isolated experiment rehearsal captured on 14 December 2026.
 Open an image at full resolution. Values reflect an existing installation,
 not prescribed settings. Private connection details are redacted.
 

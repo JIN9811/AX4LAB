@@ -49,11 +49,14 @@ test('workspace popups never replace the main page when blocked', () => {
 test('Live GUI opens to available screen area without fullscreen', () => {
   let opened;
   const context = { URL, backendSelect: null, goalInput: null,
+    experimentLibrary: {selection: {id:'compression', revision:'a'.repeat(64)}},
     window: { location: {origin:'http://localhost:7860'},
       screen: {availWidth:1920,availHeight:1040,availLeft:1920,availTop:0},
       open: (...args) => { opened=args; } } };
   vm.runInNewContext(fn + '\nopenLiveGuiWindow();', context);
   assert.match(opened[0], /\/live\?auto=1/);
+  assert.equal(new URL(opened[0]).searchParams.get('experiment'), 'compression');
+  assert.equal(new URL(opened[0]).searchParams.get('revision'), 'a'.repeat(64));
   assert.match(opened[2], /width=1920,height=1040/);
   assert.match(opened[2], /left=1920,top=0/);
   assert.ok(!opened[2].includes('fullscreen'));

@@ -53,6 +53,24 @@ def test_submit_is_running_until_matching_active_cam_verification(lifecycle):
     assert state.run_metadata["specimen_execution"]["loop_id"] == 0
 
 
+def test_generic_or_other_camera_evidence_never_releases_assigned_job(lifecycle):
+    state, merge = lifecycle
+    data = specimen_data()
+    row = data["specimen_result"]
+    row.update(printer_completion_verified=True, print_job_id="job", device_assignment={
+        "action":dict(run_id=state.run_id, cycle=0, specimen_id="specimen-1"),
+        "station":"bench", "camera_key":"one", "printer_profile_id":"bed"})
+    row["printer_completion_wait"]["task_id"] = "job"
+    merge(Stage.SPECIMEN, data)
+    vision = vision_data()
+    vision["observation"]["active_cam_ejection_check"] = dict(
+        camera_key="two", specimen_id="specimen-1", capture_path="shot.jpg",
+        status="confirmed", spc_autoejection_confirmed=True)
+    merge(Stage.VISION, vision)
+    assert state.run_metadata["specimen_result"]["autoejection_completion_verified"] is False
+    assert state.run_metadata["specimen_execution"]["state"] != "done"
+
+
 def test_image_without_current_printer_execution_cannot_finish(lifecycle):
     state, merge = lifecycle
     data = specimen_data()

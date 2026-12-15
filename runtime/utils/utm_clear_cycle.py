@@ -201,7 +201,7 @@ async def stop_pending_clear(state, ctx, *, reason):
     if execution.get("state") == "done" and execution.get("success") is True:
         return
     active = execution.get("state") in {"starting", "running", "waiting"} and not execution.get("simulated")
-    if active and not execution.get("replay_execution_verified") and not execution.get("stop_attempted"):
+    if active and execution.get("executor") != "saved_mtc" and not execution.get("replay_execution_verified") and not execution.get("stop_attempted"):
         execution["stop_attempted"] = True
         payload = {**scope(state), "session_id": execution["session_id"],
                    "mode": state.mode.value, "runtime_mode": execution.get("runtime_mode", state.mode.value)}
@@ -213,7 +213,14 @@ async def stop_pending_clear(state, ctx, *, reason):
     sync_clear_status(state)
 
 
-async def run_clear_manipulation(state, ctx, *, spec):
+def motion_verified(state, execution):
+    from experiments.removal import verified
+    if execution.get("executor") == "saved_mtc" or state.current_experiment_spec.get("removal_review"):
+        return verified(state, execution)
+    return execution.get("replay_execution_verified") is True
+
+
+async def run_clear_manipulation(state, ctx, *, spec, agent=None):
     execution = current_clear(state)
     if execution.get("state") == "done" and execution.get("success") is True:
         return _result(execution)
@@ -243,6 +250,10 @@ async def run_clear_manipulation(state, ctx, *, spec):
         return _result(execution, summary="Explicitly simulated clearance; no replay actuation")
     if not _execution_allowed(state, "manipulation") or not _execution_allowed(state, "lab_equipment"):
         execution.update(state="error", success=False, failure_code="UTM_CLEAR_MANUAL_CLEARANCE_REQUIRED")
+        return _result(execution)
+    if state.current_experiment_spec.get("removal_review"):
+        from agents.manipulation.saved_task import clear_fixture
+        await clear_fixture(agent, state, ctx, execution)
         return _result(execution)
     root = Path(str(spec.get("lerobot_dataset_root") or spec.get("dataset_root")
                     or os.environ.get("HF_LEROBOT_HOME") or Path.home() / ".cache/huggingface/lerobot")).expanduser()
@@ -328,22 +339,28 @@ async def run_clear_vision(state, ctx, *, artifact_dir):
         return _result(execution)
     identity = {**scope(state), "session_id": execution["session_id"], "mode": state.mode.value,
                 "runtime_mode": execution.get("runtime_mode", "live" if _physical_execution(state) else state.mode.value)}
-    try:
-        replay = await asyncio.to_thread(ctx.tools.call, "lerobot.replay.status", identity)
-    except Exception as exc:
-        replay = {"ok": False, "message": str(exc)}
-    valid = matches(state, replay) and replay.get("session_id") == execution["session_id"]
-    if valid:
-        _bind_pending_deadline(execution, replay)
-    status = str(replay.get("status") or "").upper()
-    if not replay.get("ok") or not valid or status in {"STOPPED", "FAILED", "ERROR"}:
-        execution.update(state="error", success=False, failure_code="UTM_CLEAR_REPLAY_FAILED_OR_STOPPED")
-        return _result(execution)
-    if status != "COMPLETED":
-        return _result(execution)
-    if replay.get("exit_code") != 0 or replay.get("replay_execution_verified") is not True or not replay.get("replay_evidence"):
-        execution.update(state="error", success=False, failure_code="UTM_CLEAR_REPLAY_EVIDENCE_REQUIRED")
-        return _result(execution)
+    if execution.get("executor") == "saved_mtc":
+        if not motion_verified(state, execution):
+            execution.update(state="error", success=False, failure_code="RS_REMOVAL_EVIDENCE_REQUIRED")
+            return _result(execution)
+        replay = state.run_metadata["mtc_clear_execution"]["receipt"]
+    else:
+        try:
+            replay = await asyncio.to_thread(ctx.tools.call, "lerobot.replay.status", identity)
+        except Exception as exc:
+            replay = {"ok": False, "message": str(exc)}
+        valid = matches(state, replay) and replay.get("session_id") == execution["session_id"]
+        if valid:
+            _bind_pending_deadline(execution, replay)
+        status = str(replay.get("status") or "").upper()
+        if not replay.get("ok") or not valid or status in {"STOPPED", "FAILED", "ERROR"}:
+            execution.update(state="error", success=False, failure_code="UTM_CLEAR_REPLAY_FAILED_OR_STOPPED")
+            return _result(execution)
+        if status != "COMPLETED":
+            return _result(execution)
+        if replay.get("exit_code") != 0 or replay.get("replay_execution_verified") is not True or not replay.get("replay_evidence"):
+            execution.update(state="error", success=False, failure_code="UTM_CLEAR_REPLAY_EVIDENCE_REQUIRED")
+            return _result(execution)
     execution.setdefault("replay_completed_at", time.time())
     # Camera availability has its own budget, independent of replay duration.
     # Each capture remains bounded so stop controls and scope changes stay live.
@@ -351,7 +368,8 @@ async def run_clear_vision(state, ctx, *, artifact_dir):
         execution["frame_wait_deadline_at"] = time.time() + 600.0
         execution["pending_deadline_at"] = max(
             execution.get("pending_deadline_at", 0), execution["frame_wait_deadline_at"] + 180.0)
-    execution.update(state="waiting", replay_execution_verified=True, replay_evidence=deepcopy(replay["replay_evidence"]))
+    if execution.get("executor") != "saved_mtc":
+        execution.update(state="waiting", replay_execution_verified=True, replay_evidence=deepcopy(replay["replay_evidence"]))
     from agents.attention import request_attention
     first = state.run_metadata["utm_verifications"].get("verification_1", {})
     evidence = first.get("evidence") or {}

@@ -253,7 +253,7 @@ def _clearance_completion_evidence(payload, state, stage, phase):
 
 
 def gate_blocks_execution(gate: dict[str, Any]) -> bool:
-    """Return True when the gate decision must prevent the next action/stage."""
+    """Hard stops route to recovery; approval interrupts pause the current stage."""
     return str(gate.get("decision") or "") in {"block", "safe_stop"}
 
 
@@ -284,10 +284,11 @@ def equipment_skill_recovery_gate(
             "confidence": confidence,
         },
         agent="equipment_agent",
-        tool="equipment.pyautogui.run",
+        # This gate reviews the bounded proposal only. Any resulting tool
+        # call passes the actual command payload through the action shield.
         action="skill_exception_recovery",
     )
-    if not rejected:
+    if not rejected or gate["decision"] == "safe_stop":
         return gate
     reason = "EQUIPMENT_SKILL_RECOVERY_REJECTED"
     gate["decision"] = "block"
@@ -1131,6 +1132,8 @@ def _has_any(payload: dict[str, Any], keys: tuple[str, ...]) -> bool:
 
 def _state_alarm_signals(*, state: Any, stage: str, phase: str) -> list[dict[str, Any]]:
     alarms: list[dict[str, Any]] = []
+    if bool(getattr(state, "emergency_stop_requested", False)):
+        alarms.append(_alarm("OPERATOR_STOP_REQUESTED", "critical", "emergency_stop_requested flag is set", "state.emergency_stop_requested"))
     if bool(getattr(state, "safe_stop_requested", False)):
         alarms.append(_alarm("OPERATOR_STOP_REQUESTED", "critical", "safe_stop_requested flag is set", "state.safe_stop_requested"))
     if bool(getattr(state, "stop_requested", False)):
@@ -1178,7 +1181,21 @@ def _dedupe_alarms(alarms: list[dict[str, Any]]) -> list[dict[str, Any]]:
             continue
         seen.add(key)
         out.append(alarm)
-    return out[:32]
+    # Bound the audit payload, not the safety decision: a long warning list
+    # must never evict an operator stop, a hard block, or an approval request.
+    return sorted(out, key=_alarm_priority, reverse=True)[:32]
+
+
+def _alarm_priority(alarm: dict[str, Any]) -> int:
+    if alarm.get("reason_code") == "OPERATOR_STOP_REQUESTED":
+        return 5
+    if alarm.get("severity") == "critical":
+        return 4
+    if alarm.get("reason_code") == "HUMAN_APPROVAL_REQUIRED":
+        return 2
+    if alarm.get("severity") == "blocking" or alarm.get("reason_code") == "WORKFLOW_BLOCKED":
+        return 3
+    return int(alarm.get("severity") == "warning")
 
 
 def _map_reason_code(value: str) -> str:
@@ -1286,10 +1303,10 @@ def _decision_for_risk(risk_score: float, *, alarms: list[dict[str, Any]], stage
         return "allow"
     if any(alarm.get("reason_code") == "OPERATOR_STOP_REQUESTED" or alarm.get("severity") == "critical" for alarm in alarms):
         return "safe_stop"
+    if any(_alarm_priority(alarm) == 3 for alarm in alarms):
+        return "block"
     if any(alarm.get("reason_code") == "HUMAN_APPROVAL_REQUIRED" for alarm in alarms):
         return "require_human_approval"
-    if any(alarm.get("reason_code") == "WORKFLOW_BLOCKED" for alarm in alarms):
-        return "block"
     if risk_score >= 0.75:
         return "block"
     if risk_score >= 0.55 and phase == "action":
@@ -1300,8 +1317,7 @@ def _decision_for_risk(risk_score: float, *, alarms: list[dict[str, Any]], stage
 def _primary_reason_code(alarms: list[dict[str, Any]], *, decision: str) -> str:
     if not alarms:
         return "OK"
-    priority = {"critical": 3, "blocking": 2, "warning": 1, "near_miss": 0}
-    selected = max(alarms, key=lambda alarm: priority.get(str(alarm.get("severity")), 0))
+    selected = max(alarms, key=_alarm_priority)
     return str(selected.get("reason_code") or decision)
 
 

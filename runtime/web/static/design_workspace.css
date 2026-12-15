@@ -73,6 +73,8 @@
 .mesh-viewer:focus-visible{outline:3px solid var(--primary);outline-offset:2px}
 .viewer-empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none;text-align:center;padding:18px}
 .viewer-empty[hidden]{display:none}
+#mesh-plan{margin:5px 0;line-height:1.5;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+#mesh-plan[data-warning="true"]{color:#9a480b}
 #result-title,#result-checks{overflow-wrap:anywhere;line-height:1.45;margin:10px 0}
 #result-checks{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:8px;overflow:hidden}
 #result-checks:empty,#result-title:empty,#wall-status:empty{display:none}

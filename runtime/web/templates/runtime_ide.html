@@ -44,6 +44,8 @@ Modification guide:
             <div class="runtime-ide-command-row wb-popover">
           <button id="ide-export-yaml-btn" class="btn">Export YAML</button>
           <button id="ide-import-yaml-btn" class="btn">Import YAML</button>
+          <button id="ide-save-experiment" class="btn" type="button">Save as experiment…</button>
+          <a class="btn" href="/" target="_blank" rel="noopener">Run Control ↗</a>
           <button id="ide-export-package-btn" class="btn" type="button" title="Export the current graph and retained module drafts as a detached Experimental Package">Export Package</button>
           <button id="ide-import-package-btn" class="btn" type="button" title="Validate and load an Experimental Package as an unsaved draft">Import Package</button>
             </div>
@@ -106,7 +108,7 @@ Modification guide:
       </nav>
       <div class="wb-documents">
           <div id="ide-graph-tabs" class="runtime-ide-tabs" aria-label="Open graph tabs"></div>
-          <select id="ide-graph-select" class="text-input runtime-graph-select runtime-hidden-control" aria-label="Runtime graph selector"></select>
+          <select id="ide-graph-select" class="text-input runtime-graph-select" style="width:clamp(130px,18vw,300px);min-width:0;text-overflow:ellipsis" aria-label="Runtime graph selector"></select>
           <button id="ide-load-btn" class="btn primary runtime-hidden-control" type="button">Load Graph</button>
         <button class="wb-add" type="button" data-pane="modules" aria-label="Open module library" title="Open module library"><svg viewBox="0 0 24 24" class="wb-icon" aria-hidden="true"><path d="M4 12h16M12 4v16"/></svg></button>
         <span id="wb-revision"></span>
@@ -554,6 +556,6 @@ Modification guide:
     <script src="/static/runtime_agent_review.js?v=20261126-authored-guards" defer></script>
     <script src="/static/operator_interaction.js?v=2" defer></script>
     <script src="/static/runtime_workbench.js?v=2" defer></script>
-    <script src="/static/runtime_ide.js?v=20261212-map" defer></script>
+    <script src="/static/runtime_ide.js?v=20261215-experiments" defer></script>
   </body>
 </html>

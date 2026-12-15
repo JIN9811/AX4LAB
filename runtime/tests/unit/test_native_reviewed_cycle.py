@@ -3,6 +3,7 @@ import asyncio
 from copy import deepcopy
 import json
 from pathlib import Path
+import shutil
 import socket
 import subprocess
 from types import SimpleNamespace
@@ -12,7 +13,7 @@ import pytest
 
 
 @pytest.fixture
-def isolated(monkeypatch):
+def isolated(monkeypatch, tmp_path):
     from tools.repository_layout.sandbox import require_boundary
     require_boundary()
     original_popen = subprocess.Popen
@@ -27,12 +28,35 @@ def isolated(monkeypatch):
     monkeypatch.setattr(socket.socket, 'connect', deny)
     monkeypatch.setattr(socket.socket, 'connect_ex', deny)
     monkeypatch.setattr(subprocess, 'Popen', deny)
+    # A cancelled native task and its review must not leak into the next case.
+    from app import main
+    from dataclasses import replace
+    paths = replace(main.RUNTIME_PATHS, memory_root=tmp_path/"memory", run_root=tmp_path/"runs")
+    monkeypatch.setattr(main, "RUNTIME_PATHS", paths)
+    graph_root = tmp_path / "graphs"
+    for folder in ("modules", "configs"):
+        shutil.copytree(paths.runtime_root / "graphs" / folder, graph_root / folder,
+                        ignore=shutil.ignore_patterns("native_fixture.yaml", "__pycache__"))
+    monkeypatch.setattr(main, "RUNTIME_GRAPH_CONFIG_ROOT", graph_root / "configs")
+    monkeypatch.setattr(main, "RUNTIME_GRAPH_CONFIG_PATH", graph_root / "configs" / main.RUNTIME_GRAPH_CONFIG_PATH.name)
+    monkeypatch.setattr(main, "RUNTIME_MODULE_ROOT", graph_root / "modules")
+    monkeypatch.setattr(main, "RUNTIME_GRAPH_VERSION_ROOT", paths.memory_root / "graph_versions")
+    from fastapi import FastAPI
+    # Serial shutdown is final. Mount a fresh production router + service for this case.
+    serial_app = FastAPI(openapi_url=None)
+    serial_owner = main.install_serial_workspace(serial_app, paths, main.templates)
+    monkeypatch.setattr(main, "existing_serial_owner", serial_owner)
+    monkeypatch.setattr(main.app.router, "routes", [*serial_app.routes, *main.app.routes])
+    owner = main.load_runtime(paths=paths)
+    for name in ("serial.existing_owner", "serial.equipment_owner"):
+        owner._deps.agent_context.tools.register_resource(name, main.existing_serial_owner)
+    monkeypatch.setattr(main, "controller", owner)
 
 
 async def install_review(client, tmp_path):
     from app import main
     from app.planning_dialogue import dialogue_for
-    from app.inverse_route import evidence_bindings
+    from app.inverse_route import activation_digest, evidence_bindings
     from app.route_authoring import inventory, draft_header
     from graphs.agent_route_preview import compile_agent_route
     from graphs.version_store import GraphVersionStore
@@ -67,7 +91,8 @@ async def install_review(client, tmp_path):
         if isinstance(edge, Connect) and edge.source=='guardian' and edge.when=='guardian_decision:continue':
             edge.target='design'
     actions.append(Connect(op='connect',source='design',target='equipment',reason='Evaluate the reviewed next geometry',default_route=True))
-    graph = c._paths.runtime_root/'graphs/configs/native_fixture.yaml'
+    # Never publish a synthetic review as an installed graph in another run.
+    graph = main.RUNTIME_GRAPH_CONFIG_ROOT / 'native_fixture.yaml'
     GraphVersionStore(graph,tmp_path/'versions').write_active(base.model_dump(mode='json'))
     c._active_graph_config_path = graph
     owners = c._planning_setup_catalog()
@@ -138,6 +163,7 @@ async def install_review(client, tmp_path):
         draft.update(run_id=state.run_id,session_id=c._planning_session_id,setup_revision=store.revision(),
             authored_graph=compile_agent_route(candidate,inputs),knowledge_evidence={'cited_source_ids':[]},
             planning_brief={'initial_request':msg},inverse_design=dict(input_contract_version=5,
+            activation_digest=activation_digest(c,names),
             operator_request=msg,author_agent=c._deps.orchestrator_agent_name,program=program,program_digest=fingerprint(program),
             proposed_itinerary=[s.model_dump(exclude_none=True) for s in candidate.steps],
             proposed_protocol=candidate.protocol.model_dump(exclude_none=True),
@@ -249,13 +275,20 @@ async def test_actual_approved_dispatch_stops_without_attributed_mass(isolated,t
         if main.existing_serial_owner(): main.existing_serial_owner().shutdown()
 
 
-def test_synthetic_sea_changes_real_acquisition(isolated):
+def test_synthetic_sea_changes_real_acquisition(isolated, monkeypatch):
+    import ctypes.util
     from importlib.metadata import version
     from learning.bo_parameter_space import BOParameterSpace
     from learning.botorch_backend import propose_next
     from utils.compute_pool import compute_enabled
 
     assert not compute_enabled()
+    # Torch and threadpoolctl probe libdl/libc even for CPU acquisition. Use
+    # installed Linux libraries without ctypes spawning a compiler.
+    find_library = ctypes.util.find_library
+    sonames = {"dl": "libdl.so.2", "c": "libc.so.6"}
+    monkeypatch.setattr(ctypes.util, "find_library",
+                        lambda name: sonames.get(name) or find_library(name))
     space = BOParameterSpace.from_mapping({'cell_size_mm': [6., 9.]})
     locations = [6., 7., 8., 9.]
     runs = []

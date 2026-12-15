@@ -41,9 +41,13 @@ def propose_reviewed(controller, action):
     if set(action) != {'action', 'session_id', 'review_digest'}:
         raise SetupValidationError('Unexpected reviewed Setup fields')
     ref = ReviewedPlanRequest(session_id=action['session_id'], review_digest=action['review_digest'])
-    draft, inputs, _, _, _ = reviewed_route(controller, ref, draft_only=True)
+    draft, inputs, native, _, _ = reviewed_route(controller, ref, draft_only=True, package_draft=True)
+    from graphs import GraphConfig
+    from agents.core.orchestrator.capabilities import OwnerCatalog
+    graph = GraphConfig.model_validate(native["graph"])
     values = inputs.get('setup') or {}
-    catalog, state, store = controller._planning_setup_catalog(), controller._state, controller._setup_store()
+    catalog = OwnerCatalog(controller._deps.agent_registry, graph, graph_root=controller._active_graph_module_root()).snapshot()
+    state, store = controller._state, controller._setup_store()
     selected = []
     for row in catalog.describe(state, None):
         descriptor = row.get('setup') or {}

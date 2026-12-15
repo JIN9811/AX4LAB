@@ -75,10 +75,16 @@ def _presses(registry):
 
 def _printers(fleet):
     rows = [dict(profile_id=p["profile_id"], label=p.get("device_name") or p.get("label") or p["profile_id"],
-                 read_only=bool(p.get("read_only")), enabled=bool(p.get("enabled")), protocol=p.get("protocol"))
+                 read_only=bool(p.get("read_only")), enabled=bool(p.get("enabled")), protocol=p.get("protocol"),
+                 station=p.get("station"), camera_key=p.get("camera_key"), verified=p.get("verified") is True)
             for p in fleet.get("available_printers", [])]
     return dict(selected=fleet.get("active_profile_id"), options=rows, policy=fleet.get("policy"),
                 allowed=fleet.get("allowed_profile_ids", []))
+
+
+def saved_robot(paths):
+    key = load_manipulation_agent_profile(paths=paths)["profile_id"]
+    return RS if key in RS_VARIANTS else key
 
 
 @dataclass
@@ -94,9 +100,7 @@ class Devices:
         root = owner._paths.memory_root
         registry = EquipmentProfileRegistry.default(memory_root=root)
         prefs = selection(root)
-        saved = load_manipulation_agent_profile(paths=owner._paths)["profile_id"]
-        if saved in RS_VARIANTS:
-            saved = RS
+        saved = saved_robot(owner._paths)
         robot = prefs.get("robot", saved)
         roles = {
             "robot": dict(selected=robot, inherited="robot" not in prefs, options=_robots(self.profiles()),
@@ -148,6 +152,13 @@ def register(app, current, profiles, fleet, busy, paired):
         local(request)
         response.headers["Cache-Control"] = "no-store"
         return snapshot(devices)
+
+    @app.get("/api/experiment/devices/capabilities")
+    async def capabilities(request: Request, response: Response):
+        from app.device_capabilities import review
+        local(request)
+        response.headers["Cache-Control"] = "no-store"
+        return await review(devices, devices.snapshot())
 
     @app.post("/api/experiment/devices/apply")
     async def apply(request: Request, command: Change):

@@ -624,6 +624,28 @@ def generate_gyroid_stl_text(
     return "\n".join(lines) + "\n", metadata
 
 
+def gyroid_sampling_size(max_dim, wall, resolution):
+    """Unclipped grid requirement, shared by the editor and STL writer."""
+    return max(48, resolution, math.ceil(max_dim * 3 / max(float(wall), 0.05)) + 1)
+
+
+def gyroid_field(x_centered, y_centered, z_centered, cell, anisotropy_ratio, orientation_rad):
+    import numpy as np
+    cos_a = np.cos(orientation_rad)
+    sin_a = np.sin(orientation_rad)
+    x_rot = x_centered * cos_a - y_centered * sin_a
+    y_rot = x_centered * sin_a + y_centered * cos_a
+    # Evaluate the centered crop of a larger periodic field directly. This
+    # avoids allocating discarded cells and does not rescale the requested pitch.
+    kx = ky = 2.0 * np.pi / cell
+    kz = kx * _clamp(float(anisotropy_ratio), 0.5, 2.0)
+    return (
+        np.sin(kx * x_rot) * np.cos(ky * y_rot)
+        + np.sin(ky * y_rot) * np.cos(kz * z_centered)
+        + np.sin(kz * z_centered) * np.cos(kx * x_rot)
+    )
+
+
 def write_smooth_gyroid_stl(
     *,
     stl_path: Path,
@@ -661,7 +683,7 @@ def write_smooth_gyroid_stl(
     max_dim = max(x_dim, y_dim, z_dim)
     requested = _safe_int(resolution, 0)
     n = requested or round(max_dim * 3.0)
-    n = max(48, min(SMOOTH_GYROID_MAX_RESOLUTION, max(n, math.ceil(max_dim * 3 / max(float(wall_thickness_mm), 0.05)) + 1)))
+    n = min(SMOOTH_GYROID_MAX_RESOLUTION, gyroid_sampling_size(max_dim, wall_thickness_mm, n))
     rel_density = _clamp(float(relative_density), 0.05, 0.85)
     wall = max(float(wall_thickness_mm), 0.05)
     cell = float(cell_size_mm)
@@ -686,19 +708,7 @@ def write_smooth_gyroid_stl(
     x_centered = x_grid - x_dim / 2.0
     y_centered = y_grid - y_dim / 2.0
     z_centered = z_grid - z_dim / 2.0
-    cos_a = np.cos(orientation_rad)
-    sin_a = np.sin(orientation_rad)
-    x_rot = x_centered * cos_a - y_centered * sin_a
-    y_rot = x_centered * sin_a + y_centered * cos_a
-    # Evaluate the centered crop of a larger periodic field directly. This
-    # avoids allocating discarded cells and does not rescale the requested pitch.
-    kx = ky = 2.0 * np.pi / cell
-    kz = kx * _clamp(float(anisotropy_ratio), 0.5, 2.0)
-    field = (
-        np.sin(kx * x_rot) * np.cos(ky * y_rot)
-        + np.sin(ky * y_rot) * np.cos(kz * z_centered)
-        + np.sin(kz * z_centered) * np.cos(kx * x_rot)
-    )
+    field = gyroid_field(x_centered, y_centered, z_centered, cell, anisotropy_ratio, orientation_rad)
     levelset = np.abs(field, out=field)
     levelset -= thickness_level
     del field

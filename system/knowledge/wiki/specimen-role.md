@@ -1,5 +1,5 @@
 ---
-{"topic_id":"specimen-role","owner":"specimen_agent","source_refs":["system/agents/specimen_agent.md","system/runtime/test_mode.md"],"source_revision":{"system/agents/specimen_agent.md":"e9a01f75166aa14016301d5e8f60db2648505651a2b6e3996f6c26a31d946acf","system/runtime/test_mode.md":"7b665c056656b0932a2bf381ec2bd13e03f645116ea4e144acb537ef8fa5ff05"},"verified_at":"2026-12-13T00:00:00+09:00","applicability":"Public AX4LAB reference: specimen-role","status":"reviewed"}
+{"topic_id":"specimen-role","owner":"specimen_agent","source_refs":["system/agents/specimen_agent.md","system/runtime/test_mode.md"],"source_revision":{"system/agents/specimen_agent.md":"60d29696a0bd1f17200abb0aa0ba44cb9d302129c683168d395c6e86b0be380a","system/runtime/test_mode.md":"7b665c056656b0932a2bf381ec2bd13e03f645116ea4e144acb537ef8fa5ff05"},"verified_at":"2026-12-16T00:00:00+09:00","applicability":"Public AX4LAB reference: specimen-role","status":"reviewed"}
 ---
 
 # Specimen Making Agent — Fabrication
@@ -24,7 +24,7 @@ Specimen checks the locked request, source fingerprint and STL identity before r
 4. Execute printing or ejection according to the selected mode.
 5. Collect evidence for Vision and Manipulation handoff.
 
-Printer Fleet owns connections, provider selection, telemetry and commands. Bambu LAN are providers within the same printer boundary. The agent package itself does not execute printer commands.
+Printer Fleet owns connections, provider selection, telemetry and commands. Bambu LAN is a provider within that boundary. The agent package itself does not execute printer commands.
 
 ## Interpreting status
 

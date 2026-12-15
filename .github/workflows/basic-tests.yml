@@ -9,7 +9,7 @@ on:
 jobs:
   unit:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 45
 
     steps:
       - name: Checkout
@@ -20,6 +20,10 @@ jobs:
         with:
           python-version: "3.12"
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
       - name: Install package
         run: |
           python -m pip install --upgrade pip uv
@@ -27,12 +31,14 @@ jobs:
 
       - name: Syntax check
         run: |
-          python -m py_compile \
-            runtime/experiments/*.py \
-            runtime/mcp_tools/*.py \
-            runtime/agents/*.py \
-            runtime/orchestrator/*.py \
-            runtime/app/*.py
+          python -m compileall -q runtime/{experiments,mcp_tools,agents,orchestrator,app,backends,device_bridges,graphs,knowledge,policies,utils}
+
+      - name: Browser component contracts
+        working-directory: runtime
+        run: |
+          npm ci --prefix web/frontend/omx_telemetry_viewer --omit=dev --ignore-scripts --no-audit --no-fund
+          export ATR_VALIDATION_PYTHON="$(command -v python)"
+          node --test tests/js/*.test.cjs tests/js/*.test.mjs
 
       - name: Lightweight unit tests
         env:
@@ -43,6 +49,21 @@ jobs:
           OLLAMA_BASE_URL: "http://127.0.0.1:9"
         run: |
           pytest \
+            runtime/tests/unit/test_review_boundaries.py \
+            runtime/tests/unit/test_knowledge_review_integrity.py \
+            runtime/tests/unit/test_knowledge_graph_sync.py \
+            runtime/tests/unit/test_knowledge_outbox.py \
+            runtime/tests/unit/test_agent_knowledge_delivery.py \
+            runtime/tests/unit/test_agent_artifact_archive.py \
+            runtime/tests/unit/test_guardian_gate.py \
+            runtime/tests/unit/test_guardian_tool_shield.py \
+            runtime/tests/unit/test_controller_plc_safety.py \
+            runtime/tests/unit/test_analysis_agent.py \
+            runtime/tests/unit/test_bo_agent.py \
+            runtime/tests/unit/test_bo_final_report.py \
+            runtime/tests/unit/test_equipment_pyautogui_bridge.py \
+            runtime/tests/unit/test_windows_equipment_module_contract.py \
+            runtime/tests/integration/test_objective_compiler_closed_loop.py \
             runtime/tests/unit/test_experiment_runtime.py \
             runtime/tests/unit/test_model_router.py \
             runtime/tests/unit/test_llm_connections.py \

@@ -1,5 +1,5 @@
 ---
-{"topic_id":"guardian-role","owner":"guardian_agent","source_refs":["system/agents/guardian_agent.md","system/device_bridges/plc_safety_bridge.md"],"source_revision":{"system/agents/guardian_agent.md":"f199a4bff14d182ffa88d1971ea7655799ef2da90d9eb3c4b70a7123be7a37d9","system/device_bridges/plc_safety_bridge.md":"cb6f97857c97f14ec59919cc77700e8b55ba4e2da660a445aaab8181ef881588"},"verified_at":"2026-12-13T00:00:00+09:00","applicability":"Public AX4LAB reference: guardian-role","status":"reviewed"}
+{"topic_id":"guardian-role","owner":"guardian_agent","source_refs":["system/agents/guardian_agent.md","system/device_bridges/plc_safety_bridge.md"],"source_revision":{"system/agents/guardian_agent.md":"0216162ee1a4b4627ba26f97344d21c9fe31a80537b11a382f3599d8eedebc3e","system/device_bridges/plc_safety_bridge.md":"cb6f97857c97f14ec59919cc77700e8b55ba4e2da660a445aaab8181ef881588"},"verified_at":"2026-12-16T00:00:00+09:00","applicability":"Public AX4LAB reference: guardian-role","status":"reviewed"}
 ---
 
 # Guardian Agent — Progression and Safety Boundaries
@@ -19,6 +19,8 @@ Compare the current gate, owner report and run identity with the incident timeli
 ## Two decision layers
 
 Deterministic gates evaluate stop requests, valid state, policy, approvals and failures. Bounded LLM review considers policy and failure evidence; prose cannot authorize a state blocked by code. Unknown states do not become fallback success.
+
+An approval request is not clearance. Independent blockers still apply after an operator responds. Check the current scope before resuming; an earlier approval is not a general permission to execute another action.
 
 | Check | Question |
 |---|---|

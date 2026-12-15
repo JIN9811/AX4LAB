@@ -28632,20 +28632,23 @@ body.planning-live-body:not(.run-replay-mode) .mission-status-run #live-runtime-
 #live-research-review-open[hidden] { display: none; }
 #live-research-review-open { flex: 0 1 auto; white-space: nowrap; margin-right: .5rem; }
 #live-chat-context-strip { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#live-research-review {
+:is(#live-research-review,#workcell-recovery-review) {
   box-sizing: border-box; width: min(34rem, calc(100vw - 2rem)); max-height: 78vh;
   overflow: auto; padding: 1rem; margin: auto; color: #edf4fb; background: #202935;
   border: 1px solid #718598; border-radius: .4rem; overflow-wrap: anywhere;
 }
-#live-research-review::backdrop { background: rgb(10 16 24 / .65); }
-#live-research-review header { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }
-#live-research-review header form { flex-shrink: 0; margin: 0; }
-#live-research-review header button { width: auto; min-width: max-content; white-space: nowrap; }
-#live-research-review h2 { font-size: 1.1rem; margin: 0; }
-#live-research-review h3 { font-size: .95rem; margin-bottom: .5rem; }
-#live-research-review dl { display: grid; grid-template-columns: minmax(5rem, 1fr) 2fr; gap: .35rem .75rem; }
-#live-research-review dd { margin: 0; }
-#live-research-review dt, #live-research-review small { color: #b5c7d8; }
+:is(#live-research-review,#workcell-recovery-review)::backdrop { background: rgb(10 16 24 / .65); }
+:is(#live-research-review,#workcell-recovery-review) header { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }
+:is(#live-research-review,#workcell-recovery-review) header form { flex-shrink: 0; margin: 0; }
+:is(#live-research-review,#workcell-recovery-review) header button { width: auto; min-width: max-content; white-space: nowrap; }
+:is(#live-research-review,#workcell-recovery-review) h2 { font-size: 1.1rem; margin: 0; }
+:is(#live-research-review,#workcell-recovery-review) h3 { font-size: .95rem; margin-bottom: .5rem; }
+:is(#live-research-review,#workcell-recovery-review) dl { display: grid; grid-template-columns: minmax(5rem, 1fr) 2fr; gap: .35rem .75rem; }
+:is(#live-research-review,#workcell-recovery-review) dd { margin: 0; }
+:is(#live-research-review,#workcell-recovery-review) dt, :is(#live-research-review,#workcell-recovery-review) small { color: #b5c7d8; }
+#workcell-recovery-review { position:fixed; inset:84px 0 0; z-index:25; max-height:calc(100dvh - 100px); box-shadow:0 18px 60px #010714a8; }
+#workcell-recovery-review label { display:flex; align-items:center; gap:8px; }
+#workcell-recovery-review input[type="checkbox"] { flex:0 0 16px; width:16px; height:16px; margin:0; }
 
 /* The chat log takes remaining space after both composer rows are laid out. */
 body.planning-live-body .planning-runtime-shell:not(.live-chat-collapsed) .live-chat-panel.panel {

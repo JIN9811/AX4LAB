@@ -148,6 +148,13 @@ def evaluate(state, prepared, candidate):
                  for key, unit in (("mass", "g"), ("volume", "mm3"), ("duration", "min"))}}
 
 
+def instance_id(state, candidate):
+    """The design fingerprint is shared, but each physical replica owns a separate artifact."""
+    base = "specimen-" + candidate["candidate_fingerprint"][:16]
+    return (f"{base}-s{state.loop_count + 1:03d}"
+            if state.run_metadata.get("specimen_pipeline") and state.loop_count else base)
+
+
 def identity(state, spec):
     return {"run_id": state.run_id, "experiment_id": state.experiment_id,
             "candidate_id": spec["candidate_id"], "specimen_id": spec["specimen_id"], **profile_reference(spec)}
@@ -235,7 +242,7 @@ def finalize_steps(agent, state, ctx, prepared, candidate, decision):
     for key in ("printer_profile_id", "printer_selection"):
         if key in constraints:
             selected[key] = deepcopy(constraints[key])
-    selected.update(specimen_id="specimen-" + selected["candidate_fingerprint"][:16],
+    selected.update(specimen_id=instance_id(state, selected),
         material=constraints["material"], printer_profile=agent._printer_profile(constraints),
         slicer_profile_hint=agent._slicer_profile_hint(constraints),
         layer_height_mm=constraints["layer_height_mm"], nozzle_diameter_mm=constraints["nozzle_diameter_mm"],
@@ -256,7 +263,7 @@ def finalize_steps(agent, state, ctx, prepared, candidate, decision):
     ledger = [deepcopy(selected if c["candidate_id"] == selected["candidate_id"] else c) for c in prepared["ranked"]]
     for item in ledger:
         is_selected = item["candidate_id"] == selected["candidate_id"]
-        item["specimen_id"] = "specimen-" + item["candidate_fingerprint"][:16]
+        item["specimen_id"] = instance_id(state, item)
         try:
             if is_selected:
                 preview = generated

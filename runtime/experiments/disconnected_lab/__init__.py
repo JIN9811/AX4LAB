@@ -14,6 +14,12 @@ def verification_kit_enabled():
     return True
 
 
+def campaign_chat_enabled():
+    """The offline review kit is also distributed without campaign editing."""
+    return (verification_kit_enabled() and find_spec("app.campaign_chat") is not None
+            and find_spec("app.campaign_revision") is not None)
+
+
 def require_disconnected_review():
     """Read-only owner inspection needs isolation, not the optional laboratory API."""
     from tools.repository_layout.sandbox import require_boundary

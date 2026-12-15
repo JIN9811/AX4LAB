@@ -75,6 +75,50 @@ def test_existing_run_routes_collection_and_binds_download_for_analysis(rig):
     assert meta['column_mapping']['mappings']['Load']['multiplier'] == 9.80665
 
 
+def test_qm_proof_reaches_clearance_and_analysis_only_for_same_trial(rig):
+    from types import SimpleNamespace
+    from agents.equipment.qm100t_cycle import Cycle, ORDER
+    from agents.analysis.agent import AnalysisAgent
+    from utils.utm_clear_cycle import scope, merge_utm_clear_cycle, current_clear, Stage
+    from utils.equipment_skill_runtime import canonical_sha256
+    b, payload, _ = rig
+    c = Cycle.__new__(Cycle)
+    c.state = s = SimpleNamespace(run_id="r1", loop_count=2, current_experiment_spec={
+        "specimen_id": "s1", "qm100t_trial": {}}, run_metadata={})
+    from orchestrator.state import Mode
+    s.agent_status, s.mode = {}, Mode.LIVE
+    c.scope = canonical_sha256({})
+    c.cancelled = None
+    c.completed = list(ORDER)
+    c.started, c.approach, c.returned_position = 1000, 642., 531.
+    c.contact_confirmed, c.motion_pending, c.no_contact_exit = True, False, False
+    c.values = payload
+    c.csv = b.run(payload)
+    s.run_metadata["utm_verifications"] = {**scope(s), "verification_1": {"confirmed": True}}
+    data = c.terminal_handoff()
+    s.run_metadata.update(data)
+    merge_utm_clear_cycle(s, Stage.EQUIPMENT, data)
+    assert current_clear(s)["state"] == "requested"
+    result = AnalysisAgent._equipment_result(s)
+    assert result["loop_id"] == 2 and AnalysisAgent._live_equipment_handoff_gate(result)[0]
+    for field, bad in [("contact_confirmed", False), ("completed", list(ORDER[:-1])),
+                       ("returned_position", 642.), ("started", 999)]:
+        original = getattr(c, field)
+        setattr(c, field, bad)
+        with pytest.raises(ValueError):
+            c.terminal_handoff()
+        setattr(c, field, original)
+    for key, bad in [("loop_id", 0), ("specimen_id", "s2")]:
+        original = c.csv
+        c.csv = dict(original, **{key: bad})
+        with pytest.raises(ValueError):
+            c.terminal_handoff()
+        c.csv = original
+    c.csv["output_artifacts"][0]["sha256"] = "bad"
+    with pytest.raises(ValueError):
+        c.terminal_handoff()
+
+
 @pytest.mark.parametrize('field', ['test_type', 'test_no', 'sample_no', 'run_id', 'specimen_id', 'not_before_unix'])
 def test_missing_identity_never_contacts_worker(rig, field):
     b, payload, state = rig

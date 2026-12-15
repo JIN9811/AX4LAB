@@ -94,10 +94,23 @@ def choose(manager, payload, claims):
     allowed = policy.get("allowed_profile_ids", [])
     if not allowed or (ids and not ids.issubset(allowed)):
         raise ValueError("Printer is not in the approved set")
-    if policy["policy"] == "auto" and not policy.get("station"):
+    route = spec.get("fabrication_route")
+    station = policy.get("station")
+    if route is not None:
+        from experiments.workcell import ROUTES
+        pin = spec.get("mtc_task") or {}
+        station = route.get("station")
+        if (ids != {route.get("printer")} or not station or ROUTES.get(pin.get("task_id")) != station
+                or pin != route.get("task") or not route.get("camera")
+                or route["camera"] != spec.get("active_cam_camera_key")):
+            raise ValueError("Inconsistent pickup route")
+        device = manager.config.profile(route["printer"])
+        if device.station != station or device.camera_key != route["camera"] or getattr(device, "read_only", False):
+            raise ValueError("Printer does not match reviewed station and camera")
+    if policy["policy"] == "auto" and not station:
         raise ValueError("Auto requires a verified pickup station")
     requirements = payload.get("printing_requirements") or spec.get("printing_requirements") or {}
-    needs = dict(station=policy.get("station"), material=spec.get("material"), preset=spec.get("printer_profile"),
+    needs = dict(station=station, material=spec.get("material"), preset=spec.get("printer_profile"),
                  size=spec.get("specimen_size_mm"), nozzle_diameter_mm=spec.get("nozzle_diameter_mm"),
                  requires_support=requirements.get("support_required") or requirements.get("requires_support"))
     camera = next((spec[k] for k in ("active_cam_camera_key", "vision_active_camera_key",
@@ -137,6 +150,11 @@ def ready_before_effect(manager, binding):
     if profile.profile_id != binding["printer_profile_id"]:
         return False
     observed = manager.health({"runtime_mode": "live", "force_mqtt_refresh": True})
+    action = binding.get("action")
+    if action:
+        from experiments.specimen_queue import publication_allowed
+        if not publication_allowed(manager.memory_root, action, binding["printer_profile_id"]):
+            return False
     return (fresh_state(observed, profile)
             and observed.get("observed_job_state") in {"IDLE", "FINISH", "FINISHED"}
             and revision(manager, profile) == binding["revision"])
@@ -241,7 +259,7 @@ def dispatch(manager, payload):
     if check["revision"] != binding["revision"] or not eligible(check, needs):
         store.record(action, {"not_dispatched": True})
         return blocked("Printer readiness changed before dispatch", "waiting")
-    manager._dispatch_binding = binding
+    manager._dispatch_binding = {**binding, "action": action}
     result = manager.prepare(payload)
     start = result.get("print_result") or {}
     post = start.get("post_publish_status") or {}

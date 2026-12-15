@@ -32,7 +32,15 @@
     if (details.matches(':popover-open')) positionDetails();
   });
 
-  function session({name, goal, runId, mode, cycleLabel, cycleContract, currentCycle, running}) {
+  function session({name, goal, runId, mode, cycleLabel, cycleContract, currentCycle, running, experiment, queue}) {
+    const graph = experiment?.id && [experiment.id, String(experiment.revision || '').slice(0, 10)].filter(Boolean).join(' · ');
+    for (const [key, value] of [['live-applied-graph',graph],['live-queue',queue]]) {
+      const line = el(key);
+      if (line) {
+        line.hidden = !value;
+        line.textContent = value || '';
+      }
+    }
     el('live-experiment-name').textContent = name;
     el('live-experiment').title = name + ' · Show experiment details';
     el('live-experiment-goal').textContent = typeof goal === 'string' && goal.trim() ? goal : name;

@@ -26,6 +26,8 @@ supersedes: []
 
 ## Goal and prerequisites
 
+No model yet? Start with [a compression rehearsal](experiment_recipes.en.md) to check the installed modules and numerical result.
+
 Complete one **virtual** experiment through Live, then find its design, analysis
 and optimization evidence. No printer or robot is required; a virtual result is
 not a physical experiment result.

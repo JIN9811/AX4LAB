@@ -41,9 +41,12 @@ assert str(app.url_path_for('workspace')) == '/design'
 assert not Path('memory').exists()
 assert not any(name in sys.modules for name in ('numpy', 'scipy', 'trimesh', 'serial', 'workspaces.design.service'))
 """
-    result = subprocess.run([sys.executable, '-c', script], cwd=tmp_path,
-        env={**os.environ, 'PYTHONPATH': str(RUNTIME)}, capture_output=True, text=True)
-    assert result.returncode == 0, result.stderr
+    # The host sets the verification-kit flag before the extracted binding.
+    # Neither configuration should instantiate the numerical worker on import.
+    for enabled in (False, True):
+        result = subprocess.run([sys.executable, '-c', f'DISCONNECTED_LAB_ENABLED = {enabled}\n' + script],
+            cwd=tmp_path, env={**os.environ, 'PYTHONPATH': str(RUNTIME)}, capture_output=True, text=True)
+        assert result.returncode == 0, result.stderr
 
 
 def test_extracted_wheel_discovers_sources_and_serves_gui_api(tmp_path):

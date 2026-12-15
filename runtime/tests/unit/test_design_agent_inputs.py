@@ -21,6 +21,17 @@ def context(tmp_path):
     return SimpleNamespace(paths=SimpleNamespace(memory_root=tmp_path))
 
 
+def test_planning_normalizes_builtin_gyroid_without_rescanning_all_providers(monkeypatch):
+    from app.controller import MainController
+    from workspaces.design import catalog
+
+    def unexpected_scan():
+        pytest.fail("the canonical gyroid name does not require provider discovery")
+
+    monkeypatch.setattr(catalog, "DesignCatalog", unexpected_scan)
+    assert MainController._normalize_planning_geometry_type(" Gyroid ") == "gyroid"
+
+
 def test_legacy_request_size_is_not_replaced_by_manufacturing_maximum():
     agent = DesignAgent()
     state = state_for({"geometry_type": "gyroid", "specimen_size_mm": [20, 25, 30]})

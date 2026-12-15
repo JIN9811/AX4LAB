@@ -108,8 +108,10 @@ def test_conditional_manipulation_is_eligible_for_planning_messages():
 
 
 @pytest.fixture
-def scenario_controller(monkeypatch):
-    controller = load_runtime()
+def scenario_controller(monkeypatch, tmp_path):
+    from dataclasses import replace
+    from utils.runtime_paths import current_paths
+    controller = load_runtime(paths=replace(current_paths(), memory_root=tmp_path / "memory", run_root=tmp_path / "runs"))
     controller._state.mode = Mode.LIVE
     controller._bind_planning_session(None)
     from agents.base_agent import AgentContext

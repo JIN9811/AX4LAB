@@ -378,10 +378,11 @@
     return {nodes, edges};
   }
 
-  function mountAuthoredGraph(target, graph, {stageName = id => id === 'bo' ? 'BO' : label(id), actions, focus, t = (en) => en} = {}) {
+  function mountAuthoredGraph(target, graph, {stageName = id => id === 'bo' ? 'BO' : label(id), actions, focus, runtime,
+    build, resume, t = (en) => en} = {}) {
     const shown = actions && authoredTopology(actions);
     const nodes = graph.nodes.filter(n => !shown || shown.nodes.has(n.id));
-    if (!nodes.length) {
+    if (!nodes.length && !runtime) {
       target.replaceChildren();
       return;
     }
@@ -392,22 +393,222 @@
         && a.default === (e.default_route ?? !e.when)
     )).map(e => ({from_stage:e.source,to_stage:e.target,default:e.default_route ?? !e.when,condition:e.when,reason:e.reason}));
     const detail = el('section', 'erp-stage-detail');
-    const inspect = id => {
+    let player;
+    const inspect = (id, module) => {
+      player?.inspect(id);
       const node = nodeById.get(id);
-      detail.replaceChildren(el('strong','',stageName(id)));
+      detail.replaceChildren(el('strong','',module?.label || stageName(id)));
+      if (!node) {
+        detail.append(el('p','erp-note',module?.handler || module?.metadata?.plane || id));
+        return;
+      }
       if (node.purpose) detail.append(el('p','',node.purpose));
       for (const edge of edges.filter(e => e.from_stage === id)) {
         const conditional = !edge.condition ? '' : edge.condition === 'requested' ?
           t(' (proposed branch)', ' (제안 분기)') : ' (' + edge.condition + ')';
-        detail.append(el('p','erp-note','→ '+stageName(edge.to_stage)+conditional+' · '+edge.reason));
+        detail.append(el('p','erp-note','→ '+stageName(edge.to_stage)+conditional+(edge.reason ? ' · '+edge.reason : '')));
       }
     };
     const selected = nodeById.has(focus) ? focus : order[0];
+    if (runtime) {
+      const map = window.mountReviewRuntimeMap(target,runtime,edges,inspect);
+      target.prepend(detail);
+      const edits = build || [
+        ...nodes.map(n=>({op:'add_node',stage:n.id,purpose:n.purpose})),
+        ...graph.edges.map(e=>({...e,op:'connect'}))
+      ];
+      if (edits.length) {
+        const route = edges.length && routePlayer(target,map,detail,edges,graph.itinerary,nodeById,stageName,t);
+        player = buildPlayer(target,map,detail,edits,route,stageName,resume);
+      }
+      return {zoom:map.zoom, pause:()=>player?.pause(), position:()=>player?.position(),
+        disconnect() {player?.pause();map.observer.disconnect();}};
+    }
     const map = topology(order, edges, selected, inspect, stageName,
       t('Agent-designed graph', '에이전트가 설계한 그래프'),target.clientWidth || 480, true);
     inspect(selected);
     target.replaceChildren(map.section, detail);
     return map.observer;
+  }
+
+  // Graph-edit order is different from traversal order (and can include loops).
+  // This is a presentation clock, never an estimate of model or execution time.
+  function buildPlayer(target, map, detail, edits, route, stageName, resume) {
+    const bar = el('div','orc-route-controls');
+    const count = el('span','orc-route-count');
+    const progress = el('progress','orc-build-progress');
+    progress.setAttribute('aria-label','Map construction');
+    progress.max = edits.length;
+    let timer = null, index = 0;
+    function control(name, text, click) {
+      const b = el('button','orc-action',text);
+      b.type = 'button';
+      b.setAttribute('aria-label',name);
+      b.title = name;
+      b.onclick = click;
+      return b;
+    }
+    const prev = control('Previous edit','‹',()=>{pause();show(index-1);});
+    const play = control('Play build','Play',()=>timer === null ? run() : pause());
+    const next = control('Next edit','›',()=>{pause();show(index+1);});
+    const full = control('Show full map','Full map',()=>{
+      pause();
+      map.assemble(null);
+      bar.hidden = progress.hidden = true;
+      if (route) route.restore();
+      else {detail.replaceChildren();map.highlight();}
+      replay.hidden = false;
+    });
+    const replay = control('Replay build','Replay build',()=>start(0,true));
+    bar.append(count,prev,play,next,full);
+    if (route) route.bar.append(replay);
+    else target.prepend(replay);
+    target.prepend(bar);
+    map.section.before(progress);
+    function playing(on) {
+      play.textContent = on ? 'Pause' : next.disabled ? 'Replay' : 'Play';
+      play.title = on ? 'Pause build' : next.disabled ? 'Replay build' : 'Play build';
+      play.setAttribute('aria-label',play.title);
+    }
+    function pause() {
+      clearInterval(timer);
+      timer = null;
+      route?.pause?.();
+      playing(false);
+    }
+    function show(i) {
+      const action = edits[i];
+      if (!action) return;
+      index = i;
+      prev.disabled = !i;
+      next.disabled = i === edits.length-1;
+      progress.value = i+1;
+      count.textContent = 'Build · '+(i+1)+' / '+edits.length;
+      const missing = map.assemble(edits.slice(0,i+1));
+      const adding = action.op === 'add_node';
+      map.highlight(adding ? action.stage : action.source, action.target);
+      const title = adding ? 'Add node · '+stageName(action.stage)
+        : (action.when ? 'Branch' : 'Connect')+' · '+stageName(action.source)+' → '+stageName(action.target);
+      detail.replaceChildren(el('strong','',title));
+      if (action.when) detail.append(el('code','',action.when));
+      const note = action.purpose || action.reason;
+      if (note) detail.append(el('p','',note));
+      if (missing) detail.append(el('p','erp-note','Some stages are not bound to this runtime map.'));
+      if (next.disabled) pause();
+      else playing(timer !== null);
+    }
+    function run() {
+      if (next.disabled) show(0);
+      if (next.disabled) return;
+      playing(true);
+      timer = setInterval(()=>{
+        if (!bar.getClientRects().length || document.hidden) return pause();
+        show(index+1);
+      }, Math.max(450,Math.min(1450,20000/edits.length)));
+    }
+    function start(i, auto) {
+      pause();
+      if (route) route.bar.hidden = true;
+      replay.hidden = true;
+      bar.hidden = progress.hidden = false;
+      show(i);
+      if (auto && !next.disabled) run();
+    }
+    if (resume?.live) {
+      // The response is incomplete. Never run a playback clock, predict a total
+      // or expose a route tour while the provider is still editing the graph.
+      show(edits.length-1);
+      const nodes = new Set(), connections = edits.filter(e=>e.op==='connect');
+      for (const edit of edits) {
+        if (edit.stage) nodes.add(edit.stage);
+        if (edit.source) nodes.add(edit.source);
+        if (edit.target) nodes.add(edit.target);
+      }
+      count.textContent = nodes.size+' nodes · '+connections.length+' links';
+      bar.replaceChildren(count);
+      progress.removeAttribute('value');
+      replay.hidden = true;
+      if (route) route.bar.hidden = true;
+    } else if (resume?.latest) start(edits.length-1,false);
+    else start(resume?.index || 0,resume?.playing ?? true);
+    return {pause, inspect(id) {
+      pause();
+      if (bar.hidden && route) route.inspect(id);
+    }, position:()=>({index,playing:timer !== null})};
+  }
+
+  // Walk the declared path first. Remaining edges are alternatives, not further
+  // actions after a terminal node. No transition is inferred from node order.
+  function routePlayer(target, map, detail, edges, itinerary, nodes, stageName, t) {
+    const remaining = new Set(edges);
+    const path = [];
+    for (let i = 1; i < itinerary.length; i++) {
+      const edge = edges.find(e=>e.from_stage === itinerary[i-1] && e.to_stage === itinerary[i]);
+      if (edge) { path.push(edge); remaining.delete(edge); }
+    }
+    const sequence = [...path, ...remaining];
+    const bar = el('div','orc-route-controls');
+    const count = el('span','orc-route-count');
+    const control = (name, text, click) => {
+      const b = el('button','orc-action',text);
+      b.type = 'button';
+      b.setAttribute('aria-label',name);
+      b.onclick = click;
+      return b;
+    };
+    let index = 0, timer = null;
+    const prev = control(t('Previous connection','이전 연결'),'‹',()=>{ pause(); show(index-1); });
+    const next = control(t('Next connection','다음 연결'),'›',()=>{ pause(); show(index+1); });
+    const play = control('','',()=>{
+      if (timer !== null) return pause();
+      show(index === sequence.length-1 ? 0 : index);
+      play.textContent = t('Pause','일시 정지');
+      play.setAttribute('aria-label',t('Pause route','재생 일시 정지'));
+      timer = setInterval(()=>{
+        if (!bar.getClientRects().length || document.hidden) return pause();
+        show(index+1);
+        if (index === sequence.length-1) pause();
+      }, 2400);
+    });
+    function pause() {
+      clearInterval(timer);
+      timer = null;
+      play.textContent = t('Play','재생');
+      play.setAttribute('aria-label',t('Play route','경로 재생'));
+    }
+    function position(i) {
+      index = i;
+      prev.disabled = index <= 0;
+      next.disabled = index === sequence.length-1;
+      count.textContent = (index < path.length ? t('Path','경로') : t('Branch','분기'))+'  ·  '+(i+1)+' / '+sequence.length;
+    }
+    function show(i) {
+      if (!sequence[i]) return;
+      position(i);
+      const edge = sequence[i];
+      map.highlight(edge.from_stage, edge.to_stage);
+      const caption = el('strong','',stageName(edge.from_stage)+' → '+stageName(edge.to_stage));
+      detail.replaceChildren(caption);
+      if (edge.condition) detail.append(el('code','',edge.condition));
+      const reason = edge.reason || nodes.get(edge.from_stage)?.purpose;
+      if (reason) detail.append(el('p','',reason));
+    }
+    bar.append(count,prev,play,next);
+    play.hidden = sequence.length < 2;
+    detail.setAttribute('aria-live','polite');
+    target.prepend(bar);
+    pause();
+    show(0);
+    return {
+      bar, restore() {bar.hidden = false;show(index);},
+      inspect(id) {
+        pause();
+        const i = sequence.findIndex(edge=>edge.from_stage === id);
+        if (i >= 0) position(i);
+        count.textContent = stageName(id);
+      },
+      pause
+    };
   }
 
   function inverseComparison(review, stageName, t) {
@@ -457,7 +658,9 @@
     if (activity) {
       const message = activity === 'awaiting_model'
         ? t('Waiting for the model to propose a route.','모델이 실험 경로를 제안하고 있습니다.')
-        : activity === 'authoring_graph'
+        : activity === 'repairing_contract'
+          ? t('Repairing route contracts', '경로 계약 수정 중')
+        : ['authoring_graph','streaming_graph','revising_graph'].includes(activity)
           ? t('The agent is authoring nodes and connections.', '에이전트가 노드와 연결 액션을 작성하고 있습니다.')
           : t('Checking the proposed transitions against the registered graph.','제안된 연결을 등록된 그래프와 대조하고 있습니다.');
       const status = el('p', 'erp-note', message);
@@ -595,17 +798,21 @@
     }
   }
 
-  function paintDesignProgress(model) {
+  function paintDesignProgress(model, target = traceHost) {
     const t = languageFor(model.draft);
     const operatorEdit = !model.activity && model.draft && operatorRevisionEdit(model.draft);
-    traceHost.replaceChildren(el('h4','',t('Design process','설계 과정')));
+    target.replaceChildren(el('h4','',t('Design process','설계 과정')));
     const steps = el('ol', 'erp-build-steps');
     const items = [[t('Check capabilities','가용 기능 확인'), 'done']];
     items.push([operatorEdit ? t('Review the operator request and parent draft','수정 요청과 기준 초안 확인') : t('Model draft','모델 초안'),
       model.activity === 'awaiting_model' ? 'active' : 'done']);
-    if (model.activity === 'authoring_graph' || model.draft?.ide_edit || model.draft?.inverse_design?.program)
+    if (['authoring_graph','streaming_graph','checking_transitions','revising_graph','repairing_contract'].includes(model.activity) || model.draft?.ide_edit || model.draft?.inverse_design?.program)
       items.push([operatorEdit ? t('Model authored scoped edits','모델이 변경분 작성') : t('Author editor actions','편집 액션 작성'),
-        model.activity === 'authoring_graph' ? 'active' : 'done']);
+        ['authoring_graph','streaming_graph'].includes(model.activity) ? 'active' : 'done']);
+    if (model.activity === 'revising_graph')
+      items.push([t('Review proposed edits','제안된 편집 검토'), 'active']);
+    if (model.activity === 'repairing_contract')
+      items.push([t('Repairing route contracts','경로 계약 수정 중'), 'active']);
     if (!model.activity && model.draft?.authored_graph)
       items.push([t('Compile proposed graph for review','제안 그래프 검토용 컴파일'), 'done']);
     const checked = model.draft?.inverse_design?.structured_review;
@@ -626,7 +833,7 @@
       item.append(mark, el('span','',name), el('span','erp-sr',status === 'done' ? t('Complete','완료') : t('In progress','진행 중')));
       steps.append(item);
     }
-    traceHost.append(steps);
+    target.append(steps);
   }
 
   let mapObserver;
@@ -701,6 +908,7 @@
 
   window.ExperimentalRoutePlanning = {
     mountAuthoredGraph,
+    paintDesignProgress,
     render(state, events) {
       const model = planningView(state);
       window.ORCReview?.render(state);

@@ -394,6 +394,12 @@ class BOAgent(BaseAgent):
                 continue
         return int(cls.defaults()["initial_design_size"])
 
+    @staticmethod
+    def _pending_designs(state):
+        queue = state.run_metadata.get("specimen_pipeline") or {}
+        return [item["parameters"] for item in queue.get("items", [])
+                if item["status"] in {"sending","printing","ready"}]
+
     @classmethod
     def initial_design_request(
         cls,
@@ -438,7 +444,11 @@ class BOAgent(BaseAgent):
         candidates = ([space.decode([])] if approved_space is not None and not space.active_dimensions
                       else space.lhs_points(target, seed=seed))
         observed: set[str] = set()
-        for prior in cls._prior_evaluations_from_state(state):
+        priors = cls._prior_evaluations_from_state(state)
+        objective_hash = state.current_experiment_objective.get("objective_hash")
+        if objective_hash:
+            priors, _ = cls.objective_observations(priors, objective_hash=objective_hash, mode=state.mode)
+        for prior in priors:
             score = prior.get("score")
             if isinstance(score, bool) or not isinstance(score, (int, float)) or not math.isfinite(float(score)):
                 continue
@@ -449,8 +459,9 @@ class BOAgent(BaseAgent):
                 observed.add(space.signature(cls._project_parameters_to_space(parameters, space)))
             except (KeyError, TypeError, ValueError):
                 continue
+        pending = {space.signature(p) for p in cls._pending_designs(state)}
         next_index = next(
-            (index for index, candidate in enumerate(candidates, start=1) if space.signature(candidate) not in observed),
+            (index for index, candidate in enumerate(candidates, start=1) if space.signature(candidate) not in observed | pending),
             None,
         )
         points = [
@@ -459,7 +470,7 @@ class BOAgent(BaseAgent):
                 "status": (
                     "measured"
                     if space.signature(candidate) in observed
-                    else ("next" if index == next_index else "planned")
+                    else "pending" if space.signature(candidate) in pending else ("next" if index == next_index else "planned")
                 ),
                 "parameters": candidate,
             }
@@ -587,12 +598,20 @@ class BOAgent(BaseAgent):
         item: dict[str, Any],
         objective: dict[str, Any],
     ) -> tuple[float, str, str] | None:
-        """Read an explicitly named measured objective before legacy SEA inference."""
+        """Compiled utility can be signed. Physical measurements retain their own domain."""
+        evaluation = item.get("objective_evaluation") or {}
+        if isinstance(evaluation, dict) and evaluation.get("objective_hash") and "score" in evaluation:
+            score = evaluation["score"]
+            if isinstance(score, bool) or not isinstance(score, (int, float)) or not math.isfinite(score):
+                return None
+            return float(score), "objective_score", "1"
         metric_name = str(objective.get("metric_name") or item.get("metric_name") or "").strip()
         if not metric_name:
             return None
         unit = str(objective.get("unit") or item.get("unit") or "").strip()
         candidates: list[Any] = [objective.get("score")]
+        if metric_name == "objective_score":
+            candidates.append(item.get("objective_score"))
         for source in (item.get("observed_metrics"), item.get("metrics")):
             if isinstance(source, dict):
                 candidates.append(source.get(metric_name))
@@ -600,7 +619,7 @@ class BOAgent(BaseAgent):
             if isinstance(value, bool) or not isinstance(value, (int, float)):
                 continue
             numeric = float(value)
-            if math.isfinite(numeric) and numeric >= 0.0:
+            if math.isfinite(numeric) and (metric_name == "objective_score" or numeric >= 0.0):
                 return numeric, metric_name, unit
         return None
 
@@ -724,7 +743,13 @@ class BOAgent(BaseAgent):
             return {}
         status = service.status(run_id=state.run_id)
         binding = status.get("active_binding") if isinstance(status, dict) else None
-        return dict(binding) if isinstance(binding, dict) else {}
+        if not isinstance(binding, dict):
+            return {}
+        for item in status.get("objective_states", []):
+            if all(item.get(key) == binding.get(key) for key in ("objective_id", "version", "objective_hash")):
+                spec = item.get("spec") or {}
+                return {**binding, "direction": spec.get("direction"), "name": spec.get("name")}
+        return dict(binding)
 
     @staticmethod
     def objective_observations(
@@ -737,6 +762,10 @@ class BOAgent(BaseAgent):
         accepted: list[dict[str, Any]] = []
         rejected: list[dict[str, Any]] = []
         for index, record in enumerate(records):
+            # A design placeholder prevents duplicate proposals, but is neither
+            # an accepted nor a rejected measurement.
+            if record.get("source") == "current_specimen":
+                continue
             observation_id = str(record.get("observation_id") or record.get("candidate_id") or f"observation-{index + 1}")
 
             def reject(reason: str) -> None:
@@ -745,12 +774,12 @@ class BOAgent(BaseAgent):
             if str(record.get("objective_hash") or "") != objective_hash:
                 reject("objective_hash_mismatch")
                 continue
+            if record.get("feasible") is not True:
+                reject("infeasible")
+                continue
             score = record.get("score")
             if isinstance(score, bool) or not isinstance(score, (int, float)) or not math.isfinite(float(score)):
                 reject("finite_score_required")
-                continue
-            if record.get("feasible") is not True:
-                reject("infeasible")
                 continue
             fidelity = str(record.get("fidelity") or "").strip().lower()
             if not fidelity:
@@ -969,11 +998,20 @@ class BOAgent(BaseAgent):
                 continue
             seen.add(dedup_key)
             analysis_owned = item.get("source") == "analysis_agent"
+            trust = item.get("trust_score") if isinstance(item.get("trust_score"), dict) else {}
+            feasible = evaluation.get("feasible", item.get("feasible"))
+            ready = (
+                analysis_owned and item.get("ok", True) is True
+                and item.get("ok_for_bo", True) is True
+                and item.get("status") != "analysis_blocked"
+                and feasible is not False
+                and (trust.get("gate") or item.get("trust_gate")) not in {"block", "calibrate_only"}
+            )
             prior: dict[str, Any] = {
                 "source": "analysis_experiment_evaluation" if analysis_owned else "experiment_evaluation",
                 "candidate_id": str(item.get("candidate_id") or item.get("evaluation_id") or f"prior-{len(priors) + 1}"),
                 "parameters": params,
-                "ok_for_bo": analysis_owned and bool(item.get("ok", True)) and str(item.get("status") or "") != "analysis_blocked",
+                "ok_for_bo": ready,
                 "failure_tags": item.get("failure_tags") if isinstance(item.get("failure_tags"), list) else [],
                 "quality_score": cls._safe_float(metrics.get("quality_score"), 0.7),
             }
@@ -991,16 +1029,16 @@ class BOAgent(BaseAgent):
             prior.update(
                 {
                     "observation_id": observation_id,
-                    "objective_id": str(evaluation.get("objective_id") or ""),
-                    "objective_version": evaluation.get("objective_version"),
-                    "objective_hash": str(evaluation.get("objective_hash") or item.get("objective_hash") or ""),
-                    "feasible": evaluation.get("feasible") if "feasible" in evaluation else item.get("feasible"),
+                    "objective_id": str(evaluation.get("objective_id") or objective.get("objective_id") or ""),
+                    "objective_version": evaluation.get("objective_version") or objective.get("objective_version") or objective.get("version"),
+                    "objective_hash": str(evaluation.get("objective_hash") or item.get("objective_hash") or objective.get("objective_hash") or ""),
+                    "feasible": feasible,
                     "fidelity": str(evaluation.get("fidelity") or item.get("fidelity") or ""),
                     "provenance_refs": evaluation.get("provenance_refs") if isinstance(evaluation.get("provenance_refs"), list) else item.get("provenance_refs", []),
                 }
             )
             declared_objective = cls._declared_objective_value(item, objective)
-            score = declared_objective[0] if analysis_owned and declared_objective else None
+            score = declared_objective[0] if ready and declared_objective else None
             if not isinstance(score, bool) and isinstance(score, (int, float)) and math.isfinite(float(score)):
                 prior["score"] = float(score)
                 prior["metric_name"] = declared_objective[1]
@@ -1597,11 +1635,15 @@ class BOAgent(BaseAgent):
                     "objective_id": active_binding.get("objective_id"),
                     "objective_version": active_binding.get("version"),
                     "objective_hash": active_binding.get("objective_hash"),
-                    # Activated compiled objectives consume Analysis' evaluated
-                    # scalar, not the uncompiled profile's default metric.
-                    "metric_name": "objective_score",
+                    "direction": active_binding.get("direction") or objective["direction"],
+                    "name": active_binding.get("name") or "Compiled objective score",
                 }
             )
+        if objective.get("objective_hash"):
+            objective.update(metric_name="objective_score", unit="1", score_direction="maximize")
+        # Keep the approved raw direction on the run. The GP consumes the
+        # evaluator's signed score, which is already higher-is-better.
+        optimizer_objective = {**objective, "direction": objective.get("score_direction", objective["direction"])}
         execution_mode = "virtual" if state.mode in {Mode.TEST, Mode.LIVE} else state.mode.value
         knowledge_context = self._knowledge_context_from_state(state)
         raw_priors = self._prior_evaluations_from_state(state)
@@ -1690,9 +1732,10 @@ class BOAgent(BaseAgent):
                 summary="BO blocked: no valid measured observation for the active objective",
                 data={"bo_result": blocked_result, "experiment_objective": objective},
             )
+        completed = (state.run_metadata.get("specimen_pipeline") or {}).get("completed", state.loop_count)
         if (cycle_contract.get("schema") == "planning_cycle_contract.v1"
                 and type(total_cycles) is int and total_cycles > 0
-                and state.loop_count + 1 == total_cycles):
+                and completed + 1 == total_cycles):
             from agents.bo.final_report import finalize_bo
             return await finalize_bo(self, state, normalized, objective, compatible_observations,
                                      observation_integrity, knowledge_context, run_root=run_root)
@@ -1707,10 +1750,11 @@ class BOAgent(BaseAgent):
             benchmark_payload = {
                 "budget": normalized["budget"],
                 "sequential_only": True,
+                "pending_designs": self._pending_designs(state),
                 "strategies": benchmark_strategies,
                 "seed": normalized["random_seed"],
                 "parameter_space": normalized["parameter_space"],
-                "objective": objective,
+                "objective": optimizer_objective,
                 "acquisition": normalized["acquisition"],
                 "kappa": normalized["kappa"],
                 "xi": normalized["xi"],
@@ -1726,7 +1770,7 @@ class BOAgent(BaseAgent):
                     "run_id": state.run_id,
                     "experiment_id": state.experiment_id,
                     "session_id": state.active_session_id or state.run_id,
-                    "objective": objective,
+                    "objective": optimizer_objective,
                     "execution": {"mode": execution_mode, "bridge": "virtual", "dry_run": True},
                     "metadata": {
                         "agent": self.name,

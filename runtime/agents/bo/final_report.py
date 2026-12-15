@@ -22,10 +22,11 @@ async def finalize_bo(agent, state, settings, objective, priors, integrity, know
         return AgentResult(success=False, summary="Final BO assessment requires measured evidence",
                            data={"bo_result": report})
     visualization, model, warnings = {}, {}, []
+    score_direction = objective.get("score_direction") or objective.get("direction", "maximize")
     try:
         proposal = await asyncio.to_thread(propose_next, parameter_space=space,
             observations=observations, acquisition=settings["acquisition"],
-            objective_direction=objective.get("direction", "maximize"),
+            objective_direction=score_direction,
             random_seed=settings["random_seed"], kappa=settings["kappa"], report_only=True)
     except BoTorchBackendError as exc:
         if exc.failure_code not in {"BOTORCH_INSUFFICIENT_OBSERVATIONS", "BOTORCH_PARAMETER_SPACE_FIXED"}:
@@ -40,9 +41,9 @@ async def finalize_bo(agent, state, settings, objective, priors, integrity, know
             "candidates": [], "evaluated_points": _observation_trace(observations),
             "backend_active": "botorch", "model": model, "optimizer": proposal.optimizer,
             "acquisition_class": proposal.acquisition["class"], "projection": proposal.projection}
-        visualization = build_bo_visualization(run_id=state.run_id, objective=objective,
+        visualization = build_bo_visualization(run_id=state.run_id, objective={**objective, "direction": score_direction},
             parameter_space=settings["parameter_space"], trace=trace)
-    best = (min if objective.get("direction") == "minimize" else max)(
+    best = (min if score_direction == "minimize" else max)(
         observations, key=lambda row: row["score"], default={})
     decision = {"status": "completed", "decision": "final_report",
                 "reason": "Approved experiment count reached; no further candidate requested."}

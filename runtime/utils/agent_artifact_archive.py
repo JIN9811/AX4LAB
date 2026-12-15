@@ -22,7 +22,10 @@ from urllib.parse import unquote, urlsplit, parse_qs
 _CURRENT: ContextVar[Any] = ContextVar("agent_artifact_execution", default=None)
 _LOOP: ContextVar[Any] = ContextVar("artifact_stage_loop", default=None)
 _LOG = logging.getLogger(__name__)
-_SECRET = re.compile(r"(^|_)(password|passwd|secret|token|api_key|access_code|authorization|credential)(s|$)", re.I)
+_SECRET = re.compile(
+    r"(^|_)(password|passwd|secret|token|api_key|access_code|internal_key|pairing_code|authorization|credential)(s|$)",
+    re.I,
+)
 _EXTENSIONS = {".csv", ".json", ".jsonl", ".png", ".jpg", ".jpeg", ".svg", ".webp",
                ".stl", ".3mf", ".gcode", ".txt", ".log", ".inp", ".dat", ".frd", ".mp4", ".rrd",
                ".pdf", ".md", ".yaml", ".yml", ".npz", ".npy", ".parquet", ".ply", ".glb", ".webm"}

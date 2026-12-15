@@ -45,7 +45,7 @@ test('Stop wins over a pending play and retry is possible after failure',async()
 test('video-status refresh is bounded and coalesces simultaneous requests',async()=>{
   const pending=deferred();let calls=0;
   const c=vm.createContext({livePrinterVideoStatusInFlight:null,
-    fetchJsonOrThrowWithTimeout:(url,options,timeout)=>{assert.equal(url,'/api/printer/video-status');assert.equal(timeout,15000);calls++;return pending.promise;}});
+    fetchJsonOrThrowWithTimeout:(url,options,timeout)=>{assert.equal(url,'/api/printer/video-status?assigned=1');assert.equal(timeout,15000);calls++;return pending.promise;}});
   vm.runInContext(extract('refreshLivePrinterVideoStatus(', 'async function refreshPlanningAuxiliaryState(',true),c);
   const a=c.refreshLivePrinterVideoStatus(),b=c.refreshLivePrinterVideoStatus();assert.equal(calls,1);
   pending.reject(new Error('timeout'));await Promise.all([a,b]);assert.equal(c.livePrinterVideoStatusInFlight,null);

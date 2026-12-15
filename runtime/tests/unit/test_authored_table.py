@@ -17,6 +17,96 @@ def case():
     return scope,steps,graph
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("result", ["corrected", "lost", "same", "dropped", "foreign"])
+async def test_new_contract_failures_get_one_checked_repair_of_the_original(result):
+    import json
+    from types import SimpleNamespace
+    from agents.core.orchestrator.agent import OrchestratorAgent
+    from agents.core.orchestrator.experiment_route import ExperimentRouteProposal
+    from app.inverse_route import _review_with_author
+    from backends.llm_backend import LLMResponse
+    from orchestrator.approval_binding import fingerprint
+    from tests.unit.test_plan_revision_wire import fixed_plan
+
+    scope, _, _ = case()
+    scope.update(studies={}, knowledge_evidence={"sources": []}, equipment={"devices": []})
+    scope["capabilities"] = {
+        "inspection": {"predicates": ["next:arm", "next:equipment", "recheck:yes"],
+                       "phase_contracts": {s: {"operation": s, "requires": [], "produces": []}
+                                           for s in ("before", "after")}},
+        "arm": {}, "equipment": {"evidence_outputs": ["result_file", "ready"]},
+        "analysis": {"evidence_inputs": ["result_file"]}, "guardian": {"predicates": ["decision:stop"]}}
+    plan = fixed_plan()
+    plan["protocol"]["endpoints"][0]["method"] = "max"
+    valid = plan["design_basis"]["handoffs"][0]
+    plan["design_basis"]["handoffs"].append({**valid, "artifact": "ready"})
+    visits = ["idle", "inspection", "arm", "inspection", "equipment", "analysis", "guardian", "complete"]
+    plan["steps"] = [{"stage": stage, "purpose": "Visit " + stage} for stage in visits]
+
+    def port(stage):
+        return {"target": stage, "reason": "Review " + stage}
+
+    routes = {s: {"fallback": port(t), "cases": []} for s, t in zip(visits, visits[1:])}
+    routes["inspection"] = {"fallback": port("arm"), "cases": [{**port("equipment"), "when": "next:equipment"}]}
+    routes["guardian"] = {"fallback": port("error"), "cases": [{**port("complete"), "when": "decision:stop"}]}
+    plan["graph_edit"] = {"title": "Trial", "outbound": {s: r for s, r in routes.items() if s != "arm"}}
+    request = "Review inspection before and after handling."
+
+    def reply(doc, model="fixture"):
+        return LLMResponse(text=json.dumps(doc), model=model, raw={"ax4lab_delivery": {
+            "model": model, "provider": "vllm", "endpoint": "recorded"}})
+
+    original = ExperimentRouteProposal.from_reply("original", reply(plan), inputs=scope,
+        author_scope_digest=fingerprint({"request": request, "inputs": scope}))
+    calls, events = [], []
+
+    async def propose(*args, **kwargs):
+        return original
+
+    async def complete(role, prompt, **kwargs):
+        packet = json.loads(prompt)
+        calls.append(packet)
+        changes = [{"op": "replace_routes", "value": deepcopy(routes)}]
+        if len(calls) == 2:
+            if result == "lost":
+                raise TimeoutError()
+            if result != "same":
+                changes[0]["value"]["inspection"] = {"fallback": port("error"), "cases": [
+                    {**port(dst), "when": "next:" + dst} for dst in ("arm", "equipment")]}
+                changes.append({"op": "remove_handoff", "index": 1})
+                if result == "dropped":
+                    changes.append({"op": "remove_handoff", "index": 0})
+        return reply({"kind": "amend", "changes": changes},
+                     "other" if len(calls) == 2 and result == "foreign" else "fixture")
+
+    async def progress(phase, graph):
+        events.append((phase, graph))
+
+    _, effective, _, graph, trace = await _review_with_author(
+        propose, OrchestratorAgent().amend_experiment_route, SimpleNamespace(complete=complete),
+        request, scope, None, None, 20, lambda: None, progress=progress)
+    assert len(calls) == 2, trace["findings"]
+    assert calls[0]["base"] == calls[1]["base"]
+    assert calls[1]["inputs"] == calls[0]["inputs"]
+    assert {f["code"] for f in trace["contract_repair"]["findings"]} == {
+        "phase_signals_missing", "handoff_port_mismatch"}
+    assert calls[1]["contract_repair"]["protected_fallbacks"]["inspection"] == ["error", "guardian"]
+    assert calls[1]["contract_repair"]["handoffs"][1]["compatible"] == ["result_file"]
+    assert graph and not graph.get("execution_enabled")
+    assert sum(phase == "repairing_contract" for phase, _ in events) == 1
+    assert events[-1] == ("checking_transitions", effective.graph_edit)
+    if result == "corrected":
+        assert trace["status"] == "revised" and not trace["findings"], trace
+        assert [h.model_dump() for h in effective.design_basis.handoffs] == [valid]
+        assert trace["contract_repair"]["outcome"] == "applied"
+    else:
+        assert trace["status"] == "held" and trace["findings"]
+        assert len(effective.design_basis.handoffs) == 2
+        assert trace["contract_repair"]["outcome"] != "applied"
+    assert trace["amendment"]["merged_response_digest"] == fingerprint(effective.model_dump(exclude_none=True))
+
+
 def test_authored_routes_preserve_each_exact_model_decision():
     from agents.core.orchestrator.route_table import expand_table
     scope,steps,graph=case()

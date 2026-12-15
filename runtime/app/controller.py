@@ -22,7 +22,7 @@ Modification guide:
 
 from __future__ import annotations
 
-from experiments.disconnected_lab import verification_kit_enabled
+from experiments.disconnected_lab import campaign_chat_enabled
 
 import asyncio
 import hashlib
@@ -94,7 +94,7 @@ from utils.research_objective import has_research_goal
 from utils.active_cam_artifact import apply_active_cam_artifact_update
 from utils.ids import make_event_id, make_experiment_id, make_planning_session_id, make_run_id, run_purpose
 from utils.manipulation_execution import sync_manipulation_execution_status
-from utils.specimen_execution import sync_specimen_execution_status, current_printer_execution_verified
+from utils.specimen_execution import sync_specimen_execution_status, confirm_printer_pickup
 from utils.utm_completion_artifact import apply_utm_completion_artifact_update
 from utils.vision_operator_intervention import (
     INTERVENTION_SCHEMA,
@@ -247,9 +247,11 @@ class MainController:
         self._event_queues: set[asyncio.Queue[dict[str, Any]]] = set()
         self._run_task: asyncio.Task[None] | None = None
         self._admitting_execution = False
+        self._emergency_stops_in_progress = 0
         self._run_starting = False
         self._active_graph_id = "atr_closed_loop"
         self._active_graph_config_path: Path | None = None
+        self._experiment_selection: dict[str, str] | None = None
         self._deps.agent_registry.bind_activation(
             lambda: {row["owner"] for row in self._planning_setup_catalog().bindings()}
         )
@@ -820,7 +822,7 @@ class MainController:
                     "level": "INFO",
                     "severity": "info",
                     "ts": datetime.now(timezone.utc).isoformat(),
-                    "graph_id": "atr_closed_loop",
+                    "graph_id": self._active_graph_id,
                     "node_id": self._state.stage.value,
                     "module_id": self._state.stage.value,
                     "agent": self._planning_agent_id_for_role(tool_event_role),
@@ -973,6 +975,12 @@ class MainController:
             payload.setdefault("node_id", event.get("node_id", ""))
             payload.setdefault("module_id", event.get("module_id", ""))
             payload.setdefault("status", event.get("status", ""))
+            from app.planning_recovery import display_only
+            if display_only(event, payload):
+                view = {k: event.get(k) for k in ("event_id", "run_id", "ts", "event_type", "node_id")}
+                with (self._logger_bundle.run_dir / "display_events.jsonl").open("a", encoding="utf-8") as stream:
+                    stream.write(json.dumps(view) + "\n")
+                return
             log_system_event(
                 self._logger_bundle.logger,
                 run_id=str(event.get("run_id") or self._state.run_id),
@@ -1121,6 +1129,11 @@ class MainController:
                      "status": status, "agent": ""}
         else:
             payload = self._compact_event_payload_for_display(event.get("payload", {}))
+            if event.get("event_type") == "route_design_progress":
+                # Only this session's ORC can consume these events. Generic list
+                # compaction would drop session_id and truncate the edit sequence.
+                from app.route_conversation import compact_progress
+                payload = compact_progress(event.get("payload"))
         compact = {
             "event_id": event.get("event_id", ""),
             "run_id": event.get("run_id", ""),
@@ -1720,7 +1733,7 @@ class MainController:
                 "severity": severity,
                 "level": level,
                 "ts": datetime.now(timezone.utc).isoformat(),
-                "graph_id": "atr_closed_loop",
+                "graph_id": self._active_graph_id,
                 "node_id": node_id,
                 "module_id": resolved_module,
                 "agent": agent,
@@ -1742,7 +1755,7 @@ class MainController:
                     "severity": str(hardware_alert.get("severity") or "warning"),
                     "level": alert_level,
                     "ts": datetime.now(timezone.utc).isoformat(),
-                    "graph_id": "atr_closed_loop",
+                    "graph_id": self._active_graph_id,
                     "node_id": node_id,
                     "module_id": resolved_module,
                     "agent": agent,
@@ -1763,7 +1776,7 @@ class MainController:
                     "severity": severity,
                     "level": level,
                     "ts": datetime.now(timezone.utc).isoformat(),
-                    "graph_id": "atr_closed_loop",
+                    "graph_id": self._active_graph_id,
                     "node_id": node_id,
                     "module_id": resolved_module,
                     "agent": agent,
@@ -1786,7 +1799,7 @@ class MainController:
                     "severity": "info",
                     "level": "INFO",
                     "ts": datetime.now(timezone.utc).isoformat(),
-                    "graph_id": "atr_closed_loop",
+                    "graph_id": self._active_graph_id,
                     "node_id": node_id,
                     "module_id": resolved_module,
                     "agent": agent,
@@ -1808,7 +1821,7 @@ class MainController:
                     "severity": "info",
                     "level": "INFO",
                     "ts": datetime.now(timezone.utc).isoformat(),
-                    "graph_id": "atr_closed_loop",
+                    "graph_id": self._active_graph_id,
                     "node_id": node_id,
                     "module_id": resolved_module,
                     "agent": agent,
@@ -2071,11 +2084,31 @@ class MainController:
         path = Path(value)
         return path if path.is_absolute() else (self._paths.repository_root / path).resolve()
 
+    def select_experiment(self, graph, path, reference, digest):
+        """Enter a new, empty planning session. Caller verifies idle and graph identity."""
+        self._logger_bundle = self._new_logger_bundle()
+        self._state = self._new_state(self._state.mode)
+        self._trace = RunTrace(max_events=int(self._deps.system_config.get("event_buffer_size", 300)))
+        self._reset_planning_transcript()
+        self._planning_session_id = self._state.active_session_id
+        self._canonical_planning_transcript_path = self._logger_bundle.run_dir / "live_planning_transcript.jsonl"
+        self._planning_bootstrapped = False
+        self._owner_catalog_run_id = None
+        self._active_graph_id = graph.id
+        self._active_graph_config_path = path
+        self._experiment_selection = dict(reference)
+        self._selected_experiment_name = graph.name
+        self._state.run_metadata["runtime_graph"] = {
+            "graph_id": graph.id, "graph_hash": digest, "graph_version": graph.version,
+            "config_path": str(path), "primary": graph.id == "atr_closed_loop",
+            "experiment": dict(reference),
+        }
+
     def _active_graph_module_root(self) -> Path:
         """Resolve module root for the active graph config path."""
         if self._state.run_metadata.get("reviewed_run") and getattr(self, "_reviewed_graph_module_root", None):
             return self._reviewed_graph_module_root
-        if self._active_graph_config_path is None:
+        if self._active_graph_config_path is None or getattr(self, "_experiment_selection", None):
             return self._paths.runtime_root / "graphs"
         graph_dir = Path(self._active_graph_config_path).resolve().parent
         return graph_dir.parent if graph_dir.name == "configs" else graph_dir
@@ -2177,7 +2210,7 @@ class MainController:
             "ts": ts,
             "type": event_type,
             "severity": level.lower(),
-            "graph_id": payload.get("graph_id", "atr_closed_loop"),
+            "graph_id": payload.get("graph_id", self._active_graph_id),
             "node_id": payload.get("node_id", payload.get("stage", state_json.get("stage", ""))),
             "module_id": payload.get("module_id", ""),
             "agent": payload.get("agent", ""),
@@ -2726,6 +2759,7 @@ class MainController:
             max_retry_per_stage=int(self._deps.system_config.get("max_retry_per_stage", 2)),
             interval_seconds=interval_seconds,
             on_event=on_event,
+            event_state_required=lambda: getattr(self, "review_event_sink", None) is not None,
             graph_config_path=self._active_graph_config_path or self._paths.runtime_root / "graphs/configs/atr_closed_loop.yaml",
             module_root=self._active_graph_module_root(),
             run_orchestrator_before_design=run_orchestrator_before_design,
@@ -4109,9 +4143,13 @@ class MainController:
                 "design_report", "fabrication_report", "vision_report", "manipulation_report",
                 "equipment_report", "equipment_result", "equipment_handoff", "utm_data_ready",
                 "latest_analysis", "guardian", "latest_guardian_gate", "latest_guardian_gate_decision",
-                "latest_guardian_decision", "runtime_graph", "latest_orchestrator_parallel_checks",
+                "latest_guardian_decision", "latest_orchestrator_parallel_checks",
             } and isinstance(value, dict):
                 compact[key_text] = cls._planning_scalar_summary(value)
+                continue
+            if key_text == "runtime_graph" and isinstance(value, dict):
+                compact[key_text] = {k: value[k] for k in ("graph_id", "graph_hash", "graph_version",
+                    "graph_version_id", "primary", "experiment") if k in value}
                 continue
             compact[key_text] = compact_runtime_payload(value)
 
@@ -4221,12 +4259,26 @@ class MainController:
         compact = self._compact_planning_state_for_display(state_json)
         try:
             compact["setup"] = self._planning_setup_projection()
+            step = self._state.run_metadata.get("workcell")
+            if isinstance(step, dict) and step.get("run_id") == self._state.run_id:
+                compact["setup"]["workcell"] = {k:step[k] for k in (
+                    "stage", "operation", "status", "reason", "released", "resources", "specimen_id"
+                ) if k in step}
         except Exception:
             # The next-run planning graph may be absent after restoring a run.
             # Keep display controls readable; setup actions still validate independently.
             compact["setup"] = {"status": "unavailable", "session_id": self._planning_session_id,
                                 "revision": None, "owners": [], "blocks": [], "current_run_values": {}}
         compact["pending_request"] = self._planning_pending_request()
+        runtime_graph = self._state.run_metadata.get("runtime_graph") or {}
+        applied = getattr(self, "_experiment_selection", None) or runtime_graph.get("experiment") or {}
+        graph_id = applied.get("id") or runtime_graph.get("graph_id") or getattr(self, "_active_graph_id", "")
+        if graph_id:
+            name = getattr(self, "_selected_experiment_name", "") if getattr(self, "_experiment_selection", None) == applied else ""
+            compact["selected_experiment"] = dict(id=graph_id, revision=applied.get("revision"),
+                name=name or runtime_graph.get("graph_name") or ("AX4LAB Closed Loop" if graph_id == "atr_closed_loop" else graph_id))
+        if pipeline := self._state.run_metadata.get("specimen_pipeline"):
+            compact["specimen_pipeline"] = pipeline
         if ((compact["pending_request"] or {}).get("purpose") == "route_design"
                 or getattr(self, "_route_design_activity", None)):
             from app.route_conversation import projection as route_design_projection
@@ -4241,7 +4293,7 @@ class MainController:
         """Return current live-planning context with only the latest transcript page."""
         page = self.planning_messages_page(session_id=session_id, limit=PLANNING_TRANSCRIPT_PAGE_LIMIT)
         state = self._planning_state_payload()
-        if session_id and verification_kit_enabled():
+        if session_id and campaign_chat_enabled():
             from app.campaign_chat import projection
             edit = projection(self, session_id)
             if edit:
@@ -4656,7 +4708,7 @@ class MainController:
                 "ts": datetime.now(timezone.utc).isoformat(),
                 "type": event_type,
                 "severity": level.lower(),
-                "graph_id": event_payload.get("graph_id", "atr_closed_loop"),
+                "graph_id": event_payload.get("graph_id", self._active_graph_id),
                 "node_id": event_payload.get("node_id", event_payload.get("stage", state_json.get("stage", ""))),
                 "module_id": event_payload.get("module_id", ""),
                 "agent": event_payload.get("agent", ""),
@@ -4668,6 +4720,9 @@ class MainController:
         if self._state.run_metadata.get("reviewed_run"):
             from app.reviewed_run import check_started
             check_started(self)
+        elif getattr(self, "_experiment_selection", None):
+            from app.experiment_library import admit
+            admit(self, self._active_graph_id, live=self._state.mode == Mode.LIVE)
         configured_interval = float(self._deps.system_config.get("loop_interval_seconds", 1.25))
         loop = self._new_execution_run_loop(
             interval_seconds=0.0 if self._state.mode == Mode.TEST else configured_interval,
@@ -4931,6 +4986,9 @@ class MainController:
                 return setup_rejection
         if revision != self._test_input_revision or self._state.emergency_stop_requested or self._active_safety_sources():
             return {"ok": False, "status": "blocked", "message": "Control changed during admission."}
+        from app.experiment_library import admission_hold
+        if hold := admission_hold(self, graph_id, live=mode == Mode.LIVE):
+            return hold
         self._active_graph_id = graph_id or "atr_closed_loop"
         self._active_graph_config_path = self._resolve_graph_config_path(graph_config_path)
         self._trace = RunTrace(max_events=int(self._deps.system_config.get("event_buffer_size", 300)))
@@ -4945,6 +5003,8 @@ class MainController:
             "graph_version_id": graph_version_id,
             "graph_version_path": graph_version_path,
         }
+        if self._experiment_selection:
+            self._state.run_metadata["runtime_graph"]["experiment"] = dict(self._experiment_selection)
         if goal:
             self._state.active_goal = goal
         self._state.fault_injection = {"fault": fault, "stage": fault_stage}
@@ -4978,6 +5038,8 @@ class MainController:
 
         if revision != self._test_input_revision or self._state.emergency_stop_requested or self._active_safety_sources():
             return {"ok": False, "status": "blocked", "message": "Control changed during admission."}
+        if hold := admission_hold(self, graph_id, live=mode == Mode.LIVE):
+            return hold
         if mode == Mode.REPLAY:
             self._run_task = asyncio.create_task(self._run_replay())
         else:
@@ -5620,6 +5682,8 @@ class MainController:
         source: str,
         transaction_id: str | None,
     ) -> dict[str, Any] | None:
+        if self._emergency_stops_in_progress:
+            return self._emergency_recovery_rejection("EMERGENCY_STOP_IN_PROGRESS", "Emergency stop is still in progress.")
         active_sources = self._active_safety_sources()
         plc_recovery = source in PLC_RECOVERY_SOURCES
         if PLC_SAFETY_SOURCE in active_sources and not plc_recovery:
@@ -5782,6 +5846,13 @@ class MainController:
         details: dict[str, object] | None = None,
     ) -> dict[str, Any]:
         """Immediately stop active runtime and latch E-STOP recovery controls."""
+        self._emergency_stops_in_progress += 1
+        try:
+            return await self._latch_emergency_stop(source, details)
+        finally:
+            self._emergency_stops_in_progress -= 1
+
+    async def _latch_emergency_stop(self, source: str, details: dict[str, object] | None) -> dict[str, Any]:
         clean_source = str(source or "gui").strip() or "gui"
         runtime_was_active = bool(
             (self._run_task and not self._run_task.done())
@@ -5790,13 +5861,16 @@ class MainController:
         is_new_source = self._record_safety_source(clean_source, details)
         already_latched = self._state.emergency_stop_requested
         self._state.emergency_stop_requested = True
-        self._test_scenario.cancel()
-        self._test_input_revision += 1
-        replay_stop = await asyncio.to_thread(self._stop_managed_replay, reason=f"emergency_stop:{clean_source}")
         self._state.stop_requested = True
         self._state.safe_stop_requested = False
         self._state.is_paused = False
+        self._test_scenario.cancel()
+        self._test_input_revision += 1
         self._cancel_operator_teleop_handoffs(reason=f"emergency_stop:{clean_source}")
+        if not already_latched:
+            self._state.run_metadata[EMERGENCY_STOP_INTERRUPTED_RUNTIME_KEY] = runtime_was_active
+            resume_context = self._capture_planning_resume_context(reason="emergency_stop")
+        replay_stop = await asyncio.to_thread(self._stop_managed_replay, reason=f"emergency_stop:{clean_source}")
         if already_latched:
             return {
                 "ok": True,
@@ -5805,8 +5879,6 @@ class MainController:
                 "idempotent": not is_new_source,
                 "state": self._state.model_dump(mode="json"),
             }
-        self._state.run_metadata[EMERGENCY_STOP_INTERRUPTED_RUNTIME_KEY] = runtime_was_active
-        resume_context = self._capture_planning_resume_context(reason="emergency_stop")
         await self._cancel_active_runtime_task(stage=Stage.COMPLETE)
         await self._emit_control_event(
             "run_emergency_stop",
@@ -5870,6 +5942,10 @@ class MainController:
             return {"ok": False, "failure_code": "PLC_INVALID_RECOVERY_COMMAND"}
         if not self._state.emergency_stop_requested:
             return {"ok": False, "failure_code": "PLC_ESTOP_NOT_ACTIVE"}
+        if self._emergency_stops_in_progress:
+            return {"ok": False, "failure_code": "EMERGENCY_STOP_IN_PROGRESS"}
+        if clean_command == "resume" and self._emergency_approval_hold():
+            return {"ok": False, "failure_code": "EXECUTION_APPROVAL_REQUIRED"}
         active_sources = set(self._active_safety_sources())
         if not active_sources & set(PLC_RECOVERABLE_SAFETY_SOURCES):
             return {"ok": False, "failure_code": "PLC_PHYSICAL_RECOVERY_NOT_ACTIVE"}
@@ -5894,6 +5970,14 @@ class MainController:
             return {"ok": False, "failure_code": "PLC_RESUME_CONTEXT_UNAVAILABLE"}
         return {"ok": True, "failure_code": None, "physical_safety": physical_safety}
 
+    def _emergency_approval_hold(self) -> bool:
+        # Cancellation moves an interrupted stage to COMPLETE. Its pending
+        # approvals must still be checked before releasing any safety source.
+        from app.resume_routing import execution_approval_hold
+        context = self._state.run_metadata.get(PLANNING_RESUME_CONTEXT_KEY)
+        interrupted = context.get("interrupted_stage") if isinstance(context, dict) else None
+        return bool(execution_approval_hold(self, stage=Stage(interrupted or self._state.stage)))
+
     @_execution_entry
     async def emergency_resume(
         self,
@@ -5901,6 +5985,8 @@ class MainController:
         transaction_id: str | None = None,
     ) -> dict[str, Any]:
         """Clear E-STOP latch while preserving the current session and transcript."""
+        if self._emergency_approval_hold():
+            return self._emergency_recovery_rejection("EXECUTION_APPROVAL_REQUIRED", "An execution review remains open.")
         clean_source = str(source or "gui").strip() or "gui"
         resume_context = self._state.run_metadata.get(PLANNING_RESUME_CONTEXT_KEY)
         if (
@@ -6011,7 +6097,7 @@ class MainController:
     ) -> dict[str, Any]:
         """Run the top-level orchestrator model for live-planning discussion only."""
         if campaign_action is not None:
-            if (not verification_kit_enabled() or expected_pending_id is not None
+            if (not campaign_chat_enabled() or expected_pending_id is not None
                     or setup_context is not None or self._test_scenario.is_submitting()):
                 raise ValueError("An explicit operator objective review is required")
             from app import campaign_chat
@@ -6086,7 +6172,7 @@ class MainController:
             return {"ok": True, "message": greeting, "session": self.planning_snapshot(session_id=session_id)}
         local_evidence = None
         campaign_enabled = False
-        if (verification_kit_enabled() and session_id == self._planning_session_id
+        if (campaign_chat_enabled() and session_id == self._planning_session_id
                 and session_id and not automatic_input and setup_context is None):
             from app import campaign_chat
             campaign_epoch = campaign_chat.authoring_epoch(self, session_id)
@@ -6563,6 +6649,7 @@ class MainController:
         intake: dict | None = None,
         intake_scope: dict | None = None,
         research_identity: dict | None = None,
+        workcell_inputs: dict | None = None,
         recorded_entry: dict | None = None,
     ) -> dict[str, Any]:
         """Handle one operator message while the Live GUI planning lock is held."""
@@ -6700,6 +6787,7 @@ class MainController:
             return await handoff(
                 goal=str(readiness.get("goal") or goal or self._state.active_goal),
                 constraints=admitted,
+                **({"workcell_inputs": workcell_inputs} if workcell_inputs and research_identity else {}),
             )
 
         prompt = await self._build_live_orchestrator_prompt(
@@ -6982,6 +7070,13 @@ class MainController:
             design_constraints = {**spec_constraints, **current_spec}
         cycle_index = max(1, int(context.get("cycle_index") or 1))
         total_cycles = max(cycle_index, int(context.get("total_cycles") or self._planning_cycle_limit(current_spec or design_constraints)))
+        if self._state.run_metadata.get("specimen_pipeline"):
+            from app.workcell_review import run_inputs
+            from app.specimen_pipeline import run
+            plan = run_inputs(self).get("schedule")
+            if not plan:
+                raise ValueError("Reconcile the queue and review the workcell before resuming")
+            return await run(self, plan, current_spec, design_constraints)
         if self._is_planning_test_cycle({**design_constraints, **current_spec}):
             if current_spec:
                 current_spec = {**current_spec, "test_mode_autofill": True, "test_total_cycles": total_cycles}
@@ -8169,6 +8264,9 @@ class MainController:
     def _normalize_planning_geometry_type(value: Any) -> str:
         """Normalize legacy Live GUI geometry names into supported specimen-design names."""
         text = str(value or "").strip().lower().replace("-", "_").replace(" ", "_")
+        if text == "gyroid":
+            # Both the catalog and the legacy fallback retain this canonical name.
+            return text
         from workspaces.design.agent_inputs import canonical_geometry
         from workspaces.design.catalog import DesignCatalog
         catalog_name = canonical_geometry(text)
@@ -8248,6 +8346,9 @@ class MainController:
         """Publish the resolved loop budget as the only GUI cycle denominator."""
         total_cycles = self._planning_cycle_limit(payload)
         is_test_plan = self._is_planning_test_cycle(payload)
+        if not is_test_plan and self._state.mode == Mode.LIVE:
+            from app.workcell_review import run_inputs
+            total_cycles = run_inputs(self).get("schedule", {}).get("limit", total_cycles)
         self._state.run_metadata["planning_cycle_contract"] = {
             "schema": "planning_cycle_contract.v1",
             "mode": "test" if is_test_plan else self._state.mode.value,
@@ -8301,6 +8402,8 @@ class MainController:
             "latest_manipulation_agent_report",
             "manipulation_result",
             "robot_task_result",
+            "mtc_execution", "mtc_clear_execution", "transfer_tare", "transfer_mass",
+            "fixture_release", "utm_verifications", "utm_clear_execution", "utm_clear_requirement",
         ):
             metadata.pop(key, None)
         self._state.latest_observations = {}
@@ -8420,9 +8523,18 @@ class MainController:
         optimization = constraints.get("design_optimization") if isinstance(constraints.get("design_optimization"), dict) else {}
         initial_design = optimization.get("initial_design") if isinstance(optimization.get("initial_design"), dict) else {}
         uses_lhs = bool(agreed_space) or is_test or initial_design.get("sampler") == "latin_hypercube"
-        if approved and cycle_index > 1 and not next_parameters:
+        pipeline = self._state.run_metadata.get("specimen_pipeline") or {}
+        initializing = bool(pipeline and not pipeline.get("completed"))
+        from learning.bo_parameter_space import BOParameterSpace
+        replicate = bool(approved and pipeline and 1 < cycle_index <= pipeline["limit"]
+                         and not BOParameterSpace.from_mapping(approved).active_dimensions)
+        if approved and cycle_index > 1 and not next_parameters and not initializing and not replicate:
             raise ValueError("Approved BO Setup requires an accepted next candidate for this design cycle")
-        if uses_lhs and (cycle_index <= 1 or not next_parameters):
+        if replicate:
+            requested = BOParameterSpace.from_mapping(approved).decode([])
+            request_parameter_space = approved
+            phase, source = "fixed_replicate", "approved_fixed_setup"
+        elif uses_lhs and (cycle_index <= 1 or not next_parameters or initializing):
             initial_request = BOAgent.initial_design_request(
                 self._state,
                 seed=int(initial_design.get("seed", 7) or 7),
@@ -8457,7 +8569,7 @@ class MainController:
 
         if approved:
             candidate_scope = initial_request or next_request
-            if (candidate_scope.get("parameter_space") != approved
+            if not replicate and (candidate_scope.get("parameter_space") != approved
                     or (not initial_request and (next_request.get("status") != "ready"
                         or next_request.get("run_id") != self._state.run_id
                         or next_request.get("experiment_id") != self._state.experiment_id))):
@@ -8979,7 +9091,16 @@ class MainController:
         experiment_spec = DesignAgent.reconcile_planning_evidence(base_spec, experiment_spec)
         return experiment_spec
 
-    async def _run_planning_specimen_stage(self, experiment_spec: dict[str, Any], *, emit_handoff: bool = True) -> dict[str, Any]:
+    def _route_available(self, spec, route):
+        from app.specimen_pipeline import pin
+        from device_bridges.printer_fleet.dispatch import choose
+        from experiments.resource_claims import ClaimStore
+        manager = self._bound_printer(None)
+        result, _ = choose(manager, {"experiment_spec":pin(spec, route)}, ClaimStore(manager.memory_root))
+        return result.get("printer_profile_id") == route["printer"]
+
+    async def _run_planning_specimen_stage(self, experiment_spec: dict[str, Any], *, emit_handoff: bool = True,
+                                           defer_wait: bool = False) -> dict[str, Any]:
         from experiments.device_selection import selection
         if not emit_handoff or "experiment_devices" in experiment_spec:
             if experiment_spec.get("experiment_devices", {}) != selection(self._paths.memory_root):
@@ -8995,6 +9116,9 @@ class MainController:
                 event_type="planning_handoff",
                 message="Planning handoff to Specimen Making Agent started.",
         )
+        from app.experiment_library import handoff_hold
+        if hold := handoff_hold(self):
+            raise ValueError(hold["message"])
         self._state.stage = Stage.SPECIMEN
         self._state.current_experiment_spec = experiment_spec
         self._clear_previous_specimen_tail_state(str(experiment_spec.get("specimen_id") or ""))
@@ -9023,7 +9147,12 @@ class MainController:
             self._state.stage = Stage.SPECIMEN
             detail = (status.last_result if status else None) or specimen_payload.get("failure_code") or specimen_payload.get("status") or "Specimen fabrication failed"
             raise RuntimeError(str(detail))
+        if defer_wait:
+            return {"pending": False, "specimen": specimen_payload}
         completion_wait = await self._await_specimen_printer_completion_before_vision(experiment_spec, specimen_payload)
+        return await self._finish_planning_specimen(experiment_spec, specimen_payload, completion_wait)
+
+    async def _finish_planning_specimen(self, experiment_spec, specimen_payload, completion_wait):
         if completion_wait:
             specimen_payload = self._apply_printer_completion_wait_to_specimen(specimen_payload, completion_wait)
             self._state.run_metadata["specimen_result"] = specimen_payload
@@ -9202,6 +9331,7 @@ class MainController:
         goal: str | None,
         constraints: dict[str, Any],
         new_series: bool = True,
+        workcell_inputs: dict | None = None,
     ) -> dict[str, Any]:
         """Call DesignAgent for planning-only candidate generation and emit handoff chat messages."""
         if self._admitting_execution or (self._run_task and not self._run_task.done()):
@@ -9232,6 +9362,9 @@ class MainController:
             return setup_rejection
         if revision != self._test_input_revision or self._state.emergency_stop_requested or self._active_safety_sources():
             return {"ok": False, "status": "blocked", "message": "Control changed during admission."}
+        from app.experiment_library import handoff_hold
+        if hold := handoff_hold(self):
+            return hold
         self._reset_planning_workflow_controls()
         if setup_proposals:
             # Only this explicit new-series entry allocates new execution inputs.
@@ -9276,6 +9409,10 @@ class MainController:
                 if binding:
                     boundary["bo_setup_binding"] = binding
             self._state.run_metadata["orchestrator_planning_boundary"] = boundary
+            # This binding is never sourced from model output, Setup or chat history.
+            from app.workcell_review import bind_run
+            bind_run(self, boundary, workcell_inputs)
+            self._workcell_review = (None, 0, {})
         total_cycles = self._bind_planning_cycle_contract(constraints)
         # Existing planning caller bypasses Design's module pre-step. Review here
         # and pass the same incoming authorization through the actual RunLoop.
@@ -9366,6 +9503,8 @@ class MainController:
                 incoming["design_input_derivation"] = {
                     "source_request": deepcopy(source["payload"]["authorization_request"]),
                     "previous_spec": deepcopy(previous_spec), "constraints": deepcopy(design_constraints)}
+            if hold := handoff_hold(self):
+                return hold
             boundary["design_started"] = True
             experiment_spec = await self._run_planning_design_stage(
                 previous_spec=previous_spec,
@@ -9374,20 +9513,26 @@ class MainController:
                 total_cycles=total_cycles,
                 emit_handoff=False,
             )
-            specimen = await self._run_planning_specimen_stage(experiment_spec)
-            if specimen.get("pending"):
-                self._schedule_post_run_vllm_transition()
-                return {
-                    "ok": True,
-                    "message": "SpecimenMakingAgent waiting for operator input.",
-                    "session": self.planning_snapshot(),
-                }
+            from app.workcell_review import run_inputs
+            from app.specimen_pipeline import run as pipeline_run
+            schedule = run_inputs(self).get("schedule")
+            if schedule and total_cycles > 1:
+                tail = await pipeline_run(self, schedule, experiment_spec, design_constraints)
+            else:
+                specimen = await self._run_planning_specimen_stage(experiment_spec)
+                if specimen.get("pending"):
+                    self._schedule_post_run_vllm_transition()
+                    return {
+                        "ok": True,
+                        "message": "SpecimenMakingAgent waiting for operator input.",
+                        "session": self.planning_snapshot(),
+                    }
 
-            tail = await self._run_planning_cycle_series(
-                first_spec=experiment_spec,
-                design_constraints=design_constraints,
-                start_cycle=1,
-            )
+                tail = await self._run_planning_cycle_series(
+                    first_spec=experiment_spec,
+                    design_constraints=design_constraints,
+                    start_cycle=1,
+                )
             ok = bool(tail.get("ok", False))
             message = str(tail.get("message", "Planning handoff chain completed."))
         except VisionPreparationHold as hold:
@@ -9641,7 +9786,8 @@ class MainController:
         if request_type == "printer_assignment":
             if str(message).strip().lower() not in {"retry", "재시도"}:
                 return {"ok": True, "message": input_request["prompt"], "session": self.planning_snapshot(session_id=session_id)}
-            self._state.run_metadata.pop("pending_specimen_input", None)
+            if not self._state.run_metadata.get("specimen_pipeline"):
+                self._state.run_metadata.pop("pending_specimen_input", None)
             return await self._resume_specimen_after_operator_input(
                 experiment_spec=dict(self._state.current_experiment_spec or {}), session_id=session_id)
 
@@ -9666,7 +9812,8 @@ class MainController:
                     message="SpecimenMakingAgent connection info still pending.",
                 )
                 return {"ok": True, "message": "SpecimenMakingAgent waiting for selected printer bridge connection info.", "session": self.planning_snapshot(session_id=session_id)}
-            self._state.run_metadata.pop("pending_specimen_input", None)
+            if not self._state.run_metadata.get("specimen_pipeline"):
+                self._state.run_metadata.pop("pending_specimen_input", None)
             return await self._resume_specimen_after_operator_input(
                 experiment_spec=dict(self._state.current_experiment_spec or {}),
                 session_id=session_id,
@@ -10147,6 +10294,7 @@ class MainController:
             )
             return already_completed
         timeout_sec, poll_sec = self._printer_completion_wait_timing(experiment_spec, specimen_payload)
+        from experiments.specimen_queue import PrinterMonitorInterrupted
         deadline = asyncio.get_running_loop().time() + timeout_sec
         print_result = specimen_payload.get("print_result") if isinstance(specimen_payload.get("print_result"), dict) else {}
         post_publish = print_result.get("post_publish_status") if isinstance(print_result.get("post_publish_status"), dict) else {}
@@ -10155,6 +10303,10 @@ class MainController:
             and self._printer_job_matches_expected(post_publish.get("file_name") or post_publish.get("job_name"), expected_job_names) is True
         )
         bound_task_id = str(post_publish.get("task_id") or "") if started_seen else ""
+        if assignment:
+            from experiments.transfer_mass import job_id
+            bound_task_id = job_id(specimen_payload) or bound_task_id
+        polls = 0
         execution_scope = (self._state.run_id, self._state.loop_count)
         transient_failures = 0
         samples: list[dict[str, Any]] = []
@@ -10180,16 +10332,23 @@ class MainController:
                 expected_job_names=expected_job_names,
             )
             observed_task_id = str(classified.get("task_id") or "")
+            polls += 1
             if bound_task_id and observed_task_id != bound_task_id:
-                classified.update(status="stale_job", message="Printer task identity changed or disappeared; completion is not verified.")
+                if assignment and observed_task_id:
+                    from types import SimpleNamespace
+                    from device_bridges.printer_fleet.dispatch import fresh_state
+                    if fresh_state(status_payload, SimpleNamespace(profile_id=assignment["printer_profile_id"])):
+                        raise RuntimeError("Assigned printer task identity changed; reconcile before dispatch.")
+                if classified.get("status") != "transient":
+                    classified.update(status="stale_job", message="Printer task identity changed or disappeared; completion is not verified.")
             if classified.get("status") == "running" and classified.get("job_matches_current") is True:
                 started_seen = True
                 bound_task_id = bound_task_id or observed_task_id
                 transient_failures = 0
             elif classified.get("status") in {"waiting", "stale_job", "complete"}:
                 transient_failures = 0
-            if len(samples) < 8 or classified.get("status") in {"complete", "failed", "transient", "stale_job"}:
-                samples.append(compact_runtime_payload(classified))
+            samples.append(compact_runtime_payload(classified))
+            del samples[:-8]
             if classified.get("status") == "complete":
                 if assignment:
                     terminal(bound_task_id)
@@ -10202,7 +10361,7 @@ class MainController:
                     "task_id": bound_task_id,
                     "completion_scope": "printer_job_only",
                     "printer_path": specimen_payload.get("printer_path"),
-                    "poll_count": len(samples),
+                    "poll_count": polls,
                     "last_status": compact_runtime_payload(classified),
                     "samples": samples[-8:],
                 }
@@ -10222,7 +10381,7 @@ class MainController:
             if classified.get("status") == "transient":
                 transient_failures += 1
                 if transient_failures >= self.PRINTER_COMPLETION_TRANSIENT_FAILURE_LIMIT:
-                    raise RuntimeError(
+                    raise PrinterMonitorInterrupted(
                         "printer completion wait failed: transient printer communication did not recover "
                         f"after {transient_failures} attempts: {classified.get('message') or classified}"
                     )
@@ -10243,7 +10402,7 @@ class MainController:
                     }
                     self._state.stage = Stage.SPECIMEN
                     self._state.is_paused = True
-                raise RuntimeError(f"printer completion wait timed out: {classified.get('message') or classified}")
+                raise PrinterMonitorInterrupted(f"printer completion wait timed out: {classified.get('message') or classified}")
             await asyncio.sleep(poll_sec)
 
     @staticmethod
@@ -10329,7 +10488,13 @@ class MainController:
 
     async def _resume_specimen_after_operator_input(self, *, experiment_spec: dict[str, Any], session_id: str | None) -> dict[str, Any]:
         try:
-            tail = await self._run_specimen_guardian_tail(experiment_spec)
+            if self._state.run_metadata.get("specimen_pipeline"):
+                from app.specimen_pipeline import resume_queue
+                from app.resume_routing import _guardian_resume_hold
+                tail = await resume_queue(self, _guardian_resume_hold, operator_retry=True)
+                return {**tail, "session": self.planning_snapshot(session_id=session_id)}
+            else:
+                tail = await self._run_specimen_guardian_tail(experiment_spec)
             ok = bool(tail.get("ok", False))
             message = str(tail.get("message", "SpecimenMakingAgent resumed."))
         except Exception as exc:
@@ -10595,33 +10760,7 @@ class MainController:
         if not isinstance(specimen, dict):
             return
         updated = dict(specimen)
-        assignment = specimen.get("device_assignment")
-        existing_verification = specimen.get("vision_verification") if isinstance(specimen.get("vision_verification"), dict) else {}
-        existing_confirmation = specimen.get("vision_completion_signal") if isinstance(specimen.get("vision_completion_signal"), dict) else {}
-        existing_active_check = specimen.get("active_cam_ejection_check") if isinstance(specimen.get("active_cam_ejection_check"), dict) else {}
-        confirmed_now = bool(
-            (isinstance(confirmation, dict) and confirmation.get("confirmed"))
-            or (isinstance(active_check, dict) and active_check.get("spc_autoejection_confirmed"))
-        )
-        confirmed = confirmed_now and current_printer_execution_verified(self._state, specimen)
-        if assignment:
-            # A generic confirmation or a previous cycle's image is not pickup evidence.
-            action = assignment.get("action") or {}
-            camera = active_check if isinstance(active_check, dict) else {}
-            confirmed = bool(confirmed and specimen.get("printer_completion_verified")
-                             and action.get("run_id") == self._state.run_id
-                             and action.get("cycle") == self._state.loop_count
-                             and action.get("specimen_id") == camera.get("specimen_id")
-                             and camera.get("camera_key") == assignment.get("camera_key")
-                             and assignment.get("station") and camera.get("capture_path")
-                             and camera.get("status") == "confirmed"
-                             and camera.get("spc_autoejection_confirmed") is True)
-        if confirmed and assignment:
-            from device_bridges.printer_fleet.dispatch import reconcile
-            post = (specimen.get("print_result") or {}).get("post_publish_status") or {}
-            receipt = reconcile(self._bound_printer(assignment), assignment,
-                                dict(printer_profile_id=assignment["printer_profile_id"], task_id=post.get("task_id"), cleared=True))
-            confirmed = receipt["station_released"]
+        confirmed = confirm_printer_pickup(self._state, specimen, observation, getattr(self, "_paths", None))
         # A newer active-camera observation is authoritative.  Do not retain a
         # prior confirmation after the next capture reports a failure.
         if isinstance(confirmation, dict):
@@ -10688,6 +10827,9 @@ class MainController:
             "operator_followup_queue", "operator_followup_context", "bo_initial_design",
             "next_design_request", "bo_recommended_constraints", "orchestrator_design_contract",
             "specimen_result", "robot_task_result", "clearance_review_recovery",
+            "specimen_pipeline", "workcell", "fixture_release", "transfer_tare", "transfer_mass",
+            "mtc_execution", "mtc_clear_execution", "completed_cycle_retries", "pending_specimen_input",
+            "utm_verifications", "utm_clear_execution", "utm_clear_requirement",
             "manipulation_skill_attempts", "manipulation_vision_admission", "manipulation_startup_retry",
             "recovery_design_limit", "recovery_resume_stage", "archived_postprocessing_request",
             "completed_recovery_design_limit", "completed_archived_postprocessing",
@@ -11134,6 +11276,8 @@ class MainController:
         async def planning_runtime_event(event: dict[str, Any]) -> None:
             nonlocal previous_label, guardian_payload
             await self._broadcast_event(event)
+            if event.get("event_type") == "artifact.created":
+                return  # Already delivered. No planning message or handoff for an artifact alias.
             from utils.vision_polling import quiet_vision_poll_event
             if quiet_vision_poll_event(self._state, event):
                 return
@@ -11470,7 +11614,7 @@ class MainController:
             planned_final_stop = (
                 guardian_payload.get("termination_kind") == "cycle_budget"
                 and decision == "stop"
-                and effective_mode == Mode.TEST
+                and (effective_mode == Mode.TEST or bool(self._state.run_metadata.get("specimen_pipeline")))
                 and cycle_index >= total_cycles
             )
             if self._state.stage == Stage.ERROR or decision == "error":
@@ -11551,6 +11695,7 @@ class MainController:
             return {
                 "ok": decision != "error" and self._state.stage != Stage.ERROR,
                 "decision": decision,
+                "planned_final_stop": planned_final_stop,
                 "message": f"Planning LangGraph handoff cycle {cycle_index}/{total_cycles} completed.",
             }
         finally:
@@ -11588,6 +11733,12 @@ class MainController:
         from experiments.device_selection import bind_spec, selection
         root = self._paths.memory_root
         defaults = selection(root)
+        from app.workcell_review import run_inputs
+        reviewed = run_inputs(self)
+        if reviewed:
+            constraints = {**constraints, "experiment_devices": reviewed["experiment_devices"]}
+            if "mtc_task" in reviewed:
+                constraints["mtc_task"] = reviewed["mtc_task"]
         if "utm" in defaults:
             base_spec = {"equipment_profile_id": defaults["utm"], **base_spec}
         result = self._build_geometry_spec(base_spec=base_spec, constraints=constraints)
@@ -11596,7 +11747,29 @@ class MainController:
                 result[key] = constraints[key]
             elif key in base_spec:
                 result[key] = base_spec[key]
-        return bind_spec(result, root)
+        result = bind_spec(result, root)
+        if reviewed and list(result.get("specimen_size_mm") or []) != reviewed["size"]:
+            raise ValueError("Workcell dimensions differ from the reviewed specimen.")
+        if "mtc_task" in reviewed:
+            if "schedule" in reviewed:
+                route = reviewed["schedule"]["routes"][0]
+                if removal := reviewed["schedule"].get("removal"):
+                    from experiments.removal import issue
+                    self._state.current_experiment_spec = result
+                    issue(self._state, removal)
+                result.update(cas_scale=reviewed["cas_scale"], fabrication_route=route,
+                              active_cam_camera_key=route["camera"], printer_profile_id=route["printer"])
+            result["workcell_transfer_review"] = {
+                "run_id": self._state.run_id, "specimen_id": result["specimen_id"],
+                "task": deepcopy(reviewed["mtc_task"]), "size": deepcopy(reviewed["size"])}
+        if "qm100t_trial" in reviewed:
+            from agents.equipment.qm100t_cycle import planned_trial
+            from utils.equipment_profiles import is_qm_profile
+            if not is_qm_profile(result.get("equipment_profile_id") or "", root):
+                raise ValueError("QM100T trial requires the selected QM100T profile")
+            result["qm100t_trial"] = planned_trial(self._state, result, reviewed["qm100t_trial"])
+            result["equipment_agentic_confirm_execute"] = True
+        return result
 
     def _build_geometry_spec(self, *, base_spec, constraints):
         if "geometry_request" in base_spec:

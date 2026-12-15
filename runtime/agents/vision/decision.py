@@ -135,7 +135,7 @@ async def _decide(state, ctx, contract_id, capture=None):
         if state.mode == Mode.TEST and not bool(getattr(ctx, "force_real_llm_in_test", False)):
             result.update(status="deterministic_test", reason="Explicit non-LLM TEST; not visual validation.")
             return result
-        if contract_id not in {"pickup", "active_cam", "placement", "clearance"}:
+        if contract_id not in {"pickup", "active_cam", "placement", "clearance", "embedded_pickup"}:
             raise ValueError("unsupported observation contract")
         settings = state.run_metadata.get("vision_decision_settings") or {}
         timeout = settings.get("timeout_s", 45.0)
@@ -156,6 +156,12 @@ async def _decide(state, ctx, contract_id, capture=None):
         result["specimen_id"] = expected["specimen_id"] or ""
         context["target"] = {key: spec[key] for key in
             ("specimen_id", "geometry_type", "material", "size_mm", "specimen_size_mm") if key in spec}
+        if contract_id == "embedded_pickup":
+            if review:
+                raise ValueError("Embedded pickup is an acquisition request, not image evidence")
+            context["acquisition"] = dict(owner="manipulation_agent", executor="saved_mtc",
+                task=spec["mtc_task"], station=spec["fabrication_route"]["station"],
+                purpose="The saved task observes its own pickup; no separate camera movement or detection claim.")
         if review:
             if contract_id in {"placement", "clearance"}:
                 session = (state.run_metadata.get("utm_clear_execution") or {}) if contract_id == "clearance" else (

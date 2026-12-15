@@ -302,7 +302,7 @@ def test_lerobot_section_7_exposes_single_standard_domain_randomization_mimic_ac
     assert 'id="isaac-lab-domain-mimic-pipeline"' in section_7
     assert 'id="isaac-lab-domain-mimic-check"' in section_7
     assert 'id="isaac-lab-domain-mimic-stop"' in section_7
-    assert "Domain randomization + mimic pipeline" in section_7
+    assert "Run full Domain + Mimic pipeline" in section_7
     assert "recommended domain randomization + official Isaac Lab Mimic path" in section_7
     assert 'id="isaac-lab-domain-mimic-rgbd-input" type="checkbox" checked' in section_7
     assert "RGB-D cameras" in section_7

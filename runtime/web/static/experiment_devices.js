@@ -62,6 +62,7 @@
         status.textContent = 'Saving…';
         try {
           const updated = await apply({role, profile_id:select.value || null, revision:view.revision, confirmed:true});
+          document.dispatchEvent(new Event('experiment-devices-changed'));
           if (panel.isConnected) render(host, updated, apply, title + ' · ' + target + ' saved');
         } catch (error) {
           select.onchange();

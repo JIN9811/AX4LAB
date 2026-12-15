@@ -83,7 +83,7 @@ def _recorded(controller, context):
     return rows
 
 
-def skill_references(controller):
+def skill_references(controller, *, installed_only=False):
     from app.equipment_skill_selection import planning_skills
     from agents.equipment.agent import LabEquipmentAgent
     from utils.equipment_profiles import EquipmentProfileRegistry
@@ -91,7 +91,7 @@ def skill_references(controller):
 
     ctx = controller._deps.agent_context
     paths = getattr(ctx, "paths", None)
-    if paths is None or "equipment_agent" not in controller._deps.agent_registry.active_names():
+    if paths is None or (not installed_only and "equipment_agent" not in controller._deps.agent_registry.active_names()):
         return {"authority": "selection_only", "complete": False, "profiles": {}, "skills": []}
     profiles = EquipmentProfileRegistry.default(memory_root=paths.memory_root)
     registry = EquipmentSkillRegistry(LabEquipmentAgent._skill_registry_root(ctx))
@@ -101,6 +101,9 @@ def skill_references(controller):
     if "utm" in prefs:
         catalog["profiles"] = {k: v for k, v in catalog["profiles"].items() if k == prefs["utm"]}
         catalog["skills"] = [s for s in catalog["skills"] if s["target_profile"] == prefs["utm"]]
+    if installed_only:
+        # Package identity cannot depend on the previous graph or the current run mode.
+        return catalog
     if profiles.selected_id in catalog["profiles"]:
         from app.research_measurements import compression_binding
         try:
@@ -128,4 +131,7 @@ def equipment_for_planning(controller, context):
     if len(rows) > 64:
         raise ValueError("Equipment evidence exceeds the review limit.")
     choices = context.get("experiment_devices")
-    return {"mode": mode, **({"experiment_devices": choices} if choices else {}), "devices": sorted(rows, key=lambda r: (r["bridge"], r["ref"] or ""))}
+    from app.device_capabilities import planning_review
+    return {"mode": mode, **({"experiment_devices": choices} if choices else {}),
+            **planning_review(controller, choices or {}),
+            "devices": sorted(rows, key=lambda r: (r["bridge"], r["ref"] or ""))}

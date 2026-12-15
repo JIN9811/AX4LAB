@@ -294,6 +294,23 @@ class SerialService:
             s = self.sessions.get(identity)
         return s.events(after) if s else {'session_id':None,'cursor':0,'gap':False,'events':[]}
 
+    def transfer_frames(self, binding, sequences):
+        """Authenticate a contiguous transfer window against the actual serial owner."""
+        with self.lock:
+            profile = self.store.get(binding['profile_id'])
+            session = self._session(profile['id'])
+            with session.cv:
+                if (self.transport_factory is not open_transport or profile['module_id'] != 'cas_mwii_plus'
+                        or session.state != 'connected' or session.id != binding['session_id']
+                        or session.profile['revision'] != profile['revision'] or profile['revision'] != binding['revision']
+                        or len(sequences) != 3):
+                    raise ValueError("Physical scale session required")
+                rows = [r for r in session.history if r['kind'] == 'measurement'
+                        and sequences[0] <= r['sequence'] <= sequences[-1]]
+                if [r['sequence'] for r in rows] != sequences:
+                    raise ValueError("CAS frames missing or not contiguous")
+                return deepcopy(rows)
+
     def mass_window(self, selection):
         """Snapshot selected received frames without issuing a scale request."""
         from .mass import received_mass

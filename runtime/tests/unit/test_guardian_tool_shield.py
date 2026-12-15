@@ -4,9 +4,12 @@ Unit tests for Guardian runtime action shield around module tool calls.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 
-from orchestrator.langgraph_runtime import ModuleToolRegistryProxy
+import pytest
+
+from orchestrator.langgraph_runtime import ModuleRuntimeContext, ModuleToolRegistryProxy
 from orchestrator.state import Mode, OrchestratorState, Stage
 from policies.guardian_gate import guardian_gate
 
@@ -28,6 +31,52 @@ class FakeTools:
 
 def _state(stage: Stage) -> OrchestratorState:
     return OrchestratorState(run_id="run-tool-shield", experiment_id="exp-tool-shield", mode=Mode.LIVE, stage=stage)
+
+
+@pytest.mark.parametrize("declaration", [[], ["geometry.check_mesh_quality"]])
+def test_module_explicit_tool_scope_denies_and_audits_undeclared_tools(declaration):
+    state = _state(Stage.DESIGN)
+    base = SimpleNamespace(tools=FakeTools(), active_backend="vllm")
+    ctx = ModuleRuntimeContext(base, {"tools": declaration}, state.stage, state=state)
+    assert ctx.tools.list_tools() == declaration
+    with pytest.raises(PermissionError):
+        ctx.tools.call("experiment.evaluate", {"secret": "hidden-value"})
+    assert base.tools.calls == []
+    record = state.run_metadata["tool_call_records"][-1]
+    assert record["status"] == "blocked" and record["tool"] == "experiment.evaluate"
+    assert "hidden-value" not in str(record)
+
+
+def test_module_without_tool_declaration_preserves_legacy_access_but_checks_actions():
+    state = _state(Stage.MANIPULATION)
+    base = SimpleNamespace(tools=FakeTools(), active_backend="vllm")
+    tools = ModuleRuntimeContext(base, {}, state.stage, state=state).tools
+    assert sorted(tools.list_tools()) == sorted(base.tools.list_tools())
+    assert tools.call("geometry.check_mesh_quality")["ok"]
+    assert not tools.call("lerobot.rollout.start", {"policy_path": "mock"})["ok"]
+    assert base.tools.calls == [("geometry.check_mesh_quality", {})]
+
+
+def test_stop_latched_while_recording_a_gate_prevents_dispatch():
+    state = _state(Stage.SPECIMEN)
+    tools = FakeTools()
+
+    def record(gate):
+        state.emergency_stop_requested = True
+
+    proxy = ModuleToolRegistryProxy(tools, ["experiment.evaluate"], state.stage,
+                                   state=state, gate_recorder=record)
+    assert not proxy.call("experiment.evaluate")["ok"]
+    assert not tools.calls
+
+
+def test_approval_does_not_downgrade_a_missing_live_tool_input():
+    state = _state(Stage.EQUIPMENT)
+    tools = FakeTools()
+    result = ModuleToolRegistryProxy(tools, ["utm.run_protocol"], state.stage, state=state).call("utm.run_protocol")
+    assert result["guardian_gate"]["decision"] == "block"
+    assert result["guardian_gate"]["reason_code"] == "MISSING_REQUIRED_INPUT"
+    assert not tools.calls
 
 
 def test_guardian_tool_shield_blocks_live_rollout_without_confirmation() -> None:

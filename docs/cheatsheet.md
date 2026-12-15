@@ -178,7 +178,8 @@ values override `.env`; explicit `AX4LAB_URL` changes the CLI target, not the se
 | Setting | Purpose |
 |---|---|
 | `AX4LAB_PORT=7861` | Server port and default CLI target port |
-| `AX4LAB_HOST=127.0.0.1` | Bind locally; use a LAN-accessible bind only when needed |
+| `AX4LAB_HOST=127.0.0.1` | Default. Keep the control server on loopback unless remote access is required. |
+| `AX4LAB_REMOTE_TOKEN` | Server secret required for non-local and forwarded HTTP/WebSocket requests. Use a trusted HTTPS proxy that authenticates users and sets the bearer header. |
 | `AX4LAB_BACKEND=openai` | Startup/default request backend; alternatives above |
 | `AX4LAB_URL=http://127.0.0.1:7861` | Optional explicit CLI target, including a remote server |
 

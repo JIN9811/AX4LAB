@@ -66,6 +66,7 @@ class ResearchDialogue:
         return values
 
     def context(self):
+        from app.device_capabilities import planning_review
         c = self.controller
         catalog = c._planning_setup_catalog()
         owners = catalog.describe(c._state, c._deps.agent_context)
@@ -76,7 +77,7 @@ class ResearchDialogue:
         modules = [{k: m.describe().get(k) for k in ("id", "agent_name", "capabilities", "contract_version")}
                    for m in c._deps.agent_registry.modules() if m.agent_name in graph_owners]
         return {"graph": {"id": catalog.graph_config.id, "label": catalog.graph_config.name},
-                "owners": owners, "agent_packages": modules,
+                "owners": owners, "agent_packages": modules, **planning_review(c),
                 "state": c._planning_state_context(),
                 "availability_note": "Registered capabilities are not proof of connected or idle hardware. Only supplied fresh owner evidence can establish readiness."}
 
@@ -253,6 +254,15 @@ class ResearchDialogue:
                     or research_review(c, merged, admitted, include_route=False) != pending["request"].get("review", {}).get("identity")):
                 # Consent covers the reviewed values, including edits made in another tab.
                 raise ResearchReviewChanged("Research inputs, setup or route changed. Request a new review before execution.")
+            workcell_inputs = {}
+            if action == "execute" and not confirmation and not c._is_planning_test_spec(admitted):
+                from app import workcell_review
+                try:
+                    workcell_inputs = await workcell_review.for_execution(c, pending, admitted)
+                except ValueError as exc:
+                    raise ResearchReviewChanged(str(exc)) from exc
+                if before != c._planning_intake_scope():
+                    raise ResearchReviewChanged("Setup changed during workcell review. Review again.")
             # Automatic operator prose is model output, not authority to change
             # the scenario's objective. Reject drift before writing Setup/admission.
             driver = c._test_scenario
@@ -332,6 +342,7 @@ class ResearchDialogue:
             return await c._planning_message_locked(message=message, goal=merged.get("goal") or goal,
                 constraints=admitted, session_id=c._planning_session_id,
                 intake={"intent": "start_run"}, research_identity=pending["request"]["review"]["identity"],
+                **({"workcell_inputs": workcell_inputs} if workcell_inputs else {}),
                 intake_scope=c._planning_intake_scope(), recorded_entry=recorded_entry)
         return {"ok": True, "message": answer, "session": c.planning_snapshot()}
 

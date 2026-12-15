@@ -15,6 +15,18 @@ import pytest
 RUNTIME = Path(__file__).resolve().parents[2]
 
 
+def test_workcell_deployment_includes_queue_and_observation_owners():
+    from scripts.check_live_deployment import files, ROUTES
+    manifest = json.loads((RUNTIME / "distribution-files.json").read_text())
+    required = {"app/specimen_pipeline.py", "app/workcell_review.py", "experiments/specimen_queue.py",
+                "experiments/transfer_mass.py", "experiments/removal.py", "orchestrator/cycle_progress.py",
+                "agents/vision/agent.py", "agents/vision/pickup.py", "agents/manipulation/saved_task.py",
+                "device_bridges/lerobot/saved_runs.py", "device_bridges/printer_fleet/dispatch.py"}
+    assert required <= set(files(RUNTIME))
+    assert required <= set(manifest["wheel"]) & set(manifest["sdist"])
+    assert {"/workcell", "/workcell/recovery", "/workcell/proposal"} <= ROUTES["app/experiment_library.py"]
+
+
 def test_computer_use_distribution_contains_host_imports_and_browser_helper():
     contract = json.loads((RUNTIME / 'distribution-files.json').read_text())
     modules = {'agents/equipment/computer_use.py', 'utils/equipment_computer_use_settings.py',
@@ -271,6 +283,7 @@ for name in ('Pyautogui_server_for_window.bridge.computer_use_contract',
              'Pyautogui_server_for_window.bridge.qm100t_inputs',
              'app.bootstrap', 'app.equipment_teaching_api', 'app.route_authoring',
              'app.live_conversation', 'app.system_changes', 'knowledge.chat_memory',
+             'app.experiment_recipes', 'graphs.recipe_bindings', 'agents.analysis.compression_rehearsal',
              'agents.harness.integration', 'agents.harness.tasks', 'agents.harness.session',
              'agents.harness.owner_lifecycle', 'agents.harness.projection',
              'app.research_branch_readiness', 'app.scientific_preflight', 'app.viewer_shutdown',
@@ -281,6 +294,10 @@ for name in ('Pyautogui_server_for_window.bridge.computer_use_contract',
     assert pathlib.Path(module.__file__).resolve().is_relative_to(root), module.__file__
 assert importlib.util.find_spec('app.disconnected_lab') is None
 assert importlib.util.find_spec('app.offline_airless_api') is None
+from app.experiment_recipes import example, installation, rehearse
+result = rehearse(example("transfer"), installation())
+assert result["status"] == "rehearsed" and result["measurement"]["value"] == 200.0
+assert (root / "web/static/experiment_recipes.js").is_file()
 from utils.equipment_computer_use_settings import normalize_settings
 assert normalize_settings(None)['execution_mode'] == 'skill_flow'
 from device_bridges.serial_communication.catalog import ModuleCatalog

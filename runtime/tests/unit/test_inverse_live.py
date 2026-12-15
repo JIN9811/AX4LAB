@@ -112,6 +112,10 @@ async def live_route(monkeypatch, tmp_path, author, *, separate_study=None, scop
         elif packet["operation"] == "answer_grounded_question":
             result = {"answer":"이 검토에 인용할 정의는 확인되지 않았습니다.",
                       "citation_ids": [], "owner_readback_owners": []}
+        elif packet["operation"] == "interpret_experiment_behavior":
+            # The intent pass precedes graph authorship. Do not consume a graph reply.
+            result = {"kind": "protocol_only", "language": "ko", "examples": [],
+                      "explanation": "요청한 실험 절차를 검토합니다."}
         else:
             no_answer_key(packet)
             packets.append(packet)
@@ -160,6 +164,35 @@ def reopen(monkeypatch, c, session):
     restored.restore_live_research(session)
     monkeypatch.setattr(main, "controller", restored)
     return restored
+
+
+async def test_live_build_events_deliver_ordered_edits_without_model_text(monkeypatch, tmp_path):
+    def author(packet):
+        if packet["operation"] == "amend_experiment_graph":
+            raise RuntimeError("Recorded amendment unavailable.")
+        return proposal("gyroid")
+
+    async with live_route(monkeypatch, tmp_path, author) as live:
+        queue = live.controller.subscribe()
+        try:
+            first = pending(await live.post(REQUESTS["gyroid"]))
+            events = []
+            while not queue.empty():
+                event = queue.get_nowait()
+                if event["event_type"] == "route_design_progress":
+                    events.append(event["payload"])
+        finally:
+            live.controller.unsubscribe(queue)
+        assert events and all(row.get("session_id") == live.session for row in events)
+        assert events[0]["status"] == "awaiting_model"
+        assert events[-1]["status"] == "finished" and "build" not in events[-1]
+        draft = first["request"]["draft"]
+        assert events[-1].get("digest") == draft["digest"], "The IDE watcher must load the just-published review"
+        expected = [{k: v for k, v in action.items() if k in ("op", "stage", "source", "target", "when")}
+                    for action in draft["inverse_design"]["program"]["actions"]]
+        assert len(expected) > 8
+        assert next(e for e in events if e["status"] == "checking_transitions")["build"] == expected
+        assert "route_design_build" not in live.controller.planning_snapshot()["state"]
 
 
 async def test_exact_reference_and_divergent_revision_preserve_first_program(monkeypatch, tmp_path):

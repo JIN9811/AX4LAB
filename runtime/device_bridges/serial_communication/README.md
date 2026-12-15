@@ -117,7 +117,7 @@ codes retain the rest of the measurement and emit a null capacity. Manual 42/52
 formats expose their documented range code without assuming this site's capacity
 table. Revalidate the table if the instrument's range configuration changes.
 
-Sources: [Qmesys Indicator Manual](../../../docs/knowledge/manuals/sources/Indicator%20Manual.pdf),
+Sources: Qmesys Indicator Manual (vendor PDF, not distributed),
 communication section pp. 43–46; CAS MWII Plus user manual, revision 241219,
 print/communication section pp. 17–24. CAS 8N1 and the Qm 60-byte variant are based
 on captured device responses, not a claim that the manuals define them.

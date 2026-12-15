@@ -415,6 +415,7 @@ let agentPlaybackTimer = null;
 let agentReviewRequest = 0;
 
 const agentDesignPhases = {awaiting_model:"모델이 실험 계획을 작성하고 있습니다.",
+  repairing_contract:"모델이 분기 조건과 데이터 전달 계약을 수정하고 있습니다.",
   authoring_graph:"에이전트가 노드와 연결을 설계하고 있습니다.", checking_transitions:"그래프 연결을 검증하고 있습니다."};
 
 function agentActionLabel(action, operatorRevision = null) {
@@ -6647,7 +6648,7 @@ function populateGraphSelector(graphs, selectedId) {
   if (!graphSelect) return;
   graphSelect.innerHTML = graphs
     .map((item) => {
-      const label = `${item.name || item.id}${item.primary ? " · primary" : item.workspace ? ` · ${item.workspace}` : ""}`;
+      const label = `${item.name || item.id}${item.immutable ? " · " + item.version + " · " + item.id.slice(-5) : ""}${item.primary ? " · primary" : item.workspace ? ` · ${item.workspace}` : ""}`;
       return `<option value="${escapeHtml(item.id)}"${item.id === selectedId ? " selected" : ""}>${escapeHtml(label)}</option>`;
     })
     .join("");
@@ -6660,6 +6661,7 @@ async function loadGraph(graphId = "") {
   availableGraphs = Array.isArray(list.graphs) ? list.graphs : [];
   const urlGraphId = deepLinkGraphId();
   const requested = graphId || urlGraphId || graphSelect?.value || list.active_graph_id || availableGraphs[0]?.id || "atr_closed_loop";
+  if ((graphId || urlGraphId) && !availableGraphs.some(item => item.id === requested)) throw Error("Requested graph unavailable. Reload Run Control.");
   const selected = availableGraphs.some((item) => item.id === requested) ? requested : availableGraphs[0]?.id;
   if (!selected) throw new Error("No Runtime graph config found.");
   populateGraphSelector(availableGraphs, selected);
@@ -10072,7 +10074,41 @@ async function boot() {
 }
 
 document.getElementById("ide-load-btn").addEventListener("click", () => loadGraph(graphSelect?.value || "").catch((err) => log(String(err), "error")));
-graphSelect?.addEventListener("change", () => loadGraph(graphSelect.value).catch((err) => log(String(err), "error")));
+graphSelect?.addEventListener("change", async () => {
+  const previous = graphTabs.find(t => t.id === MAIN_GRAPH_TAB_ID)?.graphId;
+  if (graphTabs.some(t => t.dirty) && !confirm("Leave the current graph draft? Unsaved graph edits will be lost.")) {
+    graphSelect.value = previous;
+    return;
+  }
+  try { await loadGraph(graphSelect.value); }
+  catch (err) { graphSelect.value = previous; log(String(err), "error"); }
+});
+document.getElementById("ide-save-experiment")?.addEventListener("click", async event => {
+  const button = event.currentTarget, tab = activeGraphTab();
+  try {
+    if (!tab || tab.id !== MAIN_GRAPH_TAB_ID || tab.agentReview || isAuthoredReviewTab()) {
+      throw Error("Save sealed proposals from ORC. Use the main graph tab for an IDE experiment.");
+    }
+    if (graphTabs.some(t => t.kind === "module" && t.dirty)) throw Error("Apply or discard pending module edits before saving.");
+    const graph = parseGraphEditor();
+    const name = prompt("Experiment name · keep the current name for a new version", graph.metadata?.experimental_package?.display_name || graph.name);
+    if (!name?.trim()) return;
+    button.disabled = true;
+    const fingerprint = graphConfigFingerprint(graph);
+    const {experiment} = await requestJson("/api/experiments", {method:"POST",body:JSON.stringify({
+      display_name:name.trim(),source_id:tab.graphId,graph,expected_graph_digest:tab.graphDigest,
+      expected_module_digests:tab.moduleDigests,
+    })});
+    if (tab === activeGraphTab() && graphConfigFingerprint(parseGraphEditor()) === fingerprint) {
+      await loadGraph(experiment.id);
+      const url = new URL(location.href);
+      url.searchParams.set("graph", experiment.id);
+      history.replaceState(null, "", url);
+    }
+    log("Saved "+experiment.name+" · "+experiment.version+" · Select it in Run Control.", "ok");
+  } catch (err) { log(err.message, "error"); setStatus("error", "Not saved", err.message); }
+  finally { button.disabled = false; }
+});
 document.getElementById("ide-validate-btn").addEventListener("click", () => validateGraph().catch((err) => log(String(err), "error")));
 document.getElementById("ide-compile-btn").addEventListener("click", () => compileGraph().catch((err) => log(String(err), "error")));
 edgeLayer.addEventListener("change", () => renderGraph(parseGraphEditor()));

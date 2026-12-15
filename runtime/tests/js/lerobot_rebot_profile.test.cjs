@@ -41,3 +41,67 @@ test('native editor survives refresh and OMX returns to its original controls', 
   assert.equal($('training-card').classList['rebot-hidden'], false);
   assert.equal($('btn-train-start').disabled, false);
 });
+
+test('episode controls require a matching active recording and a known session list', () => {
+  const session = {session_id:'r1',workflow:'record',profile_id:'b601',mode:'live',status:'RECORDING'};
+  const c = vm.createContext({sessionListKnown:true, lastSessions:[session],
+    profileSelect:{value:'b601'},modeSelect:{value:'live'}});
+  load('recordForProfile', c);
+  for (const status of ['RUNNING','RECORDING','READY','EPISODE_COMPLETE']) {
+    session.status = status;
+    assert.equal(c.recordForProfile(),session);
+  }
+  for (const status of ['STARTING','FINISHING','STOPPED','FAILED','UNKNOWN',undefined]) {
+    session.status = status;
+    assert.equal(c.recordForProfile(),undefined);
+  }
+  session.status = 'RUNNING';
+  for (const [key,value] of Object.entries({profile_id:'omx',workflow:'teleop',mode:'test',session_id:''})) {
+    c.lastSessions = [{...session,[key]:value}];
+    assert.equal(c.recordForProfile(),undefined);
+  }
+  c.lastSessions = [session];
+  c.sessionListKnown = false;
+  assert.equal(c.recordForProfile(),undefined);
+});
+
+test('dataset split suggestions use the current count and preserve manual edits', () => {
+  const field = {dataset:{}};
+  const info = {total_episodes:26};
+  const c = vm.createContext({datasetManageSplitSpecInput:field,
+    datasetManageSplitSourceInput:{value:'one'},managedSources:new Map([['one',info]])});
+  load('suggestSplit', c);
+  c.suggestSplit();
+  assert.equal(field.value,'train=0-19\nval=20-25');
+  field.dataset.edited = 'true';
+  field.value = 'custom=0';
+  info.total_episodes = 1;
+  c.suggestSplit();
+  assert.equal(field.value,'custom=0');
+  c.suggestSplit(true);
+  assert.equal(field.value,'train=0');
+  info.total_episodes = 0;
+  c.suggestSplit();
+  assert.equal(field.value,'');
+});
+
+test('episode range preview distinguishes inclusive ranges, slices, overlaps and bounds', () => {
+  const c = vm.createContext({});
+  load('episodeSelection', c);
+  const result = c.episodeSelection('0-2,2:5,7-9',8);
+  assert.deepEqual([...result.ids],[0,1,2,3,4,7]);
+  assert.equal(result.duplicate,1);
+  assert.equal(result.outside,2);
+  assert.ok(c.episodeSelection('5-2',8).error);
+  assert.equal(c.episodeSelection('all',8).ids.size,8);
+});
+
+test('a blocked Isaac job cannot replace the last successful output', () => {
+  const elements = {};
+  const c = vm.createContext({$:id => elements[id] ||= {}, updateWorkspaceSummary:()=>{}});
+  load('reportIsaacJob', c);
+  c.reportIsaacJob({job_id:'a',status:'COMPLETED',summary:{dataset_path:'ds1',output_root:'/first'}});
+  c.reportIsaacJob({job_id:'b',status:'BLOCKED',dataset_path:'ds2',output_root:'/other'});
+  assert.match(elements['isaac-last-output'].textContent,/a · ds1 · \/first/);
+  assert.match(elements['isaac-job-evidence'].textContent,/b · BLOCKED · ds2 · \/other/);
+});

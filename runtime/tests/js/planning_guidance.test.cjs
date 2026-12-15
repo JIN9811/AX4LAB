@@ -9,7 +9,7 @@ const vm = require('node:vm');
 function harness(response) {
   const noop = () => {};
   const context = vm.createContext({
-    console, window: {}, renderResearchReview: noop, acceptedRouteSession:null,
+    console, window: {}, URLSearchParams, location:{search:''}, renderResearchReview: noop, acceptedRouteSession:null,
     planningMessageSubmitInFlight: false, liveBackendPlanningBusy: false,
     planningThinkingCount: 0, liveQuickActionBusy: false, planningPendingSpecimenInput: null,
     planningMessageInput: {value: ''}, planningMessagesCache: [], planningDisplayedMessages: [],
@@ -36,7 +36,7 @@ function harness(response) {
     renderPlanningMessageDom: messages => { context.painted = messages.map(m => ({role: m.role, content: m.content})); },
   });
   const source = fs.readFileSync(path.join(__dirname, '../../web/static/planning.js'), 'utf8');
-  for (const name of ['createPlanningPendingMessage', 'finishPlanningPendingMessage', 'limitPlanningMessageCache',
+  for (const name of ['planningExperiment','createPlanningPendingMessage', 'finishPlanningPendingMessage', 'limitPlanningMessageCache',
     'messageSurfaces', 'parsePlanningSystemEvent', 'isPlanningSystemMessage',
     'isChatSurfaceMessage', 'renderPlanningMessages', 'liveContractStageLabel', 'syncLiveEndpointReady', 'applyPlanningSession', 'sendPlanningMessage']) {
     const start = source.search(new RegExp('(?:async )?function ' + name + '\\('));

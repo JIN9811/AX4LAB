@@ -86,6 +86,8 @@ const profileItems = document.getElementById("equipment-profile-items");
 const profileNameInput = document.getElementById("equipment-profile-name");
 const profileManufacturerInput = document.getElementById("equipment-profile-manufacturer");
 const profileModelInput = document.getElementById("equipment-profile-model");
+const profileModuleInput = document.getElementById("equipment-profile-module");
+let selectedEquipmentModule = "";
 const btnNewProfile = document.getElementById("btn-equipment-new-profile");
 const btnApplyProfile = document.getElementById("btn-equipment-apply-profile");
 const btnDeleteProfile = document.getElementById("btn-equipment-delete-profile");
@@ -257,7 +259,7 @@ function renderEquipmentSkillFlow() {
   syncAgenticRunButton();
   if (!equipmentSkillFlow) return;
   const qmTrial = document.getElementById("qm100t-trial-settings");
-  if (qmTrial) qmTrial.hidden = selectedEquipmentProfileId !== "utm_6db4e847e56c439a";
+  if (qmTrial) qmTrial.hidden = selectedEquipmentModule !== "qm100t";
   const blocks = Array.isArray(equipmentSkillFlow.blocks) ? equipmentSkillFlow.blocks : [];
   const transitions = Array.isArray(equipmentSkillFlowExecution.transitions) ? equipmentSkillFlowExecution.transitions : [];
   const transitionByNode = new Map(transitions.map((item) => [String(item.node_id || ""), item]));
@@ -289,7 +291,7 @@ function renderEquipmentSkillFlow() {
     equipmentFlowReadiness.title = availability.detail;
     equipmentFlowReadiness.className = `badge ${availability.ready ? "ready" : "idle"}`;
   }
-  if (selectedEquipmentProfileId === "utm_6db4e847e56c439a") updateProofDashboard();
+  if (selectedEquipmentModule === "qm100t") updateProofDashboard();
 }
 
 async function loadEquipmentSkillFlow() {
@@ -961,6 +963,9 @@ function renderEquipmentProfiles(payload) {
     throw new Error("Selected equipment profile is unavailable. Select a registered profile.");
   }
   const view = equipmentProfileView(payload, selectedEquipmentProfileId);
+  selectedEquipmentModule = profiles.find(p => p.profile_id === selectedEquipmentProfileId).equipment_module || "";
+  const qmTrial = document.getElementById("qm100t-trial-settings");
+  if (qmTrial) qmTrial.hidden = selectedEquipmentModule !== "qm100t";
   if (currentProfileName) currentProfileName.textContent = view.label;
   // Remember the viewed workspace, never change the profile applied to experiments.
   try { localStorage.setItem(PROFILE_VIEW_KEY, view.profileId); } catch (_) { /* Storage may be disabled. */ }
@@ -1003,6 +1008,7 @@ async function createEquipmentProfile() {
     const body = {label};
     if (manufacturer) body.manufacturer = manufacturer;
     if (model) body.model = model;
+    if (profileModuleInput?.value) body.equipment_module = profileModuleInput.value;
     const result = await apiJson("/api/equipment/profiles", {method: "POST", body: JSON.stringify(body)});
     openEquipmentProfile(result.profile.profile_id);
   } catch (err) {
@@ -1149,7 +1155,7 @@ async function runEquipmentProfileAction(action, button) {
       if (blockers.length) throw new Error(`Profile preflight blocked: ${blockers.join(", ")}`);
 
       setAgenticLiveRunStatus("idle", "confirming");
-      const qmParameters = selectedEquipmentProfileId === "utm_6db4e847e56c439a"
+      const qmParameters = selectedEquipmentModule === "qm100t"
         ? Object.fromEntries(["x_mm", "y_mm", "z_mm", "end_displacement_mm", "speed_mm_min", "load_range_kgf"]
             .map(key => [key, Number(document.getElementById("qm-trial-" + key).value)])) : null;
       const warning = [
@@ -1313,7 +1319,7 @@ function updateProofDashboard() {
   const locatorOk = readinessGates.require_screen_assertions ? Boolean(readinessGates.required_locators_complete) : Boolean(readinessGates.locator_count || !readinessGates.require_screen_assertions);
   const setupOk = Boolean(programOk && locatorOk);
   const missingLocators = Array.isArray(readinessGates.missing_required_locators) ? readinessGates.missing_required_locators.filter(Boolean) : [];
-  if (selectedEquipmentProfileId === "utm_6db4e847e56c439a") {
+  if (selectedEquipmentModule === "qm100t") {
     const availability = equipmentFlowAvailability(equipmentSkillFlow, equipmentSkillFlowReadiness);
     setProofGate("utmProgram", availability.ready ? "registered" : "blocked",
       `${availability.detail} · QM automatic CSV · live Run preflight required`,

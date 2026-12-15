@@ -2,6 +2,7 @@
 from copy import deepcopy
 from decimal import Decimal
 from hashlib import sha256
+from pathlib import Path
 import asyncio
 import math
 import re
@@ -9,9 +10,10 @@ import time
 
 from pydantic import BaseModel, ConfigDict, Field
 from agents.base_agent import AgentResult
+from utils.equipment_runtime_service import QM_PREPARATION_PROGRAMS
 from utils.equipment_skill_runtime import canonical_sha256
 
-PROFILE = "utm_6db4e847e56c439a"
+from utils.equipment_profiles import LEGACY_QM_PROFILE_ID as PROFILE
 VERSION = "0.5.0"
 from device_bridges.lab_equipment.modules.qm100t_branches import BRANCH_TARGETS
 ORDER = tuple("qm100t_" + key for key in (
@@ -59,6 +61,25 @@ def flow_digest(flow):
     return canonical_sha256(flow)
 
 
+def planned_trial(state, spec, trial):
+    """Bind reviewed inputs to a stable per-specimen RAW identity, without granting execution."""
+    if (not isinstance(trial, dict) or not trial.get("profile_id")
+            or trial["profile_id"] != spec.get("equipment_profile_id")
+            or trial.get("confirmed") is not True
+            or not re.fullmatch(r"[0-9a-f]{64}", str(trial.get("flow_digest") or ""))):
+        raise ValueError("Review the selected QM100T profile and process")
+    params = TrialParameters.model_validate(trial.get("parameters")).model_dump()
+    if [params[k] for k in ("x_mm", "y_mm", "z_mm")] != list(spec.get("specimen_size_mm") or []):
+        raise ValueError("QM100T dimensions differ from the design. Review the trial again.")
+    if not state.run_id or not spec.get("specimen_id"):
+        raise ValueError("QM100T requires a run and specimen identity")
+    key = canonical_sha256([state.run_id, state.experiment_id, spec["specimen_id"], trial["profile_id"]])
+    number = "E-" + key[:20]
+    trial_values(params, number)
+    return {"profile_id":trial["profile_id"], "parameters":params, "confirmed":True,
+            "test_no":number, "flow_digest":trial["flow_digest"]}
+
+
 def stop_version_for_step(step):
     return "0.5.3" if step in {"qm100t_return_3", "qm100t_observe_start_flash",
         "qm100t_await_auto_return", "qm100t_select_return_2", "qm100t_return_2"} else "0.5.2"
@@ -68,7 +89,7 @@ def check_flow(flow):
     if tuple(b["id"] for b in flow["blocks"]) != ORDER:
         raise ValueError("The QM100T process has changed")
     for b in flow["blocks"]:
-        supported_versions = {VERSION, "0.5.1", "0.5.2", "0.5.3", "0.5.4", "0.5.5", "0.5.6", "0.5.7", "0.5.8"} if b["id"] == ORDER[0] else {VERSION}
+        supported_versions = set(QM_PREPARATION_PROGRAMS) if b["id"] == ORDER[0] else {VERSION}
         if b["id"] == "qm100t_set_speed_range":
             supported_versions.update({"0.5.1", "0.5.2", "0.5.3"})
         if b["id"] == "qm100t_monitor":
@@ -97,6 +118,7 @@ def check_flow(flow):
 class Cycle:
     def __init__(self, state, flow, reader, store, cancelled):
         check_flow(flow)
+        self.profile_id = flow.get("profile_id") or PROFILE
         if not callable(reader):
             raise ValueError("QM Windows 계측 연결을 확인하세요.")
         trial = state.current_experiment_spec.get("qm100t_trial") or {}
@@ -114,6 +136,8 @@ class Cycle:
         self.contact_started = None
         self.contact_samples = []
         self.contact_confirmed = False
+        self.completed = []
+        self.returned_position = None
         self.no_contact_exit = False
         self.return_requests = {}
         self.return_retries = set()
@@ -123,6 +147,45 @@ class Cycle:
             raise ValueError("QM100T execution was cancelled")
         if canonical_sha256(self.state.current_experiment_spec.get("qm100t_trial")) != self.scope:
             raise ValueError("QM100T parameters changed during execution")
+
+    def terminal_handoff(self):
+        from utils.utm_clear_cycle import scope
+        self.current()
+        ids = scope(self.state)
+        if (tuple(self.completed) != ORDER or self.no_contact_exit or not self.contact_confirmed
+                or self.motion_pending or self.started is None or not math.isfinite(self.started)
+                or self.approach is None or self.returned_position is None
+                or not math.isfinite(self.returned_position) or not math.isfinite(self.approach)
+                or not self.returned_position < self.approach - .1):
+            raise ValueError("Incomplete QM cycle or return evidence")
+        csv = self.csv or {}
+        record = csv.get("data_acquisition") or {}
+        artifacts = [a for a in csv.get("output_artifacts", []) if a.get("kind") == "utm_csv"]
+        expected = dict(run_id=ids["run_id"], specimen_id=ids["specimen_id"],
+                        test_no=self.values["test_no"], sample_no=self.values["sample_no"])
+        path = record.get("linux_path")
+        if (csv.get("ok") is not True or csv.get("status") != "data_ready" or not path
+                or csv.get("result_file") != path or csv.get("utm_csv_path") != path
+                or record.get("identity_source") != "qm_exact_filename_and_local_sha256"
+                or record.get("not_before_unix") != self.started or record.get("test_type") != "Compression"
+                or len(artifacts) != 1 or not record.get("artifact_id")
+                or any(row.get(k) != v for row in (record, artifacts[0]) for k,v in expected.items())
+                or any(row.get(k, v) != v for row in (csv, record, artifacts[0]) for k,v in ids.items())):
+            raise ValueError("QM CSV identity does not match the current trial")
+        artifact = artifacts[0]
+        digest = sha256(Path(path).read_bytes()).hexdigest()
+        if (artifact.get("artifact_id") != record["artifact_id"] or artifact.get("local_path") != path
+                or not artifact.get("local_parse_ok") or digest != artifact.get("remote_sha256")
+                or digest != artifact.get("sha256")):
+            raise ValueError("QM CSV evidence changed before handoff")
+        export = dict(**ids, artifact_id=record["artifact_id"], path=path, sha256=digest, validated=True)
+        packet = dict(**export, schema="utm_data_ready.v1", status="ready", linux_path=path, result_file=path)
+        return dict(equipment_result={**csv, **ids, "status":"verified_complete"},
+                    utm_data_ready=packet, handoff_packet=packet, raw_data_export=export,
+                    equipment_handoff={**packet, "status":"ready_for_analysis", "ready_for_analysis":True,
+                                       "next_trial_requires_new_run":True},
+                    handoff_eligibility={"eligible":True},
+                    next_specimen_readiness={"clearance_restored":True, "next_test_completed":True})
 
     async def read(self):
         if not callable(self.reader):
@@ -271,12 +334,15 @@ class Cycle:
         key=request["skill_id"]
         record,owned=self.store.claim_dispatch(run_id=self.state.run_id,
             specimen_id=self.state.current_experiment_spec["specimen_id"],
-            sequence_id="qm-cycle-"+key, profile_id=PROFILE, mode="live",
+            sequence_id="qm-cycle-"+key, profile_id=self.profile_id, mode="live",
             command={"program_id":key, "trial":self.scope})
         if not owned:
             retry = self.state.current_experiment_spec.get("qm100t_retry") or {}
             if key != ORDER[0] or retry.get("execution_id") != record["execution_id"]:
                 raise ValueError("This QM trial step already has a dispatch receipt; reconcile before repeating")
+            if (retry.get("skill_version") != request.get("version")
+                    or retry["receipt"]["worker_id"] != request.get("_qm_worker")):
+                raise ValueError("The QM retry must use the rejected Skill revision and worker")
             reclaim = (self.store.reclaim_preparation_form_failure
                        if retry.get('recovery_kind') == 'form_open' else self.store.reclaim_pre_action_rejection)
             record = reclaim(record["execution_id"],
@@ -354,14 +420,16 @@ class Cycle:
                         position = (await self.read())["values"]["disp2"]
                 if self.approach is None or position >= self.approach-.1:
                     raise ValueError("QM preset 2 did not reach the higher position")
+                self.returned_position = position
                 self.motion_pending = False
             elif key=="qm100t_collect_raw":
                 if self.started is None:
                     raise ValueError("QM start receipt is missing")
                 self.csv=await agent._call_tool(ctx,"equipment.pyautogui.collect_qm_raw_csv",{
                     "runtime_mode":"live","run_id":self.state.run_id,
+                    "equipment_profile_id":self.profile_id,"bridge_id":request["_qm_worker"],
                     "specimen_id":self.state.current_experiment_spec["specimen_id"],
-                    "test_type":"Compression","test_no":self.values["test_no"],"sample_no":"0",
+                    "test_type":"Compression","test_no":self.values["test_no"],"sample_no":self.values["sample_no"],
                     "not_before_unix":self.started},state=self.state)
                 if not self.csv.get("ok"):
                     raise ValueError(self.csv.get("message") or "QM original CSV is unavailable")
@@ -369,8 +437,9 @@ class Cycle:
             elif key=="qm100t_next_specimen":
                 if self.csv is None:
                     raise ValueError("QM CSV handoff is missing")
-                result.data["equipment_result"]=self.csv
-                result.data["equipment_handoff"]={"status":"ready_for_analysis","next_trial_requires_new_run":True}
+            self.__dict__.setdefault("completed", []).append(key)
+            if key == "qm100t_next_specimen":
+                result.data.update(self.terminal_handoff())
             self.store.transition(record["execution_id"],"VERIFYING")
             self.store.transition(record["execution_id"],"COMPLETED",completion={"status":"skill_step_complete",
                 "experiment_id":self.state.experiment_id, "test_no":self.values["test_no"],
@@ -378,7 +447,8 @@ class Cycle:
                 **({"zero_verification": zero_verification} if zero_verification else {})})
             return result
         except Exception as error:
-            recovery = {}
+            # Keep the consumed retry receipt even if this attempt also fails.
+            recovery = deepcopy(record.get("recovery") or {})
             if isinstance(error, QMInterlock):
                 recovery["interlock"] = {"failure_code": error.code, "message": str(error),
                                          "evidence": error.evidence, "automatic_retry": False}
@@ -399,7 +469,7 @@ class Cycle:
                     stopped = await agent._run_equipment_skill(self.state, ctx, {
                         **request, "skill_id": "qm100t_stop",
                         "version": stop_version_for_step(key),
-                        "target_profile": PROFILE, "completion_scope": "skill_step",
+                        "target_profile": self.profile_id, "completion_scope": "skill_step",
                         "sequence_id": f"{self.state.run_id}-qm-stop-after-{key}",
                         "task": "Stop QM100T after an interrupted motion check", "auto_recover": False,
                         "_cancel_requested": None})

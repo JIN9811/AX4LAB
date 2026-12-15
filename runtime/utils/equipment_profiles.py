@@ -17,6 +17,19 @@ import uuid
 
 
 DEFAULT_UTM_PROFILE_ID = "utm_windows_v1"
+LEGACY_QM_PROFILE_ID = "utm_6db4e847e56c439a"
+
+
+def is_qm_profile(profile_id: str, memory_root: Path | None = None) -> bool:
+    """Adapter selection only. A device/skill must still match the exact profile."""
+    if profile_id == LEGACY_QM_PROFILE_ID:
+        return True
+    if not profile_id.startswith("utm_") or profile_id == DEFAULT_UTM_PROFILE_ID:
+        return False
+    registry = EquipmentProfileRegistry.default(memory_root=memory_root)
+    return any(p.profile_id == profile_id and p.equipment_module == "qm100t" for p in registry.list())
+
+
 _PROFILE_SCOPE: ContextVar[str] = ContextVar("equipment_profile", default="")
 
 
@@ -73,11 +86,14 @@ class EquipmentProfileStore:
                 if os.path.exists(name):
                     os.unlink(name)
 
-    def create(self, label: str, *, manufacturer: str = "", model: str = "") -> "EquipmentProfile":
+    def create(self, label: str, *, manufacturer: str = "", model: str = "",
+               equipment_module: str = "") -> "EquipmentProfile":
+        if equipment_module not in ("", "qm100t"):
+            raise ValueError("Unknown equipment module")
         clean = str(label).strip()
         if not clean or len(clean) > 80 or any(ord(c) < 32 for c in clean):
             raise ValueError("Profile name must contain 1–80 printable characters")
-        identity = {}
+        identity = {"equipment_module": equipment_module} if equipment_module else {}
         for key, value in (("manufacturer", manufacturer), ("model", model)):
             value = value.strip()
             if len(value) > 80 or (value and not value.isprintable()):
@@ -133,6 +149,7 @@ class EquipmentProfile:
     manual_knowledge_scope: str = ""
     manufacturer: str = ""
     model: str = ""
+    equipment_module: str = ""
 
     def selection_metadata(self) -> dict[str, str | None]:
         """Describe a registered instrument without asserting its presence or calibration."""
@@ -154,6 +171,7 @@ class EquipmentProfile:
             "manual_knowledge_scope": self.manual_knowledge_scope,
             **({"manufacturer": self.manufacturer} if self.manufacturer else {}),
             **({"model": self.model} if self.model else {}),
+            **({"equipment_module": self.equipment_module} if self.equipment_module else {}),
         }
 
 
@@ -250,7 +268,11 @@ class EquipmentProfileRegistry:
             profile_id = str(item.get("profile_id") or "")
             if not profile_id.startswith("utm_") or not profile_id[4:].isalnum() or profile_id in registry._by_id:
                 raise ValueError("Invalid custom equipment profile identity")
-            custom.append(replace(template, profile_id=profile_id, label=str(item["label"]),
+            module = item.get("equipment_module", "qm100t" if profile_id == LEGACY_QM_PROFILE_ID else "")
+            if (module not in ("", "qm100t") or (profile_id == LEGACY_QM_PROFILE_ID and module != "qm100t")
+                    or any(p.profile_id == profile_id for p in custom)):
+                raise ValueError("Invalid or duplicate equipment module binding")
+            custom.append(replace(template, profile_id=profile_id, label=str(item["label"]), equipment_module=module,
                                   manufacturer=str(item.get("manufacturer") or ""), model=str(item.get("model") or "")))
         return cls((*registry.list(), *custom), str(stored.get("selected_profile_id") or DEFAULT_UTM_PROFILE_ID))
 

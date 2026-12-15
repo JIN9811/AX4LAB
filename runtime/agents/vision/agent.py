@@ -32,6 +32,7 @@ from typing import Any
 from urllib.parse import quote
 
 from agents.base_agent import AgentContext, AgentResult, BaseAgent
+from agents.vision import pickup
 from agents.vision.decision import (
     blocked_decision_result, capture_timestamp, decision_allows_existing_gate,
     review_visual_evidence, select_vision_tool,
@@ -433,6 +434,8 @@ class VisionAgent(BaseAgent):
         robot_task = metadata.get("robot_task_result") if isinstance(metadata.get("robot_task_result"), dict) else {}
         operator_session_id = str(manipulation.get("session_id") or "").strip()
         requested_session_id = str(post_place_context.get("session_id") or "").strip()
+        if manipulation.get("workflow") == "saved_mtc":
+            return VisionAgent._saved_transfer_status(state, requested_session_id)
         operator_teleop_stopped = bool(
             manipulation.get("handoff_strategy") == "operator_teleop"
             and manipulation.get("teleop_stop_verified") is True
@@ -673,36 +676,8 @@ class VisionAgent(BaseAgent):
             return enriched
         active_camera_key = self._active_cam_camera_key(state, capture)
         runtime_mode = self._camera_runtime_mode(state)
-        tool_name = active_cam_tool if active_cam_requested else camera_test_tool
-        payload = {
-            "mode": runtime_mode,
-            "runtime_mode": runtime_mode,
-            "camera_key": active_camera_key,
-            "profile_id": str(spec.get("lerobot_profile_id") or spec.get("robot_profile_id") or ""),
-            "confirm_live_execute": live_confirmed or runtime_mode == "live",
-            "reason": "spc_autoejection_verification" if active_cam_requested else "vision_camera_evidence",
-        }
-        if active_cam_requested:
-            payload.update(
-                {
-                    "active_robot_cam_camera_priority": "d405",
-                    "active_robot_cam_d455f_fallback_enabled": False,
-                }
-            )
-        try:
-            result = ctx.tools.call(tool_name, payload)
-        except Exception as exc:
-            enriched = dict(capture)
-            result_key = "lerobot_active_robot_cam_capture" if active_cam_requested else "lerobot_camera_test"
-            enriched[result_key] = {"ok": False, "tool": tool_name, "failure_code": exc.__class__.__name__, "message": str(exc)}
-            enriched["active_cam_ejection_check"] = self._active_cam_ejection_check(
-                state=state,
-                capture=capture,
-                result=enriched[result_key],
-                active_camera_key=active_camera_key,
-                run_root=self._run_root(ctx),
-            )
-            return enriched
+        result = pickup.standalone_capture(ctx, spec, active=active_cam_requested, camera_key=active_camera_key,
+                                           runtime_mode=runtime_mode, confirmed=live_confirmed)
         enriched = dict(capture)
         result_key = "lerobot_active_robot_cam_capture" if active_cam_requested else "lerobot_camera_test"
         enriched[result_key] = result
@@ -835,6 +810,9 @@ class VisionAgent(BaseAgent):
             or interlock.get("session_id")
             or ""
         )
+        if manipulation.get("workflow") == "saved_mtc":
+            from agents.manipulation.saved_task import placement_context
+            interlock = placement_context(state, session_id)
         return {
             "handoff_status": handoff,
             "completion_status": completion,
@@ -864,6 +842,16 @@ class VisionAgent(BaseAgent):
         } and bool(interlock.get("ready_for_utm_snapshot")) and session_matches
 
     @staticmethod
+    def _saved_transfer_status(state, session_id):
+        from agents.manipulation.saved_task import placement_context
+        evidence = placement_context(state, session_id)
+        if not evidence:
+            return {"ok": False, "status": "UNKNOWN", "failure_code": "MTC_PLACEMENT_EVIDENCE_REQUIRED"}
+        return {"ok": True, "status": "STOPPED", "session_id": session_id,
+                "source": "saved_mtc", "rollout_stop_called": False,
+                "robot_run_id": evidence["robot_run_id"], "post_place_interlock": evidence}
+
+    @staticmethod
     def _stop_verified_rollout(
         *,
         state: OrchestratorState,
@@ -873,6 +861,14 @@ class VisionAgent(BaseAgent):
         """Stop the active rollout after UTM evidence verifies task completion."""
         metadata = state.run_metadata if isinstance(state.run_metadata, dict) else {}
         manipulation = metadata.get("manipulation_result") if isinstance(metadata.get("manipulation_result"), dict) else {}
+        if manipulation.get("workflow") == "saved_mtc":
+            # No running rollout exists. The review gates below still own equipment admission.
+            response = VisionAgent._saved_transfer_status(state, completion.get("session_id"))
+            if response["ok"]:
+                for key in ("manipulation_result", "robot_task_result"):
+                    if isinstance(metadata.get(key), dict):
+                        metadata[key]["rollout_stop"] = dict(response)
+            return response
         operator_teleop_stopped = bool(
             manipulation.get("handoff_strategy") == "operator_teleop"
             and manipulation.get("teleop_stop_verified") is True
@@ -1090,14 +1086,7 @@ class VisionAgent(BaseAgent):
                 )
             except (OSError, ValueError) as exc:
                 detection_error = f"{exc.__class__.__name__}: {exc}"
-        port_released = bool(result.get("port_released") or capture_result.get("port_released") or driver_result.get("port_released"))
-        owner_after = str(capture_result.get("camera_owner_after") or result.get("camera_owner_after") or driver_result.get("camera_owner_after") or "")
-        camera_returned_to_vla = bool(
-            result.get("camera_returned_to_vla")
-            or capture_result.get("camera_returned_to_vla")
-            or driver_result.get("camera_returned_to_vla")
-            or (port_released and owner_after == "vla_runtime")
-        )
+        port_released, camera_returned_to_vla, owner_after = pickup.camera_release(result, capture_result, driver_result)
         release_ok = bool(port_released and camera_returned_to_vla)
         result_markers = {
             str(result.get("status") or "").strip().lower(),
@@ -2607,6 +2596,8 @@ class VisionAgent(BaseAgent):
         printer_preflight: dict[str, Any],
     ) -> AgentResult:
         specimen_id = str(printer_preflight.get("specimen_id") or specimen.get("specimen_id") or "")
+        embedded = pickup.task_owned(state.current_experiment_spec)
+        route = state.current_experiment_spec.get("fabrication_route") or {}
         bounds = (
             printer_preflight.get("source_object_bounds_mm")
             if isinstance(printer_preflight.get("source_object_bounds_mm"), dict)
@@ -2623,8 +2614,8 @@ class VisionAgent(BaseAgent):
             "specimen_id": specimen_id,
             "pose_estimate": {},
             "pickup_target": {
-                "source_location": "3dp_output_area",
-                "target_location": "utm_fixture",
+                "source_location": route.get("station") if embedded else "3dp_output_area",
+                "target_location": "utm_platen" if embedded else "utm_fixture",
                 "object_bounds_mm": bounds,
                 "physical_pose_available": False,
             },
@@ -2652,8 +2643,8 @@ class VisionAgent(BaseAgent):
             "status": "execution_ready_pending_approval",
             "capture_performed": False,
             "actuation_performed": False,
-            "would_execute_tools": ["lerobot.active_robot_cam.capture", "camera.capture"],
-            "planned_task": "post_ejection_basket_check",
+            "would_execute_tools": [] if embedded else ["lerobot.active_robot_cam.capture", "camera.capture"],
+            "planned_task": "embedded_pickup" if embedded else "post_ejection_basket_check",
             "consumer": "manipulation_agent",
             "specimen_id": specimen_id,
             "printer_artifact_path": str(
@@ -2807,11 +2798,13 @@ class VisionAgent(BaseAgent):
     async def _observe_and_review(self, state: OrchestratorState, ctx: AgentContext, prepared: dict[str, Any]) -> AgentResult:
         """Composite capture, deterministic interlocks, stop and bounded model review."""
         frame_id, specimen, spec = prepared["frame_id"], prepared["specimen"], prepared["spec"]
+        placement_handoff = self._post_manipulation_handoff_requested(state)
+        if self._camera_runtime_mode(state) == "live" and not placement_handoff and pickup.task_owned(spec):
+            return await pickup.delegate(state, ctx, self.SIGNAL_TTL_MS)
         utm_runtime_status = self._auto_start_utm_runtime(state, ctx)
         protocol_note = "Existing capture, interlock and stop contracts retained."
         tool_decision: dict[str, Any] = {}
         visual_decision: dict[str, Any] = {}
-        placement_handoff = self._post_manipulation_handoff_requested(state)
         post_place_context = self._post_manipulation_context(state)
         rollout_status = (
             self._refresh_rollout_status_for_utm_completion(
@@ -2822,7 +2815,11 @@ class VisionAgent(BaseAgent):
             if placement_handoff
             else {}
         )
-        if placement_handoff:
+        saved_transfer = (state.run_metadata.get("manipulation_result") or {}).get("workflow") == "saved_mtc"
+        if placement_handoff and saved_transfer and not rollout_status.get("ok"):
+            return AgentResult(success=False, summary="Check the saved task release and home evidence.",
+                               data={"failure_code": "MTC_PLACEMENT_EVIDENCE_REQUIRED", "safe_stop_recommended": True})
+        if placement_handoff and not saved_transfer:
             from agents.manipulation.startup_retry import observe_rollout
             failure_result = observe_rollout(
                 state, rollout_status, self._rollout_execution_evidence(state, rollout_status)
@@ -3046,7 +3043,11 @@ class VisionAgent(BaseAgent):
                 )
                 if intervention_deadline_expired(intervention, now=now):
                     stop_tool = "lerobot.rollout.stop"
-                    if stop_tool not in set(ctx.tools.list_tools()):
+                    if saved_transfer:
+                        intervention = mark_intervention_waiting(
+                            state.run_metadata, checkpoint="utm_post_place", now=now,
+                            rollout_stop=self._saved_transfer_status(state, completion.get("session_id")))
+                    elif stop_tool not in set(ctx.tools.list_tools()):
                         utm_rollout_stop_failure = {
                             "ok": False,
                             "tool": stop_tool,

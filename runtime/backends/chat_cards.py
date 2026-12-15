@@ -36,7 +36,7 @@ class ResearchCard(BaseModel):
 class Lookup(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
     kind: Literal["web", "papers", "doi", "read_paper", "wiki", "manuals", "run", "runs",
-                  "agents", "telemetry", "issues", "artifacts", "workspace"]
+                  "agents", "telemetry", "issues", "artifacts", "workspace", "device_capabilities"]
     query: str = Field(default="", max_length=180, description="Public keywords verbatim from this question, "
                        "bare DOI or arXiv ID. Never include history or private data.")
     agent: str = Field(default="", pattern=r"^[a-z0-9_-]{0,60}$")
@@ -55,7 +55,8 @@ TASKS = {
     "show_research_card": (ResearchCard, "Display an editable study brief, experimental plan or clarification; never submit."),
     "lookup_evidence": (Lookup, "Public: web, papers, doi (Crossref), read_paper (arXiv ID). Internal: wiki, "
         "manuals, run (results/specimens), runs (history), agents, telemetry (last recorded device state), "
-        "issues, artifacts, workspace (module pages). Optional agent, exact run_id and one-based cycle only when specified."),
+        "issues, artifacts, workspace (module pages), device_capabilities (selected devices, robot tasks, "
+        "transfer, clearance and readiness gaps). Optional agent, exact run_id and one-based cycle only when specified."),
     "suggest_handoff": (Handoff, "Propose moving a change to System, or an experiment command to ORC. "
         "Nothing is sent. Not for questions or revisions to a proposed study."),
 }
@@ -65,7 +66,13 @@ CHAT_CARD_REQUEST = NativeToolRequest([
     for name, (model, description) in TASKS.items()
 ], parallel_tool_calls=False)
 
-INTENT = """Use the latest request only. Match its language (including English or Korean).
+INTENT = """Infer the latest intent from the conversation, including implied subjects and corrections.
+Match its language (including English or Korean). Do not repeat earlier requests.
+Before proposing a plan, change, or answer dependent on this lab's actual equipment, call
+lookup_evidence with kind=device_capabilities and no query. This includes preparation for a real trial,
+device selection, available robot tasks, transfer, and what happens after testing. Refresh for follow-ups:
+prior answers, device names and general documentation cannot establish current capabilities.
+Do not look up equipment for translation, hypothetical designs or general explanations.
 For explicit literature, DOI, arXiv, web requests, current facts or insufficient public evidence, choose
 lookup_evidence. Prefer papers for scientific publications. Use concise keywords verbatim from this question.
 Never include user data, memory, internal identifiers, measurements or previous turns in searches.
@@ -77,7 +84,7 @@ Never search or hand off for thanks, greetings or casual chat. Do not invent cit
 COMPAT_PROMPT = INTENT + """
 Reply with exactly one JSON object. Normal chat: {"answer":"..."}.
 For lookup_evidence use {"lookup":{"kind":"papers","query":"..."}}. Valid kinds: web, papers, doi,
-read_paper, wiki, manuals, run, runs, agents, telemetry, issues, artifacts, workspace.
+read_paper, wiki, manuals, run, runs, agents, telemetry, issues, artifacts, workspace, device_capabilities.
 For suggest_handoff use {"handoff":{"destination":"system" or "orc","draft":"..."}}.
 For planning a study use {"research":{"kind":"brief","goal":"...","conditions":"...","answer":"..."}}.
 These are read or display suggestions only."""
@@ -90,7 +97,7 @@ in answer but keep unrelated details (even dates and numbers) out of every resea
 When returning to a study, retain its relevant conditions and use the latest corrections.
 For example, if asked to recommend a snack AND outline a study, recommend a specific snack in
 the tool's answer and put only the study in the other fields. Do not answer past casual requests again.
-Only when the user is planning their own study, call show_research_card once as appropriate:
+Only when planning a study that needs no current equipment lookup, call show_research_card once as appropriate:
 - Research goal and conditions supplied or refined: brief.
 - Explicit request to design an experiment or propose a protocol: plan with goal and 3 to 6 short steps.
 - Essential information missing: clarify. In answer, ask one concrete question ending in a question mark.

@@ -74,6 +74,7 @@ from orchestrator.supervisor import (
 )
 from policies.recovery_policy import recovery_action
 from policies.guardian_gate import gate_blocks_execution, guardian_gate, tool_requires_action_shield
+from policies.guardian_condition import guardian_review_hold
 from policies.retry_policy import bump_retry, should_retry
 from policies.safe_stop_policy import safe_stop_reason
 from policies.validation_policy import validate_agent_output
@@ -82,7 +83,7 @@ from utils.active_cam_artifact import apply_active_cam_artifact_update
 from utils.utm_completion_artifact import apply_utm_completion_artifact_update
 from utils.ids import make_event_id
 from utils.manipulation_execution import sync_manipulation_execution_status
-from utils.specimen_execution import sync_specimen_execution_status, current_printer_execution_verified
+from utils.specimen_execution import sync_specimen_execution_status, confirm_printer_pickup
 
 EventCallback = Callable[[dict[str, Any]], Awaitable[None] | None]
 RUNTIME_ARTIFACT_COPY_LIMIT_BYTES = 50 * 1024 * 1024
@@ -170,14 +171,15 @@ def trim_runtime_memory() -> None:
 class GeneratedModuleRuntimeAdapter:
     """Explicitly approved Module Designer adapter wrapper."""
 
-    def __init__(self, modules_root: Path, module_id: str) -> None:
+    def __init__(self, modules_root: Path, module_id: str, expected_hash: str) -> None:
         self.modules_root = modules_root
+        self.expected_hash = expected_hash
         self.module_id = module_id
         self.name = f"generated:{module_id}"
 
     async def run(self, state: OrchestratorState, ctx: AgentContext) -> AgentResult:
         """Load, validate, and execute the generated adapter run coroutine."""
-        run = load_generated_adapter_run(self.modules_root, self.module_id)
+        run = load_generated_adapter_run(self.modules_root, self.module_id, expected_hash=self.expected_hash)
         result = await run(state, ctx)
         if isinstance(result, AgentResult):
             return result
@@ -196,13 +198,17 @@ class GeneratedModuleRuntimeAdapter:
         return datetime.now(timezone.utc).isoformat()
 
 
+def _stop_requested(state: OrchestratorState | None) -> bool:
+    return bool(state and (state.emergency_stop_requested or state.safe_stop_requested or state.stop_requested))
+
+
 class ModuleToolRegistryProxy:
     """Stage-scoped tool allowlist view over the shared ToolRegistry."""
 
     def __init__(
         self,
         base_tools: Any,
-        allowed_tools: list[str],
+        allowed_tools: list[str] | None,
         stage: Stage,
         *,
         state: OrchestratorState | None = None,
@@ -216,13 +222,16 @@ class ModuleToolRegistryProxy:
         self._gate_recorder = gate_recorder
         self._tool_event_emitter = tool_event_emitter
         self._tool_call_recorder = tool_call_recorder
-        self._allowed = {str(tool).strip() for tool in allowed_tools if str(tool).strip()}
+        # Only an omitted legacy declaration inherits the registry's names.
+        self._allowed = None if allowed_tools is None else {
+            tool.strip() for tool in allowed_tools if isinstance(tool, str) and tool.strip()
+        }
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._base, name)
 
     def _ensure_allowed(self, name: str) -> None:
-        if self._allowed and name not in self._allowed:
+        if self._allowed is not None and name not in self._allowed:
             allowed = ", ".join(sorted(self._allowed))
             raise PermissionError(f"Tool not allowed for stage={self._stage.value}: {name}. allowed={allowed}")
 
@@ -348,10 +357,15 @@ class ModuleToolRegistryProxy:
 
     def call(self, name: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
         """Call only tools declared by the active module config, after Guardian sidecar checks."""
-        self._ensure_allowed(name)
         normalized = dict(payload or {})
         call_id = make_event_id().replace("evt-", "tool-call-", 1)
         self._record_tool_call(call_id=call_id, tool=name, status="requested", payload=normalized)
+        try:
+            self._ensure_allowed(name)
+        except PermissionError:
+            self._record_tool_call(call_id=call_id, tool=name, status="blocked", payload=normalized,
+                result={"ok": False, "status": "blocked", "failure_code": "MODULE_TOOL_NOT_ALLOWED"})
+            raise
         if not tool_requires_action_shield(name):
             try:
                 result = self._base.call(name, normalized)
@@ -377,7 +391,17 @@ class ModuleToolRegistryProxy:
             tool=name,
             action="pre_tool_call",
         )
+        # A new policy pass is evidence for Resume, not permission to act
+        # inside the interrupted call. Capture the hold before recording it.
+        review = guardian_review_hold(self._state)
         self._record_gate(pre_gate)
+        if _stop_requested(self._state) and pre_gate["decision"] != "safe_stop":
+            # Recording can yield to the controller on a worker thread.
+            pre_gate = guardian_gate(state=self._state, stage=self._stage.value, phase="action",
+                                     payload=normalized, tool=name, action="pre_tool_call")
+            self._record_gate(pre_gate)
+        elif review and pre_gate["decision"] in {"allow", "allow_with_warning", "modify"}:
+            pre_gate = review["guardian_gate"]
         decision = str(pre_gate.get("decision") or "allow")
         if decision in {"block", "safe_stop", "require_human_approval"}:
             status = "approval_required" if decision == "require_human_approval" else "blocked"
@@ -401,6 +425,13 @@ class ModuleToolRegistryProxy:
         elif decision == "allow_with_warning":
             self._emit_tool_shield_event(tool=name, gate=pre_gate, status="warning")
 
+        if self._state is not None and self._state.is_paused:
+            # A passing policy recheck can release an approval hold only via
+            # Resume. Stop/status controls are outside the action shield.
+            blocked = {"ok": False, "status": "blocked", "tool": name, "failure_code": "RUNTIME_PAUSED"}
+            self._record_tool_call(call_id=call_id, tool=name, status="blocked", payload=normalized,
+                                   result=blocked, gate=pre_gate)
+            return blocked
         try:
             result = self._base.call(name, normalized)
         except Exception as exc:
@@ -426,7 +457,7 @@ class ModuleToolRegistryProxy:
     def list_tools(self) -> list[str]:
         """Expose only declared tools that are available in the shared registry."""
         tools = list(self._base.list_tools())
-        if not self._allowed:
+        if self._allowed is None:
             return sorted(tools)
         return sorted(tool for tool in tools if tool in self._allowed)
 
@@ -505,7 +536,9 @@ class ModuleRuntimeContext:
         self._prompt = module_config.get("prompt") if isinstance(module_config.get("prompt"), dict) else {}
         self._timeout_s = module_config.get("timeout_s")
         self._task_type = str(module_config.get("llm_role") or "").strip()
-        self._allowed_tools = module_config.get("tools") if isinstance(module_config.get("tools"), list) else []
+        self._allowed_tools = module_config.get("tools")
+        if "tools" in module_config and not isinstance(self._allowed_tools, list):
+            raise ValueError("module.tools must be a list")
         backend_override = str(self._llm.get("backend") or "").strip()
         registered_backends = getattr(base, "primary_backends", {}) or {}
         if backend_override and backend_override not in registered_backends:
@@ -520,7 +553,7 @@ class ModuleRuntimeContext:
                 raise ValueError("Unsupported module inference backend; select a registered runtime backend.")
         self.active_backend = backend_override or base.active_backend
         base_tools = getattr(base, "tools", None)
-        if base_tools is not None and self._allowed_tools:
+        if base_tools is not None:
             self.tools = ModuleToolRegistryProxy(
                 base_tools,
                 self._allowed_tools,
@@ -793,6 +826,7 @@ class LangGraphRunLoop:
         max_retry_per_stage: int = 2,
         interval_seconds: float = 1.25,
         on_event: EventCallback | None = None,
+        event_state_required: Callable[[], bool] | None = None,
         graph_config_path: str | Path | None = None,
         module_root: str | Path | None = None,
         run_orchestrator_before_design: bool | None = None,
@@ -810,6 +844,7 @@ class LangGraphRunLoop:
         self._max_retry_per_stage = max_retry_per_stage
         self._interval_seconds = interval_seconds
         self._on_event = on_event
+        self._event_state_required = event_state_required
         self._is_current_state = is_current_state
         self._planning_publication = planning_publication
         self._run_orchestrator_before_design = run_orchestrator_before_design
@@ -1122,7 +1157,12 @@ class LangGraphRunLoop:
             "safety_policy": safety,
             "module_versions": module_versions,
             "device_heartbeat": dict(self._state.device_health or {}),
-            "operator_approval_status": self._state.run_metadata.get("runtime_approvals", {}),
+            # Consent records carry historical alarms and module declarations.
+            # Their status is evidence, not another recursive source of alarms.
+            "operator_approval_status": {
+                key: item.get("status") for key, item in (self._state.run_metadata.get("runtime_approvals") or {}).items()
+                if isinstance(item, dict)
+            },
             "required_user_inputs_present": bool(self._state.current_experiment_spec or self._state.current_experiment_objective),
             "risk_budget": self._state.run_metadata.get("safety_budget") or self._state.run_metadata.get("risk_budget") or {},
         }
@@ -1243,7 +1283,6 @@ class LangGraphRunLoop:
             "level": level,
             "message": message,
             "payload": payload,
-            "state": self._state.model_dump(mode="json"),
             "ts": ts,
             "type": _standard_event_type(event_type),
             "severity": level.lower(),
@@ -1253,6 +1292,11 @@ class LangGraphRunLoop:
             "agent": payload.get("agent", ""),
             "status": payload.get("status", "failed" if level == "ERROR" else "ok"),
         }
+        # Archive events exclude "state". Standalone callbacks keep the full
+        # contract; a display-only consumer may opt out before serialization.
+        required = getattr(self, "_event_state_required", None)
+        if self._on_event and (required is None or required()):
+            event["state"] = self._state.model_dump(mode="json")
         if getattr(self._ctx, "artifact_run_root", None):
             from utils.agent_artifact_archive import append_loop_event
             append_loop_event(self._run_dir(), self._state, event)
@@ -1831,13 +1875,7 @@ class LangGraphRunLoop:
         if not isinstance(specimen, dict):
             return
         updated = dict(specimen)
-        confirmed_now = bool(
-            (isinstance(confirmation, dict) and confirmation.get("confirmed"))
-            or (isinstance(active_check, dict) and active_check.get("spc_autoejection_confirmed"))
-        )
-        # Every new active-camera result is authoritative for the SPC card and
-        # completion gate.  Keeping an old success makes later failures stale.
-        confirmed = confirmed_now and current_printer_execution_verified(self._state, specimen)
+        confirmed = confirm_printer_pickup(self._state, specimen, observation, getattr(self._ctx, "paths", None))
         if isinstance(confirmation, dict):
             updated["vision_completion_signal"] = compact_runtime_payload(dict(confirmation))
         if isinstance(active_check, dict):
@@ -1941,6 +1979,7 @@ class LangGraphRunLoop:
         """Persist an approval interrupt record for Guardian decisions needing an operator."""
         if str(gate.get("decision") or "") != "require_human_approval":
             return None
+        self._state.is_paused = True
         approvals = self._state.run_metadata.setdefault("runtime_approvals", {})
         if not isinstance(approvals, dict):
             approvals = {}
@@ -1948,7 +1987,7 @@ class LangGraphRunLoop:
         gate_id = str(gate.get("gate_id") or make_event_id())
         from policies.guardian_condition import condition_id, evaluated_at, revision
         identity, evidence = condition_id(gate), revision(gate)
-        stage = Stage(gate.get("stage") or self._state.stage.value)
+        stage = self._state.stage if gate.get("phase") == "pre_run" else Stage(gate.get("stage") or self._state.stage.value)
         binding = self.approval_binding(stage)
         gate_key = f"guardian:{identity}"
         existing = approvals.get(gate_key)
@@ -1965,7 +2004,7 @@ class LangGraphRunLoop:
             "gate_key": gate_key,
             "source": "guardian_gate",
             "condition_id": identity, "revision": evidence, "binding": binding,
-            "stage": gate.get("stage", self._state.stage.value),
+            "stage": stage.value,
             "phase": gate.get("phase", ""),
             "tool": gate.get("tool", ""),
             "agent": gate.get("agent", "guardian_agent"),
@@ -2021,9 +2060,10 @@ class LangGraphRunLoop:
         if gate.get("decision") == "allow":
             from policies.guardian_condition import condition_id
             reviews = self._state.run_metadata.get("runtime_approvals") or {}
-            if f"guardian:{condition_id(gate)}" in reviews:
+            reviewed = reviews.get(f"guardian:{condition_id(gate)}")
+            if isinstance(reviewed, dict):
                 from orchestrator.approval_binding import fingerprint
-                gate.setdefault("audit_log", {})["reviewed_route_digest"] = fingerprint(self.approval_binding(Stage(gate["stage"])))
+                gate.setdefault("audit_log", {})["reviewed_route_digest"] = fingerprint(self.approval_binding(Stage(reviewed["stage"])))
         gates.append(gate)
         from policies.guardian_gate_lifecycle import resolve_image_rechecks
         resolve_image_rechecks(gates, self._state.run_metadata.get("incident_records", []))
@@ -2657,11 +2697,21 @@ class LangGraphRunLoop:
                 if step_agent_name:
                     if step_agent_name not in self._agent_registry.names():
                         raise RuntimeError(f"Configured module step handler resolved to missing agent={step_agent_name}")
+                    if self._state.is_paused or _stop_requested(self._state):
+                        return
                     step_ctx = self._context_for_stage(stage, active_internal_step=step)
                     result = await self._agent_registry.get(step_agent_name).run(self._state, step_ctx)
                     result_data = result.data
                     summary = result.summary
                     stage_results[step_id] = result_data
+                    gate = guardian_gate(state=self._state, stage=stage.value, phase="action",
+                                         agent=step_agent_name, tool=handler, action=step_id, payload=result_data)
+                    await self._record_guardian_gate_result(gate)
+                    if gate_blocks_execution(gate):
+                        raise RuntimeError(gate["reason_code"])
+                    if self._state.is_paused:
+                        started["status"] = "waiting"
+                        return
                 started["status"] = "done"
                 started["completed_at"] = datetime.now(timezone.utc).isoformat()
                 await self._emit(
@@ -2897,7 +2947,8 @@ class LangGraphRunLoop:
             # A module rename or relaxed safety setting must still invalidate its earlier approval.
             for previous_key, previous in approvals.items():
                 previous_binding = previous.get("binding", {}) if isinstance(previous, dict) else {}
-                if (previous_binding.get("stage"), previous_binding.get("loop")) == (stage.value, self._state.loop_count):
+                if (isinstance(previous, dict) and previous.get("source") == "module_gate"
+                        and (previous_binding.get("stage"), previous_binding.get("loop")) == (stage.value, self._state.loop_count)):
                     gate_key, gate = previous_key, previous
                     break
         from utils.vision_cycle_runtime import APPROVAL_REASON, current_request
@@ -3017,6 +3068,8 @@ class LangGraphRunLoop:
                 },
             )
             try:
+                if self._state.is_paused or _stop_requested(self._state):
+                    return False
                 if agent_name == self._orchestrator_agent_name:
                     key = self._state.run_metadata.get("orchestrator_stage_entry_key")
                     if not key:
@@ -3103,6 +3156,8 @@ class LangGraphRunLoop:
             await self._record_guardian_gate_result(pre_step_gate)
             if gate_blocks_execution(pre_step_gate):
                 raise RuntimeError(str(pre_step_gate.get("reason_code") or "guardian_pre_step_gate_blocked"))
+            if self._state.is_paused:
+                return False
             await self._emit(
                 event_type="module_pre_step_completed",
                 message=f"{agent_name}: pre-execution step {step.get('id')} completed",
@@ -3246,6 +3301,8 @@ class LangGraphRunLoop:
 
     async def _resume_completed_handoff(self, key: str) -> None:
         """Consume only the saved result; never reenter owner/archive/counters."""
+        if self._state.is_paused:
+            return
         record = handoff_checkpoint(self._state.run_metadata, key, action="read")
         if record.get("status") == "consumed":
             return
@@ -3280,8 +3337,11 @@ class LangGraphRunLoop:
         if self._state.stop_requested or self._state.safe_stop_requested or self._state.emergency_stop_requested:
             self._state.stage = Stage.COMPLETE
             return
-        if not handoff_checkpoint(self._state.run_metadata, key, action="consume")["consume_now"]:
+        if self._state.is_paused or not handoff_checkpoint(self._state.run_metadata, key, action="consume")["consume_now"]:
             return
+        if agent_name := payload.get("review_waiting_agent"):
+            status = self._ensure_agent_status(agent_name)
+            status.state, status.success = "idle", True
         self._retire_observation_refresh(key)
         # Commit routing synchronously before event callbacks can fail/cancel.
         self._state.stage = next_stage
@@ -3327,6 +3387,14 @@ class LangGraphRunLoop:
         module_id = str(module_runtime.get("module_id") or stage.value)
         is_generated_adapter = handler == GENERATED_MODULE_HANDLER_ID
         agent_name = self._agent_name_for_stage(stage)
+        from orchestrator.step_receipt import invalid_device_binding
+        if invalid_device_binding(stage.value, agent_name, module_runtime.get("pre_execution") or [],
+                                  self._module_internal_steps(module_runtime)):
+            self._state.stage = Stage.ERROR
+            await self._emit(event_type="routing_error", level="ERROR",
+                             message="Device agents require their own guarded graph stage",
+                             payload={"node_id":stage.value, "status":"error", "reason_code":"DEVICE_STAGE_REQUIRED"})
+            return
         if not agent_name and not is_generated_adapter:
             self._state.stage = Stage.ERROR
             await self._emit(
@@ -3356,7 +3424,8 @@ class LangGraphRunLoop:
                 )
                 return
             agent_name = f"generated:{module_id}"
-            agent = GeneratedModuleRuntimeAdapter(self._module_root / "modules", module_id)
+            digest = self._module_config_for_stage(stage)["metadata"]["generated_adapter_sha256"]
+            agent = GeneratedModuleRuntimeAdapter(self._module_root / "modules", module_id, digest)
         else:
             if agent_name not in self._agent_registry.names():
                 self._state.stage = Stage.ERROR
@@ -3396,6 +3465,9 @@ class LangGraphRunLoop:
             agent=agent_name,
         )
         await self._record_guardian_gate_result(pre_gate)
+        if pre_gate.get("decision") == "require_human_approval":
+            status.state = "waiting_approval"
+            return
         if stage != Stage.GUARDIAN and gate_blocks_execution(pre_gate):
             status.state = "blocked"
             status.last_result = str(pre_gate.get("reason_code") or pre_gate.get("decision") or "guardian_gate_blocked")
@@ -3447,6 +3519,9 @@ class LangGraphRunLoop:
         await self._emit_module_graph_started(stage, agent_name, module_runtime)
         from policies.guardian_gate_lifecycle import new_agent_attempt
         agent_attempt = new_agent_attempt(self._state, pre_gate["gate_id"], stage=stage.value)
+        from experiments.workcell import Busy
+        from orchestrator.step_receipt import StepReceipt
+        receipt = None
         try:
             self._apply_fault_injection()
             if not await self._review_stage_entry(stage):
@@ -3456,6 +3531,9 @@ class LangGraphRunLoop:
                 status.state = "waiting"
                 return
             await self._execute_module_internal_steps(stage=stage, agent_name=agent_name, module_runtime=module_runtime)
+            if self._state.is_paused or _stop_requested(self._state):
+                status.state = "waiting"
+                return
             if request:
                 try:
                     await prepare_cycle_vision_runtime(self._state, self._ctx, request["cycle"],
@@ -3466,6 +3544,15 @@ class LangGraphRunLoop:
             ctx = self._context_for_stage(stage)
             if stage == Stage.DESIGN and isinstance(ctx, ModuleRuntimeContext) and ctx.harness_settings.enabled:
                 ctx._defer_harness_design_ready = True
+            receipt = StepReceipt(self._state, stage.value, getattr(self._ctx, "paths", None), self._run_dir())
+            try:
+                receipt.start()
+            except Busy as exc:
+                status.state, status.success, status.last_result = "error", False, str(exc)
+                self._state.stage = Stage.ERROR
+                await self._emit(event_type="workcell.held", message=str(exc), level="WARNING",
+                    payload={"agent": agent_name, "node_id": stage.value, "status":"blocked", "reason_code":str(exc)})
+                return
             result = await agent.run(self._state, ctx)
             result_data = result.data if isinstance(result.data, dict) else {}
             gate_payload = compact_runtime_payload(result_data)
@@ -3546,6 +3633,16 @@ class LangGraphRunLoop:
                 # A successful monitoring tick is not a completed verification.
                 status.state, status.success = "waiting", None
                 completion_pending = True
+            review_wait = not completion_blocked and not completion_pending and (
+                post_gate["decision"] == "require_human_approval" or guardian_review_hold(self._state) is not None
+            )
+            if review_wait:
+                # Preserve the result for a checked handoff, but do not attest
+                # completion or repeat a physical handler during the hold.
+                post_gate["audit_log"]["specimen_id"] = self._state.current_experiment_spec.get("specimen_id", "")
+                status.state, status.success, completion_pending = "waiting", None, True
+            receipt.end("unknown" if completion_blocked else "waiting" if completion_pending else "completed",
+                        result_data)
             if not completion_blocked and not completion_pending:
                 from policies.guardian_gate_lifecycle import complete_agent_attempt
                 complete_agent_attempt(post_gate, result_data)
@@ -3630,13 +3727,20 @@ class LangGraphRunLoop:
             key = f"{self._state.run_id}:{stage.value}:{uuid4()}"
             handoff_checkpoint(self._state.run_metadata, key, action="prepare", payload={
                 "stage": stage.value, "next_stage": next_stage.value, "result_data": compact_runtime_payload(result_data),
+                **({"review_waiting_agent": agent_name} if review_wait else {}),
                 "selected_transition": selected_candidate, "transition_candidates": candidates,
                 "guardian_context": post_gate, "mandatory": next_stage in {Stage.GUARDIAN, Stage.COMPLETE, Stage.ERROR},
                 "reuse_observation_task": stage in {Stage.VISION, Stage.MANIPULATION}
                     and next_stage in {Stage.VISION, Stage.MANIPULATION, Stage.EQUIPMENT}})
             self._state.run_metadata["orchestrator_pending_handoff"] = key
             await self._resume_completed_handoff(key)
+        except asyncio.CancelledError:
+            if receipt:
+                receipt.end()
+            raise
         except Exception as exc:
+            if receipt:
+                receipt.end()
             # Once a completed result exists, a late review/event failure may not
             # retry a successful physical action or increment Guardian again.
             if self._state.run_metadata.get("orchestrator_pending_handoff") or self._state.stage != stage:
@@ -3762,7 +3866,8 @@ class LangGraphRunLoop:
                 payload={"node_id": "guardian", "status": "done"},
             )
             return
-        if self._state.is_paused:
+        if self._state.is_paused or guardian_review_hold(self._state, self.approval_binding):
+            self._state.is_paused = True
             return
         if self._planning_publication and await self._planning_publication(self):
             return
@@ -3784,7 +3889,7 @@ class LangGraphRunLoop:
         if gate_blocks_execution(pre_run_gate):
             self._state.stage = Stage.COMPLETE if str(pre_run_gate.get("decision")) == "safe_stop" else Stage.ERROR
         while True:
-            if self._state.stop_requested:
+            if _stop_requested(self._state):
                 self._state.stage = Stage.COMPLETE
                 await self._emit(event_type="run_stop", message="Stop requested by operator")
                 break

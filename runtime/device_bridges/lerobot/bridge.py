@@ -1858,15 +1858,16 @@ class LeRobotBridge:
         )
         if not capture.get("ok"):
             return self._error("lerobot.camera.test", mode, profile.profile_id, str(capture.get("failure_code")), str(capture.get("message")))
-        capture = self._camera_release_contract(
-            {
-                **capture,
-                "port_released": True,
-                "camera_returned_to_vla": True,
-                "camera_owner_after": "vla_runtime",
-                "release_status": "released",
-            }
-        )
+        # One-shot drivers return after closing their handle. Do not overwrite
+        # explicit release failures or an owner that still has the camera.
+        released = capture.get("port_released", True) is True
+        returned = (released and capture.get("camera_returned_to_vla", True) is True
+                    and capture.get("camera_owner_after", "vla_runtime") == "vla_runtime")
+        capture = self._camera_release_contract({
+            **capture, "port_released": released, "camera_returned_to_vla": returned,
+            "camera_owner_after": "vla_runtime" if returned else capture.get("camera_owner_after") or "unknown",
+            "release_status": "released" if returned else "release_unverified",
+        })
         step_trace = [
             {"step": "RESOLVE_CAMERA_PORT", "status": "ok", "detail": f"{camera_port} -> {runtime_camera_port}"},
             {"step": "OPEN_CAMERA", "status": "ok", "detail": runtime_camera_port},
@@ -1878,8 +1879,9 @@ class LeRobotBridge:
             },
         ]
         return {
-            "ok": True,
+            "ok": returned,
             "tool": "lerobot.camera.test",
+            **({} if returned else {"failure_code": "LEROBOT_CAMERA_RELEASE_UNVERIFIED"}),
             "mode": mode,
             "profile_id": profile.profile_id,
             "device_role": "camera",
@@ -3719,12 +3721,12 @@ class LeRobotBridge:
         kind = str(raw.get("kind") or "any")
         include_files = bool(raw.get("include_files", True))
         base = self._browse_base(kind, str(raw.get("path") or ""))
-        if not self._is_under_allowed_roots(base) and base.exists():
+        if not self._in_media_root(base):
             return self._error("lerobot.files.browse", "test", self._selected_profile_id, "LEROBOT_PATH_OUTSIDE_ALLOWED_ROOTS", f"Path is outside allowed roots: {base}")
         entries: list[dict[str, Any]] = []
         if base.exists() and base.is_dir():
             for path in sorted(base.iterdir(), key=lambda item: (not item.is_dir(), item.name.lower()))[:200]:
-                if path.name.startswith("."):
+                if path.name.startswith(".") or not self._in_media_root(path):
                     continue
                 if path.is_file() and not include_files:
                     continue
@@ -3743,9 +3745,9 @@ class LeRobotBridge:
             "tool": "lerobot.files.browse",
             "kind": kind,
             "path": str(base),
-            "parent": str(base.parent) if base.parent != base else "",
+            "parent": str(base.parent) if base.parent != base and self._in_media_root(base.parent) else "",
             "entries": entries,
-            "allowed_roots": [str(path) for path in self._allowed_roots()],
+            "allowed_roots": [str(path) for path in self._media_roots()],
             "step_trace": [{"step": "BROWSE", "status": "ok", "detail": str(base)}],
         }
 
@@ -7487,10 +7489,13 @@ class LeRobotBridge:
     def visualization_file_path(self, path_value: str) -> Path:
         """Resolve and validate a local media path for dataset visualization."""
         path = _resolve_path(self.config.repo_root, path_value).resolve()
+        if not self._in_media_root(path) or path.suffix.lower() not in {
+            ".mp4", ".webm", ".avi", ".mov", ".png", ".jpg", ".jpeg", ".webp",
+            ".parquet", ".json", ".jsonl", ".csv",
+        }:
+            raise PermissionError(f"LeRobot visualization file outside allowed media: {path}")
         if not path.exists() or not path.is_file():
             raise FileNotFoundError(f"LeRobot visualization file not found: {path}")
-        if not self._is_under_allowed_roots(path):
-            raise PermissionError(f"LeRobot visualization file outside allowed roots: {path}")
         return path
 
     def policy_download(self, payload: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -16072,15 +16077,31 @@ finally:
         return [
             Path.home().resolve(),
             self.config.repo_root.resolve(),
+            *self._media_roots(),
+        ]
+
+    def _media_roots(self) -> list[Path]:
+        return [
             self.config.dataset_root.resolve(),
             self.config.output_root.resolve(),
             self.config.policy_root.resolve(),
             self.config.fake_dataset_root.resolve(),
             self.config.fake_checkpoint_root.resolve(),
             self.config.session_log_root.resolve(),
-            *([self._artifact_root / "lerobot"] if getattr(self.config, "paths", None) is not None else []),
-            Path("/tmp/atr_lerobot_latest_frame").resolve(),
+            self._artifact_root.resolve() / "lerobot",
+            Path("/tmp/atr_lerobot_latest_frame"),
         ]
+
+    def _in_media_root(self, path: Path) -> bool:
+        try:
+            resolved = path.resolve()
+        except (OSError, RuntimeError):
+            return False
+        return any(
+            resolved.is_relative_to(root)
+            and not any(part.startswith(".") for part in resolved.relative_to(root).parts)
+            for root in self._media_roots()
+        )
 
     def _is_under_allowed_roots(self, path: Path) -> bool:
         try:
@@ -16104,7 +16125,7 @@ finally:
             return self.config.policy_root.resolve()
         if kind == "output":
             return self.config.output_root.resolve()
-        return self.config.repo_root.resolve()
+        return self.config.dataset_root.resolve()
 
     def _read_dataset_metadata(self, dataset_path: Path) -> dict[str, Any]:
         metadata: dict[str, Any] = {"exists": dataset_path.exists(), "path": str(dataset_path)}

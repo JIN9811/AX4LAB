@@ -34,6 +34,18 @@ async def test_controller_completes_test_run(monkeypatch: pytest.MonkeyPatch, cy
     # An absent disposal policy intentionally requires operator clearance.
     original_design_payload = DesignAgent._finalize_design_payload
 
+    # Keep the default 30 mm envelope: the second LHS point exercises the
+    # large-mesh inspection path with the original BO dimensions.
+    # Opt in only for this fixture; the final component, volume and wall
+    # checks still apply after cleaning isolated boundary specks.
+    from workspaces.design import tool_adapter
+    campaign_request = tool_adapter._campaign_request
+
+    def virtual_campaign_request(payload, catalog):
+        return {**campaign_request(payload, catalog), "boundary_cleanup": True}
+
+    monkeypatch.setattr(tool_adapter, "_campaign_request", virtual_campaign_request)
+
     def virtual_design_payload(self, *args, **kwargs):
         payload = original_design_payload(self, *args, **kwargs)
         payload["experiment_spec"].pop("execution_policy", None)

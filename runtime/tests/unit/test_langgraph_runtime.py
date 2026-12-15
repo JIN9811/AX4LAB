@@ -3120,6 +3120,31 @@ def test_runtime_handler_registry_exposes_new_registered_agents_to_graph_and_mod
     assert module_validation == {"ok": True, "module_id": "specimen", "errors": []}
 
 
+@pytest.mark.asyncio
+async def test_event_snapshot_only_when_consumed(tmp_path, monkeypatch):
+    loop, state, _, events = _retry_test_loop(tmp_path, module_retry={}, global_max_retry=1)
+    dumps = []
+    original = type(state).model_dump
+    def counted(self, *args, **kwargs):
+        if self is state:
+            dumps.append(kwargs.get("mode"))
+        return original(self, *args, **kwargs)
+    monkeypatch.setattr(type(state), "model_dump", counted)
+    await loop._emit(event_type="node.started", message="full callback")
+    assert events[-1]["state"]["run_id"] == state.run_id
+    recording = False
+    loop._event_state_required = lambda: recording
+    await loop._emit_artifact_events(Stage.DESIGN, "design_agent", {},
+                                     registered_artifacts=[{"path": "a.stl"}, {"path": "b.stl"}])
+    assert dumps == ["json"]
+    assert [e["payload"]["artifact"]["path"] for e in events[1:]] == ["a.stl", "b.stl"]
+    recording = True
+    state.loop_count += 1
+    await loop._emit(event_type="node.completed", message="recording")
+    assert events[-1]["state"]["loop_count"] == state.loop_count
+    assert dumps == ["json", "json"]
+
+
 def _retry_test_loop(
     tmp_path: Path,
     *,
@@ -3458,6 +3483,104 @@ def _approval_test_loop(tmp_path: Path) -> tuple[RunLoop, OrchestratorState, _St
         "tools": [],
     }
     return loop, state, design, events
+
+
+@pytest.mark.asyncio
+async def test_pre_run_approval_is_bound_to_current_stage_not_history(tmp_path):
+    loop, state, design, _ = _approval_test_loop(tmp_path)
+    loop._module_configs["design"]["safety"] = {}
+    state.run_metadata["runtime_approvals"] = {
+        "advisory": {"source": "operator_request", "status": "pending", "requires_human_approval": True}
+    }
+    assert (await loop._emit_pre_run_guardian_gate())["decision"] == "allow"
+    loop._graph_config.metadata["safety"] = {"requires_human_approval": True}
+    loop._pre_run_gate = await loop._emit_pre_run_guardian_gate()
+    await loop.step()
+    assert state.is_paused and design.run_count == 0
+    gate, = state.run_metadata["guardian_approval_queue"]
+    assert gate["stage"] == "design" and gate["binding"] == loop.approval_binding(Stage.DESIGN)
+
+
+@pytest.mark.asyncio
+async def test_tool_review_blocks_another_action_and_cannot_replace_module_approval(tmp_path):
+    from orchestrator.langgraph_runtime import ModuleToolRegistryProxy
+    from tests.unit.test_guardian_tool_shield import FakeTools
+    loop, state, design, _ = _approval_test_loop(tmp_path)
+    tools = FakeTools()
+    proxy = ModuleToolRegistryProxy(tools, ["experiment.evaluate", "printer.start"], state.stage,
+                                   state=state, gate_recorder=loop._record_guardian_gate_snapshot)
+    result = proxy.call("printer.start", {"mode": "live"})
+    assert result["requires_human_approval"]
+    assert not proxy.call("experiment.evaluate")["ok"]
+    assert tools.calls == [] and state.is_paused
+    review, = state.run_metadata["guardian_approval_queue"]
+    review["status"] = "approved"
+    review["resolved_at"] = review["requested_at"]
+    # Rechecking a now-valid request is not authorization to actuate while paused.
+    assert not proxy.call("printer.start", {"mode": "live", "confirm_physical_print": True})["ok"]
+    assert not proxy.call("experiment.evaluate")["ok"]
+    assert not tools.calls
+    state.is_paused = False
+    await loop.step()
+    assert state.is_paused and design.run_count == 0
+    assert any(r["source"] == "module_gate" and r["status"] == "pending"
+               for r in state.run_metadata["runtime_approvals"].values())
+
+
+@pytest.mark.asyncio
+async def test_resume_checks_module_approval_even_if_legacy_projection_is_missing(tmp_path, monkeypatch):
+    loop, state, design, _ = _approval_test_loop(tmp_path)
+    await loop.step()
+    state.run_metadata.pop("approval_blocked_stage")
+    controller = app_main.controller
+    monkeypatch.setattr(controller, "_state", state)
+    monkeypatch.setattr(controller, "_planning_handoff_active", lambda: True)
+    assert not (await controller.resume())["ok"]
+    assert state.is_paused and design.run_count == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("step_type", ["pre_execution", "internal_graph"])
+async def test_approval_in_module_step_interrupts_before_owner_dispatch(tmp_path, step_type):
+    loop, state, design, _ = _approval_test_loop(tmp_path)
+    review = _StaticAgent("review_agent", {"requires_human_approval": True})
+    loop._agent_registry.register(review)
+    module = loop._module_configs["design"]
+    module["safety"] = {}
+    module[step_type] = [{"id": "review", "handler": "agent.review_agent"}]
+    await loop.step()
+    assert state.is_paused and state.stage == Stage.DESIGN
+    assert review.run_count == 1 and design.run_count == 0
+    approval, = state.run_metadata["runtime_approvals"].values()
+    assert approval["status"] == "pending" and approval["source"] == "guardian_gate"
+    state.is_paused = False
+    await loop.step()
+    assert state.is_paused and review.run_count == 1 and design.run_count == 0
+
+
+@pytest.mark.asyncio
+async def test_post_approval_preserves_result_until_review_and_fresh_policy_pass(tmp_path, monkeypatch):
+    loop, state, design, _ = _approval_test_loop(tmp_path)
+    loop._module_configs["design"]["safety"] = {}
+    design._data["requires_human_approval"] = True
+    await loop.step()
+    assert state.is_paused and state.stage == Stage.DESIGN and design.run_count == 1
+    approval, = state.run_metadata["runtime_approvals"].values()
+    controller = app_main.controller
+    monkeypatch.setattr(controller, "_state", state)
+    monkeypatch.setattr(controller, "_new_execution_run_loop", lambda **options: loop)
+    monkeypatch.setattr(controller, "_planning_handoff_active", lambda: True)
+    assert not (await controller.resume())["ok"]
+    resolution = controller.apply_runtime_approval_resolution(approval_id=approval["approval_id"], decision="approved")
+    assert resolution["matched"] and resolution["requires_policy_recheck"]
+    assert not (await controller.resume())["ok"]
+    fresh = guardian_gate(state=state, stage="design", phase="post", agent="design_agent", payload={})
+    fresh["audit_log"]["agent_attempt"] = approval["guardian_gate"]["audit_log"]["agent_attempt"]
+    loop._record_guardian_gate_snapshot(fresh)
+    assert (await controller.resume())["ok"]
+    await loop.step()
+    assert state.stage == Stage.SPECIMEN and design.run_count == 1
+    assert state.agent_status["design_agent"].success is True
 
 
 @pytest.mark.asyncio
@@ -4165,6 +4288,7 @@ def test_vision_module_runtime_exposes_active_cam_and_utm_tools() -> None:
 
 
 def test_generated_module_adapter_executes_as_stage_handler(tmp_path) -> None:
+    import hashlib
     graph_root = tmp_path / "graphs"
     config_root = graph_root / "configs"
     modules_root = graph_root / "modules"
@@ -4181,8 +4305,9 @@ def test_generated_module_adapter_executes_as_stage_handler(tmp_path) -> None:
         "    return AgentResult(success=True, summary='generated design ok', data={'experiment_spec': {'specimen_id': 'generated-module'}})\n",
         encoding="utf-8",
     )
+    digest = hashlib.sha256((module_dir / "handler.py").read_bytes()).hexdigest()
     (module_dir / "module.yaml").write_text(
-        """
+        f"""
 module:
   id: design
   label: Generated Design Module
@@ -4190,6 +4315,7 @@ module:
   metadata:
     pending_handler_registration: false
     generated_adapter_approved: true
+    generated_adapter_sha256: {digest}
     generated_adapter_handler_id: module.generated_adapter
     generated_adapter_path: handler.py
   safety:

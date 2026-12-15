@@ -36,6 +36,11 @@ checkout's optional alias; an existing alias may belong to another installation.
 Use [Install](../../runtime/install/README.md) for profiles and moved-environment rebuilds.
 Do not restart a running experiment for a documentation exercise.
 
+The control server listens on loopback by default. For a remote browser, use an
+authenticated HTTPS proxy that injects `Authorization: Bearer <AX4LAB_REMOTE_TOKEN>`
+on HTTP and WebSocket requests and preserves the public host and scheme. Keep the
+token out of URLs. This setting is independent of model and device credentials.
+
 Figures are 1920 × 1080 captures from 29 September 2026. Some show historical or idle
 state; none is a new hardware test. Private paths/connection details are redacted.
 Values shown are not universal settings.
@@ -114,6 +119,10 @@ During text chat the model can suggest a **Research brief**, outline an **ORC pl
 
 1. In idle Live, open **Research brief** from Chat, ORC or Experimental Setup, or expand it in **Graph**. **Plan with ORC** under your Chat message fills in the question. Switching views in this tab keeps your edits. Check the model, question, conditions, references and unknowns. Typed references are unverified.
 2. **Create draft** sends only these four fields and shows the **ORC review** in place. Answer follow-up questions in ORC. **Recheck** compares the proposal with current capabilities and Setup. Use **Open graph** to inspect the route. A compiled graph may still lack an installed handler. Review the same revision in Runtime IDE. None of these actions runs equipment.
+
+   When Gemma streams a new draft, **LangGraph Runtime Map** in ORC shows **Streaming · Draft only**. Nodes appear as Gemma names each stage. A link appears only when the model specifies a transition. **Fit** recenters the map. **Replay** steps through a finished proposal, not a running experiment.
+
+   **Repairing route contracts** means the first revision exposed a new missing-signal branch or incompatible data handoff. ORC gives the same model one more attempt within the original time limit. **Route repair verified** confirms the route checks only. **Previous draft retained** means the replacement did not pass. Check outstanding measurement and equipment requirements before approval. No repair starts an experiment.
 3. Before changing the plan, choose **Keep alternative** and name it. **New alternative** starts an independent proposal and replaces the active draft. If Setup or evidence changes, recheck or request a fresh plan. Never reuse an earlier approval.
 4. **Preview in Live Canvas** separates requested metrics from recorded values for the current cycle. **Unavailable** is not zero. Use **Return to ORC** to address holds. Recheck restored comparisons; they never restore an approval.
 5. **Export review** saves evidence without the question. **Compare file** imports it as unverified. Keep two to six reviews for **Export RPT** (Markdown). Times are for planning, not the experiment. The latest active checkpoint belongs to ORC.
@@ -324,6 +333,10 @@ See [Replay reference](../gui/run_replay.md).
    saved-version activation. Do not activate edits during this tutorial.
 
 ![Runtime IDE graph and inspector](../gui/assets/screenshots/2026-09-29/ide-graph.png)
+
+Generated handlers must match the source reviewed at registration. If a handler
+changes or a legacy registration lacks a digest, review and register it again.
+Use trusted code only: registration is not process isolation.
 
 **Checkpoint:** distinguish a UI report, a module implementation, a package connection
 contract and the executing graph. Changing display metadata does not grant device

@@ -450,6 +450,46 @@ def test_analysis_agent_peak_window_preserves_raw_force_channel_offset() -> None
     assert metrics["full_curve_peak_force_N"] == 305.0
 
 
+def test_analysis_peak_window_tracks_relative_travel_without_zeroing_raw_load():
+    geometry = {"cross_section_area_mm2": 400, "gauge_length_mm": 20, "mass_g": 5}
+    curve = [{"displacement_mm": x + 2, "force_N": 1000 + 10 * x} for x in range(13)]
+    metrics = AnalysisAgent()._metrics(curve, geometry)
+
+    assert metrics["peak_force_N"] == 1100
+    assert metrics["displacement_at_peak_mm"] == 10
+    assert metrics["strain_at_peak"] == 0.5
+    assert metrics["compressive_strength_MPa"] == 2.75
+    assert metrics["full_curve_peak_force_N"] == 1120
+    assert metrics["full_curve_displacement_at_peak_mm"] == 14
+    assert metrics["energy_absorption_mJ"] == 12720
+    assert metrics["energy_absorption_50pct_mJ"] == 500
+    assert metrics["specific_energy_absorption_J_per_g"] == 0.1
+    incomplete = AnalysisAgent()._metrics(curve[:10], geometry)
+    assert incomplete["peak_force_limit_reached"] is False
+    assert incomplete["energy_absorption_limit_reached"] is False
+    assert incomplete["specific_energy_absorption_J_per_g"] is None
+
+
+@pytest.mark.parametrize("offset", [0, 1000])
+def test_zero_offsets_do_not_change_elastic_fit_or_contact_segment(offset):
+    geometry = {"cross_section_area_mm2": 400, "gauge_length_mm": 20}
+    loads = (0, 4, 20, 40, 60, 80, 100, 180, 240, 280, 300, 340, 380)
+    curve = [{"displacement_mm": x + 2, "force_N": load + offset} for x, load in enumerate(loads)]
+    agent = AnalysisAgent()
+    metrics = agent._metrics(curve, geometry)
+    canonical = agent._canonical_curve(curve, geometry)
+    preprocessing = agent._preprocessing_report(curve, canonical)
+
+    # The elastic window is 19–171 N after subtracting the first reading.
+    assert metrics["initial_stiffness_N_per_mm"] == 20
+    assert metrics["apparent_modulus_MPa"] == 1
+    assert canonical[1]["segment"] == "post_contact"
+    assert preprocessing["contact_detection"]["threshold_N"] == 3.8
+    assert preprocessing["contact_detection"]["contact_index"] == 1
+    assert preprocessing["force_zero_offset_N"] == offset
+    assert preprocessing["displacement_zero_offset_mm"] == 2
+
+
 @pytest.mark.asyncio
 async def test_analysis_agent_uses_synthetic_curve_in_test_without_utm_data() -> None:
     equipment = {"ok": True, "tool": "equipment.pyautogui.run", "program_id": "program1"}

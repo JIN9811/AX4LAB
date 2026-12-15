@@ -71,6 +71,7 @@
         <button id="generate-design" class="btn primary">Generate STL</button>
       </div>
       <label class="checkbox-inline" title="Only detached pieces touching the specimen boundary, totaling at most 0.1% of material volume. Original STL is retained."><input id="boundary-cleanup" type="checkbox" checked> Remove tiny boundary fragments (≤0.1%)</label>
+      <p id="mesh-plan" class="hint" role="status" hidden></p>
       <div id="generation-feedback" class="generation-feedback" hidden>
         <div class="generation-heading"><strong id="generation-status" role="status" aria-live="polite"></strong><span id="generation-elapsed"></span></div>
         <progress id="generation-progress" aria-label="STL generation in progress"></progress>

@@ -101,11 +101,14 @@ async def recorded_operator(monkeypatch, tmp_path, clients, provider, *, delayed
             assert intent in packet["response_schema"]["intent"]
             scoped = intent in {"revise_route_draft", "new_route_draft"}
             reply = {"intent":intent, "pending_id":packet["pending_id"] if scoped else None, "reason":"recorded intent"}
+        elif op == "interpret_experiment_behavior":
+            reply = {"kind":"protocol_only", "language":"ko", "examples":[],
+                     "explanation":"요청한 실험 절차를 검토합니다."}
         elif op == "answer_grounded_question":
             reply = {"answer":"이 검토에 인용할 정의는 확인되지 않았습니다.", "citation_ids":[], "owner_readback_owners":[]}
         elif op == "infer_experiment_graph":
             if packet["request"] == FIRST:
-                assert len(packets) == 2
+                assert len(packets) == 3
                 reply = initial
             else:
                 assert packet["request"] == NEW
@@ -157,12 +160,13 @@ async def test_operator_edits_a_full_registered_graph_via_live_and_restores_its_
 
         revised_reply = await live.post(EDIT, expected=original_item["pending_id"])
         revised_reply.raise_for_status()
-        assert "revise_route_draft" in live.packets[2]["response_schema"]["intent"], (
+        assert "revise_route_draft" in live.packets[3]["response_schema"]["intent"], (
             "The planning classifier never offered an explicit edit of the pending route.")
         revised_item = pending(revised_reply.json())
         draft = revised_item["request"]["draft"]
         assert [p["operation"] for p in live.packets] == [
-            "classify_chat_request","infer_experiment_graph","classify_chat_request","revise_experiment_graph"]
+            "classify_chat_request","interpret_experiment_behavior","infer_experiment_graph",
+            "classify_chat_request","interpret_experiment_behavior","revise_experiment_graph"]
         packet = live.packets[-1]
         assert packet["base"]["parent_digest"] == original["digest"]
         assert packet["base"]["effective_digest"] == original["inverse_design"]["response_digest"]
@@ -213,12 +217,12 @@ async def test_operator_edits_a_full_registered_graph_via_live_and_restores_its_
 
         foreign = await live.post(EDIT, expected=revised_item["pending_id"], session_id="foreign-live-session")
         assert (foreign.status_code == 403 or (foreign.status_code == 200 and not foreign.json()["ok"]))
-        assert "session" not in foreign.json() and len(live.packets) == 4
+        assert "session" not in foreign.json() and len(live.packets) == 6
         assert restored._planning_pending_request()["request"]["draft"]["digest"] == draft["digest"]
 
         replay = await live.post(EDIT, expected=original_item["pending_id"])
         assert not replay.json()["ok"] and restored._planning_pending_request() == revised_item
-        assert len(live.packets) == 4 and not restored._state.run_metadata.get("runtime_approvals")
+        assert len(live.packets) == 6 and not restored._state.run_metadata.get("runtime_approvals")
 
 
 async def test_model_reply_cannot_land_after_the_review_scope_changes_in_flight(
@@ -235,7 +239,7 @@ async def test_model_reply_cannot_land_after_the_review_scope_changes_in_flight(
             live.release.set()
             response = await task
         assert not response.json()["ok"]
-        assert len(live.packets) == 4
+        assert len(live.packets) == 6
         assert live.controller._planning_pending_request() == original
         assert not live.controller._state.run_metadata.get("runtime_approvals")
 

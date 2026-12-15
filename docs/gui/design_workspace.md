@@ -67,6 +67,20 @@ is not a strength guarantee; existing STL files need regeneration to use it.
 
 ### Review a generated STL
 
+For **Gyroid → Sheet / wall**, the line below the controls estimates the grid
+and triangle count as you edit. Thin walls may require more samples than the
+base STL resolution. The estimate is advisory: **Triangles** and **Inspection**
+in the finished result use the actual STL, after any cleanup.
+
+| Final triangles | Inspection |
+| --- | --- |
+| Up to 2,000,000 | Standard |
+| 2,000,001–4,000,000 | Batched. The same wall samples are checked against every group of faces. |
+| Above 4,000,000 | Over limit. A generated STL remains downloadable, but local checks cannot approve it. |
+
+These limits apply to inspection, not to provider-specific generation budgets.
+The checker never resizes the specimen or decimates the STL.
+
 **Remove tiny boundary fragments (≤0.1%)** is on for new GUI drafts. Only
 detached pieces touching the crop boundary qualify, and the limit applies to
 their combined share of material volume. The result shows the count and volume

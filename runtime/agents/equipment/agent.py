@@ -36,7 +36,7 @@ from agents.base_agent import AgentContext, AgentResult, BaseAgent
 from utils.agent_artifact_archive import archive_agent_run
 from utils.test_mode_execution_profiles import is_resolved_all_virtual_bridge
 from orchestrator.state import Mode, OrchestratorState
-from utils.equipment_profiles import (EquipmentExecutionContract, EquipmentProfile, EquipmentProfileRegistry,
+from utils.equipment_profiles import (EquipmentExecutionContract, EquipmentProfile, EquipmentProfileRegistry, is_qm_profile,
     EquipmentProfileStore, equipment_profile_scope, scoped_equipment_profile_id, build_execution_contract)
 from policies.guardian_gate import equipment_skill_recovery_gate, gate_blocks_execution
 from knowledge.manuals.prompting import manual_context_audit
@@ -2761,6 +2761,7 @@ class LabEquipmentAgent(BaseAgent):
         registry_root = str(self._skill_registry_root(
             ctx, explicit=state.current_experiment_spec.get("equipment_skill_registry_root")))
         resources = self._preflight_skill_flow_resources(
+            memory_root=getattr(getattr(ctx, "paths", None), "memory_root", None),
             profile_id=profile_id,
             blocks=blocks,
             registry_root=registry_root,
@@ -2951,14 +2952,25 @@ class LabEquipmentAgent(BaseAgent):
         profile_id: str,
         blocks: list[dict[str, Any]],
         registry_root: str,
+        memory_root: Path | None = None,
     ) -> dict[str, Any]:
         """Validate every exact Skill and enabled Vision task before the first action."""
         registry = EquipmentSkillRegistry(registry_root)
         qm_worker = None
         try:
-            EquipmentProfileRegistry.default().get(profile_id)
+            registry_profiles = (EquipmentProfileRegistry.default(memory_root=memory_root)
+                                 if memory_root is not None else EquipmentProfileRegistry.default())
+            qm = registry_profiles.get(profile_id).equipment_module == "qm100t"
         except ValueError as exc:
             return {"ok": False, "block_id": "", "message": str(exc)}
+        if qm and blocks:
+            # The stop variants are recovery dependencies, not normal flow steps.
+            from agents.equipment.qm100t_cycle import ORDER, stop_version_for_step
+            versions = {stop_version_for_step(step) for step in ORDER}
+            blocks = [*blocks, *(
+                {"id": "qm100t_stop", "skill": {"skill_id": "qm100t_stop", "skill_version": version}}
+                for version in sorted(versions)
+            )]
         for block in blocks:
             block_id = str(block.get("id") or "")
             skill = block.get("skill") if isinstance(block.get("skill"), dict) else {}
@@ -2971,9 +2983,11 @@ class LabEquipmentAgent(BaseAgent):
                     raise SkillContractError("exact Skill version is not deployed and enabled")
                 if str(manifest.get("target_profile") or "") != profile_id:
                     raise SkillContractError("target profile mismatch")
-                if profile_id == 'utm_6db4e847e56c439a':
-                    worker = str((manifest.get('deployment') or {}).get('bridge_id') or '')
-                    if not worker or (qm_worker is not None and qm_worker != worker):
+                if qm:
+                    deployment = manifest.get("deployment")
+                    worker = deployment.get("bridge_id") if isinstance(deployment, dict) else None
+                    if (not isinstance(worker, str) or not worker.strip() or worker != worker.strip()
+                            or (qm_worker is not None and qm_worker != worker)):
                         raise SkillContractError('QM measurement and Skills require the same deployed Windows worker')
                     qm_worker = worker
                 vision = block.get("vision") if isinstance(block.get("vision"), dict) else {}
@@ -2987,7 +3001,9 @@ class LabEquipmentAgent(BaseAgent):
                     "skill_version": version,
                     "message": str(exc),
                 }
-        return {"ok": True, **({"bridge_id": qm_worker} if qm_worker else {})}
+        if qm and not qm_worker:
+            return {"ok": False, "message": "Missing QM worker binding"}
+        return {"ok": True, **({"bridge_id": qm_worker, "equipment_module": "qm100t"} if qm_worker else {})}
 
     async def _run_equipment_skill_flow(
         self,
@@ -2996,6 +3012,7 @@ class LabEquipmentAgent(BaseAgent):
         flow: dict[str, Any],
         *,
         cancel_requested: Callable[[], bool] | None = None,
+        bind_qm_worker: Callable[[str], None] | None = None,
         require_entry_handoff: bool = True,
         checkpoint: dict[str, Any] | None = None,
         validate_only: bool = False,
@@ -3374,6 +3391,7 @@ class LabEquipmentAgent(BaseAgent):
             }
         else:
             resource_preflight = self._preflight_skill_flow_resources(
+                memory_root=getattr(getattr(ctx, "paths", None), "memory_root", None),
                 profile_id=profile_id,
                 blocks=blocks,
                 registry_root=registry_root,
@@ -3420,9 +3438,11 @@ class LabEquipmentAgent(BaseAgent):
             return AgentResult(success=True, summary="Equipment Flow preconditions verified", data={})
 
         qm_cycle = None
-        if profile_id == "utm_6db4e847e56c439a":
+        if resource_preflight.get("equipment_module") == "qm100t":
             from agents.equipment.qm100t_cycle import Cycle
             try:
+                if bind_qm_worker is not None:
+                    bind_qm_worker(resource_preflight["bridge_id"])
                 reader_factory = ctx.tools.resource("equipment.qm100t_measurement_reader")
                 reader = reader_factory({"equipment_profile_id": profile_id, "runtime_mode": "live",
                     "bridge_id": resource_preflight.get("bridge_id", ""),
@@ -3448,7 +3468,7 @@ class LabEquipmentAgent(BaseAgent):
                 transport_scope = {"flow_execution_id": flow_execution_id, "run_id": str(state.run_id),
                     "cycle_id": str(state.current_experiment_spec.get("cycle_id") or state.loop_count),
                     "specimen_id": str(state.current_experiment_spec.get("specimen_id") or specimen_id), "equipment_profile_id": profile_id,
-                    "bridge_id": str(first_package["manifest"].get("deployment", {}).get("bridge_id") or "")}
+                    "bridge_id": resource_preflight.get("bridge_id") or str(first_package["manifest"].get("deployment", {}).get("bridge_id") or "")}
                 flow_transport_reference = flow_transport("start", transport_scope,
                     (checkpoint or {}).get("computer_use_flow_transport"), resume=resuming_flow)
             except ComputerUseError as exc:
@@ -3535,6 +3555,8 @@ class LabEquipmentAgent(BaseAgent):
             request["_computer_use_model_selection"] = deepcopy(flow_model_selection)
             request["_computer_use_flow_transport"] = flow_transport_reference
             request["_cancel_requested"] = cancel_requested
+            if qm_cycle is not None:
+                request["_qm_worker"] = resource_preflight["bridge_id"]
             if checkpoint is not None:
                 # The enclosing workflow owns terminal recovery, not individual Skills.
                 request["auto_recover"] = False
@@ -4036,12 +4058,17 @@ class LabEquipmentAgent(BaseAgent):
                 ],
             }
             try:
-                skill_profile = EquipmentProfileRegistry.default().get(target_profile)
+                memory_root = getattr(getattr(ctx, "paths", None), "memory_root", None)
+                profiles = (EquipmentProfileRegistry.default(memory_root=memory_root)
+                            if memory_root is not None else EquipmentProfileRegistry.default())
+                skill_profile = profiles.get(target_profile)
             except ValueError as exc:
                 raise SkillContractError(f"unknown Equipment Profile: {target_profile}") from exc
             model_snapshot = deepcopy(request.get("_computer_use_model_selection")) or self._skill_execution_model_snapshot(ctx, manifest)
             deployment = manifest.get("deployment") if isinstance(manifest.get("deployment"), dict) else {}
             bridge_id = str(deployment.get("bridge_id") or "equipment-worker")
+            if request.get("_qm_worker") and deployment.get("bridge_id") != request["_qm_worker"]:
+                raise SkillContractError("QM deployment worker changed after preflight")
             sequence_id = str(request.get("sequence_id") or f"{state.run_id}-{skill_id}-{version}")
             settings_path = (ctx.paths.memory_root / "equipment_workspace_settings.json"
                              if getattr(ctx, "paths", None) else self._WORKSPACE_SETTINGS_PATH)
@@ -4285,8 +4312,9 @@ class LabEquipmentAgent(BaseAgent):
                 for key, value in runtime_context.items()
                 if key in placeholders and isinstance(value, (str, int, float, bool))
             }
-            from agents.equipment.qm100t_cycle import ORDER as qm_trial_skills, PROFILE as qm_profile, trial_values
-            if target_profile == qm_profile and skill_id in qm_trial_skills:
+            from agents.equipment.qm100t_cycle import ORDER as qm_trial_skills, trial_values
+            qm = is_qm_profile(target_profile, getattr(getattr(ctx, "paths", None), "memory_root", None))
+            if qm and skill_id in qm_trial_skills:
                 # Dynamic input fields (e.g. load range) need not appear as
                 # string placeholders. Keep the full validated trial contract
                 # across reviewed workflow version updates.
@@ -4302,7 +4330,7 @@ class LabEquipmentAgent(BaseAgent):
                     data={"equipment_skill_execution": execution, "tool_results": tool_results,
                           "equipment_handoff": {"status": "blocked", "failure_code": "EQUIPMENT_WORKFLOW_SCOPE_CHANGED"}})
             run_tool = ("equipment.pyautogui.qm100t_stop"
-                        if target_profile == "utm_6db4e847e56c439a" and skill_id == "qm100t_stop"
+                        if qm and skill_id == "qm100t_stop"
                         and version in {"0.5.1", "0.5.2", "0.5.3"} else "equipment.pyautogui.run")
             result = await self._call_tool(ctx, run_tool, payload, state=state)
             tool_results.append({"tool": run_tool, "payload": payload, "result": result})

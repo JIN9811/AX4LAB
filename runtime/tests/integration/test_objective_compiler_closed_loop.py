@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import botorch.models
 import pytest
 from orchestrator_setup_fixtures import numeric_archive_guard
 
@@ -22,6 +25,7 @@ from objectives.metric_registry import MetricRegistry
 from objectives.service import ObjectiveService
 from objectives.store import ObjectiveStore
 from orchestrator.state import Mode, OrchestratorState, Stage
+from utils.runtime_paths import current_paths
 
 
 def _metric(metric_id: str) -> dict[str, Any]:
@@ -115,20 +119,15 @@ class _RagStub:
 
 
 class _AgentContext:
-    def __init__(self, tools: ToolRegistry) -> None:
+    def __init__(self, tools: ToolRegistry, tmp_path: Path) -> None:
         self.tools = tools
+        self.paths = replace(current_paths(), memory_root=tmp_path / "memory", run_root=tmp_path / "runs")
         self.rag = _RagStub()
         self.experiment_db = ExperimentDB()
         self.force_real_llm_in_test = False
 
     async def complete(self, task_type: str, user_prompt: str, **_: Any) -> Any:
         return SimpleNamespace(text="deterministic test summary")
-
-
-class _BOContext:
-    def __init__(self, tools: ToolRegistry) -> None:
-        self.tools = tools
-        self.force_real_llm_in_test = False
 
 
 def _curve() -> list[dict[str, float]]:
@@ -148,7 +147,7 @@ def _curve() -> list[dict[str, float]]:
 
 
 @pytest.mark.asyncio
-async def test_objective_compiler_analysis_knowledge_bo_survives_restart(tmp_path, monkeypatch) -> None:
+async def test_objective_compiler_analysis_knowledge_bo_survives_restart(tmp_path) -> None:
     composer = _QueueLLMContext(_invalid_spec(), _corrected_spec())
     store = ObjectiveStore(tmp_path / "memory" / "objectives", run_root=tmp_path / "runs")
     service = ObjectiveService(store=store, registry=MetricRegistry.default(), context=composer)
@@ -198,7 +197,10 @@ async def test_objective_compiler_analysis_knowledge_bo_survives_restart(tmp_pat
         active_goal="optimize nonlinear compression performance",
         current_experiment_spec={
             "specimen_id": "specimen-objective-e2e",
-            "specimen_size_mm": [20.0, 20.0, 20.0],
+            # The fixture ends at 5 mm: SEA needs half the initial height and
+            # a specimen-matched mass source, not just an expected mass.
+            "specimen_size_mm": [20.0, 20.0, 10.0],
+            "gyroid_parameterization": "wall_cell_v1",
             "expected_mass_g": 6.0,
             "relative_density": 0.32,
             "wall_thickness_mm": 1.2,
@@ -211,9 +213,13 @@ async def test_objective_compiler_analysis_knowledge_bo_survives_restart(tmp_pat
             "objective_hash": binding.objective_hash,
             "direction": "maximize",
         },
-        run_metadata={"equipment_result": {"ok": True, "tool": "equipment.pyautogui.run", "utm_data": _curve()}},
+        run_metadata={
+            "equipment_result": {"ok": True, "tool": "equipment.pyautogui.run", "utm_data": _curve()},
+            "specimen_result": {"specimen_id": "specimen-objective-e2e",
+                                "slicer_result": {"ok": True, "estimated_mass_g": 6.0}},
+        },
     )
-    agent_ctx = _AgentContext(tools)
+    agent_ctx = _AgentContext(tools, tmp_path)
     analysis_result = await AnalysisAgent().run(state, agent_ctx)
     evaluation = analysis_result.data["analysis"]["objective_evaluation"]
 
@@ -233,11 +239,6 @@ async def test_objective_compiler_analysis_knowledge_bo_survives_restart(tmp_pat
         memory_root=tmp_path / "memory" / "knowledge",
         run_root=tmp_path / "runs",
     )
-    monkeypatch.setattr(
-        JsonlKnowledgeStore,
-        "default",
-        classmethod(lambda cls, project_root=None: knowledge_store),
-    )
     knowledge_result = await KnowledgeAgent().run(state, agent_ctx)
     persisted = knowledge_store.list_experiment_records(objective_hash=binding.objective_hash)
 
@@ -246,7 +247,7 @@ async def test_objective_compiler_analysis_knowledge_bo_survives_restart(tmp_pat
     assert persisted[0].objective_evaluation["observation_id"] == evaluation["observation_id"]
 
     state.stage = Stage.BO
-    bo_result = await BOAgent().run_with_settings(state, _BOContext(tools), {"strategy": "bo", "budget": 2})
+    bo_result = await BOAgent().run_with_settings(state, agent_ctx, {"strategy": "bo", "budget": 2})
     assert bo_result.success is True, bo_result.data
     assert bo_result.data['experiment_objective']['metric_name'] == 'objective_score'
     request = bo_result.data["next_design_request"]
@@ -274,3 +275,85 @@ async def test_objective_compiler_analysis_knowledge_bo_survives_restart(tmp_pat
     assert composer.calls == ["objective_composition", "objective_composition"]
     assert restarted.status(run_id=state.run_id)["active_binding"]["objective_hash"] == binding.objective_hash
     assert replay.score == evaluation["score"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("final_report", [False, True])
+async def test_minimize_trains_on_signed_scores_once_after_three_analysis_cycles(tmp_path, monkeypatch, final_report):
+    service = ObjectiveService(
+        store=ObjectiveStore(tmp_path / "memory" / "objectives", run_root=tmp_path / "runs"),
+        registry=MetricRegistry.default(),
+    )
+    spec = service.create_draft({
+        "objective_id": "min-strength", "version": 1, "direction": "minimize",
+        "expression": {"op": "normalize", "value": _metric("compressive_strength_mpa"),
+                       "min": _literal(0, "MPa"), "max": _literal(2, "MPa")},
+        "constraints": [{"op": "less_equal", "args": [_metric("compressive_strength_mpa"), _literal(1.5, "MPa")]}],
+    })
+    service.validate(spec.objective_id, 1)
+    service.preview(spec.objective_id, 1, [{
+        "observation_id": "preview", "metrics": {"compressive_strength_mpa": 1.0},
+        "quality_ok": True, "provenance_refs": ["fixture"],
+    }])
+    service.approve(spec.objective_id, 1, operator="test")
+    binding = service.activate(spec.objective_id, 1, run_id="run-min", operator="test")
+    state = OrchestratorState(
+        run_id="run-min", experiment_id="exp-min", stage=Stage.ANALYSIS, mode=Mode.TEST,
+        current_experiment_objective={"objective_id": spec.objective_id, "objective_hash": binding.objective_hash,
+                                      "version": 1, **({"direction": "minimize"} if final_report else {})},
+    )
+    tools = ToolRegistry()
+    tools.register_resource("objective.service", service)
+    register_experiment_tools(tools)
+    agent_ctx = _AgentContext(tools, tmp_path)
+    for index, force in enumerate((520, 800, 400)):
+        state.loop_count = index
+        state.current_experiment_spec = {
+            "specimen_id": f"sample-{index}", "specimen_size_mm": [20, 20, 20],
+            "gyroid_parameterization": "wall_cell_v1",
+            "wall_thickness_mm": 0.8 + index * 0.2, "cell_size_mm": 10.0,
+        }
+        curve = [{**row, "force_N": row["force_N"] * force / 520} for row in _curve()]
+        state.run_metadata["equipment_result"] = {"ok": True, "tool": "equipment.pyautogui.run", "utm_data": curve}
+        result = await AnalysisAgent().run(state, agent_ctx)
+        assert result.success, result.summary
+        state.latest_analysis = result.data["analysis"]
+        path = state.latest_analysis["analysis_artifacts"]["experiment_evaluation"]
+        state.experiment_evaluations.append(json.loads(Path(path).read_text()))
+        for key in ("bo_handoff", "bo_observation", "experiment_evaluation"):
+            assert result.data[key]["feasible"] is (index != 1)
+            assert result.data[key]["ok_for_bo"] is (index != 1)
+
+    expected_ids = [f"run-min:exp-min:loop-{index}:analysis" for index in range(3)]
+    for index, row in enumerate(state.experiment_evaluations):
+        assert row["observation_id"] == expected_ids[index]
+        assert row["objective"]["direction"] == "minimize"
+        assert row["objective"]["objective_hash"] == row["objective_hash"] == binding.objective_hash
+        assert row["objective_evaluation"]["score"] == row["objective_score"] == (-0.65, -1.0, -0.5)[index]
+
+    # Observe the real model boundary before standardization, including the
+    # optimizer's own direction transform. Do not replace the GP or its fit.
+    training = []
+    original_gp = botorch.models.SingleTaskGP
+    def record_training(**kwargs):
+        training.append(sorted(kwargs["train_Y"].flatten().tolist()))
+        return original_gp(**kwargs)
+    monkeypatch.setattr(botorch.models, "SingleTaskGP", record_training)
+    state.stage = Stage.BO
+    if final_report:
+        state.run_metadata["planning_cycle_contract"] = {"schema": "planning_cycle_contract.v1", "total_cycles": 3}
+    result = await BOAgent().run_with_settings(state, agent_ctx, {
+        "strategy": "bo", "initial_design_size": 2, "budget": 4,
+        "parameter_space": {"cell_size_mm": [5.0, 10.0], "wall_thickness_mm": [0.6, 1.6]},
+    })
+    report = result.data["bo_result"]
+    integrity = report["observation_integrity"]
+    assert result.success, integrity
+    assert sorted(integrity["accepted_observation_ids"]) == [expected_ids[0], expected_ids[2]]
+    assert integrity["rejected"] == [{"observation_id": expected_ids[1], "reason": "infeasible"}]
+    assert result.data["experiment_objective"]["direction"] == "minimize"
+    assert training == [[-0.65, -0.5]]
+    if final_report:
+        assert report["best_observation"]["candidate_id"] == "sample-2"
+    else:
+        assert report["prior_summary"]["best_candidate_id"] == "sample-2"
