@@ -96,6 +96,11 @@ def skill_references(controller):
     profiles = EquipmentProfileRegistry.default(memory_root=paths.memory_root)
     registry = EquipmentSkillRegistry(LabEquipmentAgent._skill_registry_root(ctx))
     catalog = planning_skills(registry, profiles)
+    from experiments.device_selection import selection
+    prefs = selection(paths.memory_root)
+    if "utm" in prefs:
+        catalog["profiles"] = {k: v for k, v in catalog["profiles"].items() if k == prefs["utm"]}
+        catalog["skills"] = [s for s in catalog["skills"] if s["target_profile"] == prefs["utm"]]
     if profiles.selected_id in catalog["profiles"]:
         from app.research_measurements import compression_binding
         try:
@@ -122,4 +127,5 @@ def equipment_for_planning(controller, context):
                 for bridge in _installed() if bridge not in observed)
     if len(rows) > 64:
         raise ValueError("Equipment evidence exceeds the review limit.")
-    return {"mode": mode, "devices": sorted(rows, key=lambda r: (r["bridge"], r["ref"] or ""))}
+    choices = context.get("experiment_devices")
+    return {"mode": mode, **({"experiment_devices": choices} if choices else {}), "devices": sorted(rows, key=lambda r: (r["bridge"], r["ref"] or ""))}

@@ -21,6 +21,9 @@ def balance_binding(_controller, mode):
 
 
 def compression_binding(controller, mode):
+    from experiments.device_selection import selection
+    if selection(controller._deps.paths.memory_root).get("utm", True) is None:
+        raise ValueError("No UTM assigned to experiments")
     registry = EquipmentProfileRegistry.default(memory_root=controller._deps.paths.memory_root)
     contract = build_execution_contract(registry.get(registry.selected_id), runtime_mode=mode)
     if (contract.program_id != UTM_PROGRAM or "csv" not in contract.required_evidence

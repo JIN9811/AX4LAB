@@ -7956,6 +7956,8 @@ class MainController:
     def _default_test_constraints(self, constraints: dict[str, Any]) -> dict[str, Any]:
         """Fill missing Live GUI constraints with deterministic test-mode defaults."""
         printer_defaults = self._validated_printer_defaults(paths=self._paths)
+        from experiments.device_selection import selection
+        selected = selection(self._paths.memory_root)
         test_unit_cell_size_mm = float(printer_defaults.get("test_unit_cell_size_mm", 10.0))
         defaults: dict[str, Any] = {
             "material": printer_defaults.get("material", "PLA"),
@@ -7997,7 +7999,7 @@ class MainController:
             "printer_selection": printer_defaults.get("printer_selection"),
             "printer_model": printer_defaults.get("printer_model", "Bambu Lab X2D"),
             "printer_profile": printer_defaults.get("printer_profile", "bambulab_x2d_pla_0p4_nozzle"),
-            "equipment_profile_id": "utm_windows_v1",
+            "equipment_profile_id": selected.get("utm", "utm_windows_v1"),
             "slicer_profile_hint": printer_defaults.get("slicer_profile_hint", "0.2mm_quality"),
             "nozzle_diameter_mm": printer_defaults.get("nozzle_diameter_mm", 0.4),
             "storage": printer_defaults.get("storage", "ftps"),
@@ -11578,7 +11580,21 @@ class MainController:
         base_spec: dict[str, Any],
         constraints: dict[str, Any],
     ) -> dict[str, Any]:
-        """Adapt current DesignAgent output into a specimen-design planning spec."""
+        """Bind both catalog and legacy geometry to the same experiment preferences."""
+        from experiments.device_selection import bind_spec, selection
+        root = self._paths.memory_root
+        defaults = selection(root)
+        if "utm" in defaults:
+            base_spec = {"equipment_profile_id": defaults["utm"], **base_spec}
+        result = self._build_geometry_spec(base_spec=base_spec, constraints=constraints)
+        for key in ("mtc_task", "lerobot_profile_id", "experiment_devices"):
+            if key in constraints:
+                result[key] = constraints[key]
+            elif key in base_spec:
+                result[key] = base_spec[key]
+        return bind_spec(result, root)
+
+    def _build_geometry_spec(self, *, base_spec, constraints):
         if "geometry_request" in base_spec:
             from app.design_geometry_bridge import planning_spec
             return planning_spec(self, base_spec, constraints)
@@ -11717,7 +11733,7 @@ class MainController:
                         live_physical_print or validated_defaults.get("allow_ejection", False))))
                     if isinstance(constraints.get("ejection", {}), dict) else bool(live_physical_print),
             },
-            "equipment_profile_id": str(pick("equipment_profile_id", "utm_windows_v1")),
+            "equipment_profile_id": pick("equipment_profile_id", "utm_windows_v1"),
         }
         raw_execution_policy = pick("execution_policy", None)
         normalized_execution_policy = self._normalize_execution_policy(raw_execution_policy)

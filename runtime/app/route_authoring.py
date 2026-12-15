@@ -67,7 +67,11 @@ def environment_evidence(controller, owners):
     if len(health) > 64 or any(not isinstance(k, str) or not isinstance(v, str) or
                                len(k) > 128 or len(v) > 256 for k, v in health.items()):
         raise ValueError("Unreviewable device health snapshot")
-    return {"owner_reports": scoped_reports(controller, owners), "device_health": dict(health)}
+    from experiments.device_selection import selection
+    root = getattr(getattr(controller, "_paths", None), "memory_root", None)
+    devices = selection(root) if root is not None else {}
+    return {"owner_reports": scoped_reports(controller, owners), "device_health": dict(health),
+            **({"experiment_devices": devices} if devices else {})}
 
 
 def inventory(controller, *, include_studies=True, include_measurement_plan=False):

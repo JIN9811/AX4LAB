@@ -676,7 +676,15 @@ async def test_full_controller_tail_waits_for_replay_beyond_step_budget(tmp_path
     controller._planning_tail_start_stage = lambda: Stage.MANIPULATION
     async def sink(*args, **kwargs): return None
     from orchestrator.langgraph_runtime import LangGraphRunLoop
-    monkeypatch.setattr(LangGraphRunLoop, "_emit", sink)  # Inject the event transport, not graph steps or safety gates.
+    # Suppress high-volume poll telemetry, but deliver the real result events.
+    # The controller consumes Guardian's decision through this callback.
+    emit = LangGraphRunLoop._emit
+
+    async def result_events(loop, **event):
+        if event["event_type"] == "agent_result":
+            await emit(loop, **event)
+
+    monkeypatch.setattr(LangGraphRunLoop, "_emit", result_events)
     controller._broadcast_event = sink
     controller._append_planning_message = sink
     controller._write_planning_fem_artifacts = lambda *a, **k: {}

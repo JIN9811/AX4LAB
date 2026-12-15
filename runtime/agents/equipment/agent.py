@@ -4624,6 +4624,14 @@ class LabEquipmentAgent(BaseAgent):
     async def run(self, state: OrchestratorState, ctx: AgentContext) -> AgentResult:
         paths = getattr(ctx, "paths", None)
         memory_root = paths.memory_root if paths else None
+        from experiments.device_selection import role_error
+        from utils.test_mode_execution_profiles import is_resolved_all_virtual_bridge
+        if (memory_root is not None and state.mode.value != "replay"
+                and not is_resolved_all_virtual_bridge(state.current_experiment_spec, mode=state.mode)):
+            problem = role_error(state.current_experiment_spec or {}, memory_root, "utm")
+            if problem:
+                return AgentResult(success=False, summary="Check experiment UTM: " + problem,
+                                   data={"failure_code": problem, "safe_stop_recommended": True})
         store = EquipmentProfileStore(memory_root)
         explicit = str((state.current_experiment_spec or {}).get("equipment_profile_id") or "")
         applied = bool(store.read().get("selection_applied"))
