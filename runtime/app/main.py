@@ -1578,8 +1578,26 @@ async def _publish_lerobot_result(result: dict[str, object]) -> dict[str, object
     return result
 
 
+def _check_manual_entry(action: str, payload: dict) -> None:
+    from experiments.workcell import Busy, Workcell
+
+    handoff = None
+    try:
+        if action == "lerobot.teleoperate.start" and (payload.get("handoff_token") or payload.get("handoff_run_id")):
+            handoff = controller.teleop_handoff_status(run_id=payload.get("handoff_run_id"),
+                                                       handoff_token=payload.get("handoff_token"))
+            if handoff.get("status") != "pending_operator_teleop_handoff":
+                raise Busy("TELEOP_HANDOFF_BINDING_INVALID")
+        Workcell(RUNTIME_PATHS.memory_root).check_manual_entry(
+            action, state=controller._state if handoff else None, handoff=handoff)
+    except (Busy, OperatorTeleopHandoffError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
 async def _call_lerobot_backend_tool(tool_name: str, payload: dict[str, object], *, publish: bool = True) -> dict[str, object]:
     """Call LeRobot through the backend ToolRegistry so device queues and guards apply."""
+    if "live" in (payload.get("runtime_mode"), payload.get("mode")):
+        _check_manual_entry(tool_name, payload)
     try:
         result = await asyncio.to_thread(controller._deps.agent_context.tools.call, tool_name, payload)
     except KeyError as exc:
@@ -10570,6 +10588,7 @@ async def post_windows_equipment_live_validation(req: WindowsBridgeLiveValidatio
         )
         if readiness_ok and preflight_ok:
             touched_endpoints.append("/execute")
+            _check_manual_entry("equipment.pyautogui.run", payload)
             execution = bridge.run(payload)
             execute_sent = True
         else:
@@ -12068,6 +12087,7 @@ async def post_equipment_skill_workflow_step_test(
             status_code=400,
             detail={"ok": False, "failure_code": "SKILL_STEP_INVALID", "issues": checked["issues"]},
         )
+    _check_manual_entry("equipment.pyautogui.run", {})
     result = _equipment_bridge_for_profile(str(package["manifest"]["target_profile"])).run(
         {
             "bridge_id": req.bridge_id,
@@ -12605,6 +12625,8 @@ async def post_equipment_skill_test(
             }
             if runtime_values:
                 execution_payload["runtime_values"] = runtime_values
+            if program_id != "utm_stop_or_abort_v1" and not is_raw_csv_skill and runtime_mode != "dry_run":
+                _check_manual_entry("equipment.pyautogui.run", execution_payload)
             result = bridge.run(execution_payload)
             results.append(result)
             if not result.get("ok"):
@@ -13393,6 +13415,7 @@ async def post_equipment_profile_agentic_run(
     """Run only the enabled registered Skill Flow through the canonical Lab Equipment Agent."""
     if not req.confirm_execute:
         raise HTTPException(status_code=422, detail="confirm_execute=true is required for live Agentic Progress")
+    _check_manual_entry("equipment.pyautogui.run", {})
     try:
         qm = _equipment_profile_registry().get(profile_id).equipment_module == "qm100t"
         flow = _equipment_skill_flow_store().get(profile_id)
@@ -16878,6 +16901,8 @@ async def post_windows_equipment_run_program(req: WindowsBridgeRunProgramRequest
                 return result
     if is_utm_program and not is_utm_recovery_program:
         bridge.dispatch_store = _equipment_runtime_service()
+    if not is_utm_recovery_program:
+        _check_manual_entry("equipment.pyautogui.run", payload)
     result = bridge.run(payload)
     if is_utm_program:
         request_log_after_execute = _windows_bridge_request_log_from_bridge(bridge, runtime_mode="live", confirm_live=True)
@@ -17572,6 +17597,8 @@ class _ManualManipulationContext:
 async def _run_manipulation_agent_bridge(req: ManipulationAgentBridgeRequest, *, force_test: bool = False) -> dict[str, object]:
     """Run the actual Manipulation Agent bridge with optional forced test mode."""
     mode = Mode.TEST if force_test else Mode(req.runtime_mode or req.mode)
+    if mode == Mode.LIVE:
+        _check_manual_entry("lerobot.manipulation.start", req.model_dump())
     specimen_result = dict(req.specimen_result or {})
     specimen_result.setdefault("ok", True)
     specimen_result.setdefault("handoff_status", "ready")

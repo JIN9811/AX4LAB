@@ -418,6 +418,8 @@ def load_runtime(*, paths: RuntimePaths | None = None) -> MainController:
         context=agent_context,
     )
     register_objective_tools(tools, objective_service)
+    from device_bridges.module_discovery import discover_bridge_modules
+    tools.install_bridges(discover_bridge_modules(), memory_root=paths.memory_root)
 
     agent_registry = AgentRegistry()
     agent_registry.register(OrchestratorAgent())

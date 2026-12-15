@@ -113,6 +113,27 @@ class Workcell(ClaimStore):
                     "SELECT station FROM claims WHERE station<>'' AND status NOT IN ('released','aborted')"))
         return sorted(key.removeprefix("pickup:") for key in held)
 
+    def check_manual_entry(self, action, *, state=None, handoff=None):
+        """Preflight existing operator commands. Never take or release a graph ticket."""
+        if action not in {"lerobot.rollout.start", "lerobot.replay.start", "lerobot.record.start",
+                          "lerobot.teleoperate.start", "lerobot.manipulation.start",
+                          "equipment.pyautogui.run"} or not self.path.exists():
+            return
+        with self.transaction() as db:
+            holds = dict(db.execute("SELECT resource,owner FROM cell_owners"))
+        prefix = "utm:" if action == "equipment.pyautogui.run" else "robot:"
+        owners = {v for k, v in holds.items() if k == "utm_platen" or k.startswith(prefix)}
+        if not owners:
+            return
+        if action == "lerobot.teleoperate.start" and handoff and state is not None:
+            owner, identity = _identity(state)
+            if (owners == {owner} and handoff.get("status") == "pending_operator_teleop_handoff"
+                    and handoff.get("run_id") == identity["run_id"]
+                    and handoff.get("cycle_index") == identity["loop_id"]
+                    and handoff.get("specimen_id") == identity["specimen_id"]):
+                return
+        raise Busy("WORKCELL_OCCUPIED")
+
     def begin(self, state, stage, *, recheck_session=""):
         owner, identity = _identity(state)
         robot, press = _pins(state)

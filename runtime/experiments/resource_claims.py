@@ -46,10 +46,39 @@ class ClaimStore:
     def busy(self, resource, station=""):
         if self.active(resource, station) is not None:
             return True
-        if not station or not self.path.exists():
+        if not self.path.exists():
             return False
         with self.transaction() as db:
-            return self._pickup_busy(db, station)
+            return self._cell_busy(db, resource, station)
+
+    @classmethod
+    def _cell_busy(cls, db, resource, station):
+        return bool(cls._pickup_busy(db, station) or db.execute(
+            "SELECT 1 FROM cell_owners WHERE resource=?", (resource,)).fetchone())
+
+    def begin_extension(self, authorization, resources):
+        """One durable dispatch per approval. No expiry, restart or retry unlock."""
+        with self.transaction() as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS bridge_effects (
+                authorization TEXT PRIMARY KEY, status TEXT NOT NULL, created TEXT DEFAULT CURRENT_TIMESTAMP)""")
+            for resource in resources:
+                if self._cell_busy(db, resource, "") or db.execute("""
+                    SELECT 1 FROM claims WHERE status NOT IN ('released','aborted')
+                    AND (resource=? OR (station<>'' AND 'pickup:' || station=?))""", (resource, resource)).fetchone():
+                    raise PermissionError("Resource occupied")
+            if not db.execute("INSERT OR IGNORE INTO bridge_effects(authorization, status) VALUES (?, 'intent')",
+                              (authorization,)).rowcount:
+                raise PermissionError("Authorization already consumed")
+            db.executemany("INSERT INTO cell_owners(resource,owner) VALUES(?,?)",
+                           [(r, authorization) for r in resources])
+
+    def finish_extension(self, authorization, resources):
+        with self.transaction() as db:
+            held = {row[0] for row in db.execute("SELECT resource FROM cell_owners WHERE owner=?", (authorization,))}
+            if held != set(resources) or not db.execute("""UPDATE bridge_effects SET status='verified'
+                    WHERE authorization=? AND status='intent'""", (authorization,)).rowcount:
+                raise ValueError("Bridge ownership changed")
+            db.execute("DELETE FROM cell_owners WHERE owner=?", (authorization,))
 
     def reserve(self, action: dict, binding: dict) -> dict:
         key = action_key(action)
@@ -64,7 +93,7 @@ class ClaimStore:
                 if old["status"] != "aborted" or not same or old["profile_id"] != binding["printer_profile_id"]:
                     return dict(dispatch=False, task_id=old["task_id"] if same else "",
                                 status=old["status"] if same and old["status"] != "intent" else "reconciliation_required")
-            if self._pickup_busy(db, station) or db.execute("""SELECT 1 FROM claims WHERE status NOT IN ('released','aborted')
+            if self._cell_busy(db, resource, station) or db.execute("""SELECT 1 FROM claims WHERE status NOT IN ('released','aborted')
                      AND (resource=? OR (station<>'' AND station=?))""", (resource, station)).fetchone():
                 return dict(dispatch=False, status="waiting")
             # Only a proven no-send on this same device, revision and plan can be retried.
