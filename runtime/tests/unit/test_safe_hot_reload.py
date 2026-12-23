@@ -99,9 +99,9 @@ def test_printer_wait_patch_requires_terminal_failure_and_no_active_work():
 def test_printer_timing_staging_compiles_only_allowed_method(tmp_path):
     from app.safe_hot_reload import stage_printer_wait_timing
     source = tmp_path / 'controller.py'
-    source.write_text('raise RuntimeError("must not execute")\nclass MainController:\n'
+    source.write_text('raise RuntimeError("must not execute")\nclass PrinterCompletion:\n'
         '    @classmethod\n'
-        '    def _printer_completion_wait_timing(cls, experiment_spec: dict[str, Any], specimen_payload: dict[str, Any]) -> tuple[float, float]:\n'
+        '    def _printer_completion_wait_timing(cls, experiment_spec: dict[str, Any], specimen_payload: dict[str, Any]) -> tuple[float | None, float]:\n'
         '        return 123.0, 2.0\n')
     current, candidate = stage_printer_wait_timing(source)
     assert candidate(None, {}, {}) == (123.0, 2.0)
@@ -116,7 +116,7 @@ async def test_cycle_driver_reload_preserves_controller_instance_and_rejects_sig
     run_id = controller._state.run_id
     source = tmp_path / "controller.py"
     source.write_text('raise RuntimeError("module body must not execute")\n'
-        'class MainController:\n'
+        'class DesignHandoff:\n'
         '    async def _run_planning_cycle_series(self, *, first_spec: dict[str, Any], '
         'design_constraints: dict[str, Any], start_cycle: int = 1, resume_tail_stage: Stage | None = None, start_with_design: bool = False) -> dict[str, Any]:\n'
         '        return {"run_id": self._state.run_id, "decision": "paused_after_design"}\n')
@@ -128,6 +128,6 @@ async def test_cycle_driver_reload_preserves_controller_instance_and_rejects_sig
         assert result == {"run_id": run_id, "decision": "paused_after_design"}
     finally:
         current.__code__ = original
-    source.write_text('class MainController:\n    async def _run_planning_cycle_series(self, required): pass\n')
+    source.write_text('class DesignHandoff:\n    async def _run_planning_cycle_series(self, required): pass\n')
     with pytest.raises(ValueError, match="signature"):
         safe_hot_reload.stage_cycle_driver(source)

@@ -54,10 +54,7 @@ verify routing/schema behavior only; they are not evidence of live devices.
 
 ## Scope
 
-Included: base method contract, four simulator responses, printer simulator's
-reuse of the Prusa workflow, mock-tool access, compatibility stubs, mode
-selection, and evidence limitations. Excluded: provider-specific virtual
-systems with richer behavior and all claims of physical compatibility.
+This reference covers the base method, four simulator responses, mock tools, compatibility stubs and mode selection. The [printer simulator](../../runtime/device_bridges/simulator/printer_sim.py) uses the Bambu fleet manager with virtual transport and disables live test dispatch for `prepare`. A full [Test Mode](../runtime/test_mode.md) profile can still include physical devices. Check those selections separately.
 
 ## Source of Truth
 

@@ -15,6 +15,7 @@ async def test_return_wait_restarts_stability_window_while_absolute_position_cha
         clock[0] += seconds
     monkeypatch.setattr(qm.asyncio, "sleep", tick)
     cycle = object.__new__(qm.Cycle)
+    cycle.profile_id = qm.PROFILE
     cycle.current = lambda: None
     cycle.read = AsyncMock(side_effect=lambda: {"received_at": clock[0], "values": {"disp2": min(max(clock[0]-1, 0), 10)}})
     position = await cycle.settled(0, stable_s=3, timeout_s=600)
@@ -26,6 +27,7 @@ async def test_return_wait_restarts_stability_window_while_absolute_position_cha
 async def test_observer_waits_for_motion_and_dispatches_registered_stop_on_failure():
     calls, transitions = [], []
     cycle = object.__new__(qm.Cycle)
+    cycle.profile_id = qm.PROFILE
     cycle.current = lambda: None
     cycle.read = AsyncMock(return_value={"values": {"disp2": 500}})
     cycle.state = SimpleNamespace(run_id="trial", experiment_id="E-123", current_experiment_spec={"specimen_id": "E-123"})
@@ -58,6 +60,7 @@ async def test_return_retry_waits_for_standstill_and_never_repeats_twice(load):
     calls = []
     stable = asyncio.Event()
     cycle = object.__new__(qm.Cycle)
+    cycle.profile_id = qm.PROFILE
     cycle.state, cycle.values, cycle.return_retries = None, {}, set()
     async def settled(*args, **kwargs):
         assert kwargs['stable_s'] == 3

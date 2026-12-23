@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from utils import ids
-from tests.unit.test_test_scenario_chat import scenario_controller
+from tests.unit.test_test_scenario_chat import scenario_controller as scenario_controller
 
 
 @pytest.fixture
@@ -142,7 +142,7 @@ async def test_confirmed_new_series_uses_known_profile_but_continuation_keeps_id
         controller._state.run_metadata["test_mode_profile"] = {"profile_id": profile}
     async def deferred_review(**kwargs):
         return {"status": "deferred"}
-    monkeypatch.setattr(importlib.import_module("app.controller"), "review_handoff", deferred_review)
+    monkeypatch.setattr(importlib.import_module("app.control.design"), "review_handoff", deferred_review)
     old_run = controller._state.run_id
     await controller._handoff_planning_to_design(goal=None, constraints=constraints, new_series=True)
     run_id = controller._state.run_id
@@ -188,7 +188,7 @@ async def test_live_gui_test_request_names_run_without_changing_live_execution_m
         proposal["proposal_id"], proposal["block_revision"], "gui-confirm", controller._state)
     async def review(**kwargs):
         return {"status": "deferred"}
-    monkeypatch.setattr(importlib.import_module("app.controller"), "review_handoff", review)
+    monkeypatch.setattr(importlib.import_module("app.control.design"), "review_handoff", review)
     result = await controller._run_test_mode_planning(goal=None, constraints={}, operator_message=message)
     assert result["ok"], result
     # Test input now enters the normal model-mediated conversation. Wait for

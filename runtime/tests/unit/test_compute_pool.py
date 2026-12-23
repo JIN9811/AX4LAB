@@ -136,7 +136,9 @@ async def test_bo_worker_preserves_gp_candidate_and_extracts_artifacts(tmp_path)
         cp.configure_compute_pool(3)
         actual = await cp.offload_wait(propose_next, **args)
         assert actual.candidate == pytest.approx(expected['candidate'])
-        assert actual.posterior == pytest.approx(expected['posterior'])
+        assert actual.posterior.keys() == expected['posterior'].keys()
+        for key, value in expected['posterior'].items():
+            assert actual.posterior[key] == pytest.approx(value)
         records = await cp.compute_async('bo.render', {'payload': _visualization(), 'output_dir': str(tmp_path/'worker')})
         assert {Path(r['path']).suffix for r in records} == {'.png', '.svg', '.csv'}
         assert all(Path(r['path']).stat().st_size > 0 for r in records)
@@ -183,6 +185,11 @@ async def test_specimen_preparation_keeps_all_payloads_and_state_on_main_thread(
     from orchestrator.state import OrchestratorState
     fixture = json.loads((Path(__file__).parents[1]/'fixtures/specimen_module_deterministic_golden.json').read_text()
                          .replace('$ARTIFACT_ROOT', str(tmp_path/'geometry')))
+    # The mock geometry tool returns a path. The fabrication contract hashes
+    # the corresponding bytes before issuing printing requirements.
+    stl = Path(fixture['tool_responses']['geometry.generate_metamaterial_stl']['stl_path'])
+    stl.parent.mkdir(parents=True, exist_ok=True)
+    stl.write_bytes(b'solid fixture\nendsolid fixture\n')
     class Clock(datetime):
         @classmethod
         def now(cls, tz=None):

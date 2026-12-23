@@ -1,5 +1,5 @@
 ---
-{"topic_id":"orchestrator-role","owner":"orchestrator_agent","source_refs":["system/agents/orchestrator_agent.md","system/runtime/test_mode.md"],"source_revision":{"system/agents/orchestrator_agent.md":"2888451d18c8742c9f88f9f976f2fc3439507d1527cc73519fe74804b92c7964","system/runtime/test_mode.md":"7b665c056656b0932a2bf381ec2bd13e03f645116ea4e144acb537ef8fa5ff05"},"verified_at":"2026-09-29T00:00:00+09:00","applicability":"Public AX4LAB reference: orchestrator-role","status":"reviewed"}
+{"topic_id":"orchestrator-role","owner":"orchestrator_agent","source_refs":["system/agents/orchestrator_agent.md","system/runtime/test_mode.md","docs/gui/gui.md"],"source_revision":{"system/agents/orchestrator_agent.md":"2b95b3b81bb817c09b4d77bdeed4048752d442a922417f71a8a51d6073c98f1a","system/runtime/test_mode.md":"8e5cab5b7bb239a506a7cdc90b2bbd75dd2fdc10b06d16dd6377d6e3dd629143","docs/gui/gui.md":"57704da36802c3397df2e668ef6a5c9d467fdcb209849586416a412ff6943955"},"verified_at":"2026-12-22T23:34:21+09:00","applicability":"Public AX4LAB reference: orchestrator-role","status":"reviewed"}
 ---
 
 # Orchestrator Agent — Conversation and Coordination
@@ -12,6 +12,10 @@ Orchestrator coordinates the supplied user request, validated run contract, acti
 
 Orchestrator (ORC) interprets research requests and connects them to work supported by the current graph and owners. It distinguishes system questions, condition changes and experiment starts; it does not directly operate printers, robots or test machines.
 
+## Question, proposal or execution?
+
+A grounded answer explains the platform from reviewed references or reports a current value from its owner. A proposed setup edit still needs its own review. An execution request must pass the separate run admission checks. A greeting or question does not approve a pending experiment.
+
 ## From conversation to execution
 
 1. Greet the researcher in English, followed by Korean, without demanding experiment details.
@@ -21,6 +25,10 @@ Orchestrator (ORC) interprets research requests and connects them to work suppor
 5. Coordinate results, holds and next actions under the current contract.
 
 The LLM conducts this conversation. Agreement to plan is not approval to execute. Intervening system questions do not erase agreed conditions.
+
+## During a run
+
+Ask for the specimen's current stage to get a status report. To request a later review, state which observation the Orchestrator should discuss at its next checkpoint. Check the pending note count, then look for `orchestrator.followup`. A queued note leaves the current compression command unchanged. Use the run controls for pause, resume and stop.
 
 ## Inputs and outputs
 

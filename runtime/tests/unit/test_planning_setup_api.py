@@ -38,6 +38,12 @@ def controller(tmp_path, handoff_no_external):
 @pytest.fixture
 def api(controller, monkeypatch, handoff_no_external):
     import app.bootstrap
+    # The public module also reads the configured API backend at import.
+    context = controller._deps.agent_context
+    context.primary_backends = {"openai": SimpleNamespace(_base_url="https://fixture.invalid/v1")}
+    from mcp_tools.tool_registry import ToolRegistry
+    context.tools = ToolRegistry()
+    context.llm_lease = None
     monkeypatch.setattr(app.bootstrap, "load_runtime", lambda: controller)
     module = importlib.import_module("app.main")
     monkeypatch.setattr(module, "controller", controller)
@@ -623,3 +629,46 @@ def test_normalization_original_request_id_cannot_authorize_successor_payload(ap
             assert rejected.status_code == 409, rejected.text
             assert controller._setup_store().snapshot() == saved
     asyncio.run(run())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("phase", ["draft", "confirmed", "stale"])
+async def test_repeat_setup_changes_keep_the_pending_or_confirmed_proposal(controller, phase):
+    from app.planning_setup import propose_from_chat
+
+    block = goal_block(controller)
+    store = controller._setup_store()
+    values = {"research.goal": "Maximize SEA"}
+    proposal = store.propose(block["block_id"], block["revision"], values, "first")
+    if phase != "draft":
+        await controller.planning_setup_action(action(controller, block, proposal))
+        if phase == "stale":
+            store.record_validation(proposal["proposal_id"], goal_block(controller)["revision"], {"status": "stale"})
+
+    async def propose(changes):
+        projection = controller._planning_setup_projection()
+        current = next(b for b in projection["blocks"] if b["block_id"] == block["block_id"])
+
+        async def complete(*args, **kwargs):
+            return SimpleNamespace(model="controlled", text=json.dumps({"tool": "propose_setup_change",
+                "arguments": {"block_id": current["block_id"], "revision": current["revision"], "changes": changes},
+                "reason": "edit", "evidence_refs": ["chat:request"]}))
+
+        controller._deps.agent_context.complete = complete
+        return await propose_from_chat(store=store, catalog=controller._planning_setup_catalog(),
+            projection=projection, state=controller._state, ctx=controller._deps.agent_context,
+            message="Set goal", scope=controller._planning_intake_scope(),
+            current_scope=controller._planning_intake_scope, settings={})
+
+    before = store.snapshot()
+    result = await propose(values)
+    if phase == "stale":
+        assert result["status"] == "proposed"
+        assert goal_block(controller)["current_draft_proposal_id"] != proposal["proposal_id"]
+    else:
+        assert result["status"] == "unchanged" and result["reason"]
+        assert store.snapshot() == before
+    changed = await propose({"research.goal": "Compare material"})
+    assert changed["status"] == "proposed"
+    assert goal_block(controller)["draft_values"] == {"research.goal": "Compare material"}
+    assert controller._run_task is None

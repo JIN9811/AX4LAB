@@ -1,0 +1,240 @@
+{
+  "capture_date": "2026-12-22",
+  "captured_at": "2026-12-22",
+  "source_commit": "d6df0507f3864c7381b235cff3c02dd382a7ff31",
+  "purpose": "Documentation of the AX4LAB user interface. No hardware or scientific validation.",
+  "viewport": {
+    "width": 1920,
+    "height": 1080,
+    "device_scale_factor": 1,
+    "full_page": false
+  },
+  "browser": "Chromium 153.0.8010.12 via Playwright 1.63.0, headless, en-US, reduced motion",
+  "capture_method": "Application routes in a network-isolated local browser. These are unedited viewport PNGs. Forms, dialogs and tabs show their UI state at the time of capture.",
+  "safety": {
+    "configuration_saved": false,
+    "experiments_started": false,
+    "robot_motion_started": false,
+    "printer_jobs_started": false,
+    "camera_captures_started": false,
+    "ros_commands_started": false,
+    "production_server_restarted": false,
+    "request_guard": "Only the private test server was reachable. Browser writes, desktop controls and device streams were blocked. The route allowlist included local queries, the experiment rehearsal and design preview.",
+    "privacy": "Credential fields were cleared. Private IP addresses, local paths and serial numbers were masked in the browser where detected. No saved values were edited."
+  },
+  "fixtures": {
+    "short": {
+      "description": "Retained three-cycle TEST simulation at entry to the third Guardian step. The specimen images and model previews are from this run. Measurements and device events are simulated. No experiment was resumed. The paused header counts two completed cycles. The selected specimen and reports are from the third. The original archive flags some attempted snapshots as incomplete. Only files whose previews loaded were used for the illustrations.",
+      "run_id": "20261222_205044_KST_test_9db8c196",
+      "state_checkpoint": "runtime/loops/loop-000003/guardian_agent/attempt-000001/input.json",
+      "checkpoint_sha256": "a4d306d0a7a3505b38dc1dc19513c4777592e868444360ee441048d8bd0932ee",
+      "specimen_previews": [
+        {
+          "path": "specimens/specimen-cand-1-01-gyroid-1fe17357/viewer_capture.png",
+          "sha256": "a434191b620e0e0053cfd4d8069a42e4337b7490b31c78fbb5c96c6851997994"
+        },
+        {
+          "path": "specimens/specimen-cand-2-01-gyroid-4386c48b/viewer_capture.png",
+          "sha256": "d3316b03f5074b5cdac53871d1b00a00b320f6ab46b69002bebb91e59049d908"
+        },
+        {
+          "path": "specimens/specimen-cand-3-01-gyroid-8efe2e57/viewer_capture.png",
+          "sha256": "d5ed9db3fdc2c49a7e0bb4d086129e3bcba1d06fb413d1392d1e98d8d756cd5c"
+        }
+      ],
+      "read_cache": "Successful GET responses for immutable session data were cached in the private test server during Live captures.",
+      "capture_state": "Isolated process, paused at a retained TEST checkpoint. The run was not activated.",
+      "event_window": {
+        "checkpoint_kst": "2026-12-22T20:57:56.438512+09:00",
+        "checkpoint": "Entry to Guardian, before the decision on cycle 3. TEST simulation. These counts are local to this event window.",
+        "retained_structured_events": 180,
+        "entries_seen": [
+          180,
+          181
+        ],
+        "events_flagged": 4,
+        "open": 2,
+        "unconfirmed": 0,
+        "unread": 2,
+        "resolved": 0,
+        "other_open_incidents": 4,
+        "chip": "2 warn"
+      }
+    },
+    "test": {
+      "description": "Retained test run with 20 cycles. The first specimen was supplied. Later geometry came from the design engine. Equipment, transfers and measurements were simulated. Live shows the state at entry to the twentieth Guardian step, with its retained transcript and events. No experiment was resumed.",
+      "run_id": "20261222_180049_KST_planning_55d4daea",
+      "fixture_tree": "f5ed107e0f2b78060f05e4610416ad487bd9afeb",
+      "state_checkpoint": "runtime/loops/loop-000020/guardian_agent/attempt-000001/input.json",
+      "checkpoint_sha256": "2083cfd676b7b638b93fde163b57ef8d7d3b6852dbe430c98558fb4110a99709",
+      "read_cache": "Successful GET responses for immutable session data were cached in the private test server during Live captures.",
+      "capture_state": "Isolated process, paused at a retained TEST checkpoint. The run was not activated.",
+      "design_evidence": {
+        "specimen_count": 20,
+        "preview_count": 19,
+        "first_specimen": "specimen-cand-series-1-gyroid-acd422de",
+        "first_preview": null,
+        "description": "The Design report is scrolled to the first specimen. The supplied geometry has no preview. Each remaining preview was matched by SHA-256 to its design attempt. The 20 scores were matched to accepted synthetic BO observations."
+      },
+      "event_window": {
+        "checkpoint_kst": "2026-12-22T18:28:46.630671+09:00",
+        "checkpoint": "Entry to Guardian, before the decision on cycle 20. TEST simulation. These counts are local to this event window.",
+        "retained_structured_events": 180,
+        "entries_seen": [
+          242,
+          243
+        ],
+        "events_flagged": 14,
+        "open": 2,
+        "unconfirmed": 10,
+        "unread": 12,
+        "resolved": 0,
+        "other_open_incidents": 4,
+        "chip": "12 warn",
+        "shown_unread_cards": 8,
+        "remaining_unread_after_marking_first_eight_read": 4,
+        "warning_count_after_reading": 12,
+        "display_order": "Newest first. Mark Read affects the local view only. The screenshot precedes the read test."
+      }
+    }
+  },
+  "source_overlays": {
+    "live_design": {
+      "description": "Live Design distinguishes generated specimens, available previews and synthetic performance. Script hashes were checked against the bytes served to the browser. The report also uses the updated warning summary and responsive Mission Input, Candidate Comparison and Active Handoff layouts.",
+      "files": [
+        {
+          "file": "runtime/app/control/events.py",
+          "sha256": "fb65671ccb48cbb19b3eaeb33538f590a91fef0cb9191e2e6b011d0a2e3c4e1f"
+        },
+        {
+          "file": "runtime/app/planning_display.py",
+          "sha256": "3dea4fde0b4d98bd9e4726aee167574ab4ee9692b6e9e25187bcb398ee5bb508"
+        },
+        {
+          "file": "runtime/web/templates/planning.html",
+          "sha256": "248edc0be190bd61a3afeca3bb3045108fdc0864ab08a8ca849e154a5334b4da"
+        },
+        {
+          "file": "runtime/web/static/planning.js",
+          "sha256": "39a1e6842d4f5942b863b822f7b58e2558ee50aaefcc595dc8eab15239d388c3"
+        },
+        {
+          "file": "runtime/web/static/styles.css",
+          "sha256": "bcced3ad8470bee07ce1b5d66b896ff2002ff86b8828aff2401f1b1576a3413a"
+        },
+        {
+          "file": "runtime/agents/design/frontend/live_report.js",
+          "sha256": "328b9cb1be1c052bd34462de9eddc001a80accc0750da5c3cd61c1144a14eae0"
+        }
+      ]
+    },
+    "live_runtime": {
+      "description": "Live separates flagged events, open or unconfirmed issues, and unread alerts. Counts describe the retained event window at the selected Guardian checkpoint.",
+      "files": [
+        {
+          "file": "runtime/app/control/events.py",
+          "sha256": "fb65671ccb48cbb19b3eaeb33538f590a91fef0cb9191e2e6b011d0a2e3c4e1f"
+        },
+        {
+          "file": "runtime/app/planning_display.py",
+          "sha256": "3dea4fde0b4d98bd9e4726aee167574ab4ee9692b6e9e25187bcb398ee5bb508"
+        },
+        {
+          "file": "runtime/web/templates/planning.html",
+          "sha256": "248edc0be190bd61a3afeca3bb3045108fdc0864ab08a8ca849e154a5334b4da"
+        },
+        {
+          "file": "runtime/web/static/planning.js",
+          "sha256": "39a1e6842d4f5942b863b822f7b58e2558ee50aaefcc595dc8eab15239d388c3"
+        },
+        {
+          "file": "runtime/web/static/styles.css",
+          "sha256": "bcced3ad8470bee07ce1b5d66b896ff2002ff86b8828aff2401f1b1576a3413a"
+        }
+      ]
+    }
+  },
+  "limitations": [
+    "Field values, device status and warnings reflect this test installation. They are examples, not recommended defaults or evidence of operation."
+  ],
+  "images": [
+    {
+      "file": "live-gui-design-agent-report.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 369882,
+      "sha256": "7d5c77cf686801fa2b77c207ed28f961f47658e7e13fd894fc31d921ba14ecb2",
+      "route": "/live?auto=0",
+      "view": "live-gui-design-agent-report",
+      "section": "Live Design, three generated specimens and three previews with synthetic performance labels",
+      "fixture": "short",
+      "replaces": "docs/assets/readme/live-gui-design-agent-report.png",
+      "captured_at": "2026-12-22T22:06:06+09:00",
+      "source_overlay": "live_design",
+      "recent_window_entries": 180,
+      "replaces_sha256": "5c231a9801570f2fdbd4e34fd5a383599bb3464ef8fa0830106fe6c4a751530d",
+      "blocked_requests": [
+        "POST /api/ui/live-fullscreen"
+      ]
+    },
+    {
+      "file": "live-gui-design-artifacts.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 282864,
+      "sha256": "e7f7ee6235c8a69eaf1ad7b5140f401bf6e0e3acf8adc8de7142b9146c7d8256",
+      "route": "/live?auto=0",
+      "view": "live-gui-design-artifacts",
+      "section": "Design artifacts, Charts & images filtered to Design with the third-cycle viewer capture open",
+      "fixture": "short",
+      "replaces": "docs/assets/readme/live-gui-design-artifacts.png",
+      "captured_at": "2026-12-22T22:06:41+09:00",
+      "source_overlay": "live_runtime",
+      "recent_window_entries": 180,
+      "replaces_sha256": "805a2282a48e66fc61532018a0232192ead8d9a62721d61bf065e533b4b848cc",
+      "blocked_requests": [
+        "POST /api/ui/live-fullscreen"
+      ]
+    },
+    {
+      "file": "live-gui-design-preview-modal.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 377621,
+      "sha256": "af01cbd10e16d04e65017dbd6228d14d8f67402e082ce913693cf1d6a56b3360",
+      "route": "/live?auto=0",
+      "view": "live-gui-design-preview-modal",
+      "section": "Live Design, enlarged third specimen preview selected from the three generated designs",
+      "fixture": "short",
+      "replaces": "docs/assets/readme/live-gui-design-preview-modal.png",
+      "captured_at": "2026-12-22T22:06:08+09:00",
+      "source_overlay": "live_design",
+      "recent_window_entries": 180,
+      "replaces_sha256": "fa2e5c3845198d80aeb720e3301ba4d7704c175b150892bf77265ad4631bcf41",
+      "blocked_requests": [
+        "POST /api/ui/live-fullscreen"
+      ]
+    },
+    {
+      "file": "live-gui-orchestrator-test-mode.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 575662,
+      "sha256": "115da72e60858b204a366ab0fb897a8c3c99efc38807c35717e2da9113bf3a6f",
+      "route": "/live?auto=0",
+      "view": "live-gui-orchestrator-test-mode",
+      "section": "Orchestrator report showing contract, decision register, handoff graph, Experimental Setup and input gates",
+      "fixture": "test",
+      "replaces": "docs/assets/readme/live-gui-orchestrator-test-mode.png",
+      "captured_at": "2026-12-22T22:04:50+09:00",
+      "source_overlay": "live_runtime",
+      "recent_window_entries": 242,
+      "replaces_sha256": "7fdb60478d70ac3ed8f12e477b566e8cfd411bd5a1bebcee6572a1e32a5b8c2d",
+      "blocked_requests": [
+        "POST /api/runs/20261222_180049_KST_planning_55d4daea/operator-events",
+        "POST /api/runtime/operator-event",
+        "POST /api/ui/live-fullscreen"
+      ]
+    }
+  ]
+}

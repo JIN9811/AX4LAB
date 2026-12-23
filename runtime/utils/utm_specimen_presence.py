@@ -29,9 +29,14 @@ _RED_MIN_SATURATION = 0.50
 _RED_MIN_VALUE = 0.25
 
 
-def utm_platen_roi_normalized() -> tuple[float, float, float, float]:
-    """Shared Verification 1/2 inspection region in the fixed 640x480 view."""
-    return tuple(v / (640 if i % 2 == 0 else 480) for i, v in enumerate(UTM_CLEAR_ROI_XYXY))
+def utm_platen_roi_normalized(roi=None) -> tuple[float, float, float, float]:
+    """Only the registered camera can override the legacy 640×480 platen region."""
+    roi = UTM_CLEAR_ROI_XYXY if roi is None else roi
+    if (not isinstance(roi, (tuple, list)) or len(roi) != 4 or any(type(x) is not int for x in roi)
+            or not 0 <= roi[0] < roi[2] <= 640 or not 0 <= roi[1] < roi[3] <= 480
+            or roi[2] - roi[0] < 160 or roi[3] - roi[1] < 120):
+        raise ValueError("Invalid platen ROI in the 640×480 camera profile.")
+    return tuple(v / (640 if i % 2 == 0 else 480) for i, v in enumerate(roi))
 
 
 def _safe_name(value: Any, default: str) -> str:
@@ -51,14 +56,16 @@ def virtual_specimen_frame_data_url(*, width: int = 640, height: int = 480, spec
                                     registered_fixture: bool = False, rendered_mesh_path: Path | None = None) -> str:
     """Create an explicitly virtual red specimen frame for test-bridge verification."""
     image = np.full((height, width, 3), 210, dtype=np.uint8)
-    x0, x1 = int(width * 0.42), int(width * 0.58)
-    y0, y1 = int(height * 0.38), int(height * 0.68)
     if specimen_present and rendered_mesh_path is not None:
         with Image.open(rendered_mesh_path) as rendered:
             if rendered.size != (width, height):
                 raise ValueError("candidate render dimensions differ from virtual camera")
             image = np.asarray(rendered.convert("RGB")).copy()
     elif specimen_present:
+        left, top, right, bottom = utm_platen_roi_normalized()
+        dx, dy = (right - left) * 0.25, (bottom - top) * 0.15
+        x0, x1 = round(width * (left + dx)), round(width * (right - dx))
+        y0, y1 = round(height * (top + dy)), round(height * (bottom - dy))
         image[y0:y1, x0:x1] = [225, 30, 35]
     if registered_fixture:
         image[358:368, 232:242] = [25, 200, 45]
@@ -116,6 +123,24 @@ def _normalized_roi_box(
     return left_px, top_px, right_px, bottom_px
 
 
+def _outside_platen_center(image, box, region):
+    """Check the same connected object before cropping can shift its centroid."""
+    x0, y0, x1, y1 = box
+    top, left, bottom, right = region.bbox
+    if top and left and bottom < y1 - y0 and right < x1 - x0:
+        return False
+    full = _red_mask(np.asarray(image, dtype=np.uint8))
+    components = label(closing(opening(full, footprint=disk(2)), footprint=disk(2)))
+    rows, cols = region.coords.T
+    overlap = components[rows + y0, cols + x0]
+    overlap = overlap[overlap != 0]
+    if not overlap.size:
+        return True
+    matched = np.bincount(overlap).argmax()
+    ys, xs = np.nonzero(components == matched)
+    return not (x0 <= xs.mean() < x1 and y0 <= ys.mean() < y1)
+
+
 def _inspect_specimen_presence_image(
     image: Image.Image,
     *,
@@ -125,6 +150,7 @@ def _inspect_specimen_presence_image(
     min_area_px: float = 300.0,
     roi_normalized: tuple[float, float, float, float] | None = None,
     draw_roi: bool = False,
+    platen_placement: bool = False,
 ) -> dict[str, Any]:
     """Inspect one RGB frame, persist raw/annotated evidence, and return a bounded contract.
 
@@ -137,6 +163,9 @@ def _inspect_specimen_presence_image(
     roi_image = image.crop(roi_xyxy)
     image_rgb = np.asarray(roi_image, dtype=np.uint8)
     region, _mask = _red_region(image_rgb, min_area_px=max(float(min_area_px), 1.0))
+    edge_overlap = platen_placement and region is not None and _outside_platen_center(image, roi_xyxy, region)
+    if edge_overlap:
+        region = None
 
     target_dir = Path(output_dir).expanduser()
     target_dir.mkdir(parents=True, exist_ok=True)
@@ -187,11 +216,16 @@ def _inspect_specimen_presence_image(
         "center_px": center_px,
         "contour_area_px": round(contour_area_px, 3),
         "confidence": round(confidence, 4),
+        "confidence_basis": "scaled_frame_area",
+        "min_area_px": max(float(min_area_px), 1.0),
         "detector": "high_chroma_red_hsv_largest_component",
         "raw_frame_path": str(raw_path),
         "annotated_frame_path": str(annotated_path),
         "evidence_path": str(evidence_path),
     }
+    if edge_overlap:
+        result.update(status="unknown", failure_code="UTM_PLATEN_EDGE_OVERLAP",
+                      message="Red material overlaps the platen boundary. Check placement and the collection area.")
     evidence_path.write_text(json.dumps(result, ensure_ascii=True, indent=2), encoding="utf-8")
     return result
 
@@ -211,13 +245,20 @@ def inspect_specimen_presence(
     if purpose == "utm_clear_verification":
         return _inspect_clear_presence(_decode_data_url(data_url), output_dir=output_dir,
             specimen_id=specimen_id, frame_id=frame_id, evidence=capture_evidence or {})
+    image = _decode_data_url(data_url)
     if purpose == "utm_placement_verification":
         # Verification 1 shares Verification 2's registered detection region,
         # even when a caller supplies an older, full-height monitoring ROI.
-        roi_normalized = utm_platen_roi_normalized()
+        evidence = capture_evidence or {}
+        roi = evidence.get("platen_roi_xyxy")
+        if roi is not None and (image.size != (640, 480) or evidence.get("topic") not in UTM_CLEAR_CAMERA_TOPICS
+                                or evidence.get("camera_profile_id") != "camera_utm_primary"):
+            raise ValueError("The platen ROI does not match the raw camera profile.")
+        roi_normalized = utm_platen_roi_normalized(roi)
     return _inspect_specimen_presence_image(
-        _decode_data_url(data_url),
+        image,
         draw_roi=True,
+        platen_placement=purpose == "utm_placement_verification",
         output_dir=output_dir,
         specimen_id=specimen_id,
         frame_id=frame_id,
@@ -233,7 +274,7 @@ def _inspect_clear_presence(image, *, output_dir, specimen_id, frame_id, evidenc
 
 def _inspect_clear_at(image, *, output_dir, specimen_id, frame_id, evidence, observation_time):
     """Fixed-camera ROI residual check; visual review still establishes visibility."""
-    configured_roi = list(_normalized_roi_box(image, utm_platen_roi_normalized()))
+    configured_roi = list(_normalized_roi_box(image, utm_platen_roi_normalized(evidence.get("platen_roi_xyxy"))))
     result = {**evidence, "schema": SPECIMEN_PRESENCE_SCHEMA, "purpose": "utm_clear_verification",
         "ok": True, "status": "unknown", "clear_confirmed": False, "detected": False,
         "failure_code": "", "roi_valid": False, "inspection_method": "fixed_platen_roi", "specimen_id": specimen_id,

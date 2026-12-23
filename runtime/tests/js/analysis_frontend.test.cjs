@@ -239,3 +239,21 @@ test('Analysis history stays on the selected cycle when newer results arrive', (
   history.sync('run-b');
   assert.equal(history.status().total,0);
 });
+
+test('measured load and work show their actual intervals without rounding tiny objectives to zero',()=>{
+  const context=sandbox();
+  vm.runInContext(fs.readFileSync(asset,"utf8"),context);
+  const ui=context.window.AX4LABAnalysisUI.createFrontend(services({}));
+  const m={peak_force_N:39.2266,peak_force_limit_mm:25,peak_force_limit_reached:true,
+    full_curve_peak_force_N:3685.33907,energy_absorption_mJ:4841.425425,energy_absorption_limit_strain:.5,
+    energy_absorption_limit_reached:true,energy_absorption_50pct_mJ:10.473502,specific_energy_absorption_J_per_g:.00033451};
+  const html=ui.renderDashboard({analysis:{utm_metrics:m}});
+  assert.match(html,/25 mm/);
+  assert.match(html,/Full peak/);
+  assert.match(html,/3,685\.339/);
+  assert.match(html,/Raw work/);
+  assert.match(html,/0\.00033451/);
+  const incomplete=ui.renderDashboard({analysis:{utm_metrics:{...m,energy_absorption_limit_reached:false,peak_force_limit_reached:false}}});
+  assert.match(incomplete,/not reached/i);
+  assert.doesNotMatch(incomplete,/0\.00033451|39\.2266/);
+});

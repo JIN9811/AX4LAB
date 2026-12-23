@@ -48,7 +48,6 @@ const storageInput = document.getElementById("printer-storage-input");
 const bambuSourcePathInput = document.getElementById("printer-bambu-source-path-input");
 const bambuArtifactPathInput = document.getElementById("printer-bambu-artifact-path-input");
 const bambuPublicBaseUrlInput = document.getElementById("printer-bambu-public-base-url-input");
-const maxTimeInput = document.getElementById("printer-max-time-input");
 const overwriteInput = document.getElementById("printer-overwrite-input");
 const startInput = document.getElementById("printer-start-input");
 const ejectionInput = document.getElementById("printer-ejection-input");
@@ -64,14 +63,6 @@ const testCellInput = document.getElementById("printer-test-cell-input");
 const ejectionObjectSizeInput = document.getElementById("printer-ejection-object-size-input");
 const notesInput = document.getElementById("printer-notes-input");
 const connectionHostInput = document.getElementById("printer-connection-host-input");
-const connectionSchemeInput = document.getElementById("printer-connection-scheme-input");
-const connectionPortInput = document.getElementById("printer-connection-port-input");
-const connectionStorageInput = document.getElementById("printer-connection-storage-input");
-const connectionAuthModeInput = document.getElementById("printer-connection-auth-mode-input");
-const connectionUsernameInput = document.getElementById("printer-connection-username-input");
-const connectionPasswordInput = document.getElementById("printer-connection-password-input");
-const connectionApiKeyHeaderInput = document.getElementById("printer-connection-api-key-header-input");
-const connectionApiKeyInput = document.getElementById("printer-connection-api-key-input");
 const connectionSerialInput = document.getElementById("printer-connection-serial-input");
 const connectionPrinterNameInput = document.getElementById("printer-connection-printer-name-input");
 const connectionModelInput = document.getElementById("printer-connection-model-input");
@@ -79,7 +70,9 @@ const connectionAccessCodeInput = document.getElementById("printer-connection-ac
 const connectionLanModeInput = document.getElementById("printer-connection-lan-mode-input");
 const connectionDeveloperModeInput = document.getElementById("printer-connection-developer-mode-input");
 const fleetProfileInput = document.getElementById("printer-fleet-profile-input");
-const autoejectionEnabledInput = document.getElementById("printer-autoejection-enabled-input");
+const postPrintActionInput = document.getElementById("printer-autoejection-action-input");
+const ejectionBedInput = document.getElementById("printer-autoejection-bed-input");
+const ejectionSettings = document.getElementById("printer-autoejection-settings");
 const autoejectionProviderInput = document.getElementById("printer-autoejection-provider-input");
 const autoejectionRoutineInput = document.getElementById("printer-autoejection-routine-input");
 const autoejectionPreVisionInput = document.getElementById("printer-autoejection-pre-vision-input");
@@ -198,6 +191,7 @@ let lastHttpArtifactUrl = "";
 let printerStatusManualOverride = false;
 let lastPrinterProvider = "";
 let lastFleetPayload = {};
+let checkedPublishTarget = "";
 let lastCameraSnapshotPath = "";
 let printerOperationLockDepth = 0;
 const printerOperationDisabledSnapshot = new Map();
@@ -242,6 +236,7 @@ function setOperationButtonsLocked(locked) {
       buttons.forEach((button) => printerOperationDisabledSnapshot.set(button, button.disabled));
     }
     printerOperationLockDepth += 1;
+    syncFleetControls();
     buttons.forEach((button) => {
       button.disabled = true;
       button.classList.add("busy-locked");
@@ -256,7 +251,8 @@ function setOperationButtonsLocked(locked) {
     button.classList.remove("busy-locked");
   });
   printerOperationDisabledSnapshot.clear();
-  applyStartPublishBedClearGate(btnStartPublish && btnStartPublish.dataset.bedClearBlocked === "true");
+  syncFleetControls();
+  syncStartPublish();
 }
 
 function setDotState(dot, state) {
@@ -272,13 +268,27 @@ function writeLog(data) {
 }
 
 async function apiJson(url, options = {}) {
+  const generation = fleetGeneration;
+  const registry = url.startsWith("/api/printer/fleet");
+  const selected = registry ? "" : lastFleetPayload.active_profile_id;
+  if (!registry && (!activeView() || ((!fleetReady || connectionDirty) && options.method === "POST" &&
+      url !== "/api/printer/connection"))) throw Error("Apply the printer and load its settings first.");
+  if (selected && /^\/api\/printer\/(?:status|video-status)(?:\?|$)/.test(url)) {
+    url += (url.includes("?") ? "&" : "?") + "profile_id=" + encodeURIComponent(selected);
+  }
+  const active = lastFleetPayload.available_printers?.find(p => p.profile_id === selected);
   const response = await fetch(url, {
-    headers: { "Content-Type": "application/json", ...(options.headers || {}) },
     ...options,
+    headers: { "Content-Type": "application/json", ...(selected ? {"X-Printer-Id": selected} : {}),
+      ...(active ? {"X-Printer-Revision": String(active.revision)} : {}), ...(options.headers || {}) },
   });
   const data = await response.json();
+  if (generation !== fleetGeneration) throw Error("Printer selection changed");
+  if (selected && data.selected_printer?.profile_id && data.selected_printer.profile_id !== selected &&
+      url !== "/api/printer/fleet") throw Error("Printer changed; reload this page.");
   if (!response.ok) {
-    throw new Error(data.detail || data.message || `HTTP ${response.status}`);
+    const message = Array.isArray(data.detail) ? data.detail.map(item => item.msg).join("; ") : data.detail;
+    throw new Error(message || data.message || `HTTP ${response.status}`);
   }
   return data;
 }
@@ -293,16 +303,34 @@ function setBusy(button, busy) {
   button.textContent = busy ? "Working..." : button.dataset.originalText;
 }
 
-function applyStartPublishBedClearGate(blocked) {
+function publishTarget() {
+  return {
+    printer: lastFleetPayload.active_profile_id || lastFleetPayload.selected_printer?.profile_id || "",
+    material: materialInput ? materialInput.value.trim() : "PLA",
+    path: lastHttpArtifactUrl || `${lastWritableRemoteDir || "cache"}/specimen.gcode.3mf`.replace(/^\/+/, ""),
+  };
+}
+
+function publishCheckPassed(data) {
+  return data.ok === true && (data.ready_to_publish ?? data.start_gate?.ready_to_publish) === true;
+}
+
+function setPublishEvidence(ready, target) {
   if (!btnStartPublish) return;
-  btnStartPublish.dataset.bedClearBlocked = blocked ? "true" : "false";
+  checkedPublishTarget = ready === true ? JSON.stringify(target || publishTarget()) : "";
+  syncStartPublish();
+}
+
+function syncStartPublish() {
+  if (!btnStartPublish) return;
   if (printerOperationLockDepth > 0) return;
-  btnStartPublish.disabled = Boolean(blocked);
-  if (blocked) {
-    btnStartPublish.title = "Bambu bed-clear evidence is required before Start Publish.";
-  } else {
-    btnStartPublish.removeAttribute("title");
-  }
+  const reason = !activeView() || !fleetReady || connectionDirty || !selectedInstance().verified
+    ? "Apply and verify this printer before publishing."
+    : checkedPublishTarget !== JSON.stringify(publishTarget()) ? "Run Start Gate Check before publishing." : "";
+  btnStartPublish.disabled = Boolean(reason);
+  if (reason) btnStartPublish.title = reason;
+  else btnStartPublish.removeAttribute("title");
+  if (startGateModeDetail) startGateModeDetail.textContent = reason || "Confirm to publish.";
 }
 
 function parseVector3(value, fallback = [30, 30, 30]) {
@@ -340,9 +368,6 @@ function readStartGateOptions() {
     release_surface_profile: "operator-admin-managed",
     first_ejection_supervised: true,
   };
-  if (startGateModeDetail) {
-    startGateModeDetail.textContent = "operator-admin-managed · publish enabled";
-  }
   return options;
 }
 
@@ -369,7 +394,10 @@ function fillProfile(profile) {
   if (placementXInput) placementXInput.value = data.specimen_placement?.center_x_mm ?? 128;
   if (placementYInput) placementYInput.value = data.specimen_placement?.center_y_mm ?? 128;
   syncPlacementFields();
-  if (materialInput) materialInput.value = data.material || "PLA";
+  if (materialInput && materialInput.value !== (data.material || "PLA")) {
+    materialInput.value = data.material || "PLA";
+    setPublishEvidence(false);
+  }
   if (modelInput) modelInput.value = data.printer_model || "Bambu Lab X2D";
   if (profileInput) profileInput.value = data.printer_profile || "bambulab_x2d_pla_0p4_nozzle";
   if (slicerProfileInput) slicerProfileInput.value = data.slicer_profile_hint || "0.2mm_quality";
@@ -393,7 +421,6 @@ function fillProfile(profile) {
   if (storageInput) storageInput.value = data.storage || "usb";
   if (bambuArtifactPathInput && data.bambu_artifact_path) bambuArtifactPathInput.value = data.bambu_artifact_path;
   if (bambuPublicBaseUrlInput && data.bambu_public_base_url) bambuPublicBaseUrlInput.value = data.bambu_public_base_url;
-  if (maxTimeInput) maxTimeInput.value = Number(data.max_print_time_min || 120);
   if (overwriteInput) overwriteInput.checked = data.overwrite !== false;
   if (startInput) startInput.checked = data.start_immediately_live !== false;
   if (ejectionInput) ejectionInput.checked = Boolean(data.allow_ejection);
@@ -419,15 +446,8 @@ function fillProfile(profile) {
 
 function fillConnection(connection) {
   const data = connection || {};
+  document.getElementById("printer-connection-username-input").value = data.username || "bblp";
   if (connectionHostInput) connectionHostInput.value = data.host || "";
-  if (connectionSchemeInput) connectionSchemeInput.value = data.scheme || "http";
-  if (connectionPortInput) connectionPortInput.value = Number(data.port || 80);
-  if (connectionStorageInput) connectionStorageInput.value = data.storage || "usb";
-  if (connectionAuthModeInput) connectionAuthModeInput.value = data.auth_mode || "digest";
-  if (connectionUsernameInput) connectionUsernameInput.value = data.username || "";
-  if (connectionPasswordInput) connectionPasswordInput.value = "";
-  if (connectionApiKeyHeaderInput) connectionApiKeyHeaderInput.value = data.api_key_header || "X-Api-Key";
-  if (connectionApiKeyInput) connectionApiKeyInput.value = "";
   if (connectionSerialInput) connectionSerialInput.value = data.serial || "";
   if (connectionPrinterNameInput) connectionPrinterNameInput.value = data.printer_name || "";
   if (connectionModelInput) connectionModelInput.value = data.model || "Bambu Lab X2D";
@@ -436,54 +456,325 @@ function fillConnection(connection) {
   if (connectionDeveloperModeInput) connectionDeveloperModeInput.checked = Boolean(data.developer_mode_confirmed);
 }
 
-function renderFleet(data) {
-  const incoming = data && typeof data === "object" ? data : {};
-  const merged = {
-    ...lastFleetPayload,
-    ...incoming,
-    selected_printer: incoming.selected_printer || lastFleetPayload.selected_printer || {},
-    available_printers: Array.isArray(incoming.available_printers)
-      ? incoming.available_printers
-      : (Array.isArray(lastFleetPayload.available_printers) ? lastFleetPayload.available_printers : []),
-  };
-  if (Array.isArray(incoming.available_printers) && incoming.available_printers.length) {
-    lastFleetPayload = merged;
+const fleetField = id => document.getElementById("fleet-" + id);
+let newInstance = false;
+let fleetGeneration = 0;
+function selectedInstance() {
+  return lastFleetPayload.available_printers?.find(row => row.profile_id === fleetProfileInput.value);
+}
+
+function registrationName(row, rows = lastFleetPayload.available_printers || []) {
+  const name = row.label || row.device_name || "Printer";
+  return rows.some(p => p.profile_id !== row.profile_id && p.label === name)
+    ? name + " · …" + row.profile_id.slice(-6) : name;
+}
+
+let fleetReady = false;
+let fleetEditing = false;
+let connectionDirty = false;
+const lanFields = [connectionHostInput, connectionSerialInput, connectionPrinterNameInput,
+  connectionModelInput, connectionAccessCodeInput, connectionLanModeInput, connectionDeveloperModeInput];
+function activeView() {
+  const row = selectedInstance();
+  return !newInstance && row?.enabled === true && !row.read_only && row.profile_id === lastFleetPayload.active_profile_id;
+}
+
+function fleetFeedback(message) {
+  fleetField("feedback").textContent = message;
+  fleetField("form-feedback").textContent = message;
+}
+
+function syncFleetControls() {
+  const row = selectedInstance();
+  const active = activeView();
+  const busy = fleetEditing || printerOperationLockDepth > 0;
+  const usable = active && fleetReady;
+  const editable = row && !newInstance && !row.read_only;
+  const controls = usable && !busy && !connectionDirty;
+  fleetField("panel").setAttribute("aria-busy", busy ? "true" : "false");
+  fleetField("registration").hidden = !(newInstance || editable);
+  fleetField("lan").hidden = !(newInstance || usable);
+  fleetField("assignment").hidden = newInstance;
+  fleetField("camera-field").hidden = !active;
+  fleetField("allowed").hidden = newInstance || fleetField("policy").value !== "auto";
+  fleetField("access").hidden = !newInstance;
+  fleetField("new").disabled = busy;
+  fleetField("new").textContent = newInstance ? "Cancel" : "New printer";
+  fleetField("edit").disabled = busy || !(newInstance || editable) || connectionDirty;
+  fleetField("verify").disabled = !controls;
+  fleetField("disable").disabled = busy || !editable || connectionDirty;
+  fleetField("disable").hidden = fleetField("verify").hidden = newInstance;
+  fleetField("policy").disabled = busy || !editable;
+  for (const el of fleetField("tabs").children) el.disabled = busy;
+  for (const el of lanFields) el.disabled = busy || !(newInstance || usable);
+  for (const field of ["label", "station", "priority", "camera", "read-only", "protocol"]) {
+    fleetField(field).disabled = busy || (!newInstance && !editable);
   }
-  const selected = merged.selected_printer || {};
-  const activeProfileId = merged.active_profile_id || selected.profile_id || "";
-  const printers = Array.isArray(merged.available_printers) ? merged.available_printers : [];
-  if (fleetProfileInput && printers.length) {
-    const current = fleetProfileInput.value || activeProfileId;
-    fleetProfileInput.innerHTML = printers
-      .map((item) => {
-        const id = escapeHtml(item.profile_id || "");
-        const label = escapeHtml(`${item.label || item.profile_id || "Printer"} (${item.provider || "unknown"})`);
-        return `<option value="${id}">${label}</option>`;
-      })
-      .join("");
-    fleetProfileInput.value = printers.some((item) => item.profile_id === current) ? current : activeProfileId;
+  document.getElementById("printer-console").hidden = !usable;
+  for (const field of ["defaults", "ejection", "log", "diagnostics", "guidance"]) fleetField(field).hidden = !usable;
+  for (const button of printerOperationButtons()) button.disabled = !controls;
+  btnFleetSave.disabled = busy || !editable || !row.enabled || connectionDirty;
+  btnConnectionSave.hidden = btnConnectionReload.hidden = newInstance;
+  btnConnectionSave.disabled = btnConnectionReload.disabled = busy || !usable;
+  if (!row?.verified) {
+    for (const button of [btnUploadPathProbe, btnAutoejectionTestArtifact, btnAutoejectionSweepTestArtifact]) button.disabled = true;
   }
-  if (fleetSummary) {
-    const provider = selected.provider || merged.provider || "unknown";
-    fleetSummary.textContent = `${activeProfileId || "not selected"} · ${provider} · auto-switch=${merged.automatic_fallback ? "on" : "off"}`;
+  syncStartPublish();
+}
+
+function renderTabs() {
+  const rows = lastFleetPayload.available_printers;
+  const active = rows.find(p => p.profile_id === lastFleetPayload.active_profile_id);
+  fleetField("target").textContent = "Output target: " + (active ? registrationName(active) : "Not assigned");
+  const tabs = rows.map((row, index) => {
+    const tab = document.createElement("button");
+    tab.type = "button";
+    tab.id = "printer-tab-" + index;
+    tab.dataset.profileId = row.profile_id;
+    const selected = !newInstance && selectedInstance() === row;
+    const kind = row.read_only ? "Read only" : !row.enabled ? "Disabled"
+      : active === row ? "Output" : row.verified ? "Verified" : "Unverified";
+    tab.textContent = registrationName(row) + " · " + kind;
+    tab.setAttribute("role", "tab");
+    tab.setAttribute("aria-selected", String(selected));
+    tab.setAttribute("aria-controls", "fleet-panel");
+    tab.tabIndex = selected || (index === 0 && (newInstance || !selectedInstance())) ? 0 : -1;
+    if (selected) fleetField("panel").setAttribute("aria-labelledby", tab.id);
+    tab.addEventListener("click", () => {
+      if (selected && (fleetReady || !activeView())) return;
+      const loaded = switchView(row.profile_id);
+      fleetField("tabs").children[index]?.focus();
+      return loaded;
+    });
+    tab.addEventListener("keydown", event => {
+      const pos = {ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: rows.length - 1}[event.key];
+      if (pos === undefined) return;
+      event.preventDefault();
+      const next = (pos + rows.length) % rows.length;
+      switchView(rows[next].profile_id);
+      fleetField("tabs").children[next].focus();
+    });
+    return tab;
+  });
+  fleetField("tabs").replaceChildren(...tabs);
+}
+
+function showInstance() {
+  const row = newInstance ? undefined : selectedInstance();
+  const name = newInstance ? "New printer" : row ? registrationName(row) : "Printer not found";
+  fleetField("heading").textContent = name;
+  fleetField("label").value = row?.label || "";
+  fleetField("station").value = row?.station || "";
+  fleetField("camera").value = row?.camera_key || "wrist";
+  fleetField("priority").value = row?.priority ?? 10;
+  fleetField("disable").textContent = row?.enabled ? "Disable" : "Enable";
+  fleetField("read-only").checked = false;
+  fleetField("lan-note").textContent = newInstance
+    ? "Enter the LAN details here, then choose Save details to register this printer."
+    : "Set Bridge Connection saves LAN changes separately. Verify again after changing the connection.";
+  connectionAccessCodeInput.placeholder = newInstance ? "LAN access code" : "blank = keep saved access code";
+  fleetField("observers").replaceChildren(...(row?.read_only ? [observerRow(row)] : []));
+  const message = newInstance ? "Enter the registration name and LAN connection, then Save details."
+    : !row ? "Select a registered printer or add a new one."
+    : row.read_only ? "Monitoring only. Refresh status to listen for a report."
+    : !row.enabled ? "Disabled. Enable before applying."
+    : !activeView() ? "Preview only. Apply to change the output target and load this printer’s connection."
+    : row.verified ? "Verified" : "Not verified. Confirm the pickup station and ActiveCam key, then Verify.";
+  if (!fleetReady) {
+    setDotState(statusDot, "idle");
+    statusLabel.textContent = name;
+    statusDetail.textContent = activeView() ? "Loading printer settings…" : message;
   }
-  if (fleetDetail) {
-    const names = printers.map((item) => `${item.label || item.profile_id}${item.profile_id === activeProfileId ? " [active]" : ""}`).join(" / ");
-    fleetDetail.textContent = names || "No selectable printer profiles reported.";
+  fleetFeedback(message);
+  fleetField("panel").removeAttribute("aria-labelledby");
+  renderTabs();
+  syncFleetControls();
+}
+
+function switchView(id, creating = false) {
+  if (fleetEditing || printerOperationLockDepth) return;
+  if (connectionDirty && !window.confirm("Discard unsaved LAN changes?")) return;
+  newInstance = creating;
+  fleetProfileInput.value = id;
+  resetDeviceView();
+  renderPolicy(lastFleetPayload);
+  if (creating) fleetField("label").focus();
+  else {
+    const url = new URL(window.location.href);
+    url.searchParams.set("profile_id", id);
+    window.history.replaceState(null, "", url);
+    if (activeView()) return loadDeviceView();
   }
+}
+
+for (const input of lanFields) {
+  input.addEventListener("input", () => {
+    if (!activeView() || !fleetReady) return;
+    connectionDirty = true;
+    setPublishEvidence(false);
+    fleetFeedback("Unsaved connection. Use Set Bridge Connection or Reload Connection before continuing.");
+    syncFleetControls();
+  });
+}
+
+function observerRow(row) {
+  const line = document.createElement("div");
+  line.className = "button-row";
+  line.style.flexWrap = "wrap";
+  const label = document.createElement("strong");
+  label.textContent = registrationName(row) + " · Read only";
+  const details = document.createElement("details");
+  const summary = document.createElement("summary");
+  summary.textContent = "Registration";
+  const device = document.createElement("div");
+  device.textContent = "Device name: " + (row.device_name || "—") + " · ID: " + row.profile_id;
+  const alias = document.createElement("input");
+  alias.className = "text-input";
+  alias.setAttribute("aria-label", "Registration name");
+  alias.value = row.label;
+  alias.maxLength = 100;
+  const rename = document.createElement("button");
+  rename.className = "btn";
+  rename.type = "button";
+  rename.textContent = "Save name";
+  rename.addEventListener("click", async () => {
+    if (newInstance || selectedInstance() !== row || fleetEditing) return;
+    fleetEditing = true;
+    syncFleetControls();
+    rename.disabled = true;
+    try {
+      await apiJson("/api/printer/fleet/instances", {method:"POST", body:JSON.stringify({
+        profile_id:row.profile_id, revision:row.revision, label:alias.value.trim()
+      })});
+      await refreshFleet();
+      fleetFeedback("Registration name saved.");
+    } catch (err) {
+      status.textContent = err.message;
+    } finally {
+      rename.disabled = false;
+      fleetEditing = false;
+      syncFleetControls();
+    }
+  });
+  details.append(summary, device, alias, rename);
+  const status = document.createElement("span");
+  status.setAttribute("role", "status");
+  const refresh = document.createElement("button");
+  refresh.type = "button";
+  refresh.className = "btn";
+  refresh.textContent = "Refresh status";
+  refresh.addEventListener("click", async () => {
+    if (newInstance || selectedInstance() !== row || fleetEditing) return;
+    refresh.disabled = true;
+    status.textContent = "Listening…";
+    try {
+      const data = await apiJson("/api/printer/fleet/" + encodeURIComponent(row.profile_id) + "/observe");
+      if (!data.ok || data.profile_id !== row.profile_id) {
+        status.textContent = "No report";
+      } else {
+        status.textContent = data.state + (data.progress_percent != null ? " · " + data.progress_percent + "%" : "");
+        if (data.received_at) status.textContent += " · " + new Date(data.received_at).toLocaleTimeString();
+      }
+    } catch {
+      status.textContent = "Status unavailable";
+    } finally {
+      refresh.disabled = false;
+    }
+  });
+  line.append(label, refresh, status, details);
+  return line;
+}
+
+function renderPolicy(data) {
+  fleetField("policy").value = data.policy || "fixed";
+  fleetField("allowed").hidden = data.policy !== "auto";
+  fleetField("allowed").replaceChildren(...data.available_printers.filter(row => !row.read_only).map(row => {
+    const label = document.createElement("label");
+    const check = document.createElement("input");
+    check.type = "checkbox";
+    check.value = row.profile_id;
+    check.disabled = !(row.enabled && row.verified);
+    check.checked = !check.disabled && !!data.allowed_profile_ids?.includes(row.profile_id);
+    label.style.cssText = "display:flex;align-items:center;gap:8px;padding:4px 0";
+    check.style.width = "auto";
+    label.append(check, document.createTextNode(" " + registrationName(row)));
+    return label;
+  }));
+  showInstance();
+}
+
+async function changeInstance(action) {
+  if (fleetEditing || printerOperationLockDepth || connectionDirty) return;
+  const wasNew = newInstance;
+  try {
+    const row = selectedInstance();
+    if (newInstance && action !== "edit") throw Error("Save the new printer first.");
+    if (!newInstance && (!row || row.read_only)) throw Error("Select an editable printer.");
+    const data = newInstance ? { ...readConnection(), protocol: fleetField("protocol").value, read_only: fleetField("read-only").checked }
+      : { profile_id: row.profile_id, revision: row.revision };
+    if (action === "edit") Object.assign(data, {label: fleetField("label").value.trim(),
+      station: fleetField("station").value.trim(), priority: Number(fleetField("priority").value)});
+    if (action === "verify") {
+      if (!activeView() || !fleetReady) throw Error("Apply this printer first.");
+      data.camera_key = fleetField("camera").value.trim();
+      if (!data.camera_key || !row.station || row.station !== fleetField("station").value.trim())
+        throw Error("Save a pickup station and enter an ActiveCam key first.");
+      if (!window.confirm(`Confirm this printer (…${row.profile_id.slice(-6)}) uses pickup station ${row.station}, its robot route and camera ${data.camera_key}?`)) return;
+      data.route_confirmed = true;
+    }
+    if (action === "disable") data.enabled = !row.enabled;
+    if (action === "edit" && !(data.label || data.printer_name)) throw Error("Enter a registration name.");
+    if (wasNew && (!data.host || !data.serial)) throw Error("Enter a host and serial number in LAN connection.");
+    const url = action === "verify" ? "verify" : "instances";
+    fleetEditing = true;
+    syncFleetControls();
+    fleetFeedback(action === "verify" ? "Verifying…" : "Saving…");
+    const saved = await apiJson("/api/printer/fleet/" + url, {method: "POST", body: JSON.stringify(data)});
+    newInstance = false;
+    connectionAccessCodeInput.value = "";
+    setPublishEvidence(false);
+    await refreshFleet(saved.profile_id);
+    if (wasNew) {
+      const url = new URL(window.location.href);
+      url.searchParams.set("profile_id", saved.profile_id);
+      window.history.replaceState(null, "", url);
+    }
+    fleetFeedback(wasNew ? (data.read_only ? "Registered for monitoring only." : "Registered. Apply to use this printer.")
+      : action === "verify" ? "Verified" : "Saved");
+  } catch (err) { fleetFeedback(err.message); }
+  finally { fleetEditing = false; syncFleetControls(); }
+}
+
+fleetProfileInput.addEventListener("change", () => switchView(fleetProfileInput.value));
+fleetField("policy").addEventListener("change", () => {
+  fleetField("allowed").hidden = fleetField("policy").value !== "auto";
+});
+fleetField("new").addEventListener("click", () => switchView(fleetProfileInput.value, !newInstance));
+for (const action of ["edit", "disable", "verify"]) {
+  fleetField(action).addEventListener("click", () => changeInstance(action));
+}
+
+function renderFleet(incoming, id) {
+  if (!Array.isArray(incoming.available_printers)) throw Error("Printer list unavailable.");
+  lastFleetPayload = incoming;
+  const rows = incoming.available_printers;
+  const active = rows.find(row => row.profile_id === incoming.active_profile_id);
+  fleetProfileInput.replaceChildren(...rows.map(row => {
+    const option = document.createElement("option");
+    option.value = row.profile_id;
+    option.textContent = registrationName(row);
+    return option;
+  }));
+  fleetProfileInput.value = id ?? active?.profile_id ?? "";
+  fleetSummary.textContent = active
+    ? registrationName(active) + " · " + (active.protocol || "Printer") + " · auto-switch=" + (incoming.policy === "auto" ? "on" : "off")
+    : "Not selected";
+  fleetDetail.textContent = active ? "Device name: " + (active.device_name || "—") + " · ID: " + active.profile_id : "No active printer.";
 }
 
 function readConnection() {
   return {
     host: connectionHostInput ? connectionHostInput.value.trim() : "",
-    scheme: connectionSchemeInput ? connectionSchemeInput.value : "http",
-    port: Number(connectionPortInput ? connectionPortInput.value : 80) || 80,
-    storage: connectionStorageInput ? connectionStorageInput.value.trim() || "usb" : "usb",
-    auth_mode: connectionAuthModeInput ? connectionAuthModeInput.value : "digest",
-    username: connectionUsernameInput ? connectionUsernameInput.value.trim() : "",
-    password: connectionPasswordInput ? connectionPasswordInput.value : "",
-    api_key_header: connectionApiKeyHeaderInput ? connectionApiKeyHeaderInput.value.trim() || "X-Api-Key" : "X-Api-Key",
-    api_key: connectionApiKeyInput ? connectionApiKeyInput.value : "",
     serial: connectionSerialInput ? connectionSerialInput.value.trim() : "",
     printer_name: connectionPrinterNameInput ? connectionPrinterNameInput.value.trim() : "",
     model: connectionModelInput ? connectionModelInput.value.trim() || "Bambu Lab X2D" : "Bambu Lab X2D",
@@ -532,7 +823,6 @@ function readProfile() {
     bed_temperature_c: Number(bedTempInput ? bedTempInput.value : 60),
     first_layer_bed_temperature_c: Number(firstLayerBedTempInput ? firstLayerBedTempInput.value : 60),
     storage: storageInput ? storageInput.value.trim() : "usb",
-    max_print_time_min: Number(maxTimeInput ? maxTimeInput.value : 120) || 120,
     overwrite: overwriteInput ? overwriteInput.checked : true,
     start_immediately_live: startInput ? startInput.checked : true,
     allow_ejection: ejectionInput ? ejectionInput.checked : false,
@@ -551,11 +841,28 @@ function readProfile() {
   };
 }
 
+function syncPostPrintFields(saved) {
+  if (!postPrintActionInput || !ejectionBedInput) return;
+  if (saved) {
+    postPrintActionInput.value = saved.post_print_action || (saved.requested || saved.enabled ? "auto_eject" : "default");
+    ejectionBedInput.value = saved.ejection_bed_c === 100 ? "100" : "40";
+  }
+  const eject = postPrintActionInput.value === "auto_eject";
+  ejectionSettings.hidden = !eject;
+  ejectionBedInput.disabled = !eject;
+  if (!eject) ejectionBedInput.value = "40";
+  for (const button of [btnAutoejectionTestArtifact, btnAutoejectionSweepTestArtifact]) {
+    if (button) button.hidden = !eject;
+  }
+}
+
 function readAutoejectionConfig() {
   const provider = autoejectionProviderInput ? autoejectionProviderInput.value.trim() || "none" : "none";
   const nativePatch = provider === "bambu_gcode_patch";
   return {
-    enabled: autoejectionEnabledInput ? autoejectionEnabledInput.checked : false,
+    enabled: postPrintActionInput.value === "auto_eject",
+    post_print_action: postPrintActionInput.value,
+    ejection_bed_c: Number(ejectionBedInput.value),
     provider,
     verified_routine_id: autoejectionRoutineInput ? autoejectionRoutineInput.value.trim() : "",
     pre_eject_vision_profile: autoejectionPreVisionInput ? autoejectionPreVisionInput.value.trim() : "",
@@ -577,7 +884,7 @@ function readAutoejectionConfig() {
 function fillAutoejectionConfig(status) {
   const data = status || {};
   const native = data.native_gcode_parameters || {};
-  if (autoejectionEnabledInput) autoejectionEnabledInput.checked = Boolean(data.requested || data.enabled);
+  syncPostPrintFields(data);
   if (autoejectionProviderInput) autoejectionProviderInput.value = data.provider || data.method || "none";
   if (autoejectionRoutineInput) autoejectionRoutineInput.value = data.verified_routine_id || "";
   if (autoejectionPreVisionInput) autoejectionPreVisionInput.value = data.pre_eject_vision_profile || "";
@@ -595,7 +902,7 @@ function fillAutoejectionConfig(status) {
 }
 
 function fillNativeGcodeAutoejectionDefaults() {
-  if (autoejectionEnabledInput) autoejectionEnabledInput.checked = true;
+  syncPostPrintFields({ post_print_action: "auto_eject" });
   if (autoejectionProviderInput) autoejectionProviderInput.value = "bambu_gcode_patch";
   if (autoejectionRoutineInput) autoejectionRoutineInput.value = "";
   if (autoejectionPreVisionInput) autoejectionPreVisionInput.value = "";
@@ -636,7 +943,6 @@ function renderConfig(data) {
   if (gateDetail) {
     gateDetail.textContent = `Auto-eject mode=${autoEjection.mode || "not_configured"} · method=${autoEjection.method || "none"} · routine must be bridge-verified before physical motion.`;
   }
-  renderAutoejectionStatus({ autoejection: autoEjection, blockers: autoEjection.blockers || [] });
   if (slicerSummary) {
     slicerSummary.textContent = slicer.resolved_executable_path || slicer.executable_path || "not configured";
   }
@@ -784,7 +1090,9 @@ function renderAutoejectionStatus(data) {
         consumerText,
       ].filter(Boolean).join(" · ");
     } else {
-      autoejectionStatusDetail.textContent = canRun
+      autoejectionStatusDetail.textContent = status.retained_on_bed
+        ? (status.post_print_action === "lower_bed" ? "Lower Bed · Z256 · No ejection" : "Default · Slicer shutdown")
+        : canRun
         ? [
             status.native_gcode_patch ? "Native G-code patch provider configured" : `routine=${status.verified_routine_id || "configured"}`,
             runtimePaths.standalone_transport ? `standalone=${runtimePaths.standalone_transport}` : "",
@@ -807,25 +1115,16 @@ function renderAutoejectionStatus(data) {
 function renderBedClearStatus(data) {
   const payload = data || {};
   const bedClear = payload.bed_clear || payload.bed_clear_evidence || {};
-  const required = Boolean(bedClear.bed_clear_required);
-  const verified = Boolean(bedClear.bed_clear_verified);
-  const blockingCode = bedClear.blocking_code || (required && !verified ? "BAMBU_POST_EJECT_BED_NOT_CLEAR" : "");
+  const recorded = bedClear.verification_method === "operator" || bedClear.camera_snapshot_path;
   if (bedClearSummary) {
-    bedClearSummary.textContent = blockingCode
-      ? "blocked · bed not verified clear"
-      : required
-        ? "verified clear"
-        : "not required";
+    bedClearSummary.textContent = bedClear.bed_clear_verified && recorded ? "Recorded clear"
+      : bedClear.verification_method === "operator" ? "Recorded not clear" : "Unverified";
   }
   if (bedClearDetail) {
-    const method = bedClear.verification_method || "not recorded";
-    const snapshot = bedClear.camera_snapshot_path ? ` · snapshot=${bedClear.camera_snapshot_path}` : "";
-    const updated = bedClear.updated_at ? ` · updated=${bedClear.updated_at}` : "";
-    bedClearDetail.textContent = blockingCode
-      ? `${blockingCode} · method=${method}${snapshot}${updated}`
-      : `required=${required} · verified=${verified} · method=${method}${snapshot}${updated}`;
+    const method = bedClear.verification_method || "no record";
+    const updated = bedClear.updated_at ? ` · ${bedClear.updated_at}` : "";
+    bedClearDetail.textContent = `Optional record · ${method}${updated}`;
   }
-  applyStartPublishBedClearGate(Boolean(blockingCode));
 }
 
 function renderBambuProofStatus(data) {
@@ -924,9 +1223,9 @@ function renderSpcReadiness(data) {
 
 function renderPrestartCheck(data) {
   const steps = Array.isArray(data.steps) ? data.steps : [];
-  const ready = Boolean(data.ready_to_publish || (data.start_gate && data.start_gate.ready_to_publish));
+  const ready = publishCheckPassed(data);
   if (prestartCheckSummary) {
-    prestartCheckSummary.textContent = data.ok
+    prestartCheckSummary.textContent = ready
       ? "Ready to publish, not started"
       : data.failure_code || data.status || "Blocked";
   }
@@ -1124,6 +1423,7 @@ async function refreshMaterialPriority() {
     materialPriorityOrder = [...(data.priority?.slots || [])];
     if (materialPriorityEnabled) materialPriorityEnabled.checked = Boolean(data.priority?.enabled);
     renderMaterialSlots(lastMaterialPanel);
+    return data;
   } catch (error) {
     if (materialPriorityState) materialPriorityState.textContent = "Load failed · Check server";
   }
@@ -1220,6 +1520,15 @@ function waitForCameraFrameLoaded(timeoutMs = 8000) {
   });
 }
 
+function profileVideoUrl(value) {
+  if (!activeView() || !/^\/api\/printer\/video-(?:frame\.jpg|stream\.mjpeg)(?:\?|$)/.test(value)) return "";
+  const url = new URL(value, window.location.href);
+  const id = selectedInstance().profile_id;
+  if (url.searchParams.getAll("profile_id").some(value => value !== id)) return "";
+  url.searchParams.set("profile_id", id);
+  return url.pathname + url.search;
+}
+
 function renderCameraPanel(data, options = {}) {
   const screen = data.device_screen || {};
   const connection = screen.connection || {};
@@ -1234,8 +1543,8 @@ function renderCameraPanel(data, options = {}) {
   if (cameraStreamKind) cameraStreamKind.textContent = `stream: ${cameraPanel.stream_kind || "unknown"}`;
   if (cameraProxyState) cameraProxyState.textContent = `proxy: ${cameraPanel.proxy_ready ? "ready" : "not ready"}`;
   if (cameraPlaceholder) {
-    const proxyUrl = cameraPanel.proxy_ready && cameraPanel.proxy_url ? cameraPanel.proxy_url : "";
-    const snapshotUrl = cameraPanel.snapshot_url || camera.snapshot_url || "";
+    const proxyUrl = cameraPanel.proxy_ready ? profileVideoUrl(cameraPanel.proxy_url) : "";
+    const snapshotUrl = profileVideoUrl(cameraPanel.snapshot_url || camera.snapshot_url);
     const imageUrl = snapshotUrl || proxyUrl;
     lastCameraSnapshotPath = snapshotUrl || proxyUrl || lastCameraSnapshotPath;
     const existingStream = cameraPlaceholder.querySelector(".printer-video-stream");
@@ -1329,7 +1638,6 @@ function renderDeviceScreen(data) {
   setBridgePill(mqttPill, "MQTT", connection.mqtt);
   setBridgePill(ftpsPill, "FTPS", connection.transfer);
   setBridgePill(uploadPill, "UPLOAD", actions.can_upload ? "ready" : "blocked");
-  renderFleet(data);
 }
 
 function renderStatus(data) {
@@ -1340,7 +1648,7 @@ function renderStatus(data) {
   lastPrinterProvider = data.provider || lastPrinterProvider;
   setDotState(statusDot, ok ? (mode === "live" ? "busy" : "idle") : "warn");
   renderConnection(connection);
-  if (data.connection && !document.activeElement?.id?.startsWith("printer-connection-")) {
+  if (!connectionDirty && data.connection && !document.activeElement?.id?.startsWith("printer-connection-")) {
     fillConnection(data.connection);
   }
   renderConnectionActionGuidance(data.connection || {}, data.operator_actions || [], data.preprint_gate || {});
@@ -1355,6 +1663,7 @@ function renderStatus(data) {
   }
   renderConfig(data);
   renderDeviceScreen(data);
+  if (mode !== "live" || !ok || data.device_screen?.actions?.can_start_print !== true) setPublishEvidence(false);
   if (statusLabel) {
     const selected = data.selected_printer || {};
     const label = selected.label || data.provider || "printer";
@@ -1374,15 +1683,19 @@ function renderStatus(data) {
 
 async function refreshConnection() {
   const data = await apiJson("/api/printer/connection");
+  connectionDirty = false;
   fillConnection(data.connection || {});
   renderConnection(data.connection || {});
+  syncFleetControls();
   writeLog(data);
   return data;
 }
 
-async function refreshFleet() {
+async function refreshFleet(id = fleetProfileInput.value) {
   const data = await apiJson("/api/printer/fleet");
-  renderFleet(data);
+  renderFleet(data, id);
+  if (!activeView() && fleetReady) resetDeviceView();
+  renderPolicy(data);
   writeLog(data);
   return data;
 }
@@ -1465,18 +1778,30 @@ async function saveProfile() {
 }
 
 async function saveConnection() {
+  if (!activeView() || !fleetReady || fleetEditing || printerOperationLockDepth) return;
+  setPublishEvidence(false);
   setBusy(btnConnectionSave, true);
   setDotState(statusDot, "busy");
   try {
+    const connection = readConnection();
+    if (!connection.host || !connection.serial) throw Error("Enter a host and serial number.");
     const data = await apiJson("/api/printer/connection", {
       method: "POST",
-      body: JSON.stringify(readConnection()),
+      body: JSON.stringify(connection),
     });
+    fleetGeneration++;
+    connectionDirty = false;
+    lastCameraSnapshotPath = "";
+    cameraPlaceholder.replaceChildren();
+    window.ATRPrinterVideoVisibility?.sync(cameraPlaceholder);
     fillConnection(data.connection || {});
     renderConnection(data.connection || {});
-    await refreshStatus("live");
+    await refreshFleet();
+    fleetFeedback("Connection saved. Confirm the station and ActiveCam key, then Verify.");
+    setDotState(statusDot, "idle");
     writeLog(data);
   } catch (err) {
+    fleetFeedback(err.message);
     setDotState(statusDot, "warn");
     writeLog({ ok: false, error: err.message, connection: "redacted" });
   } finally {
@@ -1485,27 +1810,97 @@ async function saveConnection() {
 }
 
 async function saveFleetSelection() {
+  const row = selectedInstance();
+  if (newInstance || fleetEditing || printerOperationLockDepth || connectionDirty || !row?.enabled || row.read_only) return;
+  const profileId = row.profile_id;
+  const policy = fleetField("policy").value;
+  const allowed = Array.from(fleetField("allowed").querySelectorAll("input:checked"), el => el.value);
   setBusy(btnFleetSave, true);
+  resetDeviceView();
   setDotState(statusDot, "busy");
   try {
-    const profileId = fleetProfileInput ? fleetProfileInput.value : "";
     const data = await apiJson("/api/printer/fleet", {
       method: "POST",
-      body: JSON.stringify({ profile_id: profileId }),
+      body: JSON.stringify({profile_id: profileId, policy, allowed_profile_ids: allowed}),
     });
-    renderFleet(data);
-    await refreshConnection();
-    await refreshProfile();
-    await refreshStatus("live");
-    setDotState(statusDot, "idle");
-    writeLog(data);
+    renderFleet(data, profileId);
+    renderPolicy(data);
+    if (!activeView()) throw Error("Printer assignment changed. Reload before continuing.");
+    await loadDeviceView();
   } catch (err) {
     setDotState(statusDot, "warn");
-    writeLog({ ok: false, error: err.message, tool: "printer.fleet" });
+    fleetFeedback(err.message);
+    writeLog({ok: false, error: err.message, tool: "printer.fleet"});
   } finally {
     setBusy(btnFleetSave, false);
   }
 }
+
+function resetDeviceView() {
+  fleetGeneration++;
+  fleetReady = false;
+  connectionDirty = false;
+  printerStatusManualOverride = false;
+  setPublishEvidence(false);
+  lastHttpArtifactUrl = "";
+  lastCameraSnapshotPath = "";
+  lastWritableRemoteDir = "";
+  lastProfile = null;
+  lastPrinterProvider = "";
+  lastMaterialPanel = {};
+  materialPriorityOrder = [];
+  ejectionObjectSizeManuallyEdited = false;
+  renderDeviceScreen({});
+  renderConnection({});
+  gateDetail.textContent = "";
+  cameraPlaceholder.replaceChildren();
+  window.ATRPrinterVideoVisibility?.sync(cameraPlaceholder);
+  fillConnection({});
+  writeLog({});
+  for (const input of [bambuSourcePathInput, bambuArtifactPathInput, autoejectionProofPathInput, bambuPublicBaseUrlInput]) {
+    if (input) input.value = "";
+  }
+  for (const input of [startOperatorConfirmedInput, startGuardianApprovedInput, materialPriorityEnabled]) {
+    if (input) input.checked = false;
+  }
+  if (startDryRunInput) startDryRunInput.checked = true;
+  for (const panel of [spcReadinessLevels, spcReadinessSections, spcNextActions, prestartCheckSteps,
+      materialPriorityState, autoejectionValidationBody, autoejectionProofDetail, spcReadinessDetail, prestartCheckDetail]) {
+    panel.replaceChildren();
+  }
+  for (const summary of [spcReadinessSummary, prestartCheckSummary, autoejectionProofSummary]) summary.textContent = "Not checked";
+  syncFleetControls();
+}
+
+async function loadDeviceView() {
+  if (!activeView()) return;
+  const generation = fleetGeneration;
+  try {
+    await refreshConnection();
+    await refreshProfile();
+    void refreshBedClearStatus();
+    const views = await Promise.all([refreshMaterialPriority(), refreshAutoejectionStatus()]);
+    if (generation !== fleetGeneration) return;
+    if (views.some(view => !view)) throw Error("Could not load printer settings. Reload before continuing.");
+    fleetReady = true;
+    syncFleetControls();
+    await refreshStatus("live", { initial: true });
+    readStartGateOptions();
+  } catch (err) {
+    if (generation !== fleetGeneration) return;
+    setDotState(statusDot, "warn");
+    statusDetail.textContent = err.message;
+    fleetFeedback(err.message);
+    writeLog({ok: false, error: err.message});
+  }
+}
+
+postPrintActionInput?.addEventListener("change", () => {
+  syncPostPrintFields();
+  if (postPrintActionInput.value === "auto_eject" && ["none", ""].includes(autoejectionProviderInput.value)) {
+    autoejectionProviderInput.value = "bambu_gcode_patch";
+  }
+});
 
 async function saveAutoejectionConfig() {
   setBusy(btnAutoejectionConfigSave, true);
@@ -1515,7 +1910,7 @@ async function saveAutoejectionConfig() {
       method: "POST",
       body: JSON.stringify(readAutoejectionConfig()),
     });
-    setDotState(statusDot, data.autoejection && data.autoejection.can_run_test ? "idle" : "warn");
+    setDotState(statusDot, data.autoejection?.can_run_test || data.autoejection?.retained_on_bed ? "idle" : "warn");
     renderAutoejectionStatus(data);
     await refreshStatus("live");
     await refreshAutoejectionStatus();
@@ -1606,30 +2001,26 @@ async function runBambuSweepTestArtifact() {
 }
 
 async function refreshAutoejectionStatus() {
+  const generation = fleetGeneration;
   try {
     const data = await apiJson("/api/printer/autoejection-status");
+    if (generation !== fleetGeneration) return null;
     renderAutoejectionStatus(data);
     return data;
   } catch (err) {
+    if (generation !== fleetGeneration) return null;
     renderAutoejectionStatus({ autoejection: { status: "unknown", provider: "none" }, blockers: [err.message] });
     return null;
   }
 }
 
 async function refreshBedClearStatus() {
+  const generation = fleetGeneration;
   try {
     const data = await apiJson("/api/printer/bed-clear");
-    renderBedClearStatus(data);
-    return data;
-  } catch (err) {
-    renderBedClearStatus({
-      bed_clear: {
-        bed_clear_required: true,
-        bed_clear_verified: false,
-        blocking_code: err.message || "BAMBU_BED_CLEAR_STATUS_UNAVAILABLE",
-      },
-    });
-    return null;
+    if (generation === fleetGeneration) renderBedClearStatus(data);
+  } catch {
+    if (generation === fleetGeneration) renderBedClearStatus({});
   }
 }
 
@@ -1650,8 +2041,8 @@ async function markBedClear(verified, button) {
     setDotState(statusDot, data.blockers && data.blockers.length ? "warn" : "idle");
     if (gateDetail) {
       gateDetail.textContent = verified
-        ? "Bed-clear evidence marked verified by operator. Next Bambu job may proceed if other gates pass."
-        : "Bed-clear evidence marked not clear. Next Bambu job remains blocked.";
+        ? "Bed recorded as clear."
+        : "Bed recorded as not clear.";
     }
     writeLog(data);
   } catch (err) {
@@ -1731,6 +2122,7 @@ async function runUploadPathProbe() {
       gateDetail.textContent = `Upload path probe: ${selected}${candidates ? ` · ${candidates}` : ""}`;
     }
     lastWritableRemoteDir = data.selected_remote_dir || "";
+    if (!lastHttpArtifactUrl) setPublishEvidence(false);
     setBridgePill(ftpsPill, "FTPS", data.ok ? "connected" : "read_only");
     setBridgePill(uploadPill, "UPLOAD", data.ok ? "ready" : "blocked");
     writeLog(data);
@@ -1827,6 +2219,7 @@ async function runBambuAutoejectionPatchArtifact(options = {}) {
 }
 
 async function runHttpArtifactRoute() {
+  setPublishEvidence(false);
   setBusy(btnHttpArtifactRoute, true);
   setDotState(statusDot, "busy");
   try {
@@ -1866,6 +2259,7 @@ async function runHttpArtifactRoute() {
 }
 
 async function runBambuPrestartCheck() {
+  setPublishEvidence(false);
   setBusy(btnBambuPrestartCheck, true);
   setDotState(statusDot, "busy");
   try {
@@ -1883,6 +2277,7 @@ async function runBambuPrestartCheck() {
     }
     const sourceName = sourcePath.split(/[\\/]/).pop()?.replace(/\.(stl|3mf)$/i, "") || "";
     const artifactName = artifactPath.split(/[\\/]/).pop()?.replace(/\.(gcode\.3mf|gcode|3mf)$/i, "") || "";
+    const target = publishTarget();
     const data = await apiJson("/api/printer/bambu-prestart-check", {
       method: "POST",
       body: JSON.stringify({
@@ -1904,8 +2299,9 @@ async function runBambuPrestartCheck() {
     if (data.artifact_url) {
       lastHttpArtifactUrl = data.artifact_url;
     }
-    setDotState(statusDot, data.ready_to_publish ? "idle" : "warn");
+    setDotState(statusDot, publishCheckPassed(data) ? "idle" : "warn");
     renderPrestartCheck(data);
+    setPublishEvidence(publishCheckPassed(data) && Boolean(data.artifact_url), {...target, path:data.artifact_url});
     if (data.device_screen || (data.spc_readiness && data.spc_readiness.device_screen)) {
       renderDeviceScreen(data.spc_readiness || data);
     }
@@ -1923,7 +2319,7 @@ async function runBambuPrestartCheck() {
       const blockers = data.start_gate && Array.isArray(data.start_gate.blockers) && data.start_gate.blockers.length
         ? data.start_gate.blockers.join(", ")
         : "none";
-      gateDetail.textContent = `Pre-start: ready=${Boolean(data.ready_to_publish)} · blockers=${blockers} · no MQTT publish`;
+      gateDetail.textContent = `Pre-start: ready=${publishCheckPassed(data)} · blockers=${blockers} · no MQTT publish`;
     }
     writeLog(data);
   } catch (err) {
@@ -1966,11 +2362,13 @@ async function runStartCommandDraft() {
 }
 
 async function runStartGateCheck() {
+  setPublishEvidence(false);
   setBusy(btnStartGate, true);
   setDotState(statusDot, "busy");
   try {
     const baseDir = lastWritableRemoteDir || "cache";
     const defaultRemote = lastHttpArtifactUrl || `${baseDir}/specimen.gcode.3mf`.replace(/^\/+/, "");
+    const target = publishTarget();
     const data = await apiJson("/api/printer/start-gate", {
       method: "POST",
       body: JSON.stringify({
@@ -1981,6 +2379,7 @@ async function runStartGateCheck() {
         ...readStartGateOptions(),
       }),
     });
+    setPublishEvidence(publishCheckPassed(data), target);
     setDotState(statusDot, data.ready_to_publish ? "idle" : "warn");
     if (gateDetail) {
       const blockers = Array.isArray(data.blockers) && data.blockers.length ? data.blockers.join(", ") : "none";
@@ -1996,9 +2395,14 @@ async function runStartGateCheck() {
 }
 
 async function runStartPublish() {
+  if (btnStartPublish.disabled || checkedPublishTarget !== JSON.stringify(publishTarget())) {
+    setPublishEvidence(false);
+    return;
+  }
   if (!window.confirm("This can send the Bambu project_file start command if every gate is ready. Continue?")) {
     return;
   }
+  setPublishEvidence(false);
   setBusy(btnStartPublish, true);
   setDotState(statusDot, "busy");
   try {
@@ -2095,6 +2499,8 @@ if (btnHttpArtifactRoute) btnHttpArtifactRoute.addEventListener("click", () => r
 if (btnBambuPrestartCheck) btnBambuPrestartCheck.addEventListener("click", () => runBambuPrestartCheck());
 if (btnStartCommandDraft) btnStartCommandDraft.addEventListener("click", () => runStartCommandDraft());
 if (btnStartGate) btnStartGate.addEventListener("click", () => runStartGateCheck());
+if (materialInput) materialInput.addEventListener("input", () => setPublishEvidence(false));
+if (fleetProfileInput) fleetProfileInput.addEventListener("change", () => setPublishEvidence(false));
 if (btnStartPublish) btnStartPublish.addEventListener("click", () => runStartPublish());
 if (btnSpcReadiness) btnSpcReadiness.addEventListener("click", () => runSpcReadiness());
 if (btnOpenLive) btnOpenLive.addEventListener("click", openLiveGui);
@@ -2147,15 +2553,10 @@ if (slowFirstLayerInput) {
   if (input) input.addEventListener("change", readStartGateOptions);
 });
 
-refreshFleet()
-  .then(() => refreshConnection())
-  .then(() => refreshProfile())
-  .then(() => refreshMaterialPriority())
-  .then(() => refreshStatus("live", { initial: true }))
-  .then(() => refreshAutoejectionStatus())
-  .then(() => refreshBedClearStatus())
-  .then(() => readStartGateOptions())
+refreshFleet(new URLSearchParams(window.location.search).get("profile_id"))
+  .then(() => loadDeviceView())
   .catch((err) => {
     setDotState(statusDot, "warn");
+    fleetFeedback(err.message);
     writeLog({ ok: false, error: err.message });
   });

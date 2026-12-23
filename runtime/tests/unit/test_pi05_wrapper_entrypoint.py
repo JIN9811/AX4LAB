@@ -8,7 +8,7 @@ import pytest
 
 
 @pytest.mark.parametrize("override", [None, "/tmp/atr-fixture/custom_rtc.py"])
-def test_pi05_wrapper_resolves_user_home_and_explicit_entrypoint(monkeypatch, tmp_path, override):
+def test_pi05_wrapper_requires_an_explicit_entrypoint(monkeypatch, tmp_path, override):
     calls = []
     for module_name, installer in (
         ("scripts.lerobot_live_depth_observation_patch", "install_live_depth_observation_patch"),
@@ -30,7 +30,10 @@ def test_pi05_wrapper_resolves_user_home_and_explicit_entrypoint(monkeypatch, tm
     execute = runpy.run_path
     monkeypatch.setattr(runpy, "run_path", lambda path, **kwargs: calls.append((path, kwargs)))
 
-    execute("scripts/lerobot_pi05_rollout_wrapper.py", run_name="__main__")
-
-    expected = override or str(tmp_path / "lerobot_pi05/examples/rtc/eval_with_real_robot.py")
-    assert calls == [(expected, {"run_name": "__main__"})]
+    if override is None:
+        with pytest.raises(ValueError, match="Configure ATR_PI05_RTC_SCRIPT"):
+            execute("scripts/lerobot_pi05_rollout_wrapper.py", run_name="__main__")
+        assert not calls
+    else:
+        execute("scripts/lerobot_pi05_rollout_wrapper.py", run_name="__main__")
+        assert calls == [(override, {"run_name": "__main__"})]

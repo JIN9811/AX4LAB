@@ -1,6 +1,6 @@
 # QM100T model
 
-Open **Device Bridge → Serial Communication → Qmesys QM100T → 3D model**.
+Open **Device Workspaces → Serial Communication → Qmesys QM100T → 3D model**.
 The model and its dependencies are bundled with AX4LAB; a standalone preview
 server or external CDN is not required. The back link preserves the selected
 profile. Without a profile, `/serial/modules/qm_indicator/views/model` opens a manual preview.
@@ -11,12 +11,12 @@ crosshead. Indicator cable/connectors and exterior front/right stickers are
 omitted as requested. Base width/depth are 920/750 mm, deck height 531 mm,
 overall height 1910 mm, column widths/clearance 205/472/205 mm. Frame depth
 placement is front 120 / column 320 / rear 310 mm.
-The initial compression platen contact gap is 30 mm, as measured by the operator.
+The standalone model opens with a **30 mm** manual gap. Fresh readings from a bound profile can update that display using the separate installed reference below.
 
 ## Serial data path
 
 `/serial/modules/qm_indicator/views/model?profile_id=<QM100T profile id>` reads
-`GET /api/serial/profiles/<id>/latest` every 500 ms while visible. It reuses the
+`GET /api/serial/profiles/<id>/latest` while visible, targeting one request every 100 ms without overlapping requests. A slow response can reduce that rate. It reuses the
 communication workspace's server session. Opening the page never connects a
 port, sends a measurement request, starts recording or controls equipment.
 Connect/disconnect remains in the communication workspace.
@@ -36,13 +36,13 @@ Network errors clear the current sample. The latest snapshot is available as
 
 ## Operator calibration
 
-Edit `runtime/device_bridges/serial_communication/modules/qm_indicator/views/model/calibration.mjs`:
+The [bundled display calibration](../../runtime/device_bridges/serial_communication/modules/qm_indicator/views/model/calibration.mjs) uses the 30 November 2026 workcell reference.
 
 ```js
 export const calibration = Object.freeze({
   channel: 'disp2',          // Installed indicator's position channel.
-  referenceAbsMm: 677.8,     // Absolute displacement at the reference pose.
-  referenceGapMm: 30,       // Measured compression gap at that same pose.
+  referenceAbsMm: 314.46,     // Absolute displacement at the reference pose.
+  referenceGapMm: 367,       // Measured compression gap at that same pose.
 });
 ```
 
@@ -53,15 +53,9 @@ with the upper tensile fixture. The prepared mapping is therefore:
 
 `gap_mm = referenceGapMm - (abs(displacement_mm) - referenceAbsMm)`
 
-The installed workcell uses the operator-reported 30 mm gap and 677.8 mm
-reference. On 2026-11-09 the live frame showed DISP1=1.93 mm and DISP2=677.8 mm,
-identifying DISP2 as the reference channel. The mapping is
-`707.8 - abs(DISP2_mm)`; a 10 mm increase reduces the gap to 20 mm.
-This is this workcell's display reference, not a manufacturer calibration.
-Update it if the indicator datum or fixtures change; opening/reconnecting never
-auto-zeros the mapping.
-Only finite numeric readings whose decoded unit is `mm` are used. No zeroing or
-calibration command is sent to the indicator; displayed raw readings are retained.
+At `|DISP2| = 314.46 mm` the displayed gap is **367 mm**. The mapping is `681.46 − |DISP2|` in millimetres. Increasing the absolute reading by 10 mm reduces the displayed gap to 357 mm. The manual opening pose and this serial reference serve different purposes.
+
+The reference belongs to the installed fixture. It does not calibrate the instrument. Verify the datum before interpreting a different mounting arrangement. Reconnecting leaves the reference unchanged. The preview sends no zero or calibration command.
 
 Only connected, non-stale samples marked valid with a valid checksum reach the
 function. Its result must be a finite number inside the model's 0–740 mm range;
@@ -76,22 +70,9 @@ or out-of-range input. Refresh the page after changing the calibration module.
 
 ## Full workcell entry
 
-Open **Device Bridge → Serial Communication Bridge → Qmesys QM100T →
-전체 모델 · 로봇 + UTM**. The standalone 3D model also links to this view.
-The module-owned page `/serial/modules/qm_indicator/views/workcell` embeds the
-local read-only MoveIt workcell viewer at `http://127.0.0.1:8878/` and preserves
-`profile_id`. Shared navigation discovers it from the QM module descriptor.
-Use **Refresh modules** if AX4LAB was running before the new view was installed;
-no device session restart is needed.
+In **Device Workspaces → Serial Communication → Qmesys QM100T**, choose **전체 모델 · 로봇 + UTM** or follow the full-workcell link in the standalone model. The [module entry](../../runtime/device_bridges/serial_communication/modules/qm_indicator/views/workcell/index.html) redirects to `/static/virtual-lab.html#scene` with the profile query preserved.
 
-The workcell viewer runs from the actual `rebot-vr-moveit` workspace with
-`python3 tools/workcell_preview.py` (after `tools/export_workcell_preview.py`
-has generated its local assets). Unlike the bundled UTM-only view, this full
-workcell requires that local viewer service and the robot assets. It does not
-start hardware processes. Without robot feedback the arms display SRDF home;
-fresh robot feedback supplies joint coordinates. The QM source uses the same
-existing AX4LAB serial profile. **시리얼 위치 보정** allows per-profile local
-overrides, release to manual control, and restore of the installed reference.
+**Scene** uses the separate local viewer at port 8795 on the browser host. **UTM** returns to the instrument model using the local AX4LAB address on port 7861. **Progress** shows recorded specimen history and curves. A missing viewer service affects the 3D scene. Use the [Progress guide](gui.md#virtual-lab) to check recorded data without the scene.
 
 ## Assets
 
@@ -116,4 +97,4 @@ manual PDF, live readings or local profile files are included.
 Third-party credits travel with the bundle: Three.js (MIT, `vendor/THREE-LICENSE.txt`)
 and the emergency-stop cap/collar by Henrique Enzweiler from FreeCAD-library
 (CC BY 3.0, `assets/emergency-stop/ATTRIBUTION.md`). The source model was finalized
-on 2026-11-09; the current 30 mm pose is retained in the viewer and exports.
+on 2026-11-09; the manual 30 mm pose is retained in the viewer and exports.

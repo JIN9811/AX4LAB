@@ -37,6 +37,13 @@ async def parity(geometry, root, paths):
     from workspaces.design.api import create_router
     from workspaces.design.service import DesignService
 
+    class ReachedHandoff(RuntimeError):
+        """A complete process profile can pass preflight without slicing."""
+
+        def __init__(self, payload):
+            super().__init__("Offline check ended before creating the handoff")
+            self.payload = payload
+
     class GeometryOnlyRegistry(ToolRegistry):
         def __init__(self):
             super().__init__()
@@ -44,6 +51,10 @@ async def parity(geometry, root, paths):
             register_mock_tools(self)
 
         def call(self, name, payload=None):
+            if name == "artifact.create_specimen_handoff":
+                # Record the request at the boundary. Neither the handoff tool
+                # nor any printer or slicer is allowed to execute here.
+                raise ReachedHandoff(payload)
             if name not in ALLOWED:
                 raise RuntimeError('Hardware/slicing denied BEFORE dispatch: ' + name)
             self.calls.append(name)
@@ -99,21 +110,57 @@ async def parity(geometry, root, paths):
         state.current_experiment_spec = deepcopy(spec)
         state.stage = Stage.SPECIMEN
         before = len(tools.calls)
-        prepared = await SPECIMEN_MODULE.factory().run(state, ctx)
+        try:
+            prepared = await SPECIMEN_MODULE.factory().run(state, ctx)
+        except ReachedHandoff as boundary:
+            assert boundary.payload['run_id'] == state.run_id
+            assert boundary.payload['geometry_result']['stl_path'] == spec['geometry_result']['stl_path']
+            manufacturing = boundary.payload['manufacturability_result']
+            assert manufacturing['ok'] and manufacturing['manufacturability_status'] == 'pass'
+            assert manufacturing['printing_requirements']['printable'] is None
+            stopped = 'artifact.create_specimen_handoff'
+        else:
+            assert not prepared.success and prepared.data['failure_code'] == 'MANUFACTURABILITY_REJECTED'
+            manufacturing = prepared.data['specimen_result']['manufacturability']
+            assert not manufacturing['ok'] and manufacturing['manufacturability_status'] == 'review_required'
+            stopped = 'process_review'
         assert tools.calls[before:] == ['geometry.check_mesh_quality', 'geometry.check_manufacturability']
-        assert not prepared.success and prepared.data['failure_code'] == 'MANUFACTURABILITY_REJECTED'
-        status = prepared.data['specimen_result']['manufacturability']['manufacturability_status']
-        assert status == 'review_required'
-        write_json(root/'fabrication-report.json', prepared.data['fabrication_report'])
+        assert manufacturing['printing_requirements']['geometry_sha256'] == api_hash
+        status = manufacturing['manufacturability_status']
+        write_json(root/'fabrication-report.json', manufacturing)
         write_json(root/'tool-calls.json', tools.calls)
         return dict(geometry_id=geometry, ok=True, accepted_job_id=accepted_id,
             api_stl_sha256=api_hash, agent_stl_sha256=agent_hash,
             api_request_sha256=job['receipt']['request_sha256'],
             agent_request_sha256=spec['geometry_receipt']['request_sha256'],
             source_fingerprint=job['receipt']['source_fingerprint'],
-            specimen_reused=True, manufacturing_status=status, seconds=time.monotonic()-started)
+            specimen_reused=True, manufacturing_status=status, stopped_before=stopped,
+            slice_verified=False, seconds=time.monotonic()-started)
     finally:
         service.shutdown()
+
+
+def run_regressions(root: Path, runtime: Path, timeout_s: int | None):
+    """Keep node IDs and completed tests even if the caller requests a time limit."""
+    suites = ['tests/unit/test_design_geometry_families.py',
+              'tests/unit/test_design_geometry_contract.py',
+              'tests/unit/test_design_geometry_legacy.py',
+              'tests/unit/test_serial_catalog_profiles.py', 'tests/unit/test_serial_distribution.py',
+              'tests/unit/test_workspace_catalog.py', 'tests/unit/test_serial_protocols.py']
+    command = [sys.executable, '-m', 'pytest', *suites, '-v', '--tb=short',
+               '--basetemp', str(root/'numerical-tests'), '--junitxml', str(root/'regressions.xml')]
+
+    started = time.monotonic()
+    with (root/'regressions.log').open('w', encoding='utf-8') as log:
+        try:
+            run = subprocess.run(command, cwd=runtime, stdout=log, stderr=subprocess.STDOUT,
+                env={**os.environ, 'PYTHONPATH': str(runtime), 'PYTHONUNBUFFERED': '1'}, timeout=timeout_s)
+            code = run.returncode
+            status = 'failed' if code else 'passed'
+        except subprocess.TimeoutExpired:
+            code, status = 124, 'timed_out'
+    return {'command': command, 'returncode': code, 'status': status,
+            'timeout_s': timeout_s, 'seconds': round(time.monotonic() - started, 3)}
 
 
 def main():
@@ -122,7 +169,11 @@ def main():
     parser.add_argument('--parity', nargs='+', choices=['schwarz_p', 'spinodoid', 'simple_cubic'],
                         default=['schwarz_p', 'spinodoid', 'simple_cubic'])
     parser.add_argument('--skip-regressions', action='store_true')
+    parser.add_argument('--regression-timeout', type=int, metavar='SECONDS',
+                        help='Optional wall time for the numerical regression suite.')
     args = parser.parse_args()
+    if args.regression_timeout is not None and args.regression_timeout <= 0:
+        parser.error('--regression-timeout must be positive')
     root = args.output_root.absolute()
     if root.exists() or any(p.is_symlink() for p in (root, *root.parents)):
         parser.error('--output-root must be a new, non-symlink directory')
@@ -157,25 +208,13 @@ def main():
     finally:
         compute_pool.close_compute_pool()
     if not args.skip_regressions:
-        suites = ['tests/unit/test_design_geometry_families.py',
-                  'tests/unit/test_design_geometry_contract.py',
-                  'tests/unit/test_design_geometry_legacy.py',
-                  'tests/unit/test_serial_catalog_profiles.py', 'tests/unit/test_serial_distribution.py',
-                  'tests/unit/test_workspace_catalog.py', 'tests/unit/test_serial_protocols.py']
-        command = [sys.executable, '-m', 'pytest', *suites, '-q', '--tb=short',
-                   '--basetemp', str(root/'numerical-tests'), '--junitxml', str(root/'regressions.xml')]
-        with (root/'regressions.log').open('w') as log:
-            try:
-                run = subprocess.run(command, cwd=runtime, stdout=log, stderr=subprocess.STDOUT,
-                    env={**os.environ, 'PYTHONPATH':str(runtime)}, timeout=300)
-                code = run.returncode
-            except subprocess.TimeoutExpired:
-                code = 124
-        summary['regressions'].append({'command':command, 'returncode':code})
-        if code:
-            summary['failures'].append({'case':'regressions', 'returncode':code,
-                                        'details':str(root/'regressions.log')})
-        print('Regression exit: ' + str(code), flush=True)
+        print('Starting numerical regressions. Progress in ' + str(root/'regressions.log'), flush=True)
+        result = run_regressions(root, runtime, args.regression_timeout)
+        summary['regressions'].append(result)
+        if result['returncode']:
+            summary['failures'].append({'case': 'regressions', 'status': result['status'],
+                                        'returncode': result['returncode'], 'details': str(root/'regressions.log')})
+        print('Regression exit: ' + str(result['returncode']) + ' (' + result['status'] + ')', flush=True)
     write_json(root/'summary.json', summary)
     return bool(summary['failures'])
 

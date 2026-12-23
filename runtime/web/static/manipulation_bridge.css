@@ -64,9 +64,23 @@
 }
 .service-health[data-connected=true]::before { background: var(--ax-ok); }
 .service-health[data-warning=true]::before { background: var(--ax-warn); }
-#manipulation-operations-tab .service-line .button-row { margin: 0; }
+#manipulation-operations-tab .service-line .button-row:not(:empty) {
+  display: grid;
+  grid-template-columns: repeat(4, 68px);
+  margin: 0;
+}
 .service-line .btn { min-width: 68px; font-size: 13px; }
 .service-line [data-action=stop] { color: var(--ax-error); }
+.rs-can { border-bottom: 1px solid var(--ax-line); padding-bottom: 12px; }
+.rs-can-heading, .rs-can-controls {
+  display: flex; gap: 12px; align-items: center; flex-wrap: wrap;
+}
+.rs-can-heading { margin-bottom: 8px; }
+.rs-can-heading strong { font-weight: 600; }
+.rs-can-controls label { flex: 1 1 235px; }
+.rs-can-controls select { width: 100%; }
+.rs-can-controls .hint, #manipulation-operations-tab .rs-can-controls .button-row { margin: 0; }
+.rs-can .binding-preview { margin-top: 8px; }
 #manipulation-operations-tab .task-picker { flex: 1 1 320px; max-width: 490px; }
 #manipulation-operations-tab [data-task-list] { width: 100%; min-width: 0; }
 .binding-preview { color: var(--muted); font-size: 13px; }
@@ -100,8 +114,10 @@
   #manipulation-operations-tab [data-manipulation-workspaces] { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); align-items: stretch; }
   #manipulation-operations-tab [data-manipulation-workspaces] a { font-size: 12px; padding: 6px 4px; }
   #manipulation-operations-tab .task-picker { max-width: 100%; }
-  #manipulation-operations-tab .service-line .button-row:not(:empty) { display: flex; flex-direction: row; gap: 6px; }
-  #manipulation-operations-tab .service-line .button-row .btn { width: auto; flex: 1 1 58px; }
+  #manipulation-operations-tab .rs-can-controls .button-row {
+    display: grid; grid-template-columns: 1fr 1fr; width: 100%;
+  }
+  #manipulation-operations-tab .service-line .button-row:not(:empty) { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
   #manipulation-operations-tab .panel-title-row > .btn { width: auto; }
   .lerobot-page label { grid-template-columns: minmax(0,1fr); overflow-wrap: anywhere; }
   .lerobot-page :is(input,textarea,select) { min-width: 0; }
@@ -111,7 +127,7 @@
   #profile-execution .lerobot-control-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
   #profile-execution label:has(:is(select,[type=checkbox],#lerobot-device-input)) { grid-column: 1/-1; }
   #manipulation-operations-tab [data-task-list] { font-size: 13px; padding-inline: 6px; }
-  .service-line .btn { min-width: 60px; padding-inline: 9px; }
+  .service-line .btn { min-width: 0; padding-inline: 4px; }
   .lerobot-page .lerobot-control-grid { grid-template-columns: minmax(0,1fr); }
 }
 
@@ -121,3 +137,17 @@
 @media (max-width: 760px) {
   #task-selection:not(:empty) { display: block; margin-bottom: 4px; overflow-wrap: anywhere; color: var(--ax-hover); font-size: 13px; font-weight: 600; }
 }
+
+.lerobot-page [hidden], .lerobot-page .bridge-details.other-workspace :is(.status-head, #lerobot-status-label, .gate-state, .bridge-info p) { display: none !important; }
+#workspace-summary { display: block; font-weight: 600; color: var(--primary); }
+.bridge-details.other-workspace summary::after { content: "Details"; font-size: .8rem; color: var(--muted); }
+.bridge-details.other-workspace:not(:has(#workspace-evidence:not([hidden]))) summary::after { content: none; }
+.lerobot-page :is(.hint, .workflow-evidence, .service-line) { overflow-wrap: anywhere; }
+.lerobot-page .hint:empty { display: none; }
+.lerobot-page .workflow-evidence { margin: 8px 0; background: var(--ax-soft); color: var(--ax-ink); border-left: 3px solid var(--primary); padding: 8px 12px; font-size: .85rem; line-height: 1.5; white-space: pre-line; }
+.lerobot-page .workflow-evidence:empty { display: none; }
+.lerobot-page [data-console-options] { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; grid-column: 1/-1; }
+.lerobot-page .service-line:focus, .lerobot-page h2:focus-visible { outline: 2px solid var(--ax-focus); outline-offset: 2px; }
+.lerobot-page .service-line { scroll-margin: 6rem; }
+.lerobot-page .lerobot-quick-nav a.rebot-hidden { display: none; }
+.lerobot-page .btn:disabled { opacity: .55; cursor: not-allowed; }

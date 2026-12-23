@@ -1,0 +1,1262 @@
+{
+  "capture_date": "2026-12-22",
+  "captured_at": "2026-12-22",
+  "source_commit": "d6df0507f3864c7381b235cff3c02dd382a7ff31",
+  "purpose": "Documentation of the AX4LAB user interface. No hardware or scientific validation.",
+  "viewport": {
+    "width": 1920,
+    "height": 1080,
+    "device_scale_factor": 1,
+    "full_page": false
+  },
+  "browser": "Chromium 153.0.8010.12 via Playwright 1.63.0, headless, en-US, reduced motion",
+  "capture_method": "Application routes in a network-isolated local browser. These are unedited viewport PNGs. Forms, dialogs and tabs show their UI state at the time of capture.",
+  "safety": {
+    "configuration_saved": false,
+    "experiments_started": false,
+    "robot_motion_started": false,
+    "printer_jobs_started": false,
+    "camera_captures_started": false,
+    "ros_commands_started": false,
+    "production_server_restarted": false,
+    "request_guard": "Only the private test server was reachable. Browser writes, desktop controls and device streams were blocked. The route allowlist included local queries, the experiment rehearsal and design preview.",
+    "privacy": "Credential fields were cleared. Private IP addresses, local paths and serial numbers were masked in the browser where detected. No saved values were edited."
+  },
+  "fixtures": {
+    "design": {
+      "description": "The installed Airless Tire Designer generated an STL with the CPU worker. The unit cell and tire layout refer to the same input request as the loaded STL. Physical printability, strength and wall thickness were not tested.",
+      "request_sha256": "3f6efe96ad8c779407f3d68caa367c46d87fddd31a5f13876703e2332fd3e17b",
+      "stl_sha256": "579d1b8199f8e94b6bd1a826841529893b2ba0f7768c6e62aefa78987425d27d",
+      "triangles": 1885104
+    },
+    "draft": {
+      "description": "Saved Gyroid 50 mm planning inputs loaded as an editable ORC draft, then reopened in a new isolated process. The local integration fixture uses a versioned Gyroid • compression graph with 19 nodes and 73 edges. No approvals or results were copied. The library dialog shows eight specimens (four LHS and four BO), two printers and one saved setup. The comparison name is typed but unsaved."
+    },
+    "lab": {
+      "description": "Virtual Lab Progress with the archived workcell ledger. All 20 TEST cycles have an accepted synthetic score. The first specimen was supplied. The other 19 have archived design images.",
+      "run_id": "20261222_180049_KST_planning_55d4daea",
+      "parser": {
+        "file": "runtime/app/virtual_lab_progress.py",
+        "sha256": "1dda8f47cea6ecbdd3c51f54c34799b8f65279b032822760f21e59786bd7b530"
+      },
+      "workcell_sha256": "80570b00bac418aa9c112e215e437fd79b3866c90f30779087af97753ba36692",
+      "specimen_id": "specimen-cand-17-01-gyroid-bf9633c4",
+      "cycle": 17,
+      "evidence_helper": {
+        "file": "runtime/app/virtual_lab_evidence.py",
+        "sha256": "615fece4571101829a7cf48deae25a20a6c3ed420aacbdeb7728e089177f8771"
+      },
+      "clearance": {
+        "simulated_confirmed_cycles": 20,
+        "physical_releases": 0,
+        "station": "회수·폐기",
+        "station_status": "가상 비움 확인",
+        "context": "가상 UTM 비움 확인"
+      },
+      "loop_index": 16,
+      "event_count": 22,
+      "preview_count": 19,
+      "accepted_score_count": 20,
+      "displayed_observation": {
+        "cycle": 17,
+        "specimen_id": "specimen-cand-17-01-gyroid-bf9633c4",
+        "score": 0.065398613,
+        "observation": "20261222_180049_KST_planning_55d4daea:E-1fa61181e7caf7cc:loop-16:analysis",
+        "analysis_sha256": "1e257cbff98e6c5fb794fa8ccc04be677f0404154b375696e9f908830aed8846",
+        "bo_sha256": "9566a97d83820787a5aed3ef927368253f5032b7de4fd9f6a17f62290b79e029",
+        "image_sha256": "2a43657f1426c4542c7fb3664a5987f03621f3bce5e31e65a3f71fd8b40c9069",
+        "preview": "runtime/loops/loop-000017/design_agent/attempt-000001/files/2a43657f1426c4542c7fb3664a5987f03621f3bce5e31e65a3f71fd8b40c9069_viewer_capture.png",
+        "attempt": 1,
+        "design_sha256": "58dc7b01c7f81652fa5f429bd5234e8cedf70d5dbad0c0052086b01c66bd1347",
+        "metric": "specific_energy_absorption_J_per_g",
+        "unit": "J/g",
+        "fidelity": "synthetic",
+        "display": "셀 크기 9.69411 mm · 벽 두께 0.601403 mm · 가상 평가값 0.0653986 J/g · BO 후보 선정 · 앞 회차와 같은 가상 곡선 · 형상 성능 비교 불가"
+      },
+      "curve_reuse": {
+        "cycles": 20,
+        "unique_source_csv_files_by_sha256": 1,
+        "source_csv_sha256": "1a087285fca94df421fa2e492f46408509dccba63751bae554f710d11611371f",
+        "source_csv_bytes": 2654,
+        "repeat_flags": 19,
+        "first_flagged_cycle": 2,
+        "last_flagged_cycle": 20,
+        "test_observation": "All 20 original simulator exports contain identical CSV bytes. The scores cannot establish performance differences between shapes.",
+        "display": "앞 회차와 같은 가상 곡선 · 형상 성능 비교 불가"
+      }
+    },
+    "replay": {
+      "description": "A private RunReviewRecorder archive was reconstructed for this illustration from BO and Guardian input checkpoints in cycles 1, 2, 8, 12 and 20 of the retained simulation. It contains ten points. This is a read-only inspection, with no playback of equipment commands.",
+      "run_id": "20261222_180049_KST_planning_55d4daea",
+      "retained_points": [
+        {
+          "point": "000001",
+          "path": "runtime/loops/loop-000001/bo_agent/attempt-000001/input.json",
+          "sha256": "65c9a9f31cc48bc61c98f19e8e1b7ce6144c5623798442078c34ec59bbc1fee7",
+          "started_at": "2026-12-22T09:01:10.349177+00:00"
+        },
+        {
+          "point": "000002",
+          "path": "runtime/loops/loop-000001/guardian_agent/attempt-000001/input.json",
+          "sha256": "4540674341b76e28658bc140434d096246c1eaf7c6773bf84ad0a446effe561f",
+          "started_at": "2026-12-22T09:01:11.602006+00:00"
+        },
+        {
+          "point": "000003",
+          "path": "runtime/loops/loop-000002/bo_agent/attempt-000001/input.json",
+          "sha256": "34723e735b73789ae49e8406c5bbe2678d576ce505dddf113ff352ab2f8909a3",
+          "started_at": "2026-12-22T09:03:18.944581+00:00"
+        },
+        {
+          "point": "000004",
+          "path": "runtime/loops/loop-000002/guardian_agent/attempt-000001/input.json",
+          "sha256": "6a7e2c892b43e297fb19c6010ffb9387fc7a965ee670fcd466a7cbac3956bedd",
+          "started_at": "2026-12-22T09:03:19.682617+00:00"
+        },
+        {
+          "point": "000005",
+          "path": "runtime/loops/loop-000008/bo_agent/attempt-000001/input.json",
+          "sha256": "9631b58a340493ac9b1e4129496fe18ff6c9d974e6579961192296ee33c16ea4",
+          "started_at": "2026-12-22T09:08:16.709485+00:00"
+        },
+        {
+          "point": "000006",
+          "path": "runtime/loops/loop-000008/guardian_agent/attempt-000001/input.json",
+          "sha256": "1568ce49750cc23ed6bceedf5bc32c02526ad3f22064e40692f6f7734248c897",
+          "started_at": "2026-12-22T09:08:22.559385+00:00"
+        },
+        {
+          "point": "000007",
+          "path": "runtime/loops/loop-000012/bo_agent/attempt-000001/input.json",
+          "sha256": "bd89c516d3d0e4e274aa45227ecea57b200efd28cbdb699ea2a3d07e37a9a5e4",
+          "started_at": "2026-12-22T09:12:37.361940+00:00"
+        },
+        {
+          "point": "000008",
+          "path": "runtime/loops/loop-000012/guardian_agent/attempt-000001/input.json",
+          "sha256": "7bc7fc1d64afd7ffe22909a9220f468cfe10ae42a08d66d0a3dad8268ba1bdb3",
+          "started_at": "2026-12-22T09:12:41.650553+00:00"
+        },
+        {
+          "point": "000009",
+          "path": "runtime/loops/loop-000020/bo_agent/attempt-000001/input.json",
+          "sha256": "fc4362dbc5324e57c30949948fcf7be46935384762cde57d9ce2f3e45a0ec68d",
+          "started_at": "2026-12-22T09:28:39.211536+00:00"
+        },
+        {
+          "point": "000010",
+          "path": "runtime/loops/loop-000020/guardian_agent/attempt-000001/input.json",
+          "sha256": "2083cfd676b7b638b93fde163b57ef8d7d3b6852dbe430c98558fb4110a99709",
+          "started_at": "2026-12-22T09:28:46.630671+00:00"
+        }
+      ]
+    },
+    "short": {
+      "description": "Retained three-cycle TEST simulation at entry to the third Guardian step. The specimen images and model previews are from this run. Measurements and device events are simulated. No experiment was resumed. The paused header counts two completed cycles. The selected specimen and reports are from the third. The original archive flags some attempted snapshots as incomplete. Only files whose previews loaded were used for the illustrations.",
+      "run_id": "20261222_205044_KST_test_9db8c196",
+      "state_checkpoint": "runtime/loops/loop-000003/guardian_agent/attempt-000001/input.json",
+      "checkpoint_sha256": "a4d306d0a7a3505b38dc1dc19513c4777592e868444360ee441048d8bd0932ee",
+      "specimen_previews": [
+        {
+          "path": "specimens/specimen-cand-1-01-gyroid-1fe17357/viewer_capture.png",
+          "sha256": "a434191b620e0e0053cfd4d8069a42e4337b7490b31c78fbb5c96c6851997994"
+        },
+        {
+          "path": "specimens/specimen-cand-2-01-gyroid-4386c48b/viewer_capture.png",
+          "sha256": "d3316b03f5074b5cdac53871d1b00a00b320f6ab46b69002bebb91e59049d908"
+        },
+        {
+          "path": "specimens/specimen-cand-3-01-gyroid-8efe2e57/viewer_capture.png",
+          "sha256": "d5ed9db3fdc2c49a7e0bb4d086129e3bcba1d06fb413d1392d1e98d8d756cd5c"
+        }
+      ],
+      "read_cache": "Successful GET responses for immutable session data were cached in the private test server during Live captures.",
+      "capture_state": "Isolated process, paused at a retained TEST checkpoint. The run was not activated.",
+      "event_window": {
+        "checkpoint_kst": "2026-12-22T20:57:56.438512+09:00",
+        "checkpoint": "Entry to Guardian, before the decision on cycle 3. TEST simulation. These counts are local to this event window.",
+        "retained_structured_events": 180,
+        "entries_seen": [
+          180,
+          181
+        ],
+        "events_flagged": 4,
+        "open": 2,
+        "unconfirmed": 0,
+        "unread": 2,
+        "resolved": 0,
+        "other_open_incidents": 4,
+        "chip": "2 warn"
+      }
+    },
+    "test": {
+      "description": "Retained test run with 20 cycles. The first specimen was supplied. Later geometry came from the design engine. Equipment, transfers and measurements were simulated. Live shows the state at entry to the twentieth Guardian step, with its retained transcript and events. No experiment was resumed.",
+      "run_id": "20261222_180049_KST_planning_55d4daea",
+      "fixture_tree": "f5ed107e0f2b78060f05e4610416ad487bd9afeb",
+      "state_checkpoint": "runtime/loops/loop-000020/guardian_agent/attempt-000001/input.json",
+      "checkpoint_sha256": "2083cfd676b7b638b93fde163b57ef8d7d3b6852dbe430c98558fb4110a99709",
+      "read_cache": "Successful GET responses for immutable session data were cached in the private test server during Live captures.",
+      "capture_state": "Isolated process, paused at a retained TEST checkpoint. The run was not activated.",
+      "design_evidence": {
+        "specimen_count": 20,
+        "preview_count": 19,
+        "first_specimen": "specimen-cand-series-1-gyroid-acd422de",
+        "first_preview": null,
+        "description": "The Design report is scrolled to the first specimen. The supplied geometry has no preview. Each remaining preview was matched by SHA-256 to its design attempt. The 20 scores were matched to accepted synthetic BO observations."
+      },
+      "event_window": {
+        "checkpoint_kst": "2026-12-22T18:28:46.630671+09:00",
+        "checkpoint": "Entry to Guardian, before the decision on cycle 20. TEST simulation. These counts are local to this event window.",
+        "retained_structured_events": 180,
+        "entries_seen": [
+          242,
+          243
+        ],
+        "events_flagged": 14,
+        "open": 2,
+        "unconfirmed": 10,
+        "unread": 12,
+        "resolved": 0,
+        "other_open_incidents": 4,
+        "chip": "12 warn",
+        "shown_unread_cards": 8,
+        "remaining_unread_after_marking_first_eight_read": 4,
+        "warning_count_after_reading": 12,
+        "display_order": "Newest first. Mark Read affects the local view only. The screenshot precedes the read test."
+      }
+    },
+    "workspace": {
+      "description": "Isolated application with packaged workspaces, simulated inference endpoints and no connected hardware. Device status is shown as reported. The Main and LLM Connections examples show the packaged API address with no key registered. The local model names and addresses are test fixtures, not connection instructions."
+    }
+  },
+  "source_overlays": {
+    "live_design": {
+      "description": "Live Design distinguishes generated specimens, available previews and synthetic performance. Script hashes were checked against the bytes served to the browser. The report also uses the updated warning summary and responsive Mission Input, Candidate Comparison and Active Handoff layouts.",
+      "files": [
+        {
+          "file": "runtime/app/control/events.py",
+          "sha256": "fb65671ccb48cbb19b3eaeb33538f590a91fef0cb9191e2e6b011d0a2e3c4e1f"
+        },
+        {
+          "file": "runtime/app/planning_display.py",
+          "sha256": "3dea4fde0b4d98bd9e4726aee167574ab4ee9692b6e9e25187bcb398ee5bb508"
+        },
+        {
+          "file": "runtime/web/templates/planning.html",
+          "sha256": "248edc0be190bd61a3afeca3bb3045108fdc0864ab08a8ca849e154a5334b4da"
+        },
+        {
+          "file": "runtime/web/static/planning.js",
+          "sha256": "39a1e6842d4f5942b863b822f7b58e2558ee50aaefcc595dc8eab15239d388c3"
+        },
+        {
+          "file": "runtime/web/static/styles.css",
+          "sha256": "bcced3ad8470bee07ce1b5d66b896ff2002ff86b8828aff2401f1b1576a3413a"
+        },
+        {
+          "file": "runtime/agents/design/frontend/live_report.js",
+          "sha256": "328b9cb1be1c052bd34462de9eddc001a80accc0750da5c3cd61c1144a14eae0"
+        }
+      ]
+    },
+    "live_runtime": {
+      "description": "Live separates flagged events, open or unconfirmed issues, and unread alerts. Counts describe the retained event window at the selected Guardian checkpoint.",
+      "files": [
+        {
+          "file": "runtime/app/control/events.py",
+          "sha256": "fb65671ccb48cbb19b3eaeb33538f590a91fef0cb9191e2e6b011d0a2e3c4e1f"
+        },
+        {
+          "file": "runtime/app/planning_display.py",
+          "sha256": "3dea4fde0b4d98bd9e4726aee167574ab4ee9692b6e9e25187bcb398ee5bb508"
+        },
+        {
+          "file": "runtime/web/templates/planning.html",
+          "sha256": "248edc0be190bd61a3afeca3bb3045108fdc0864ab08a8ca849e154a5334b4da"
+        },
+        {
+          "file": "runtime/web/static/planning.js",
+          "sha256": "39a1e6842d4f5942b863b822f7b58e2558ee50aaefcc595dc8eab15239d388c3"
+        },
+        {
+          "file": "runtime/web/static/styles.css",
+          "sha256": "bcced3ad8470bee07ce1b5d66b896ff2002ff86b8828aff2401f1b1576a3413a"
+        }
+      ]
+    },
+    "virtual_lab": {
+      "description": "Virtual Lab identifies the recorded specimen across a design change and links that exact archived design attempt, simulation and accepted BO observation. The station labels distinguish simulated clearance from a physical release. In version 7 the score banner flags repeat simulator curves using the source CSV digest.",
+      "files": [
+        {
+          "file": "runtime/app/virtual_lab_progress.py",
+          "sha256": "1dda8f47cea6ecbdd3c51f54c34799b8f65279b032822760f21e59786bd7b530"
+        },
+        {
+          "file": "runtime/app/virtual_lab_evidence.py",
+          "sha256": "615fece4571101829a7cf48deae25a20a6c3ed420aacbdeb7728e089177f8771"
+        },
+        {
+          "file": "runtime/web/static/virtual-lab-progress.html",
+          "sha256": "211134d2b1082b715fda69198e2a08ca586b9ea176993012792729f417aea3e6"
+        },
+        {
+          "file": "runtime/web/static/virtual_lab_progress.js",
+          "sha256": "971690ff817548ddd157d98a348ffb81a5f16f65d8cfaae62cf21aed51dd6bac"
+        }
+      ]
+    },
+    "live_bo": {
+      "description": "The Live BO report and both chart renderers use observation labels for historical data without a measurement source. The test fixture contains 20 simulated observations.",
+      "files": [
+        {
+          "file": "runtime/app/control/events.py",
+          "sha256": "fb65671ccb48cbb19b3eaeb33538f590a91fef0cb9191e2e6b011d0a2e3c4e1f"
+        },
+        {
+          "file": "runtime/app/planning_display.py",
+          "sha256": "3dea4fde0b4d98bd9e4726aee167574ab4ee9692b6e9e25187bcb398ee5bb508"
+        },
+        {
+          "file": "runtime/web/templates/planning.html",
+          "sha256": "a9609cbaeb3ac9130aba5ba927099029d312376982eefbdcbb703b4df8167f6f"
+        },
+        {
+          "file": "runtime/web/static/planning.js",
+          "sha256": "f62e123d68342efe4f22e2495a2c5c401e3af18b53ad305f0b631fa44a078d94"
+        },
+        {
+          "file": "runtime/web/static/styles.css",
+          "sha256": "bcced3ad8470bee07ce1b5d66b896ff2002ff86b8828aff2401f1b1576a3413a"
+        },
+        {
+          "file": "runtime/agents/bo/frontend/live_report.js",
+          "sha256": "be274cfbe3004dcbb3588a061cab95311ca6dbcb692e0a08f69cd46aada422ea"
+        },
+        {
+          "file": "runtime/web/static/bo_visualization.js",
+          "sha256": "92edbb8021d229143b5a9b200fb90c0b29b2b7bde68eef2a64eb374cd7797f41"
+        },
+        {
+          "file": "runtime/web/static/lhs_design_visualization.js",
+          "sha256": "d06eb6f5182b0cbbbd98f9f6ba67c2fb866ee25b51415db8722a815dbe2f2f30"
+        },
+        {
+          "file": "runtime/reporting/bo_surface_artifacts.py",
+          "sha256": "3b163b1750f04d3fce63fa82db09db9a0a5c7527667c84c6027b23a1944f32b3"
+        },
+        {
+          "file": "runtime/reporting/bo_visualization_artifacts.py",
+          "sha256": "4541c0272dec82588cc61b10f7fbfabde96c8c999ed4f6aaf103cf020b039744"
+        },
+        {
+          "file": "runtime/reporting/lhs_design_visualization_artifacts.py",
+          "sha256": "5c534582057258ae0a7259b6c7ab5fc5cd43f33fa76cfa1b34296be061582007"
+        }
+      ],
+      "simulation_replay": {
+        "method": "The two charts were rendered again from the retained simulation inputs and supplied to Live in an isolated, read-only overlay. The underlying archive was unchanged. Both CSV exports matched the archived bytes. No model was fitted or experiment resumed.",
+        "selection": "Live Posterior shows step 20. Initial Design / LHS uses the separately saved step 19 workspace chart with seven of eight initial points observed.",
+        "charts": [
+          {
+            "panel": "Live Posterior",
+            "step": 20,
+            "input_file": "runtime/loops/loop-000020/bo_agent/attempt-000001/result.json",
+            "input_sha256": "93eea7b0dbe35cbf5b5b260df69560d03f1612b6fad3cec4ca097104962ff2da",
+            "input_key": "data.bo_result.visualization",
+            "archived_png_sha256": "def4cf6a35c0581f3c0ed256c209d957d17e72ac579232ffd30bf29c47164834",
+            "rendered_png_sha256": "ec83a9700b5fc819077107c07d75d00477f6a70719bbc3f22e939ce753e52c2f",
+            "unchanged_csv_sha256": "8618e8e23ece63a539ddefce00ee8a6fd159ecc67329a76f465fe2505f18a70b"
+          },
+          {
+            "panel": "Initial Design / LHS",
+            "step": 19,
+            "input_file": "workspace/bo/20261222_180049_KST_planning_55d4daea_lhs_design_step_019.json",
+            "input_sha256": "2f61d5a703eb349b0c8de01e9ac90d0a45b95ab264a19b5357eaff7e50e42061",
+            "input_key": "$",
+            "archived_png_sha256": "7276bf1e5c80a614477e8054083ae47385c1e25dc42b6fb6474774a04303f75c",
+            "rendered_png_sha256": "4589facffa73a51c69c05095ef01e814cd2f07a32914a29930f74ed866ee335d",
+            "unchanged_csv_sha256": "21c14587798e10a374ee811988b61373503168a0680ad79a6f001302a61c66d5"
+          }
+        ]
+      }
+    }
+  },
+  "limitations": [
+    "Field values, device status and warnings reflect this test installation. They are examples, not recommended defaults or evidence of operation.",
+    "LeRobot had no physical backend. Grasp target status was unavailable and the optional dataset and mimic queries were blocked.",
+    "Private Memory and Agent Delivery show their access requirement. No identity was supplied."
+  ],
+  "images": [
+    {
+      "file": "bo.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 376708,
+      "sha256": "0137c303c4984015833ca8d3723aa30ea08101a26765e02eb7c0d3941e6d0402",
+      "route": "/bo",
+      "view": "bo",
+      "section": "BO Workspace with the objective compiler and metric registry",
+      "fixture": "workspace",
+      "replaces": "docs/gui/assets/screenshots/2026-09-29/bo.png",
+      "captured_at": "2026-12-22T21:06:00+09:00",
+      "replaces_sha256": "810e80a8c444ad7d2b2c7291befd763c9b6edb728c6927d0a6ae7612a3e79fd4"
+    },
+    {
+      "file": "design-airless-primitive.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 317971,
+      "sha256": "747b47bb3fc216e4b817b24798f7d31a20c24462f2bd27324f91dd09c5821de6",
+      "route": "/design",
+      "view": "design-airless-primitive",
+      "section": "Airless Tire Designer, Primitive TPMS cell, placement preview and final STL at resolution 128",
+      "fixture": "design",
+      "replaces": "docs/gui/assets/screenshots/2026-12-12/design-airless-primitive.png",
+      "captured_at": "2026-12-22T21:20:50+09:00",
+      "replaces_sha256": "a30d1bb28bae0946b759a6fa9b20b7c6d0abdc9cd28eff75e65356aa8df4a96c"
+    },
+    {
+      "file": "device-bridge-vision-utm.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 274366,
+      "sha256": "521c9b8898c97fdc6c0d421497565a4a47533b79b65a3959096c97132c7f8f00",
+      "route": "/device-bridge/vision-utm",
+      "view": "device-bridge-vision-utm",
+      "section": "Vision Workspace, Runtime Bridge and Camera Profile",
+      "fixture": "workspace",
+      "replaces": "docs/gui/assets/screenshots/2026-09-29/device-bridge-vision-utm.png",
+      "captured_at": "2026-12-22T21:10:05+09:00",
+      "replaces_sha256": "4636b8842c6f06c1d9603813eac71cce21530ed436ce24b7de454e9a954bb823"
+    },
+    {
+      "file": "equipment-agent-manager.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 195120,
+      "sha256": "1dce9dea1d3f2a8a0f6196867b7ec708b0746114c74cf0a89a5fa7f3a2843c04",
+      "route": "/equipment/agent-manager",
+      "view": "equipment-agent-manager",
+      "section": "Equipment Agent Manager with the UTM skill flow",
+      "fixture": "workspace",
+      "replaces": "docs/gui/assets/screenshots/2026-09-29/equipment-agent-manager.png",
+      "captured_at": "2026-12-22T21:06:05+09:00",
+      "replaces_sha256": "79bf427a2211c55a6f9552eb07608360d8a67889c34e1408a4039783b0690ec3"
+    },
+    {
+      "file": "equipment-teaching.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 124289,
+      "sha256": "b8ef3a3e861a97be4b19a7086379e72459e5ec203b5b0696234c88ae9fae89fb",
+      "route": "/equipment/teaching",
+      "view": "equipment-teaching",
+      "section": "Expert Teaching with no session selected",
+      "fixture": "workspace",
+      "replaces": null,
+      "captured_at": "2026-12-22T21:06:06+09:00"
+    },
+    {
+      "file": "equipment-windows.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 241389,
+      "sha256": "085cecce7248af34eb6fa4857c43d7f227226b71d283a69accb0d7f22aa21bc0",
+      "route": "/equipment/windows",
+      "view": "equipment-windows",
+      "section": "Lab Equipment Workspace, selected profile and automation progress",
+      "fixture": "workspace",
+      "replaces": "docs/gui/assets/screenshots/2026-09-29/equipment-windows.png",
+      "captured_at": "2026-12-22T21:06:03+09:00",
+      "replaces_sha256": "8199cce2784391485be4e92df7529f1820cdfd450a2c629f68a6c89725652abb"
+    },
+    {
+      "file": "ide.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 590964,
+      "sha256": "30ce8bfb81935784a3bf4b1ff816d34681465989a9a1a56195c0e4dce135b899",
+      "route": "/ide?graph=atr_closed_loop",
+      "view": "ide",
+      "section": "Runtime IDE, fitted closed-loop graph and inspector",
+      "fixture": "workspace",
+      "replaces": "docs/gui/assets/screenshots/2026-09-29/ide.png",
+      "captured_at": "2026-12-22T21:06:24+09:00",
+      "replaces_sha256": "b199ff5f0ffff3c41bc7296a3e26bbd3cf553dc6159b1ace1159aad7f10b70e5"
+    },
+    {
+      "file": "ide-graph.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 415809,
+      "sha256": "76079491fd8aae887b4f6eb299fa39e529164a60da51ba9003d6916f88027688",
+      "route": "/ide?graph=atr_closed_loop",
+      "view": "ide-graph",
+      "section": "Execution links with the Design Agent node selected",
+      "fixture": "workspace",
+      "replaces": "docs/gui/assets/screenshots/2026-09-29/ide-graph.png",
+      "captured_at": "2026-12-22T21:06:26+09:00",
+      "replaces_sha256": "16e9a3bc7157d8461871d0a0d03c6573834d573cac1fb096741e779bc9f4e326"
+    },
+    {
+      "file": "ide-live-canvas.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 121460,
+      "sha256": "00326fab096ee2bc332388f210a1914413f946d05bdaca668eea6e80156c5311",
+      "route": "/ide/live-canvas",
+      "view": "ide-live-canvas",
+      "section": "Live Canvas card library, Orchestrator layout and inspector",
+      "fixture": "workspace",
+      "replaces": null,
+      "captured_at": "2026-12-22T21:06:16+09:00"
+    },
+    {
+      "file": "knowledge-delivery.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 103367,
+      "sha256": "a3477bc5247a934502126bb3fe82c2e198aefe886d14e4500b8922adb37e3f6e",
+      "route": "/knowledge#delivery",
+      "view": "knowledge-delivery",
+      "section": "Agent Delivery with the private identity requirement",
+      "fixture": "workspace",
+      "replaces": "docs/gui/assets/screenshots/2026-09-29/knowledge-delivery.png",
+      "captured_at": "2026-12-22T21:05:58+09:00",
+      "replaces_sha256": "f37085be7762f1aa3587b7b395bc88fe2f7a148079e52678b7aad6c7ae49b747",
+      "unavailable_requests": [
+        "401 /api/knowledge/delivery/query",
+        "401 /api/knowledge/delivery/query",
+        "401 /api/knowledge/memory/query"
+      ]
+    },
+    {
+      "file": "knowledge-memory.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 118038,
+      "sha256": "26c35a277e92b6c3d7824e7eee758d16f18e74c46be8a8e383f04d2bc2f27c4b",
+      "route": "/knowledge#memory",
+      "view": "knowledge-memory",
+      "section": "Memory tab with the private identity requirement",
+      "fixture": "workspace",
+      "replaces": "docs/gui/assets/screenshots/2026-09-29/knowledge-memory.png",
+      "captured_at": "2026-12-22T21:05:57+09:00",
+      "replaces_sha256": "bfcfb908c8e0b0083b7617ac0a9c9b0d6fd9b8dda06cac4ba0e248172bc0ead7",
+      "unavailable_requests": [
+        "401 /api/knowledge/memory/query"
+      ]
+    },
+    {
+      "file": "knowledge-sources.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 133704,
+      "sha256": "82666e55e772b3baa2725743b65841425d2cadeb9667935a6f187ceb88f29fa3",
+      "route": "/knowledge#manuals",
+      "view": "knowledge-sources",
+      "section": "Source Library and source evidence search",
+      "fixture": "workspace",
+      "replaces": "docs/gui/assets/screenshots/2026-09-29/knowledge-sources.png",
+      "captured_at": "2026-12-22T21:05:56+09:00",
+      "replaces_sha256": "1164b7f2984200d7a5b06b54dbeef85d1570cc07f28286e18b218ecb390f31c0"
+    },
+    {
+      "file": "knowledge-wiki.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 219289,
+      "sha256": "cd6863de7421444be22f8c0b61508c84099b043f28dffbf579a32da673075cc3",
+      "route": "/knowledge#wiki/wiki%3Aplatform-overview",
+      "view": "knowledge-wiki",
+      "section": "AX4LAB Wiki, platform overview article",
+      "fixture": "workspace",
+      "replaces": "docs/gui/assets/screenshots/2026-09-29/knowledge-wiki.png",
+      "captured_at": "2026-12-22T21:05:55+09:00",
+      "replaces_sha256": "a46bf504d2286f9d72cf21c21ef8eb18786f7a923371ee112583403436b45482"
+    },
+    {
+      "file": "lerobot.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 292004,
+      "sha256": "74c1c4bc18e2bde364c1823d9288909a915b646c4c76503aae9edbb0cdf1543a",
+      "route": "/lerobot",
+      "view": "lerobot",
+      "section": "Manipulation Bridge, LeRobot profile and execution gates",
+      "fixture": "workspace",
+      "replaces": "docs/gui/assets/screenshots/2026-09-29/lerobot.png",
+      "captured_at": "2026-12-22T21:10:11+09:00",
+      "replaces_sha256": "08be4709950a03ed037d6176f6e285b2ea1c4005ec1ff73bcc59a5549aa3286f",
+      "blocked_requests": [
+        "POST /api/lerobot/dataset-manage/list",
+        "POST /api/lerobot/isaac-lab/mimic/status"
+      ],
+      "unavailable_requests": [
+        "503 /api/lerobot/b601/grasp-target"
+      ]
+    },
+    {
+      "file": "lerobot-agent-bridge.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 192098,
+      "sha256": "b38e97fc2ed3f0a6a1058e48b258c7dbaef2f394cae19981c3fb8624154b7d51",
+      "route": "/lerobot",
+      "view": "lerobot-agent-bridge",
+      "section": "Manipulation Agent Bridge, task, evidence and runtime status",
+      "fixture": "workspace",
+      "replaces": "docs/gui/assets/screenshots/2026-09-29/lerobot-agent-bridge.png",
+      "captured_at": "2026-12-22T21:10:16+09:00",
+      "replaces_sha256": "91041de84ac8b5026350a085d76854cd336e4bae3808db57f4c1b3d7762ea139",
+      "blocked_requests": [
+        "POST /api/lerobot/dataset-manage/list",
+        "POST /api/lerobot/isaac-lab/mimic/status"
+      ],
+      "unavailable_requests": [
+        "503 /api/lerobot/b601/grasp-target"
+      ]
+    },
+    {
+      "file": "lerobot-inference.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 108475,
+      "sha256": "ad9a0371359194eb5f5e17c0e496b1604ebb99953b62a9e4f32945a8633a90e3",
+      "route": "/lerobot",
+      "view": "lerobot-inference",
+      "section": "Inference / Rollout with no rollout started",
+      "fixture": "workspace",
+      "replaces": "docs/gui/assets/screenshots/2026-09-29/lerobot-inference.png",
+      "captured_at": "2026-12-22T21:10:16+09:00",
+      "replaces_sha256": "880748f2a50e492189db5d4be72397ff7ae555abf6c47e5492c45db4e300309e",
+      "blocked_requests": [
+        "POST /api/lerobot/dataset-manage/list",
+        "POST /api/lerobot/isaac-lab/mimic/status"
+      ],
+      "unavailable_requests": [
+        "503 /api/lerobot/b601/grasp-target"
+      ]
+    },
+    {
+      "file": "live-analysis.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 233043,
+      "sha256": "d72d4daaf949db239c609e15bcd2191e43cb82509affa814f84e02f0d847413d",
+      "route": "/live?auto=0",
+      "view": "live-analysis",
+      "section": "Analysis, cycle 20 simulated response and its specific energy absorption objective of 0.0210672 J/g",
+      "fixture": "test",
+      "replaces": "docs/gui/assets/screenshots/2026-09-29/live-analysis.png",
+      "captured_at": "2026-12-22T22:05:00+09:00",
+      "source_overlay": "live_runtime",
+      "recent_window_entries": 242,
+      "replaces_sha256": "2e3cb56bf911ab8c96d553eb333ad7c81f16a09c84d553476e2d455215f0c54b",
+      "blocked_requests": [
+        "POST /api/runs/20261222_180049_KST_planning_55d4daea/operator-events",
+        "POST /api/runtime/operator-event",
+        "POST /api/ui/live-fullscreen"
+      ]
+    },
+    {
+      "file": "live-artifacts.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 372190,
+      "sha256": "bf09b582029d5419761e987f49897be53f97d21b307d5b73e97eb3519c013930",
+      "route": "/live?auto=0",
+      "view": "live-artifacts",
+      "section": "Artifacts across all agents and cycles, posterior search and an opened BO result file",
+      "fixture": "short",
+      "replaces": "docs/gui/assets/screenshots/2026-09-29/live-artifacts.png",
+      "captured_at": "2026-12-22T22:06:44+09:00",
+      "source_overlay": "live_runtime",
+      "recent_window_entries": 180,
+      "replaces_sha256": "5d4889a99044ee120691b2437b2515b1e24b2fbeddeee5c8a3b5f7c663cbb271",
+      "blocked_requests": [
+        "POST /api/ui/live-fullscreen"
+      ]
+    },
+    {
+      "file": "live-attention.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 686064,
+      "sha256": "31e72f92fa5472e0d9fff427ed561cbdade8d191026038a007b9f4a23f4939f8",
+      "route": "/live?auto=0",
+      "view": "live-attention",
+      "section": "Operator Attention, pending requests, unread alerts, recorded warning evidence and the scope of the recent event window",
+      "fixture": "test",
+      "replaces": null,
+      "captured_at": "2026-12-22T22:05:15+09:00",
+      "source_overlay": "live_runtime",
+      "recent_window_entries": 242,
+      "blocked_requests": [
+        "POST /api/runs/20261222_180049_KST_planning_55d4daea/operator-events",
+        "POST /api/runtime/operator-event",
+        "POST /api/ui/live-fullscreen"
+      ]
+    },
+    {
+      "file": "live-backend.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 572163,
+      "sha256": "a4c5270e62158316c8f4ca88c925297a159e3ce1e8b2e8f0c104b780b33dca95",
+      "route": "/live?auto=0",
+      "view": "live-backend",
+      "section": "Guardian backend and Events dock with the recorded guardian.gate event selected",
+      "fixture": "short",
+      "replaces": "docs/gui/assets/screenshots/2026-09-29/live-backend.png",
+      "captured_at": "2026-12-22T22:06:59+09:00",
+      "source_overlay": "live_runtime",
+      "recent_window_entries": 180,
+      "replaces_sha256": "9d5ebc0a909d688da5848c491566ac1925f9c87cb584bc1d2bd11864afdae17e",
+      "blocked_requests": [
+        "POST /api/ui/live-fullscreen"
+      ]
+    },
+    {
+      "file": "live-bo.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 340178,
+      "sha256": "9068f925ae00d2e9599e85fbcaecd40e7a0ce57052d47a9e216b065881fbb5ec",
+      "route": "/live?auto=0",
+      "view": "live-bo",
+      "section": "BO final assessment with 20 simulated observations, the step 20 posterior and the step 19 LHS chart",
+      "fixture": "test",
+      "replaces": "docs/gui/assets/screenshots/2026-09-29/live-bo.png",
+      "captured_at": "2026-12-22T23:13:32+09:00",
+      "source_overlay": "live_bo",
+      "recent_window_entries": 242,
+      "replaces_sha256": "81f727a3c6829bfb28281cfaf8f1b1f91b5b4571d8f4bfdd9d9cb0178ae7a985",
+      "blocked_requests": [
+        "POST /api/ui/live-fullscreen"
+      ]
+    },
+    {
+      "file": "live-chat.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 545375,
+      "sha256": "daab0b1100bc3c9467b24f9c6a7edcd6ee7c7288835605866c011a6162b029ea",
+      "route": "/live?auto=0",
+      "view": "live-chat",
+      "section": "Chat, ORC and System conversation modes",
+      "fixture": "draft",
+      "replaces": null,
+      "captured_at": "2026-12-22T21:07:23+09:00",
+      "blocked_requests": [
+        "POST /api/ui/live-fullscreen"
+      ]
+    },
+    {
+      "file": "live-chat-orc.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 226195,
+      "sha256": "ca1ec55281934048a396b761d59a044c596b92535f94e80c79f433e8e48788b9",
+      "route": "/live?auto=0",
+      "view": "live-chat-orc",
+      "section": "ORC conversation after loading Gyroid 50 mm as a draft",
+      "fixture": "draft",
+      "replaces": null,
+      "captured_at": "2026-12-22T21:07:31+09:00",
+      "blocked_requests": [
+        "POST /api/ui/live-fullscreen"
+      ]
+    },
+    {
+      "file": "live-design.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 369882,
+      "sha256": "7d5c77cf686801fa2b77c207ed28f961f47658e7e13fd894fc31d921ba14ecb2",
+      "route": "/live?auto=0",
+      "view": "live-design",
+      "section": "Live Design, three generated specimens and three previews with synthetic performance labels",
+      "fixture": "short",
+      "replaces": "docs/gui/assets/screenshots/2026-09-29/live-design.png",
+      "captured_at": "2026-12-22T22:06:06+09:00",
+      "source_overlay": "live_design",
+      "recent_window_entries": 180,
+      "replaces_sha256": "855720b61fa42a8a6c2aa8f76ba4ca3b13fef6746447bb25f7e1ca77970c20b3",
+      "blocked_requests": [
+        "POST /api/ui/live-fullscreen"
+      ]
+    },
+    {
+      "file": "live-design-20.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 392850,
+      "sha256": "febbaa235f1dd14daaa95fe7a6f9959d7b3c01cb813d92f0a32da51155123474",
+      "route": "/live?auto=0",
+      "view": "live-design-20",
+      "section": "Live Design, 20 specimens and 19 previews. The supplied first specimen has no recorded preview. The generated images and synthetic performance are shown side by side.",
+      "fixture": "test",
+      "replaces": null,
+      "captured_at": "2026-12-22T22:04:55+09:00",
+      "source_overlay": "live_design",
+      "recent_window_entries": 243,
+      "blocked_requests": [
+        "POST /api/runs/20261222_180049_KST_planning_55d4daea/operator-events",
+        "POST /api/runtime/operator-event",
+        "POST /api/ui/live-fullscreen"
+      ]
+    },
+    {
+      "file": "live-equipment.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 296191,
+      "sha256": "c8306c0e81d110e8bfbd87ae70a678443488586e37ea9f8204520635f9b7a449",
+      "route": "/live?auto=0",
+      "view": "live-equipment",
+      "section": "Lab Equipment, step sequence and device bridge panel showing the unconfigured bridge",
+      "fixture": "short",
+      "replaces": "docs/gui/assets/screenshots/2026-09-29/live-equipment.png",
+      "captured_at": "2026-12-22T22:06:25+09:00",
+      "source_overlay": "live_runtime",
+      "recent_window_entries": 180,
+      "replaces_sha256": "7b6b00392f8108d806505933fd9e331095b3c70e72ff016f27502596e2872860",
+      "blocked_requests": [
+        "POST /api/ui/live-fullscreen"
+      ]
+    },
+    {
+      "file": "live-graph.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 1006317,
+      "sha256": "8757d2962eee18011a5f2884a3014a28e94406f3f8131576ceb73307650f06f2",
+      "route": "/live?auto=0",
+      "view": "live-graph",
+      "section": "Live Graph, graph gates, stage transitions and the selected Design Agent node",
+      "fixture": "short",
+      "replaces": "docs/gui/assets/screenshots/2026-09-29/live-graph.png",
+      "captured_at": "2026-12-22T22:06:55+09:00",
+      "source_overlay": "live_runtime",
+      "recent_window_entries": 180,
+      "replaces_sha256": "7ca9f8ca7dca239c17e5a2e1c6ea443c737616e2a45c93c0a507b2414f2ace2f",
+      "blocked_requests": [
+        "POST /api/ui/live-fullscreen"
+      ]
+    },
+    {
+      "file": "live-guardian.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 269965,
+      "sha256": "b8549b5f3da373545969d2a863cef74020e9f8d9eab92ffe241feb6fb3d2639b",
+      "route": "/live?auto=0",
+      "view": "live-guardian",
+      "section": "Guardian report, recorded gate checks, device verification and incident history",
+      "fixture": "test",
+      "replaces": "docs/gui/assets/screenshots/2026-09-29/live-guardian.png",
+      "captured_at": "2026-12-22T22:05:13+09:00",
+      "source_overlay": "live_runtime",
+      "recent_window_entries": 242,
+      "replaces_sha256": "5a10c0c79cb9db2adaa39ba56f5bf159d3f6bed60bb8a965ccea300a2c89831a",
+      "blocked_requests": [
+        "POST /api/runs/20261222_180049_KST_planning_55d4daea/operator-events",
+        "POST /api/runtime/operator-event",
+        "POST /api/ui/live-fullscreen"
+      ]
+    },
+    {
+      "file": "live-knowledge.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 246632,
+      "sha256": "e039e5b28d5ff0cb9388458606df009c5c5de912f44f102c3fe86f3bea133db8",
+      "route": "/live?auto=0",
+      "view": "live-knowledge",
+      "section": "Knowledge report showing the activity ledger, reference library and agent knowledge supply",
+      "fixture": "test",
+      "replaces": "docs/gui/assets/screenshots/2026-09-29/live-knowledge.png",
+      "captured_at": "2026-12-22T22:05:03+09:00",
+      "source_overlay": "live_runtime",
+      "recent_window_entries": 242,
+      "replaces_sha256": "c5fa2b52f101a0c3d11fc54d7e36ed798d8b4ebbdd44103313b379af187004b0",
+      "blocked_requests": [
+        "POST /api/runs/20261222_180049_KST_planning_55d4daea/operator-events",
+        "POST /api/runtime/operator-event",
+        "POST /api/ui/live-fullscreen"
+      ]
+    },
+    {
+      "file": "live-manipulation.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 238497,
+      "sha256": "127c49e91eef4915219574260d9f5ef73a339130bb88600da1b792a416aed715",
+      "route": "/live?auto=0",
+      "view": "live-manipulation",
+      "section": "Manipulation, motion, policy and handoff panels with telemetry unavailable",
+      "fixture": "short",
+      "replaces": "docs/gui/assets/screenshots/2026-09-29/live-manipulation.png",
+      "captured_at": "2026-12-22T22:06:21+09:00",
+      "source_overlay": "live_runtime",
+      "recent_window_entries": 180,
+      "replaces_sha256": "b332e386d04634a9e1c95f7aa7721ea70c27420c7ce2f673cc1508a2b61b0be5",
+      "blocked_requests": [
+        "POST /api/ui/live-fullscreen"
+      ]
+    },
+    {
+      "file": "live-orchestrator.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 575662,
+      "sha256": "115da72e60858b204a366ab0fb897a8c3c99efc38807c35717e2da9113bf3a6f",
+      "route": "/live?auto=0",
+      "view": "live-orchestrator",
+      "section": "Orchestrator report showing contract, decision register, handoff graph, Experimental Setup and input gates",
+      "fixture": "test",
+      "replaces": "docs/gui/assets/screenshots/2026-09-29/live-orchestrator.png",
+      "captured_at": "2026-12-22T22:04:50+09:00",
+      "source_overlay": "live_runtime",
+      "recent_window_entries": 242,
+      "replaces_sha256": "8f824326b48b8c02e3b179a3acfc35074becedf96269838899388ea2dc7131c1",
+      "blocked_requests": [
+        "POST /api/runs/20261222_180049_KST_planning_55d4daea/operator-events",
+        "POST /api/runtime/operator-event",
+        "POST /api/ui/live-fullscreen"
+      ]
+    },
+    {
+      "file": "live-overview.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 603670,
+      "sha256": "10dfe15ce8ace7de68a01d11d30bcd6ea288cb205127b7db58d7b50e6f8f3f2c",
+      "route": "/live?auto=0",
+      "view": "live-overview",
+      "section": "Live, cycle 20 of 20 in Test mode, with agent navigation, Orchestrator report and Runtime Chat",
+      "fixture": "test",
+      "replaces": "docs/gui/assets/screenshots/2026-09-29/live-overview.png",
+      "captured_at": "2026-12-22T22:04:48+09:00",
+      "source_overlay": "live_runtime",
+      "recent_window_entries": 242,
+      "replaces_sha256": "d4ab332ab6a32d153d571936c4c45cd0bec8d0757da96e734b9eaf95432ce48d",
+      "blocked_requests": [
+        "POST /api/runs/20261222_180049_KST_planning_55d4daea/operator-events",
+        "POST /api/runtime/operator-event",
+        "POST /api/ui/live-fullscreen"
+      ]
+    },
+    {
+      "file": "live-setup-domain.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 581756,
+      "sha256": "5f5c1d2ec4bda13c347ea831d11fe339a353961b37de7323ac30134e58465acf",
+      "route": "/live?auto=0",
+      "view": "live-setup-domain",
+      "section": "Experimental setup, expanded Design range and BO search-space draft",
+      "fixture": "draft",
+      "replaces": null,
+      "captured_at": "2026-12-22T21:07:27+09:00",
+      "blocked_requests": [
+        "POST /api/ui/live-fullscreen"
+      ]
+    },
+    {
+      "file": "live-setup-library.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 405335,
+      "sha256": "f12a580bcaaf59cf40ea340d8c7739f9814e37f84709cd44436b8afcec2f686c",
+      "route": "/live?auto=0",
+      "view": "live-setup-library",
+      "section": "Experiment setups, current inputs, Save setup and Load as draft",
+      "fixture": "draft",
+      "replaces": null,
+      "captured_at": "2026-12-22T21:07:29+09:00",
+      "blocked_requests": [
+        "POST /api/ui/live-fullscreen"
+      ]
+    },
+    {
+      "file": "live-setup-restored.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 575898,
+      "sha256": "860d6bbd73039f5796f2d3edf63cd6bc49b93fa1027e3110f0f111eb264f613a",
+      "route": "/live?auto=0",
+      "view": "live-setup-restored",
+      "section": "ORC report with the restored Research objective draft, Edit, Confirm and Discard",
+      "fixture": "draft",
+      "replaces": null,
+      "captured_at": "2026-12-22T21:07:26+09:00",
+      "blocked_requests": [
+        "POST /api/ui/live-fullscreen"
+      ]
+    },
+    {
+      "file": "live-specimen.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 300981,
+      "sha256": "5e1b3def45400cf6565612129dab6a87d2f1f016a2a9ae0d25d305c5f09c41ba",
+      "route": "/live?auto=0",
+      "view": "live-specimen",
+      "section": "Specimen Making, generated geometry, print monitoring and status fields with no live printer evidence",
+      "fixture": "short",
+      "replaces": "docs/gui/assets/screenshots/2026-09-29/live-specimen.png",
+      "captured_at": "2026-12-22T22:06:13+09:00",
+      "source_overlay": "live_runtime",
+      "recent_window_entries": 181,
+      "replaces_sha256": "0cebe406316795296dd19188b0f1cece48818b110726a7ca9f3c64cf40f85f2e",
+      "blocked_requests": [
+        "POST /api/ui/live-fullscreen"
+      ]
+    },
+    {
+      "file": "live-timeline.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 785971,
+      "sha256": "6decd87083fc015b976c782d61eab0437fb277185ae4aeda3446acb57b6c244b",
+      "route": "/live?auto=0",
+      "view": "live-timeline",
+      "section": "Timeline of retained events through the Guardian step",
+      "fixture": "short",
+      "replaces": "docs/gui/assets/screenshots/2026-09-29/live-timeline.png",
+      "captured_at": "2026-12-22T22:06:29+09:00",
+      "source_overlay": "live_runtime",
+      "recent_window_entries": 180,
+      "replaces_sha256": "cd4fa5bf868c8d645187f79e9abcaeef5505be58c4a4db44ab870ef04154ca71",
+      "blocked_requests": [
+        "POST /api/ui/live-fullscreen"
+      ]
+    },
+    {
+      "file": "live-vision.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 350879,
+      "sha256": "73305ae7071b9c26ffede235bbc38834e685d452a6e61451447dfa59947f4c8d",
+      "route": "/live?auto=0",
+      "view": "live-vision",
+      "section": "Vision, archived simulated active-camera capture and simulated UTM placement verification",
+      "fixture": "short",
+      "replaces": "docs/gui/assets/screenshots/2026-09-29/live-vision.png",
+      "captured_at": "2026-12-22T22:06:17+09:00",
+      "source_overlay": "live_runtime",
+      "recent_window_entries": 180,
+      "replaces_sha256": "11d385b35a58ccf8e9c99ba5502a4d6d08387034e1e25b81f8230d3068de1f03",
+      "blocked_requests": [
+        "POST /api/ui/live-fullscreen"
+      ]
+    },
+    {
+      "file": "llm-connections.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 221940,
+      "sha256": "28702907cf290707a12c178661911fdbc7da1946b9f0476180204d2141718e1f",
+      "route": "/llm-connections",
+      "view": "llm-connections",
+      "section": "LLM Connections, Current Mode with local fixture endpoints and no configured API key",
+      "fixture": "workspace",
+      "replaces": null,
+      "captured_at": "2026-12-22T21:24:16+09:00"
+    },
+    {
+      "file": "main-dashboard.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 709429,
+      "sha256": "0729656de1b40a93c4b3c509dea4a7a676d52ed1482693f5173c10d71b69a658",
+      "route": "/",
+      "view": "main-dashboard",
+      "section": "Main, LLM Control and the beginning of Run Control",
+      "fixture": "workspace",
+      "replaces": "docs/gui/assets/screenshots/2026-09-29/main-dashboard.png",
+      "captured_at": "2026-12-22T21:24:07+09:00",
+      "replaces_sha256": "8a9d70888ba72c98462e2aef1a5f8b5c49851af32f9092fa6eb06c55e269b313"
+    },
+    {
+      "file": "main-experiment-devices.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 297618,
+      "sha256": "83484debadb3c281ab0fb1e0cd16c35e8c3ddf0146aaa963c475571112070360",
+      "route": "/",
+      "view": "main-experiment-devices",
+      "section": "Experiment devices dialog with robot, test system and printer selections",
+      "fixture": "workspace",
+      "replaces": null,
+      "captured_at": "2026-12-22T21:24:08+09:00"
+    },
+    {
+      "file": "main-workspaces.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 285064,
+      "sha256": "da8d854308a56fcc121ae9aa337adc2b10520f077813ef27804364cd2dc49797",
+      "route": "/",
+      "view": "main-workspaces",
+      "section": "Run Control, planned route and Device Workspaces",
+      "fixture": "workspace",
+      "replaces": "docs/gui/assets/screenshots/2026-09-29/main-workspaces.png",
+      "captured_at": "2026-12-22T21:24:07+09:00",
+      "replaces_sha256": "738de2081eb247671c8d1529282e7e3953dce0765a7d5969c51a28bdfc519fb0"
+    },
+    {
+      "file": "module-management.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 319786,
+      "sha256": "fe25995469b277d1e7ce539540e1176d39290d4d7d977ae3fb14c555d6192fb0",
+      "route": "/module-management",
+      "view": "module-management",
+      "section": "Module Management Tool with the Analysis module selected",
+      "fixture": "workspace",
+      "replaces": "docs/gui/assets/screenshots/2026-09-29/module-management.png",
+      "captured_at": "2026-12-22T21:06:11+09:00",
+      "replaces_sha256": "907668004016df86ad4781022f2f45cc866058a5e2734ea6318d5c2b5c8810c9"
+    },
+    {
+      "file": "plc.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 209797,
+      "sha256": "9acdb9b98eb60869800046435807e65bc202975c221ca43b6ab85cbd512ccd32",
+      "route": "/plc",
+      "view": "plc",
+      "section": "PLC Safety Bridge offline with monitoring stopped",
+      "fixture": "workspace",
+      "replaces": "docs/gui/assets/screenshots/2026-09-29/plc.png",
+      "captured_at": "2026-12-22T21:06:14+09:00",
+      "replaces_sha256": "441c868f0d8b620073c8fb55e8e3bb5d80bb27fb53a417db9d30f89756b05217"
+    },
+    {
+      "file": "printer.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 217370,
+      "sha256": "9b0e70a3b8eb3f4d356c74b7ce8ee2733acd93aee0c915bb00bc0bfef6b2cfee",
+      "route": "/printer",
+      "view": "printer",
+      "section": "Printer fleet, console, connection status and action gates",
+      "fixture": "workspace",
+      "replaces": "docs/gui/assets/screenshots/2026-09-29/printer.png",
+      "captured_at": "2026-12-22T21:09:49+09:00",
+      "replaces_sha256": "9c14a2d18e6b8bdc30024bbc94dac580f3feabc199c3b1f170323a74d465c8cc"
+    },
+    {
+      "file": "printer-materials.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 135607,
+      "sha256": "17002ac869ca0c7222b65041ece7772f7979ac0ae9fbde69ae0866a25baeb3ce",
+      "route": "/printer",
+      "view": "printer-materials",
+      "section": "AMS / Material Slots, priority controls and registration details with no MQTT payload",
+      "fixture": "workspace",
+      "replaces": null,
+      "captured_at": "2026-12-22T21:09:51+09:00"
+    },
+    {
+      "file": "printer-print-options.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 146951,
+      "sha256": "b53ec44c0a5f4c7a35ac4878f28ef2abe3481d847f9cc9d0086b9855cedfb68a",
+      "route": "/printer",
+      "view": "printer-print-options",
+      "section": "Print Start & Early Layers, Test Specimen Defaults and Save Print Defaults",
+      "fixture": "workspace",
+      "replaces": "docs/gui/assets/screenshots/2026-09-29/printer-print-options.png",
+      "captured_at": "2026-12-22T21:09:55+09:00",
+      "replaces_sha256": "4822666e38226b671cd1a71ba9891623bdb9912bdcf19a7de9dd326456dcb0db"
+    },
+    {
+      "file": "printer-queue.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 182082,
+      "sha256": "2b65b06770874a4b3c6ee94f5fd74b2dadd7cfb4458722fb917b431f4350a6b9",
+      "route": "/printer",
+      "view": "printer-queue",
+      "section": "Printer console, Control Gate and Speed / Queue with no active printer report",
+      "fixture": "workspace",
+      "replaces": null,
+      "captured_at": "2026-12-22T21:09:50+09:00"
+    },
+    {
+      "file": "replay.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 423985,
+      "sha256": "4aa23564b76fc84c8433055af0e83b668ecd313d87906e59936b3b1effabf2bb",
+      "route": "/replay?run_id=20261222_180049_KST_planning_55d4daea",
+      "view": "replay",
+      "section": "Replay GUI, point 000010 of the archived simulation, with the shared report, Chat and point selector",
+      "fixture": "replay",
+      "replaces": "docs/gui/assets/screenshots/2026-09-29/replay.png",
+      "captured_at": "2026-12-22T21:12:59+09:00",
+      "replaces_sha256": "7525fe1b89a1a505936b246c9b18d6b991217523b70bc90d5ffedfaf04533561"
+    },
+    {
+      "file": "serial.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 175222,
+      "sha256": "b6aedc9153035677a737e74087ac52e23a7acfe40d0096ba6810a4303b1dc0d1",
+      "route": "/serial?module_id=qm_indicator",
+      "view": "serial",
+      "section": "Serial Communication, Qmesys QM100T selected and disconnected",
+      "fixture": "workspace",
+      "replaces": null,
+      "captured_at": "2026-12-22T21:06:18+09:00"
+    },
+    {
+      "file": "test-mode-settings.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 278640,
+      "sha256": "9dd0f49e53507716b8d263ee99bfb5c93fea02031aba5a757b416c47765cd740",
+      "route": "/test-mode-settings",
+      "view": "test-mode-settings",
+      "section": "Test Mode Settings, cycle count, Virtual Bridge and device boundaries",
+      "fixture": "workspace",
+      "replaces": "docs/gui/assets/screenshots/2026-09-29/test-mode-settings.png",
+      "captured_at": "2026-12-22T21:10:00+09:00",
+      "replaces_sha256": "187d5c2b22d6b7b80657267b5d1d230423ddc7d0c0b1d4341261d2bcda18eb50"
+    },
+    {
+      "file": "virtual-lab.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 156376,
+      "sha256": "2adc6a2023ee47a7f7b1f3ace67e1b26053116d1417fe26f1f5d2ad9d01263e3",
+      "route": "/static/virtual-lab.html?run_id=20261222_180049_KST_planning_55d4daea&loop=16#progress",
+      "view": "virtual-lab",
+      "section": "Virtual Lab Progress, archived cycle 17 with all 22 events, BO score, simulated load–displacement curve, simulated clearance, repeated-curve warning and final review",
+      "fixture": "lab",
+      "replaces": null,
+      "captured_at": "2026-12-22T22:09:59+09:00",
+      "source_overlay": "virtual_lab"
+    },
+    {
+      "file": "virtual-lab-design.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 196153,
+      "sha256": "883ab98b4a537b666e86c8d93ac1ee9774a8c3941b5fd95f73e406e0930eda5f",
+      "route": "/static/virtual-lab.html?run_id=20261222_180049_KST_planning_55d4daea&loop=16#progress",
+      "view": "virtual-lab-design",
+      "section": "The same archived cycle 17 with the design preview open, recorded dimensions, simulated clearance and synthetic BO score of 0.0653986 J/g and repeated-curve warning",
+      "fixture": "lab",
+      "replaces": null,
+      "captured_at": "2026-12-22T22:10:00+09:00",
+      "source_overlay": "virtual_lab"
+    }
+  ]
+}

@@ -11,7 +11,6 @@ import yaml
 
 from utils.runtime_paths import RuntimePaths
 from device_bridges.lerobot_bridge import LeRobotBridge, LeRobotBridgeConfig
-from device_bridges.isaac_lab_synthetic import IsaacLabSyntheticPipeline
 from mcp_tools.lerobot_schemas import IsaacLabSyntheticRequest, LeRobotSessionRequest
 from mcp_tools.lerobot_tools import register_lerobot_tools
 from mcp_tools.tool_registry import ToolRegistry
@@ -137,7 +136,9 @@ def test_bootstrap_supplies_lerobot_binding(paths, monkeypatch):
     guide = paths.system_root / 'project/Project_guide.txt'
     guide.parent.mkdir(parents=True)
     guide.write_text('Synthetic software-only fixture.')
-    monkeypatch.setattr(bootstrap, '_load_configs', lambda paths: {'system': {'system': {}}, 'models': {}, 'devices': {'devices': {}}, 'lerobot': {}})
+    monkeypatch.setattr(bootstrap, '_load_configs', lambda paths: {'system': {'system': {}}, 'models': {
+        'models': {role: {"primary": "endpoint:local-main"} for role in ("orchestrator", "worker")}
+    }, 'devices': {'devices': {}}, 'lerobot': {}})
     monkeypatch.setattr(bootstrap, '_build_backend', lambda *a, **kw: MockLLMBackend())
     actual = bootstrap.register_lerobot_tools
     seen = []
@@ -174,24 +175,25 @@ async def test_app_reads_bound_profile_stores(paths, monkeypatch):
     from app import main
     from utils.lerobot_rollout_profile import save_lerobot_rollout_profile
     from utils.manipulation_profile import save_manipulation_agent_profile
-    from utils.printer_profile import save_prusa_print_profile
+    from utils.printer_profile import save_print_profile
     monkeypatch.setattr(main, 'RUNTIME_PATHS', paths)
     save_lerobot_rollout_profile({'profile_id': 'bound-rollout'}, paths=paths)
     save_manipulation_agent_profile({'profile_id': 'bound-manipulation'}, paths=paths)
-    save_prusa_print_profile({'material': 'PETG'}, path=paths.memory_root / 'prusa_print_profile.json')
+    save_print_profile({'material': 'PETG'}, path=paths.memory_root / 'printer_profile.json')
     rollout = await main.get_lerobot_rollout_config()
     manipulation = await main.get_lerobot_manipulation_agent_config()
     assert rollout['profile']['profile_id'] == 'bound-rollout'
     assert rollout['profile_path'] == str(paths.memory_root / 'lerobot_rollout_profile.json')
     assert manipulation['profile']['profile_id'] == 'bound-manipulation'
-    manager = SimpleNamespace(fleet_selection=lambda: (SimpleNamespace(provider='prusa'), 'fixture'))
+    manager = SimpleNamespace(profile_root=lambda: paths.memory_root,
+                              fleet_selection=lambda: (SimpleNamespace(provider='bambu'), 'fixture'))
     assert main._selected_print_profile(manager)['material'] == 'PETG'
 
 
 def test_controller_reads_bound_printer_profile(paths, monkeypatch):
     from app.controller import MainController
-    from utils.printer_profile import save_prusa_print_profile
-    save_prusa_print_profile({'material': 'PETG', 'bed_leveling_enabled': False}, path=paths.memory_root / 'prusa_print_profile.json')
+    from utils.printer_profile import save_print_profile
+    save_print_profile({'material': 'PETG', 'bed_leveling_enabled': False}, path=paths.memory_root / 'printer_profile.json')
     assert MainController._validated_printer_defaults(paths=paths)['material'] == 'PETG'
     assert MainController._print_start_calibration_flags(paths=paths)['bed_leveling'] is False
 

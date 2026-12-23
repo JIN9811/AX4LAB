@@ -108,8 +108,13 @@ def test_conditional_manipulation_is_eligible_for_planning_messages():
 
 
 @pytest.fixture
-def scenario_controller(monkeypatch):
-    controller = load_runtime()
+def scenario_controller(monkeypatch, tmp_path):
+    from dataclasses import replace
+    from utils.runtime_paths import current_paths
+    # A review checkpoint belongs to one installation. Unrelated tests must
+    # never compete over the same pending review or overwrite another journal.
+    paths = replace(current_paths(), run_root=tmp_path / "runs", memory_root=tmp_path / "memory")
+    controller = load_runtime(paths=paths)
     controller._state.mode = Mode.LIVE
     controller._bind_planning_session(None)
     from agents.base_agent import AgentContext

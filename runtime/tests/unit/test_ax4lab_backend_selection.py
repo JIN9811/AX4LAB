@@ -110,11 +110,12 @@ def test_backend_selection_never_silently_falls_back_from_retired_adapter(source
 @pytest.mark.parametrize('schema_name', ['StartRunRequest', 'PlanningMessageRequest',
     'PlanningBootstrapRequest', 'BackendSwitchRequest', 'RuntimeAgentMessageRequest'])
 def test_request_schemas_reject_retired_runtime_backends(schema_name):
-    from app import main
+    from app import runtime_requests
     from pydantic import ValidationError
-    schema = getattr(main, schema_name)
+    schema = getattr(runtime_requests, schema_name)
+    fields = {"message": "test request"} if "message" in schema.model_fields else {}
     for backend in ('ollama', 'nemoclaw'):
         with pytest.raises(ValidationError):
-            schema.model_validate({'backend': backend, 'message': 'test request'})
+            schema.model_validate({'backend': backend, **fields})
     for backend in ('vllm', 'openai'):
-        assert schema.model_validate({'backend': backend, 'message': 'test request'}).backend == backend
+        assert schema.model_validate({'backend': backend, **fields}).backend == backend

@@ -68,18 +68,35 @@ supersedes: []
 
 | Documentation | What you'll find |
 |:---:|:---:|
+| **[Plan an experiment](docs/tutorials/user_manual.en.md#chat-campaign)** | Set the goal, sample count, LHS/BO split, printer assignment and test conditions in Live. |
+| **[Follow a specimen](docs/concepts/workcell.md)** | Trace a design through fabrication, transfer, weighing, testing and verified removal. |
 | **[Control model](system/runtime/three_level_control_model.md)** | Reasoning, software processing, device execution, and their boundaries. |
 | **[System architecture](system/runtime/architecture.md)** | Orchestration, agent responsibilities, and execution interfaces. |
 | **[Modularity](system/modularity.md)** | Core and specialist ownership, packages, bridges, and configuration lifecycle. |
 | **[Agent references](system/agents/README.md)** | Each agent's role, LLM decisions, tools, and verification. |
 | **[Device bridges](system/device_bridges/README.md)** | Robotics, equipment, and computation integration contracts. |
 | **[Runtime IDE](system/runtime/runtime_ide.md)** | Plan editing, execution control, and run inspection. |
-| **[Results and evidence](system/runtime/evidence/2026-09-28-campaign-archive-audit.md)** | Demonstrated outcomes and their supporting artifacts. |
+| **[What has been demonstrated](#demonstration-and-evidence)** | Compare physical trials, software checks and the earlier campaign audit. |
 | **[Setup and operation](runtime/install/README.md)** | Installation, configuration, and operator workflows. |
 | **[Cheat sheet](docs/cheatsheet.md)** | Common commands, GUI routes, settings, and quick fixes. |
 | **[Documentation index](docs/README.md)** | All references, guides, and documentation standards. |
 
 </div>
+
+## From a question to an experiment
+
+In **Run Control**, select the experimental package, inspect **Setup & requirements** and open **Plan in Chat / ORC**. Start with a question you can evaluate. For example, how does the cell size of a PLA Gyroid affect energy absorption at 50% compression?
+
+1. **Propose a series in ORC.** State the dimensions, ranges, material, objective and test window. Write counts with units. Try “Plan 8 specimens with 4 initial LHS points and BO for the rest.” That reserves four specimens for Latin hypercube sampling (LHS) and four for Bayesian optimization (BO). To compare known geometries in order, give each design explicitly and request a fixed series.
+2. **Review inputs and the route.** Check the named printers, pickup stations, scale, test parameters and removal task. Inspect the selected [Design Workspace](docs/gui/design_workspace.md) revision or generated candidate. [Setups](docs/gui/gui.md#save-and-load-an-experiment-setup) saves inputs with the selected LangGraph version. Loading returns an editable plan. For a saved graph, check [the exact version and its dry run](docs/gui/gui.md#check-the-selected-package) before authorizing execution.
+3. **Follow the admitted run.** Ordinary handoffs proceed without a chat turn at every stage. Ask ORC for status or leave a note for its next review. Check the [Live cards](docs/gui/gui.md#live-cards-and-tool-evidence) for actual progress and unresolved warnings.
+4. **Inspect results or recover.** [Virtual Lab](docs/gui/gui.md#virtual-lab) compares curves and specimen histories. [Replay](docs/gui/run_replay.md) opens recorded events. [Saved runs](docs/gui/run_resume.md#saved-runs) restores eligible checkpoints for a separate decision to continue.
+
+For a first virtual test, verify **Preflight only** on all four rows in **Test Mode Settings → Virtual Bridge**. The settings tab edits a profile. Use the ORC command in the walkthrough to request that path. Some test profiles use real equipment. [First run](docs/tutorials/first_autonomous_run.en.md) · [한국어 첫 실행](docs/tutorials/first_autonomous_run.ko.md)
+
+**Follow the screens**
+
+[ORC Test mode](docs/assets/readme/live-gui-orchestrator-test-mode.png) → [Design report](docs/assets/readme/live-gui-design-agent-report.png) → [Design artifacts](docs/assets/readme/live-gui-design-artifacts.png) → [Shape preview](docs/assets/readme/live-gui-design-preview-modal.png)
 
 ## Graphical Abstract
 
@@ -180,7 +197,15 @@ returns, alongside control, device-bridge and evidence connections.
 
 ## Demonstration and Evidence
 
-The latest [retained campaign audit](system/runtime/evidence/2026-09-28-campaign-archive-audit.md)
+The [22 December 2026 evidence summary](docs/gui/gui.md#physical-and-virtual-evidence) separates three checks.
+
+| Check | What completed | Limit |
+|---|---|---|
+| Supplied specimen at station 450 | After the empty bed lowered and the operator placed the specimen, AX4LAB handled transfer, CAS weighing, QM100T compression, removal, clearance, analysis and generation of a next design. | One physical cycle after placement. The corresponding 425 run required recovery. Neither establishes unattended fabrication. |
+| Virtual series | Twenty cycles reached a final report. The first design came from a fixture. The design engine generated nineteen further STLs, seven from LHS and twelve from BoTorch. | Simulated device operations. |
+| Support-free slicing | The slicer generated and checked artifacts for several geometries. | Separate first-layer observations do not establish a finished support-free print. |
+
+The September [retained campaign audit](system/runtime/evidence/2026-09-28-campaign-archive-audit.md)
 reconciles **15 completed experimental observations** with per-iteration Gyroid
 STL, stress–strain curves, properties and BO input/next-point records. Matching
 artifact hashes and SEA normalization were checked; failed attempts and recovery
@@ -241,7 +266,7 @@ requires integration and validation.
 |---|---|---|
 | Printer fleet | Select and coordinate printer providers | [Printer Fleet](system/device_bridges/printer_fleet_bridge.md) |
 | Bambu Lab | Printer control and fabrication artifacts | [Bambu X2D](system/device_bridges/bambu_x2d_bridge.md) |
-| Prusa | Printer provider integration | [Prusa MK4S](system/device_bridges/prusa_mk4s_bridge.md) |
+| Prusa | Optional provider reference for installations that include it. Current printer registration uses Bambu LAN. | [Prusa MK4S](system/device_bridges/prusa_mk4s_bridge.md) |
 | Robotics | Learned-policy execution, replay, and robot workspaces | [LeRobot](system/device_bridges/lerobot_bridge.md) |
 | Desktop instruments | Stored GUI workflows and acquisition | [Windows PyAutoGUI](system/device_bridges/windows_pyautogui_bridge.md) |
 | Test-area vision | Camera observations and verification evidence | [UTM Vision](system/device_bridges/utm_vision_bridge.md) |
@@ -256,10 +281,7 @@ path bindings; moving source does not migrate or activate existing state.
 Existing deployments must use the separately approved stopped-maintenance
 [layout cutover runbook](system/maintenance/repository_layout_cutover.md).
 
-For a screenshot-based tour of the existing application, see
-[GUI Structure and Screen Reference](system/runtime/gui/visual_structure.md):
-Main/Live navigation, agent reports, device workspaces, Runtime IDE and Replay
-at 1920 × 1080.
+The [screen guide](docs/gui/gui.md) and [illustrated reference](system/runtime/gui/visual_structure.md) cover Main, Live, device workspaces, Runtime IDE and Replay. The screenshots use isolated examples. Use the connected installation's current device status for operation.
 
 | Reader | Start here |
 |---|---|

@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from knowledge.durable_outbox import DurableOutbox
+from knowledge.graph_storage import serialized
 from knowledge.neo4j_repository import Neo4jRepository
 
 
@@ -38,6 +39,7 @@ class GraphSyncWorker:
         self.outbox = outbox
         self.repository = repository
 
+    @serialized(lambda self: self.outbox.root / ".replay.lock")
     def sync_pending(self, *, limit: int = 100) -> SyncReport:
         bounded_limit = max(1, min(int(limit), 1000))
         items = self.outbox.pending()[:bounded_limit]

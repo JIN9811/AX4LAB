@@ -168,6 +168,29 @@ def _blocked(code, result=None):
     return AgentResult(success=False, summary=f"Equipment workflow blocked: {code}", data=data)
 
 
+def _preflight_failure(result):
+    """Preserve the failed block in the existing non-consumable failure contract."""
+    handoff = result.data.get("equipment_handoff")
+    execution = result.data.get("equipment_skill_flow_execution") or {}
+    if (not isinstance(handoff, dict) or handoff.get("status") != "blocked"
+            or not isinstance(execution, dict) or execution.get("active_phase") != "resource_preflight"
+            or execution.get("terminal") != "__blocked__" or execution.get("transitions")
+            or handoff.get("failure_code") != execution.get("failure_code")
+            or "equipment_result" in result.data or "protocol_note" in result.data):
+        return result
+    code = handoff.get("failure_code")
+    if not isinstance(code, str) or not code:
+        return result
+    failure = _blocked(code, result)
+    # Only descriptive details can accompany the blocked aliases. No readiness,
+    # path or artifact from a failed preflight may become an Analysis input.
+    for key in ("block_id", "message"):
+        if isinstance(handoff.get(key), str):
+            failure.data["equipment_handoff"][key] = handoff[key]
+    failure.summary = result.summary
+    return failure
+
+
 def _describe(agent, state, flow, *, ctx=None):
     root = agent._skill_registry_root(ctx, explicit=state.current_experiment_spec.get("equipment_skill_registry_root"))
     registry = EquipmentSkillRegistry(root)
@@ -345,14 +368,27 @@ async def run_decided_workflow(agent, state, ctx, flow):
         source = service.get(selection_retry["source_execution_id"])
         validate_selection_boundary(check_state, source)
         sequence_id += "-review-" + source["execution_id"]
-    record = service.begin(sequence_id=sequence_id, run_id=state.run_id,
-        experiment_id=state.experiment_id, specimen_id=specimen, profile_id="stacked_workflow",
-        # This is an agent decision record, not a worker execution. Keep its key
-        # mode-independent so a mode toggle cannot replay the same delegated work.
-        mode="virtual", worker={"worker_id": "equipment-agent"},
-        execution_ref={"type": "skill", "skill_id": "stacked_workflow"},
-        metadata={"scope_digest": scope_digest, "profile_id": flow.get("profile_id"),
-                  "runtime_mode": agent._effective_runtime_mode(state)})
+    from agents.equipment.qm_result_review import active
+    review_permit = active(state)
+    if review_permit:
+        # Never allocate a new sequence for a result recheck.
+        from utils.equipment_skill_runtime import canonical_sha256
+        record = service.get(review_permit["workflow"])
+        if (canonical_sha256(record) != review_permit["owner_hash"]
+                or record["identity"]["sequence_id"] != sequence_id
+                or record["metadata"]["scope_digest"] != scope_digest
+                or state.run_metadata.get("equipment_terminal_review_retry") != record["execution_id"]):
+            return _blocked("EQUIPMENT_REVIEW_RETRY_UNSAFE")
+        record["idempotent"] = True
+    else:
+        record = service.begin(sequence_id=sequence_id, run_id=state.run_id,
+            experiment_id=state.experiment_id, specimen_id=specimen, profile_id="stacked_workflow",
+            # This is an agent decision record, not a worker execution. Keep its key
+            # mode-independent so a mode toggle cannot replay the same delegated work.
+            mode="virtual", worker={"worker_id": "equipment-agent"},
+            execution_ref={"type": "skill", "skill_id": "stacked_workflow"},
+            metadata={"scope_digest": scope_digest, "profile_id": flow.get("profile_id"),
+                      "runtime_mode": agent._effective_runtime_mode(state)})
     execution_id = record["execution_id"]
     completed_recheck = record.get("lifecycle") == "COMPLETED"
     def transition(lifecycle, **fields):
@@ -385,6 +421,8 @@ async def run_decided_workflow(agent, state, ctx, flow):
         else:
             return _blocked("EQUIPMENT_WORKFLOW_ALREADY_CLAIMED")
 
+    if review_permit and (retry_result is None or execution_id != review_permit["workflow"]):
+        return _blocked("EQUIPMENT_REVIEW_RETRY_UNSAFE")
     source_settings = state.run_metadata.get("knowledge_settings", {})
     source_scope = source_settings.get("source_scope", {}) if isinstance(source_settings, dict) else {}
     reference_context = await asyncio.to_thread(source_context, ctx, state.active_goal, scope=source_scope)
@@ -393,11 +431,20 @@ async def run_decided_workflow(agent, state, ctx, flow):
         checkpoint = deepcopy(tail_request['checkpoint'])
         checkpoint['workflow_execution_id'] = execution_id
         checkpoint.pop('flow_execution_id', None)
+    from agents.equipment.qm_collection_resume import resume_checkpoint
+    collection = resume_checkpoint(state, execution_id)
+    if collection is not None:
+        if record.get("idempotent") or retry_result or tail_request:
+            raise ValueError("Duplicate or conflicting QM continuation")
+        checkpoint = collection
     decisions, diagnostics = [], []
     review_history = _NativeReviewHistory()
     result = retry_result
     attempts = 0
     def valid():
+        reader = getattr(ctx, "on_qm_platen_returned", None)
+        if hasattr(reader, "reader_valid") and not reader.reader_valid(state):
+            return False
         return not _stopped(state) and _scope(state) == snapshot and flow == frozen_flow and _describe(agent, state, flow, ctx=ctx) == description
 
     async def decide(phase, proposals, images=None):
@@ -438,7 +485,7 @@ async def run_decided_workflow(agent, state, ctx, flow):
             preflight = await agent._run_equipment_skill_flow(state, ctx, frozen_flow,
                 checkpoint=checkpoint, validate_only=True)
             if not preflight.success:
-                result = preflight
+                result = _preflight_failure(preflight)
         if not valid():
             result = _blocked("EQUIPMENT_WORKFLOW_SCOPE_CHANGED")
         elif result is not None and retry_result is None:
@@ -468,12 +515,14 @@ async def run_decided_workflow(agent, state, ctx, flow):
                 images, capture = await _capture(agent, state, ctx, result, execution_id)
                 diagnostics.append({"screenshot": capture})
                 safe = _safe_resume(agent, result, checkpoint, flow)
+                if getattr(getattr(ctx, "on_qm_platen_returned", None), "task", None):
+                    safe = False  # Collection errors cannot restart the physical workflow.
                 proposals = {"request_operator": {}}
                 if result.success:
                     # TEST may verify contracts without a model/image; real review needs the screen.
                     if images or (state.mode.value == "test" and not getattr(ctx, "force_real_llm_in_test", False)):
                         proposals["accept_workflow_result"] = {}
-                elif safe and images:
+                elif safe and images and not review_permit:
                     if recovered:
                         proposals["resume_failed_block"] = {}
                     elif attempts == 0:

@@ -3,7 +3,11 @@ from copy import deepcopy
 
 import pytest
 
-from tests.integration.test_agent_execution_graph_api import module_api, actual_controller
+from tests.integration import test_agent_execution_graph_api as graph_api
+
+# Keep the shared boot-time device guard and the isolated module store.
+module_api = graph_api.module_api
+actual_controller = graph_api.actual_controller
 
 
 def test_specimen_module_api_assets_report_and_catalog_use_installed_owner(module_api):
@@ -59,7 +63,7 @@ async def test_specimen_saved_graph_controls_real_owner_and_rejects_bypass(modul
     state.mode = Mode.TEST
     state.stage = Stage.SPECIMEN
     state.current_experiment_spec = {**_valid_spec(), "tpms_resolution": 18}
-    monkeypatch.setattr(SpecimenMakingAgent, "_artifact_dir", lambda *args: tmp_path / "geometry")
+    monkeypatch.setattr(SpecimenMakingAgent, "_artifact_dir", lambda *args, **kwargs: tmp_path / "geometry")
     events = []
     guard.allowed_tools.update(module["tools"])
     scoped = ModuleRuntimeContext(ctx, module, Stage.SPECIMEN, state=state, execution_event_emitter=events.append)

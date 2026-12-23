@@ -15,13 +15,30 @@ def test_sea_name_is_not_matched_inside_research():
     assert MainController._extract_objective_from_text("maximize SEA")[0] == "maximize_energy_absorption_per_mass"
 
 
-def test_sea_is_energy_in_joules_divided_by_grams():
+@pytest.mark.parametrize("offset_N", [0.0, 100.0])
+def test_sea_is_energy_in_joules_divided_by_grams(offset_N):
+    # The 0–200 N ramp after zeroing spans exactly 50% strain. Additional
+    # travel changes the whole-curve peak, leaving this integral at 1 J.
+    curve = [{"displacement_mm": 4.0 + x, "force_N": offset_N + 20.0 * x} for x in range(16)]
+    metrics = AnalysisAgent()._metrics(curve, {
+        "cross_section_area_mm2": 100, "gauge_length_mm": 20, "mass_g": 2,
+        "planned_end_displacement_mm": 15.0,
+    })
+    assert metrics["curve_quality"]["ok"]
+    assert metrics["peak_force_N"] == pytest.approx(offset_N + 200.0)
+    assert metrics["full_curve_peak_force_N"] == pytest.approx(offset_N + 300.0)
+    assert metrics["energy_absorption_50pct_mJ"] == pytest.approx(1000.0)
+    assert metrics[SEA_METRIC] == pytest.approx(0.5)
+
+
+def test_constant_offset_cannot_supply_a_positive_sea_observation():
     curve = [{"displacement_mm": float(x), "force_N": 100.0} for x in range(11)]
     metrics = AnalysisAgent()._metrics(curve, {
         "cross_section_area_mm2": 100, "gauge_length_mm": 20, "mass_g": 2,
     })
-    # 100 N * 10 mm = 1 J; 1 J / 2 g = 0.5 J/g.
-    assert metrics[SEA_METRIC] == pytest.approx(0.5)
+    assert metrics[SEA_METRIC] == 0.0
+    assert not metrics["curve_quality"]["ok"]
+    assert "no_positive_force" in metrics["curve_quality"]["warnings"]
 
 
 def test_anl_bo_and_design_use_same_sea_metric():

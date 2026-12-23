@@ -4,7 +4,7 @@ import hashlib
 from pathlib import Path
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw
 import pytest
 
 
@@ -51,6 +51,30 @@ def enlarge_binary_mesh(request):
             stream.write(block)
     with path.open("rb") as stream:
         request["virtual_specimen_mesh"]["stl_sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def assert_full_red_target_visible(result, raw):
+    from utils.utm_specimen_presence import _red_mask, UTM_CLEAR_ROI_XYXY
+
+    ys, xs = np.nonzero(_red_mask(raw))
+    assert (len(xs) > 300 and raw.shape == (480, 640, 3))
+    left, top, right, bottom = UTM_CLEAR_ROI_XYXY
+    assert (left, top, right, bottom) == (200, 240, 400, 400)
+    assert left < xs.min() < xs.max() < right - 1
+    assert top < ys.min() < ys.max() < bottom - 1
+    x0, y0, x1, y1 = result["bbox_xyxy"]
+    # Permit a two-pixel antialiased fringe around the main component.
+    assert x0 - 2 <= xs.min() and xs.max() <= x1 + 2
+    assert y0 - 2 <= ys.min() and ys.max() <= y1 + 2
+
+
+def test_virtual_reference_target_is_fully_on_platen(tmp_path):
+    request = mesh_request(tmp_path)
+    request.pop("virtual_specimen_mesh")
+    request.pop("virtual_specimen_mesh_required")
+    result = camera_tools().call("vision.utm_specimen_presence.capture", request)
+    assert result["ok"] and result["detected"] and result["virtualized"]
+    assert_full_red_target_visible(result, np.asarray(Image.open(result["raw_frame_path"])))
 
 
 def test_dense_candidate_above_old_limit_is_rendered_and_detected(tmp_path):
@@ -113,12 +137,18 @@ def test_distinct_actual_meshes_produce_distinct_detector_bound_same_capture_pai
         annotated = np.asarray(Image.open(result["annotated_frame_path"]))
         assert raw.shape == annotated.shape == (480, 640, 3)
         x0, y0, x1, y1 = result["bbox_xyxy"]
+        assert_full_red_target_visible(result, raw)
         cx, cy = result["center_px"]
         assert x0 < cx < x1 and y0 < cy < y1
         assert tuple(annotated[y0, x0]) == (20, 220, 130)
-        allowed_overlay = np.zeros(raw.shape[:2], dtype=bool)
-        allowed_overlay[y0:y1 + 1, x0:x1 + 1] = True
-        assert np.array_equal(raw[~allowed_overlay], annotated[~allowed_overlay])
+        # Only the registered platen border, measured bounds and centroid
+        # may differ from this capture. Check all pixels, including the box.
+        expected = Image.fromarray(raw.copy())
+        overlay = ImageDraw.Draw(expected)
+        overlay.rectangle((200, 240, 400, 400), outline=(70, 170, 230), width=1)
+        overlay.rectangle((x0, y0, x1, y1), outline=(20, 220, 130), width=3)
+        overlay.ellipse((cx - 4, cy - 4, cx + 4, cy + 4), fill=(20, 220, 130))
+        assert np.array_equal(np.asarray(expected), annotated)
         raw_frames.append(raw)
     assert not np.array_equal(*raw_frames)
 
@@ -194,6 +224,11 @@ async def test_vision_passes_current_host_mesh_only_on_strict_virtual_placement(
     await VisionAgent().run(state, _CtxStub(tools))
     assert len(calls) == 1
     payload = calls[0]
+    pickup_frame = f"frame-{state.loop_count}-{state.stage.value}"
+    assert payload["frame_id"].startswith(pickup_frame + "-placement-")
+    assert payload["frame_id"] in payload["output_dir"]
+    await VisionAgent().run(state, _CtxStub(tools))
+    assert len(calls) == 2 and calls[1]["frame_id"] != payload["frame_id"]
     if virtual:
         assert payload["virtual_specimen_mesh_required"] is True
         mesh = payload["virtual_specimen_mesh"]

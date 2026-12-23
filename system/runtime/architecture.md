@@ -52,27 +52,21 @@ the selected version as a revision. None of these authoring routes executes an
 experiment or bypasses Preview, approval, activation, Analysis evaluation, BO,
 or Guardian.
 
-LLM routing is configured from `configs/models.yaml` and surfaced through Main GUI
-`Current Models`. The local-first default is NemoClaw/vLLM with `gemma4:31b` for
-the orchestrator route and `gemma4:e4b-it-nvfp4` for subordinate `e4b` routes.
-`/api/runtime/models`, `/api/runtime/models/load`, and
-`/api/runtime/models/unload` control managed vLLM serving. `/api/runtime/api-key`
-and `/api/runtime/api-key/load|unload` manage the local OpenAI key store
-(`memory/api_keys.json`). When the key is loaded, OpenAI becomes the first
-inference route; when unloaded, the saved key remains registered but local vLLM
-returns to first priority.
+[Model routing](../../runtime/configs/models.yaml) assigns planning and supervision to `orchestrator` and stage tasks to `worker`. The shipped vLLM routes use `endpoint:local-main`. OpenAI routes use `endpoint:api-main`. Inspect the installed assignments and any module pins in [LLM Connections](../../docs/gui/gui.md#connect-a-model-server-on-another-machine). A pin takes priority over a role default.
+
+With the local backend selected, **API Key → Loading** enables API fallback for new requests if local inference is unavailable. **Unloading** disables API routing and keeps registered credentials. Verify the selected endpoint and served model for each role. The connection APIs are under `/api/runtime/llm-connections`. `/api/runtime/models/load` and `/api/runtime/models/unload` control managed deployments. External servers have their own lifecycle.
 
 ## Agent responsibilities
 
 - `orchestrator_agent`: bounded control-plane planning, canonical Setup proposal, and next-new-run admission coordination; it has no direct device authority
 - `bo_agent`: mandatory LangGraph stage after `knowledge_agent` and before `guardian_agent`; exposed through `/bo` for acquisition/BO/MBO controls and bounded Objective Compiler authoring. It consumes KnowledgeAgent context and writes next-cycle DesignAgent constraints to `run_metadata["bo_recommended_constraints"]`.
 - `design/specimen/vision/manipulation/equipment/analysis/knowledge/guardian`: stage-specific execution
-- `specimen_agent`: geometry/handoff owner plus printer preparation delegation; it does not directly implement PrusaLink write logic.
+- `specimen_agent` owns the geometry handoff and delegates print preparation to the assigned printer bridge.
 - `experiment.evaluate`: common evaluation facade that routes candidates through virtual scoring or a hardware bridge while preserving session/experiment IDs.
 - `experiment.benchmark`: random/grid/BO comparison mode for objective and candidate-generation validation.
 - `experiment.queue.status`: current device-job queue diagnostics for printer, robot, and Windows equipment actions.
 - `/bo`: dedicated BO Workspace for acquisition function, BO/MBO strategy, budget, parameter-space tuning, AI objective composition, template-free visual AST authoring, and advanced `objective_spec.v1` JSON authoring.
-- `printer.prepare`: provider-neutral 3DP handoff boundary for slicing, upload/transfer, start gates, and ejection gates. The active printer provider is selected by the printer fleet registry; BambuLab X2D is the default provider and Prusa MK4S is an operator-selected provider, not a fallback path.
+- `printer.prepare` handles slicing, transfer, start gates and the reviewed finish. The [fleet](../device_bridges/printer_fleet_bridge.md) uses registered Bambu LAN instances. Choose one fixed printer or a verified set before assignment. A dispatched job remains tied to its original printer.
 - `vision_agent`: lightweight 3DP output-area observation owner. It combines `camera.capture` with the latest `specimen_result` and emits `pose_estimate`, `pickup_target`, and `transfer_readiness` for the robot transfer stage.
 - `manipulation_agent`: robot manipulation owner. The compatibility path keeps `robot.pick_place`; the LeRobot path calls `lerobot.rollout.start`. Operator-saved defaults from `memory/manipulation_agent_bridge.json` are merged before execution, with explicit experiment fields taking precedence. Explicit fixed/generic LeRobot strategies and selected policy/profile/path are honored; Pi0.5 is the ready-specimen fallback only when no explicit strategy/profile/path selects another supported policy. This is resolved by `_strategy` and `_policy_type` in [the Manipulation owner](../../runtime/agents/manipulation/agent.py), not by the documentation.
 - `equipment_agent`: Lab Equipment owner. It uses `equipment.pyautogui.health`, `equipment.pyautogui.list_programs`, `equipment.pyautogui.run`, and `equipment.pyautogui.request_log` through the Windows PyAutoGUI Bridge, then hands `equipment_result`, `equipment_report.v1`, `utm_data_ready.v1`, and `equipment_handoff` to Analysis with screen/data/vision/request-audit evidence refs.
@@ -125,13 +119,13 @@ The patch manifest evidence is not only a file-existence check: it must use `bam
 
 The next-job gate is not a boolean-only claim either: the proof must include a saved `/api/printer/start-gate` snapshot with `ready_to_publish=true`, `start_enabled=true`, no blockers, and no `BAMBU_POST_EJECT_BED_NOT_CLEAR` code. Left/right lane evidence cannot be boolean-only either: each lane must point to a local artifact containing the ATR autoejection marker and the matching lane position marker, a saved validation snapshot with matching position and no validator blockers, and a saved `/api/printer/start-publish` response snapshot with matching remote path, publish sequence/topic, and running post-publish state.
 
-The 3D Printer workspace exposes the same rule through `POST /api/printer/bambu-autoejection-proof-template` and `POST /api/printer/bambu-autoejection-completion-audit`; both endpoints are read/write-audit helpers only and do not upload, publish MQTT, capture live images, or move the printer. These endpoints are also provider-gated: if the active printer profile is Prusa or any non-Bambu provider, they return `BAMBU_PROOF_TEMPLATE_NOT_APPLICABLE` or `BAMBU_COMPLETION_AUDIT_NOT_APPLICABLE` and do not create proof files.
+The 3D Printer workspace exposes the same rule through `POST /api/printer/bambu-autoejection-proof-template` and `POST /api/printer/bambu-autoejection-completion-audit`; both endpoints are read/write-audit helpers only and do not upload, publish MQTT, capture live images, or move the printer. These endpoints are also provider-gated: if the active printer profile fails the Bambu provider check, they return `BAMBU_PROOF_TEMPLATE_NOT_APPLICABLE` or `BAMBU_COMPLETION_AUDIT_NOT_APPLICABLE` and do not create proof files.
 
 If the center standalone proof, left/right lane proof, or disposable live proof shows a `project_file`-style publish but the post-publish state remained `idle`, `ready`, or otherwise not-started, completion audit returns `BAMBU_PROJECT_FILE_ACCEPTED_BUT_NOT_STARTED` instead of treating the run as verified. This keeps system documentation, Live GUI reports, and device bridge behavior aligned: `published=true`, HTTP route readiness, validator pass, proof-template creation, or a GUI success banner cannot be described as physical Bambu autoejection success by themselves.
 
 The Bambu bridge follows print-farm and community patterns only at the architectural level: local LAN control, sliced artifact transfer, cooldown/release, toolhead-based clearing, camera observation, and next-job gating. It does not embed third-party G-code verbatim. External references are kept in the Bambu hardware guideline and the 14th improvement plan so this architecture page remains a source-backed system explanation instead of an untraceable script collection.
 
-The bridge uses five evidence planes to keep the system explanation aligned with runtime behavior: artifact, validation, transport, runtime, and bed-clear. This is intentionally stricter than a direct `start print` button. Loop-style Bambu tools and community G-code workflows show that cooldown and push-off can be automated, while Bambu local-control integrations show that FTPS upload, MQTT `project_file` publish, AMS mapping, and post-publish state observation are separate concerns. AX4LAB therefore treats BambuLab as the default active printer provider but not as a fallback target, and it treats Prusa as an operator-selected provider with the same high-level `printer.prepare` boundary.
+The bridge uses five evidence planes to keep the system explanation aligned with runtime behavior: artifact, validation, transport, runtime, and bed-clear. This is intentionally stricter than a direct `start print` button. Loop-style Bambu tools and community G-code workflows show that cooldown and push-off can be automated, while Bambu local-control integrations show that FTPS upload, MQTT `project_file` publish, AMS mapping, and post-publish state observation are separate concerns. The registered protocol is `bambu_lan_v1`. Inspect each printer's station, camera, material and profile revision before approval. No fallback swaps a provider after dispatch.
 
 
 ## Runtime IDE configuration surface

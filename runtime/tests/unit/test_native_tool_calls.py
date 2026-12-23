@@ -135,3 +135,38 @@ async def test_native_response_accepts_matching_choice(monkeypatch, choice, call
     result = await OpenAIBackend(api_key="synthetic").complete(model="m", system_prompt="s", user_prompt="u", tool_request=req)
     assert [c.wire() for c in result.tool_calls] == calls
     assert result.text == ("" if calls else "prose")
+
+
+@pytest.mark.parametrize("module", [False, True])
+async def test_verified_native_group_is_archived_once_without_provider_arguments(tmp_path, monkeypatch, module):
+    from agents.base_agent import AgentResult
+    from app.tool_evidence import read
+    from utils.agent_artifact_archive import archive_agent_run, record_tool_artifact
+
+    posts=serve(monkeypatch,[call("private-id-one",'{"fixture":"never-archive"}'),call("private-id-two")])
+    backend=VLLMBackend()
+    backend._endpoint_routes = Endpoint(None)._endpoint_routes
+    base=base_context(tmp_path,backend)
+    state=state_named("native-archive")
+    ctx=module_context(base,state,[]) if module else base
+    root=tmp_path/"run-evidence"
+    base.artifact_run_root=root
+
+    class Research:
+        name="design_agent"
+        @archive_agent_run
+        async def run(self,state,ctx):
+            model=await ctx.complete("design_reasoning","u",tool_request=native())
+            assert len(model.tool_calls)==2
+            record_tool_artifact("decision_response","design.decision",dict(
+                response=json.dumps(call("repeat")),tool_call_id="repeat"))
+            return AgentResult(True,"ok",{})
+
+    with harness_request_budget(ContextBudget(20000,50,50)):
+        result=await Research().run(state,ctx)
+    assert len(posts)==1
+    assert result.success and result.data.get("artifact_execution")
+    counts=read(root,state.run_id)
+    assert counts["native_responses"]==1 and counts["owners"]["design"]["actions"]=={"inspect":2}
+    log=next((root/state.run_id).rglob("events.jsonl")).read_text()
+    assert '"native_model_response"' in log and "private-id" not in log and "never-archive" not in log

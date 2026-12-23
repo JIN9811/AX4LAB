@@ -24,25 +24,25 @@ async def run_guardian_advisory(
     advisory_evidence_context: dict[str, Any] | None = None,
 ) -> tuple[str, dict[str, Any]]:
     """Return the same advisory note and reference receipt used by the original body."""
-    timeout_s = 45.0 if state.mode.value == "test" else None
-    reference = build_reference_context(
-        ctx,
-        consumer="guardian_agent",
-        query=state.active_goal or "Guardian policy evidence",
-        run_id=state.run_id,
-        loop_id=str(state.loop_count),
-    )
-    delivery = reference["delivery"]
-    reference_pack = reference["pack"]
-    if advisory_evidence_context is not None:
-        reference_pack = {
-            **deepcopy(reference_pack),
-            "configured_owner_plan": {
-                "authority": "reference_only",
-                "advisory_evidence_context": deepcopy(advisory_evidence_context),
-            },
-        }
+    delivery = {"status": "unavailable", "stage": "unavailable", "citation_ids": [], "used_citation_ids": []}
     try:
+        reference = build_reference_context(
+            ctx,
+            consumer="guardian_agent",
+            query=state.active_goal or "Guardian policy evidence",
+            run_id=state.run_id,
+            loop_id=str(state.loop_count),
+        )
+        delivery = reference["delivery"]
+        reference_pack = reference["pack"]
+        if advisory_evidence_context is not None:
+            reference_pack = {
+                **deepcopy(reference_pack),
+                "configured_owner_plan": {
+                    "authority": "reference_only",
+                    "advisory_evidence_context": deepcopy(advisory_evidence_context),
+                },
+            }
         delivery = mark_reference_delivered(ctx, reference)
         reasoning = await ctx.complete(
             "guardian_reasoning",
@@ -60,13 +60,12 @@ async def run_guardian_advisory(
                 f"consistency={consistency}\n"
                 f"reference_only={json.dumps(reference_pack, ensure_ascii=False)}\n"
             ),
-            timeout_s=timeout_s,
+            timeout_s=45.0,
         )
         policy_note = reasoning.text[:260]
         delivery = record_reference_use(ctx, reference, policy_note)
     except Exception as exc:
-        if state.mode.value == "test":
-            policy_note = f"Guardian degraded in test mode: {exc.__class__.__name__}"
-        else:
-            raise
+        # The advisory is explanatory. A failed model or reference lookup
+        # cannot replace the current device, operator and workflow decision.
+        policy_note = f"Guardian advisory unavailable ({type(exc).__name__})."
     return policy_note, delivery

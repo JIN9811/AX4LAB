@@ -10,6 +10,8 @@ source_of_truth:
   - runtime/graphs/configs/atr_closed_loop.yaml
   - runtime/graphs/modules/design/module.yaml
   - runtime/orchestrator/langgraph_runtime.py
+  - runtime/app/routes/run_control.py
+  - runtime/app/control/contracts.py
   - runtime/agents/design/decision.py
   - runtime/agents/design/execution.py
   - runtime/agents/harness/integration.py
@@ -27,9 +29,14 @@ source_of_truth:
   - runtime/app/llm_connections.py
   - runtime/app/main.py
   - runtime/web/static/module_execution_editor.js
-last_verified: 2026-12-08
-verified_against: 81c475537d68950ee81287aade9629dfbbad328a
+  - runtime/app/tool_evidence.py
+  - runtime/web/static/tool_evidence.js
+  - runtime/app/virtual_lab_progress.py
+last_verified: 2026-12-22
+verified_against: d6df050
 related_docs:
+  - docs/gui/gui.md
+  - docs/gui/artifact_preservation.md
   - docs/concepts/agent_harness.ko.md
   - system/runtime/agent_harness.md
   - docs/tutorials/user_manual.en.md
@@ -81,7 +88,8 @@ change experiment-stage order or grant device authority.
 - [Runtime bootstrap](../../runtime/app/bootstrap.py),
   [LLM lease](../../runtime/backends/llm_lease.py), and
   [endpoint routing](../../runtime/backends/endpoint_routes.py) define shared
-  capacity and model routing. [API handlers](../../runtime/app/main.py) and the
+  capacity and model routing. [API registration](../../runtime/app/main.py),
+  [run controls](../../runtime/app/routes/run_control.py) and the
   [IDE trace filter](../../runtime/web/static/module_execution_editor.js)
   define which surfaces expose which records.
 
@@ -138,11 +146,31 @@ response into the existing decision contract. Existing evidence checks and
 dispatch remain in charge; a proposed device action is not executed by the
 adapter.
 
+For example, ORC can suggest a first pickup station and a printer count from
+the [reviewed workcell](workcell.md). Manipulation can request the saved RS
+setup and task; Equipment can choose a configured program. Each owner checks
+the proposal against the current configuration. A model response alone cannot
+reserve a printer, approve a run or certify that a task succeeded.
+
 These checkpoints run inside their graph owner's task; each inference call
 does not create a child task. They share the two-call inference limit,
 endpoint pinning and request-local context admission. Existing read loops remain loops; an
 approval checkpoint still makes one selection. Guardian advisory text and
 fixed-schema authoring keep their original formats rather than fake tools.
+
+### Read a model response and a runtime request
+
+In **Live → Backend**, select ORC for the run or a specialist for that agent's scope. **Virtual Lab → Progress** shows evidence for one recorded cycle. Check the scope above **도구 기록** before comparing totals.
+
+| Counter | Recorded event | Interpretation |
+|---|---|---|
+| Native 응답 | `native_model_response`, or older function and provider receipts | Counts a grouped model response once, even when it names multiple independent reads. Older receipts can identify a function or only a `tool_calls` finish reason. |
+| 도구 실행 요청 | `tool_started` | Counts requests made by the runtime, including deterministic code. A request may be refused or fail. |
+| 그중 상태 조회 | `tool_started` with a tool ending in `.status` | A subset of runtime requests. Repeated status checks can concern one printer job. |
+
+When grouped receipts are present for an execution, they take precedence over legacy entries to prevent double counting. **미확인** means that the archive cannot establish a direct model call. A partial read can omit events. [The summary endpoint](../../runtime/app/tool_evidence.py) returns aggregate counts for `GET /api/runs/{run_id}/tool-evidence` without exposing argument bodies or confirming commands.
+
+In the [450 trial](../gui/gui.md#physical-and-virtual-evidence), Design recorded `inspect_candidate` and `accept_candidate`. Equipment recorded native finish reasons for selection and terminal review. Its 15 runtime starts accompanied **one compression**. To establish the actual effect, follow the execution receipt, test number and CSV through [the artifact archive](../gui/artifact_preservation.md).
 
 ## Interfaces and Schemas
 
@@ -166,6 +194,14 @@ covers setup, and the [endpoint reference](../../system/runtime/api_keys.md#conn
 covers registration, routing, and credential boundaries.
 
 ## Compatibility Boundaries
+
+An installed agent defines the inputs it depends on and the checks its result
+must pass. A plan can narrow its tools, but cannot install a tool or waive a
+stage check. A change to a tracked input invalidates a queued decision.
+
+If a device stops responding, an action may already have started. Check
+[workcell ownership](workcell.md) before intervening. Do not submit the same
+approval again. Restarting the server does not clear a claim.
 
 When the inference harness is off, the owner keeps its previous decision and routing policy.
 When enabled, it pins the first configured registered vLLM or OpenAI

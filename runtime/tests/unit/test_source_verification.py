@@ -73,6 +73,10 @@ def test_registered_knowledge_routes_allow_structured_curation_output():
     from backends.openai_client import OPENAI_MAX_COMPLETION_TOKENS_BY_TASK as api_limits
     assert local_limits["knowledge_query"] == 4096
     assert api_limits["knowledge_query"] == 4096
+    from backends.vllm_client import VLLMBackend
+    cap = VLLMBackend._max_tokens_for_metadata
+    assert cap({"task_type": "knowledge_query"}) == api_limits["knowledge_query"]
+    assert cap({"task_type": "knowledge_query", "max_tokens": 512}) == 512
 
 
 @pytest.mark.parametrize("answer,expected", [

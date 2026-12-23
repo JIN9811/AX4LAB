@@ -1,0 +1,58 @@
+Panels:
+- Class: rviz_common/Displays
+  Name: Displays
+Visualization Manager:
+  Class: ''
+  Global Options:
+    Fixed Frame: world
+    Frame Rate: 30
+    Background Color: 35; 38; 42
+  Displays:
+  - Class: rviz_default_plugins/Grid
+    Name: Grid
+    Enabled: true
+    Cell Size: 0.1
+    Plane Cell Count: 30
+    Offset:
+      X: 0.0
+      Y: 0.0
+      Z: -0.564
+  - Class: rviz_default_plugins/RobotModel
+    Name: Dual B601 RS — REAL / READ ONLY
+    Enabled: true
+    Description Source: Topic
+    Description Topic:
+      Value: /robot_description
+      Durability Policy: Transient Local
+    Visual Enabled: true
+    Collision Enabled: false
+  - Class: rviz_default_plugins/TF
+    Name: TF
+    Enabled: false
+  - Class: rviz_default_plugins/InteractiveMarkers
+    Name: Gripper assets - right click
+    Enabled: true
+    Interactive Markers Namespace: /gripper_assets/interactive
+    Show Axes: false
+    Show Descriptions: false
+    Show Visual Aids: false
+  - Class: rviz_default_plugins/InteractiveMarkers
+    Name: QM100T measured UTM
+    Enabled: true
+    Interactive Markers Namespace: /utm/interactive
+    Show Axes: false
+    Show Descriptions: false
+    Show Visual Aids: false
+  Views:
+    Current:
+      Class: rviz_default_plugins/Orbit
+      Distance: 1.8
+      Pitch: 0.75
+      Yaw: 3.14159
+      Focal Point:
+        X: 0.4
+        Y: 0.0
+        Z: 0.18
+Window Geometry:
+  Width: 1280
+  Height: 800

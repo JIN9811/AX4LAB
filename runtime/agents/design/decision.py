@@ -80,7 +80,8 @@ def candidate_evaluation(agent, state, prepared, candidate):
                                              constraints["max_specimen_size_mm"], constraints["utm_fixture_limit_mm"]):
         margin(f"envelope_{axis}", actual, min(maximum, fixture), "<=", "mm")
     margin("estimated_mass", candidate["expected_mass_g"], constraints["max_mass_g"], "<=", "g")
-    margin("estimated_duration", candidate["expected_print_time_min"], constraints["max_print_time_min"], "<=", "min")
+    if constraints.get("max_print_time_min") is not None:
+        margin("estimated_duration", candidate["expected_print_time_min"], constraints["max_print_time_min"], "<=", "min")
     return {"schema":"design_evaluation.v1", "candidate_id":candidate["candidate_id"],
             "candidate_fingerprint":candidate.get("candidate_fingerprint"),
             "validity":{"status":"fail" if reasons else "pass", "reasons":reasons,
@@ -96,11 +97,16 @@ def candidate_evaluation(agent, state, prepared, candidate):
                                 "status":"rough_heuristic", "source":"legacy volume/skin formula; not slicer output"}}}
 
 
-def _native_definitions(tools):
+def _native_definitions(tools, candidates, authorized_ids):
     definitions = []
     for name, spec in tools.items():
         properties = {key: {"type": "string", "description": description}
                       for key, description in spec["arguments"].items()}
+        if "candidate_id" in properties:
+            ids = authorized_ids if name == "accept_candidate" else candidates
+            if not ids:
+                continue
+            properties["candidate_id"]["enum"] = sorted(ids)
         properties.update(reason={"type": "string", "minLength": 1, "maxLength": 2000},
                           evidence_refs={"type": "array", "minItems": 1, "items": {"type": "string"},
                                          "description": "Supplied evidence IDs; cite candidate:<id> for candidate calls."})
@@ -182,7 +188,7 @@ async def decide_design(agent, state, ctx, prepared, *, allowed_tools=None, tool
             "Use only the listed agent-local tools.\n")
         transcript = []
         if native:
-            definitions = _native_definitions(tools)
+            definitions = _native_definitions(tools, candidates, authorized_ids)
             native_prompt = (instructions + "Respond using the supplied functions. Propose independent reads "
                 "together if both are needed, or one terminal call alone. Cite supplied evidence IDs.\n" +
                 json.dumps({"context": {k: v for k, v in context.items() if k != "tools"}},

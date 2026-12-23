@@ -67,7 +67,7 @@ directories. Event IDs and internal approval/idempotency tokens are unchanged.
 Artifact compatibility references accept both legacy `run-...` and readable
 IDs; neither format changes path-containment checks.
 
-Sources: `utils/ids.py`, `app/controller.py`, `app/main.py`.
+Sources: `utils/ids.py`, `app/control/events.py`, `app/routes/live_events.py`.
 Focused nonactuating checks: `tests/unit/test_readable_ids.py`.
 
 Live GUI planning/tool events:
@@ -75,7 +75,7 @@ Live GUI planning/tool events:
 - Planning chat messages are also emitted as structured events by `MainController`.
 - `printer.prepare` can emit supplemental per-step tool events while Specimen Making Agent is running.
 - These events are UI/logging progress signals; the authoritative stage result remains `AgentResult.data["specimen_result"]`.
-- Printer runtime events must never include PrusaLink secrets, API keys, passwords, or auth headers.
+- Printer runtime events must never include printer bridge secrets, API keys, passwords, or auth headers.
 
 Guardian-ready hardware alerts:
 

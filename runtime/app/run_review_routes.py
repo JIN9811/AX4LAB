@@ -3,8 +3,9 @@ import json
 import re
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import FileResponse
+
 from utils.run_review import safe_child
 
 
@@ -99,6 +100,15 @@ def review_router(root: Path, templates, *, paths=None, module_lookup=None):
                 break
         return {"runs": items, "read_only": True}
 
+    @router.get("/api/review/{run_id}/outcomes")
+    def outcomes(run_id: str, response: Response, cycle: int | None = None):
+        from utils.run_outcomes import cycle_outcome
+        response.headers["Cache-Control"] = "private, no-store"
+        try:
+            return cycle_outcome(root, run_id, cycle)
+        except (ValueError, OSError, RecursionError):
+            raise HTTPException(404, "Cycle not recorded")
+
     @router.get("/api/review/{run_id}/points")
     def points(run_id: str):
         try:
@@ -139,7 +149,7 @@ def review_router(root: Path, templates, *, paths=None, module_lookup=None):
 
     @router.get("/api/review/{run_id}/files/{relative:path}")
     def artifact_file(run_id: str, relative: str, download: bool = False):
-        from utils.run_review_artifacts import artifact_path, artifact_media_type
+        from utils.run_review_artifacts import artifact_media_type, artifact_path
         try:
             if not safe_child(archive(run_id), "index.json").is_file():
                 raise ValueError()

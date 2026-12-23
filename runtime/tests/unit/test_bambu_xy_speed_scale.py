@@ -6,14 +6,14 @@ from pathlib import Path
 import pytest
 
 from device_bridges.printer_fleet.bridge import BambuSlicerConfig, BambuStudioSlicerRunner
-from utils.printer_profile import load_prusa_print_profile, save_prusa_print_profile
+from utils.printer_profile import load_print_profile, save_print_profile
 
 
 @pytest.mark.parametrize("percent", [1, 40.5, 80, 100])
 def test_xy_scale_persists_and_reaches_explicit_cli_process(tmp_path, percent):
-    profile = tmp_path / "memory/prusa_print_profile.json"
-    save_prusa_print_profile({"xy_speed_scale_percent": percent}, profile)
-    assert load_prusa_print_profile(profile)["xy_speed_scale_percent"] == percent
+    profile = tmp_path / "memory/printer_profile.json"
+    save_print_profile({"xy_speed_scale_percent": percent}, profile)
+    assert load_print_profile(profile)["xy_speed_scale_percent"] == percent
     source = tmp_path / "process.json"
     process = {"type": "process", "outer_wall_speed": ["200", "50"],
                "travel_speed": ["1000"], "initial_layer_speed": ["10"],
@@ -41,10 +41,10 @@ def test_xy_scale_persists_and_reaches_explicit_cli_process(tmp_path, percent):
 @pytest.mark.parametrize("value", [0, 100.1, -1, "nan", "inf", "bad", None])
 def test_invalid_xy_scale_does_not_overwrite_saved_value(tmp_path, value):
     path = tmp_path / "profile.json"
-    save_prusa_print_profile({"xy_speed_scale_percent": 80}, path)
+    save_print_profile({"xy_speed_scale_percent": 80}, path)
     before = path.read_bytes()
     with pytest.raises(ValueError, match="xy_speed_scale_percent"):
-        save_prusa_print_profile({"xy_speed_scale_percent": value}, path)
+        save_print_profile({"xy_speed_scale_percent": value}, path)
     assert path.read_bytes() == before
 
 

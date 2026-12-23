@@ -153,6 +153,7 @@ def test_restored_layout_does_not_require_present_day_graph(runtime, controller,
     controller._state.safe_stop_requested = True
     compact = controller.planning_snapshot()["state"]
     assert compact["setup"]["status"] == "unavailable" and compact["setup"]["blocks"] == []
+    assert controller._build_orchestration_plan()["route"] == []
     assert compact["run_metadata"]["live_presentation_id"] == manifest["presentation"]["layout_digest"]
     assert compact["pending_request"]["pending_id"] == "held" and compact["safe_stop_requested"] is True
 
@@ -213,7 +214,7 @@ async def test_start_freezes_applied_readback_despite_new_setup_graph_resume_and
 async def test_planning_start_pins_resolved_facts_before_owner_review(runtime, controller, monkeypatch):
     async def defer(*args, **kwargs):
         return {"status": "deferred"}
-    monkeypatch.setattr("app.controller.review_handoff", defer)
+    monkeypatch.setattr("app.control.design.review_handoff", defer)
     result = await controller._handoff_planning_to_design(
         goal="Compare designs", constraints={"printer_test_path": "virtual_bridge", "mtc_task": {"task_id": "abc"}})
     assert result["status"] == "deferred"

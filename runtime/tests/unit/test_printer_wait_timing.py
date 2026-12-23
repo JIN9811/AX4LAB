@@ -13,12 +13,12 @@ def artifact(tmp_path, prediction=6311):
     return path
 
 
-def test_actual_slicer_duration_overrides_design_proxy(tmp_path):
+def test_actual_slicer_duration_is_evidence_not_a_deadline(tmp_path):
     path = artifact(tmp_path)
     assert sliced_duration_seconds(path) == 6311
     timeout, poll = completion_wait_timing({'expected_print_time_min':58.73}, {
         'expected_print_time_min':58.73, 'slicer_result':{'sliced_artifact_path':str(path)}})
-    assert timeout == 6311 * 1.25
+    assert timeout is None
     assert poll == 2
 
 
@@ -30,16 +30,16 @@ def test_selected_plate_only_and_plain_gcode(tmp_path):
     assert sliced_duration_seconds(path) == 6311
 
 
-def test_missing_invalid_estimate_has_conservative_fallback(tmp_path):
+def test_missing_invalid_estimate_does_not_invent_a_deadline(tmp_path):
     assert sliced_duration_seconds(tmp_path / 'missing.3mf') is None
-    assert completion_wait_timing({'expected_print_time_min':1}, {})[0] == 21600
+    assert completion_wait_timing({'expected_print_time_min':1}, {})[0] is None
     assert sliced_duration_seconds(artifact(tmp_path, 'nan')) is None
 
 
-def test_short_slice_minimum_margin_and_larger_printer_eta():
-    assert completion_wait_timing({}, {'slicer_result':{'estimated_print_time_sec':120}})[0] == 1020
+def test_neither_short_nor_revised_printer_eta_is_a_deadline():
+    assert completion_wait_timing({}, {'slicer_result':{'estimated_print_time_sec':120}})[0] is None
     assert completion_wait_timing({}, {'slicer_result':{'estimated_print_time_sec':120},
-        'device_screen':{'job':{'remaining_min':120}}})[0] == 9000
+        'device_screen':{'job':{'remaining_min':120}}})[0] is None
 
 
 @pytest.mark.parametrize('timeout', [0, 5, 180])

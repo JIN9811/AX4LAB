@@ -8,21 +8,29 @@ from __future__ import annotations
 import asyncio
 from contextvars import ContextVar
 from datetime import datetime, timezone
-from functools import wraps
+from functools import lru_cache, wraps
 import hashlib
+from inspect import getattr_static
 import json
 import logging
 from pathlib import Path
 import re
 import threading
+from types import MemberDescriptorType
 from typing import Any
+import zlib
 from uuid import uuid4
 from urllib.parse import unquote, urlsplit, parse_qs
+
+from utils import mesh_evidence
 
 _CURRENT: ContextVar[Any] = ContextVar("agent_artifact_execution", default=None)
 _LOOP: ContextVar[Any] = ContextVar("artifact_stage_loop", default=None)
 _LOG = logging.getLogger(__name__)
-_SECRET = re.compile(r"(^|_)(password|passwd|secret|token|api_key|access_code|authorization|credential)(s|$)", re.I)
+_SECRET = re.compile(
+    r"(^|_)(password|passwd|secret|token|api_key|access_code|internal_key|pairing_code|authorization|credential)(s|$)",
+    re.I,
+)
 _EXTENSIONS = {".csv", ".json", ".jsonl", ".png", ".jpg", ".jpeg", ".svg", ".webp",
                ".stl", ".3mf", ".gcode", ".txt", ".log", ".inp", ".dat", ".frd", ".mp4", ".rrd",
                ".pdf", ".md", ".yaml", ".yml", ".npz", ".npy", ".parquet", ".ply", ".glb", ".webm"}
@@ -79,9 +87,25 @@ def _safe(value: Any) -> str:
     return text
 
 
+@lru_cache(maxsize=2048)
+def _short_secret_field(name: str) -> bool:
+    return bool(_SECRET.search(name))
+
+
+def _secret_field(name: str) -> bool:
+    # Repeated field names dominate long histories. Bound both cache
+    # dimensions and never retain field values.
+    return _short_secret_field(name) if len(name) <= 128 else bool(_SECRET.search(name))
+
+
+_JSON_SCALARS = (str, int, float, bool, type(None))
+
+
 def _public(value: Any) -> Any:
+    if type(value) in _JSON_SCALARS:
+        return value
     if isinstance(value, dict):
-        return {str(k): "[REDACTED]" if _SECRET.search(str(k)) else _public(v) for k, v in value.items()}
+        return {str(k): "[REDACTED]" if _secret_field(str(k)) else _public(v) for k, v in value.items()}
     if isinstance(value, (tuple, list, set)):
         return [_public(v) for v in value]
     if hasattr(value, "model_dump"):
@@ -89,12 +113,119 @@ def _public(value: Any) -> Any:
     return value
 
 
-def _json(path: Path, value: Any) -> None:
+_INPUT_CACHE_BYTES = 16 * 1024 * 1024
+_INPUT_CACHE_ROWS = 1024
+
+
+class _LedgerRows(dict):
+    """Unmodified runtime records requiring JSON-mode conversion on a cache miss."""
+
+
+def _input_state(state, cache):
+    # Keep the exact field order of this model. Other state implementations
+    # and non-string ledger keys retain their own serialization contract.
+    from orchestrator.state import OrchestratorState
+    if type(state) is OrchestratorState and cache is not None:
+        ledger = state.run_metadata.get("orchestrator_checkpoints")
+        if type(ledger) is dict and ledger and all(type(k) is str for k in ledger):
+            metadata = {**state.run_metadata, "orchestrator_checkpoints": {}}
+            snapshot = state.model_copy(update={"run_metadata": metadata}).model_dump(mode="json")
+            snapshot["run_metadata"]["orchestrator_checkpoints"] = _LedgerRows(ledger)
+            return snapshot
+    return state.model_dump(mode="json")
+
+
+def _write_input(handle, value: Any, checkpoint_cache=None):
+    """Write the full snapshot in order, without copying the entire history twice."""
+    def encode(item):
+        return json.dumps(_public(item), separators=(",", ":"), ensure_ascii=False, default=str)
+
+    run_id = value["state"].get("run_id") if isinstance(value, dict) and isinstance(value.get("state"), dict) else None
+    previous = checkpoint_cache or {}
+    old_rows = previous.get("rows", {}) if previous.get("run_id") == run_id else {}
+    old_checksums = previous.get("checksums", {})
+    updated, checksums = {}, {}
+    remaining = _INPUT_CACHE_BYTES
+
+    def encoded_checkpoint(record, *, raw):
+        from pydantic_core import to_json, to_jsonable_python
+
+        def fresh():
+            return encode(to_jsonable_python(record, by_alias=False) if raw else record)
+
+        # Do not infer that a consumed record is unchanged from its ID or revision.
+        nonlocal remaining
+        if (checkpoint_cache is None or not run_id or not isinstance(record, dict) or remaining <= 0
+                or record.get("status") != "consumed" or len(updated) >= _INPUT_CACHE_ROWS):
+            return fresh()
+        try:
+            fingerprint = hashlib.sha256(to_json(record, by_alias=False, inf_nan_mode="constants")).digest()
+        except (TypeError, ValueError, OverflowError):
+            return fresh()
+        compressed = old_rows.get(fingerprint) if type(old_rows) is dict else None
+        # A valid zlib stream alone does not bind a row to its ledger entry.
+        if type(compressed) is bytes and len(compressed) <= remaining and type(old_checksums) is dict:
+            checksum = hashlib.sha256(compressed).digest()
+            if old_checksums.get(fingerprint) != checksum:
+                compressed = None
+        else:
+            compressed = None
+        if compressed is not None:
+            try:
+                text = zlib.decompress(compressed).decode("utf-8")
+            except (TypeError, zlib.error, UnicodeDecodeError):
+                compressed = None
+        if compressed is None:
+            # Cache only the redacted representation, never the raw serialized value.
+            text = fresh()
+            compressed = zlib.compress(text.encode("utf-8"), 1)
+            checksum = hashlib.sha256(compressed).digest()
+        if len(compressed) <= remaining and fingerprint not in updated:
+            updated[fingerprint] = compressed
+            checksums[fingerprint] = checksum
+            remaining -= len(compressed)
+        return text
+
+    def write_map(mapping, path):
+        if not isinstance(mapping, dict) or not all(type(k) is str for k in mapping):
+            handle.write(encode(mapping))
+            return
+        handle.write("{")
+        for i, (key, item) in enumerate(mapping.items()):
+            if i:
+                handle.write(",")
+            handle.write(json.dumps(key, ensure_ascii=False))
+            handle.write(":")
+            if _secret_field(key):
+                handle.write('"[REDACTED]"')
+            elif not path:
+                handle.write(encoded_checkpoint(item, raw=type(mapping) is _LedgerRows))
+            elif key == path[0]:
+                write_map(item, path[1:])
+            else:
+                handle.write(encode(item))
+        handle.write("}")
+
+    # Only split the path to the ledger and the ledger's direct children.
+    # Bulk JSON encoding still handles each individual execution.
+    write_map(value, ("state", "run_metadata", "orchestrator_checkpoints"))
+    return {"run_id": run_id, "rows": updated, "checksums": checksums}
+
+
+def _json(path: Path, value: Any, *, checkpoint_cache=None) -> None:
+    next_cache = None
     temporary = path.with_name(f".{path.name}.{uuid4().hex}.tmp")
     try:
         with temporary.open("x", encoding="utf-8") as handle:
-            json.dump(_public(value), handle, indent=2, ensure_ascii=False, default=str)
+            # Keep each input independently readable, including every prior
+            # checkpoint. Avoid Python's indented, per-token streaming loop.
+            if path.name == "input.json":
+                next_cache = _write_input(handle, value, checkpoint_cache)
+            else:
+                json.dump(_public(value), handle, indent=2, ensure_ascii=False, default=str)
         temporary.replace(path)
+        if checkpoint_cache is not None and next_cache is not None:
+            checkpoint_cache.update(next_cache)
     finally:
         temporary.unlink(missing_ok=True)
 
@@ -129,6 +260,22 @@ def _file_candidates(value: Any, key: str = "result"):
             path = Path(text)
             if path.suffix.lower() in _EXTENSIONS or key.endswith(("_path", ".path", "_file")):
                 yield key, path
+
+
+def _copy_snapshot(source: Path, temp: Path, remaining: int) -> tuple[str, int]:
+    """Bound reads even if a producer keeps appending."""
+    digest = hashlib.sha256()
+    size = 0
+    with source.open("rb") as src, temp.open("xb") as dst:
+        while remaining:
+            chunk = src.read(min(1024 * 1024, remaining))
+            if not chunk:
+                break
+            dst.write(chunk)
+            digest.update(chunk)
+            size += len(chunk)
+            remaining -= len(chunk)
+    return digest.hexdigest(), size
 
 
 class AgentArtifactExecution:
@@ -169,6 +316,7 @@ class AgentArtifactExecution:
         self.closed = False
         self.pending_tools = 0
         self._seen: set[tuple[str, str]] = set()
+        self._captured_meshes: dict[Path, tuple[int, ...]] = {}
         specimen = state.current_experiment_spec.get("specimen_id")
         self.manifest = {
             "schema": "atr.agent_artifact_execution.v1", "run_id": state.run_id,
@@ -226,34 +374,33 @@ class AgentArtifactExecution:
                         self.manifest["artifacts"].append(item)
                     continue
                 target_dir = self.directory / "files"
-                target_dir.mkdir(exist_ok=True)
                 temp = target_dir / f".{uuid4().hex}.tmp"
                 try:
+                    target_dir.mkdir(exist_ok=True)
+                    if target_dir.resolve() != target_dir:
+                        raise OSError("Unexpected link in evidence directory")
                     before = source.stat()
-                    digest = hashlib.sha256()
-                    size = 0
-                    with source.open("rb") as src, temp.open("xb") as dst:
-                        # A bounded snapshot, even if a producer keeps appending.
-                        remaining = before.st_size
-                        while remaining:
-                            chunk = src.read(min(1024 * 1024, remaining))
-                            if not chunk:
-                                break
-                            dst.write(chunk)
-                            digest.update(chunk)
-                            size += len(chunk)
-                            remaining -= len(chunk)
-                    checksum = digest.hexdigest()
-                    if (str(source), checksum) in self._seen:
+                    mesh = source.suffix.lower() == ".stl"
+                    version = mesh_evidence.fingerprint(before)
+                    if mesh and self._captured_meshes.get(source) == version:
                         continue
-                    after = source.stat()
-                    stable = size == before.st_size and (before.st_size, before.st_mtime_ns) == (after.st_size, after.st_mtime_ns)
+                    checksum = mesh_evidence.reuse_snapshot(self.run_dir, source, before, temp) if mesh else None
+                    size = before.st_size
+                    if checksum is None:
+                        checksum, size = _copy_snapshot(source, temp, size)
+                    stable = size == before.st_size and version == mesh_evidence.fingerprint(source.stat())
+                    if stable and (str(source), checksum) in self._seen:
+                        continue
                     name = re.sub(r"[^A-Za-z0-9_.-]", "_", source.name)[-120:]
                     target = target_dir / f"{checksum}_{name}"
                     temp.replace(target)
                     item.update(path=self.relative(target), sha256=checksum, size_bytes=size,
                                 status="copied" if stable else "partial", captured_at=_now())
-                    self._seen.add((str(source), checksum))
+                    if stable:
+                        self._seen.add((str(source), checksum))
+                        if mesh:
+                            mesh_evidence.remember_snapshot(self.run_dir, target, size, checksum)
+                            self._captured_meshes[source] = version
                     self.manifest["artifacts"].append(item)
                 except OSError as exc:
                     item.update(status="error", error=type(exc).__name__)
@@ -302,7 +449,19 @@ def archive_agent_run(function):
         execution = None
         try:
             execution = AgentArtifactExecution(Path(root), state, self.name, paths=getattr(ctx, "paths", None))
-            _json(execution.directory / "input.json", {"state": state.model_dump(mode="json"), "args": args, "kwargs": kwargs})
+            # Avoid dispatching legacy __getattr__ hooks or arbitrary properties.
+            # AgentContext uses a slot and ModuleRuntimeContext stores a plain dict.
+            cache = getattr_static(ctx, "_archive_checkpoints", None)
+            if type(cache) is MemberDescriptorType:
+                try:
+                    cache = cache.__get__(ctx)
+                except AttributeError:
+                    cache = None
+            if type(cache) is not dict:
+                cache = None
+            _json(execution.directory / "input.json",
+                  {"state": _input_state(state, cache), "args": args, "kwargs": kwargs},
+                  **({"checkpoint_cache": cache} if cache is not None else {}))
             execution.event("agent_started", execution.descriptor())
         except Exception as exc:
             if execution:
@@ -331,6 +490,27 @@ def archive_agent_run(function):
         finally:
             _CURRENT.reset(token)
     return wrapped
+
+
+def record_native_response(request, reply) -> None:
+    """One wire response can contain several validated calls. Never archive their arguments here."""
+    execution = current_execution()
+    if not execution or execution.closed:
+        return
+    try:
+        if reply.raw.get("mock") or not reply.tool_calls:
+            return
+        calls = request.validate_calls([call.wire() for call in reply.tool_calls])
+        # Response IDs are local to this archive and cannot be used to replay a provider tool.
+        execution.event("native_model_response", {
+            "schema": "ax4lab.native_response.v1",
+            "response_id": uuid4().hex,
+            "functions": [call.name for call in calls],
+        })
+    except Exception as exc:
+        # The caller still owns the original response. A reporting error must never retry inference.
+        execution.errors.append(type(exc).__name__)
+        _error(execution.state, exc)
 
 
 def record_tool_artifact(kind: str, name: str, payload: Any) -> None:

@@ -88,6 +88,11 @@ const activationOverallBadge = document.getElementById("ide-activation-overall")
 const yamlImportFile = document.getElementById("ide-yaml-import-file");
 const packageImportFile = document.getElementById("ide-package-import-file");
 const runStatusLabel = document.getElementById("ide-run-status");
+const operator = window.AX4LABOperator;
+const controlFeedback = document.getElementById("ide-control-feedback");
+const pendingControls = new Set();
+const pendingDecisions = new Set();
+let launchPending = false;
 const runIdLabel = document.getElementById("ide-run-id");
 const elapsedLabel = document.getElementById("ide-elapsed");
 const ideCycleLabel = document.getElementById("ide-cycle-label");
@@ -114,6 +119,7 @@ const resumeRunBtn = document.getElementById("ide-resume-run-btn");
 const stopRunBtn = document.getElementById("ide-stop-run-btn");
 const settingsBtn = document.getElementById("ide-settings-btn");
 const nodeSearchInput = document.getElementById("ide-node-search");
+const moduleSearchInput = document.getElementById("ide-module-search");
 const nodeListOutput = document.getElementById("ide-node-list");
 const infraListOutput = document.getElementById("ide-infra-list");
 const runtimeContractMapOutput = document.getElementById("ide-runtime-contract-map");
@@ -185,6 +191,8 @@ let availableTools = [];
 let graphTabs = [];
 let activeGraphTabId = MAIN_GRAPH_TAB_ID;
 let modulePayloadCache = new Map();
+// A graph refresh must never rebase a module editor's unsaved document.
+const moduleEditDigests = new Map();
 const moduleExecutionContracts = new Map();
 const moduleRequestTokens = new Map();
 let moduleOpenToken = null;
@@ -199,7 +207,8 @@ let experimentalPackageImportToken = 0;
 let packageCompositionNotice = null;
 const outerConditionPresets = transitionConditionPreset?.innerHTML || '';
 
-function rememberExecutionContract(moduleId, result) {
+function rememberExecutionContract(moduleId, result, adoptDigest = true) {
+  if (adoptDigest && result.module_digest) moduleEditDigests.set(moduleId, result.module_digest);
   moduleExecutionContracts.set(moduleId, {catalog:result.execution_catalog, revision:result.execution_graph_revision});
 }
 
@@ -220,6 +229,7 @@ function moduleRequestFingerprint(moduleId, tab) {
 function captureModuleRequest(moduleId) {
   const tab=graphTabs.find(item=>item.id===`${MODULE_TAB_PREFIX}${moduleId}`) || null;
   const request={moduleId,tab,token:Symbol(moduleId),fingerprint:moduleRequestFingerprint(moduleId,tab),
+    expectedModuleDigest:moduleEditDigests.get(moduleId) || "missing",
     viewTabId:activeGraphTabId,viewModuleId:activeModuleId};
   moduleRequestTokens.set(moduleId,request.token);
   return request;
@@ -252,10 +262,11 @@ function applyModuleResponse(request,result,{saved=false}={}) {
   if(payload.module?.id!==moduleId) throw new Error(`Unexpected module response for ${moduleId}`);
   const {tab}=requestState;
   const unchanged=requestState.unchanged && (saved || !tab?.dirty);
-  rememberExecutionContract(moduleId,result);
+  rememberExecutionContract(moduleId,result,unchanged || saved);
   const backendGraph=modulePayloadToGraph(payload);
   if(tab) {
     tab.baselineModulePayload=cloneConfig(payload);
+    tab.baselineModuleDigest=result.module_digest;
     tab.baselineGraph=cloneConfig(backendGraph);
     if(unchanged) {
       tab.modulePayload=cloneConfig(payload);
@@ -343,6 +354,8 @@ let artifactLoopFilter = "";
 let currentApprovals = { approvals: [], pending: [], resolved: [] };
 let selectedTimelineEventIndex = -1;
 let graphZoom = 1;
+let graphAutoFit = true;
+let graphViewportTab = "";
 let nodeDrag = null;
 let trashZoneHover = false;
 let suppressNextNodeClick = false;
@@ -406,27 +419,28 @@ if (scratchLink.has("route_review") && scratchLink.get("session_id")) document.d
 let agentPlaybackTimer = null;
 let agentReviewRequest = 0;
 
-const agentDesignPhases = {awaiting_model:"모델이 실험 계획을 작성하고 있습니다.",
-  authoring_graph:"에이전트가 노드와 연결을 설계하고 있습니다.", checking_transitions:"그래프 연결을 검증하고 있습니다."};
+const agentDesignPhases = {awaiting_model:"The model is drafting the experiment plan.",
+  repairing_contract:"The model is revising branch conditions and data handoffs.",
+  authoring_graph:"The agent is designing nodes and connections.", checking_transitions:"Checking graph connections."};
 
 function agentActionLabel(action, operatorRevision = null) {
-  if (action.op === "add_node") return `${operatorRevision ? "노드" : "노드 추가"} · ${action.stage}`;
-  const guard = action.when === "requested" ? "조건부" : action.when;
+  if (action.op === "add_node") return `${operatorRevision ? "Node" : "Add node"} · ${action.stage}`;
+  const guard = action.when === "requested" ? "Conditional" : action.when;
   const isDefault = action.default_route ?? !action.when;
-  const condition = ` (${[guard, isDefault ? "기본" : ""].filter(Boolean).join(" · ")})`;
-  return `연결 · ${action.source} → ${action.target}${condition}`;
+  const condition = ` (${[guard, isDefault ? "Default" : ""].filter(Boolean).join(" · ")})`;
+  return `Connect · ${action.source} → ${action.target}${condition}`;
 }
 
 function agentRevisionActionLabel(revision, index) {
   const status = revision?.action_changes?.[index];
-  return ({added:"이번 수정에서 추가", revised:"이번 수정에서 변경", retained:"이전 초안에서 유지"})[status] || "";
+  return ({added:"Added in this revision", revised:"Changed in this revision", retained:"Kept from previous draft"})[status] || "";
 }
 
 function answerOperationLabel(op) {
-  if (op.op === "node") return op.stage + " 노드";
-  if (op.op === "outbound") return op.source + "에서 나가는 연결 전체";
-  if (op.op === "protocol") return "실험 프로토콜 · " + op.field;
-  return ({itinerary:"단계 순서", insert_visits:"방문 추가", handoffs:"단계 간 인계", summary:"계획 요약", sampling_basis:"표본 설계"})[op.op] || op.op;
+  if (op.op === "node") return op.stage + " node";
+  if (op.op === "outbound") return "Outgoing connections from " + op.source;
+  if (op.op === "protocol") return "Experiment protocol · " + op.field;
+  return ({itinerary:"Stage order", insert_visits:"Add visits", handoffs:"Stage handoffs", summary:"Plan summary", sampling_basis:"Sampling plan"})[op.op] || op.op;
 }
 
 function answerEvidence(revision, selected = null) {
@@ -437,7 +451,7 @@ function answerEvidence(revision, selected = null) {
   const block = document.createElement("section");
   block.dataset.answerEvidence = selected ? "selection" : "all";
   const title = document.createElement("h4");
-  title.textContent = "답변에서 반영한 변경";
+  title.textContent = "Changes based on your reply";
   block.append(title);
   let count = 0;
   for (const goal of revision.goals) {
@@ -453,7 +467,7 @@ function answerEvidence(revision, selected = null) {
           && !(selected.op === "add_node" && op.op === "node" && selected.stage === op.stage)) continue;
       const entry = document.createElement("li");
       entry.dataset.answerOperationIndex = String(i);
-      entry.textContent = "작업[" + i + "] " + op.op + " · " + answerOperationLabel(op);
+      entry.textContent = "Action [" + i + "] " + op.op + " · " + answerOperationLabel(op);
       ops.append(entry);
       matched = true;
     }
@@ -462,7 +476,7 @@ function answerEvidence(revision, selected = null) {
     quote.dataset.answerGoal = "";
     quote.textContent = "“" + goal.quote + "”";
     reason.dataset.answerReason = "";
-    reason.textContent = "에이전트 설명 · " + goal.reason;
+    reason.textContent = "Agent explanation · " + goal.reason;
     block.append(quote, ops, reason);
     count++;
   }
@@ -475,9 +489,9 @@ function scientificReviewDetails(review, operatorRevision) {
   detail.id = "ide-agent-scientific-review";
   const summary = document.createElement("summary");
   const patch = review.amendment;
-  const revision = operatorRevision ? "사용자 요청을 반영한 초안" : patch?.outcome === "applied" ? "모델이 수정한 초안"
-    : review.response_count === 2 ? "모델 수정본" : "모델 초안";
-  summary.textContent = "설계 근거 · " + revision + (review.status === "held" ? " · 검토 보류" : "");
+  const revision = operatorRevision ? "Draft revised at your request" : patch?.outcome === "applied" ? "Draft updated by the model"
+    : review.response_count === 2 ? "Model revision" : "Model draft";
+  summary.textContent = "Design rationale · " + revision + (review.status === "held" ? " · Review on hold" : "");
   detail.append(summary);
   function line(label, value) {
     const p = document.createElement("p");
@@ -488,41 +502,41 @@ function scientificReviewDetails(review, operatorRevision) {
   }
   if (operatorRevision) {
     const evidence = answerEvidence(operatorRevision);
-    if (evidence) line(operatorRevision.answer_to.kind === "clarification" ? "에이전트 질문" : "에이전트 제안", operatorRevision.answer_to.text);
-    line(evidence ? "사용자 답변" : "사용자 수정 요청", operatorRevision.request).style.whiteSpace = "pre-line";
-    line("수정 기준", `r${operatorRevision.parent_revision} · ${operatorRevision.parent_digest}`);
+    if (evidence) line(operatorRevision.answer_to.kind === "clarification" ? "Agent question" : "Agent proposal", operatorRevision.answer_to.text);
+    line(evidence ? "Your reply" : "Your revision request", operatorRevision.request).style.whiteSpace = "pre-line";
+    line("Parent draft", `r${operatorRevision.parent_revision} · ${operatorRevision.parent_digest}`);
     if (evidence) detail.append(evidence);
     const removed = Object.entries(operatorRevision.removed_by_source || {});
-    if (removed.length) line("삭제된 연결 · 출발 단계별", removed.map(([source, count]) => `${source} (${count})`).join(", "));
+    if (removed.length) line("Removed connections by source", removed.map(([source, count]) => `${source} (${count})`).join(", "));
   }
   if (patch?.outcome === "applied") {
-    line("모델 변경분", patch.operations.map(edit => edit.op + (Number.isInteger(edit.index)
-      ? " [" + edit.index + "]" : "")).join(" · ") || "추가 질문");
+    line("Model edits", patch.operations.map(edit => edit.op + (Number.isInteger(edit.index)
+      ? " [" + edit.index + "]" : "")).join(" · ") || "Follow-up question");
   } else if (patch?.outcome === "unconfirmed" || patch?.outcome === "invalid") {
-    line("수정 응답", patch.outcome === "unconfirmed" ? "응답 미확인 · 원안 유지" : "변경분 검증 실패 · 원안 유지");
+    line("Revision", patch.outcome === "unconfirmed" ? "Unconfirmed response · Original draft retained" : "Validation failed · Original draft retained");
   }
   for (const example of review.behavior_examples || []) {
-    const observation = example.signals.length ? example.signals.join(" + ") : "신호 없음";
-    const actual = example.selected ?? "판정 불가";
-    line(example.passed ? "요구 동작 일치" : "요구 동작 불일치",
-      `“${example.quote}” · ${example.source} (${observation}) · 기대 ${example.expected} / 실제 ${actual}`);
+    const observation = example.signals.length ? example.signals.join(" + ") : "No signal";
+    const actual = example.selected ?? "Undetermined";
+    line(example.passed ? "Behavior matched" : "Behavior mismatch",
+      `“${example.quote}” · ${example.source} (${observation}) · Expected ${example.expected} / Actual ${actual}`);
   }
   for (const endpoint of review.endpoints) {
-    line("제안한 측정", [endpoint.metric, endpoint.unit, endpoint.method].filter(Boolean).join(" · "));
+    line("Proposed measurement", [endpoint.metric, endpoint.unit, endpoint.method].filter(Boolean).join(" · "));
   }
   const basis = review.design_basis;
   if (basis) {
-    const initial = {new:"새 관측 수집", available_rows:"제공된 관측 데이터 사용", none:"초기 관측 사용 안 함"};
-    line("표본 계획", [basis.sampling_mode === "adaptive" ? "관측에 따라 다음 조건 선택" : "사전 고정",
+    const initial = {new:"Collect new observations", available_rows:"Use supplied observations", none:"No initial observations"};
+    line("Sampling plan", [basis.sampling_mode === "adaptive" ? "Choose conditions from observations" : "Fixed in advance",
       initial[basis.initial_observations]].filter(Boolean).join(" · "));
     for (const h of basis.handoffs) {
-      line(h.use === "next_trial" ? "다음 실험에 전달" : "같은 실험에서 전달", h.producer + " → " + h.artifact + " → " + h.consumer);
+      line(h.use === "next_trial" ? "Next trial" : "Same trial", h.producer + " → " + h.artifact + " → " + h.consumer);
     }
   }
   if (review.response_count === 2 || patch?.outcome === "applied") {
-    for (const issue of review.initial_findings) line("초안 검토", issue);
+    for (const issue of review.initial_findings) line("Draft review", issue);
   }
-  for (const issue of review.findings) line("확인 필요", issue);
+  for (const issue of review.findings) line("Needs review", issue);
   return detail;
 }
 
@@ -530,15 +544,15 @@ function paintAgentReview(tab = activeGraphTab()) {
   const authored = isAuthoredReviewTab(tab);
   const edit = authored ? agentReviewWatch.contractReview : tab?.agentReview;
   const operatorRevision = edit?.operatorRevision;
-  const origin = operatorRevision ? ` · 사용자 요청 수정본 r${operatorRevision.parent_revision + 1}`
-    : edit?.origin === "initial_request" ? " · 첫 초안" : "";
+  const origin = operatorRevision ? ` · Requested revision r${operatorRevision.parent_revision + 1}`
+    : edit?.origin === "initial_request" ? " · First draft" : "";
   document.getElementById("ide-agent-watch").textContent = authored || agentReviewWatch?.scratch ? "End review" : "Agent design";
   syncAuthoredReviewControls(tab);
   agentDraftPanel.hidden = !edit && !agentReviewWatch?.notice;
   agentDraftStatus.textContent = authored
-    ? `Main System · ${edit.binding.identity.graph_id} v${edit.binding.identity.version} · ${edit.author}${origin} · ${operatorRevision ? "수정본 구성" : "편집 기록"} ${edit.step}/${edit.actions.length}${edit.held ? " · 컴파일 보류" : ""}${edit.wiringSummary || ""}`
+    ? `Main System · ${edit.binding.identity.graph_id} v${edit.binding.identity.version} · ${edit.author}${origin} · ${operatorRevision ? "Revision steps" : "Edit history"} ${edit.step}/${edit.actions.length}${edit.held ? " · Compilation on hold" : ""}${edit.wiringSummary || ""}`
     : edit
-    ? `버전 ${edit.revision} · 에이전트 편집 기록 ${edit.step}/${edit.actions.length}${tab.dirty ? " · 로컬 수정 중" : ""}${agentReviewWatch?.notice ? " · " + agentReviewWatch.notice : ""}`
+    ? `Revision ${edit.revision} · Agent edits ${edit.step}/${edit.actions.length}${tab.dirty ? " · Local edits" : ""}${agentReviewWatch?.notice ? " · " + agentReviewWatch.notice : ""}`
     : agentReviewWatch?.notice || "";
   agentOpenButton.hidden = !agentReviewWatch?.available;
   agentPlaybackButton.hidden = !edit;
@@ -555,18 +569,18 @@ function paintAgentReview(tab = activeGraphTab()) {
   else delete current.dataset.contractMatch;
   if (action) current.textContent = [agentRevisionActionLabel(operatorRevision, edit.step - 1),
     association && contractMatchLabel(association), agentActionLabel(action, operatorRevision), action.reason || action.purpose].filter(Boolean).join(" · ");
-  agentPlaybackButton.textContent = edit && edit.step < edit.actions.length ? "완성본 보기"
-    : operatorRevision ? "수정본 구성 다시 보기" : "편집 과정 다시 보기";
+  agentPlaybackButton.textContent = edit && edit.step < edit.actions.length ? "View final draft"
+    : operatorRevision ? "Replay revision" : "Replay edits";
   if (!authored && edit?.systemOrder?.size && !tab.dirty && !edit.error) {
-    agentDraftStatus.textContent += ` · 기존 계약 연결 ${edit.systemStep}/${edit.systemOrder.size}`;
+    agentDraftStatus.textContent += ` · Registered connections ${edit.systemStep}/${edit.systemOrder.size}`;
     if (edit.working) agentPlaybackButton.textContent = edit.manual
-      ? (edit.step < edit.actions.length ? "다음 단계" : "다음 시스템 연결") : "완성본 보기";
+      ? (edit.step < edit.actions.length ? "Next step" : "Next system connection") : "View final draft";
   }
   if (edit?.scratch) {
-    const scope = operatorRevision ? "수정본 구성" : "초안 작성";
-    agentDraftStatus.textContent = `Graph Canvas · ${edit.author}${origin} · ${scope} ${edit.step}/${edit.actions.length}${edit.held ? " · 컴파일 보류" : ""}${edit.wiringSummary || ""}`;
-    agentPlaybackButton.textContent = edit.working ? "완성본 보기" : !hasNextReviewStep(edit)
-      ? "처음부터 다시 보기" : edit.step === edit.actions.length ? "다음 시스템 연결" : edit.step ? "다음 단계" : "구성 과정 재생";
+    const scope = operatorRevision ? "Revision steps" : "Draft steps";
+    agentDraftStatus.textContent = `Graph Canvas · ${edit.author}${origin} · ${scope} ${edit.step}/${edit.actions.length}${edit.held ? " · Compilation on hold" : ""}${edit.wiringSummary || ""}`;
+    agentPlaybackButton.textContent = edit.working ? "View final draft" : !hasNextReviewStep(edit)
+      ? "Replay from start" : edit.step === edit.actions.length ? "Next system connection" : edit.step ? "Next step" : "Play steps";
   }
   const key = authored ? edit.binding.identity.draft_digest : edit ? tab.id : "";
   if (agentDraftActions.dataset.trace !== key) {
@@ -577,7 +591,7 @@ function paintAgentReview(tab = activeGraphTab()) {
       for (const reason of edit.holds) {
         const line = document.createElement("p");
         line.className = "hint";
-        line.textContent = "컴파일 보류 · " + reason;
+        line.textContent = "Compilation on hold · " + reason;
         science.append(line);
       }
     }
@@ -600,12 +614,12 @@ function paintAgentReview(tab = activeGraphTab()) {
   });
   const history = document.getElementById("ide-agent-actions-detail");
   history.hidden = !edit;
-  history.querySelector("summary").textContent = operatorRevision ? "수정본의 노드와 연결" : "노드와 연결 편집 내역";
+  history.querySelector("summary").textContent = operatorRevision ? "Revised nodes and connections" : "Node and connection edits";
   document.getElementById("ide-save-btn").disabled = Boolean(edit);
 }
 
 function contractMatchLabel(item) {
-  return item.status === "registered" ? "계약에 등록됨" : "제안에만 있음";
+  return item.status === "registered" ? "Registered" : "Proposed only";
 }
 
 function clearAuthoredPreview(watch) {
@@ -623,7 +637,7 @@ function isCurrentContractReview(review) {
     return true;
   if (review.scratch) document.documentElement.setAttribute("data-scratch-pending","");
   clearAuthoredPreview(agentReviewWatch);
-  agentReviewWatch.notice = "그래프 계약이 변경되어 다시 검토해야 합니다.";
+  agentReviewWatch.notice = "The graph contract changed. Review it again.";
   paintAgentReview();
   return false;
 }
@@ -706,7 +720,7 @@ function applyAgentAction(tab) {
   if (action.op === "add_node") {
     const node = document.nodes.find(n => n.id === binding.node_id);
     if (!node || document.stage_dispatch[action.stage] !== node.id || action.stage in tab.graph.stage_dispatch)
-      throw new Error("노드 편집 기록이 검증된 문서와 일치하지 않습니다.");
+      throw new Error("Node edits do not match the validated document.");
     tab.graph.nodes.push(cloneConfig(node));
     tab.graph.stage_dispatch[action.stage] = node.id;
     selectedNodeId = node.id;
@@ -714,7 +728,7 @@ function applyAgentAction(tab) {
     const edge = document.edges[binding.edge_index];
     if (!Number.isInteger(binding.edge_index) || !edge ||
         tab.graph.stage_dispatch[action.source] !== edge.source || tab.graph.stage_dispatch[action.target] !== edge.target)
-      throw new Error("연결 편집 기록이 검증된 문서와 일치하지 않습니다.");
+      throw new Error("Connection edits do not match the validated document.");
     edit.edgeIndices.add(binding.edge_index);
     if (action.default_route ?? !action.when) tab.graph.transitions[action.source] = action.target;
     selectedNodeId = edge.target;
@@ -725,7 +739,7 @@ function applyAgentAction(tab) {
     const order = new Map(document.nodes.map((node, index) => [node.id,index]));
     tab.graph.nodes.sort((a,b) => order.get(a.id) - order.get(b.id));
     if (JSON.stringify(stableConfigValue(tab.graph)) !== JSON.stringify(stableConfigValue(document)))
-      throw new Error("작업 결과가 검증된 그래프와 일치하지 않습니다.");
+      throw new Error("The result does not match the validated graph.");
     edit.working = hasNextReviewStep(edit);
     edit.edgeIndices = null;
   }
@@ -772,7 +786,7 @@ function openAgentReview(result) {
     if (!tab?.baselineGraph || !tab.graphDigest || tab.dirty || !tab.graph
         || graphConfigFingerprint(tab.graph) !== graphConfigFingerprint(tab.baselineGraph)
         || (activeGraphTab() === tab && graphJson.value !== JSON.stringify(tab.graph, null, 2)))
-      throw new Error("원본 Main System 계약과 편집 상태를 확인한 뒤 설계를 다시 열어 주세요.");
+      throw new Error("Check the Main System contract and pending edits, then reopen the design.");
     const binding = window.RuntimeAgentReview.bindContract(result, tab.baselineGraph, tab.graphDigest);
     const returnTabId = activeGraphTabId;
     if (activeGraphTab() !== tab) {
@@ -802,7 +816,7 @@ function openAgentReview(result) {
   if (!receipt?.graph?.id || !Array.isArray(receipt.actions) || !receipt.actions.length ||
       !Array.isArray(receipt.action_bindings) || receipt.action_bindings.length !== receipt.actions.length ||
       !receipt.actions.every(a => a.op === "add_node" || a.op === "connect"))
-    throw new Error("검증된 그래프 편집 기록을 열 수 없습니다.");
+    throw new Error("Unable to open the validated graph edits.");
   const id = "agent-review:" + result.draft_digest;
   const existing = graphTabs.find(t => t.id === id);
   if (existing) {
@@ -811,7 +825,7 @@ function openAgentReview(result) {
   }
   // Switching away from invalid, unsaved JSON would discard the operator's text.
   parseGraphEditor();
-  const tab = { id, kind: "agent_draft", title: "에이전트 설계", subtitle: receipt.graph.name,
+  const tab = { id, kind: "agent_draft", title: "Agent design", subtitle: receipt.graph.name,
     graphId: receipt.graph.id, baselineGraph: receipt.graph, returnTabId: activeGraphTabId,
     dirty: false, agentReview: { revision: result.revision, author: result.author_agent, document: receipt.graph,
       actions: receipt.actions, bindings: receipt.action_bindings, step: 0 } };
@@ -836,16 +850,16 @@ async function loadAgentReview(watch, digest = watch.digest, explicit = false) {
     if (response.status === 202) {
       if (watch.scratch) document.documentElement.setAttribute("data-scratch-pending","");
       clearAuthoredPreview(watch);
-      watch.notice = agentDesignPhases[result.status] || "이 Live 대화의 에이전트 설계안을 기다리고 있습니다.";
+      watch.notice = agentDesignPhases[result.status] || "Waiting for the agent’s design in this Live chat.";
       paintAgentReview();
       return;
     }
     if (!response.ok || result.stale || result.session_id !== watch.session ||
         !/^[a-f0-9]{64}$/.test(result.draft_digest) || (digest !== "pending" && result.draft_digest !== digest))
-      throw new Error(response.ok ? "현재 대화의 유효한 설계안과 일치하지 않습니다." : String(result.detail || "설계를 열 수 없습니다."));
+      throw new Error(response.ok ? "The design does not match the current chat." : String(result.detail || "Unable to open the design."));
     if (watch.applied === result.draft_digest) return;
     watch.available = result;
-    watch.notice = "새 에이전트 설계안을 검토할 수 있습니다.";
+    watch.notice = "A new agent design is ready for review.";
     const current = activeGraphTab();
     if (!explicit && (watch.localChanged || activeGraphTabId !== watch.fromTab || current?.dirty || (current?.graph && !current.agentReview && graphJson.value !== watch.editorText))) {
       paintAgentReview();
@@ -871,7 +885,7 @@ async function loadAgentReview(watch, digest = watch.digest, explicit = false) {
 
 async function watchAgentReview(session, digest = "pending") {
   clearAuthoredPreview(agentReviewWatch);
-  const watch = {session, digest, scratch:Boolean(session), fromTab:activeGraphTabId, editorText:graphJson.value, notice:"에이전트 설계안을 확인하고 있습니다."};
+  const watch = {session, digest, scratch:Boolean(session), fromTab:activeGraphTabId, editorText:graphJson.value, notice:"Checking the agent design."};
   agentReviewWatch = watch;
   paintAgentReview();
   if (!session) {
@@ -879,7 +893,7 @@ async function watchAgentReview(session, digest = "pending") {
       const current = await requestJson("/api/planning/session");
       if (agentReviewWatch !== watch) return;
       watch.session = current.planning_session_id;
-      if (!watch.session) throw new Error("Live 대화에서 실험 설계를 시작해 주세요.");
+      if (!watch.session) throw new Error("Start the experiment design in Live chat.");
     } catch (error) { watch.notice = String(error.message || error); paintAgentReview(); return; }
   }
   await loadAgentReview(watch);
@@ -894,7 +908,7 @@ function consumeAgentReviewEvent(event) {
       (type === "route_design_recorded" && digest !== watch.applied))) {
     if (watch.scratch) document.documentElement.setAttribute("data-scratch-pending","");
     clearAuthoredPreview(watch);
-    watch.notice = "설계가 변경되어 현재 초안을 다시 확인해야 합니다.";
+    watch.notice = "The design changed. Review the current draft.";
     paintAgentReview();
   }
   if (watch.digest !== "pending") return;
@@ -908,7 +922,7 @@ function consumeAgentReviewEvent(event) {
     if (!digest) {
       ++agentReviewRequest;
       watch.available = null;
-      watch.notice = "새로 게시된 설계안이 없습니다.";
+      watch.notice = "No new design has been published.";
       paintAgentReview();
       return;
     }
@@ -1116,6 +1130,7 @@ function moduleDryRunResultMarkup(result, moduleId = "") {
 }
 
 function setStatus(kind, label, detail) {
+  if (label !== "Loading" && label !== "Graph Loaded") globalThis.AX4LABWorkbench?.message(kind, label, detail);
   statusDot.className = `status-dot ${kind}`;
   statusLabel.textContent = label;
   statusDetail.textContent = detail;
@@ -1169,9 +1184,11 @@ function renderEventLog() {
   eventFilterButtons.forEach((button) => {
     const active = button.getAttribute("data-event-filter") === eventLogFilter;
     button.classList.toggle("active", active);
+    button.setAttribute("aria-pressed", String(active));
   });
   if (!filtered.length) {
-    logOutput.innerHTML = `<div class="runtime-event-console-empty">No ${escapeHtml(eventLogFilter)} events in the current buffer.</div>`;
+    const label = {info:"informational ",warn:"warning ",error:"error "}[eventLogFilter] || "";
+    logOutput.innerHTML = `<div class="runtime-event-console-empty">No ${label}events in the current buffer.</div>`;
     return;
   }
   const counts = rows.reduce((acc, row) => {
@@ -1231,7 +1248,7 @@ function isAuthoredReviewTab(tab = activeGraphTab()) {
 function syncAuthoredReviewControls(tab) {
   const locked = isAuthoredReviewTab(tab);
   const selector = ".runtime-ide-command-row, .runtime-ide-transition-editor, #ide-run-launcher-drawer, " +
-    "#ide-version-panel, #ide-pause-run-btn, #ide-resume-run-btn, #ide-stop-run-btn";
+    "#ide-version-panel";
   document.querySelectorAll(selector).forEach(el => {
     if (locked && !el.inert) {
       el.dataset.agentReviewLock = "1";
@@ -1250,10 +1267,14 @@ async function requestJson(url, options = {}) {
   }
   const res = await fetch(url, {
     headers: { "Content-Type": "application/json" },
+    ...(!options.method ? {signal: AbortSignal.timeout(15000)} : {}),
     ...options,
   });
   const data = await res.json();
   if (!res.ok) {
+    if (res.status === 409 && data.detail?.code === "MODULE_REVISION_CONFLICT") {
+      return {ok:false, errors:[data.detail.message], conflict:data.detail};
+    }
     throw new Error(data.detail || data.message || `${res.status} ${res.statusText}`);
   }
   return data;
@@ -1443,10 +1464,10 @@ function edgeLegendMarkup(edges = [], moduleGraph = false, wiring = null) {
     ? { ...entry, label: "Contract link", detail: "uses · contains · exposes; not an execution route" } : entry);
   if (wiring) {
     entries.unshift(
-      {key:"authored-registered", label:"에이전트 · 계약 일치", detail:"기존 전이와 분기 조건이 일치", swatchClass:"swatch-authored"},
-      {key:"authored-proposal", label:"에이전트 · 제안 전용", detail:"새 연결 또는 다른 분기 조건", swatchClass:"swatch-proposal"},
+      {key:"authored-registered", label:"Agent · Registered", detail:"Matches an existing transition and branch condition", swatchClass:"swatch-authored"},
+      {key:"authored-proposal", label:"Agent · Proposed only", detail:"New connection or changed branch condition", swatchClass:"swatch-proposal"},
     );
-    if (wiring.references.length) entries.push({key:"contract-reference", label:"원본 배선", detail:`dispatch / return · ${wiring.references.length}개`, swatchClass:"swatch-reference"});
+    if (wiring.references.length) entries.push({key:"contract-reference", label:"Original connections", detail:`dispatch / return · ${wiring.references.length}`, swatchClass:"swatch-reference"});
   }
   if (!entries.length) return "";
   const scope = bridgeView ? "bridge contracts" : moduleGraph ? "module internal" : "current graph";
@@ -1468,12 +1489,17 @@ function edgeLegendMarkup(edges = [], moduleGraph = false, wiring = null) {
   `;
 }
 
+// Pointer events use viewport pixels; offsets and scroll use editor pixels.
+function editorScale() {
+  return graphCanvas?.offsetWidth ? graphCanvas.getBoundingClientRect().width / graphCanvas.offsetWidth || 1 : 1;
+}
+
 function clampGraphLegendPosition(position, legend) {
   const margin = 12;
   const width = Number(legend?.offsetWidth || 220);
   const height = Number(legend?.offsetHeight || 120);
-  const maxLeft = Math.max(margin, Number(graphCanvas?.offsetWidth || graphCanvas?.clientWidth || width + margin * 2) - width - margin);
-  const maxTop = Math.max(margin, Number(graphCanvas?.offsetHeight || graphCanvas?.clientHeight || height + margin * 2) - height - margin);
+  const maxLeft = Math.max(margin, graphCanvas.clientWidth - width - margin);
+  const maxTop = Math.max(margin, graphCanvas.clientHeight - height - margin);
   return {
     left: Math.max(margin, Math.min(maxLeft, Number(position?.left ?? margin))),
     top: Math.max(margin, Math.min(maxTop, Number(position?.top ?? margin))),
@@ -1494,8 +1520,8 @@ function applyGraphLegendPosition() {
   const stored = graphLegendPositions.get(key);
   const viewportPosition = clampGraphLegendPosition(stored || defaultGraphLegendPosition(legend), legend);
   if (stored) graphLegendPositions.set(key, viewportPosition);
-  legend.style.left = `${viewportPosition.left}px`;
-  legend.style.top = `${viewportPosition.top}px`;
+  legend.style.left = `${graphCanvas.scrollLeft + viewportPosition.left}px`;
+  legend.style.top = `${graphCanvas.scrollTop + viewportPosition.top}px`;
 }
 
 function beginGraphLegendDrag(event) {
@@ -1504,11 +1530,10 @@ function beginGraphLegendDrag(event) {
   event.preventDefault();
   event.stopPropagation();
   const key = graphLegendTabKey();
-  const canvasRect = graphCanvas.getBoundingClientRect();
-  const legendRect = legend.getBoundingClientRect();
-  const current = clampGraphLegendPosition({ left: legendRect.left - canvasRect.left, top: legendRect.top - canvasRect.top }, legend);
+  const current = clampGraphLegendPosition(graphLegendPositions.get(key) || defaultGraphLegendPosition(legend), legend);
   graphLegendDrag = {
     key,
+    scale: editorScale(),
     startX: event.clientX,
     startY: event.clientY,
     originLeft: current.left,
@@ -1518,14 +1543,15 @@ function beginGraphLegendDrag(event) {
   legend.classList.add("dragging");
   window.addEventListener("pointermove", dragGraphLegend);
   window.addEventListener("pointerup", endGraphLegendDrag, { once: true });
+  window.addEventListener("pointercancel", endGraphLegendDrag, { once: true });
 }
 
 function dragGraphLegend(event) {
   if (!graphLegendDrag) return;
   const legend = graphCanvas?.querySelector?.("[data-edge-legend]");
   const next = clampGraphLegendPosition({
-    left: graphLegendDrag.originLeft + event.clientX - graphLegendDrag.startX,
-    top: graphLegendDrag.originTop + event.clientY - graphLegendDrag.startY,
+    left: graphLegendDrag.originLeft + (event.clientX - graphLegendDrag.startX) / graphLegendDrag.scale,
+    top: graphLegendDrag.originTop + (event.clientY - graphLegendDrag.startY) / graphLegendDrag.scale,
   }, legend);
   graphLegendPositions.set(graphLegendDrag.key, next);
   applyGraphLegendPosition();
@@ -1533,6 +1559,8 @@ function dragGraphLegend(event) {
 
 function endGraphLegendDrag() {
   window.removeEventListener("pointermove", dragGraphLegend);
+  window.removeEventListener("pointerup", endGraphLegendDrag);
+  window.removeEventListener("pointercancel", endGraphLegendDrag);
   graphCanvas?.querySelector?.("[data-edge-legend]")?.classList.remove("dragging");
   graphLegendDrag = null;
 }
@@ -1684,7 +1712,7 @@ function reviewWiringMarkup(scene, step, selectedIndex = null, changes = []) {
     const a = item.action, current = item.index + 1 === step;
     const isDefault = a.default_route ?? !a.when;
     const title = [`#${item.index + 1} ${a.source} → ${a.target}`, a.when,
-      isDefault ? "기본" : "", item.status === "registered" ? "계약 일치" : "제안 전용"].filter(Boolean).join(" · ");
+      isDefault ? "Default" : "", item.status === "registered" ? "Matches contract" : "Proposed only"].filter(Boolean).join(" · ");
     return `<path class="ide-authored-wire" d="${path}" data-authored-action-index="${item.index + 1}"
       ${changes[item.index] ? 'data-action-change="' + escapeHtml(changes[item.index]) + '"' : ""} data-authored-status="${escapeHtml(item.status)}" data-authored-source="${escapeHtml(a.source)}" data-authored-target="${escapeHtml(a.target)}"
       data-authored-condition="${escapeHtml(a.when || "")}" data-authored-default="${isDefault}" data-authored-current="${current}"
@@ -1707,7 +1735,8 @@ function edgeLabelPoint(edge) {
 
 
 function setGraphJson(graph) {
-  graphJson.value = JSON.stringify(graph, null, 2);
+  const value = activeGraphTab()?.unfinishedJson ?? JSON.stringify(graph, null, 2);
+  if (graphJson.value !== value) graphJson.value = value;
 }
 
 function setModuleJson(payload) {
@@ -1747,12 +1776,24 @@ function stageAgentLabel(stage) {
 }
 
 function statusFromSnapshot(snapshot) {
-  const state = snapshot?.state || {};
-  if (state.stop_requested || state.safe_stop_requested) return "STOPPING";
-  if (state.stage === "error") return "FAILED";
-  if (state.stage === "complete") return "COMPLETE";
-  if (state.is_paused) return "PAUSED";
-  return snapshot?.is_running ? "RUNNING" : "IDLE";
+  const status = operator.runState(snapshot);
+  return status === "IDLE" && snapshot?.state?.stage === "complete" ? "COMPLETE" : status;
+}
+
+function syncGlobalControls(snapshot) {
+  const run = snapshot?.state?.run_id;
+  const bound = Boolean(run && run === currentRunId);
+  const status = statusFromSnapshot(snapshot);
+  const recovery = operator.canRequestResume(snapshot);
+  pauseRunBtn.hidden = recovery;
+  resumeRunBtn.hidden = !recovery;
+  pauseRunBtn.disabled = !bound || status !== "RUNNING" || pendingControls.has(run + "/pause");
+  resumeRunBtn.disabled = !bound || !recovery || pendingControls.has(run + "/resume");
+  stopRunBtn.disabled = !bound || pendingControls.has(run + "/stop") ||
+    (snapshot.is_running === false && !snapshot.state.is_paused);
+  for (const button of [pauseRunBtn, resumeRunBtn, stopRunBtn]) {
+    button.title = bound ? button.textContent.trim() + " run " + run : "Waiting for the current run ID";
+  }
 }
 
 function formatRuntimeIdeCycleLabel(state = {}, isRunning = false) {
@@ -1763,18 +1804,24 @@ function renderRuntimeHeader(snapshot = latestStateSnapshot) {
   if (!snapshot) return;
   latestStateSnapshot = snapshot;
   const state = snapshot.state || {};
-  const stage = activeRuntimeStage || state.stage || "idle";
+  const stage = activeRuntimeStage || state.stage || "unknown";
   const runId = state.run_id || currentRunId || "n/a";
   const status = statusFromSnapshot(snapshot);
+  syncGlobalControls(snapshot);
   if (runStatusLabel) {
     runStatusLabel.textContent = status;
     runStatusLabel.className = `runtime-status-pill ${status.toLowerCase()}`;
   }
-  if (runIdLabel) runIdLabel.textContent = `run: ${runId}`;
+  if (runIdLabel) {
+    runIdLabel.textContent = `Run ${runId}`;
+    runIdLabel.title = runId;
+    globalThis.AX4LABWorkbench?.runId(runId);
+  }
   if (elapsedLabel) elapsedLabel.textContent = formatElapsed(runId);
   if (ideCycleLabel) ideCycleLabel.textContent = formatRuntimeIdeCycleLabel(state, Boolean(snapshot.is_running));
   if (objectiveSummary) objectiveSummary.textContent = `objective: ${state.active_goal || "not set"}`;
-  if (activeAgentLabel) activeAgentLabel.textContent = snapshot.is_running ? stageAgentLabel(stage) : "none";
+  if (activeAgentLabel) activeAgentLabel.textContent = snapshot.is_running === false ? "none" :
+    snapshot.is_running && stage !== "unknown" ? stageAgentLabel(stage) : "unknown";
   if (currentStageLabel) currentStageLabel.textContent = status === "IDLE" && stage !== "idle" ? "Last: " + stage : stage;
   if (runtimeHealthLabel) {
     const health = state.device_health || {};
@@ -1783,7 +1830,8 @@ function renderRuntimeHeader(snapshot = latestStateSnapshot) {
     const warningCount = bad.length + resourceWarningCount(resources);
     const ramLabel = formatResourcePercent(resources.ram?.used_percent);
     const vramLabel = formatResourcePercent(gpuAggregate(resources).memory_used_percent);
-    runtimeHealthLabel.textContent = `${warningCount ? `${warningCount} warning` : "ready"} · RAM ${ramLabel} · VRAM ${vramLabel}`;
+    const healthLabel = warningCount ? `${warningCount} warning` : Object.keys(health).length ? "ready" : "unknown";
+    runtimeHealthLabel.textContent = `${healthLabel} · RAM ${ramLabel} · VRAM ${vramLabel}`;
   }
 }
 
@@ -1794,13 +1842,6 @@ function graphViewportCoverage(bounds, zoom = graphZoom) {
   const visibleWidth = Math.min(1, (graphCanvas?.clientWidth || width) / width);
   const visibleHeight = Math.min(1, (graphCanvas?.clientHeight || height) / height);
   return { width: visibleWidth, height: visibleHeight, area: visibleWidth * visibleHeight };
-}
-
-function readableFitMinZoom() {
-  const width = Number(window.innerWidth || graphCanvas?.clientWidth || 0);
-  if (width >= 1500) return 0.72;
-  if (width >= 1100) return 0.64;
-  return 0.54;
 }
 
 function updateCanvasViewHint(bounds) {
@@ -1824,26 +1865,43 @@ function updateCanvasViewHint(bounds) {
 
 function graphFitZoom(bounds) {
   if (!bounds || !graphCanvas) return 1;
-  const availableWidth = Math.max(320, graphCanvas.clientWidth - 32);
-  const availableHeight = Math.max(220, graphCanvas.clientHeight - 32);
+  const availableWidth = Math.max(1, graphCanvas.clientWidth - 32);
+  const availableHeight = Math.max(1, graphCanvas.clientHeight - 32);
   const scaleX = availableWidth / Math.max(1, Number(bounds.width || availableWidth));
   const scaleY = availableHeight / Math.max(1, Number(bounds.height || availableHeight));
-  const fitScale = Math.min(scaleX, scaleY);
-  return Math.max(readableFitMinZoom(), Math.min(1.15, fitScale));
+  return Math.min(1.15, scaleX, scaleY);
 }
 
-function fitGraphToCanvas(options = {}) {
-  const documentGraph = isAuthoredReviewTab() ? activeGraph : parseGraphEditor();
-  const graph = activeGraphTab()?.agentReview ? documentGraph : normalizeNodePositions(documentGraph);
-  const bounds = graphViewBounds(graph);
-  graphZoom = graphFitZoom(bounds);
-  renderGraph(graph);
-  requestAnimationFrame(() => {
+// Only move the viewport. Fitting must not parse or rewrite the draft.
+function layoutGraphViewport() {
+  const world = graphCanvas?.querySelector(".runtime-ide-canvas-world");
+  if (!world || !graphCanvas.clientWidth || !graphCanvas.clientHeight) return;
+  const bounds = {width:world.offsetWidth, height:world.offsetHeight};
+  if (graphAutoFit) graphZoom = graphFitZoom(bounds);
+  // A transform alone leaves the entire unscaled world in the scroll range.
+  const extent = world.parentElement;
+  extent.style.width = `${bounds.width * graphZoom}px`;
+  extent.style.height = `${bounds.height * graphZoom}px`;
+  extent.style.marginTop = `${Math.max(0,(graphCanvas.clientHeight - bounds.height * graphZoom) / 2)}px`;
+  world.style.transform = `scale(${graphZoom})`;
+  if (graphAutoFit) {
     graphCanvas.scrollLeft = 0;
     graphCanvas.scrollTop = 0;
-    updateCanvasViewHint(bounds);
-  });
-  if (!options.silent) log(`Fit graph viewport to readable ${Math.round(graphZoom * 100)}%. Scroll or use the minimap for off-screen nodes.`, "ok");
+  }
+  updateCanvasViewHint(bounds);
+  applyGraphLegendPosition();
+  updateMiniMapViewport();
+}
+
+function fitGraphToCanvas() {
+  graphAutoFit = true;
+  layoutGraphViewport();
+}
+
+function setManualGraphZoom(zoom) {
+  graphAutoFit = false;
+  graphZoom = Math.min(1.8, Math.max(Math.min(graphZoom, 0.05), zoom));
+  layoutGraphViewport();
 }
 
 function renderGraphExplorer(graph = activeGraph) {
@@ -1878,11 +1936,19 @@ function renderModuleCatalog() {
     return;
   }
   const linkedModuleId = deepLinkModuleId();
+  const query = moduleSearchInput?.value.trim().toLowerCase() || "";
   const groups = new Map();
   for (const module of availableModules) {
     const category = String(module.category || "runtime");
+    if (query && ![module.id, module.label, category, module.handler].some(
+      value => String(value || "").toLowerCase().includes(query)
+    )) continue;
     if (!groups.has(category)) groups.set(category, []);
     groups.get(category).push(module);
+  }
+  if (!groups.size) {
+    templateListOutput.textContent = "No matching modules.";
+    return;
   }
   templateListOutput.innerHTML = Array.from(groups.entries())
     .sort(([a], [b]) => a.localeCompare(b))
@@ -1890,7 +1956,7 @@ function renderModuleCatalog() {
       <section class="runtime-module-catalog-group">
         <div class="runtime-module-catalog-heading">
           <strong>${escapeHtml(category)}</strong>
-          <small>${escapeHtml(modules.length)} module(s)</small>
+          <small>${modules.length} ${modules.length === 1 ? "module" : "modules"}</small>
         </div>
         ${modules
           .sort((a, b) => String(a.label || a.id).localeCompare(String(b.label || b.id)))
@@ -1938,8 +2004,10 @@ async function focusDeepLinkedModule() {
     moduleSelect.value = moduleId;
     activeModuleId = moduleId;
   }
+  if (moduleSearchInput) moduleSearchInput.value = "";
   renderModuleCatalog();
   const target = moduleCatalogElement(moduleId);
+  globalThis.AX4LABWorkbench?.showPane("modules");
   target?.scrollIntoView?.({ behavior: "smooth", block: "center" });
   flashRuntimeElement(target, "deep-link-focus");
   if (deepLinkAction() === "attach") {
@@ -2552,7 +2620,8 @@ function livePreflightStatus(graph = null, mode = runModeSelect?.value || "test"
   const confirmed = Boolean(runLiveConfirmInput?.checked);
   const moduleTab = draft?.metadata?.ide_tab_kind === "module";
   const issues = [];
-  if (tab?.agentReview) issues.push("에이전트 설계는 분리된 로컬 초안입니다.");
+  if (tab?.agentReview) issues.push("The agent design is a separate local draft.");
+  if (typeof latestStateSnapshot?.is_running !== "boolean") issues.push("Refresh runtime status before starting.");
   if (tab?.kind !== "main" && !moduleTab) issues.push("Select Main System to run.");
   if (tab?.kind === "main" && (!tab.graphDigest || !tab.moduleDigests)) issues.push("Reload the active graph to verify its revision.");
   if (latestStateSnapshot?.is_running) issues.push("A run is already active.");
@@ -2582,7 +2651,7 @@ function runPreflightTargetStripMarkup(status = livePreflightStatus()) {
   const targetState = status.moduleTab
     ? "Module tab selected"
     : status.draftClean
-      ? "Saved active graph"
+      ? status.mode === "replay" ? "Last runtime trace" : "Saved active graph"
       : "Unsaved editor draft present";
   const gateState = status.gateOk
     ? `gate ${digest}`
@@ -2606,10 +2675,10 @@ function runTargetSummaryMarkup(status = livePreflightStatus()) {
   const targetLabel = status.moduleTab
     ? "Module tab cannot launch runs"
     : status.draftClean
-      ? "Saved active graph"
+      ? status.mode === "replay" ? "Last runtime trace" : "Saved active graph"
       : "Blocked by unsaved editor draft";
   const requiredAction = status.ready
-    ? `Run Saved ${modeLabel}`
+    ? status.mode === "replay" ? "Replay last trace" : `Run Saved ${modeLabel}`
     : status.moduleTab
       ? "Return to Main System tab"
       : !status.draftClean
@@ -2619,7 +2688,9 @@ function runTargetSummaryMarkup(status = livePreflightStatus()) {
           : status.liveMode && !status.confirmed
             ? "Confirm live device execution"
             : "Resolve run preflight issues";
-  const issueText = status.issues.length ? status.issues.join("; ") : "Ready. This will execute the saved active graph config, not the editor draft.";
+  const issueText = status.issues.length ? status.issues.join("; ")
+    : status.mode === "replay" ? "Checks the last completed runtime trace at launch. To open a recorded session, use Replay on the main page."
+    : "Ready. This will execute the saved active graph config, not the editor draft.";
   return `
     <div class="runtime-run-target-summary-card ${status.ready ? "ok" : "warn"}">
       <div class="runtime-run-target-summary-head">
@@ -2627,7 +2698,7 @@ function runTargetSummaryMarkup(status = livePreflightStatus()) {
           <strong>Saved active graph execution</strong>
           <small>Run buttons never execute unsaved editor JSON. Save & Apply first when the draft changes.</small>
         </span>
-        <em>${escapeHtml(status.ready ? "ready" : "blocked")}</em>
+        <em>${escapeHtml(status.ready ? status.mode === "replay" ? "config ready" : "ready" : "blocked")}</em>
       </div>
       <div class="runtime-run-target-summary-grid">
         <span><small>Execution Target</small><strong>${escapeHtml(targetLabel)}</strong></span>
@@ -2665,7 +2736,7 @@ function livePreflightMarkup(status = livePreflightStatus()) {
   return `
     <div class="runtime-live-preflight-card ${status.ready ? "ok" : "warn"}">
       <div class="runtime-live-preflight-head">
-        <strong>${escapeHtml(status.ready ? "Run preflight ready" : "Run preflight blocked")}</strong>
+        <strong>${escapeHtml(status.ready ? status.mode === "replay" ? "Trace checked at launch" : "Run preflight ready" : "Run preflight blocked")}</strong>
         <span>${escapeHtml(status.graphId || "graph")}</span>
       </div>
       ${runPreflightTargetStripMarkup(status)}
@@ -2678,7 +2749,7 @@ function livePreflightMarkup(status = livePreflightStatus()) {
           </span>
         `).join("")}
       </div>
-      ${status.issues.length ? `<ul>${status.issues.map((issue) => `<li>${escapeHtml(issue)}</li>`).join("")}</ul>` : `<p>${escapeHtml(status.liveMode ? "Live run will execute the saved active graph config after the recorded active dry-run gate." : "Run will execute the saved active graph config, not unsaved editor drafts.")}</p>`}
+      ${status.issues.length ? `<ul>${status.issues.map((issue) => `<li>${escapeHtml(issue)}</li>`).join("")}</ul>` : `<p>${escapeHtml(status.mode === "replay" ? "Replays the last completed runtime trace, not a recording selected on the main page." : status.liveMode ? "Live run will execute the saved active graph config after the recorded active dry-run gate." : "Run will execute the saved active graph config, not unsaved editor drafts.")}</p>`}
     </div>
   `;
 }
@@ -2688,14 +2759,14 @@ function syncRunLauncherControls() {
   const selectedStatus = livePreflightStatus(null, selectedMode);
   const liveStatus = livePreflightStatus(null, "live");
   if (runLauncherBadge) {
-    const label = selectedStatus.ready ? "ready" : "blocked";
+    const label = selectedStatus.ready ? selectedMode === "replay" ? "config ready" : "ready" : "blocked";
     runLauncherBadge.textContent = selectedMode === "live" ? `live ${label}` : label;
     runLauncherBadge.className = `badge ${selectedStatus.ready ? "ok" : "warn"}`;
   }
   if (runTestBtn) {
     runTestBtn.hidden = selectedMode === "live";
-    runTestBtn.disabled = runTestBtn.hidden || !selectedStatus.ready;
-    runTestBtn.textContent = ({test:"Run Saved Test", replay:"Replay Last Run", "fault-injection":"Run Fault Injection"})[selectedMode] || "Run";
+    runTestBtn.disabled = launchPending || runTestBtn.hidden || !selectedStatus.ready;
+    runTestBtn.textContent = ({test:"Run Saved Test", replay:"Replay last trace", "fault-injection":"Run Fault Injection"})[selectedMode] || "Run";
     runTestBtn.title = selectedStatus.issues.join("; ");
   }
   for (const field of [runFaultInput, runFaultStageInput]) {
@@ -2704,7 +2775,7 @@ function syncRunLauncherControls() {
   if (runLiveConfirmInput) runLiveConfirmInput.parentElement.hidden = selectedMode !== "live";
   if (runLiveBtn) {
     runLiveBtn.hidden = selectedMode !== "live";
-    runLiveBtn.disabled = runLiveBtn.hidden || !liveStatus.ready;
+    runLiveBtn.disabled = launchPending || runLiveBtn.hidden || !liveStatus.ready;
     runLiveBtn.title = liveStatus.ready ? "Run saved active graph in live mode." : liveStatus.issues.join("; ");
   }
   if (recordLiveGateBtn) {
@@ -2770,6 +2841,12 @@ function graphIdForRunLauncher() {
   return graph.id || activeGraph?.id || graphSelect?.value || "atr_closed_loop";
 }
 
+function launchRejection(result, fallback) {
+  const reason = result?.run?.message || result?.errors?.[0];
+  if (typeof reason !== "string" || /<[^>]*>|traceback|exception|error: |\bBearer\b/i.test(reason)) return fallback;
+  return operator.actionError({ok:true}, {ok:false, message:reason});
+}
+
 function runStartResultMarkup(result, mode) {
   const dryRunRecord = result.dry_run_record || {};
   const run = result.run || {};
@@ -2777,20 +2854,21 @@ function runStartResultMarkup(result, mode) {
     <div class="runtime-run-result ${escapeHtml(result.ok ? "ok" : "warn")}">
       <strong>${escapeHtml(mode)} run ${escapeHtml(result.ok ? "started" : "failed")}</strong>
       <span>graph=${escapeHtml(result.graph_id || graphIdForRunLauncher())}</span>
-      <span>run_id=${escapeHtml(run.run_id || run.id || currentRunId || "n/a")}</span>
+      <span>run_id=${escapeHtml(run.run_id || run.id || "not reported")}</span>
       <small>dry_run_gate=${escapeHtml(dryRunRecord.dry_run_at || "not required/none")}</small>
     </div>
-    <pre>${escapeHtml(JSON.stringify(result, null, 2).slice(0, 1800))}</pre>
   `;
 }
 
 async function recordActiveDryRunGate() {
-  if (activeGraphTab()?.agentReview) return;
+  const tab = activeGraphTab();
+  if (tab?.agentReview) return;
   const graphId = graphIdForRunLauncher();
   setRunLauncherStatus("warn", "recording", "<div>Running active-config dry-run gate...</div>");
   const result = await requestJson(`/api/graphs/${graphId}/dry-run`, {
     method: "POST",
-    body: JSON.stringify({ start_stage: "idle", max_steps: 24 }),
+    body: JSON.stringify({ start_stage: "idle", max_steps: 24,
+      expected_graph_digest: tab?.graphDigest, expected_module_digests: tab?.moduleDigests }),
   });
   const record = result.dry_run_record || {};
   liveGateSnapshot = {
@@ -2813,6 +2891,7 @@ async function recordActiveDryRunGate() {
 }
 
 async function startRuntimeGraphFromIde() {
+  if (launchPending || isAuthoredReviewTab()) return;
   const graphId = graphIdForRunLauncher();
   const payload = runLauncherPayload();
   const preflight = livePreflightStatus(null, payload.mode);
@@ -2822,15 +2901,24 @@ async function startRuntimeGraphFromIde() {
     log(`${payload.mode} run blocked: ${preflight.issues.join("; ")}`, "warn");
     return;
   }
+  launchPending = true;
   setRunLauncherStatus("warn", "starting", `<div>Starting ${escapeHtml(payload.mode)} run for ${escapeHtml(graphId)}...</div>`);
   try {
-    const result = await requestJson(`/api/graphs/${graphId}/run`, { method: "POST", body: JSON.stringify(payload) });
-    setRunLauncherStatus(result.ok ? "ok" : "warn", result.ok ? "run started" : "run failed", runStartResultMarkup(result, payload.mode));
-    await loadRunContext();
-  } catch (err) {
-    const message = String(err?.message || err);
-    setRunLauncherStatus("warn", "run blocked", `<div><strong>Run blocked</strong></div><pre>${escapeHtml(message)}</pre>`);
-    log(message, "error");
+    const {result,error} = await operator.submit(() => fetch(`/api/graphs/${encodeURIComponent(graphId)}/run`, {
+      method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(60000),
+    }));
+    if (error) {
+      const reason = launchRejection(result, error);
+      setRunLauncherStatus("warn", "run not confirmed", `<div role="alert">${escapeHtml(reason)} Review the launcher before retrying.</div>`);
+      log(reason, "error");
+    } else {
+      setRunLauncherStatus("ok", "run started", runStartResultMarkup(result, payload.mode));
+    }
+    await loadRunContext().catch(() => log("Refresh runtime status before retrying.", "warn"));
+  } finally {
+    launchPending = false;
+    syncRunLauncherControls();
   }
 }
 
@@ -3193,7 +3281,7 @@ function renderModuleToolPicker(selectedTools = []) {
   const manualValue = availableTools.length ? customTools.join("\n") : Array.from(selected).join("\n");
   if (!groups.size) {
     return `
-      <p class="hint">ToolRegistry 목록을 읽지 못했습니다. 수동 입력값으로 allowlist를 유지합니다.</p>
+      <p class="hint">Unable to load ToolRegistry. Keeping the manual allowlist.</p>
       <textarea id="ide-module-tools" class="runtime-module-small-textarea" spellcheck="false">${escapeHtml(manualValue)}</textarea>
     `;
   }
@@ -3483,12 +3571,12 @@ function draftSafetyItemMarkup(item) {
 
 function draftSafetyStripStatus(graph = null) {
   if (isAuthoredReviewTab()) return {
-    mode:"authored_review", status:"idle", title:"에이전트 실험 경로", summary:"Live에서 검토 중인 설계입니다.",
-    nextAction:"Live에서 조건을 검토하고 변경을 요청할 수 있습니다.", items:[],
+    mode:"authored_review", status:"idle", title:"Agent experiment route", summary:"This design is under review in Live.",
+    nextAction:"Review conditions and request changes in Live.", items:[],
   };
   if (activeGraphTab()?.agentReview) return {
-    mode:"agent_draft", status:"idle", title:"에이전트 설계 초안", summary:"캔버스에서 편집하거나 YAML로 내보낼 수 있습니다.",
-    nextAction:"운영 그래프 적용과 실험 실행은 별도 검토가 필요합니다.", items:[],
+    mode:"agent_draft", status:"idle", title:"Agent draft", summary:"Edit on the canvas or export as YAML.",
+    nextAction:"Applying the graph and running the experiment require separate reviews.", items:[],
   };
   const draft = graph || activeGraph || (() => { try { return parseGraphEditor(); } catch { return {}; } })();
   const tab = activeGraphTab();
@@ -3643,6 +3731,7 @@ function renderDraftSafetyStrip(graph = null) {
 async function discardActiveDraft() {
   const tab = activeGraphTab();
   if (!tab) return;
+  delete tab.unfinishedJson;
   if (tab.kind === "module") {
     const moduleId = tab.moduleId || activeModuleId || activeGraph?.metadata?.module_id || "module";
     let payload = tab.baselineModulePayload ? cloneConfig(tab.baselineModulePayload) : null;
@@ -3650,6 +3739,7 @@ async function discardActiveDraft() {
       try {
         const result = await requestJson(`/api/modules/${moduleId}`);
         payload = result.module;
+        tab.baselineModuleDigest = result.module_digest;
       } catch (_err) {
         payload = null;
       }
@@ -3660,6 +3750,7 @@ async function discardActiveDraft() {
     if (moduleSelect) moduleSelect.value = moduleId;
     tab.modulePayload = cloneConfig(normalized);
     tab.baselineModulePayload = cloneConfig(normalized);
+    if (tab.baselineModuleDigest) moduleEditDigests.set(moduleId, tab.baselineModuleDigest);
     tab.graph = graph;
     tab.baselineGraph = cloneConfig(graph);
     tab.dirty = false;
@@ -3714,6 +3805,7 @@ async function executeDraftSafetyAction(action) {
     return;
   }
   if (action === "open-run-launcher") {
+    globalThis.AX4LABWorkbench?.showPane("checks");
     if (runLauncherDrawer) runLauncherDrawer.open = true;
     runLauncherDrawer?.scrollIntoView?.({ behavior: "smooth", block: "center" });
     renderLivePreflight(runModeSelect?.value || "test");
@@ -4020,11 +4112,13 @@ function syncRuntimeIdeState() {
 
 function rememberActiveGraphDraft() {
   const tab = activeGraphTab();
-  if (!tab || ["bridges", "packages"].includes(tab.kind) || !graphJson.value.trim()) return;
+  if (!tab || isAuthoredReviewTab(tab) || ["bridges", "packages"].includes(tab.kind)) return;
   try {
     tab.graph = parseGraphEditor();
+    delete tab.unfinishedJson;
   } catch (_error) {
-    // Keep the last valid tab graph while the editor contains invalid JSON.
+    tab.unfinishedJson = graphJson.value;
+    tab.dirty = true;
   }
 }
 
@@ -4074,7 +4168,7 @@ function renderGraphTabs() {
       const close = tab.fixed ? "" : `<span class="runtime-ide-tab-close" data-close-graph-tab="${escapeHtml(tab.id)}" aria-label="Close ${escapeHtml(tab.title || tab.id)} tab">x</span>`;
       return `
         <button type="button" role="tab" aria-selected="${isActive ? "true" : "false"}" aria-current="${isActive ? "page" : "false"}" tabindex="${isActive ? "0" : "-1"}" class="runtime-ide-tab${active}${dirty}" data-graph-tab="${escapeHtml(tab.id)}" data-tab-kind="${escapeHtml(tab.kind || "main")}" data-tab-active="${isActive ? "true" : "false"}">
-          <strong>${escapeHtml(tab.title || tab.id)}</strong>
+          <strong title="${escapeHtml(tab.title || tab.id)}">${escapeHtml(tab.title || tab.id)}</strong>
           <small>${escapeHtml(tab.subtitle || (tab.kind === "module" ? "agent internal map" : "runtime graph"))}${escapeHtml(routeState)}</small>
           ${stateBadge}
           ${close}
@@ -4083,6 +4177,7 @@ function renderGraphTabs() {
     })
     .join("");
   syncRuntimeIdeState();
+  globalThis.AX4LABWorkbench?.revision(activeGraphTab(), graphTabsOutput.querySelector(".active.dirty"));
   graphTabsOutput.querySelectorAll("[data-graph-tab]").forEach((el) => {
     el.addEventListener("click", (event) => {
       if (event.target.closest("[data-close-graph-tab]")) return;
@@ -4163,6 +4258,7 @@ function closeGraphTab(tabId) {
   const targetTabId = normalizeGraphTabId(tabId);
   const tab = graphTabs.find((item) => item.id === targetTabId);
   if (!tab || tab.fixed) return;
+  if (tab.dirty && !window.confirm(`Discard unsaved changes to ${tab.title || tab.id}?`)) return;
   if (["bridges", "packages"].includes(tab.kind) && activeGraphTabId === targetTabId) closePackageCompositionView();
   const index = graphTabs.findIndex((item) => item.id === targetTabId);
   graphTabs.splice(index, 1);
@@ -4600,7 +4696,13 @@ function renderRuntimeEquipmentSkillFlow() {
       <div class="panel-title-row runtime-ide-subtitle">
         <div><h3>Canonical Equipment Flow</h3><span class="hint">Read-only projection · edit in Agent Manager</span></div>
         <div class="button-row">
-          <select id="ide-equipment-flow-profile" class="text-input">${profileOptions}</select>
+          <label>Equipment profile
+            <select id="ide-equipment-flow-profile" class="text-input" ${profileOptions ? "" : "disabled"}>
+              ${runtimeEquipmentProfiles.some(p => p.profile_id === runtimeEquipmentFlowProfileId) ? "" :
+                `<option value="" disabled selected>${escapeHtml(runtimeEquipmentFlowProfileId || "Profile")} · not listed</option>`}
+              ${profileOptions}
+            </select>
+          </label>
         </div>
       </div>
       <div class="runtime-equipment-flow-list">
@@ -4617,7 +4719,7 @@ function renderRuntimeEquipmentSkillFlow() {
             <strong>${String(index + 1).padStart(2, "0")} · ${escapeHtml(block.agentic?.task || block.label || block.id)}</strong>
             <span>Skill ${escapeHtml(block.skill?.skill_id || "-")}@${escapeHtml(block.skill?.skill_version || "-")} · ${escapeHtml(skillState)}</span>
             <span>Agentic Task · completed=${escapeHtml(block.agentic?.completed || "next")} · failed=${escapeHtml(block.agentic?.failed || "__blocked__")}</span>
-            ${(block.branches || []).map(branch => `<span>↳ 미접촉 분기 · ${branch.enabled === false ? "사용 안 함" : escapeHtml(blocks.find(item => item.id === branch.target)?.label || (branch.target === "__stopped__" ? "결과 없이 종료" : branch.target))}</span>`).join("")}
+            ${(block.branches || []).map(branch => `<span>↳ No-contact branch · ${branch.enabled === false ? "Disabled" : escapeHtml(blocks.find(item => item.id === branch.target)?.label || (branch.target === "__stopped__" ? "Stop without results" : branch.target))}</span>`).join("")}
             <span>Vision ${block.vision?.enabled ? `${escapeHtml(visionTaskLabel)} · ${escapeHtml(visionTransition.outcome || visionState)}` : "disabled"}</span>
           </article>`;
         }).join("") : `<div class="runtime-module-empty">No bound flow. Open Agent Manager to add a Skill block.</div>`}
@@ -4806,7 +4908,7 @@ function renderGraph(graph) {
   graphCanvas.toggleAttribute("data-authored-scratch", Boolean(scratch));
   graphIdBadge.textContent = activeGraph.metadata?.ide_tab_kind === "module"
     ? `${activeGraph.metadata?.module_id || "module"} internal`
-    : completeStudy ? "기존 캠페인 전체 계약 · 분기 일치" : scratch ? "실험 경로 초안" : activeGraph.id || "graph";
+    : completeStudy ? "Campaign contract · Matching branches" : scratch ? "Experiment route draft" : activeGraph.id || "graph";
   setGraphJson(activeGraph);
   renderGraphTabs();
   const nodes = activeGraph.nodes || [];
@@ -4828,8 +4930,8 @@ function renderGraph(graph) {
   const wiring = contract && !completeStudy ? reviewWiringProjection(activeGraph, scratch ? [] : edges, contract) : null;
   if (completeStudy) {
     const matched = contract.binding.wholeStudy;
-    contract.wiringSummary = ` · 실험 분기 ${matched.logical_edges}개 일치 · 전체 계약 ${matched.native_nodes}노드 / ${matched.native_edges}연결`;
-    if (contract.systemOrder.size) contract.wiringSummary += ` · 시스템 연결 ${contract.systemStep}/${contract.systemOrder.size}`;
+    contract.wiringSummary = ` · Matched branches ${matched.logical_edges} · Full contract ${matched.native_nodes} nodes / ${matched.native_edges} connections`;
+    if (contract.systemOrder.size) contract.wiringSummary += ` · System connections ${contract.systemStep}/${contract.systemOrder.size}`;
   }
   const legacyReview = !review && tab?.agentReview && !tab.dirty ? tab.agentReview : null;
   const wireReview = completeStudy ? contract : legacyReview;
@@ -4838,7 +4940,7 @@ function renderGraph(graph) {
     .filter(row => row.action.op === "connect" && row.status === "registered" && Number.isInteger(row.edge_index))
     .map(row => [row.edge_index, row.index])) : null;
   if (wiring) {
-    contract.wiringSummary = ` · 누적 연결 ${wiring.wires.length}개` + (wiring.unplaced ? ` · 위치 미확인 ${wiring.unplaced}개` : "");
+    contract.wiringSummary = ` · Total connections ${wiring.wires.length}` + (wiring.unplaced ? ` · Unplaced ${wiring.unplaced}` : "");
   }
   paintAgentReview(tab);
   const nodeReadinessIssues = review ? new Map() : runtimeReadinessNodeIssueMap(runtimeReadinessStatus(activeGraph));
@@ -4899,7 +5001,7 @@ function renderGraph(graph) {
     const current = document.getElementById("ide-agent-current-action");
     if (latest && current) {
       current.hidden = false;
-      current.textContent = `시스템 연결 ${wireReview.systemStep}/${wireReview.systemOrder.size} · ${edgeTitle(latest.edge)}`;
+      current.textContent = `System connections ${wireReview.systemStep}/${wireReview.systemOrder.size} · ${edgeTitle(latest.edge)}`;
     }
   }
   const labelNodes = controlView ? [...nodes, ...AX4LABControlView.internalDetails(nodes, controlView).nodes] : nodes;
@@ -4982,7 +5084,7 @@ function renderGraph(graph) {
       const readinessIssue = nodeReadinessIssues.get(node.id) || null;
       const readinessClass = review ? "" : readinessIssue ? ` readiness-${readinessIssue.level}` : " readiness-ok";
       const extraRouteCount = Math.max(0, outgoing.length - (next ? 1 : 0));
-      const edge = scratch ? (node.kind === "capability" ? node.description : "경계 · " + node.kind)
+      const edge = scratch ? (node.kind === "capability" ? node.description : "Boundary · " + node.kind)
         : activeGraph.metadata?.read_only ? node.metadata.structure_kind : next
         ? `${stageDisplayLabel(stage)} -> ${stageDisplayLabel(next)}${extraRouteCount > 0 ? ` · +${extraRouteCount}` : ""}`
         : outgoing.length
@@ -5020,7 +5122,8 @@ function renderGraph(graph) {
     })
     .join("");
   graphCanvas.innerHTML = `
-    <div class="runtime-ide-canvas-world" style="width:${bounds.width}px;height:${bounds.height}px;transform:scale(${graphZoom});">
+    <div class="wb-map-extent">
+    <div class="runtime-ide-canvas-world" style="width:${bounds.width}px;height:${bounds.height}px;">
       <svg class="runtime-ide-edge-layer" viewBox="0 0 ${bounds.width} ${bounds.height}" ${review || controlView || activeGraph.metadata?.read_only ? `style="width:${bounds.width}px;height:${bounds.height}px" aria-label="${review ? "Proposed experiment route" : "Code-owned internal relationships"}"`:''} aria-hidden="${review || controlView || activeGraph.metadata?.read_only ? 'false':'true'}">
         <defs>
           <marker id="ide-arrow" markerWidth="14" markerHeight="12" refX="9.8" refY="5" orient="auto" markerUnits="userSpaceOnUse" overflow="visible">
@@ -5031,15 +5134,19 @@ function renderGraph(graph) {
           </marker>
         </defs>
         ${controlView && typeof AX4LABControlView !== "undefined" ? AX4LABControlView.backdrop(nodes, controlView, {selected:selectedNodeId}) : ''}
-        ${wiring ? wiring.references.map(edge => `<path class="ide-review-reference" data-review-reference-edge="${edge.index}" d="${edgePath(edge)}"><title>${escapeHtml(`원본 계약 · ${edge.kind} · ${edge.source.id} → ${edge.target.id}`)}</title></path>`).join("") : ""}
+        ${wiring ? wiring.references.map(edge => `<path class="ide-review-reference" data-review-reference-edge="${edge.index}" d="${edgePath(edge)}"><title>${escapeHtml(`Original contract · ${edge.kind} · ${edge.source.id} → ${edge.target.id}`)}</title></path>`).join("") : ""}
         ${edgeMarkup}
         ${wiring ? reviewWiringMarkup(wiring, contract.step, contract.selectedEdge?.authoredIndex, contract.operatorRevision?.action_changes) : ""}
       </svg>
       ${nodeMarkup}
     </div>
+    </div>
     ${scratch && !wiring.wires.length ? "" : edgeLegendMarkup(scratch ? [] : edges, moduleGraph, wiring)}
   `;
-  graphCanvas.style.minHeight = `${Math.max(460, Math.min(680, bounds.height * graphZoom + 96))}px`;
+  if (graphViewportTab !== activeGraphTabId) {
+    graphViewportTab = activeGraphTabId;
+    graphAutoFit = true;
+  }
   bindGraphLegendDrag();
   if (controlView && typeof AX4LABControlView !== "undefined") {
     const legend = graphCanvas.querySelector('[data-edge-legend] .runtime-ide-edge-legend-list');
@@ -5049,7 +5156,7 @@ function renderGraph(graph) {
       legend.parentElement.querySelector('.runtime-ide-edge-legend-head small').textContent = '5 areas · execution + internals';
     }
   }
-  updateCanvasViewHint(bounds);
+  layoutGraphViewport();
   if (wiring) graphCanvas.querySelectorAll("[data-authored-action-index]").forEach(el => {
     const inspect = event => {
       event.preventDefault();
@@ -5141,6 +5248,7 @@ function renderGraph(graph) {
         renderGraph(tab.graph);
         return;
       }
+      globalThis.AX4LABWorkbench?.inspect("routes", true);
       activeRuntimeEdge = { source, target, condition };
       updateEdgeEditStatus();
       renderGraph(parseGraphEditor());
@@ -5161,11 +5269,12 @@ function clientToWorldPoint(event) {
   const world = graphCanvas.querySelector(".runtime-ide-canvas-world");
   const canvasRect = graphCanvas.getBoundingClientRect();
   const worldRect = world?.getBoundingClientRect() || canvasRect;
+  const scale = editorScale();
   return {
-    x: Math.max(0, (event.clientX - worldRect.left) / graphZoom),
-    y: Math.max(0, (event.clientY - worldRect.top) / graphZoom),
-    canvasX: event.clientX - canvasRect.left + graphCanvas.scrollLeft,
-    canvasY: event.clientY - canvasRect.top + graphCanvas.scrollTop,
+    x: Math.max(0, (event.clientX - worldRect.left) / (graphZoom * scale)),
+    y: Math.max(0, (event.clientY - worldRect.top) / (graphZoom * scale)),
+    canvasX: (event.clientX - canvasRect.left) / scale + graphCanvas.scrollLeft,
+    canvasY: (event.clientY - canvasRect.top) / scale + graphCanvas.scrollTop,
   };
 }
 
@@ -5476,8 +5585,9 @@ function dragNode(event) {
   normalizeNodePositions(graph);
   const node = graph.nodes.find((item) => item.id === nodeDrag.nodeId);
   if (!node) return;
-  const dx = (event.clientX - nodeDrag.startX) / graphZoom;
-  const dy = (event.clientY - nodeDrag.startY) / graphZoom;
+  const scale = graphZoom * editorScale();
+  const dx = (event.clientX - nodeDrag.startX) / scale;
+  const dy = (event.clientY - nodeDrag.startY) / scale;
   node.position = { x: snapToGrid(nodeDrag.originX + dx), y: snapToGrid(nodeDrag.originY + dy) };
   setGraphJson(graph);
   const el = graphCanvas.querySelector(`[data-node-id="${CSS.escape(nodeDrag.nodeId)}"]`);
@@ -5517,10 +5627,10 @@ function endNodeDrag(event) {
 function canvasVisibleWorldRect() {
   if (!graphCanvas) return { x: 0, y: 0, width: 0, height: 0 };
   return {
-    x: Number(graphCanvas.scrollLeft || 0),
-    y: Number(graphCanvas.scrollTop || 0),
-    width: Math.max(1, Number(graphCanvas.clientWidth || 1) / Math.max(0.1, graphZoom)),
-    height: Math.max(1, Number(graphCanvas.clientHeight || 1) / Math.max(0.1, graphZoom)),
+    x: graphCanvas.scrollLeft / graphZoom,
+    y: graphCanvas.scrollTop / graphZoom,
+    width: graphCanvas.clientWidth / graphZoom,
+    height: graphCanvas.clientHeight / graphZoom,
   };
 }
 
@@ -5544,8 +5654,8 @@ function updateMiniMapViewport() {
 
 function centerCanvasOnWorldPoint(worldX, worldY) {
   if (!graphCanvas) return;
-  const targetLeft = Number(worldX || 0) - (Number(graphCanvas.clientWidth || 0) / Math.max(0.1, graphZoom)) / 2;
-  const targetTop = Number(worldY || 0) - (Number(graphCanvas.clientHeight || 0) / Math.max(0.1, graphZoom)) / 2;
+  const targetLeft = worldX * graphZoom - graphCanvas.clientWidth / 2;
+  const targetTop = worldY * graphZoom - graphCanvas.clientHeight / 2;
   graphCanvas.scrollLeft = Math.max(0, targetLeft);
   graphCanvas.scrollTop = Math.max(0, targetTop);
   updateMiniMapViewport();
@@ -5555,7 +5665,7 @@ function minimapWorldPointFromEvent(event) {
   const world = minimapOutput?.querySelector?.(".runtime-ide-minimap-world");
   if (!world) return null;
   const rect = world.getBoundingClientRect();
-  const scale = Number(world.dataset.scale || 1);
+  const scale = Number(world.dataset.scale || 1) * editorScale();
   return {
     x: Math.max(0, Math.min(rect.width, event.clientX - rect.left)) / Math.max(0.001, scale),
     y: Math.max(0, Math.min(rect.height, event.clientY - rect.top)) / Math.max(0.001, scale),
@@ -5769,7 +5879,10 @@ function ensureModulePayloadForInspector(moduleId = "", nodeId = selectedNodeId)
   modulePayloadFetches.add(clean);
   requestJson(`/api/modules/${encodeURIComponent(clean)}`)
     .then((result) => {
-      if (result?.module) modulePayloadCache.set(clean, result.module);
+      if (result?.module && !modulePayloadCache.has(clean)) {
+        modulePayloadCache.set(clean, result.module);
+        rememberExecutionContract(clean, result);
+      }
       const selected = findNodeById(selectedNodeId);
       if (selectedNodeId === nodeId || nodeModuleId(selected) === clean) renderNodeInspector();
     })
@@ -6087,6 +6200,7 @@ function bindNodeRouteAuditActions() {
       activeRuntimeEdge = { source, target, condition: condition || "default" };
       updateEdgeEditStatus(`inspecting route ${source} -> ${target}`);
       renderGraph(parseGraphEditor());
+      globalThis.AX4LABWorkbench?.inspect("routes");
       edgeRoutePreview?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
     });
   });
@@ -6162,7 +6276,7 @@ function renderExecutionInspector(node) {
   nodeInspector.innerHTML=`<div class="runtime-execution-inspector">
     <p>Executable owner graph · ${activeGraphTab()?.dirty?'unsaved draft; trace paint paused':`revision ${escapeHtml((graph.metadata.execution_graph_revision || 'unavailable').slice(0,12))}`}</p>
     <button class="btn tiny" id="ide-execution-reload">Reload backend definition</button>
-    <label>Add registered operation<select id="ide-execution-add-handler" class="text-input">${selectOptions(operations.map(item=>item.handler),'')}</select></label>
+    <label>Add registered operation<select id="ide-execution-add-handler" class="text-input" ${operations.length ? '' : 'disabled'}>${selectOptions(operations.map(item=>item.handler),'') || '<option value="">No registered operations</option>'}</select></label>
     <button class="btn tiny" id="ide-execution-add" ${operations.length?'':'disabled'}>Add operation</button>
     ${node?`<h3>${escapeHtml(node.id)}</h3><p>Status: ${escapeHtml(trace.statuses[node.id] || 'idle')}${trace.invocation?` · invocation ${escapeHtml(trace.invocation.slice(0,12))}`:''}</p>
     <label>Label<input id="ide-execution-label" class="text-input" value="${escapeHtml(node.label)}" /></label>
@@ -6212,11 +6326,13 @@ function renderExecutionInspector(node) {
 
 function renderNodeInspector() {
   const node = findNodeById(selectedNodeId);
-  selectedNodeBadge.textContent = node?.id || "none";
+  selectedNodeBadge.textContent = node?.label || node?.id || "No selection";
+  selectedNodeBadge.title = node?.id || "";
+  globalThis.AX4LABWorkbench?.node(node, activeGraph);
   if (isAuthoredReviewTab()) {
     const contract = agentReviewWatch.contractReview;
     if (!node) {
-      nodeInspector.textContent = contract.scratch ? "구성 과정에서 나타난 노드나 연결을 선택하세요." : "Main System에서 계약 노드를 선택하세요.";
+      nodeInspector.textContent = contract.scratch ? "Select a node or connection shown in the playback." : "Select a contract node in Main System.";
       return;
     }
     const index = contract.selectedEdge?.authoredIndex;
@@ -6231,10 +6347,10 @@ function renderNodeInspector() {
     const priority = edge && (clause?.position || contract.actions.slice(0,index + 1)
       .filter(action => action.op === "connect" && action.source === edge.source).length);
     const decision = edge ? `<section class="runtime-node-inspector-card wide" data-routing-decision>
-      <h4>연결 판단 근거</h4>${quote ? `<blockquote>${clause ? "운영 지시" : "검증 예시"} · ${escapeHtml(quote)}</blockquote>` : ""}
-      <p>${escapeHtml(edge.source)} · 우선순위 ${priority} · ${escapeHtml(edge.when || "기본 경로")} → ${escapeHtml(edge.target)}</p>
+      <h4>Connection rationale</h4>${quote ? `<blockquote>${clause ? "Operator instruction" : "Validation example"} · ${escapeHtml(quote)}</blockquote>` : ""}
+      <p>${escapeHtml(edge.source)} · Priority ${priority} · ${escapeHtml(edge.when || "Default route")} → ${escapeHtml(edge.target)}</p>
       <p>${escapeHtml(item.action.reason || "")}</p>
-      ${examples.map(row => `<p>${row.passed ? "검토 예시 일치" : "검토 예시 불일치"} · 예상 ${escapeHtml(row.expected)} · 선택 ${escapeHtml(row.selected || "미결정")}</p>`).join("")}
+      ${examples.map(row => `<p>${row.passed ? "Example matched" : "Example mismatch"} · Expected ${escapeHtml(row.expected)} · Selected ${escapeHtml(row.selected || "Undecided")}</p>`).join("")}
     </section>` : "";
     const scratchVisible = graphCanvas.hasAttribute("data-authored-scratch");
     const authored = item && (scratchVisible ? item.action.source : item.node_ids[0]) === node.id ? `<section class="runtime-node-inspector-card wide" data-authored-inspection="${index + 1}">
@@ -6300,7 +6416,6 @@ function renderNodeInspector() {
       <section class="runtime-node-inspector-card wide runtime-node-quick-actions">
         <span>
           <h3>Node Quick Actions</h3>
-          <small>common recovery and verification actions for the selected runtime node</small>
         </span>
         <div class="runtime-node-quick-action-row">
           <button type="button" class="btn tiny primary" data-node-recovery-action="dry-run" data-node-recovery-stage="${escapeHtml(stage || "idle")}" ${nodeDryRunDisabled}>Dry-run from node</button>
@@ -6380,7 +6495,7 @@ function renderNodeInspector() {
           <dt>Module config</dt><dd>${escapeHtml(codeMapping.modulePath)}</dd>
           <dt>Prompt path</dt><dd>${escapeHtml(codeMapping.promptPath)}</dd>
           <dt>Source file</dt><dd>${escapeHtml(codeMapping.sourcePath)}</dd>
-          <dt>ATR adapter</dt><dd>${escapeHtml(codeMapping.adapterPath)}</dd>
+          <dt>AX4LAB adapter</dt><dd>${escapeHtml(codeMapping.adapterPath)}</dd>
           <dt>Protocol</dt><dd>${escapeHtml(codeMapping.protocolContract)}</dd>
           <dt>Registry state</dt><dd><span class="runtime-node-status-pill ${escapeHtml(codeMapping.pendingRegistration ? "warn" : "ok")}">${escapeHtml(codeMapping.pendingRegistration ? "pending registration" : "allowlisted/configured")}</span></dd>
         </dl>
@@ -6388,6 +6503,7 @@ function renderNodeInspector() {
       </section>
     </div>
   `;
+  globalThis.AX4LABWorkbench?.groupEvidence(nodeInspector);
   if (node.stage && !activeRuntimeEdge) {
     transitionSource.value = node.stage;
     transitionTarget.value = next || transitionTarget.value;
@@ -6434,6 +6550,7 @@ function focusGraphNodeInCanvas(nodeId) {
 }
 
 function selectNode(nodeId, options = {}) {
+  globalThis.AX4LABWorkbench?.inspect(isAuthoredReviewTab() ? "config" : null, true);
   if (isAuthoredReviewTab()) agentReviewWatch.contractReview.selectedEdge = null;
   if (activeGraphTab()?.kind === "packages") closePackageCompositionView();
   if (!isAuthoredReviewTab() && activeGraphTab()?.kind !== "bridges" && findNodeById(nodeId)?.kind === "bridge") return openPackageCompositionView("bridges");
@@ -6452,6 +6569,7 @@ function flashRuntimeElement(element, className = "runtime-readiness-focus") {
 }
 
 function focusNodeInspectorSurface() {
+  globalThis.AX4LABWorkbench?.inspect("config");
   nodeInspector?.scrollIntoView?.({ behavior: "smooth", block: "center" });
   flashRuntimeElement(nodeInspector);
 }
@@ -6486,6 +6604,7 @@ function routeRepairTargetForStage(graph = activeGraph, stage = "") {
 }
 
 function focusTransitionEditorForNode(nodeId = "") {
+  globalThis.AX4LABWorkbench?.inspect("routes");
   const graph = (() => { try { return parseGraphEditor(); } catch { return activeGraph || {}; } })();
   const node = resolveGraphNodeRef(graph, nodeId) ? (graph.nodes || []).find((item) => item.id === resolveGraphNodeRef(graph, nodeId)) : findNodeById(nodeId);
   const stage = nodeStage(node);
@@ -6501,6 +6620,7 @@ function focusTransitionEditorForNode(nodeId = "") {
 }
 
 function focusModuleManagementEntryForNode(nodeId = "") {
+  globalThis.AX4LABWorkbench?.showPane("modules");
   const node = findNodeById(nodeId);
   const moduleId = normalizeModuleIdRef(node?.module_id || "");
   if (moduleId) {
@@ -6532,7 +6652,7 @@ function focusRuntimeReadinessIssue(nodeId = "", kind = "") {
 function parseGraphEditor() {
   const tab = activeGraphTab();
   if (isAuthoredReviewTab(tab)) return cloneConfig(tab.graph);
-  return JSON.parse(graphJson.value || "{}");
+  return JSON.parse(graphJson.value);
 }
 
 function parseModuleEditor() {
@@ -6543,7 +6663,7 @@ function populateGraphSelector(graphs, selectedId) {
   if (!graphSelect) return;
   graphSelect.innerHTML = graphs
     .map((item) => {
-      const label = `${item.name || item.id}${item.primary ? " · primary" : item.workspace ? ` · ${item.workspace}` : ""}`;
+      const label = `${item.name || item.id}${item.immutable ? " · " + item.version + " · " + item.id.slice(-5) : ""}${item.primary ? " · primary" : item.workspace ? ` · ${item.workspace}` : ""}`;
       return `<option value="${escapeHtml(item.id)}"${item.id === selectedId ? " selected" : ""}>${escapeHtml(label)}</option>`;
     })
     .join("");
@@ -6556,6 +6676,7 @@ async function loadGraph(graphId = "") {
   availableGraphs = Array.isArray(list.graphs) ? list.graphs : [];
   const urlGraphId = deepLinkGraphId();
   const requested = graphId || urlGraphId || graphSelect?.value || list.active_graph_id || availableGraphs[0]?.id || "atr_closed_loop";
+  if ((graphId || urlGraphId) && !availableGraphs.some(item => item.id === requested)) throw Error("Requested graph unavailable. Reload Run Control.");
   const selected = availableGraphs.some((item) => item.id === requested) ? requested : availableGraphs[0]?.id;
   if (!selected) throw new Error("No Runtime graph config found.");
   populateGraphSelector(availableGraphs, selected);
@@ -6726,6 +6847,7 @@ function replayValidationMarkup(event = null, startStage = "", result = {}) {
 async function dryRunGraph(startStage = "idle", targetOutput = dryRunOutput) {
   if (activeGraphTab()?.agentReview?.working) return;
   if (isAuthoredReviewTab() || activeGraph?.metadata?.read_only) return;
+  if (targetOutput === dryRunOutput) globalThis.AX4LABWorkbench?.dock("trace");
   const graph = parseGraphEditor();
   if (graph.metadata?.ide_tab_kind === "module") {
     applyModuleGraphDraftToEditor(graph);
@@ -6773,7 +6895,7 @@ async function loadGraphVersions() {
     result = await requestJson(`/api/${scope}/${encodeURIComponent(graphId)}/versions`);
   } catch (err) {
     if (tab === activeGraphTab() && graphVersionOutput.requestToken === token)
-      graphVersionOutput.innerHTML = `<div role="alert">${escapeHtml(String(err))} · Press Versions to retry.</div>`;
+      graphVersionOutput.innerHTML = `<div role="alert">${escapeHtml(String(err))} · Select Refresh versions to retry.</div>`;
     return;
   }
   if (tab !== activeGraphTab() || graphVersionOutput.requestToken !== token) return;
@@ -6821,6 +6943,7 @@ async function loadGraphVersionDraft(versionId) {
     if (payload.module?.id !== graphId) throw Error("Module version does not match this tab.");
     tab.modulePayload = {module:cloneConfig(payload.module)};
     tab.graph = modulePayloadToGraph(tab.modulePayload);
+    delete tab.unfinishedJson;
     tab.dirty = true;
     setModuleJson(tab.modulePayload);
     markModulePreflightDirty(graphId, "version loaded into draft");
@@ -6835,6 +6958,7 @@ async function loadGraphVersionDraft(versionId) {
   canvasAutoSelectNode = true;
   activeRuntimeEdge = null;
   if (draft.id !== graphId) throw Error("Graph version does not match this tab.");
+  delete tab.unfinishedJson;
   setGraphJson(draft);
   tab.graph = draft;
   tab.dirty = true;
@@ -7077,6 +7201,7 @@ async function validateOwnerPlanControl(owner) {
       body: JSON.stringify({
         module: { module: { id: owner, owner_plan: draft.modulePayload.module.owner_plan } },
         owner_plan_only: true,
+        expected_module_digest: request.expectedModuleDigest,
         reason: "runtime_ide_owner_plan_validate",
         author: "runtime_ide",
         activate: false,
@@ -7108,6 +7233,7 @@ async function applyOwnerPlanControl(owner) {
       body: JSON.stringify({
         module: { module: { id: owner, owner_plan: draft.modulePayload.module.owner_plan } },
         owner_plan_only: true,
+        expected_module_digest: request.expectedModuleDigest,
         reason: "runtime_ide_owner_plan_apply",
         author: "runtime_ide",
         activate: true,
@@ -7122,6 +7248,7 @@ async function applyOwnerPlanControl(owner) {
       const tab = requestState.tab;
       if (tab) {
         tab.baselineModulePayload = cloneConfig(acknowledgedPayload);
+        tab.baselineModuleDigest = result.module_digest;
         tab.baselineGraph = cloneConfig(modulePayloadToGraph(acknowledgedPayload));
         tab.dirty = !requestState.unchanged ||
           modulePayloadFingerprint(draft.modulePayload) !== modulePayloadFingerprint(acknowledgedPayload);
@@ -7154,7 +7281,7 @@ async function ensureOwnerPlanModuleDrafts() {
     if (ownerPlanModulePayload(owner)) continue;
     try {
       const result = await requestJson(`/api/modules/${owner}`);
-      if (result?.module) {
+      if (result?.module && !ownerPlanModulePayload(owner)) {
         modulePayloadCache.set(owner, normalizedModulePayload(cloneConfig(result.module)));
         rememberExecutionContract(owner, result);
       }
@@ -7188,8 +7315,16 @@ function openDeviceBridgeInternal(bridgeId, label) {
 function renderBridgeNodeInspector(node) {
   const data = node?.metadata?.contract || {};
   const kind = node?.metadata?.structure_kind || "";
-  const row = (label, value) => value == null || value === "" ? "" :
-    `<dt>${escapeHtml(label)}</dt><dd>${escapeHtml(typeof value === "object" ? compactJson(value) : value)}</dd>`;
+  const row = (label, value) => {
+    if (value == null || value === "") return "";
+    const items = Array.isArray(value) ? value : [value];
+    const lines = items.map(item => {
+      if (item?.id && Object.keys(item).every(key => key === "id" || key === "version"))
+        return escapeHtml([item.id, item.version].filter(Boolean).join("@"));
+      return escapeHtml(typeof item === "object" ? compactJson(item) : item);
+    });
+    return `<dt>${escapeHtml(label)}</dt><dd>${lines.join("<br>") || "—"}</dd>`;
+  };
   nodeInspector.innerHTML = `<div class="runtime-node-inspector-grid">
     <section class="runtime-node-inspector-card wide runtime-node-quick-actions">
       <button type="button" class="btn tiny" data-bridge-back>Back</button>
@@ -7427,6 +7562,7 @@ function applyExperimentalPackageDraft(pkg, unresolvedBindings = []) {
   });
   for (const [moduleId, configuration] of Object.entries(pkg.module_configurations || {})) {
     const payload = normalizedModulePayload(cloneConfig(configuration));
+    if (!moduleEditDigests.has(moduleId)) moduleEditDigests.set(moduleId, main?.moduleDigests?.[moduleId] || "missing");
     modulePayloadCache.set(moduleId, payload);
     const existing = graphTabs.find((tab) => tab.id === `${MODULE_TAB_PREFIX}${moduleId}`);
     const moduleGraph = modulePayloadToGraph(payload);
@@ -7758,6 +7894,7 @@ async function createModuleFromDesigner() {
       return;
     }
     modulePayloadCache.set(result.module_id, result.module);
+    rememberExecutionContract(result.module_id, result);
     await loadModules({ preferredModuleId: result.module_id, skipLoad: true });
     moduleSelect.value = result.module_id;
     activeModuleId = result.module_id;
@@ -8162,8 +8299,10 @@ async function saveModule(options = {}) {
   const request=captureModuleRequest(moduleId);
   const result = await requestJson(`/api/modules/${moduleId}`, {
     method: "PUT",
-    body: JSON.stringify({ module: modulePayload, reason: "runtime_ide_module_save", author: "runtime_ide", activate: true }),
+    body: JSON.stringify({ module: modulePayload, expected_module_digest: request.expectedModuleDigest,
+      reason: "runtime_ide_module_save", author: "runtime_ide", activate: true }),
   });
+  if (!moduleRequestDraftState(request).owns) return result;
   if (!result.ok) {
     const errors = result.errors || ["module save failed"];
     if(moduleRequestOwnsView(request)) {
@@ -8187,13 +8326,19 @@ async function saveModule(options = {}) {
   setModulePreflightEvidence(moduleId, "save", { ok: true, fingerprint: saveFingerprint, detail: result.version?.version_id || "module version saved", version_id: result.version?.version_id || "" });
   log(`Saved module ${moduleId} ${result.version?.version_id || "version recorded"}`, "ok");
   const refreshed=await requestJson(`/api/modules/${moduleId}`);
+  if (result.module_digest && refreshed.module_digest !== result.module_digest) {
+    log(`${moduleId} changed again after saving. Local edits preserved; reload and review before retrying.`, "warn");
+    return result;
+  }
   applyModuleResponse(request,refreshed,{saved:true});
   return result;
 }
 
 function acknowledgeModuleRevision(id, digest) {
+  moduleEditDigests.set(id, digest);
   const main = graphTabs.find(tab => tab.kind === "main");
   if (main?.moduleDigests && Object.hasOwn(main.moduleDigests,id)) {
+    if (main.moduleDigests[id] !== digest) liveGateSnapshot.gate_ok = false;
     main.moduleDigests[id] = digest;
     runLiveConfirmInput.checked = false;
   }
@@ -8408,6 +8553,12 @@ function timelineStats(events) {
   return { ...counts, stages };
 }
 
+function timelinePoints(events) {
+  const points = events.map((event, index) => ({index, time: Date.parse(eventTimestamp(event))}))
+    .filter(point => Number.isFinite(point.time)).sort((a,b) => a.time - b.time);
+  return points.map(({index, time}) => ({index, offset: time - points[0].time}));
+}
+
 function renderRunTimeline() {
   const events = recentRuntimeEvents.slice(0, 40);
   if (!events.length) {
@@ -8419,7 +8570,11 @@ function renderRunTimeline() {
   }
   if (selectedTimelineEventIndex >= events.length) selectedTimelineEventIndex = -1;
   const stats = timelineStats(events);
+  const tracks = globalThis.AX4LABWorkbench?.timeline(timelinePoints(events), events, selectedTimelineEventIndex) || "";
+  const expanded = !tracks || runTimelineOutput.querySelector("details")?.open;
   runTimelineOutput.innerHTML = `
+    ${tracks}
+    <details ${expanded ? "open" : ""}><summary>Event list · ${events.length}</summary>
     <div class="runtime-timeline-summary">
       <span><strong>${escapeHtml(stats.total)}</strong><small>events</small></span>
       <span class="ok"><strong>${escapeHtml(stats.ok)}</strong><small>ok</small></span>
@@ -8448,6 +8603,7 @@ function renderRunTimeline() {
         })
         .join("")}
     </div>
+    </details>
   `;
   runTimelineOutput.querySelectorAll("[data-event-index]").forEach((el) => {
     el.addEventListener("click", () => inspectTimelineEvent(Number(el.getAttribute("data-event-index"))));
@@ -8564,6 +8720,7 @@ function selectedEventActionMarkup(event = null, node = null, stage = "") {
 function renderRelatedArtifactsForSelectedEvent(event = null) {
   const related = relatedArtifactsForEvent(event);
   if (!artifactPreviewOutput) return;
+  globalThis.AX4LABWorkbench?.dock("artifacts");
   if (!related.length) {
     artifactPreviewOutput.innerHTML = `<div>No artifacts are linked to the selected event.</div>`;
     return;
@@ -8617,6 +8774,7 @@ function approvalIdFromEvent(event = null) {
 }
 
 function focusApprovalQueueItem(approvalId = "") {
+  globalThis.AX4LABWorkbench?.dock("approvals");
   const clean = String(approvalId || "");
   if (!clean || !approvalQueueOutput) return false;
   renderApprovalQueue(latestStateSnapshot);
@@ -8659,13 +8817,13 @@ function eventRemediationActions(event = null, node = null, stage = "") {
   const payload = event?.payload && typeof event.payload === "object" ? event.payload : {};
   const type = eventTypeName(event).toLowerCase();
   const actions = [];
-  if (node) actions.push("Focus Node로 graph와 inspector를 해당 node에 맞춘다.");
-  if (stage && activeGraph?.stage_dispatch?.[stage]) actions.push("Replay From Stage로 saved/draft graph 기준 재현 경로를 확인한다.");
-  if (relatedArtifactsForEvent(event).length) actions.push("Related Artifacts에서 원본 파일과 생성 event를 추적한다.");
-  if (type.includes("approval") || payload.requires_human_approval || payload.status === "waiting_approval") actions.push("Human Approval Queue에서 approve/reject 상태를 처리한다.");
-  if (type.includes("validation") || type.includes("compiled") || payload.errors || payload.validation_errors) actions.push("Validate/Compile evidence에서 schema, handler, module, route 오류를 먼저 수정한다.");
-  if (payload.device || payload.printer || payload.robot || payload.bridge || payload.failure_code) actions.push("Device Status와 관련 workspace bridge health를 확인한다.");
-  if (!actions.length) actions.push("Payload JSON과 State JSON을 확인한 뒤 같은 stage replay 결과와 비교한다.");
+  if (node) actions.push("Use Focus Node to locate the node in the graph and inspector.");
+  if (stage && activeGraph?.stage_dispatch?.[stage]) actions.push("Use Replay From Stage to check the saved or draft graph.");
+  if (relatedArtifactsForEvent(event).length) actions.push("Open Related Artifacts to find source files and the events that created them.");
+  if (type.includes("approval") || payload.requires_human_approval || payload.status === "waiting_approval") actions.push("Review requests in the Human Approval Queue.");
+  if (type.includes("validation") || type.includes("compiled") || payload.errors || payload.validation_errors) actions.push("Check Validate/Compile for schema, handler, module or route errors.");
+  if (payload.device || payload.printer || payload.robot || payload.bridge || payload.failure_code) actions.push("Check Device Status and the workspace bridge connection.");
+  if (!actions.length) actions.push("Compare Payload JSON and State JSON with a replay of the same stage.");
   return Array.from(new Set(actions)).slice(0, 5);
 }
 
@@ -8808,16 +8966,9 @@ async function inspectTimelineEvent(index) {
   }
   renderRunTimeline();
   renderSelectedEventDetail();
-  if (activeGraph) renderGraph(parseGraphEditor());
-  if (stage && activeGraph?.stage_dispatch?.[stage]) {
-    replayOutput.innerHTML = `<div class="runtime-replay-preamble"><strong>Replay basis:</strong> ${escapeHtml(eventTypeName(event))} at stage ${escapeHtml(stage)}</div>`;
-    await dryRunGraph(stage, replayOutput);
-  } else {
-    replayOutput.innerHTML = `
-      <div class="runtime-replay-preamble"><strong>Replay basis:</strong> ${escapeHtml(eventTypeName(event))}</div>
-      <pre>${escapeHtml(eventJsonPreview(event.state || event.payload || event, 2200))}</pre>
-    `;
-  }
+  if (activeGraph) renderGraph(activeGraph);
+  replayOutput.textContent = "Select Replay to request a dry run from this stage.";
+  globalThis.AX4LABWorkbench?.dock("detail");
 }
 
 function artifactStageFromPath(path = "") {
@@ -8980,6 +9131,7 @@ function renderArtifactLineage() {
 }
 
 async function previewArtifact(index) {
+  globalThis.AX4LABWorkbench?.dock("artifacts");
   const artifact = currentArtifacts[index];
   if (!artifact) return;
   const url = artifact.url || artifact.download_url || "";
@@ -9107,6 +9259,7 @@ async function loadRunContext(options = {}) {
   const changed = currentRunId !== run;
   if (changed) {
     currentRunId = run;
+    controlFeedback.textContent = "";
     artifactLoopFilter = "";
     currentArtifacts = [];
     currentApprovals = { approvals: [], pending: [], resolved: [] };
@@ -9131,7 +9284,7 @@ async function loadRunContext(options = {}) {
   const base = "/api/runs/" + encodeURIComponent(run);
   const previousHead = recentRuntimeEvents[0];
   const [events, approvals, artifacts, attempts] = await Promise.all([
-    requestJson(base + "/events?limit=40"), requestJson(base + "/approvals"), requestJson(base + "/artifacts"),
+    requestJson(base + "/events?limit=40"), requestJson(base + "/approvals").catch(() => null), requestJson(base + "/artifacts"),
     requestJson(base + "?tasks_only=true").catch(() => null),
   ]);
   if (request !== runContextRequest || run !== currentRunId) return;
@@ -9150,11 +9303,8 @@ async function loadRunContext(options = {}) {
   }
   observedRuntimeEdge = recentRuntimeEvents.map(observedTransition).find(Boolean) || observedRuntimeEdge;
   for (const row of attempts?.task_snapshots || []) mergeRuntimeTask(row);
-  currentApprovals = {
-    approvals: Array.isArray(approvals.approvals) ? approvals.approvals : [],
-    pending: Array.isArray(approvals.pending) ? approvals.pending : [],
-    resolved: Array.isArray(approvals.resolved) ? approvals.resolved : [],
-  };
+  currentApprovals = approvals?.ok === true && approvals.run_id === run && Array.isArray(approvals.pending)
+    ? approvals : {};
   currentArtifacts = Array.isArray(artifacts.artifacts) ? artifacts.artifacts : [];
   renderRuntimeIdeLivePanels({ graph: true });
   renderArtifactLineage();
@@ -9171,7 +9321,7 @@ function renderAgentStatusPanel(snapshot = latestStateSnapshot) {
   agentStatusOutput.innerHTML = agents
     .map((agent) => {
       const status = agentStatus[agent] || {};
-      const state = status.state || status.status || "idle";
+    const state = status.state || status.status || "unknown";
       const summary = status.summary || status.message || status.last_error || "no recent output";
       return `
         <div class="runtime-status-row ${statusBadgeClass(state)}">
@@ -9208,8 +9358,7 @@ function renderDeviceStatusPanel(snapshot = latestStateSnapshot) {
       })
     : [];
   const backendRows = [
-    { name: "vLLM / backend", status: backend.active ? "ready" : "idle", detail: backend.label || backend.name || "not selected" },
-    { name: "Ollama / NemoClaw", status: backend.name === "ollama" || backend.name === "nemoclaw" ? "ready" : "idle", detail: backend.name || "inactive" },
+    { name: "Model backend", status: backend.active === true ? "active" : backend.active === false ? "idle" : "unknown", detail: backend.label || backend.name || "not reported" },
     { name: "Host RAM", status: ram.status || "unknown", detail: formatRamDetail(ram) },
     { name: "GPU / VRAM", status: gpu.status || "unknown", detail: formatGpuDetail(gpu) },
   ];
@@ -9278,41 +9427,12 @@ function renderMetricsPanel(snapshot = latestStateSnapshot) {
 }
 
 function derivedPendingApprovalItems() {
-  if (Array.isArray(currentApprovals.pending) && currentApprovals.pending.length) {
-    return currentApprovals.pending.map((item) => ({
-      approval_id: item.approval_id,
-      title: item.title,
-      stage: item.stage,
-      reason: item.reason,
-      status: item.status || "pending",
-    }));
-  }
-  const requested = recentRuntimeEvents.filter((event) => {
-    const type = event.type || event.event_type || "";
-    const payload = event.payload || {};
-    return type === "approval.requested" || payload.requires_human_approval || payload.requires_approval || payload.status === "waiting_approval";
-  });
-  const resolvedIds = new Set(
-    recentRuntimeEvents
-      .filter((event) => (event.type || event.event_type) === "approval.resolved")
-      .map((event) => event.payload?.approval_id || event.payload?.id || event.event_id)
-      .filter(Boolean),
-  );
-  return requested
-    .filter((event) => {
-      const id = event.payload?.approval_id || event.payload?.id || event.event_id;
-      return !id || !resolvedIds.has(id);
-    })
-    .map((event) => {
-      const payload = event.payload || {};
-      return {
-        approval_id: payload.approval_id || payload.id || event.event_id,
-        title: payload.title || event.message || "Approval required",
-        stage: payload.stage || event.state?.stage || event.node_id || "runtime",
-        reason: payload.reason || payload.failure_code || payload.status || "pending",
-        status: "pending",
-      };
-    });
+  // The server's current queue is authoritative, including an explicitly empty queue.
+  if (!currentRunId || currentRunId !== latestStateSnapshot?.state?.run_id ||
+      currentApprovals.run_id !== currentRunId || !Array.isArray(currentApprovals.pending)) return [];
+  return currentApprovals.pending.filter(item => item?.approval_id && item.status === "pending" &&
+    (!item.run_id || item.run_id === currentRunId) &&
+    (!item.payload?.run_id || item.payload.run_id === currentRunId));
 }
 
 function normalizeModuleIdRef(value = "") {
@@ -9418,12 +9538,14 @@ function runtimeReadinessStatus(graph = activeGraph, snapshot = latestStateSnaps
   const hardIssues = [...missingHandlers, ...invalidHandlers, ...missingModules, ...moduleHandlerIssues, ...moduleSignatureIssues, ...routeIssues];
   const warnings = [...pendingModules, ...deviceWarnings, ...catalogWarnings];
   const catalogsReady = handlerCatalogReady && moduleCatalogReady;
-  const readyForTest = catalogsReady && hardIssues.length === 0 && validationOk && dryRunOk && preflight.draftClean && !effectiveModuleTab;
+  const canLaunch = preflight.ready === true && snapshot?.is_running === false && !effectiveModuleTab &&
+    catalogsReady && !hardIssues.length && !warnings.length && validationOk && dryRunOk && preflight.draftClean;
+  const readyForTest = canLaunch && preflight.mode === "test";
   const moduleDraftReady = effectiveModuleTab && hardIssues.length === 0 && validationOk && dryRunOk;
-  const readyForLive = readyForTest && preflight.gateOk && (!preflight.liveMode || preflight.confirmed);
+  const readyForLive = canLaunch && preflight.liveMode && preflight.gateOk && preflight.confirmed;
   const status = effectiveModuleTab
     ? hardIssues.length ? "error" : warnings.length || !moduleDraftReady ? "warn" : "ok"
-    : hardIssues.length ? "error" : warnings.length || !readyForTest ? "warn" : "ok";
+    : hardIssues.length ? "error" : !canLaunch ? "warn" : "ok";
   return {
     status,
     moduleTab: effectiveModuleTab,
@@ -9486,6 +9608,9 @@ function runtimeReadinessIssueTitle(issue) {
 
 function runtimeReadinessIssueRows(status) {
   const rows = [];
+  if (!status.moduleTab && !status.preflight.ready) {
+    rows.push({level:"warn", action:"open-run-launcher", title:"Launcher blocked", detail:status.preflight.issues.join(" ")});
+  }
   status.missingHandlers.slice(0, 4).forEach((node) => rows.push({ level: "error", kind: "handler", node, title: "Unregistered graph handler", detail: `${node.id}: ${node.handler}` }));
   status.invalidHandlers.slice(0, 4).forEach((node) => rows.push({ level: "error", kind: "handler", node, title: "Invalid graph handler signature", detail: `${node.id}: ${handlerMetadataStatus(node.handler).detail}` }));
   status.missingModules.slice(0, 4).forEach((node) => rows.push({ level: "error", kind: "module", node, title: "Missing module config", detail: `${node.id}: ${node.module_id}` }));
@@ -9551,7 +9676,7 @@ function runtimeReadinessModuleCard(status) {
 function renderRuntimeReadinessPanel(snapshot = latestStateSnapshot) {
   if (!runtimeReadinessOutput) return;
   if (isAuthoredReviewTab()) {
-    runtimeReadinessOutput.textContent = "검토 전용 설계 · 실행 비활성";
+    runtimeReadinessOutput.textContent = "Review only · Execution disabled";
     return;
   }
   if (activeGraph?.metadata?.read_only) {
@@ -9568,8 +9693,8 @@ function renderRuntimeReadinessPanel(snapshot = latestStateSnapshot) {
         : "Validate and dry-run this module draft before saving."
     : !status.preflight.draftClean
       ? "Save or discard the editor draft before running the saved active graph."
-      : status.status === "ok"
-        ? "Executable graph is ready for saved test execution."
+      : !status.preflight.ready ? status.preflight.issues[0] : status.status === "ok"
+        ? "Selected mode passed the IDE configuration checks."
         : status.status === "error"
           ? "Fix graph/module blocking issues before execution."
           : "Complete validation/dry-run evidence before relying on this graph.";
@@ -9632,6 +9757,7 @@ function executeRuntimeReadinessAction(action = "") {
   if (action === "save-module") return saveModule({ enforcePreflight: true }).catch((err) => log(String(err), "error"));
   if (action === "record-gate") return recordActiveDryRunGate().catch((err) => log(String(err), "error"));
   if (action === "open-run-launcher" && runLauncherDrawer) {
+    globalThis.AX4LABWorkbench?.showPane("checks");
     runLauncherDrawer.open = true;
     runLauncherDrawer.scrollIntoView({ behavior: "smooth", block: "start" });
   }
@@ -9641,17 +9767,13 @@ function executeRuntimeReadinessAction(action = "") {
 function renderApprovalQueue(snapshot = latestStateSnapshot) {
   if (!approvalQueueOutput) return;
   const openItems = derivedPendingApprovalItems();
-  const state = snapshot?.state || {};
-  const liveUnsafe = state.mode === "live" && state.stage && state.stage !== "idle" && !state.is_paused;
+  globalThis.AX4LABWorkbench?.approvals(openItems.length);
+  if (!currentRunId || currentApprovals.run_id !== currentRunId || currentRunId !== snapshot?.state?.run_id) {
+    approvalQueueOutput.textContent = currentRunId ? "Approval queue unavailable. Refresh the runtime status." : "No controller run selected.";
+    return;
+  }
   if (!openItems.length) {
-    approvalQueueOutput.innerHTML = `
-      <div class="runtime-approval-empty">No pending human approval request.</div>
-      <div class="runtime-status-row ${liveUnsafe ? "warn" : "ok"}">
-        <span>Live safety gate</span>
-        <strong>${escapeHtml(liveUnsafe ? "monitor" : "clear")}</strong>
-        <small>${escapeHtml(liveUnsafe ? "live run is active; watch device gates" : "no unresolved approval event")}</small>
-      </div>
-    `;
+    approvalQueueOutput.textContent = "No pending human approval request.";
     return;
   }
   approvalQueueOutput.innerHTML = openItems
@@ -9668,6 +9790,7 @@ function renderApprovalQueue(snapshot = latestStateSnapshot) {
     `)
     .join("");
   approvalQueueOutput.querySelectorAll("[data-approval-id]").forEach((el) => {
+    el.disabled = isAuthoredReviewTab() || pendingDecisions.has(currentRunId + "/" + el.dataset.approvalId);
     el.addEventListener("click", () => resolveApproval(el.getAttribute("data-approval-id") || "", el.getAttribute("data-approval-decision") || "approved"));
   });
 }
@@ -9721,7 +9844,7 @@ function renderDashboardPanels(snapshot = latestStateSnapshot) {
 
 function renderLiveStatus() {
   const events = recentRuntimeEvents.slice(0, 8);
-  const current = activeRuntimeStage || latestStateSnapshot?.state?.stage || "idle";
+  const current = activeRuntimeStage || latestStateSnapshot?.state?.stage || "unknown";
   const activeModuleStep = latestStateSnapshot?.state?.run_metadata?.active_module_step || {};
   liveStatusOutput.innerHTML = `
     <div><strong>${latestStateSnapshot?.is_running ? "Active" : "Last"} stage:</strong> ${escapeHtml(current)}</div>
@@ -9762,7 +9885,7 @@ function renderRuntimeIdeLivePanels(options = {}) {
   renderLiveStatus();
   renderRunTimeline();
   renderEventLog();
-  if (options.graph && activeGraph) renderGraph(parseGraphEditor());
+  if (options.graph && activeGraph) renderGraph(activeGraph);
 }
 
 function scheduleRuntimeIdeLiveRender(options = {}) {
@@ -9821,35 +9944,58 @@ function consumeRuntimeEvent(event) {
 }
 
 async function resolveApproval(approvalId, decision) {
-  if (!currentRunId || !approvalId) {
-    log("Approval resolve failed: missing run or approval id.", "error");
-    return;
-  }
   const run = currentRunId;
-  const result = await requestJson(`/api/runs/${encodeURIComponent(run)}/approvals/${encodeURIComponent(approvalId)}/resolve`, {
-    method: "POST",
-    body: JSON.stringify({ decision, operator: "runtime_ide", note: "Resolved from Runtime IDE" }),
-  });
-  if (currentRunId !== run) return;
-  currentApprovals = {
-    approvals: Array.isArray(result.approvals) ? result.approvals : [],
-    pending: Array.isArray(result.pending) ? result.pending : [],
-    resolved: Array.isArray(result.resolved) ? result.resolved : [],
-  };
-  log(`Approval ${decision}: ${approvalId}`, result.ok ? "ok" : "error");
-  const selectedEventId = selectedTimelineEvent()?.event_id || result.approval_id || "";
-  await loadRunContext({ preserveSelectedEventId: selectedEventId });
-  renderSelectedEventDetail();
+  const key = run + "/" + approvalId;
+  if (isAuthoredReviewTab() || pendingDecisions.has(key) || !["approved","rejected"].includes(decision) ||
+      !derivedPendingApprovalItems().some(item => item.approval_id === approvalId)) return;
+  pendingDecisions.add(key);
+  renderApprovalQueue();
+  try {
+    const result = await requestJson(`/api/runs/${encodeURIComponent(run)}/approvals/${encodeURIComponent(approvalId)}/resolve`, {
+      method: "POST", signal: AbortSignal.timeout(30000),
+      body: JSON.stringify({ decision, operator: "runtime_ide", note: "Resolved from Runtime IDE" }),
+    });
+    if (currentRunId !== run) return;
+    if (!result.ok || result.run_id !== run || result.approval_id !== approvalId) throw Error();
+    currentApprovals = result;
+    log(`Approval ${decision}: ${approvalId}`, "ok");
+  } catch {
+    if (currentRunId !== run) return;
+    currentApprovals = {};
+    controlFeedback.textContent = "Decision not confirmed. Check the refreshed approval queue before retrying.";
+  } finally {
+    if (currentRunId === run) {
+      await loadRunContext().catch(() => log("Refresh the approval queue before retrying.", "warn"));
+    }
+    pendingDecisions.delete(key);
+    renderApprovalQueue();
+  }
 }
 
 async function controlRuntimeRun(action) {
-  if (!currentRunId) {
-    log("No active run id is available.", "error");
-    return;
+  // These global actions belong only to the controller, never to the editor or a recorded event.
+  const run = latestStateSnapshot?.state?.run_id;
+  if (!run || run !== currentRunId || !["pause", "resume", "stop"].includes(action)) return;
+  const key = run + "/" + action;
+  if (pendingControls.has(key)) return;
+  pendingControls.add(key);
+  const label = `Run ${run} · ${action}`;
+  const pending = label + " pending…";
+  controlFeedback.textContent = pending;
+  syncGlobalControls(latestStateSnapshot);
+  try {
+    const {error} = await operator.submit(() => fetch(`/api/runs/${encodeURIComponent(run)}/${action}`, {
+      method: "POST", signal: AbortSignal.timeout(30000),
+    }));
+    if (currentRunId !== run) return;
+    const message = label + (error ? ": " + error + (/check runtime status/i.test(error) ? "" : " Check runtime status.") : " accepted.");
+    if (controlFeedback.textContent === pending) controlFeedback.textContent = message;
+    log(message, error ? "error" : "ok");
+    await loadRunContext().catch(() => log("Refresh runtime status before retrying.", "warn"));
+  } finally {
+    pendingControls.delete(key);
+    syncGlobalControls(latestStateSnapshot);
   }
-  const result = await requestJson(`/api/runs/${currentRunId}/${action}`, { method: "POST" });
-  log(`Runtime ${action}: ${result.ok === false ? "failed" : "ok"}`, result.ok === false ? "error" : "ok");
-  await loadRunContext();
 }
 
 function handleRuntimeIdeKeydown(event) {
@@ -9903,9 +10049,15 @@ document.addEventListener("click", (event) => {
 document.addEventListener("keydown", handleRuntimeIdeKeydown);
 
 function openSettingsFocus() {
-  graphJson.scrollIntoView({ behavior: "smooth", block: "center" });
-  graphJson.focus();
-  log("Settings focus moved to graph/module config editors.", "ok");
+  const tab = activeGraphTab();
+  if (["bridges","packages"].includes(tab?.kind)) return;
+  globalThis.AX4LABWorkbench?.showPane("settings");
+  if (!tab?.dirty && tab?.unfinishedJson == null && graphJson.settingsTab !== tab) {
+    graphJson.setSelectionRange(0, 0);
+    graphJson.scrollTop = graphJson.scrollLeft = 0;
+  }
+  graphJson.settingsTab = tab;
+  graphJson.focus({preventScroll:true});
 }
 
 function connectEventStream() {
@@ -9950,7 +10102,41 @@ async function boot() {
 }
 
 document.getElementById("ide-load-btn").addEventListener("click", () => loadGraph(graphSelect?.value || "").catch((err) => log(String(err), "error")));
-graphSelect?.addEventListener("change", () => loadGraph(graphSelect.value).catch((err) => log(String(err), "error")));
+graphSelect?.addEventListener("change", async () => {
+  const previous = graphTabs.find(t => t.id === MAIN_GRAPH_TAB_ID)?.graphId;
+  if (graphTabs.some(t => t.dirty) && !confirm("Leave the current graph draft? Unsaved graph edits will be lost.")) {
+    graphSelect.value = previous;
+    return;
+  }
+  try { await loadGraph(graphSelect.value); }
+  catch (err) { graphSelect.value = previous; log(String(err), "error"); }
+});
+document.getElementById("ide-save-experiment")?.addEventListener("click", async event => {
+  const button = event.currentTarget, tab = activeGraphTab();
+  try {
+    if (!tab || tab.id !== MAIN_GRAPH_TAB_ID || tab.agentReview || isAuthoredReviewTab()) {
+      throw Error("Save sealed proposals from ORC. Use the main graph tab for an IDE experiment.");
+    }
+    if (graphTabs.some(t => t.kind === "module" && t.dirty)) throw Error("Apply or discard pending module edits before saving.");
+    const graph = parseGraphEditor();
+    const name = prompt("Experiment name · keep the current name for a new version", graph.metadata?.experimental_package?.display_name || graph.name);
+    if (!name?.trim()) return;
+    button.disabled = true;
+    const fingerprint = graphConfigFingerprint(graph);
+    const {experiment} = await requestJson("/api/experiments", {method:"POST",body:JSON.stringify({
+      display_name:name.trim(),source_id:tab.graphId,graph,expected_graph_digest:tab.graphDigest,
+      expected_module_digests:tab.moduleDigests,
+    })});
+    if (tab === activeGraphTab() && graphConfigFingerprint(parseGraphEditor()) === fingerprint) {
+      await loadGraph(experiment.id);
+      const url = new URL(location.href);
+      url.searchParams.set("graph", experiment.id);
+      history.replaceState(null, "", url);
+    }
+    log("Saved "+experiment.name+" · "+experiment.version+" · Select it in Run Control.", "ok");
+  } catch (err) { log(err.message, "error"); setStatus("error", "Not saved", err.message); }
+  finally { button.disabled = false; }
+});
 document.getElementById("ide-validate-btn").addEventListener("click", () => validateGraph().catch((err) => log(String(err), "error")));
 document.getElementById("ide-compile-btn").addEventListener("click", () => compileGraph().catch((err) => log(String(err), "error")));
 edgeLayer.addEventListener("change", () => renderGraph(parseGraphEditor()));
@@ -9974,10 +10160,11 @@ transitionSource?.addEventListener("change", handleTransitionSourceChange);
 transitionTarget?.addEventListener("change", updateTransitionConditionPlaceholder);
 edgeConnectBtn.addEventListener("click", toggleEdgeConnectMode);
 edgeDeleteBtn.addEventListener("click", deleteSelectedEdge);
-zoomOutBtn.addEventListener("click", () => { graphZoom = Math.max(0.36, graphZoom - 0.1); renderGraph(parseGraphEditor()); });
+zoomOutBtn.addEventListener("click", () => setManualGraphZoom(graphZoom - 0.1));
 fitGraphBtn?.addEventListener("click", fitGraphToCanvas);
-zoomResetBtn.addEventListener("click", () => { graphZoom = 1; renderGraph(parseGraphEditor()); });
-zoomInBtn.addEventListener("click", () => { graphZoom = Math.min(1.8, graphZoom + 0.1); renderGraph(parseGraphEditor()); });
+zoomResetBtn.addEventListener("click", () => setManualGraphZoom(1));
+zoomInBtn.addEventListener("click", () => setManualGraphZoom(graphZoom + 0.1));
+if (graphCanvas && window.ResizeObserver) new ResizeObserver(layoutGraphViewport).observe(graphCanvas);
 recordLiveGateBtn?.addEventListener("click", () => recordActiveDryRunGate().catch((err) => { setRunLauncherStatus("warn", "gate failed", `<pre>${escapeHtml(String(err))}</pre>`); log(String(err), "error"); }));
 runTestBtn?.addEventListener("click", () => {
   if (runModeSelect.value !== "live") startRuntimeGraphFromIde().catch((err) => log(String(err), "error"));
@@ -9997,6 +10184,7 @@ resumeRunBtn?.addEventListener("click", () => controlRuntimeRun("resume").catch(
 stopRunBtn?.addEventListener("click", () => controlRuntimeRun("stop").catch((err) => log(String(err), "error")));
 settingsBtn?.addEventListener("click", openSettingsFocus);
 nodeSearchInput?.addEventListener("input", () => { nodeSearchQuery = nodeSearchInput.value || ""; renderGraphExplorer(activeGraph); });
+moduleSearchInput?.addEventListener("input", renderModuleCatalog);
 moduleSelect.addEventListener("change", () => openModuleGraphTab(moduleSelect.value || activeModuleId).catch((err) => log(String(err), "error")));
 graphCanvas?.addEventListener("dragover", (event) => {
   if (event.dataTransfer?.types?.includes("application/x-atr-module")) {
@@ -10012,17 +10200,31 @@ designerCreateBtn?.addEventListener("click", () => createModuleFromDesigner().ca
   log(String(err), "error");
 }));
 graphJson.addEventListener("input", () => {
+  const tab = activeGraphTab();
+  if (!tab || graphJson.readOnly) return;
+  tab.unfinishedJson = graphJson.value;
+  if (!tab.dirty) {
+    tab.dirty = true;
+    renderGraphTabs();
+    renderLivePreflight();
+  }
   if (agentReviewWatch?.fromTab === activeGraphTabId) agentReviewWatch.localChanged = true;
   if (activeGraphTab()?.agentReview) { finishAgentReplay(); activeGraphTab().dirty = true; paintAgentReview(); }
 });
 graphJson.addEventListener("change", () => {
+  const tab = activeGraphTab();
+  if (!tab || graphJson.readOnly) return;
   try {
     const graph = parseGraphEditor();
+    delete tab.unfinishedJson;
     if (graph.metadata?.ide_tab_kind === "module") applyModuleGraphDraftToEditor(graph);
     markActiveTabDirty(graph);
     renderGraph(graph);
   } catch (err) {
-    log(`Graph JSON parse failed: ${err}`, "error");
+    tab.unfinishedJson = graphJson.value;
+    tab.dirty = true;
+    renderGraphTabs();
+    setStatus("error", "Invalid graph draft", "Correct the JSON in Settings before applying changes.");
   }
 });
 moduleJson.addEventListener("change", () => {

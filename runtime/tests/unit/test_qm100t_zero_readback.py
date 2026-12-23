@@ -14,6 +14,7 @@ def rig(monkeypatch, load_at, *, stale=False, position_at=lambda t: 642.4):
         clock[0] += seconds
     monkeypatch.setattr(qm.asyncio, 'sleep', sleep)
     cycle = object.__new__(qm.Cycle)
+    cycle.profile_id = qm.PROFILE
     cycle.current = lambda: None
     cycle.state = SimpleNamespace(run_id='run-zero', experiment_id='E-zero',
         current_experiment_spec={'specimen_id':'E-zero'})

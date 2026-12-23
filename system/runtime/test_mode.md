@@ -10,13 +10,33 @@
 | Evidence | Physical completion remains owned by executing agents and bridges |
 | Verification scope | Non-actuating regression tests, not new physical validation |
 
+### Requested cycles and the Guardian limit
+
+Check the cycle count accepted for this run. A new test normally reads the shared
+**Total Cycles** from the saved profile. An explicit schedule for a virtual ORC
+test can set a different count for that request. It leaves the saved value in
+place. A running experiment keeps the count it accepted at admission.
+
+For a planned TEST run, Guardian uses the total from the run's cycle contract.
+With parallel printing, it counts completed specimens in the queue. The number
+of the latest specimen sent to a printer does not tell you how many finished.
+The configured fallback in `configs/test_modes.yaml` applies only when the run
+has no cycle contract.
+
+When you see `termination_kind=cycle_budget`, compare the completed count with
+the accepted plan and check the final report. An early stop, a pending review
+or a failed stage can leave fewer completed cycles. In an isolated test with a
+20-cycle plan, all 20 designs finished and BO issued a final report with no next
+design request. The test used simulated devices and a repeated synthetic curve.
+Use it to check the sequence of steps, not to rank physical specimens.
+
 ## Starting a scenario
 
-In the Live GUI, select a scenario with one of these Korean command aliases:
+Check the [device boundaries](#execution-profiles) first. **Main → live → Open Live** opens a session. **Start test** directly submits a test request. For the conversation path choose **Live → Chat → ORC**, check **Orchestrator / Ask**, and send the intended scenario once. The supported Korean aliases include
 `테스트 모드, 가상 브릿지` (Test Mode, Virtual Bridge),
 `테스트 모드, 실제 프린터` (Test Mode, Installed Printer), or
 `테스트 모드, 실제 출력` (Test Mode, Physical Print).
-The model acts as the researcher: it asks about experiments, agrees to planning,
+The model takes the researcher role. It asks about experiments, agrees to planning,
 answers setup questions, and approves the reviewed test plan. It uses saved
 scenario facts without injecting them wholesale into chat or admission. Each
 reply follows the human-input path through `planning_message`, semantic
@@ -52,13 +72,13 @@ do not authorize a run.
 
 ### GUI Screen Reference
 
-![Test Mode Settings: cycle count and per-agent execution boundaries](../../docs/gui/assets/screenshots/2026-09-29/test-mode-settings.png)
+![Test Mode Settings with the shared cycle count and Virtual Bridge device boundaries](../../docs/gui/assets/screenshots/2026-12-22/test-mode-settings.png)
 
-*Test Mode Settings: cycle count and per-agent execution boundaries.*
+Open **Main → Run Control → Test Mode Settings**. **Total Cycles** is shared by all three profiles. Each profile has separate physical boundaries for specimen making, vision, manipulation and lab equipment. Use **Save profile**, then **Reload** and verify the revision and count. Active and resumed runs keep their admitted settings.
 
-Profile selection exposes physical/preflight boundaries separately from run length. This capture shows the Virtual Bridge tab; it does not establish what another profile or an already admitted run will execute.
-Captured on 2026-09-29 at 1920 × 1080; private values are redacted.
-See the [GUI structure guide](gui/visual_structure.md) for navigation and capture conditions.
+For a fully virtual exercise, choose **Virtual Bridge · Virtual Lab** and verify **Preflight only** on all four device paths. The path name alone cannot guarantee a virtual run. Compare [Installed Printer](../../docs/tutorials/assets/screenshots/2026-12-22/profile-installed.png) and [Physical Print](../../docs/tutorials/assets/screenshots/2026-12-22/profile-physical.png) before using a physical profile. The table below describes the built-in selections before overrides.
+
+Captured on 22 December 2026 at 1920 × 1080 in an isolated workspace. See the [GUI structure guide](gui/visual_structure.md) for navigation and capture conditions.
 
 
 | Selection | Printer behavior | Remaining equipment |
@@ -83,11 +103,13 @@ Saved profiles may mix virtual and real devices. A virtual manipulation/real equ
 
 Analysis uses supplied measurement data when available. Existing synthetic TEST-data fallback and TEST-only audit differences remain test behavior; this change does not promote synthetic results to physical evidence. See [Analysis Agent](../agents/analysis_agent.md).
 
+The isolated 20-cycle TEST run began with one supplied fixture. The design engine generated 19 further STLs, seven from initial LHS and twelve from BoTorch. The printer, transfer, mass and compression evidence was simulated. Inspect a [Virtual Lab example](../../docs/gui/gui.md#virtual-lab) by specimen and event. The [first-run walkthrough](../../docs/tutorials/first_autonomous_run.en.md) uses one virtual cycle.
+
 The active BO contract owns initialization, variable domains, acquisition and subsequent recommendations. Input generation does not preallocate observations or freeze the first specimen into future cycles. See [BO Agent](../agents/bo_agent.md).
 
 ## Source and verification
 
-- Input producer: `app/test_scenario.py`; conversation decisions: `app/planning_dialogue.py`; shared admission/transcript: `app/controller.py`.
+- Input producer: `app/test_scenario.py`; conversation decisions: `app/planning_dialogue.py`; shared admission/transcript: `app/control/contracts.py` and `app/control/transcript.py`.
 - Tests: `tests/unit/test_test_scenario_chat.py`, `tests/unit/test_controller_planning.py`, `tests/unit/test_utm_clear_cycle.py`.
 - Device-mode resolution: `utils/test_mode_execution_profiles.py`.
 - See [LangGraph runtime](langgraph_runtime.md).

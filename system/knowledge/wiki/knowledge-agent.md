@@ -1,5 +1,5 @@
 ---
-{"topic_id":"knowledge-agent","owner":"knowledge","source_refs":["system/knowledge/wiki_memory.md","system/knowledge/publication.md","system/agents/knowledge_agent.md"],"source_revision":{"system/knowledge/wiki_memory.md":"d0175eafee9ed4635f30ead2b838cc5f877db3faff6e9484bb7fcf8a364b6210","system/knowledge/publication.md":"c06fa892740018071b6ee5bbf800d8cba4ded16f7b12bae22a81710aba929f72","system/agents/knowledge_agent.md":"45cb60d59765d485ee653bb1ee18b5167c8c15d8e7f3e3592acca7a6107a9c9a"},"verified_at":"2026-09-29T00:00:00+09:00","applicability":"Public AX4LAB reference: knowledge-agent","status":"reviewed"}
+{"topic_id":"knowledge-agent","owner":"knowledge","source_refs":["system/knowledge/wiki_memory.md","system/knowledge/publication.md","system/agents/knowledge_agent.md"],"source_revision":{"system/knowledge/wiki_memory.md":"f510dfe2b5d8fd63ad99c17a1e3713c521e91935b9461903c89c456464377981","system/knowledge/publication.md":"5d40b6a58030721fc0017dbcf787c2ab67ec811544a5786ad9518446f6774aa4","system/agents/knowledge_agent.md":"2e341a7162f620cd852f4206daebe8e437e5f9b79eab3e61d3c0473d8d9b08b1"},"verified_at":"2026-12-22T22:33:00+09:00","applicability":"Public AX4LAB reference: knowledge-agent","status":"reviewed"}
 ---
 
 # Knowledge Stores — Wiki, Memory and Source Library
@@ -13,9 +13,15 @@ Platform explanations, private context, literature and experimental results have
 | Source Library | Original literature and curated material | Source, page and block citations |
 | Execution Knowledge | Run/loop observations and interpretations | Specimen, run and evidence identity |
 
+## Chat memory on this browser
+
+Open Chat → Memory on localhost. The local model and each secure API destination have separate preferences. Enabling API memory requires explicit consent to send that destination’s confirmed preferences with text questions. Switching off stops recall and saving without deleting entries. Use Forget to remove one. The browser profile grants no access to ORC, System, operational agents or the Knowledge Workspace. Public Wiki search works independently of this switch.
+
 ## Wiki sources
 
-The Wiki is a reviewed guide, not an automatic copy of every document. Source references and SHA-256 revisions determine fresh/stale status. Changed sources require content review; updating hashes alone is not review.
+Open **Sources & verification** to compare the recorded source references and review date. A changed source makes the page **stale**. You can still inspect it in the Wiki. The knowledge context service omits it from new reference packs and direct context reads until the content is reviewed against the current sources.
+
+Reindexing reads the corpus and reports its revision. It leaves the article and its reviewed hashes unchanged. Keep earlier run records and their citations with the evidence available at the time.
 
 ## Private memory lifecycle
 

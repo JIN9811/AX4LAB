@@ -50,8 +50,8 @@ def test_experiment_tool_printer_route_uses_device_queue(tmp_path: Path) -> None
             "devices": {
                 "printer": {
                     "mode": "test",
-                    "virtual_prusalink_dry_run": True,
-                    "connection_memory_path": str(tmp_path / "prusa_connection.json"),
+                    "provider": "bambulab_x2d",
+                    "connection_memory_path": str(tmp_path / "printer_fleet.json"),
                     "test_printer_live_promotion": {"enabled": True, "transport": "virtual"},
                     "slicer": {"enabled": False, "output_dir": str(tmp_path / "gcode")},
                 }
@@ -71,7 +71,7 @@ def test_experiment_tool_printer_route_uses_device_queue(tmp_path: Path) -> None
                 "parameters": {
                     "specimen_id": "specimen-printer",
                     "stl_path": str(stl),
-                    "printer_profile": "prusa_mk4s_pla_0p4_nozzle",
+                    "printer_profile": "bambulab_x2d_pla_0p4_nozzle",
                     "material": "PLA",
                     "slicer_profile_hint": "0.2mm_quality",
                 },
@@ -83,10 +83,12 @@ def test_experiment_tool_printer_route_uses_device_queue(tmp_path: Path) -> None
     assert result["ok"] is True
     assert result["bridge"] == "printer"
     assert result["bridge_result"]["tool"] == "printer.prepare"
-    assert result["job"]["device"] == "printer:fleet"
     selected = result["bridge_result"]["selected_printer"]
-    assert selected["provider"] == "prusa_mk4s"
-    assert registry.call("experiment.queue.status", {})["devices"]["printer:fleet"]["submitted_count"] == 1
+    assert selected["provider"] == "bambulab_x2d"
+    device = "printer:" + selected["profile_id"]
+    assert result["job"]["device"] == device
+    assert registry.call("experiment.queue.status", {})["devices"][device]["submitted_count"] == 1
+    assert result["bridge_result"]["print_result"]["published"] is False
 
 
 def test_benchmark_runs_random_grid_bo() -> None:
@@ -499,3 +501,53 @@ def test_benchmark_does_not_invent_proxy_score_for_missing_prior() -> None:
 
     trace = result["strategies"]["bo"]["surrogate_trace"][0]
     assert all(item.get("candidate_id") != "missing-score" for item in trace["evaluated_points"])
+
+def test_unavailable_printer_keeps_the_reason_and_never_creates_a_device_job():
+    request = {
+        "run_id": "blocked", "experiment_id": "test",
+        "candidate": {"candidate_id": "coupon", "parameters": {"allow_test_printer_live": True}},
+        "execution": {"mode": "test", "bridge": "printer", "dry_run": True, "allow_physical": True},
+    }
+    denied = ToolRegistry()
+    calls = []
+    denied.register("printer.prepare", lambda payload: calls.append(payload))
+    for registry, reason in ((None, "TOOL_REGISTRY_UNAVAILABLE"), (ToolRegistry(), "PRINTER_TOOL_UNAVAILABLE"),
+                             (denied, "PHYSICAL_PRINTER_EXECUTION_DENIED")):
+        result = evaluate_experiment(request, tools=registry)
+        assert result["ok"] is False and result["status"] == "blocked"
+        assert result["failure_code"] == reason
+        assert not calls and result["job"] is None
+        assert result["bridge_result"]["failure_code"] == reason
+        assert result["bridge_result"]["ok"] is False
+        assert result["bridge_result"]["dispatched"] is False
+        assert result["bridge_result"]["published"] is False
+
+
+def test_acknowledged_print_without_start_telemetry_remains_a_sent_job():
+    registry = ToolRegistry()
+    calls = []
+
+    def uncertain(payload):
+        calls.append(payload)
+        return {
+            "ok": False,
+            "status": "blocked",
+            "published": True,
+            "failure_code": "BAMBU_JOB_START_NOT_OBSERVED",
+        }
+
+    registry.register("printer.prepare", uncertain, device="printer:bound")
+    result = evaluate_experiment(
+        {
+            "run_id": "in-flight",
+            "experiment_id": "test",
+            "candidate": {"candidate_id": "coupon"},
+            "execution": {"mode": "test", "bridge": "printer"},
+        },
+        tools=registry,
+    )
+    assert not result["ok"] and len(calls) == 1
+    assert result["failure_code"] == "BAMBU_JOB_START_NOT_OBSERVED"
+    assert result["job"]["device"] == "printer:bound"
+    assert result["bridge_result"]["published"] is True
+    assert result["bridge_result"].get("dispatched") is not False

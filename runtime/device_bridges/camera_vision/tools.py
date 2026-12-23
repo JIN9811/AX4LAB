@@ -383,6 +383,7 @@ def _utm_specimen_presence_capture(
             try:
                 from uuid import uuid4
                 from mcp_tools.mock_tools import _try_write_stl_iso_capture_png
+                from utils.utm_specimen_presence import UTM_CLEAR_ROI_XYXY
                 mesh = payload.get("virtual_specimen_mesh")
                 if (not isinstance(mesh, dict) or mesh.get("schema") != "virtual_specimen_mesh.v1"
                     or any(mesh.get(key) != payload.get(key) for key in ("run_id", "loop_id", "specimen_id", "session_id", "candidate_id"))
@@ -395,13 +396,14 @@ def _utm_specimen_presence_capture(
                 mesh_path = Path(str(payload.get("output_dir") or "runs/utm_specimen_presence")).expanduser() / f"candidate-render-{uuid4().hex}.png"
                 if not _try_write_stl_iso_capture_png(mesh_path, stl_path=source,
                     specimen_id=mesh["specimen_id"], geometry_type="", material_color=(225, 30, 35),
-                    canvas_size=(640, 480), background_color=(210, 210, 210)):
+                    canvas_size=(640, 480), background_color=(210, 210, 210),
+                    framing_rect=UTM_CLEAR_ROI_XYXY):
                     raise ValueError("actual candidate mesh could not be rendered")
                 if virtual_stl_sha256(source) != digest:
                     raise ValueError("candidate mesh changed during capture")
                 mesh_render = {**mesh, "stl_path": str(source), "stl_sha256": digest,
                     "synthetic": True, "renderer": "actual_stl_cpu", "material_color": [225, 30, 35],
-                    "rendered_image_path": str(mesh_path)}
+                    "rendered_image_path": str(mesh_path), "framing_roi_xyxy": list(UTM_CLEAR_ROI_XYXY)}
             except (OSError, ValueError, TypeError, KeyError) as exc:
                 return {"ok": False, "tool": "vision.utm_specimen_presence.capture",
                     "schema": "vision_utm_specimen_presence.v1", "status": "unknown", "detected": False,
@@ -439,6 +441,7 @@ def _utm_specimen_presence_capture(
             roi_normalized=roi_normalized,
             purpose=str(payload.get("purpose") or "utm_placement_verification"),
             capture_evidence={"topic": frame.get("topic"), "camera_profile_id": frame.get("camera_profile_id"),
+                "platen_roi_xyxy": frame.get("platen_roi_xyxy"),
                 "frame_timestamp": frame.get("frame_timestamp"), "frame_age_ms": frame.get("frame_age_ms"),
                 "material": payload.get("material"), "after_timestamp": payload.get("after_timestamp"),
                 **({"virtual_bridge_simulation": True} if virtual_clear else {})},
@@ -649,6 +652,7 @@ def register_camera_tools(
     specimen_pose_tracker: Any | None = None,
 ) -> None:
     """Register camera capture and equipment cross-check tools."""
+    registry.register_resource("failure.vision_agent", getattr(utm_runtime_manager, "status", None))
     registry.register_resource("vision.utm_runtime.target_digest",
                                getattr(utm_runtime_manager, "cycle_target_digest", None))
     registry.register(

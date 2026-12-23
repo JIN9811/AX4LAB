@@ -45,8 +45,29 @@ test('Stop wins over a pending play and retry is possible after failure',async()
 test('video-status refresh is bounded and coalesces simultaneous requests',async()=>{
   const pending=deferred();let calls=0;
   const c=vm.createContext({livePrinterVideoStatusInFlight:null,
-    fetchJsonOrThrowWithTimeout:(url,options,timeout)=>{assert.equal(url,'/api/printer/video-status');assert.equal(timeout,15000);calls++;return pending.promise;}});
+    fetchJsonOrThrowWithTimeout:(url,options,timeout)=>{assert.equal(url,'/api/printer/video-status?assigned=1');assert.equal(timeout,15000);calls++;return pending.promise;}});
   vm.runInContext(extract('refreshLivePrinterVideoStatus(', 'async function refreshPlanningAuxiliaryState(',true),c);
   const a=c.refreshLivePrinterVideoStatus(),b=c.refreshLivePrinterVideoStatus();assert.equal(calls,1);
   pending.reject(new Error('timeout'));await Promise.all([a,b]);assert.equal(c.livePrinterVideoStatusInFlight,null);
+});
+
+test('video refresh switches printer immediately and ignores superseded errors',async()=>{
+  const requests=[];
+  const fleet={primary:s=>s.id,secondary:()=>false};
+  const c=vm.createContext({window:{AXPrinterFleet:fleet},livePrinterVideoStatusInFlight:null,
+    liveLastSession:{state:{id:'left'}},liveScopeKey:()=> 'same-run',
+    fetchJsonOrThrowWithTimeout:url=>{const task=deferred();requests.push({...task,url});return task.promise;}});
+  vm.runInContext(extract('refreshLivePrinterVideoStatus(', 'async function refreshPlanningAuxiliaryState(',true),c);
+  const a=c.refreshLivePrinterVideoStatus();
+  c.liveLastSession.state.id='right';
+  const b=c.refreshLivePrinterVideoStatus();
+  assert.deepEqual(requests.map(r=>r.url),['left','right'].map(id=>'/api/printer/video-status?assigned=1&profile_id='+id));
+  requests[0].reject(Error('old camera'));
+  assert.equal(await a,null);
+  const copy=c.refreshLivePrinterVideoStatus();
+  assert.equal(requests.length,2);
+  requests[1].resolve({ok:true,selected_printer:{profile_id:'right'}});
+  assert.equal((await b).selected_printer.profile_id,'right');
+  assert.equal((await copy).ok,true);
+  assert.equal(c.livePrinterVideoStatusInFlight,null);
 });

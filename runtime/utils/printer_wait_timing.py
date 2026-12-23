@@ -77,20 +77,6 @@ def completion_wait_timing(spec, payload):
             poll = 2.0
     except (TypeError, ValueError):
         poll = 2.0
-    if timeout is not None:
-        return timeout, poll
-    slicer = payload.get("slicer_result") or (payload.get("tool_result") or {}).get("slicer_result") or {}
-    duration = positive(slicer.get("estimated_print_time_sec"))
-    if duration is None:
-        path = slicer.get("sliced_artifact_path") or payload.get("sliced_path")
-        if path:
-            duration = sliced_duration_seconds(path, request.get("plate_index") or 1)
-    # Current printer ETA can exceed a slicer's estimate (preparation/speed changes).
-    remaining = positive(((payload.get("device_screen") or {}).get("job") or {}).get("remaining_min"))
-    if duration is not None:
-        duration = max(duration, (remaining or 0) * 60)
-        return duration + max(900.0, duration * 0.25), poll
-    if remaining:
-        return remaining * 60 + max(900.0, remaining * 60 * 0.25), poll
-    # Unknown duration is not the old geometry-derived 30-minute guess.
-    return 6 * 3600.0, poll
+    # ETA and speed can change while printing. Only an explicit observation
+    # deadline bounds this wait. Job identity and telemetry are checked per poll.
+    return timeout, poll

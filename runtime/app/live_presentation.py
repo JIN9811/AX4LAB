@@ -13,6 +13,7 @@ import yaml
 
 from agents.core.orchestrator.capabilities import availability_view
 from app.live_slot_registry import ACTIONS, ATTENTION, FACTS, INPUTS, RENDERERS, SUBSCRIPTIONS
+from app import live_canvas
 from orchestrator.approval_binding import fingerprint
 from utils.gyroid_contract import BOUNDS
 from utils.yaml_cache import read_yaml
@@ -347,6 +348,9 @@ def build_presentation(controller, catalog, *, preview=False):
         "setup_revision": revision, "owners": list(owners.values()),
         "coordinates": coordinates, "fields": fields, "facts": facts,
     }
+    canvas = live_canvas.projection(controller._paths.memory_root, layout["owners"])
+    if canvas and len(json.dumps({**layout, "canvas": canvas, "layout_digest": "0" * 64})) <= _MAX_BYTES:
+        layout["canvas"] = canvas
     layout["layout_digest"] = fingerprint(layout)
     return layout
 
@@ -433,7 +437,7 @@ def valid_layout(value, run_id):
     try:
         if (not isinstance(value, dict) or value.get("schema") != SCHEMA or value.get("source") != "run"
                 or not run_id or value.get("run_id") != run_id
-                or set(value) != {"schema", "source", "run_id", "session_id", "graph_id", "graph_hash",
+                or set(value) - {"canvas"} != {"schema", "source", "run_id", "session_id", "graph_id", "graph_hash",
                                   "layout_digest", "setup_revision", "owners", "fields", "coordinates", "facts"}
                 or any(not _ident(value[key]) for key in ("run_id", "session_id", "graph_id", "graph_hash"))
                 or not all(isinstance(value[key], list) for key in ("owners", "fields", "coordinates"))
@@ -472,6 +476,8 @@ def valid_layout(value, run_id):
             elif any((a["checkpoint"], a["view"]) not in ATTENTION.get(owner["id"], ())
                      or len(a) != 2 for a in owner["attention"]):
                 return False
+        if "canvas" in value:
+            live_canvas.validate_snapshot(value["canvas"], value["owners"])
         return True
     except (KeyError, TypeError, ValueError, OverflowError, AttributeError, RecursionError):
         return False

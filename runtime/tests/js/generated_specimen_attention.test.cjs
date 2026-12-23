@@ -67,14 +67,21 @@ test('archived constraint and SEA mass evidence loads once per run and survives 
     '/spec':{specimen_id:'s6',candidate_id:'c6',design_evaluation:{selection_evaluation:{constraint_margins:[{constraint:'size',limit:30}]}}},
     '/analysis':{specimen_geometry:{mass_g:12.36,mass_source:'slicer'},utm_curve:new Array(1000).fill(1)},
   };
+  for(const file of files) {
+    const url='/api/runs/run/artifact-file/'+file.path;
+    payloads[url]=payloads[file.url];
+    file.url=url;
+  }
   let fetches = 0;
   const ctx = vm.createContext({window:{},liveRunArtifacts:files,liveSelectedAgent:'design',liveLastSession:{},
     liveDesignEvidenceCache:{runId:'',records:{},fetched:new Set(),pending:false},
     invalidateLiveCenterRender(){},renderLiveRuntime(){},
     fetch:async url => {fetches++; return {ok:true,json:async()=>payloads[url]};},
   });
-  const start = source.indexOf('function designArchivedSpecimenEvidence(');
-  vm.runInContext(source.slice(start, source.indexOf('\n}',start)+2),ctx);
+  for(const name of ['designCatalogArtifactUrl','designArchivedSpecimenEvidence']) {
+    const start=source.indexOf('function '+name+'(');
+    vm.runInContext(source.slice(start, source.indexOf('\n}',start)+2),ctx);
+  }
   ctx.designArchivedSpecimenEvidence({state:{run_id:'run'}});
   await new Promise(setImmediate);
   const records = ctx.designArchivedSpecimenEvidence({state:{run_id:'run'}});

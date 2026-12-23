@@ -209,7 +209,7 @@ class RunReviewRecorder:
         if metadata:
             public_state["run_metadata"] = {key: bounded(value) for key, value in metadata.items()
                 if (key.endswith(("_report", "_agent_payload", "_result", "_visualization", "_metrics", "_packet", "_contract"))
-                    or key in {"utm_verifications", "bo_initial_design", "bo_agent", "next_design_request", "cycle_contract"})
+                    or key in {"utm_verifications", "utm_clear_execution", "bo_initial_design", "bo_agent", "next_design_request", "cycle_contract"})
                 and not SECRET.search(key)}
         self.presentation_state.update(public_state)
         specimen_id = (state.get("current_experiment_spec") or {}).get("specimen_id")

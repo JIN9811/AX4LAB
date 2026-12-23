@@ -20,7 +20,15 @@ def test_discovery_exposes_one_inactive_lerobot_bridge_package():
         "workspace": "/lerobot",
         "api": "/api/lerobot/config",
         "assets": "web/static/lerobot.js",
+        "capabilities": "/api/manipulation/capabilities",
+        "tasks": "/manipulation/tasks/",
     }
+    from device_bridges.lerobot import manipulation_api, task_workspace
+
+    for module, key in ((manipulation_api, "capabilities"), (task_workspace, "tasks")):
+        assert descriptor["ui"][key] in {
+            route.path for route in module.router.routes if "GET" in route.methods
+        }
     assert {"rollout", "replay", "teleoperation", "recording", "active_robot_cam"} <= {
         component["id"] for component in descriptor["providers"]
     }

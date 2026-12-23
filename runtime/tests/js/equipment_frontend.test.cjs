@@ -165,3 +165,32 @@ test("inactive Equipment owner has no current frontend cards and disposes withou
   assert.equal(current, null);
   assert.equal(current && current.renderDashboard({}, "idle", "Equipment", {}), null);
 });
+
+test("same-run QM flow updates the program and progress cards during execution and at terminal",()=>{
+  const context=sandbox();
+  vm.runInContext(fs.readFileSync(asset, "utf8"),context);
+  const host=services();
+  const block={id:"qm100t_monitor",label:"Verify termination",skill:{skill_id:"monitor",skill_version:"0.5.1"}};
+  const flow={profile_id:"utm_lab",flow_id:"qm",blocks:[block]};
+  const exec={profile_id:"utm_lab",run_id:"r1",flow_id:"qm",active_phase:"skill",active_block:block.id,
+    active_node:block.id+".skill",status:"running",transitions:[]};
+  const snapshot={canonicalSkillFlow:flow,canonicalSkillFlowExecution:exec};
+  host.equipmentRuntimeState=()=>({snapshot,currentRunId:"r1"});
+  const ui=context.window.AX4LABEquipmentUI.createFrontend(host);
+  const render=()=>ui.renderDashboard({}, "running","Equipment",{});
+  const details=()=>render().split('data-title="Active Program / Skill"')[1].split('</section>')[0];
+  assert.match(details(),/monitor@0.5.1/);
+  assert.match(details(),/utm_lab/);
+  assert.match(details(),/running/);
+  assert.deepEqual(progressItems(render()),[{status:"active",label:"Verify termination"}]);
+  exec.transitions=[{node_id:block.id+".skill",block_id:block.id,phase:"skill",skill_id:"monitor",skill_version:"0.5.1",outcome:"completed",success:true}];
+  Object.assign(exec,{active_phase:"",active_block:"",active_node:"",status:"completed",terminal:"__complete__"});
+  assert.match(details(),/completed/);
+  assert.match(details(),/1 \/ 1/);
+  assert.deepEqual(progressItems(render()),[{status:"complete",label:"Verify termination"}]);
+  exec.run_id="old";
+  assert.doesNotMatch(details(),/monitor@0.5.1|completed<\/dd>/);
+  exec.run_id="r1";exec.profile_id="wrong";
+  assert.doesNotMatch(details(),/monitor@0.5.1|completed<\/dd>/);
+  assert.deepEqual(progressItems(render()),[{status:"waiting",label:"Verify termination"}]);
+});

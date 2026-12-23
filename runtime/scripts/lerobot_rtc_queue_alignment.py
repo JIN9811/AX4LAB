@@ -4,6 +4,7 @@ Inference wall time is a prediction for guidance, not evidence that the actor
 advanced. In particular, model cold-start time must not skip the first motion.
 This hook is installed only in RTC subprocesses; it never changes motor limits.
 """
+from inspect import signature
 import logging
 import threading
 
@@ -14,6 +15,10 @@ def install_rtc_queue_alignment():
     if getattr(ActionQueue, '_atr_consumed_alignment', False):
         return
     original_merge = ActionQueue.merge
+    # Resolve compatibility once, outside the control loop. Never retry a
+    # mutating merge after TypeError. A driver may already have moved its index.
+    merge_labels = "task" in signature(original_merge).parameters
+    replace_labels = "task" in signature(ActionQueue._replace_actions_queue).parameters
     original_index = ActionQueue.get_action_index
     original_left_over = ActionQueue.get_left_over
     logger = logging.getLogger('atr.lerobot.rtc')
@@ -45,10 +50,15 @@ def install_rtc_queue_alignment():
         return original_left_over(self)
 
     def merge(self, original_actions, processed_actions, real_delay,
-              action_index_before_inference=0):
+              action_index_before_inference=0, *, task=None):
         if not self.cfg.enabled or action_index_before_inference is None:
+            if task is not None and not merge_labels:
+                raise TypeError("LeRobot merge does not support task labels")
+            labels = {"task": task} if merge_labels else {}
             return original_merge(self, original_actions, processed_actions,
-                                  real_delay, action_index_before_inference)
+                                  real_delay, action_index_before_inference, **labels)
+        if task is not None and not replace_labels:
+            raise TypeError("LeRobot queue replacement does not support task labels")
         # Read consumption and replace under the SAME lock used by get().
         # Taking the count and calling original_merge outside this lock races
         # the actor; calling original_merge inside it deadlocks its plain Lock.
@@ -65,7 +75,8 @@ def install_rtc_queue_alignment():
                 if count == 1 or count % 100 == 0:
                     logger.info('[RTC_ALIGNMENT] estimated=%s consumed=%s corrections=%s',
                                 real_delay, consumed, count)
-            self._replace_actions_queue(original_actions, processed_actions, consumed)
+            labels = {"task": task} if replace_labels else {}
+            self._replace_actions_queue(original_actions, processed_actions, consumed, **labels)
 
     ActionQueue.merge = merge
     ActionQueue.get_action_index = get_action_index

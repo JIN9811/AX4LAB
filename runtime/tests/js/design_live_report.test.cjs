@@ -241,6 +241,15 @@ assert.match(measuredTable,/0 J\/g · specific_energy_absorption_J_per_g · Meas
 assert.match(measuredTable,/1 unmeasured, 1 pass/);
 assert.match(measuredTable,/No analysis result linked to this candidate yet/);
 assert.doesNotMatch(measuredTable,/999|888/);
+const conflicting = renderer.renderExpectedPerformance({}, {}, {}, measuredRows, {
+  state:{run_id:'current-run', experiment_evaluations:[
+    {...observation,candidate_id:'cand-2',specimen_id:'different',objective_score:777},
+    {...observation,candidate_id:'specimen-1',fidelity:'synthetic',objective_score:1.5},
+  ]},
+  specimenEvidence:[{candidate_id:'cand-2', specimen_id:'different', specimen_geometry:{mass_source:'slicer',mass_g:666}}],
+});
+assert.match(conflicting,/1\.5 J\/g · specific_energy_absorption_J_per_g · Synthetic · Analysis/);
+assert.doesNotMatch(conflicting,/777|666|Measured · Analysis/);
 const plannedMeasured = renderer.renderExpectedPerformance({}, {}, {}, [
   {candidate_id:'lhs-candidate-001',parameters:{cell_size_mm:5,wall_thickness_mm:0.6}},
 ], {state:{run_id:'current-run',experiment_evaluations:[{...observation,objective_score:4.5,
@@ -319,7 +328,7 @@ const frontend = api.createFrontend({
   designActualSpecimenRows: () => [],
   renderDesignCandidateCards: () => "<div>candidate cards</div>",
   renderDesignParameterSweep: () => "<div>parameter sweep</div>",
-  renderDashboardCard: (title, body) => `<section><h4>${escapeHtml(title)}</h4>${body}</section>`,
+  renderDashboardCard: (title, body, options) => `<section><h4>${escapeHtml(title)}</h4>${options?.meta || ""}${body}</section>`,
   runtimeRows: (rows) => JSON.stringify(rows),
   renderReportList: (rows, emptyText) => rows.length ? rows.join("|") : emptyText,
 });
@@ -329,6 +338,8 @@ assert.equal(frontend.dispose.length, 0);
 const dashboard = frontend.renderDashboard({ design_report: {} }, "idle", "Design Agent", {});
 assert.match(dashboard, /Experiment Contract/);
 assert.match(dashboard, /Generated Specimens/);
+assert.match(dashboard, /0 generated \/ 0 previews/);
+assert.doesNotMatch(dashboard, /\d+ (?:built|usable|printed)/);
 const stateOnlyDashboard = frontend.renderDashboard({state:{current_experiment_spec:{
   candidate_id:'current', design_evaluation:adaptedSelection,
 }}}, 'done', 'Design Agent', {});

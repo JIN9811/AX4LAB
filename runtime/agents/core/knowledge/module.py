@@ -5,10 +5,12 @@ from pathlib import Path
 
 from agents.core.knowledge.agent import KnowledgeAgent
 from agents.core.knowledge.presentation import REPORT_PROFILE, project_knowledge_report
-from agents.module_contract import AgentModule
+from agents.module_contract import AgentModule, OwnerContract
 
 
 CORE_MODULE = AgentModule(
+    owner=OwnerContract(metadata=("guardian_decision", "incident_records"),
+                        state_fields=("latest_analysis",)),
     module_id="knowledge",
     agent_name="knowledge_agent",
     version="1.0.0",

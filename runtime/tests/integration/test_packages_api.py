@@ -45,7 +45,8 @@ def test_full_graph_package_roundtrip_is_detached_and_catalog_never_reads_privat
     catalog = catalog_response.json()
     assert catalog["ok"]
     assert {item["id"] for item in catalog["bridge_modules"]} == {
-        "printer_fleet", "camera_vision", "lerobot", "windows_pyautogui", "cae"
+        "printer_fleet", "camera_vision", "lerobot", "windows_pyautogui",
+        "lab_equipment", "serial_communication",
     }
     assert {item["id"] for item in catalog["agent_packages"]} >= {
         "design", "specimen", "vision", "manipulation", "equipment"

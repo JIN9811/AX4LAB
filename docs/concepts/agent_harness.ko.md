@@ -10,6 +10,8 @@ source_of_truth:
   - runtime/graphs/configs/atr_closed_loop.yaml
   - runtime/graphs/modules/design/module.yaml
   - runtime/orchestrator/langgraph_runtime.py
+  - runtime/app/routes/run_control.py
+  - runtime/app/control/contracts.py
   - runtime/agents/design/decision.py
   - runtime/agents/design/execution.py
   - runtime/agents/harness/integration.py
@@ -27,9 +29,14 @@ source_of_truth:
   - runtime/app/llm_connections.py
   - runtime/app/main.py
   - runtime/web/static/module_execution_editor.js
-last_verified: 2026-12-08
-verified_against: 81c475537d68950ee81287aade9629dfbbad328a
+  - runtime/app/tool_evidence.py
+  - runtime/web/static/tool_evidence.js
+  - runtime/app/virtual_lab_progress.py
+last_verified: 2026-12-22
+verified_against: d6df050
 related_docs:
+  - docs/gui/gui.md
+  - docs/gui/artifact_preservation.md
   - docs/concepts/agent_harness.en.md
   - system/runtime/agent_harness.md
   - docs/tutorials/user_manual.ko.md
@@ -80,7 +87,7 @@ supersedes: []
 - [런타임 초기화](../../runtime/app/bootstrap.py),
   [LLM 호출 조정기](../../runtime/backends/llm_lease.py),
   [엔드포인트 라우팅](../../runtime/backends/endpoint_routes.py)은 공용 실행 한도와
-  모델 요청 경로를 정합니다. [API 핸들러](../../runtime/app/main.py)와
+  모델 요청 경로를 정합니다. [API 등록](../../runtime/app/main.py), [실행 제어](../../runtime/app/routes/run_control.py)와
   [IDE 이벤트 필터](../../runtime/web/static/module_execution_editor.js)에서
   각 인터페이스가 어떤 기록을 보여주는지 확인할 수 있습니다.
 
@@ -135,10 +142,30 @@ BO의 실제 동작 선택은 공용 판단 어댑터를 사용합니다. 현재
 모델에 전달하고, 정상 네이티브 응답을 기존 판단 형식으로 바꿉니다. 근거 검증과
 실행은 기존 담당 코드가 수행하며, 어댑터가 장비를 직접 움직이지 않습니다.
 
+예를 들어 ORC는 [검토한 워크셀](workcell.md)에서 첫 픽업 위치와 프린터 수를
+제안합니다. Manipulation은 저장된 RS 설정과 작업을 요청하고, Equipment는
+등록된 시험 프로그램을 고릅니다. 각 에이전트는 제안이 현재 설정과 일치하는지
+확인합니다. 모델의 답만으로 프린터를 예약하거나 실험을 승인하거나 작업을
+성공으로 기록하지 않습니다.
+
 이 경로들은 동시 추론 두 건, 엔드포인트 고정, 요청별 컨텍스트 검사를 공유합니다.
 그래프 호출에서는 담당 모듈의 태스크 안에서 수행되며, 추론할 때마다 하위 태스크를 만들지는 않습니다.
 기존 조회 루프와 단일 승인 단계의 구분도 유지합니다. Guardian의 설명문과
 고정 스키마 집필 요청은 가짜 도구로 바꾸지 않고 원래 형식을 사용합니다.
+
+### 모델 응답과 실제 도구 요청 읽기
+
+**Live → Backend**에서 ORC를 선택하면 실행 전체, 개별 에이전트를 선택하면 해당 에이전트 기록을 봅니다. **Virtual Lab → Progress**에서는 선택한 회차가 기준입니다. 숫자를 대조하기 전에 **도구 기록** 앞에 표시된 범위를 확인하세요.
+
+| 화면 항목 | 기록 기준 | 해석 |
+|---|---|---|
+| Native 응답 | `native_model_response` 또는 이전 형식의 함수·제공자 기록 | 한 응답에서 여러 조회를 요청해도 해당 응답은 한 번 셉니다. 이전 기록에는 함수명이 있거나 종료 사유 `tool_calls`만 남아 있을 수 있습니다. |
+| 도구 실행 요청 | `tool_started` | 코드가 정해진 순서대로 실행한 요청도 포함합니다. 실제 처리 중에 거부되거나 실패할 수 있습니다. |
+| 그중 상태 조회 | 이름이 `.status`로 끝나는 도구 요청 | 전체 요청에 이미 포함됩니다. 프린터 작업 하나를 여러 차례 조회할 수 있습니다. |
+
+같은 실행에서 응답 단위 기록이 있으면 이전 형식의 기록을 다시 더하지 않습니다. **미확인**은 현재 기록으로 모델의 직접 호출을 입증하기 어렵다는 뜻입니다. 일부 기록을 읽지 못했다는 경고가 있으면 집계에 누락이 생길 수 있습니다. [집계 API](../../runtime/app/tool_evidence.py)인 `GET /api/runs/{run_id}/tool-evidence`는 원본 인수를 노출하지 않으며 장비 작동 여부를 판정하지 않습니다.
+
+[450번 경로](../gui/gui.md#physical-and-virtual-evidence)에서 Design은 `inspect_candidate`와 `accept_candidate`를 요청했습니다. Equipment는 절차 선택과 종료 검토에서 네이티브 응답 종료 사유를 남겼습니다. 런타임 도구 요청은 15건이었고 **실제 압축은 한 번**이었습니다. [측정 결과 확인](../tutorials/user_manual.ko.md#measurement-audit)에서 실행 기록, 시험 번호, 원본 CSV를 연결해 확인하세요.
 
 ## 모델 엔드포인트와 태스크 API
 
@@ -161,6 +188,15 @@ AX4LAB 태스크·런 API는 자체 컨트롤러와 런 규약에 따라 수행�
 참고하세요.
 
 ## 호환성과 실행 경계
+
+새 에이전트의 입력과 결과 검사는 설치된 모듈에서 정의합니다. 실험 계획은
+허용된 도구를 더 좁힐 수 있지만, 새 도구를 설치하거나 기존 단계의 검사를
+생략할 수 없습니다. 대기 중 시편이나 결정에 필요한 입력이 바뀌면 이전
+제안을 실행하지 않습니다.
+
+장비가 응답하지 않아도 동작은 이미 시작됐을 수 있습니다. 이때는 같은
+승인을 다시 보내지 말고 [워크셀 점유 상태](workcell.md)를 먼저 확인하세요.
+서버를 재시작해도 장비 점유는 해제되지 않습니다.
 
 판단 하네스를 끄면 기존 담당 모듈의 판단과 라우팅 정책이 유지됩니다. 켜면 설정상 가장
 먼저 시도할 등록된 vLLM 또는 OpenAI 엔드포인트를 고정하며, 다른

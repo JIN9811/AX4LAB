@@ -1,5 +1,6 @@
 """Non-actuating same-cycle clearance contracts; synthetic negatives are not commissioning."""
 from copy import deepcopy
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -317,6 +318,13 @@ async def test_explicit_fully_virtual_cycle_has_simulated_evidence_and_no_tools(
     result = await VisionAgent().run(state, SimpleNamespace(tools=tools))
     assert result.data["requested_next_stage"] == "analysis"
     assert result.data["utm_verification_2"]["record"]["evidence"]["simulated"] is True
+    cycle.merge_utm_clear_cycle(state, Stage.VISION, result.data)
+    record = cycle.current_clear(state)
+    assert record["success"] is True
+    assert record["replay_execution_verified"] is False
+    assert record["actuation_performed"] is False
+    assert not cycle.motion_verified(state, record)
+    assert "preview" in state.agent_status["manipulation_agent"].last_result.lower()
     assert not tools.calls
 
 
@@ -335,7 +343,6 @@ def test_missing_placement_record_blocks_equipment_route_and_analysis():
 
 @pytest.mark.parametrize("kind", ["runtime", "controller"])
 def test_clear_lifecycle_pending_and_initial_observation_are_preserved(kind, tmp_path):
-    from utils import utm_clear_cycle as cycle
     from tests.unit.test_runtime_recovery_and_manipulation_status import runtime_fixture
     from app.controller import MainController
     state = state_with_placement()
@@ -671,12 +678,12 @@ async def test_full_controller_tail_waits_for_replay_beyond_step_budget(tmp_path
     controller._active_graph_config_path = None
     controller._active_graph_id = "atr_closed_loop"
     controller._deps = SimpleNamespace(agent_registry=registry, orchestrator_agent_name="orchestrator_agent",
-        agent_context=SimpleNamespace(tools=tools, complete=complete), system_config={})
+        agent_context=SimpleNamespace(tools=tools, complete=complete,
+                                      paths=replace(controller._paths, memory_root=tmp_path / "memory")), system_config={})
     controller._logger_bundle = SimpleNamespace(logger=StructuredLogger(tmp_path / "events.jsonl", tmp_path / "summary.log"))
     controller._planning_tail_start_stage = lambda: Stage.MANIPULATION
     async def sink(*args, **kwargs): return None
-    from orchestrator.langgraph_runtime import LangGraphRunLoop
-    monkeypatch.setattr(LangGraphRunLoop, "_emit", sink)  # Inject the event transport, not graph steps or safety gates.
+    # Keep graph events connected to the controller. Only the outward UI sinks are stubbed.
     controller._broadcast_event = sink
     controller._append_planning_message = sink
     controller._write_planning_fem_artifacts = lambda *a, **k: {}
@@ -697,3 +704,36 @@ async def test_full_controller_tail_waits_for_replay_beyond_step_budget(tmp_path
         assert state.run_metadata["utm_clear_execution"]["success"] is not True
         assert not any(name == "vision.utm_specimen_presence.capture" for name, _ in tools.calls)
         assert sum(name == "lerobot.replay.stop" for name, _ in tools.calls) == 1
+
+@pytest.mark.asyncio
+async def test_clearance_urls_use_the_registered_capture_directory_before_review(tmp_path):
+    from pathlib import Path
+    from utils import utm_clear_cycle as cycle
+    from agents.vision.agent import VisionAgent
+
+    state = state_with_placement()
+    state.current_experiment_spec["execution_policy"] = {"manipulation": "execute", "vision": "execute", "lab_equipment": "execute"}
+    cycle.merge_utm_clear_cycle(state, Stage.EQUIPMENT, equipment_data(state))
+    cycle.current_clear(state).update(state="running")
+    class Recorded(ReplayTools):
+        def call(self, name, payload):
+            data = super().call(name, payload)
+            if name == "vision.utm_specimen_presence.capture":
+                target = Path(payload["output_dir"]) / "clear image.png"
+                target.touch()
+                data["annotated_frame_path"] = str(target)
+            return data
+    tools = Recorded(state)
+    tools.status, tools.home = "COMPLETED", True
+    expected = "/api/runs/clear-test/artifact-file/vision/clear-0/clear%20image.png"
+    previews = []
+    def on_event(event):
+        if event["type"] == "agent.attention_requested":
+            preview = state.run_metadata["utm_verifications"]["previews"]["verification_2"]
+            previews.append((preview["confirmed"], preview["artifact"]["url"]))
+    ctx = SimpleNamespace(tools=tools, artifact_run_root=tmp_path / "external-run-store", emit_execution_event=on_event)
+    result = await VisionAgent().run(state, ctx)
+    assert previews == [(False, expected)]
+    record = result.data["utm_verification_2"]["record"]
+    assert record["status"] == "clear" and record["confirmed"] is True
+    assert record["artifact"]["url"] == expected

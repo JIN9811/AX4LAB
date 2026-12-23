@@ -25,6 +25,8 @@ source_of_truth:
   - runtime/graphs/modules
   - runtime/graphs/configs/atr_closed_loop.yaml
   - runtime/app/main.py
+  - runtime/app/routes/agent_views.py
+  - runtime/app/routes/agent_reports.py
   - runtime/app/controller.py
   - runtime/backends
   - runtime/device_bridges
@@ -266,7 +268,7 @@ cross-cutting responsibilities, not additional sequential model calls.
 |---|---|---|---|---|---|
 | Orchestrator | Python: `orchestrator_plan`; manifest: `orchestrator_supervisor` | controller, Setup store/application, owner adapters, run loop, checkpoint/event/planning services | registered API/vLLM model backend for bounded decisions | none | model/local_state |
 | Design | `design_reasoning` | candidate checks and validated local decision loop | registered model backend for suitability/tool decisions | none | model/local_state |
-| Specimen Making | `specimen_reasoning` | bounded suitability tools, geometry, artifact, evaluation, printer manager | slicer/provider, Bambu MQTT/HTTP artifact path, Prusa bridge where selected | 3D printer | physical_possible through existing gates |
+| Specimen Making | `specimen_reasoning` | bounded suitability tools, geometry, artifact, evaluation, printer manager | slicer/provider, Bambu MQTT/HTTP artifact path | 3D printer | physical_possible through existing gates |
 | Vision | `vision_observation` with bounded JSON tools and ordered `LLMImageInput` pairs | decision validation, pose tracker, signal arbitration, evidence packaging | camera, ActiveCam, ROS/UTM runtime, shared API/vLLM multimodal route | cameras; ActiveCam robot motion; rollout stop process | physical_possible through ActiveCam move/capture/return and verified stop |
 | Manipulation | `manipulation_plan` | policy/profile/session logic | LeRobot processes, serial/camera, Isaac services | robot/manipulator | physical_possible |
 | Lab Equipment | Equipment-owned `equipment_workflow_decision`; bounded proposals and shared `LLMImageInput` | terminal decision boundary, durable Equipment Runtime, exact Flow/Skill registry | registered API/local model; existing PyAutoGUI worker and desktop application | profile-selected laboratory equipment | physical_possible through existing gated execution |
@@ -342,7 +344,7 @@ decisions without changing their configured commands.
 ## API Collection Notes
 
 This update inspects route declarations and the installer/retirement sequence,
-not a running application's route count. `app/main.py` serves Analysis reports,
+not a running application's route count. `app/routes/agent_views.py` serves Analysis reports,
 replaces Knowledge graph routes with retirement
 handlers, installs Markdown routes, retires manual-specific routes, and installs
 Source Library routes. A raw prefix search would incorrectly count retired

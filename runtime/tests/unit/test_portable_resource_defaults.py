@@ -185,7 +185,11 @@ def test_gui_template_uses_backend_resource_values(tmp_path):
                 self.values[attrs.get('id')] = attrs.get('value')
     env = Environment(loader=FileSystemLoader(Path(__file__).resolve().parents[2] / 'web/templates'), autoescape=True)
     resources = {'isaac_lab_path':'/operator/lab & tools','isaac_sim_python':'/operator/python.sh','stage_path':str(tmp_path / 'runtime/scene.usda')}
-    rendered = env.get_template('lerobot.html').render(isaac_resources=resources)
+    from types import SimpleNamespace
+    request = SimpleNamespace(url=SimpleNamespace(hostname="localhost"),
+                              url_for=lambda name, **params: SimpleNamespace(path="/" + name))
+    rendered = env.get_template('lerobot.html').render(isaac_resources=resources, request=request)
+    assert 'data-url="/b601_grasp_target"' in rendered
     inputs = Inputs()
     inputs.feed(rendered)
     assert inputs.values['isaac-synthetic-isaac-lab-path'] == '/operator/lab & tools'

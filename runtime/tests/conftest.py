@@ -32,18 +32,20 @@ def simulated_vision_process(monkeypatch):
     pids = count(10000)
     monkeypatch.setattr(tools, "_VISION_CYCLE_RELOADS", {})
 
-    def status(manager):
+    def status(manager, *, managed_only=False, expected_target=None):
         pid = processes.get(manager)
-        return {"ok": True, "status": "running" if pid else "stopped", "pid": pid,
+        return {"ok": True, "managed": True, "status": "running" if pid else "stopped", "pid": pid,
                 "source": "controlled_test_process"}
 
-    def start(manager):
+    def start(manager, *, managed_only=False, expected_target=None):
         already_running = bool(processes.get(manager))
         if not already_running:
             processes[manager] = next(pids)
         return {**status(manager), "already_running": already_running}
 
-    def stop(manager):
+    def stop(manager, *, managed_only=False, expected_pid=None, expected_target=None):
+        if expected_pid is not None and expected_pid != processes.get(manager):
+            return {"ok": False, "status": "owner_changed"}
         previous_pid = processes.pop(manager, None)
         return {**status(manager), "previous_pid": previous_pid,
                 "was_running": bool(previous_pid)}

@@ -250,7 +250,7 @@ graph:
       runtime_node: bridge
       plane: device_bridge_plane
       bridges:
-      - prusa_bridge
+      - printer_fleet
       - lerobot_bridge
       - windows_pyautogui_bridge
       - camera_utm_bridge
@@ -805,11 +805,11 @@ graph:
   - source: device_bridge_plane
     target: specimen
     condition: null
-    label: prusa_bridge boundary
+    label: printer_fleet boundary
     metadata:
       runtime_edge: device_bridge
       overlay_relation: device_tool_boundary
-      bridge: prusa_bridge
+      bridge: printer_fleet
       condition: tool_call_bridge_contract
   - source: device_bridge_plane
     target: vision
@@ -954,13 +954,13 @@ graph:
       - bo_observation.v1
       - evolution_proposal.v1
     device_bridges:
-    - id: prusa_bridge
-      label: Prusa MK4S / PrusaLink
+    - id: printer_fleet
+      label: Bambu Lab X2D / printer bridge
       workspace: /printer
       tools:
       - printer.prepare
-      config: memory/prusa_connection.json + memory/prusa_print_profile.json
-      live_boundary: upload/start/status/ejection through PrusaLink and PrusaSlicer
+      config: memory/printer_fleet.json + instance connection and print settings
+      live_boundary: upload/start/status/ejection through printer bridge and slicer
         bridge
     - id: lerobot_bridge
       label: LeRobot / Pi0.5 Rollout

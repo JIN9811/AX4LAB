@@ -135,11 +135,13 @@ console.log(frontend.renderDashboard({{spec:{{candidate_id:'previous',expected_o
 def test_actual_specimen_card_prefers_exact_specimen_evidence_not_candidate_ledger():
     source = PLANNING_JS.read_text()
     helpers = "\n".join(_extract_function(source, name) for name in (
-        "designActualSpecimenRows", "mergeDesignActualSpecimenRecord"))
+        "designActualSpecimenRows", "mergeDesignActualSpecimenRecord", "designCatalogArtifactUrl", "designSpecimenIdFromPath"))
     script = f"""
 const designCandidateRows = () => [{{candidate_id:'c1', design_evaluation:{{validity:{{status:'pass'}}}}}}];
-const liveRunArtifacts = [{{path:'current/specimen.stl'}}, {{path:'old/specimen.stl'}}];
-const designSpecimenIdFromPath = path => path.split('/')[0];
+const liveRunArtifacts = ['current', 'old'].map(id => {{
+  const path = 'specimens/' + id + '/specimen.stl';
+  return {{path, run_id:'run', url:'/api/runs/run/artifact-file/' + path}};
+}});
 const designCandidateIdFromSpecimenId = () => 'c1';
 const designLoopIndexFromIds = () => 1;
 const dashboardFiniteNumber = Number;
@@ -147,7 +149,7 @@ const latestSpecimenAgentReport = () => ({{}});
 const latestSpecimenFabricationReport = () => ({{}});
 const latestSpecimenFabricatedPacket = () => ({{}});
 {helpers}
-console.log(JSON.stringify(designActualSpecimenRows({{}}, {{}}, {{spec:{{specimen_id:'current',
+console.log(JSON.stringify(designActualSpecimenRows({{}}, {{}}, {{state:{{run_id:'run'}},spec:{{specimen_id:'current',
  candidate_fingerprint:'adapted', design_evaluation:{{scope:'adapted_spec_unassessed',validity:{{status:'unassessed'}}}}}}}})));
 """
     rows = json.loads(_node_eval(script))

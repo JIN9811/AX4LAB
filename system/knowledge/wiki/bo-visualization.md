@@ -1,10 +1,14 @@
 ---
-{"topic_id":"bo-visualization","owner":"documentation","source_refs":["system/agents/bo_agent.md","system/agents/analysis_agent.md"],"source_revision":{"system/agents/bo_agent.md":"7a84280d0d317523f6ffe442981c199ec0b1d1539465e8d79a7f405f7a9bf8b2","system/agents/analysis_agent.md":"5337a2e66829045faaec2161705a3c0904f69f6cdbcc1a21ecdcbe3f42b877de"},"verified_at":"2026-09-29T00:00:00+09:00","applicability":"Public AX4LAB reference: bo-visualization","status":"reviewed"}
+{"topic_id":"bo-visualization","owner":"documentation","source_refs":["system/agents/bo_agent.md","system/agents/analysis_agent.md"],"source_revision":{"system/agents/bo_agent.md":"1342e802dcbe10d2e719716dc86ecac61fc63b3606949b785511a36b4bef521a","system/agents/analysis_agent.md":"beef195dbae4a39860e9a95cacf014d67f3eb7a7760359667b297a250dd826b6"},"verified_at":"2026-12-22T22:33:00+09:00","applicability":"Public AX4LAB reference: bo-visualization","status":"reviewed"}
 ---
 
 # BO Visualization — LHS, Live Posterior and Objective
 
 The BO Report shows which points are being explored and what is being optimized. A new plot does not itself establish a new measurement or performance improvement.
+
+## Reading an acquisition maximum
+
+A peak in expected improvement is a model-based opportunity, not a measured result. Compare it with the observed markers, uncertainty and units. In a final report the acquisition plot can remain visible even though no further candidate is requested. For a finite campaign, compare the iteration and observation count before reading consecutive plots.
 
 ## LHS
 
@@ -14,14 +18,11 @@ Read the completed count, target count and next index together. Failed or inelig
 
 ## Live Posterior
 
-The posterior represents model predictions and uncertainty from available observations. Model uncertainty is not equipment measurement error or repeat-test variability. Early stages may not yet satisfy the conditions for fitting a posterior.
+The Gaussian process (GP) estimates a response and model uncertainty from eligible observations. An early cycle may have no fitted posterior. Use the measurement record to assess instrument error or repeatability.
 
-For the two-variable Gyroid space, the current report offers a 2D heatmap
-triptych and three vertically stacked 3D surfaces: predicted objective,
-uncertainty and expected improvement. Both views use the same GP values and
-physical cell-size/wall-thickness axes. They retain observations, the next
-candidate and separate color scales. The old anonymous 1D display is a legacy
-view, not a separate optimizer or the required current presentation.
+For a two-variable Gyroid study, inspect cell size and wall thickness on the physical axes. Saved 2D and 3D views can show the prediction, uncertainty and the selected acquisition. Read each color scale and check the acquisition label. A signed upper confidence bound (UCB) has different semantics from expected improvement (EI).
+
+**Live Posterior** and **Initial Design / LHS** have independent histories. In the documented 20-cycle simulation, the supplied specimen and 19 generated designs account for 20 observations. Seven generated designs came from LHS and twelve from BoTorch. Use the recorded source for each candidate. See the [BO report](../../agents/bo_agent.md).
 
 ## EI / LogEI
 

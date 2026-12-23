@@ -42,6 +42,7 @@ def _bridge(tmp_path: Path) -> LeRobotBridge:
             "dataset_root": str(tmp_path / "hf_datasets"),
             "fake_checkpoint_root": str(tmp_path / "checkpoints"),
             "pi05_hf_home": str(tmp_path / "hf_home_pi05"),
+            "pi05_conda_env_name": "lerobot-pi05-torch211",
             "profiles": {
                 "fake_omx_ai": {
                     "profile_id": "fake_omx_ai",
@@ -9787,3 +9788,31 @@ def test_lerobot_display_viewer_marker_matching_targets_teleop_rerun_only() -> N
     )
     assert not LeRobotBridge._cmdline_matches_lerobot_display_viewer(["rerun", "--port=9090"])
     assert not LeRobotBridge._cmdline_matches_lerobot_display_viewer(["python", "-m", "lerobot.teleoperate"])
+
+
+@pytest.mark.parametrize("root,expected", [
+    ({}, ("lerobot", "lerobot", "lerobot")),
+    ({"conda_env_name": "shared"}, ("shared", "shared", "shared")),
+    ({"pi05_conda_env_name": "pi05", "xvla_conda_env_name": "xvla",
+      "smolvla_conda_env_name": "smol"}, ("pi05", "xvla", "smol")),
+])
+def test_training_environment_uses_shared_defaults_or_policy_overrides(tmp_path, root, expected):
+    bridge = LeRobotBridge(LeRobotBridgeConfig.from_config({"lerobot": root}, repo_root=tmp_path))
+    for policy, env in zip(("pi05", "xvla", "smolvla"), expected):
+        request = LeRobotSessionRequest.model_validate({"mode": "test", "policy_type": policy})
+        assert bridge._workflow_conda_env_name("train", request) == env
+
+
+@pytest.mark.parametrize("field,value", [
+    ("frames_replayed", 2), ("frames_replayed", 0), ("frames_replayed", True),
+    ("actuation_performed", True), ("simulated", False),
+])
+def test_virtual_episode_requires_all_expected_frames_and_no_actuation(tmp_path, field, value):
+    bridge = _bridge(tmp_path)
+    evidence = {"simulated": True, "actuation_performed": False, "frames_replayed": 3}
+    session = {"mode": "test", "virtual_bridge_simulation": True, "status": "COMPLETED",
+               "returncode": 0, "replay_num_frames": 3, "simulated_replay": evidence}
+    assert bridge._replay_evidence(session)["replay_execution_verified"] is True
+    evidence[field] = value
+    receipt = bridge._replay_evidence(session)
+    assert receipt["replay_execution_verified"] is False and receipt["ok"] is False

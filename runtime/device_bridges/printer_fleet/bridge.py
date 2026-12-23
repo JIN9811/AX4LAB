@@ -15,7 +15,7 @@ Dependencies:
 Modification guide:
 - Safe places to edit: virtual payload shape, profile capability defaults
 - Risky places to edit: live action gates and command generation policy
-- Related files: mcp_tools/printer_tools.py, device_bridges/prusa_bridge.py, web/static/printer.js
+- Related files: mcp_tools/printer_tools.py, device_bridges/printer_fleet/bridge.py, web/static/printer.js
 """
 
 from __future__ import annotations
@@ -23,9 +23,12 @@ from __future__ import annotations
 from utils.specimen_placement import normalize_placement, placement_area, placement_from_payload, preflight_placement, requested_center, validate_sliced_placement
 from utils.bambu_material_priority import load_priority, select_material, bind_artifact, material_artifact_path
 from utils.runtime_paths import RuntimePaths
-from utils.printer_profile import load_prusa_print_profile, normalize_prusa_print_profile, print_start_calibration_options, normalize_print_start_settings
+from .instances import LAN, InstanceStore, adapter_for, checked_id, private_json
+from utils.printer_profile import load_print_profile, normalize_print_profile, print_start_calibration_options, normalize_print_start_settings
 from device_bridges.printer_fleet.slicer_profiles import resolve_profile, scale_xy_process_profile
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 import copy
 import html
 import json
@@ -52,7 +55,10 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlparse
 
-from device_bridges.printer_fleet.providers.bambu_autoejection import BambuGcodeAutoejectionPatcher, extract_object_bounds_mm
+from device_bridges.printer_fleet.providers.bambu_autoejection import (
+    PARK_MARKER, SCHEMA_MARKER, BambuGcodeAutoejectionPatcher, BambuGcodeAutoejectionValidator,
+    extract_object_bounds_mm,
+)
 
 try:  # Optional until dependencies are installed in downstream deployments.
     import paho.mqtt.client as mqtt
@@ -119,18 +125,35 @@ class PrinterProfile:
     connection_memory_path: Path = DEFAULT_BAMBU_MEMORY
     capabilities: dict[str, Any] = field(default_factory=dict)
     priority: int = 0
+    protocol: str = LAN
+    station: str = ""
+    camera_key: str = "wrist"
+    revision: int = 1
+    verified: bool = False
+    read_only: bool = False
+    device_name: str = ""
 
     @classmethod
     def from_dict(cls, profile_id: str, raw: dict[str, Any], *, repo_root: Path, paths: RuntimePaths | None = None) -> "PrinterProfile":
         if paths is not None and Path(repo_root).resolve() != paths.repository_root:
             raise ValueError("repo_root contradicts paths.repository_root")
-        provider = str(raw.get("provider") or profile_id or "bambulab_x2d").strip()
-        memory = _resolve_path(raw.get("connection_memory_path") or (paths.memory_root / "bambu_connection.json" if paths is not None else DEFAULT_BAMBU_MEMORY), repo_root=repo_root)
+        checked_id(profile_id)
+        provider = str(raw.get("provider") or "bambulab_x2d")
+        protocol = str(raw.get("protocol") or (LAN if provider == "bambulab_x2d" else ""))
+        adapter_for(protocol)
+        root = paths.memory_root if paths else repo_root / "memory"
+        default = root / "printers" / profile_id / "connection.json"
+        if profile_id == "bambulab_x2d_lab_01":
+            default = root / "bambu_connection.json"
+        memory = _resolve_path(raw.get("connection_memory_path") or default, repo_root=repo_root)
+        read_only = _as_bool(raw.get("read_only"), False)
         return cls(
             profile_id=str(profile_id),
-            provider=provider,
+            provider=provider, protocol=protocol, station=str(raw.get("station", "")).strip(),
+            camera_key=str(raw.get("camera_key") or "wrist").strip(),
+            revision=int(raw.get("revision", 1)), verified=not read_only and raw.get("verified") is True,
             label=str(raw.get("label") or profile_id),
-            enabled=_as_bool(raw.get("enabled"), True),
+            read_only=read_only, enabled=not read_only and _as_bool(raw.get("enabled"), True),
             connection_memory_path=memory,
             capabilities=dict(raw.get("capabilities", {})) if isinstance(raw.get("capabilities"), dict) else {},
             priority=int(raw.get("priority", 0) or 0),
@@ -139,9 +162,10 @@ class PrinterProfile:
     def redacted(self) -> dict[str, Any]:
         return {
             "profile_id": self.profile_id,
-            "provider": self.provider,
-            "label": self.label,
-            "enabled": self.enabled,
+            "provider": self.provider, "protocol": self.protocol, "station": self.station, "camera_key": self.camera_key,
+            "priority": self.priority, "revision": self.revision, "verified": self.verified,
+            "label": self.label, "device_name": self.device_name,
+            "enabled": self.enabled, "read_only": self.read_only,
             "capabilities": self.capabilities,
         }
 
@@ -266,10 +290,15 @@ class BambuStudioSlicerRunner:
 
         # Snapshot once: GUI saves affect the next slice, not this artifact.
         try:
+            reviewed = getattr(self, "run_profile", {})
+            if reviewed:
+                if load_settings or load_filaments or extra_args:
+                    raise ValueError("Explicit slicer inputs conflict with the reviewed profile")
+                experiment_spec = {**(experiment_spec or {}), **reviewed}
             print_start_settings = self._print_start_settings()
-            xy_speed_scale = load_prusa_print_profile(
-                self.memory_root / "prusa_print_profile.json"
-            )["xy_speed_scale_percent"]
+            xy_speed_scale = (reviewed or load_print_profile(
+                self.memory_root / "printer_profile.json"
+            ))["xy_speed_scale_percent"]
         except ValueError as exc:
             return self._blocked("BAMBU_PRINT_START_SETTINGS_INVALID", error=str(exc))
 
@@ -301,7 +330,7 @@ class BambuStudioSlicerRunner:
         effective_load_filaments = load_filaments
         if not effective_load_settings and not effective_load_filaments:
             no_skirt_profile = self._default_no_skirt_profile(output_dir, experiment_spec=experiment_spec)
-            if no_skirt_profile.get('reason') == 'profile_resolution_failed':
+            if no_skirt_profile.get('reason') == 'profile_resolution_failed' or reviewed and not no_skirt_profile.get("ok"):
                 return self._blocked('BAMBU_SLICER_PROFILE_INVALID', slicer_profile=no_skirt_profile)
             if no_skirt_profile.get("ok"):
                 effective_load_settings = no_skirt_profile["load_settings"]
@@ -324,6 +353,7 @@ class BambuStudioSlicerRunner:
         slicer_profile["xy_speed_scale"] = xy_speed_evidence
 
         printing_requirements = None
+        retained_trial = None
         resolved_print_settings = None
         if (experiment_spec or {}).get("printing_requirements") is not None:
             from .print_checks import prepare_bambu_support
@@ -437,7 +467,13 @@ class BambuStudioSlicerRunner:
         outputs = sorted(outputs, key=lambda path: path.stat().st_mtime if path.exists() else 0, reverse=True)
         selected = outputs[0] if outputs else None
         fallback_packaging: dict[str, Any] = {}
-        if completed.returncode != 0:
+        if completed.returncode != 0 and printing_requirements is not None and export_path in outputs:
+            from .print_checks import completed_export
+            fallback_packaging = completed_export(export_path, original_source, output_dir)
+            if fallback_packaging:
+                fallback_packaging["returncode"] = completed.returncode
+                selected = export_path
+        elif completed.returncode != 0:
             fallback_packaging = self._recover_gcode_3mf_after_cli_crash(
                 outputs=outputs,
                 export_path=export_path,
@@ -485,7 +521,13 @@ class BambuStudioSlicerRunner:
             printing_requirements = finalize_print_check(printing_requirements, original_source, selected,
                 {"resolved_profiles":resolved_print_settings, "print_start_settings":print_start_settings,
                  "slicer":resolved, "orientation":"exported_STL"})
-            if printing_requirements["printable"] is not True:
+            from experiments import support_free
+            if support_free.matches(experiment_spec):
+                try:
+                    retained_trial = support_free.toolpath(printing_requirements, selected, experiment_spec)
+                except ValueError as exc:
+                    return self._blocked("SUPPORT_FREE_TRIAL_INVALID", error=str(exc), printing_requirements=printing_requirements)
+            elif printing_requirements["printable"] is not True:
                 return self._blocked("PRINT_CHECK_NOT_PASSED", printing_requirements=printing_requirements,
                     sliced_artifact_path=str(selected), slicer_profile=slicer_profile)
         return {
@@ -493,6 +535,7 @@ class BambuStudioSlicerRunner:
             "tool": "printer.bambu.slice_artifact",
             "status": "sliced_not_published",
             **({"printing_requirements":printing_requirements} if printing_requirements is not None else {}),
+            **({"support_free_trial": retained_trial} if retained_trial else {}),
             "source_path": str(original_source),
             "orientation": orientation,
             "sliced_artifact_path": str(selected),
@@ -830,9 +873,9 @@ class BambuStudioSlicerRunner:
         ]
 
     def _print_start_settings(self) -> dict[str, float | bool]:
-        path = self.memory_root / "prusa_print_profile.json"
+        path = self.memory_root / "printer_profile.json"
         if path.exists():
-            return normalize_print_start_settings(load_prusa_print_profile(path))
+            return normalize_print_start_settings(load_print_profile(path))
         return normalize_print_start_settings({"start_point_prime_mm": self.config.start_point_prime_mm})
 
     def _postprocess_front_test_line_artifact(self, artifact_path: Path, *, print_start_settings: dict[str, float | bool] | None = None) -> dict[str, Any]:
@@ -1174,10 +1217,10 @@ class BambuStudioSlicerRunner:
             return {'ok': False, 'reason': 'profile_resolution_failed', 'error': str(exc)}
         # Successful X2D/PLA setup: resolved vendor defaults, Textured PEI,
         # arc fitting off. Operator/experiment values remain authoritative.
-        saved = load_prusa_print_profile(self.memory_root / 'prusa_print_profile.json')
+        saved = load_print_profile(self.memory_root / 'printer_profile.json')
         spec = experiment_spec if isinstance(experiment_spec, dict) else {}
         constraints = spec.get('constraints') if isinstance(spec.get('constraints'), dict) else {}
-        effective = normalize_prusa_print_profile({**saved, **constraints, **spec})
+        effective = normalize_print_profile({**saved, **constraints, **spec})
         def vector_like(value: Any, previous: Any) -> list[str]:
             return [format(float(value), 'g')] * max(1, len(previous) if isinstance(previous, list) else 1)
         process_payload.update({
@@ -1328,13 +1371,25 @@ class AutoEjectionConfig:
     enable_full_bed_sweep: bool = False
     sweep_z_mm: float = 1.0
     sweep_speed_mm_min: int = 6000
+    post_print_action: str = ""
+    ejection_bed_c: int = 40
+
+    @property
+    def finish_action(self) -> str:
+        return self.post_print_action or ("auto_eject" if self.enabled else "default")
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any] | None) -> "AutoEjectionConfig":
         raw = raw if isinstance(raw, dict) else {}
+        action = str(raw.get("post_print_action") or "")
+        target = raw.get("ejection_bed_c", 40)
+        if action not in {"", "auto_eject", "lower_bed", "default"} or target not in (40, 100):
+            raise ValueError("Invalid post-print action or bed temperature")
         return cls(
-            enabled=_as_bool(raw.get("enabled"), False),
-            provider=str(raw.get("provider", "none") or "none"),
+            enabled=action == "auto_eject" if action else _as_bool(raw.get("enabled"), False),
+            post_print_action=action,
+            ejection_bed_c=int(target) if action == "auto_eject" else 40,
+            provider="bambu_gcode_patch" if action in {"lower_bed", "default"} else str(raw.get("provider") or "none"),
             verified_routine_id=str(raw.get("verified_routine_id", "") or ""),
             pre_eject_vision_profile=str(raw.get("pre_eject_vision_profile", "") or ""),
             post_eject_vision_profile=str(raw.get("post_eject_vision_profile", "") or ""),
@@ -1364,6 +1419,8 @@ class AutoEjectionConfig:
             "enabled": self.enabled,
             "provider": self.provider,
             "verified_routine_id": self.verified_routine_id,
+            "post_print_action": self.post_print_action,
+            "ejection_bed_c": self.ejection_bed_c,
             "pre_eject_vision_profile": self.pre_eject_vision_profile,
             "post_eject_vision_profile": self.post_eject_vision_profile,
             "require_verified_routine": self.require_verified_routine,
@@ -1395,8 +1452,11 @@ class AutoEjectionConfig:
         provider_configured = self.provider not in {"", "none"}
         native_gcode_patch = self.provider in {"bambu_gcode_patch", "native_gcode", "gcode_patch"}
         blockers: list[str] = []
-        if not requested:
+        retained = self.post_print_action in {"lower_bed", "default"}
+        if not requested and not retained:
             blockers.append("BAMBU_AUTOEJECTION_NOT_REQUESTED")
+        if self.ejection_bed_c == 100 and not native_gcode_patch:
+            blockers.append("BAMBU_HIGH_TEMPERATURE_REQUIRES_NATIVE_PATCH")
         if requested and not provider_configured:
             blockers.append("BAMBU_AUTOEJECTION_PROVIDER_NOT_CONFIGURED")
         if (
@@ -1429,7 +1489,10 @@ class AutoEjectionConfig:
             "requested": requested,
             "provider": self.provider,
             "native_gcode_patch": native_gcode_patch,
-            "status": "configured" if configured else ("not_configured" if not requested else "blocked"),
+            "post_print_action": self.finish_action,
+            "ejection_bed_c": self.ejection_bed_c if requested and native_gcode_patch else None,
+            "retained_on_bed": retained,
+            "status": "configured" if configured or retained else ("not_configured" if not requested else "blocked"),
             "can_run_test": bool(configured),
             "blockers": blockers,
             "verified_routine_id": self.verified_routine_id,
@@ -1466,6 +1529,8 @@ class BambuBridgeConfig:
         root = repo_root or (paths.repository_root if paths is not None else REPO_ROOT)
         cfg = cfg if isinstance(cfg, dict) else {}
         devices = cfg.get("devices") if isinstance(cfg.get("devices"), dict) else cfg
+        if isinstance(devices.get("devices"), dict):
+            devices = devices["devices"]
         printer = devices.get("printer", {}) if isinstance(devices, dict) else {}
         if not isinstance(printer, dict):
             printer = {}
@@ -1479,17 +1544,27 @@ class BambuBridgeConfig:
         if not profiles:
             profiles = cls._default_profiles(root, paths=paths)
 
-        default_profile_id = str(printer.get("default_profile_id") or printer.get("provider") or "bambulab_x2d_lab_01")
-        if default_profile_id == "bambulab_x2d":
-            default_profile_id = "bambulab_x2d_lab_01"
-        if default_profile_id == "prusa_mk4s":
-            default_profile_id = "prusa_mk4s_lab_01"
+        store = InstanceStore(paths.memory_root if paths else root / "memory", profiles)
+        for key, item in store.records().items():
+            if key in profiles:
+                item = {**item, "connection_memory_path": profiles[key].connection_memory_path,
+                        "capabilities": profiles[key].capabilities}
+            else:
+                item = {**item, "capabilities": dict(item.get("capabilities") or
+                        cls._default_profiles(root, paths=paths)["bambulab_x2d_lab_01"].capabilities)}
+            profiles[key] = PrinterProfile.from_dict(key, item, repo_root=root, paths=paths)
+        for profile in profiles.values():
+            saved = adapter_for(profile.protocol)(profile.connection_memory_path).load()
+            profile.device_name = str(saved.get("printer_name") or "").strip()
+        default_profile_id = str(printer.get("default_profile_id") or next(iter(profiles)))
         if default_profile_id not in profiles:
-            default_profile_id = next(iter(profiles))
+            raise ValueError("Unknown default printer ID")
 
         bambu = printer.get("bambu") if isinstance(printer.get("bambu"), dict) else {}
         autoejection_raw = printer.get("autoejection") if isinstance(printer.get("autoejection"), dict) else {}
-        memory_path = _resolve_path(printer.get("connection_memory_path", paths.memory_root / "printer_fleet.json" if paths is not None else DEFAULT_FLEET_MEMORY), repo_root=root)
+        memory_path = _resolve_path(printer.get("connection_memory_path", paths.memory_root / "printer_fleet.json" if paths is not None else root / "memory/printer_fleet.json"), repo_root=root)
+        if paths and printer.get("connection_memory_path") == "memory/printer_fleet.json":
+            memory_path = paths.memory_root / "printer_fleet.json"
         autoejection_memory_path = _resolve_path(
             autoejection_raw.get("memory_path") or printer.get("autoejection_memory_path") or (paths.memory_root / "bambu_autoejection.json" if paths is not None else "memory/bambu_autoejection.json"),
             repo_root=root,
@@ -1526,19 +1601,6 @@ class BambuBridgeConfig:
                     "nozzle_modes": ["main", "auxiliary", "dual"],
                     "build_volume_main_mm": [256, 256, 260],
                     "build_volume_dual_mm": [235.5, 256, 256],
-                },
-            ),
-            "prusa_mk4s_lab_01": PrinterProfile(
-                profile_id="prusa_mk4s_lab_01",
-                provider="prusa_mk4s",
-                label="Prusa MK4S - Lab 01",
-                connection_memory_path=memory_root / "prusa_connection.json",
-                priority=5,
-                capabilities={
-                    "slicer": "prusa_slicer",
-                    "transfer": "prusalink_http",
-                    "telemetry": "prusalink_rest",
-                    "live_view": "none",
                 },
             ),
         }
@@ -1623,12 +1685,7 @@ class BambuConnectionMemory:
             },
             "updated_at": _utc_now(),
         }
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
-        try:
-            os.chmod(self.path, 0o600)
-        except OSError:
-            pass
+        private_json(self.path, record)
 
 
 class BambuAutoejectionMemory:
@@ -1713,14 +1770,15 @@ class BambuBedClearMemory:
     def __init__(self, path: Path) -> None:
         self.path = path
 
-    def load(self) -> dict[str, Any]:
+    def load(self, *, require_explicit: bool = False) -> dict[str, Any]:
         if not self.path.exists():
             return self._default_payload()
         try:
             payload = json.loads(self.path.read_text(encoding="utf-8"))
         except Exception:
             return self._default_payload()
-        if not isinstance(payload, dict):
+        if (not isinstance(payload, dict)
+                or require_explicit and payload.get("bed_clear_verified") is not True):
             return self._default_payload()
         return self._normalize(payload)
 
@@ -1815,7 +1873,10 @@ class PrinterFleetMemory:
     def active_profile_id(self, *, default_profile_id: str, profiles: dict[str, PrinterProfile]) -> tuple[str, str]:
         payload = self.load()
         profile_id = str(payload.get("active_profile_id") or "").strip()
-        if profile_id and profile_id in profiles and profiles[profile_id].enabled:
+        selected = profile_id or default_profile_id
+        if selected not in profiles or not profiles[selected].enabled:
+            raise ValueError("Select an enabled, registered printer")
+        if profile_id:
             return profile_id, "fleet_memory_profile_id"
         return default_profile_id, "default_profile"
 
@@ -2526,6 +2587,15 @@ class BambuMqttReportClient:
         self._snapshot_cache: dict[tuple[str, str, str, str], tuple[float, dict[str, Any]]] = {}
         self._snapshot_cache_lock = threading.Lock()
 
+    def park_session(self, profile):
+        from .monitoring import park_monitor
+        raw = BambuConnectionMemory(profile.connection_memory_path).load()
+        return park_monitor(self.config.mqtt, {
+            "host": str(raw.get("host") or ""), "serial": str(raw.get("serial") or ""),
+            "username": str((raw.get("auth") or {}).get("username") or self.config.mqtt.username),
+            "access_code": str((raw.get("auth") or {}).get("access_code") or ""),
+        })
+
     def read_monitor_snapshot(self, **kwargs) -> dict[str, Any]:
         """Shared read-only telemetry; command confirmation keeps read_snapshot."""
         from device_bridges.printer_fleet.monitoring import read_mqtt_monitor
@@ -2540,6 +2610,8 @@ class BambuMqttReportClient:
         access_code: str,
         timeout_sec: float,
         force_refresh: bool = False,
+        passive: bool = False,
+        tls_context: ssl.SSLContext | None = None,
     ) -> dict[str, Any]:
         if mqtt is None:
             return {"ok": False, "failure_code": "PAHO_MQTT_NOT_INSTALLED"}
@@ -2580,6 +2652,8 @@ class BambuMqttReportClient:
                 event.set()
                 return
             client.subscribe(report_topic, qos=0)
+            if passive:
+                return
             pushall = {"pushing": {"sequence_id": "1", "command": "pushall"}, "user_id": "atr"}
             client.publish(request_topic, json.dumps(pushall), qos=0)
 
@@ -2590,14 +2664,21 @@ class BambuMqttReportClient:
                 result.update({"ok": False, "failure_code": "BAMBU_MQTT_REPORT_PARSE_FAILED", "error": str(exc)})
                 event.set()
                 return
-            result.update({"ok": True, "topic": msg.topic, "report": payload, "received_at": _utc_now()})
+            if passive and (msg.topic != report_topic or not isinstance(payload, dict)
+                            or not isinstance(payload.get("print"), dict)):
+                return
+            result.update({"ok": True, "topic": msg.topic, "report": payload, "received_at": _utc_now(),
+                           "retained": bool(getattr(msg, "retain", False))})
             event.set()
 
         client.on_connect = on_connect
         client.on_message = on_message
         client.username_pw_set(username, access_code)
-        client.tls_set(cert_reqs=ssl.CERT_NONE)
-        client.tls_insecure_set(True)
+        if tls_context is not None:
+            client.tls_set_context(tls_context)
+        else:
+            client.tls_set(cert_reqs=ssl.CERT_NONE)
+            client.tls_insecure_set(True)
         try:
             client.connect(host, self.config.mqtt.port, keepalive=30)
             client.loop_start()
@@ -3318,6 +3399,37 @@ class BambuFtpsClient:
                     pass
 
 
+_PRINTER_RUN = ContextVar("printer_run", default=None)
+
+
+def printer_run_inputs(state):
+    from orchestrator.settings_setup import run_profile, run_settings, run_target
+    profile = run_target(state, "printer.profile")
+    finish = run_target(state, "printer.autoejection")
+    if not (profile or finish):
+        return None
+    if profile and finish and profile != finish:
+        raise ValueError("Conflicting reviewed printer targets")
+    target = profile or finish
+    from experiments.support_free import printer_inputs
+    return printer_inputs(state, (state.run_id, target, run_profile(state, "printer.profile", target),
+                                   run_settings(state, "printer.autoejection", target)))
+
+
+@contextmanager
+def printer_run_scope(state, expected):
+    """Only the admitted Specimen callback can bind the synchronous device job."""
+    if printer_run_inputs(state) != expected:
+        raise ValueError("Reviewed printer settings changed before execution")
+    from experiments import support_free
+    token = _PRINTER_RUN.set(expected)
+    try:
+        with support_free.scope(state, expected):
+            yield
+    finally:
+        _PRINTER_RUN.reset(token)
+
+
 class PrinterDeviceBridgeManager:
     """Select and execute the correct vendor bridge for a printer.prepare request."""
 
@@ -3335,6 +3447,7 @@ class PrinterDeviceBridgeManager:
         self.run_root = paths.run_root if paths is not None else self.repo_root / "runs"
         self.live_probe = BambuLiveProbe(config)
         self.mqtt_client = BambuMqttReportClient(config)
+        self._direct_observations = {}  # Shared only with bound copies of this manager.
         self.ftps_client = BambuFtpsClient(config)
         self.video_client = BambuVideoStreamClient(config)
 
@@ -3344,13 +3457,28 @@ class PrinterDeviceBridgeManager:
     ) -> "PrinterDeviceBridgeManager":
         return cls(BambuBridgeConfig.from_devices_config(cfg or {}, repo_root=repo_root, paths=paths), repo_root=repo_root, paths=paths)
 
+    def slicer_runner(self):
+        runner = BambuStudioSlicerRunner(self.config.slicer, repo_root=self.repo_root, paths=self.paths)
+        runner.memory_root = self.profile_root()
+        runner.run_profile = getattr(self, "_run_profile", {})
+        return runner
+
     def available_printers(self) -> list[dict[str, Any]]:
         return [profile.redacted() for profile in self.config.profiles.values()]
 
     def fleet_memory(self) -> PrinterFleetMemory:
         return PrinterFleetMemory(self.config.connection_memory_path)
 
+    def for_profile(self, profile):
+        if profile.read_only:
+            raise ValueError("Read-only printer cannot be bound")
+        scoped = copy.copy(self)
+        scoped._bound_profile = profile
+        return scoped
+
     def fleet_selection(self) -> tuple[PrinterProfile, str]:
+        if getattr(self, "_bound_profile", None) is not None:
+            return self._bound_profile, "bound_profile"
         profile_id, reason = self.fleet_memory().active_profile_id(
             default_profile_id=self.config.default_profile_id,
             profiles=self.config.profiles,
@@ -3358,10 +3486,20 @@ class PrinterDeviceBridgeManager:
         return self.config.profile(profile_id), reason
 
     def fleet_payload(self) -> dict[str, Any]:
-        profile, reason = self.fleet_selection()
+        try:
+            profile, reason = self.fleet_selection()
+        except ValueError:
+            # Both fleet and experiment editors need a way to recover a stale
+            # selection. Dispatch still calls fleet_selection() and fails closed.
+            return {"ok": False, "status": "unconfigured", "policy": "fixed",
+                    "active_profile_id": "", "selected_printer": {}, "allowed_profile_ids": [],
+                    "automatic_fallback": False, "available_printers": self.available_printers()}
+        selection = self.fleet_memory().load()
         return {
             "ok": True,
             "tool": "printer.fleet",
+            "policy": selection.get("policy", "fixed"),
+            "allowed_profile_ids": selection.get("allowed_profile_ids", [profile.profile_id]),
             "active_profile_id": profile.profile_id,
             "default_profile_id": self.config.default_profile_id,
             "selected_printer": self._selected_printer_payload(profile, reason),
@@ -3374,13 +3512,23 @@ class PrinterDeviceBridgeManager:
         self.fleet_memory().save(profile_id, profiles=self.config.profiles)
         return self.fleet_payload()
 
+    def profile_root(self, profile=None) -> Path:
+        selected = profile or self.fleet_selection()[0]
+        if selected.profile_id == "bambulab_x2d_lab_01":
+            return self.memory_root
+        return self.memory_root / "printers" / checked_id(selected.profile_id)
+
     def autoejection_memory(self) -> BambuAutoejectionMemory:
-        return BambuAutoejectionMemory(self.config.autoejection_memory_path, paths=self.paths)
+        root = self.profile_root()
+        path = self.config.autoejection_memory_path if root == self.memory_root else root / "bambu_autoejection.json"
+        return BambuAutoejectionMemory(path, paths=self.paths)
 
     def bed_clear_memory(self) -> BambuBedClearMemory:
-        return BambuBedClearMemory(self.memory_root / "bambu_bed_clear_evidence.json")
+        return BambuBedClearMemory(self.profile_root() / "bambu_bed_clear_evidence.json")
 
     def autoejection_config(self) -> AutoEjectionConfig:
+        if getattr(self, "_run_finish", None) is not None:
+            return self._run_finish
         return self.autoejection_memory().config_with_defaults(self.config.autoejection)
 
     def autoejection_status(self) -> dict[str, Any]:
@@ -3399,7 +3547,44 @@ class PrinterDeviceBridgeManager:
 
     def save_bed_clear_evidence(self, payload: dict[str, Any]) -> dict[str, Any]:
         profile, _reason = self.fleet_selection()
-        return self.bed_clear_memory().save_from_payload(payload, printer_profile_id=profile.profile_id)
+        record = self.bed_clear_memory().save_from_payload(payload, printer_profile_id=profile.profile_id)
+        self._park_observation(profile, record, issue=payload.get("bed_clear_verified") is True,
+                               reset=True)
+        return record
+
+    def _park_observation(self, profile, record, *, reset=False, issue=False, consume=False):
+        """Keep explicit observations on the live transport. A saved file is not motion authority."""
+        from .monitoring import MqttMonitor
+        channel = getattr(self.mqtt_client, "park_session", None)
+        session = channel(profile) if callable(channel) else None
+        identity = (str(self.bed_clear_memory().path), profile.profile_id, profile.revision)
+        key = (identity, hashlib.sha256(json.dumps(record, sort_keys=True).encode()).digest())
+        # A direct, single-manager transport can register its observation before
+        # opening the link. Never carry that local state onto a shared LAN link.
+        if session is None:
+            if reset:
+                self._direct_observations.pop(identity, None)
+                if issue:
+                    self._direct_observations[identity] = key
+                return False
+            if callable(channel):
+                return False
+            read = self._direct_observations.pop if consume else self._direct_observations.get
+            return read(identity, None) == key
+        with session.condition:
+            latest = session.report.get("print", {})
+            if (session.closed or not session.connected or not session.connection_epoch
+                    or time.monotonic() - session.received > MqttMonitor.MAX_AGE
+                    or latest.get("gcode_state") not in ("IDLE", "FINISH", "FINISHED")):
+                session.park_observation = None
+                return False
+            if reset:
+                session.park_observation = key if issue else None
+                return False
+            matched = session.park_observation == key
+            if consume:
+                session.park_observation = None
+            return matched
 
     def _corexy_autoejection_family_blocker(
         self,
@@ -3409,10 +3594,7 @@ class PrinterDeviceBridgeManager:
         tool: str,
     ) -> dict[str, Any] | None:
         family = str(profile.capabilities.get("model_family") or "").strip().lower()
-        label = str(profile.label or "").strip().lower()
-        profile_id = str(profile.profile_id or "").strip().lower()
-        family_hint = " ".join(part for part in (family, label, profile_id) if part)
-        is_a1_family = any(token in family_hint for token in ("a1", "bed_slinger", "bed-slinger"))
+        is_a1_family = any(token in family for token in ("a1", "bed_slinger", "bed-slinger"))
         if not is_a1_family:
             return None
         return {
@@ -3432,6 +3614,85 @@ class PrinterDeviceBridgeManager:
             "start_enabled": False,
         }
 
+    @staticmethod
+    def _finish_receipt(patch: dict[str, Any]) -> dict[str, Any]:
+        if not patch.get("ok") or not patch.get("post_print_action"):
+            return {}
+        receipt = {key: patch.get(key) for key in ("post_print_action", "ejection_bed_c", "park_z_mm")}
+        if patch.get("existing_specimen") is True:
+            receipt.update(existing_specimen=True, print_body_skipped=True, home_before_lower=patch["home_before_lower"])
+        return receipt
+
+    @staticmethod
+    def _check_finish_profile(profile: PrinterProfile, config: AutoEjectionConfig) -> str:
+        if config.finish_action == "lower_bed" or config.ejection_bed_c == 100:
+            family = str(profile.capabilities.get("model_family") or "").strip().lower()
+            if profile.provider != "bambulab_x2d" or family not in {"", "corexy", "x2d", "bambulab_x2d"}:
+                return "BAMBU_X2D_PROFILE_REQUIRED"
+            limits = profile.capabilities.get("build_volume_main_mm")
+            if not isinstance(limits, (list, tuple)) or len(limits) != 3 or not 256 <= _as_float(limits[2], 0) <= 260:
+                return "BAMBU_X2D_TRAVEL_UNSUPPORTED"
+        return ""
+
+    def bind_finish_export(self, path: Path, url: str, plate_id: int, digest: str, *, automatic: bool = False) -> None:
+        """Pin the generated URL, selected plate and exact exported bytes for manual start."""
+        profile, _ = self.fleet_selection()
+        record = {"url": url, "plate": int(plate_id), "sha256": digest, "printer": profile.profile_id}
+        if automatic:
+            from .artifact_delivery import mark_local_export
+            mark_local_export(self, record)
+        Path(f"{path}.finish.json").write_text(json.dumps(record), encoding="utf-8")
+
+    def manual_finish_blocker(self, url: str, plate_id: int) -> str:
+        config = self.autoejection_config()
+        if not config.post_print_action and not any(tag in url.lower() for tag in (".lower-bed", ".autoeject-hot")):
+            return ""
+        profile, _ = self.fleet_selection()
+        blocker = self._check_finish_profile(profile, config)
+        if blocker:
+            return blocker
+        local = material_artifact_path(url, self.repo_root, paths=self.paths)
+        if not _is_http_artifact_url(url) or not local or not local.is_relative_to((self.artifact_root / "bambu_http_exports").resolve()):
+            return "BAMBU_FINISH_LOCAL_EXPORT_REQUIRED"
+        try:
+            binding = json.loads(Path(f"{local}.finish.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return "BAMBU_FINISH_EXPORT_BINDING_REQUIRED"
+        check = self._bambu_actual_artifact_object_bounds(
+            artifact_path=local, plate_id=plate_id, check_finish=config.finish_action, temperature=config.ejection_bed_c)
+        # Validation can fail before reporting a digest (e.g. a reviewed
+        # empty-bed job checked under the manual auto-eject profile).
+        sha = check.get("validated_sha256")
+        if not sha:
+            try:
+                with local.open("rb") as stream:
+                    sha = hashlib.file_digest(stream, "sha256").hexdigest()
+            except OSError:
+                return "BAMBU_FINISH_EXPORT_MISMATCH"
+        if isinstance(binding, dict) and "delivery_revision" in binding:
+            from .dispatch import revision
+            if binding.pop("delivery_revision") != revision(self, profile):
+                return "BAMBU_FINISH_EXPORT_MISMATCH"
+        if binding != {"url": url, "plate": int(plate_id), "sha256": sha,
+                       "printer": profile.profile_id}:
+            return "BAMBU_FINISH_EXPORT_MISMATCH"
+        if not check.get("ok") or not check.get("validated_sha256"):
+            return str(check.get("failure_code") or "BAMBU_FINISH_EXPORT_MISMATCH")
+        return ""
+
+    def _unmodified_finish(self, source_path: str | Path, plate_id: int, validate_only: bool) -> dict[str, Any]:
+        """Keep the slicer's own termination, never a previously patched plate."""
+        source = Path(source_path)
+        check = self._bambu_actual_artifact_object_bounds(
+            artifact_path=source, plate_id=plate_id, check_finish="default")
+        return {
+            **check, "validation": check, "post_print_action": "default",
+            "status": "validated" if check["ok"] else "blocked",
+            "park_z_mm": None, "ejection_bed_c": None,
+            "patched_artifact_path": str(source) if check["ok"] and not validate_only else "",
+            "patched_sha256": check.get("validated_sha256", ""),
+        }
+
     def patch_bambu_autoejection_artifact(
         self,
         *,
@@ -3442,11 +3703,12 @@ class PrinterDeviceBridgeManager:
         loop_index: int = 1,
         run_id: str = "",
         validate_only: bool = False,
+        finish_config: AutoEjectionConfig | None = None,
     ) -> dict[str, Any]:
         """Patch or validate a Bambu sliced artifact with native G-code autoejection, without publishing."""
         profile, reason = self.fleet_selection()
         selected_printer = self._selected_printer_payload(profile, reason)
-        if profile.provider != "bambulab_x2d":
+        if profile.protocol != LAN:
             return {
                 "ok": False,
                 "tool": "printer.bambu.autoejection_patch",
@@ -3465,9 +3727,13 @@ class PrinterDeviceBridgeManager:
         )
         if family_blocker:
             return family_blocker
-        config = self.autoejection_config()
+        config = finish_config or self.autoejection_config()
         autoejection = config.status_payload()
-        if not autoejection.get("can_run_test") or not autoejection.get("native_gcode_patch"):
+        incompatible = self._check_finish_profile(profile, config)
+        if incompatible:
+            return {"ok": False, "failure_code": incompatible, "status": "blocked", "will_publish": False}
+        if not (autoejection["retained_on_bed"] or
+                (autoejection.get("can_run_test") and autoejection.get("native_gcode_patch"))):
             return {
                 "ok": False,
                 "tool": "printer.bambu.autoejection_patch",
@@ -3484,6 +3750,8 @@ class PrinterDeviceBridgeManager:
         effective_position = str(position or native_params.get("push_direction") or "center")
         patcher = BambuGcodeAutoejectionPatcher(
             output_dir=self.artifact_root / "bambu_autoejection",
+            post_print_action=config.finish_action,
+            bed_cooldown_c=config.ejection_bed_c,
             z_push_offset_mm=float(native_params.get("z_push_offset_mm") or 15.0),
             push_lane_offset_mm=float(native_params.get("push_lane_offset_mm") or 30.0),
             sweep_feedrate_mm_min=int(native_params.get("push_speed_mm_min") or 6000),
@@ -3491,7 +3759,9 @@ class PrinterDeviceBridgeManager:
             sweep_z_mm=float(native_params.get("sweep_z_mm") or 1.0),
             full_bed_sweep_feedrate_mm_min=int(native_params.get("sweep_speed_mm_min") or 6000),
         )
-        if validate_only:
+        if config.finish_action == "default":
+            result = self._unmodified_finish(source_path, plate_id, validate_only)
+        elif validate_only:
             result = patcher.validate_artifact(
                 source_path=source_path,
                 specimen_id=specimen_id,
@@ -3538,7 +3808,7 @@ class PrinterDeviceBridgeManager:
         """Create an ejection-only project file from a real Bambu sliced artifact."""
         profile, reason = self.fleet_selection()
         selected_printer = self._selected_printer_payload(profile, reason)
-        if profile.provider != "bambulab_x2d":
+        if profile.protocol != LAN:
             return {
                 "ok": False,
                 "tool": "printer.bambu.ejection_only_patch",
@@ -3636,7 +3906,7 @@ class PrinterDeviceBridgeManager:
         """Build a standalone Bambu ejection validation artifact without publishing."""
         profile, reason = self.fleet_selection()
         selected_printer = self._selected_printer_payload(profile, reason)
-        if profile.provider != "bambulab_x2d":
+        if profile.protocol != LAN:
             return {
                 "ok": False,
                 "tool": "printer.bambu.autoejection_standalone",
@@ -3705,7 +3975,7 @@ class PrinterDeviceBridgeManager:
         """Build a full-bed sweep validation artifact without publishing."""
         profile, reason = self.fleet_selection()
         selected_printer = self._selected_printer_payload(profile, reason)
-        if profile.provider != "bambulab_x2d":
+        if profile.protocol != LAN:
             return {
                 "ok": False,
                 "tool": "printer.bambu.autoejection_sweep_test",
@@ -3765,13 +4035,13 @@ class PrinterDeviceBridgeManager:
         if _as_bool(payload.get("health_only"), False) or self._should_use_bambu_ejection_only_project_file(payload):
             return {"ok": True, "enabled": False}
         try:
-            policy = load_priority(path=self.memory_root / "bambu_material_priority.json")
+            policy = load_priority(path=self.profile_root() / "bambu_material_priority.json")
             if not policy["enabled"]:
                 return {"ok": True, "enabled": False}
             experiment = payload.get("experiment_spec") if isinstance(payload.get("experiment_spec"), dict) else {}
             material = experiment.get("material") or payload.get("material") or print_payload.get("material")
             if not material:
-                material = load_prusa_print_profile(self.memory_root / "prusa_print_profile.json")["material"]
+                material = load_print_profile(self.profile_root() / "printer_profile.json")["material"]
             if normalized_report is None:
                 profile, _reason = self._select_profile(payload)
                 raw = BambuConnectionMemory(profile.connection_memory_path).load()
@@ -3786,13 +4056,20 @@ class PrinterDeviceBridgeManager:
 
     def prepare(self, payload: dict[str, Any]) -> dict[str, Any]:
         normalized = dict(payload or {})
+        from experiments.support_free import verify_request
+        verify_request(normalized)
         profile, reason = self._select_profile(normalized)
+        spec = normalized.get("experiment_spec") if isinstance(normalized.get("experiment_spec"), dict) else {}
+        # A lost or malformed top-level flag must not turn this into a full print.
+        markers = (normalized, normalized.get("print"), spec, spec.get("print"), spec.get("constraints"))
+        if any(isinstance(row, dict) and row.get("existing_specimen", False) is not False for row in markers):
+            return self.for_profile(profile)._prepare_existing_specimen(profile, normalized, reason)
         try:
             placement = placement_from_payload(normalized)
         except ValueError as exc:
             return {"ok": False, "status": "blocked", "failure_code": "SPECIMEN_PLACEMENT_INVALID", "message": str(exc)}
         if placement["mode"] != "auto":
-            if profile.provider != "bambulab_x2d":
+            if profile.protocol != LAN:
                 return {"ok": False, "status": "blocked", "failure_code": "SPECIMEN_PLACEMENT_PROVIDER_UNSUPPORTED"}
             existing_artifact = self._bambu_sliced_artifact_path(normalized)
             if existing_artifact is not None:
@@ -3800,31 +4077,90 @@ class PrinterDeviceBridgeManager:
                 if not check["ok"]:
                     return {"ok": False, "status": "blocked", "failure_code": check["failure_code"],
                             "placement_validation": check, "will_publish": False, "start_enabled": False}
-        if profile.provider == "bambulab_x2d":
-            return self._prepare_bambu(profile, normalized, selection_reason=reason)
-        return self._prepare_non_bambu(profile, normalized, selection_reason=reason)
+        adapter_for(profile.protocol)
+        scoped = self.for_profile(profile)
+        # Admission itself checks readiness inside printer_run_scope. This
+        # read-only poll does not carry (or consume) a run's print settings.
+        reviewed = None if normalized.get("health_only") is True else _PRINTER_RUN.get()
+        if reviewed:
+            run_id, target, options, finish = reviewed
+            if normalized.get("run_id") != run_id or profile.profile_id != target or profile.protocol != LAN:
+                raise ValueError("Printer differs from the reviewed run target")
+            if options and self._bambu_sliced_artifact_path(normalized):
+                raise ValueError("Reviewed slicer settings require a fresh slice")
+            scoped._run_profile = options
+            if finish:
+                config = AutoEjectionConfig.from_dict({**scoped.autoejection_config().to_dict(), **finish})
+                no_body = (self._test_mode_installed_printer_check(normalized)
+                           or self._explicit_bambu_ejection_only_project_file_requested(normalized))
+                if no_body and (config.finish_action != "auto_eject" or config.ejection_bed_c != 40):
+                    raise ValueError("Ejection-only paths cannot apply that finish")
+                if config.enabled and not scoped._should_patch_bambu_native_autoejection_for_prepare(normalized, config):
+                    raise ValueError("The existing print plan does not allow native ejection")
+                scoped._run_finish = config
+        return scoped._prepare_bambu(profile, normalized, selection_reason=reason)
+
+    def _prepare_existing_specimen(self, profile, payload, reason):
+        """Authorize only the no-body cold park, never the regular slicing path."""
+        blocked = dict(ok=False, status="blocked", published=False, will_publish=False, start_enabled=False)
+        reviewed = _PRINTER_RUN.get()
+        binding = getattr(self, "_dispatch_binding", None) or {}
+        action = binding.get("action") or {}
+        if (not reviewed or not profile.verified or profile.protocol != LAN
+                or not payload.get("run_id") or not payload.get("specimen_id")
+                or payload.get("printer_profile_id") != profile.profile_id
+                or binding.get("printer_profile_id") != profile.profile_id
+                or action.get("stage") != "spc" or action.get("operation") != "print"
+                or action.get("run_id") != payload["run_id"] or action.get("specimen_id") != payload["specimen_id"]
+                or reviewed[:3] != (payload["run_id"], profile.profile_id, {})
+                or reviewed[3] not in ({"post_print_action": "lower_bed"},
+                                       {"post_print_action": "lower_bed", "ejection_bed_c": 40})):
+            return {**blocked, "failure_code": "BAMBU_EXISTING_SPECIMEN_REVIEW_REQUIRED"}
+        request = payload.get("print") or {}
+        spec = payload.get("experiment_spec") or {}
+        forbidden = (
+            "test_printer_path", "test_printer_transport", "allow_test_printer_live", "use_ejection_only_project_file",
+            "allow_ejection", "enable_full_bed_sweep", "ejection_bed_c", "post_print_action",
+            "stop_after_start", "stop_requested", "safe_stop_requested", "emergency_stop_requested",
+            "bed_leveling", "flow_cali", "vibration_cali", "layer_inspect", "timelapse", "use_ams", "ams_mapping",
+            "bambu_remote_path", "remote_path", "public_base_url", "bambu_public_base_url", "server_port",
+            "subtask_name", "skip_ftps_probe", "health_only", "status_only", "read_only_probe",
+        )
+        sources = (payload, request, spec, spec.get("print") or {}, spec.get("constraints") or {})
+        ejections = (payload.get("ejection") or {}, spec.get("ejection") or {})
+        if (not all(isinstance(row, dict) for row in (*sources, *ejections))
+                or payload.get("existing_specimen") is not True
+                or any(row.get("existing_specimen", True) is not True for row in sources)
+                or spec.get("specimen_id", payload["specimen_id"]) != payload["specimen_id"]
+                or payload.get("runtime_mode") != "live" or payload.get("execution_policy_mode", "execute") != "execute"
+                or not self._should_publish_bambu_start(payload)
+                or not all(request.get(k) is True for k in ("start_immediately", "physical_intent", "confirm_physical_print"))
+                or self._bambu_sliced_artifact_path(payload) or self._bambu_artifact_url(payload)
+                or any(source.get(key) for source in (*sources, *ejections) for key in forbidden)
+                or any(source.get("plate_id", 1) != 1 for source in sources)
+                or any(source.get("enabled") for source in ejections)):
+            return {**blocked, "failure_code": "BAMBU_EXISTING_SPECIMEN_REQUEST_INVALID"}
+        self._run_finish = AutoEjectionConfig.from_dict(reviewed[3])
+        blocker = self._check_finish_profile(profile, self._run_finish)
+        if blocker:
+            return {**blocked, "failure_code": blocker}
+        return self._prepare_bambu(profile, {**payload, "force_mqtt_refresh": True}, selection_reason=reason)
 
     def health(self, payload: dict[str, Any]) -> dict[str, Any]:
         normalized = dict(payload or {})
         profile, reason = self._select_profile(normalized)
-        if profile.provider == "bambulab_x2d":
-            result = self._prepare_bambu(profile, {**normalized, "health_only": True}, selection_reason=reason)
-            return {
-                "ok": bool(result.get("ok")),
-                "state": result.get("status", "unknown"),
-                "provider": profile.provider,
-                "selected_printer": result.get("selected_printer", {}),
-                "device_screen": result.get("device_screen", {}),
-                "failure_code": result.get("failure_code", ""),
-                "requires_connection_info": bool(result.get("requires_connection_info", False)),
-                **{key: result.get(key) for key in ('physical_transport', 'mqtt_snapshot', 'device_error',
-                    'error_fields_observed', 'observed_job_id', 'observed_job_state', 'device_identity')},
-            }
+        adapter_for(profile.protocol)
+        result = self.for_profile(profile)._prepare_bambu(profile, {**normalized, "health_only": True}, selection_reason=reason)
         return {
-            "ok": True,
-            "state": "SELECTED_NON_BAMBU_PROFILE",
+            "ok": bool(result.get("ok")),
+            "state": result.get("status", "unknown"),
             "provider": profile.provider,
-            "selected_printer": self._selected_printer_payload(profile, reason),
+            "selected_printer": result.get("selected_printer", {}),
+            "device_screen": result.get("device_screen", {}),
+            "failure_code": result.get("failure_code", ""),
+            "requires_connection_info": bool(result.get("requires_connection_info", False)),
+            **{key: result.get(key) for key in ('physical_transport', 'mqtt_snapshot', 'device_error',
+                'error_fields_observed', 'observed_job_id', 'observed_job_file_name', 'observed_job_state', 'device_identity')},
         }
 
     def video_status(self, payload: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -3833,7 +4169,7 @@ class PrinterDeviceBridgeManager:
         profile, reason = self._select_profile(normalized)
         result = self._base_result(profile, {"runtime_mode": "live", **normalized}, selection_reason=reason)
         result["tool"] = "printer.bambu.video_status"
-        if profile.provider != "bambulab_x2d":
+        if profile.protocol != LAN:
             result.update(
                 {
                     "ok": False,
@@ -3906,32 +4242,10 @@ class PrinterDeviceBridgeManager:
     def _select_profile(self, payload: dict[str, Any]) -> tuple[PrinterProfile, str]:
         requested = str(payload.get("printer_profile_id") or "").strip()
         if requested:
-            return self.config.profile(requested), "explicit_profile_id"
-        hinted = " ".join(
-            str(payload.get(key) or "").strip().lower()
-            for key in ("printer_provider", "provider", "printer_model", "printer_profile")
-            if payload.get(key)
-        )
-        if hinted:
-            for profile in self.config.profiles.values():
-                needles = {
-                    profile.profile_id.lower(),
-                    profile.provider.lower(),
-                    profile.label.lower(),
-                }
-                capability_profile = str(profile.capabilities.get("printer_profile") or "").strip().lower()
-                if capability_profile:
-                    needles.add(capability_profile)
-                if any(needle and needle in hinted for needle in needles):
-                    return profile, "explicit_profile_hint"
-            if "prusa" in hinted:
-                for profile in self.config.profiles.values():
-                    if profile.provider == "prusa_mk4s":
-                        return profile, "explicit_profile_hint"
-            if "bambu" in hinted or "x2d" in hinted:
-                for profile in self.config.profiles.values():
-                    if profile.provider == "bambulab_x2d":
-                        return profile, "explicit_profile_hint"
+            profile = self.config.profile(requested)
+            if not profile.enabled or (getattr(self, "_bound_profile", None) and self._bound_profile.profile_id != requested):
+                raise ValueError("Disabled or conflicting printer")
+            return profile, "explicit_profile_id"
         return self.fleet_selection()
 
     def _selected_printer_payload(self, profile: PrinterProfile, reason: str) -> dict[str, Any]:
@@ -3956,21 +4270,6 @@ class PrinterDeviceBridgeManager:
             "created_at": _utc_now(),
         }
 
-    def _prepare_non_bambu(self, profile: PrinterProfile, payload: dict[str, Any], *, selection_reason: str) -> dict[str, Any]:
-        result = self._base_result(profile, payload, selection_reason=selection_reason)
-        result.update(
-            {
-                "status": "selected_non_bambu_profile",
-                "message": "Selected printer profile is handled by its vendor adapter.",
-                "device_screen": self._device_screen_payload(
-                    profile=profile,
-                    connection={"mqtt": "not_applicable", "video": "not_applicable", "transfer": "unknown"},
-                    job_source="none",
-                ),
-            }
-        )
-        return result
-
     def _prepare_bambu(self, profile: PrinterProfile, payload: dict[str, Any], *, selection_reason: str) -> dict[str, Any]:
         mode = str(payload.get("runtime_mode") or self.config.mode or "test").lower()
         installed_printer_test = self._test_mode_installed_printer_check(payload)
@@ -3982,10 +4281,17 @@ class PrinterDeviceBridgeManager:
         skip_ftps_probe = health_only or _as_bool(payload.get("skip_ftps_probe"), False)
         physical_transport = mode == "live" or self._test_mode_real_transport_requested(payload)
         result = self._base_result(profile, payload, selection_reason=selection_reason)
-        result["autoejection"] = self.autoejection_status()
         result["physical_transport"] = bool(physical_transport)
-        if not health_only and str(payload.get("execution_policy_mode") or "").strip().lower() == "preflight_only":
-            return self._prepare_bambu_no_actuation_preflight(profile, payload, result)
+        preflight = str(payload.get("execution_policy_mode") or "").strip().lower() == "preflight_only"
+        # Telemetry and simulation never use a saved physical finish routine.
+        if not health_only and (physical_transport or preflight):
+            finish = self.autoejection_config()
+            result["autoejection"] = finish.status_payload()
+            if payload.get("existing_specimen") is not True:
+                # These are paths to manual ejection templates, never outputs of a supplied pickup.
+                result["autoejection"]["runtime_paths"] = self.autoejection_memory().runtime_paths()
+            if preflight:
+                return self._prepare_bambu_no_actuation_preflight(profile, payload, result, finish)
         if mode != "live" and not physical_transport:
             # A virtual invocation must not inherit physical configuration gates.
             # This is simulation evidence only; live paths retain every gate.
@@ -3997,6 +4303,15 @@ class PrinterDeviceBridgeManager:
             result.update(
                 {
                     "status": "VIRTUAL_BAMBU_READY",
+                    "printer_path": "virtual_bridge",
+                    "operator_messages": ["Simulation only: no slicing, transfer or physical print."],
+                    "print_result": {"status": "virtual_finished", "published": False},
+                    "ejection_result": {"simulated": True, "physical_actuation": False},
+                    "printer_transport": {"transport": "virtual"},
+                    "slicer_settings": {"printer_profile": (payload.get("experiment_spec") or {}).get("printer_profile")},
+                    "slicer_result": {"status": "not_run"},
+                    "sliced_path": "",
+                    "gcode_validation": {"status": "not_run"},
                     "preprint_gate": self._preprint_gate("virtual"),
                     "device_screen": self._device_screen_payload(
                         profile=profile,
@@ -4030,6 +4345,12 @@ class PrinterDeviceBridgeManager:
             if not value
         ]
         if missing:
+            if health_only:
+                # Keep the disconnected status panel's optional finish details.
+                try:
+                    result["autoejection"] = self.autoejection_status()
+                except ValueError:
+                    pass
             result.update(
                 {
                     "ok": False,
@@ -4100,6 +4421,7 @@ class PrinterDeviceBridgeManager:
                     connection.get('host'), connection.get('serial')], sort_keys=True).encode()).hexdigest(),
                 "error_fields_observed": any(error not in (None, "") for error in errors),
                 "observed_job_id": str((normalized_report.get('job') or {}).get('task_id') or ''),
+                "observed_job_file_name": str((normalized_report.get('job') or {}).get('file_name') or ''),
                 "observed_job_state": str(normalized_report.get('state') or 'UNKNOWN'),
                 "device_screen": self._device_screen_payload(
                     profile=profile,
@@ -4110,7 +4432,23 @@ class PrinterDeviceBridgeManager:
                 "preprint_gate": self._preprint_gate("not_checked", blockers=[]),
             })
             return result
-        material_selection = self.resolve_material_selection(payload, normalized_report=normalized_report)
+        park_only = payload.get("existing_specimen") is True
+        print_payload = payload.get("print") if isinstance(payload.get("print"), dict) else {}
+        # Earlier supplied-specimen requests did not carry the transport hint.
+        # Default to the same HTTP project_file path as the current agent.
+        prefer_http_artifact = _as_bool(
+            payload.get("prefer_http_artifact", print_payload.get("prefer_http_artifact")), park_only,
+        )
+        http_park = park_only and prefer_http_artifact
+        if http_park:
+            skip_ftps_probe = True
+        if park_only:
+            result.update(existing_specimen=True, published=False, will_publish=False, start_enabled=False)
+            blocker = self._existing_specimen_motion_blocker(profile, mqtt_snapshot)
+            if blocker:
+                return {**result, "ok": False, "status": "blocked", "failure_code": blocker}
+        material_selection = ({"ok": True, "enabled": False} if park_only else
+                              self.resolve_material_selection(payload, normalized_report=normalized_report))
         if not material_selection["ok"]:
             known_artifact = self._bambu_sliced_artifact_path(payload) or self._bambu_artifact_url(payload)
             if known_artifact:
@@ -4127,7 +4465,8 @@ class PrinterDeviceBridgeManager:
                     "storage": "not_checked",
                     "status": "skipped",
                     "failure_code": "",
-                    "skip_reason": "status_only" if payload.get("status_only") else "installed_printer_communication_test",
+                    "skip_reason": ("http_artifact" if http_park else
+                                    "status_only" if payload.get("status_only") else "installed_printer_communication_test"),
                     "checked_at": _utc_now(),
                 }
             else:
@@ -4136,10 +4475,10 @@ class PrinterDeviceBridgeManager:
                     username=str(connection.get("username") or self.config.mqtt.username),
                     access_code=str(raw_auth.get("access_code") or ""),
                     timeout_sec=self.config.mqtt.timeout_sec,
-                    write_probe=not health_only,
+                    write_probe=not health_only and not payload.get("read_only_probe"),
                 )
                 if (
-                    not health_only
+                    not health_only and not payload.get("read_only_probe")
                     and not ftps_probe.get("ok")
                     and ftps_probe.get("read_ok")
                     and str(ftps_probe.get("failure_code") or "") == "BAMBU_FTPS_WRITE_FAILED"
@@ -4188,11 +4527,6 @@ class PrinterDeviceBridgeManager:
         upload_result: dict[str, Any] = {}
         artifact_path = self._bambu_sliced_artifact_path(payload)
         artifact_url = self._bambu_artifact_url(payload)
-        print_payload = payload.get("print") if isinstance(payload.get("print"), dict) else {}
-        prefer_http_artifact = _as_bool(
-            payload.get("prefer_http_artifact", print_payload.get("prefer_http_artifact")),
-            False,
-        )
         plate_id = payload.get("plate_id") or print_payload.get("plate_id") or 1
         artifact_plate_validation: dict[str, Any] = {}
         autoejection_patch: dict[str, Any] = {}
@@ -4204,10 +4538,21 @@ class PrinterDeviceBridgeManager:
         wants_upload = self._wants_bambu_upload(payload)
         slicer_result: dict[str, Any] = {}
         http_artifact_route: dict[str, Any] = {}
-        if not artifact_path and wants_upload and not health_only:
+        if park_only:
+            autoejection_patch = self._patch_bambu_native_autoejection_for_prepare(
+                artifact_path=None, payload=payload, plate_id=plate_id, finish=finish,
+                home_before_lower=(normalized_report["diagnostics"]["home_flag"] & 7) == 0,
+            )
+            if not autoejection_patch.get("ok"):
+                return {**result, "ok": False, "status": "blocked", "failure_code": autoejection_patch["failure_code"]}
+            artifact_path = Path(autoejection_patch["patched_artifact_path"])
+            expected_artifact_sha256 = autoejection_patch["patched_sha256"]
+            artifact_url = ""
+            payload = {**payload, "subtask_name": artifact_path.name.removesuffix(".gcode.3mf")}
+        elif not artifact_path and wants_upload and not health_only:
             source_path = self._bambu_source_path(payload)
             if source_path:
-                slicer_result = BambuStudioSlicerRunner(self.config.slicer, repo_root=self.repo_root, paths=self.paths).slice(
+                slicer_result = self.slicer_runner().slice(
                     source_path=source_path,
                     experiment_spec=payload.get('experiment_spec'),
                     specimen_placement=placement_from_payload(payload),
@@ -4230,13 +4575,18 @@ class PrinterDeviceBridgeManager:
                     gate_ready = False
                     gate_state = "blocked"
                     failure_code = str(slicer_result.get("failure_code") or "BAMBU_STUDIO_SLICE_FAILED")
-        if artifact_path and not health_only and self._should_patch_bambu_native_autoejection_for_prepare(payload):
+        if not park_only and artifact_path and not health_only and (
+            finish.post_print_action or self._should_patch_bambu_native_autoejection_for_prepare(payload, finish)
+        ):
             autoejection_patch = self._patch_bambu_native_autoejection_for_prepare(
                 artifact_path=artifact_path,
                 payload=payload,
                 plate_id=int(plate_id),
+                finish=finish,
             )
             if autoejection_patch.get("ok") and autoejection_patch.get("patched_artifact_path"):
+                # Only transfer the validated bytes, never reuse a caller's previous URL.
+                artifact_url = ""
                 artifact_path = Path(str(autoejection_patch.get("patched_artifact_path")))
                 expected_artifact_sha256 = str(autoejection_patch.get("patched_sha256") or "")
                 ejection_only_project_file = bool(autoejection_patch.get("schema") == "bambu_ejection_only_project_file.v1")
@@ -4245,6 +4595,26 @@ class PrinterDeviceBridgeManager:
                 gate_ready = False
                 gate_state = "blocked"
                 failure_code = str(autoejection_patch.get("failure_code") or "BAMBU_NATIVE_AUTOEJECTION_PATCH_FAILED")
+        retained_trial = None
+        if not park_only and not health_only and wants_upload:
+            from experiments import support_free
+            if support_free.matches(payload.get("experiment_spec")):
+                if not slicer_result.get("ok"):
+                    return {**result, "ok": False, "status": "blocked", "failure_code": failure_code or "SUPPORT_FREE_TRIAL_INVALID",
+                            "slicer_result": slicer_result, "will_publish": False, "published": False, "start_enabled": False}
+                try:
+                    budget = support_free.duration(slicer_result, payload["experiment_spec"])
+                    if (budget["max_print_time_min"] is not None
+                            and budget["estimated_print_time_sec"] > budget["max_print_time_min"] * 60):
+                        return {**result, "ok": False, "status": "blocked", "failure_code": "PRINT_TIME_BUDGET_EXCEEDED",
+                                "message": f'The slice needs {budget["estimated_print_time_sec"]/60:.1f} min. The plan allows {budget["max_print_time_min"]} min.',
+                                "slicer_result": slicer_result, "print_duration": budget,
+                                "will_publish": False, "published": False, "start_enabled": False}
+                    retained_trial = support_free.verify_finish(slicer_result, autoejection_patch, payload["experiment_spec"], artifact_path)
+                    retained_trial.update(budget)
+                except (ValueError, OSError, KeyError, TypeError, zipfile.BadZipFile) as exc:
+                    return {**result, "ok": False, "status": "blocked", "failure_code": "SUPPORT_FREE_FINISH_INVALID",
+                            "error": str(exc), "will_publish": False, "published": False, "start_enabled": False}
         if artifact_path and not health_only:
             artifact_plate_validation = validate_bambu_project_file_local_artifact(artifact_path, plate_id=plate_id)
             if not artifact_plate_validation.get("ok"):
@@ -4269,6 +4639,10 @@ class PrinterDeviceBridgeManager:
                 plate_id=int(plate_id),
                 expected_artifact_sha256=expected_artifact_sha256,
             )
+            if http_park and not (http_artifact_route.get("ok")
+                                  and _is_http_artifact_url(http_artifact_route.get("artifact_url", ""))):
+                return {**result, "ok": False, "status": "blocked",
+                        "failure_code": http_artifact_route.get("failure_code") or "BAMBU_HTTP_ARTIFACT_ROUTE_FAILED"}
             if http_artifact_route.get("ok"):
                 artifact_url = str(http_artifact_route.get("artifact_url") or "")
             elif wants_upload:
@@ -4289,6 +4663,9 @@ class PrinterDeviceBridgeManager:
                     artifact_integrity_validation.get("failure_code") or "BAMBU_ARTIFACT_SHA256_MISMATCH"
                 )
         if gate_ready and artifact_path and not health_only and not (prefer_http_artifact and artifact_url):
+            if not self._bound_printer_still_ready():
+                return {**result, "ok": False, "status": "blocked", "failure_code": "PRINTER_READINESS_CHANGED",
+                        "published": False, "will_publish": False, "start_enabled": False}
             upload_result = self.ftps_client.upload_file(
                 local_path=artifact_path,
                 remote_path=self._bambu_remote_artifact_path(
@@ -4368,6 +4745,10 @@ class PrinterDeviceBridgeManager:
             failure_code = ""
         print_result: dict[str, Any] = {}
         ejection_result: dict[str, Any] = {}
+        if park_only and upload_result.get("ok"):
+            upload_result["filename"] = artifact_path.name
+            if upload_result.get("sha256") != expected_artifact_sha256:
+                return {**result, "ok": False, "status": "blocked", "failure_code": "BAMBU_ARTIFACT_SHA256_MISMATCH"}
         if self._should_publish_bambu_start(payload) and not health_only:
             uploaded_artifact = upload_result.get("artifact") if isinstance(upload_result.get("artifact"), dict) else {}
             start_integrity_path = (
@@ -4387,6 +4768,14 @@ class PrinterDeviceBridgeManager:
                 local_artifact_path=start_integrity_path,
                 expected_artifact_sha256=str(upload_result.get("sha256") or expected_artifact_sha256),
             )
+            if park_only:
+                result.update(published=bool(print_result.get("published")), will_publish=bool(print_result.get("will_publish")))
+            if print_result.get("published") and not ejection_only_project_file:
+                print_result.update(self._finish_receipt(autoejection_patch))
+                if retained_trial:
+                    print_result.update(support_free_trial=retained_trial, print_body_skipped=False)
+                if print_result.get("post_print_action") in {"default", "lower_bed"}:
+                    ejection_result = {"status": "not_requested", "actuation_performed": False}
             stop_after_start_requested = self._should_stop_after_bambu_start(payload) and not ejection_only_project_file
             post_publish_state = str(print_result.get("post_publish_status", {}).get("status") or "")
             post_publish_observed = post_publish_state in {"running", "completed"}
@@ -4564,6 +4953,7 @@ class PrinterDeviceBridgeManager:
         profile: PrinterProfile,
         payload: dict[str, Any],
         result: dict[str, Any],
+        finish: AutoEjectionConfig,
     ) -> dict[str, Any]:
         """Build and validate the exact print artifact without touching the printer network."""
         print_payload = payload.get("print") if isinstance(payload.get("print"), dict) else {}
@@ -4586,7 +4976,7 @@ class PrinterDeviceBridgeManager:
                         "start_command_published": False,
                     },
                 }
-            slicer_result = BambuStudioSlicerRunner(self.config.slicer, repo_root=self.repo_root, paths=self.paths).slice(
+            slicer_result = self.slicer_runner().slice(
                 source_path=source_path,
                 experiment_spec=payload.get('experiment_spec'),
                 specimen_placement=placement_from_payload(payload),
@@ -4620,19 +5010,7 @@ class PrinterDeviceBridgeManager:
             artifact_path = Path(str(slicer_result["sliced_artifact_path"]))
 
         patch_result = self._patch_bambu_native_autoejection_for_prepare(
-            artifact_path=artifact_path,
-            payload={
-                **payload,
-                "test_printer_path": "physical_print",
-                "ejection": {
-                    **(payload.get("ejection") if isinstance(payload.get("ejection"), dict) else {}),
-                    "enabled": True,
-                    "allow_ejection": True,
-                    "use_ejection_only_project_file": False,
-                },
-                "print": {**print_payload, "use_ejection_only_project_file": False},
-            },
-            plate_id=plate_id,
+            artifact_path=artifact_path, payload=payload, plate_id=plate_id, finish=finish,
         )
         patched_path = Path(str(patch_result.get("patched_artifact_path") or ""))
         validation = (
@@ -4680,12 +5058,14 @@ class PrinterDeviceBridgeManager:
             "autoejection_patch": patch_result,
             "print_result": {
                 "status": "preflight_only",
+                **self._finish_receipt(patch_result),
                 "published": False,
                 "upload_performed": False,
                 "start_command_published": False,
             },
             "ejection_result": {
-                "status": "embedded_not_executed" if ready else "blocked",
+                "status": ("embedded_not_executed" if patch_result.get("post_print_action") == "auto_eject"
+                           else "not_requested") if ready else "blocked",
                 "actuation_performed": False,
             },
             "printer_preflight": preflight,
@@ -4747,7 +5127,9 @@ class PrinterDeviceBridgeManager:
         mode = str(payload.get("print_mode") or print_payload.get("mode") or "").strip().lower()
         return mode in {"live", "actual", "physical", "real_print", "실제 출력"}
 
-    def _should_patch_bambu_native_autoejection_for_prepare(self, payload: dict[str, Any]) -> bool:
+    def _should_patch_bambu_native_autoejection_for_prepare(
+        self, payload: dict[str, Any], config: AutoEjectionConfig | None = None,
+    ) -> bool:
         ejection_payload = payload.get("ejection") if isinstance(payload.get("ejection"), dict) else {}
         print_payload = payload.get("print") if isinstance(payload.get("print"), dict) else {}
         requested = bool(
@@ -4758,8 +5140,8 @@ class PrinterDeviceBridgeManager:
         )
         if not requested:
             return False
-        config = self.autoejection_config().status_payload()
-        return bool(config.get("native_gcode_patch"))
+        status = (config or self.autoejection_config()).status_payload()
+        return bool(status.get("native_gcode_patch") and not status.get("retained_on_bed"))
 
     def _explicit_bambu_ejection_only_project_file_requested(self, payload: dict[str, Any]) -> bool:
         ejection_payload = payload.get("ejection") if isinstance(payload.get("ejection"), dict) else {}
@@ -4787,11 +5169,32 @@ class PrinterDeviceBridgeManager:
     def _patch_bambu_native_autoejection_for_prepare(
         self,
         *,
-        artifact_path: Path,
+        artifact_path: Path | None,
         payload: dict[str, Any],
         plate_id: int,
+        finish: AutoEjectionConfig | None = None,
+        home_before_lower: bool | None = None,
     ) -> dict[str, Any]:
+        finish = finish or self.autoejection_config()
+        if artifact_path is None:
+            if (payload.get("existing_specimen") is not True or finish is not getattr(self, "_run_finish", None)
+                    or finish.finish_action != "lower_bed" or type(home_before_lower) is not bool):
+                return {"ok": False, "status": "blocked", "failure_code": "BAMBU_X2D_PARK_POLICY_MISMATCH"}
+            patcher = BambuGcodeAutoejectionPatcher(
+                self.artifact_root / "bambu_autoejection", post_print_action=finish.finish_action)
+            return patcher.build_ejection_only_from_sliced_artifact(
+                None, specimen_id=payload["specimen_id"], plate_id=plate_id, home_before_lower=home_before_lower)
         ejection_payload = payload.get("ejection") if isinstance(payload.get("ejection"), dict) else {}
+        no_body = self._test_mode_installed_printer_check(payload) or self._explicit_bambu_ejection_only_project_file_requested(payload)
+        if no_body and not self._should_use_bambu_ejection_only_project_file(payload):
+            return {"ok": False, "status": "blocked", "failure_code": "BAMBU_EJECTION_ONLY_NOT_CONFIGURED"}
+        if not no_body and finish.finish_action != "lower_bed" and (
+            finish.finish_action == "default" or not self._should_patch_bambu_native_autoejection_for_prepare(payload, finish)
+        ):
+            finish = AutoEjectionConfig.from_dict({"post_print_action": "default"})
+        if finish.finish_action == "default":
+            return self.patch_bambu_autoejection_artifact(
+                source_path=artifact_path, plate_id=plate_id, finish_config=finish, run_id=str(payload.get("run_id") or ""))
         source_bounds = self._bambu_actual_artifact_object_bounds(artifact_path=artifact_path, plate_id=plate_id)
         if not source_bounds.get("ok"):
             return {
@@ -4803,7 +5206,7 @@ class PrinterDeviceBridgeManager:
                 "will_publish": False,
                 "start_enabled": False,
             }
-        if self._should_use_bambu_ejection_only_project_file(payload):
+        if no_body:
             return self.patch_bambu_ejection_only_artifact(
                 source_path=artifact_path,
                 specimen_id=str(payload.get("specimen_id") or ejection_payload.get("specimen_id") or "bambu-specimen"),
@@ -4818,6 +5221,7 @@ class PrinterDeviceBridgeManager:
             )
         return self.patch_bambu_autoejection_artifact(
             source_path=artifact_path,
+            finish_config=finish,
             specimen_id=str(payload.get("specimen_id") or ejection_payload.get("specimen_id") or "bambu-specimen"),
             position=str(ejection_payload.get("position") or ejection_payload.get("push_direction") or ""),
             plate_id=int(plate_id),
@@ -4872,6 +5276,10 @@ class PrinterDeviceBridgeManager:
                 "tool": "printer.bambu.http_artifact_route",
                 "artifact_plate_validation": validation,
             }
+        public_base = self._bambu_http_public_base_url(payload, printer_host=str(connection.get("host") or ""))
+        if not public_base:
+            return {"ok": False, "tool": "printer.bambu.http_artifact_route",
+                    "failure_code": "BAMBU_HTTP_ARTIFACT_ROUTE_FAILED"}
         token = uuid.uuid4().hex
         filename = self._safe_bambu_http_filename(source)
         export_path = (self.artifact_root / "bambu_http_exports" / token / filename).resolve()
@@ -4881,8 +5289,18 @@ class PrinterDeviceBridgeManager:
         if manifest_source.exists() and manifest_source.is_file():
             shutil.copy2(manifest_source, Path(f"{export_path}.manifest.json"))
         data = export_path.read_bytes()
-        public_base = self._bambu_http_public_base_url(payload, printer_host=str(connection.get("host") or ""))
         artifact_url = f"{public_base}/printer-artifacts/bambu/{token}/{quote(filename, safe='')}"
+        digest = hashlib.sha256(data).hexdigest()
+        if digest != integrity_validation["actual_sha256"]:
+            return {"ok": False, "failure_code": "BAMBU_HTTP_EXPORT_CHANGED"}
+        from .artifact_delivery import refresh
+        automatic = (
+            (payload.get("runtime_mode") == "live" or self._test_mode_real_transport_requested(payload))
+            and not self._explicit_bambu_public_base_url(payload)
+        )
+        self.bind_finish_export(export_path, artifact_url, plate_id, digest, automatic=automatic)
+        if automatic and (error := refresh(self, artifact_url, plate_id)):
+            return {"ok": False, "printer_fetch_ready": False, "failure_code": error, "will_publish": False}
         return {
             "ok": True,
             "tool": "printer.bambu.http_artifact_route",
@@ -4894,7 +5312,7 @@ class PrinterDeviceBridgeManager:
                 "export_path": str(export_path),
                 "filename": filename,
                 "size_bytes": len(data),
-                "sha256": hashlib.sha256(data).hexdigest(),
+                "sha256": digest,
             },
             "artifact_plate_validation": validation,
             "artifact_integrity_validation": integrity_validation,
@@ -4942,9 +5360,10 @@ class PrinterDeviceBridgeManager:
             "matches_expected_sha256": matches,
         }
 
-    def _bambu_http_public_base_url(self, payload: dict[str, Any], *, printer_host: str) -> str:
+    @staticmethod
+    def _explicit_bambu_public_base_url(payload: dict[str, Any]) -> str:
         print_payload = payload.get("print") if isinstance(payload.get("print"), dict) else {}
-        raw = str(
+        return str(
             payload.get("public_base_url")
             or payload.get("bambu_public_base_url")
             or print_payload.get("public_base_url")
@@ -4953,6 +5372,10 @@ class PrinterDeviceBridgeManager:
             or os.environ.get("ATR_PUBLIC_BASE_URL")
             or ""
         ).strip().rstrip("/")
+
+    def _bambu_http_public_base_url(self, payload: dict[str, Any], *, printer_host: str) -> str:
+        raw = self._explicit_bambu_public_base_url(payload)
+        print_payload = payload.get("print") if isinstance(payload.get("print"), dict) else {}
         if raw:
             parsed = urlparse(raw)
             if parsed.scheme in {"http", "https"} and parsed.hostname and not self._host_is_loopback_or_unspecified(parsed.hostname):
@@ -4992,6 +5415,82 @@ class PrinterDeviceBridgeManager:
             return ""
         finally:
             sock.close()
+
+    def _bound_printer_still_ready(self):
+        binding = getattr(self, "_dispatch_binding", None)
+        if binding is None:
+            return True
+        from .dispatch import ready_before_effect
+        return ready_before_effect(self, binding)
+
+    @staticmethod
+    def _recent_observation(timestamp, seconds):
+        try:
+            age = datetime.now(timezone.utc) - datetime.fromisoformat(timestamp)
+            return 0 <= age.total_seconds() <= seconds
+        except (TypeError, ValueError, OverflowError):
+            return False
+
+    @staticmethod
+    def _known_park_axes(flags):
+        # Both signed DevAxis words and unsigned MQTT words occur.
+        return (type(flags) is int and -(1 << 31) <= flags < 0xFFFFFFFF
+                and flags not in (-1, 0) and (flags & 7) in (0, 7))
+
+    def supplied_motion_status(self):
+        """Show the existing dispatch decision before allocating a run. No motion authority."""
+        from .dispatch import fresh_state
+        profile = self.fleet_selection()[0]
+        status = self.health({"runtime_mode": "live", "force_mqtt_refresh": True})
+        flags = ((status.get("device_screen") or {}).get("diagnostics") or {}).get("home_flag")
+        if (not fresh_state(status, profile) or status.get("observed_job_state") not in {"IDLE", "FINISH", "FINISHED"}
+                or not self._known_park_axes(flags)):
+            return {}
+        return {"printer": profile.profile_id, "home_before_lower": (flags & 7) == 0,
+                "failure_code": self._pickup_release_blocker()}
+
+    def _pickup_release_blocker(self):
+        """Match fleet admission. A pending post-ejection release is still binding."""
+        return self.bed_clear_status()["blocking_code"]
+
+    def _standalone_park_clearance_blocker(self, profile, *, consume=False):
+        """Keep the independent empty-bed contract for standalone maintenance."""
+        clear = self.bed_clear_memory().load(require_explicit=True)
+        if (clear["printer_profile_id"] != profile.profile_id or clear["bed_clear_verified"] is not True
+                or clear["verification_method"] not in {"operator", "camera", "vision"}
+                or not self._park_observation(profile, clear, consume=consume)):
+            return "BAMBU_X2D_EMPTY_BED_UNVERIFIED"
+        return ""
+
+    def _existing_specimen_motion_blocker(self, profile, snapshot, *, previous_flags=None):
+        report = normalize_bambu_report(snapshot.get("report") or {})
+        flags = report["diagnostics"]["home_flag"]
+        if not self._fresh_park_snapshot(snapshot) or not self._known_park_axes(flags):
+            return "BAMBU_X2D_HOMING_UNVERIFIED"
+        if report["state"] not in {"IDLE", "FINISH", "FINISHED"} or self._park_device_error(report):
+            return "BAMBU_PRINTER_SAFE_STATE_NOT_VERIFIED"
+        if previous_flags is not None and (previous_flags & 7) != (flags & 7):
+            return "BAMBU_X2D_HOMING_UNVERIFIED"
+        binding = getattr(self, "_dispatch_binding", None) or {}
+        # Only fleet dispatch can bind a reviewed supplied-specimen pickup.
+        # The home flags select the program. They do not describe bed occupancy.
+        if binding.get("supplied_pickup") is True:
+            return self._pickup_release_blocker()
+        return self._standalone_park_clearance_blocker(profile, consume=previous_flags is not None)
+
+    @staticmethod
+    def _park_device_error(report):
+        health, control = report["health"], report["control"]
+        errors = (health["error"], health["err2"].get("err_code"), control["mc_print_error_code"],
+                  control["mc_error"], control["print_error"])
+        return next((str(error) for error in errors
+                     if error not in (None, "", 0, "0", "0.0", "0x0", "0x00000000")), "")
+
+    def _fresh_park_snapshot(self, snapshot):
+        from .monitoring import MqttMonitor
+        return (snapshot.get("ok") is True and snapshot.get("cache_status") == "refreshed"
+                and not snapshot.get("retained")
+                and self._recent_observation(snapshot.get("received_at"), MqttMonitor.MAX_AGE))
 
     def _publish_bambu_project_file_start(
         self,
@@ -5042,6 +5541,33 @@ class PrinterDeviceBridgeManager:
                 "remote_path": upload_result.get("remote_path", ""),
                 "artifact_integrity_validation": integrity_validation,
             }
+        if payload.get("existing_specimen") is True:
+            snapshot = self.mqtt_client.read_snapshot(
+                host=str(raw_connection.get("host") or ""), serial=str(connection.get("serial") or ""),
+                username=str(connection.get("username") or self.config.mqtt.username),
+                access_code=str(raw_auth.get("access_code") or ""), timeout_sec=self.config.mqtt.timeout_sec,
+                force_refresh=True)
+            blocker = self._existing_specimen_motion_blocker(
+                self.fleet_selection()[0], snapshot, previous_flags=normalized_report["diagnostics"]["home_flag"])
+            if blocker:
+                return {"ok": False, "status": "blocked", "failure_code": blocker,
+                        "published": False, "will_publish": False}
+        if not self._bound_printer_still_ready():
+            return {"ok": False, "status": "blocked", "failure_code": "PRINTER_READINESS_CHANGED",
+                    "published": False, "will_publish": False}
+        from .artifact_delivery import refresh
+        command = (project_file_draft.get("payload") or {}).get("print") or {}
+        plate = payload.get("plate_id") or (payload.get("print") or {}).get("plate_id") or 1
+        if error := refresh(self, command.get("url"), plate):
+            return {"ok": False, "status": "blocked", "failure_code": error, "published": False, "will_publish": False}
+        finish_watch = None
+        if payload.get("existing_specimen") is True:
+            from .monitoring import watch_park_reply
+            finish_watch = watch_park_reply(
+                self.config.mqtt, project_file_draft["payload"]["print"],
+                host=str(raw_connection.get("host") or ""), serial=str(connection.get("serial") or ""),
+                username=str(connection.get("username") or self.config.mqtt.username),
+                access_code=str(raw_auth.get("access_code") or ""))
         publish_result = self.mqtt_client.publish_project_file_command(
             host=str(raw_connection.get("host") or ""),
             serial=str(connection.get("serial") or ""),
@@ -5056,10 +5582,24 @@ class PrinterDeviceBridgeManager:
             raw_connection=raw_connection,
             raw_auth=raw_auth,
             payload=payload,
+            previous_report=normalized_report,
             expected_subtask_name=str(
                 ((project_file_draft.get("payload") or {}).get("print") or {}).get("subtask_name") or ""
             ),
         ) if publish_result.get("ok") else {}
+        # An old FINISH, broker ACK or uncorrelated controller error is not
+        # a terminal receipt. The exact reply and fresh status must agree.
+        rejection = finish_watch(wait_for_denial=(
+            publish_result.get("published") is True
+            and post_publish_status.get("unchanged_idle_job") is True
+            and post_publish_status.get("device_error") == "2705004002"
+        )) if finish_watch else None
+        if (rejection and post_publish_status.get("unchanged_idle_job") is True
+                and publish_result.get("published") is True
+                and publish_result.get("sequence_id") == rejection["sequence_id"]
+                and post_publish_status.get("device_error") == rejection["error"]
+                and post_publish_status.get("expected_subtask_name") == rejection["subtask_name"]):
+            post_publish_status["rejection"] = {**rejection, "artifact_sha256": expected_artifact_sha256}
         observed_status = str(post_publish_status.get("status") or "")
         start_observed = observed_status in {"running", "completed"}
         failure_code = "" if start_observed else str(
@@ -5082,7 +5622,7 @@ class PrinterDeviceBridgeManager:
 
     def _bambu_printer_state_allows_project_start(self, *, normalized_report: dict[str, Any], payload: dict[str, Any]) -> bool:
         state = str(normalized_report.get("state") or "").upper()
-        if state in {"IDLE", "FINISH", "UNKNOWN"}:
+        if state in {"IDLE", "FINISH", "FINISHED"}:
             return True
         if state in {"FAILED", "FAIL", "CANCELLED", "CANCELED", "ABORTED"}:
             # Terminal status/fail_reason belongs to the previous job. It does
@@ -5293,7 +5833,9 @@ class PrinterDeviceBridgeManager:
             "post_publish_status": publish_result.get("post_publish_status", {}),
         }
 
-    def _bambu_actual_artifact_object_bounds(self, *, artifact_path: Path | None, plate_id: int = 1) -> dict[str, Any]:
+    def _bambu_actual_artifact_object_bounds(
+        self, *, artifact_path: Path | None, plate_id: int = 1, check_finish: str = "", temperature: int = 40,
+    ) -> dict[str, Any]:
         if artifact_path is None:
             return {
                 "ok": False,
@@ -5308,10 +5850,11 @@ class PrinterDeviceBridgeManager:
                 "source_path": str(source),
             }
         try:
+            digest = hashlib.sha256(source.read_bytes()).hexdigest() if check_finish else ""
             if source.name.lower().endswith((".gcode.3mf", ".3mf")):
                 plate_path = f"Metadata/plate_{int(plate_id)}.gcode"
                 with zipfile.ZipFile(source) as archive:
-                    if plate_path not in archive.namelist():
+                    if archive.namelist().count(plate_path) != 1:
                         return {
                             "ok": False,
                             "failure_code": "BAMBU_AUTOEJECTION_SOURCE_PLATE_GCODE_MISSING",
@@ -5335,6 +5878,14 @@ class PrinterDeviceBridgeManager:
                 "source_path": str(source),
                 "message": str(exc),
             }
+        if check_finish == "default":
+            if SCHEMA_MARKER in gcode_text or PARK_MARKER in gcode_text:
+                return {"ok": False, "failure_code": "BAMBU_POST_PRINT_ACTION_MISMATCH"}
+        elif check_finish:
+            validation = BambuGcodeAutoejectionValidator().validate(
+                gcode_text, post_print_action=check_finish, bed_cooldown_c=temperature)
+            if not validation["ok"]:
+                return {"ok": False, "failure_code": "BAMBU_POST_PRINT_ACTION_MISMATCH", "validation": validation}
         bounds = extract_object_bounds_mm(gcode_text)
         if bounds.get("source") != "extrusion_moves" or not all(
             isinstance(bounds.get(key), (int, float)) for key in ("center_x_mm", "center_y_mm", "max_z")
@@ -5350,6 +5901,7 @@ class PrinterDeviceBridgeManager:
         return {
             "ok": True,
             "schema": "bambu_autoejection_source_bounds.v1",
+            **({"validated_sha256": digest} if digest else {}),
             "source_path": str(source),
             "source_plate_path": plate_path,
             "object_bounds_mm": bounds,
@@ -5466,12 +6018,14 @@ class PrinterDeviceBridgeManager:
         raw_connection: dict[str, Any],
         raw_auth: dict[str, Any],
         payload: dict[str, Any],
+        previous_report: dict[str, Any] | None = None,
         expected_subtask_name: str = "",
     ) -> dict[str, Any]:
         print_payload = payload.get("print") if isinstance(payload.get("print"), dict) else {}
         timeout_sec = float(print_payload.get("post_publish_observation_timeout_sec") or payload.get("post_publish_observation_timeout_sec") or 90.0)
         deadline = time.monotonic() + max(0.1, timeout_sec)
         latest: dict[str, Any] = {}
+        unchanged = bool(previous_report)
         while True:
             snapshot = self.mqtt_client.read_snapshot(
                 host=str(raw_connection.get("host") or ""),
@@ -5482,11 +6036,35 @@ class PrinterDeviceBridgeManager:
                 force_refresh=True,
             )
             latest = snapshot if isinstance(snapshot, dict) else {}
+            # A rejected park can leave FINISH and the name of the *previous*
+            # job intact. Report the fresh controller fault, never a job match.
+            if payload.get("existing_specimen") is True and self._fresh_park_snapshot(latest):
+                report = normalize_bambu_report(latest.get("report") or {})
+                unchanged = (unchanged and report["state"] in {"FINISH", "FINISHED", "IDLE"}
+                             and report["state"] == previous_report["state"]
+                             and all(report["job"][k] == previous_report["job"][k]
+                                     for k in ("task_id", "file_name"))
+                             and all(report["queue"][k] == 0 for k in ("total", "number", "status")))
+                error = self._park_device_error(report)
+                if error:
+                    return {"status": "failed", "failure_code": "BAMBU_DEVICE_ERROR",
+                            "unchanged_idle_job": unchanged,
+                            "device_error": error, "expected_subtask_name": expected_subtask_name,
+                            "message": f"Printer reported error {error} after bed positioning request."}
+            else:
+                unchanged = False
             classified = self._classify_bambu_post_publish_snapshot(
                 latest,
                 expected_subtask_name=expected_subtask_name,
             )
+            if payload.get("existing_specimen") is True and classified.get("status") == "running":
+                if (classified.get("state") not in {"RUNNING", "PRINTING"} or not classified["task_id"].strip()
+                        or not self._fresh_park_snapshot(latest)):
+                    classified = {"status": "unverified", "failure_code": "BAMBU_JOB_START_NOT_OBSERVED"}
             if classified.get("status") in {"running", "completed"} or time.monotonic() >= deadline:
+                if payload.get("existing_specimen") is True:
+                    # Recovery matches the requested file even if RUNNING was missed.
+                    classified["expected_subtask_name"] = expected_subtask_name
                 return classified
             time.sleep(1.0)
 
@@ -5637,6 +6215,8 @@ class PrinterDeviceBridgeManager:
         ejection-only project file and the standalone autoejection publish never
         run leveling or extrusion calibration because they extrude nothing.
         """
+        if payload.get("existing_specimen") is True:
+            return {"bed_leveling": False, "flow_cali": False}
         print_payload = payload.get("print") if isinstance(payload.get("print"), dict) else {}
         ejection_only = bool(
             self._should_use_bambu_ejection_only_project_file(payload)
@@ -5646,7 +6226,7 @@ class PrinterDeviceBridgeManager:
             defaults = {"bed_leveling": False, "flow_cali": False}
         else:
             defaults = print_start_calibration_options(
-                load_prusa_print_profile(self.memory_root / "prusa_print_profile.json")
+                load_print_profile(self.profile_root() / "printer_profile.json")
             )
         resolved: dict[str, bool] = {}
         for key in ("bed_leveling", "flow_cali"):

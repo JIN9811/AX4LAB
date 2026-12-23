@@ -16,6 +16,35 @@ from matplotlib import pyplot as plt
 from experiments.bo_visualization import validate_bo_visualization
 
 
+def observation_label(payload: dict[str, Any], rows: list[dict[str, Any]], noun: str = "observations") -> str:
+    """A completed BO or LHS point alone does not establish physical provenance."""
+    def source(item: dict[str, Any]) -> str:
+        execution = item.get("execution")
+        if item.get("synthetic") is True or item.get("fidelity") == "synthetic":
+            return "Synthetic"
+        if item.get("fidelity") == "virtual" or (isinstance(execution, dict) and execution.get("mode") == "virtual"):
+            return "Virtual"
+        if item.get("fidelity") == "simulation":
+            return "Simulated"
+        if item.get("fidelity") == "cae_mid":
+            return "CAE"
+        if item.get("fidelity") in ("measured", "utm_high"):
+            return "Measured"
+        return ""
+
+    kinds = {source(row) if isinstance(row, dict) else "" for row in rows}
+    execution = payload.get("execution")
+    if payload.get("synthetic_only") is True:
+        label = "Synthetic"
+    elif isinstance(execution, dict) and execution.get("mode") == "virtual":
+        label = "Virtual"
+    else:
+        label = next(iter(kinds)) if len(kinds) == 1 else ""
+    if label:
+        return f"{label} {noun}"
+    return "Observations" if noun == "observations" else f"Observed {noun}"
+
+
 def _acquisition_label(payload: dict[str, Any]) -> str:
     name = str((payload.get("acquisition") or {}).get("name") or "Acquisition")
     key = name.lower().replace("_", "").replace(" ", "")
@@ -74,7 +103,7 @@ def _plot_posterior(normalized: dict[str, Any]) -> Any:
             linewidth=0.7,
             s=31,
             zorder=4,
-            label="Measured observations",
+            label=observation_label(normalized, observations),
         )
     next_point = normalized.get("next_point") if isinstance(normalized.get("next_point"), dict) else {}
     if isinstance(next_point.get("x"), (int, float)) and isinstance(next_point.get("mean"), (int, float)):
@@ -136,7 +165,7 @@ def _plot_objective_trace(normalized: dict[str, Any], trace: dict[str, Any]) -> 
     if evaluated:
         posterior_axis.scatter(
             [row["search_x"] for row in evaluated], [row["observed"] for row in evaluated],
-            color="#dc2626", edgecolor="white", linewidth=0.7, s=31, zorder=5, label="Measured observations",
+            color="#dc2626", edgecolor="white", linewidth=0.7, s=31, zorder=5, label=observation_label(normalized, evaluated),
         )
     threshold = trace.get("improvement_threshold") if acquisition_name == "EI" else None
     if isinstance(threshold, (int, float)):
@@ -202,7 +231,7 @@ def _plot_objective_surface(normalized: dict[str, Any], surface: dict[str, Any])
             observed_x.append(parameters[surface["y_parameter"]])
             observed_y.append(parameters[surface["x_parameter"]])
     if observed_x:
-        axis.scatter(observed_x, observed_y, color="white", edgecolor="#111827", linewidth=0.8, s=34, zorder=4, label="Measured f")
+        axis.scatter(observed_x, observed_y, color="white", edgecolor="#111827", linewidth=0.8, s=34, zorder=4, label=observation_label(normalized, observations, "f"))
     next_point = normalized.get("next_point") if isinstance(normalized.get("next_point"), dict) else {}
     next_parameters = next_point.get("parameters") if isinstance(next_point.get("parameters"), dict) else {}
     next_x = next_parameters.get(surface["y_parameter"])
@@ -256,7 +285,9 @@ def _plot_grouped_posterior(normalized: dict[str, Any], series_rows: list[dict[s
     # Stable semantic legend entries remain separate from the design-stratum colors.
     posterior_axis.plot([], [], color="#111827", linewidth=1.7, label="Posterior mean")
     posterior_axis.fill_between([], [], [], color="#94a3b8", alpha=0.22, label="95% confidence interval")
-    posterior_axis.scatter([], [], color="#2563eb", edgecolor="white", linewidth=0.7, s=30, label="Measured observations")
+    all_rows = [row for series in series_rows for row in series.get("observations", [])]
+    posterior_axis.scatter([], [], color="#2563eb", edgecolor="white", linewidth=0.7, s=30,
+                           label=observation_label(normalized, all_rows))
     next_point = normalized.get("next_point") if isinstance(normalized.get("next_point"), dict) else {}
     next_parameters = next_point.get("parameters") if isinstance(next_point.get("parameters"), dict) else {}
     x_parameter = str(series_rows[0].get("x_parameter") or "")

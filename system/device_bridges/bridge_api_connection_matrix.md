@@ -26,6 +26,8 @@ source_of_truth:
   - runtime/mcp_tools
   - runtime/app/bootstrap.py
   - runtime/app/main.py
+  - runtime/app/routes/bridge_descriptors.py
+  - runtime/app/routes/runtime_state.py
   - runtime/utils/equipment_runtime_service.py
   - runtime/utils/plc_bridge_service.py
   - runtime/configs/devices.yaml
@@ -47,7 +49,7 @@ physical-evidence entries below retain their original scope and are not rerun cl
 
 ## Summary
 
-This Reference compares AX4LAB's seven core device-integration capabilities,
+This Reference compares AX4LAB's six core device-integration capabilities,
 with the Controller-owned PLC service listed separately. It groups routes by
 function rather than replacing `/openapi.json`; individual references own
 payload and lifecycle detail with their own verification dates.
@@ -84,7 +86,7 @@ Analysis uses no device bridge; its package consumes equipment-produced measurem
 
 - `device_bridges/` implementations;
 - `mcp_tools/*_tools.py` and `app/bootstrap.py` registration;
-- route declarations in `app/main.py`;
+- routing in `app/main.py`, domain handlers in `app/routes/`;
 - `utils/equipment_runtime_service.py` and `utils/plc_bridge_service.py`;
 - `configs/devices.yaml` and `configs/lerobot.yaml`;
 - `graphs/configs/atr_closed_loop.yaml` bridge projection.
@@ -106,7 +108,6 @@ Analysis uses no device bridge; its package consumes equipment-produced measurem
 |---|---|---|---|---|
 | Printer Fleet | tool/API manager | Specimen, Guardian | `printer.prepare`, `device.health` | `/api/printer/fleet`, `/connection`, `/profile`, `/status` |
 | Bambu X2D | provider + artifact transformer | Specimen | selected by Printer Fleet | Bambu slice/patch/probe/start/bed-clear/video under `/api/printer/*` |
-| Prusa MK4S | graph-projected provider | Specimen | `printer.prepare` selected provider | shared `/api/printer/*`, autoejection test/status |
 | LeRobot | graph/tool/API runtime | Manipulation, Vision | `lerobot.bridge`, `lerobot.*` | `/api/lerobot/*` |
 | Windows PyAutoGUI | graph/tool/API runtime with durable execution service | Equipment | `equipment.pyautogui.*`; read-only `equipment.runtime.current/list/get`; resource `equipment_runtime` | `/api/equipment/windows/*`, `/api/equipment/runtime/*`, shared Skill/Profile surfaces |
 | UTM Vision | graph/API sidecar | Vision, Equipment | camera/UTM tools plus runtime singletons | `/api/equipment/utm-runtime/*`, specimen-pose and camera routes |
@@ -136,9 +137,8 @@ independent implementations of the same operation.
 
 | Boundary | Local layer | Protocol/process | External target | Return path |
 |---|---|---|---|---|
-| Printer Fleet | profile selector and memory | in-process provider dispatch | selected Bambu or Prusa provider | normalized selection, health, workflow result |
+| Printer Fleet | profile selector and memory | in-process provider dispatch | selected Bambu LAN provider | normalized selection, health, workflow result |
 | Bambu X2D | slicer, MQTT/video/FTPS clients | subprocess, MQTT TLS, FTPS, LAN video, HTTP artifact URL | Bambu Studio and printer | report telemetry, probe result, hashes, video/status, bed-clear proof |
-| Prusa MK4S | slicer, client, workflow | subprocess and PrusaLink HTTP auth | PrusaSlicer and MK4S | status/job/storage, upload/start result, G-code/ejection evidence |
 | LeRobot | profile/session/process manager | subprocess, serial, camera, local HTTP sidecars/files | rollout/replay/teleoperation, robot ports, cameras and optional training/Isaac processes | session status/logs, continuous telemetry, camera evidence, datasets and model artifacts |
 | Windows PyAutoGUI | connection/program/locator client and Equipment Runtime | token-gated HTTP; durable local execution records | selected Windows or Local worker and desktop application | health, screenshot, step trace, request log, acquired-file metadata and execution projection |
 | UTM Vision | ROS process/stream/pose managers | ROS 2 topics, subprocess, camera/USB, MJPEG | UTM workspace, YOLO/camera, D455F | graph/status, frames, calibration, pose/evidence artifacts |
@@ -150,7 +150,6 @@ independent implementations of the same operation.
 |---|---|---|---|
 | Printer Fleet | `configs/devices.yaml` printer profiles | `memory/printer_fleet.json` | provider-specific; values never documented |
 | Bambu X2D | `devices.printer.bambu`, `autoejection` | Bambu connection/autoejection/bed-clear memory; sliced artifacts | printer access code/serial through memory; executable env name only |
-| Prusa MK4S | `devices.printer.live/slicer/ejection` | Prusa connection/profile and G-code artifacts | `PRUSA_USERNAME`, `PRUSA_PASSWORD`, `PRUSA_API_KEY` |
 | LeRobot | `configs/lerobot.yaml` | port/session/profile/calibration, datasets, outputs, logs | `HF_TOKEN` or token file; no token value in docs |
 | Windows PyAutoGUI | `devices.equipment.windows_pyautogui` | selected connection/worker, Profile/Flow/Skill versions, locators, `memory/equipment_runtime`, acquired artifacts | `WINDOWS_PYAUTOGUI_BRIDGE_URL`, `WINDOWS_PYAUTOGUI_BRIDGE_TOKEN`; pairing/worker credentials remain private |
 | UTM Vision | `devices.utm_vision_runtime`, pose tracker | camera profile/calibration, runtime/pose artifacts | device paths and ROS environment; no shared secret in current bridge |
@@ -166,7 +165,6 @@ jointly determine the effect. Workspace actions also have their own contracts.
 |---|---|---|---|
 | Printer Fleet | selected virtual provider or explicitly configured real-printer promotion | routes to selected configured profile | automatic provider fallback is disabled by default |
 | Bambu X2D | file/simulated paths or real transport under explicit test-promotion settings | connection and execution gates govern network/publish actions | skipped deposition is not proof that no ejection or other motion occurs |
-| Prusa MK4S | virtual PrusaLink/dry-run or configured test promotion | real network governed by mode/transport and live flags | legacy promotion can fall back to virtual after failed connectivity; explicit Installed Printer path returns a communication failure |
 | LeRobot | fake profiles/sessions/artifacts | profile safety limits and operator confirmation gate processes | profile substitution is explicit, not automatic |
 | Windows PyAutoGUI | simulator by ordinary test path; configured real test promotion or explicit worker requests may reach a real host | selected worker, token, execute gate, payload validation and applicable preflight | worker selection is explicit; TEST does not remove desktop effects |
 | UTM Vision | virtual bridge/pose allowed where configured | ROS workspace, process, topic, camera readiness required | virtual evidence must remain labeled test |
@@ -182,7 +180,6 @@ independent live probe of all devices; use the owning readiness/status path.
 |---|---|---|---|---|
 | Printer Fleet | physical printer action | explicit provider, mode, capability, start/ejection proof gates | provider/API/operator/Guardian | inspect selected provider and printer state before replay |
 | Bambu X2D | upload/start/control or ejection motion | live connection, artifact identity, prestart/start gate, configured proof | MQTT/report API, operator/Guardian | do not republish after timeout until telemetry and artifact/job identity are reconciled |
-| Prusa MK4S | upload/start/ejection motion | live allow flags, G-code validation, status/storage, calibration and vision conditions | PrusaLink/operator/Guardian | query job/status/file before upload or start retry |
 | LeRobot | rollout/replay/teleop and ActiveCam motion; subprocess effects | applicable profile/ports/policy checks, execution permissions and agent context | session-specific rollout/replay/teleop status and stop APIs | reconcile process termination and fresh visual evidence before motion restart |
 | Windows PyAutoGUI | desktop actions and instrument initiation | selected candidate, token, execute gate, validated exact workflow and agent preflight | worker/runtime status and existing stop path; agent evaluates recovery | inspect execution ID, completed blocks, screenshot, logs and exported files; never repeat completed or unknown-effect work |
 | UTM Vision | observation; runtime process and calibration side effects | config/process/camera probe; freshness for downstream use | runtime/calibration stop APIs | stale/missing frame blocks handoff; process state is queried before restart |
@@ -194,7 +191,6 @@ independent live probe of all devices; use the owning readiness/status path.
 |---|---|
 | Printer Fleet | selected profile, selection reason, normalized workflow result, health |
 | Bambu X2D | source/patched hashes, slicer output, probe/report telemetry, publish draft/result, pre/post eject and bed-clear proof |
-| Prusa MK4S | source/G-code identity, validation, upload/start response, job/status snapshots, ejection calibration/evidence |
 | LeRobot | session/task identities, termination state, commands/logs, measured telemetry, ActiveCam/camera evidence, datasets/checkpoints and optional Isaac summaries |
 | Windows PyAutoGUI | durable execution ID/projection, exact Flow/Skill versions, completed-block records, screenshot identity, step/request logs, CSV/artifact metadata and readiness checks |
 | UTM Vision | process graph/status, topic/frame timestamps, camera profile/calibration, pose snapshot and release record |
@@ -247,7 +243,7 @@ hardware safety controls. Its guide owns configuration, procedure and evidence.
 
 The matrix curates functional families rather than every payload field and
 private helper. Bambu is the checked-in printer default while graph
-metadata exposes a Prusa-named bridge. Live
+metadata exposes the printer fleet. Live
 device/protocol combinations were not exhaustively exercised. Legacy graph
 labels, including a named robot policy, do not enumerate current saved profiles.
 

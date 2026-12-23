@@ -31,6 +31,8 @@ from agents.base_agent import AgentContext, AgentResult, BaseAgent
 from agents.bo.decision import run_bo_decision
 from utils.agent_artifact_archive import archive_agent_run
 from learning.bo_parameter_space import BOParameterSpace
+from orchestrator.approval_binding import fingerprint
+from orchestrator.settings_setup import run_settings
 from orchestrator.state import Mode, OrchestratorState
 
 
@@ -113,8 +115,10 @@ class BOAgent(BaseAgent):
         "safe_constrained_bo",
         "multi_objective_pareto",
         "multi_fidelity_bo",
+        "llambo",
     )
     BENCHMARK_STRATEGY_MAP = {
+        "mbo": "bo",
         "llm_warmstart": "bo",
         "llm_preference_bo": "bo",
         "safe_constrained_bo": "bo",
@@ -338,10 +342,28 @@ class BOAgent(BaseAgent):
         cls,
         parameter_space: dict[str, Any],
         state: OrchestratorState,
+        *,
+        incoming: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """Keep non-optimized manufacturing settings aligned with the active specimen."""
+        """Use the incoming plan before sampling and measured controls after fabrication."""
+        boundary = state.run_metadata.get("orchestrator_planning_boundary") or {}
+        design = state.run_metadata.get("orchestrator_design_contract") or {}
+        if "bo_setup_binding" in boundary or "bo_setup_binding" in design:
+            from agents.bo.catalog_search import adaptive
+            binding = boundary.get("bo_setup_binding")
+            reviewed_space = design.get("catalog_domain" if adaptive(design) else "parameter_space")
+            if (not isinstance(binding, dict) or design.get("bo_setup_binding") != binding
+                    or binding.get("run_id") != state.run_id
+                    or binding.get("space_sha256") != fingerprint(parameter_space)
+                    or binding["space_sha256"] != fingerprint(reviewed_space)):
+                raise ValueError("BO Setup domain no longer matches the reviewed design")
+            # A generated specimen can contain derived geometry values. Its realized
+            # thickness level must never replace the reviewed control for the next trial.
+            return deepcopy(parameter_space)
         resolved = dict(parameter_space)
         current = state.current_experiment_spec if isinstance(state.current_experiment_spec, dict) else {}
+        if incoming is not None:
+            current = incoming
         nested = current.get("constraints") if isinstance(current.get("constraints"), dict) else {}
         fixed_keys = set(cls.DEFAULT_PARAMETER_SPACE) - {"cell_size_mm", "wall_thickness_mm"}
         for key in fixed_keys:
@@ -349,6 +371,10 @@ class BOAgent(BaseAgent):
                 if key in source and source[key] not in (None, "", []):
                     resolved[key] = [source[key]]
                     break
+        if resolved.get("gyroid_parameterization") == ["wall_cell_v1"]:
+            # The realized mesh level varies with wall and cell. It is never
+            # a new optimization control on the following iteration.
+            resolved["tpms_thickness"] = [0.0]
         return resolved
 
     @classmethod
@@ -381,6 +407,14 @@ class BOAgent(BaseAgent):
         return int(cls.defaults()["initial_design_size"])
 
     @classmethod
+    def _pending_designs(cls, state, space):
+        """Exclude outstanding designs in the exact same coordinates as measurements."""
+        queue = state.run_metadata.get("specimen_pipeline") or {}
+        active = {"sending", "printing", "ready", "monitor_interrupted", "waiting_input"}
+        return [cls._project_parameters_to_space(item["parameters"], space)
+                for item in queue.get("items", []) if item["status"] in active]
+
+    @classmethod
     def initial_design_request(
         cls,
         state: OrchestratorState,
@@ -388,6 +422,7 @@ class BOAgent(BaseAgent):
         seed: int = 7,
         initial_design_size: Any = "auto",
         approved_space: dict[str, Any] | None = None,
+        incoming: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Return the next unobserved point from the configured canonical LHS."""
         metadata = state.run_metadata if isinstance(state.run_metadata, dict) else {}
@@ -411,7 +446,7 @@ class BOAgent(BaseAgent):
             raw_space = initial.get("parameter_space") if isinstance(initial.get("parameter_space"), dict) else None
         if approved_space is None:
             parameter_space = cls._two_variable_parameter_space(raw_space) if raw_space is not None else dict(cls.DEFAULT_PARAMETER_SPACE)
-            parameter_space = cls._fixed_surface_space_for_state(parameter_space, state)
+            parameter_space = cls._fixed_surface_space_for_state(parameter_space, state, incoming=incoming)
         else:
             # Keep canonical dimension order for deterministic sampling after a JSON round trip.
             parameter_space = {key: approved_space[key] for key in cls.DEFAULT_PARAMETER_SPACE}
@@ -424,7 +459,11 @@ class BOAgent(BaseAgent):
         candidates = ([space.decode([])] if approved_space is not None and not space.active_dimensions
                       else space.lhs_points(target, seed=seed))
         observed: set[str] = set()
-        for prior in cls._prior_evaluations_from_state(state):
+        priors = cls._prior_evaluations_from_state(state)
+        objective_hash = state.current_experiment_objective.get("objective_hash")
+        if objective_hash:
+            priors, _ = cls.objective_observations(priors, objective_hash=objective_hash, mode=state.mode)
+        for prior in priors:
             score = prior.get("score")
             if isinstance(score, bool) or not isinstance(score, (int, float)) or not math.isfinite(float(score)):
                 continue
@@ -435,8 +474,9 @@ class BOAgent(BaseAgent):
                 observed.add(space.signature(cls._project_parameters_to_space(parameters, space)))
             except (KeyError, TypeError, ValueError):
                 continue
+        pending = {space.signature(p) for p in cls._pending_designs(state, space)}
         next_index = next(
-            (index for index, candidate in enumerate(candidates, start=1) if space.signature(candidate) not in observed),
+            (index for index, candidate in enumerate(candidates, start=1) if space.signature(candidate) not in observed | pending),
             None,
         )
         points = [
@@ -445,7 +485,7 @@ class BOAgent(BaseAgent):
                 "status": (
                     "measured"
                     if space.signature(candidate) in observed
-                    else ("next" if index == next_index else "planned")
+                    else "pending" if space.signature(candidate) in pending else ("next" if index == next_index else "planned")
                 ),
                 "parameters": candidate,
             }
@@ -573,12 +613,20 @@ class BOAgent(BaseAgent):
         item: dict[str, Any],
         objective: dict[str, Any],
     ) -> tuple[float, str, str] | None:
-        """Read an explicitly named measured objective before legacy SEA inference."""
+        """Compiled utility can be signed. Physical measurements retain their own domain."""
+        evaluation = item.get("objective_evaluation") or {}
+        if isinstance(evaluation, dict) and evaluation.get("objective_hash") and "score" in evaluation:
+            score = evaluation["score"]
+            if isinstance(score, bool) or not isinstance(score, (int, float)) or not math.isfinite(score):
+                return None
+            return float(score), "objective_score", "1"
         metric_name = str(objective.get("metric_name") or item.get("metric_name") or "").strip()
         if not metric_name:
             return None
         unit = str(objective.get("unit") or item.get("unit") or "").strip()
         candidates: list[Any] = [objective.get("score")]
+        if metric_name == "objective_score":
+            candidates.append(item.get("objective_score"))
         for source in (item.get("observed_metrics"), item.get("metrics")):
             if isinstance(source, dict):
                 candidates.append(source.get(metric_name))
@@ -586,7 +634,7 @@ class BOAgent(BaseAgent):
             if isinstance(value, bool) or not isinstance(value, (int, float)):
                 continue
             numeric = float(value)
-            if math.isfinite(numeric) and numeric >= 0.0:
+            if math.isfinite(numeric) and (metric_name == "objective_score" or numeric >= 0.0):
                 return numeric, metric_name, unit
         return None
 
@@ -672,7 +720,6 @@ class BOAgent(BaseAgent):
     def _apply_locked_parameters(parameters: dict[str, Any], *, cell_size_mm: float | None) -> dict[str, Any]:
         """Sanitize BO recommendations before they become next-cycle constraints."""
         sanitized = dict(parameters)
-        geometry = str(sanitized.get("geometry_type") or sanitized.get("preferred_geometry_type") or "gyroid").strip().lower()
         if cell_size_mm is not None:
             sanitized["cell_size_mm"] = float(cell_size_mm)
         sanitized.pop("relative_density", None)
@@ -710,7 +757,13 @@ class BOAgent(BaseAgent):
             return {}
         status = service.status(run_id=state.run_id)
         binding = status.get("active_binding") if isinstance(status, dict) else None
-        return dict(binding) if isinstance(binding, dict) else {}
+        if not isinstance(binding, dict):
+            return {}
+        for item in status.get("objective_states", []):
+            if all(item.get(key) == binding.get(key) for key in ("objective_id", "version", "objective_hash")):
+                spec = item.get("spec") or {}
+                return {**binding, "direction": spec.get("direction"), "name": spec.get("name")}
+        return dict(binding)
 
     @staticmethod
     def objective_observations(
@@ -723,6 +776,10 @@ class BOAgent(BaseAgent):
         accepted: list[dict[str, Any]] = []
         rejected: list[dict[str, Any]] = []
         for index, record in enumerate(records):
+            # A design placeholder prevents duplicate proposals, but is neither
+            # an accepted nor a rejected measurement.
+            if record.get("source") == "current_specimen":
+                continue
             observation_id = str(record.get("observation_id") or record.get("candidate_id") or f"observation-{index + 1}")
 
             def reject(reason: str) -> None:
@@ -731,12 +788,12 @@ class BOAgent(BaseAgent):
             if str(record.get("objective_hash") or "") != objective_hash:
                 reject("objective_hash_mismatch")
                 continue
+            if record.get("feasible") is not True:
+                reject("infeasible")
+                continue
             score = record.get("score")
             if isinstance(score, bool) or not isinstance(score, (int, float)) or not math.isfinite(float(score)):
                 reject("finite_score_required")
-                continue
-            if record.get("feasible") is not True:
-                reject("infeasible")
                 continue
             fidelity = str(record.get("fidelity") or "").strip().lower()
             if not fidelity:
@@ -924,6 +981,12 @@ class BOAgent(BaseAgent):
         for item in state.experiment_evaluations:
             if not isinstance(item, dict):
                 continue
+            # Fabrication readiness lives in the shared evaluation ledger. It
+            # neither measures the compression objective nor rejects a point.
+            if (item.get("tool") == "experiment.evaluate" and item.get("bridge") == "printer"
+                    and item.get("source") != "analysis_agent" and item.get("ok") is True
+                    and not item.get("failure_code") and not item.get("failure_tags")):
+                continue
             objective = item.get("objective") if isinstance(item.get("objective"), dict) else {}
             constraints = objective.get("constraints") if isinstance(objective.get("constraints"), dict) else {}
             explicit = item.get("parameters") if isinstance(item.get("parameters"), dict) else {}
@@ -955,11 +1018,20 @@ class BOAgent(BaseAgent):
                 continue
             seen.add(dedup_key)
             analysis_owned = item.get("source") == "analysis_agent"
+            trust = item.get("trust_score") if isinstance(item.get("trust_score"), dict) else {}
+            feasible = evaluation.get("feasible", item.get("feasible"))
+            ready = (
+                analysis_owned and item.get("ok", True) is True
+                and item.get("ok_for_bo", True) is True
+                and item.get("status") != "analysis_blocked"
+                and feasible is not False
+                and (trust.get("gate") or item.get("trust_gate")) not in {"block", "calibrate_only"}
+            )
             prior: dict[str, Any] = {
                 "source": "analysis_experiment_evaluation" if analysis_owned else "experiment_evaluation",
                 "candidate_id": str(item.get("candidate_id") or item.get("evaluation_id") or f"prior-{len(priors) + 1}"),
                 "parameters": params,
-                "ok_for_bo": analysis_owned and bool(item.get("ok", True)) and str(item.get("status") or "") != "analysis_blocked",
+                "ok_for_bo": ready,
                 "failure_tags": item.get("failure_tags") if isinstance(item.get("failure_tags"), list) else [],
                 "quality_score": cls._safe_float(metrics.get("quality_score"), 0.7),
             }
@@ -977,16 +1049,16 @@ class BOAgent(BaseAgent):
             prior.update(
                 {
                     "observation_id": observation_id,
-                    "objective_id": str(evaluation.get("objective_id") or ""),
-                    "objective_version": evaluation.get("objective_version"),
-                    "objective_hash": str(evaluation.get("objective_hash") or item.get("objective_hash") or ""),
-                    "feasible": evaluation.get("feasible") if "feasible" in evaluation else item.get("feasible"),
+                    "objective_id": str(evaluation.get("objective_id") or objective.get("objective_id") or ""),
+                    "objective_version": evaluation.get("objective_version") or objective.get("objective_version") or objective.get("version"),
+                    "objective_hash": str(evaluation.get("objective_hash") or item.get("objective_hash") or objective.get("objective_hash") or ""),
+                    "feasible": feasible,
                     "fidelity": str(evaluation.get("fidelity") or item.get("fidelity") or ""),
                     "provenance_refs": evaluation.get("provenance_refs") if isinstance(evaluation.get("provenance_refs"), list) else item.get("provenance_refs", []),
                 }
             )
             declared_objective = cls._declared_objective_value(item, objective)
-            score = declared_objective[0] if analysis_owned and declared_objective else None
+            score = declared_objective[0] if ready and declared_objective else None
             if not isinstance(score, bool) and isinstance(score, (int, float)) and math.isfinite(float(score)):
                 prior["score"] = float(score)
                 prior["metric_name"] = declared_objective[1]
@@ -1538,6 +1610,15 @@ class BOAgent(BaseAgent):
         settings: dict[str, Any] | None = None,
     ) -> AgentResult:
         """Run BO Agent with GUI/API-supplied settings."""
+        # These are current-loop control caches, not historical artifacts. A
+        # previous ready recommendation must not survive a new BO attempt that
+        # is returned, invalid, cancelled, or blocked by an observation gate.
+        state.run_metadata.pop("bo_recommended_constraints", None)
+        state.run_metadata.pop("next_design_request", None)
+        state.run_metadata.pop("bo_agent", None)
+        if str((settings or {}).get("strategy", "")).strip().lower() == "llambo":
+            return AgentResult(success=False, summary="LLAMBO requires an explicit BO Workspace study",
+                               data={"bo_result": {"ok": False, "failure_code": "LLAMBO_WORKSPACE_REQUIRED"}})
         if str((settings or {}).get("strategy", "")).strip().lower() == "multi_fidelity_bo":
             from agents.bo.multi_fidelity import propose_study
             return propose_study(state, ctx, settings, self._active_binding_from_context(state, ctx))
@@ -1547,24 +1628,26 @@ class BOAgent(BaseAgent):
         contract = state.run_metadata.get("orchestrator_design_contract") or {}
         if contract.get("parameter_space") and contract.get("manufacturing_constraints"):
             settings = {**(settings or {}), "parameter_space": deepcopy(contract["parameter_space"])}
+        from agents.bo.catalog_search import adaptive
+        if adaptive(contract):
+            if (contract.get("phase") != "catalog_request"
+                    or (settings or {}).get("parameter_space") != contract.get("catalog_domain")
+                    or fingerprint(settings) != fingerprint(self._run_settings(state))):
+                raise ValueError("BO settings differ from the approved catalog search")
+            # The catalog owner validates its own domain before fitting. Use only
+            # shared scalar controls in the two-variable settings adapter.
+            settings = {k: v for k, v in settings.items() if k != "parameter_space"}
         normalized, warnings = self.normalize_settings(settings)
-        cycle_contract = state.run_metadata.get("planning_cycle_contract") or {}
-        total_cycles = cycle_contract.get("total_cycles")
-        if (cycle_contract.get("schema") == "planning_cycle_contract.v1"
-                and type(total_cycles) is int and total_cycles > 0):
+        from orchestrator.cycle_progress import is_final_review, planned_cycles
+        total_cycles = planned_cycles(state)
+        if total_cycles is not None:
             # The approved run owns its experiment count; the workspace default
             # is only a fallback for standalone BO, not a second run limit.
             normalized["budget"] = total_cycles
         normalized["parameter_space"] = self._fixed_surface_space_for_state(
-            normalized["parameter_space"],
+            contract["catalog_domain"] if adaptive(contract) else normalized["parameter_space"],
             state,
         )
-        # These are current-loop control caches, not historical artifacts. A
-        # previous ready recommendation must not survive a new BO attempt that
-        # is returned, invalid, cancelled, or blocked by an observation gate.
-        state.run_metadata.pop("bo_recommended_constraints", None)
-        state.run_metadata.pop("next_design_request", None)
-        state.run_metadata.pop("bo_agent", None)
         locked_cell_size = self._fixed_cell_size_from_space(normalized["parameter_space"])
         strategy = normalized["strategy"]
         benchmark_strategy = normalized["benchmark_strategy"]
@@ -1580,11 +1663,15 @@ class BOAgent(BaseAgent):
                     "objective_id": active_binding.get("objective_id"),
                     "objective_version": active_binding.get("version"),
                     "objective_hash": active_binding.get("objective_hash"),
-                    # Activated compiled objectives consume Analysis' evaluated
-                    # scalar, not the uncompiled profile's default metric.
-                    "metric_name": "objective_score",
+                    "direction": active_binding.get("direction") or objective["direction"],
+                    "name": active_binding.get("name") or "Compiled objective score",
                 }
             )
+        if objective.get("objective_hash"):
+            objective.update(metric_name="objective_score", unit="1", score_direction="maximize")
+        # Keep the approved raw direction on the run. The GP consumes the
+        # evaluator's signed score, which is already higher-is-better.
+        optimizer_objective = {**objective, "direction": objective.get("score_direction", objective["direction"])}
         execution_mode = "virtual" if state.mode in {Mode.TEST, Mode.LIVE} else state.mode.value
         knowledge_context = self._knowledge_context_from_state(state)
         raw_priors = self._prior_evaluations_from_state(state)
@@ -1617,21 +1704,36 @@ class BOAgent(BaseAgent):
             rejected_observations = metric_rejections
         if objective_hash:
             rejected_observations = [*metric_rejections, *rejected_observations]
+        # A supplied part has no measured design coordinates. Its reference
+        # drawing must never be projected into the optimizer's search space.
+        if state.mode == Mode.LIVE and (contract.get("phase") == "existing_specimen"
+                or (state.current_experiment_spec or {}).get("geometry_role") == "reference_only"):
+            from agents.bo.final_report import supplied_specimen_report
+            return await supplied_specimen_report(
+                self, state, normalized, objective, priors, knowledge_context, run_root=run_root)
+        if contract.get("phase") == "catalog_request":
+            from agents.bo.catalog import assess_catalog
+            return await assess_catalog(self, state, objective, priors, run_root=run_root)
         priors = self._project_priors_to_space(
             priors, normalized["parameter_space"], rejected=rejected_observations,
         )
+        # A current design can prevent a duplicate proposal. It is not an
+        # observation and must never influence counts, diagnostics or progress.
+        observations = [row for row in priors if row.get("source") != "current_specimen"]
         compatible_observations = [
             item
-            for item in priors
+            for item in observations
             if item.get("ok_for_bo") is True
-            and isinstance(item.get("score"), (int, float))
+            and type(item.get("score")) in (int, float) and math.isfinite(item["score"])
             and str(item.get("metric_name") or "").strip() == active_metric
         ]
         observation_integrity = {
             "objective_hash": objective_hash,
-            "accepted_count": len(priors),
+            "accepted_count": len(compatible_observations),
             "rejected_count": len(rejected_observations),
-            "accepted_observation_ids": [str(item.get("observation_id") or item.get("candidate_id") or "") for item in priors],
+            "accepted_observation_ids": [
+                str(item.get("observation_id") or item.get("candidate_id") or "") for item in compatible_observations
+            ],
             "rejected": rejected_observations,
         }
         latest_analysis = state.latest_analysis if isinstance(state.latest_analysis, dict) else {}
@@ -1673,27 +1775,39 @@ class BOAgent(BaseAgent):
                 summary="BO blocked: no valid measured observation for the active objective",
                 data={"bo_result": blocked_result, "experiment_objective": objective},
             )
-        if (cycle_contract.get("schema") == "planning_cycle_contract.v1"
-                and type(total_cycles) is int and total_cycles > 0
-                and state.loop_count + 1 == total_cycles):
+        if is_final_review(state):
             from agents.bo.final_report import finalize_bo
             return await finalize_bo(self, state, normalized, objective, compatible_observations,
                                      observation_integrity, knowledge_context, run_root=run_root)
+        from experiments.specimen_queue import outstanding_observations
+        if pending := outstanding_observations(state):
+            from agents.bo.series import record_pending
+            return record_pending(self, state, normalized, objective, compatible_observations,
+                                  observation_integrity, pending, run_root)
         failure_model = self._failure_model(priors)
         benchmark: dict[str, Any] = {}
+        candidate_scope = {
+            "objective_id": objective.get("objective_id"),
+            "objective_version": objective.get("objective_version"),
+            "objective_hash": objective_hash,
+            "space_sha256": fingerprint(normalized["parameter_space"]),
+        }
 
         def run_optimizer(strategy_settings: dict[str, Any]) -> dict[str, Any]:
             nonlocal benchmark
             for key in ("acquisition", "kappa", "xi", "exploration_weight", "exploitation_weight"):
+                if key == "acquisition" and key in run_settings(state, "bo", "campaign"):
+                    continue
                 if key in strategy_settings:
                     normalized[key] = strategy_settings[key]
             benchmark_payload = {
                 "budget": normalized["budget"],
                 "sequential_only": True,
+                "pending_designs": self._pending_designs(state, BOParameterSpace.from_mapping(normalized["parameter_space"])),
                 "strategies": benchmark_strategies,
                 "seed": normalized["random_seed"],
                 "parameter_space": normalized["parameter_space"],
-                "objective": objective,
+                "objective": optimizer_objective,
                 "acquisition": normalized["acquisition"],
                 "kappa": normalized["kappa"],
                 "xi": normalized["xi"],
@@ -1709,7 +1823,7 @@ class BOAgent(BaseAgent):
                     "run_id": state.run_id,
                     "experiment_id": state.experiment_id,
                     "session_id": state.active_session_id or state.run_id,
-                    "objective": objective,
+                    "objective": optimizer_objective,
                     "execution": {"mode": execution_mode, "bridge": "virtual", "dry_run": True},
                     "metadata": {
                         "agent": self.name,
@@ -1729,19 +1843,17 @@ class BOAgent(BaseAgent):
                 "prior_evaluations": priors,
             }
             benchmark = ctx.tools.call("experiment.benchmark", benchmark_payload)
-            recommendation = self._recommendation(benchmark, benchmark_strategy)
-            _name, payload = self._strategy_payload(benchmark, benchmark_strategy)
+            name, payload = self._strategy_payload(benchmark, benchmark_strategy)
             trace = payload.get("surrogate_trace") if isinstance(payload.get("surrogate_trace"), list) else []
             latest = trace[-1] if trace and isinstance(trace[-1], dict) else {}
             selected = latest.get("selected") if isinstance(latest.get("selected"), dict) else {}
-            if selected.get("candidate_id") and isinstance(selected.get("parameters"), dict):
-                recommendation = {
-                    **recommendation,
-                    "candidate_id": str(selected["candidate_id"]),
-                    "parameters": dict(selected["parameters"]),
-                }
+            # The comparison winner is not a sequential proposal.
+            recommendation = selected if benchmark_strategy == "bo" else self._recommendation(benchmark, benchmark_strategy)
             return {
-                "ok": bool(benchmark.get("ok")) and bool(recommendation.get("parameters")),
+                "ok": bool(benchmark.get("ok")) and name == benchmark_strategy and bool(recommendation.get("parameters")),
+                **candidate_scope,
+                "source_strategy": name,
+                "objective_score": recommendation.get("objective_score"),
                 "candidate_id": recommendation.get("candidate_id"),
                 "parameters": dict(recommendation.get("parameters") or {}),
                 "phase": str(latest.get("phase") or "acquisition"),
@@ -1775,7 +1887,7 @@ class BOAgent(BaseAgent):
             "goal": state.active_goal,
             "objective": objective,
             "parameter_space": normalized["parameter_space"],
-            "observations": priors,
+            "observations": observations,
             "knowledge": knowledge_context,
             "strategy_control": normalized["strategy_control"],
             "current_strategy": {
@@ -1803,6 +1915,7 @@ class BOAgent(BaseAgent):
                     self._objective_from_state(state, settings or {}), self._active_binding_from_context(state, ctx),
                     self._initial_design_size_for_run(normalized["initial_design_size"], state),
                     self._fixed_surface_space_for_state(normalized["parameter_space"], state),
+                    self._pending_designs(state, BOParameterSpace.from_mapping(normalized["parameter_space"])),
                     self._knowledge_context_from_state(state), self._prior_evaluations_from_state(state))
 
         decision = await run_bo_decision(
@@ -1813,13 +1926,31 @@ class BOAgent(BaseAgent):
             retrieve_knowledge=retrieve_local_knowledge,
             virtual_test=virtual_test,
         )
+        numerical = decision.get("optimizer_result") if isinstance(decision.get("optimizer_result"), dict) else {}
+        _, active_payload = self._strategy_payload(benchmark, benchmark_strategy)
+        active_trace = active_payload.get("surrogate_trace") if isinstance(active_payload.get("surrogate_trace"), list) else []
+        latest_trace = active_trace[-1] if active_trace and isinstance(active_trace[-1], dict) else {}
+        if decision.get("status") == "accepted" and benchmark_strategy == "bo":
+            # Validate the tool's single deferred result against the immutable
+            # decision snapshot before publishing any ready Design request.
+            proposals = active_payload.get("results") if isinstance(active_payload.get("results"), list) else []
+            proposal = proposals[0] if len(proposals) == 1 and isinstance(proposals[0], dict) else {}
+            selected = latest_trace.get("selected") if isinstance(latest_trace.get("selected"), dict) else {}
+            if (proposal.get("status") != "proposed"
+                    or proposal.get("evaluation_deferred") is not True
+                    or fingerprint(benchmark.get("parameter_space")) != candidate_scope["space_sha256"]
+                    or decision.get("candidate_id") != numerical.get("candidate_id")
+                    or any(numerical.get(key) != value for key, value in candidate_scope.items())
+                    or any(numerical.get(key) != row.get(key) for row in (proposal, selected)
+                           for key in ("candidate_id", "parameters"))):
+                decision = {**decision, "status": "blocked", "failure_code": "BO_CANDIDATE_CONFLICT",
+                            "reason": "The accepted BO candidate and the deferred proposal do not match."}
         if decision.get("status") != "accepted":
             if decision.get("scope_valid") is False:
                 # A newer run choice must not be overwritten by this blocked packet.
                 return AgentResult(success=False, summary="BO decision inputs changed.",
                     data={"bo_result": {"ok": False, "status": "blocked", "failure_code": "BO_DECISION_INPUTS_CHANGED",
                                         "decision": decision}})
-            numerical = decision.get("optimizer_result") if isinstance(decision.get("optimizer_result"), dict) else {}
             blocked_request = {
                 "schema": "next_design_request.v1",
                 "run_id": state.run_id,
@@ -1876,23 +2007,27 @@ class BOAgent(BaseAgent):
             "operator_summary": decision.get("reason", "Accepted exact numerical optimizer candidate."),
             "failure_model": failure_model,
         }
-        fallback_strategy = "bo" if strategy == "mbo" and warnings else benchmark_strategy
-        fallback_recommendation = self._recommendation(benchmark, fallback_strategy)
-        _active_strategy, active_payload = self._strategy_payload(benchmark, fallback_strategy)
-        active_trace = active_payload.get("surrogate_trace", []) if isinstance(active_payload, dict) else []
-        latest_trace = active_trace[-1] if active_trace and isinstance(active_trace[-1], dict) else {}
-        optimization_phase = str(latest_trace.get("phase") or "acquisition")
-        backend_active = str(latest_trace.get("backend_active") or active_payload.get("backend_active") or normalized["bo_backend"])
+        selected_id = numerical["candidate_id"]
+        recommendation = {
+            "candidate_id": selected_id,
+            "parameters": dict(numerical["parameters"]),
+            "source_strategy": numerical["source_strategy"],
+            "objective_score": numerical["objective_score"],
+        }
+        optimization_phase = numerical["phase"]
+        backend_active = numerical["backend_active"]
         initial_design_trace = latest_trace.get("initial_design") if isinstance(latest_trace.get("initial_design"), dict) else {}
         if optimization_phase == "initial_design":
             candidate_ranking = []
-            recommendation = dict(fallback_recommendation)
-            completed = int(initial_design_trace.get("completed") or len(priors))
+            completed = int(initial_design_trace.get("completed", len(compatible_observations)))
             target = int(
                 initial_design_trace.get("target")
                 or self._initial_design_size_for_run(normalized["initial_design_size"], state)
             )
-            next_index = min(completed + 1, target)
+            next_index = next(
+                (point["index"] for point in initial_design_trace.get("points", []) if point["status"] == "next"),
+                min(completed + 1, target),
+            )
             recommendation.update(
                 {
                     "objective_score": None,
@@ -1913,9 +2048,7 @@ class BOAgent(BaseAgent):
                 "next_index": next_index,
             }
         else:
-            numerical = decision["optimizer_result"]
-            selected_id = str(numerical["candidate_id"])
-            raw_pool = self._candidate_pool_from_benchmark(benchmark, fallback_strategy)
+            raw_pool = self._candidate_pool_from_benchmark(benchmark, benchmark_strategy)
             if normalized["bo_backend"] == "botorch":
                 raw_pool = [item for item in raw_pool if str(item.get("candidate_id") or "") == selected_id]
             candidate_ranking = [
@@ -1933,9 +2066,7 @@ class BOAgent(BaseAgent):
                 for item in raw_pool
             ]
             recommendation = {
-                **fallback_recommendation,
-                "candidate_id": selected_id,
-                "parameters": dict(numerical["parameters"]),
+                **recommendation,
                 "reason": decision.get("reason", "Accepted exact numerical optimizer candidate."),
                 "why_this_candidate": "The BO-local review accepted the exact candidate selected by the numerical backend.",
                 "why_not_best_exploitation_only": "The configured or bounded adaptive numeric acquisition selected this candidate.",
@@ -1950,12 +2081,13 @@ class BOAgent(BaseAgent):
                 f"{recommendation['reason']} KnowledgeAgent context was attached for next-cycle DesignAgent constraints."
             )
         top_k = candidate_ranking[: normalized["top_k"]]
-        measured_priors = [item for item in priors if item.get("ok_for_bo", True) and isinstance(item.get("score"), (int, float))]
-        failed_priors = [item for item in priors if not item.get("ok_for_bo", True) or item.get("failure_tags")]
+        measured_priors = compatible_observations
+        failed_priors = [item for item in observations if item.get("ok_for_bo") is False]
         best_prior = max(measured_priors, key=lambda item: float(item.get("score", float("-inf"))), default={})
         prior_summary = {
-            "prior_count": len(priors),
+            "prior_count": len(observations),
             "measured_count": len(measured_priors),
+            "flagged_measurement_count": sum(bool(item.get("failure_tags")) for item in measured_priors),
             "failed_count": len(failed_priors),
             "best_score": float(best_prior["score"]) if isinstance(best_prior.get("score"), (int, float)) else None,
             "best_candidate_id": best_prior.get("candidate_id"),
@@ -1966,13 +2098,11 @@ class BOAgent(BaseAgent):
             "experiment_id": state.experiment_id,
             "producer_agent": self.name,
             "consumer_agent": "design_agent",
-            "objective_id": objective.get("objective_id"),
-            "objective_version": objective.get("objective_version"),
-            "objective_hash": objective_hash,
-            "status": "ready" if recommendation.get("parameters") else "blocked",
-            "candidate_id": recommendation.get("candidate_id"),
-            "constraints": dict(recommendation.get("parameters") or {}),
-            "parameter_space": normalized["parameter_space"],
+            **{key: numerical[key] for key in candidate_scope},
+            "status": "ready",
+            "candidate_id": selected_id,
+            "constraints": dict(numerical["parameters"]),
+            "parameter_space": deepcopy(normalized["parameter_space"]),
             "rationale": recommendation.get("why_this_candidate") or recommendation.get("reason"),
             "reasoning_ref": "bo_reasoning_report",
             "guardian_status": "not_checked",
@@ -2073,7 +2203,7 @@ class BOAgent(BaseAgent):
                 "bo_backend": normalized["bo_backend"],
                 "benchmark_backend_active": (benchmark.get("strategies", {}).get(recommendation.get("source_strategy"), {}) if isinstance(benchmark.get("strategies"), dict) else {}).get("backend_active"),
                 "prior_evaluation_count": len(state.experiment_evaluations),
-                "analysis_prior_count": len(priors),
+                "analysis_prior_count": len(compatible_observations),
                 "locked_parameters": {
                     "cell_size_mm": locked_cell_size,
                 }
@@ -2172,4 +2302,5 @@ class BOAgent(BaseAgent):
                 for key in ("strategy", "strategy_control", "acquisition", "budget", "bo_backend"):
                     if key in previous:
                         settings[key] = deepcopy(previous[key])
+        settings.update(run_settings(state, "bo", "campaign"))
         return settings

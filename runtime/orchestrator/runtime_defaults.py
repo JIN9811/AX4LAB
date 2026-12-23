@@ -1,13 +1,13 @@
 """Shared runtime settings that must stay consistent across control layers."""
 
-from pathlib import Path
-
 import yaml
+
+from utils.runtime_paths import resolve_runtime_path
 
 
 def _configured_test_mode_loop_cycles() -> int:
     """Load the test-loop budget from the operator-editable mode config."""
-    config_path = Path(__file__).resolve().parents[1] / "configs" / "test_modes.yaml"
+    config_path = resolve_runtime_path("configs/test_modes.yaml")
     raw = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
     test_modes = raw.get("test_modes") if isinstance(raw.get("test_modes"), dict) else {}
     dry_run = test_modes.get("dry_run") if isinstance(test_modes.get("dry_run"), dict) else {}

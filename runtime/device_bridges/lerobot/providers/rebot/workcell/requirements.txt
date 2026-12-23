@@ -1,0 +1,4 @@
+numpy
+scipy
+usd-core==26.11
+opencv-python-headless

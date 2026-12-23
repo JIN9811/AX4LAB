@@ -66,7 +66,7 @@ class DesignAgent(BaseAgent):
         "material": "PLA",
         "max_specimen_size_mm": [30.0, 30.0, 30.0],
         "utm_fixture_limit_mm": [40.0, 40.0, 60.0],
-        "max_print_time_min": 120.0,
+        "max_print_time_min": None,
         "max_mass_g": 50.0,
         "nozzle_diameter_mm": 0.4,
         "layer_height_mm": 0.2,
@@ -127,14 +127,62 @@ class DesignAgent(BaseAgent):
         prepared = self._prepare_design_payload(state, ctx)
         return self._finalize_design_payload(state, ctx, prepared, prepared["ranked"][0])
 
+    @staticmethod
+    def reviewed_inputs(state, source, memory_root):
+        """A modified request is not evidence that the saved profile produced an artifact."""
+        from orchestrator.settings_setup import run_design_request, run_target
+        from workspaces.design.agent_inputs import final_request, resolve_agent_inputs
+        if not run_target(state, "design.profile"):
+            return source
+        values = dict(source)
+        if "constraints" in values:
+            values["constraints"] = dict(values["constraints"])
+        for section in (values.get("constraints") or {}, values):
+            request = run_design_request(state, profile_id=section.pop("design_profile_id", None),
+                                         revision=section.pop("design_profile_revision", None))
+            if section.get("geometry_candidates") or section.get("bo_setup_binding") or section.get("parameter_space"):
+                raise ValueError("Reviewed design conflicts with the pinned design plan")
+            if "geometry_request" in section and final_request(section["geometry_request"]) != final_request(request):
+                raise ValueError("Reviewed design differs from the locked geometry request")
+        values["geometry_request"] = request
+        validated = resolve_agent_inputs(values, memory_root=memory_root)["geometry_request"]
+        return {**values, "geometry_request": validated, "geometry_type": validated["geometry_id"],
+                "specimen_size_mm": validated["specimen_size_mm"]}
+
+    @classmethod
+    def reference_design(cls, constraints, memory_root):
+        """Use the registered final geometry provider for a supplied specimen, never a print profile."""
+        from workspaces.design.agent_inputs import resolve_agent_inputs
+        size = constraints["specimen_size_mm"]
+        shape = constraints.get("geometry_type") or cls.LEGACY_ALIAS_GEOMETRY
+        parameters = {}
+        if shape == "gyroid":
+            # Use the coarsest in-domain pitch that retains at least five repeats
+            # for large references. Keep provider defaults on smaller specimens.
+            low, high = cls.LEGACY_BO_PARAMETER_SPACE["cell_size_mm"]
+            parameters["cell_size_mm"] = min(high, max(low, min(size) / 5.0))
+        contract = resolve_agent_inputs({
+            "geometry_type": shape, "geometry_parameters": parameters,
+            "specimen_size_mm": size, "max_specimen_size_mm": constraints.get("max_specimen_size_mm", size),
+            "utm_fixture_limit_mm": constraints.get("utm_fixture_limit_mm", size),
+        }, memory_root=memory_root)
+        contract["geometry_request"]["boundary_cleanup"] = True
+        return contract
+
     def _prepare_design_payload(self, state: OrchestratorState, ctx: AgentContext | Any) -> dict[str, Any]:
         """Prepare existing candidates and evidence without committing a winner."""
         from agents.design import geometry_adapter
-        if geometry_adapter.explicit_contract(state) is not None:
+        memory_root = getattr(getattr(ctx, "paths", None), "memory_root", None)
+        explicit = geometry_adapter.explicit_contract(state)
+        if explicit is not None:
+            self.reviewed_inputs(state, explicit, memory_root)
             return geometry_adapter.prepare(self, state, ctx)
         from workspaces.design.agent_inputs import resolve_agent_inputs
-        contract = resolve_agent_inputs(state.current_experiment_spec or {},
-            memory_root=getattr(getattr(ctx, "paths", None), "memory_root", None))
+        original = state.current_experiment_spec or {}
+        source = self.reviewed_inputs(state, original, memory_root)
+        if source is not original and (state.run_metadata.get("orchestrator_design_contract") or {}).get("parameter_space"):
+            raise ValueError("Locked geometry cannot replace an active BO plan")
+        contract = resolve_agent_inputs(source, memory_root=memory_root)
         if contract is not None:
             return geometry_adapter.prepare(self, state, ctx, contract=contract)
         constraints = self._resolve_constraints(state)
@@ -201,6 +249,11 @@ class DesignAgent(BaseAgent):
         selected["score_semantics"] = "legacy_heuristic_compatibility_only"
         selected["design_evaluation"] = candidate_evaluation(self, state, prepared, selected)
         selected["candidate_status"] = "selected"
+        if selected.get("geometry_type") == "gyroid" and "boundary_cleanup" in constraints:
+            selected["boundary_cleanup"] = constraints["boundary_cleanup"]
+        for field in ("printer_selection", "printer_profile_id"):
+            if constraints.get(field):
+                selected[field] = constraints[field]
         selected.update(self._legacy_compat_fields(state.loop_count))
         selected.update(
             {
@@ -248,7 +301,8 @@ class DesignAgent(BaseAgent):
         )
         for item in [*pool, *ranked]:
             item["design_evaluation"] = candidate_evaluation(self, state, prepared, item)
-        yield from self._candidate_preview_steps(state=state, ctx=ctx, pool=pool, constraints=constraints)
+        yield from self._candidate_preview_steps(state=state, ctx=ctx, pool=pool, constraints=constraints,
+                                                 selected=selected)
         design_report = self._design_report(
             state=state,
             selected=selected,
@@ -314,11 +368,25 @@ class DesignAgent(BaseAgent):
     def _resolve_constraints(self, state: OrchestratorState) -> dict[str, Any]:
         """Merge runtime defaults with any constraint-like fields already present in state."""
         constraints = dict(self.DEFAULT_CONSTRAINTS)
+        if state.mode == Mode.TEST:
+            preset = state.run_metadata.get("test_design_preset") or {}
+            for key in ("boundary_cleanup", "bottom_cap_enabled", "top_cap_enabled",
+                        "top_bottom_cap", "skin_thickness_mm"):
+                if key in preset:
+                    constraints[key] = preset[key]
         constraints["specimen_placement"] = {"mode": "auto", "center_x_mm": 128.0, "center_y_mm": 128.0}
         source = state.current_experiment_spec or {}
         nested = source.get("constraints") if isinstance(source.get("constraints"), dict) else {}
         if source.get("objective_type") or nested.get("objective_type"):
             constraints["objective_type"] = source.get("objective_type") or nested["objective_type"]
+        for key in ("printer_profile_id", "printer_selection", "printer_profile"):
+            if source.get(key) or nested.get(key):
+                constraints[key] = source.get(key) or nested[key]
+        if "boundary_cleanup" in source or "boundary_cleanup" in nested:
+            cleanup = nested.get("boundary_cleanup", source.get("boundary_cleanup"))
+            if type(cleanup) is not bool:
+                raise ValueError("boundary_cleanup must be boolean")
+            constraints["boundary_cleanup"] = cleanup
         explicit_cell_size = any(
             "cell_size_mm" in item and item["cell_size_mm"] not in (None, "", [])
             for item in (source, nested)
@@ -378,7 +446,7 @@ class DesignAgent(BaseAgent):
             or requested_parameters.get("cell_size_mm") not in (None, "", [])
         )
         for key, value in bo_recommended.items():
-            if value in (None, "", []):
+            if key == "boundary_cleanup" or value in (None, "", []):
                 continue
             if key in constraints:
                 constraints[key] = value
@@ -386,7 +454,11 @@ class DesignAgent(BaseAgent):
                 constraints["preferred_geometry_type"] = value
         for key, value in requested_parameters.items():
             constraints[key] = value
-        explicit_top_cap = any(isinstance(item, dict) and "top_cap_enabled" in item for item in (source, nested))
+        surface = design_contract.get("fixed_surface") if isinstance(design_contract, dict) else None
+        if surface:
+            for key in ("top_cap_enabled", "bottom_cap_enabled", "skin_thickness_mm"):
+                constraints[key] = surface[key]
+        explicit_top_cap = bool(surface) or any(isinstance(item, dict) and "top_cap_enabled" in item for item in (source, nested))
         explicit_bottom_cap = any(isinstance(item, dict) and "bottom_cap_enabled" in item for item in (source, nested))
         explicit_legacy_cap = any(isinstance(item, dict) and "top_bottom_cap" in item for item in (source, nested))
         if state.mode == Mode.TEST and not explicit_cell_size:
@@ -421,8 +493,12 @@ class DesignAgent(BaseAgent):
         if state.mode == Mode.TEST and not preferred_geometry:
             preferred_geometry = self.TEST_DEFAULT_GEOMETRY
         constraints["preferred_geometry_type"] = self._normalize_geometry_type(preferred_geometry)
+        minutes = constraints.pop("max_print_time_min", None)
+        if minutes is not None:
+            if isinstance(minutes, bool) or not math.isfinite(float(minutes)) or float(minutes) <= 0:
+                raise ValueError("Invalid requested print time limit")
+            constraints["max_print_time_min"] = float(minutes)
         for key in (
-            "max_print_time_min",
             "max_mass_g",
             "nozzle_diameter_mm",
             "layer_height_mm",
@@ -636,7 +712,8 @@ class DesignAgent(BaseAgent):
             1.0,
         )
         print_time = 18.0 + expected_volume / 240.0 + float(candidate["skin_thickness_mm"]) * 8.0
-        print_time_ratio = self._clamp(print_time / max(float(constraints["max_print_time_min"]), 1.0), 0.0, 1.5)
+        limit = constraints.get("max_print_time_min")
+        print_time_ratio = self._clamp(print_time / float(limit), 0.0, 1.5) if limit else 0.0
         mass_ratio = self._clamp(expected_mass / max(float(constraints["max_mass_g"]), 1.0), 0.0, 1.5)
         risk = self._clamp(
             0.44 * (1.0 - manufacturability)
@@ -723,7 +800,7 @@ class DesignAgent(BaseAgent):
                 reasons.append("gyroid relative_density below FDM continuous-shell rule")
         if float(candidate["expected_mass_g"]) > float(constraints["max_mass_g"]):
             reasons.append("expected_mass_g exceeds max_mass_g")
-        if float(candidate["expected_print_time_min"]) > float(constraints["max_print_time_min"]):
+        if constraints.get("max_print_time_min") and float(candidate["expected_print_time_min"]) > float(constraints["max_print_time_min"]):
             reasons.append("expected_print_time_min exceeds max_print_time_min")
         if constraints["require_flat_compression_faces"] and not (
             bool(candidate.get("top_cap_enabled", candidate.get("top_bottom_cap", False)))
@@ -772,7 +849,7 @@ class DesignAgent(BaseAgent):
 
     def _candidate_warnings(self, candidate: dict[str, Any], constraints: dict[str, Any]) -> list[str]:
         warnings: list[str] = []
-        if float(candidate["expected_print_time_min"]) > 0.85 * float(constraints["max_print_time_min"]):
+        if constraints.get("max_print_time_min") and float(candidate["expected_print_time_min"]) > 0.85 * float(constraints["max_print_time_min"]):
             warnings.append("expected print time is close to max_print_time_min")
         if float(candidate["expected_manufacturability_score"]) < 0.62:
             warnings.append("manufacturability score is low; Guardian should inspect closely")
@@ -804,11 +881,11 @@ class DesignAgent(BaseAgent):
             blockers.append("BAMBU_AUTOEJECTION_RESIDUAL_PRIME_OR_SKIRT_RISK")
         if bed_contact_ratio > 0.95 and not has_bottom_cap:
             blockers.append("BAMBU_AUTOEJECTION_BED_CONTACT_AREA_UNCERTAIN")
-        printer_label = f"{constraints.get('printer_model', '')} {candidate.get('printer_profile', '')}".lower()
+        protocol = (constraints.get("printer_selection") or {}).get("protocol")
         return {
             "schema": "bambu_autoejection_design_readiness.v1",
             "status": "ready" if not blockers else "blocked",
-            "applicable_printer": "bambu" in printer_label,
+            "applicable_printer": protocol == "bambu_lan_v1",
             "ejection_contact_edge": "front",
             "bed_contact_area_mm2": round(bed_contact_area, 3),
             "bed_contact_area_ratio": round(bed_contact_ratio, 4),
@@ -825,7 +902,7 @@ class DesignAgent(BaseAgent):
             "blockers": blockers,
             "notes": [
                 "Printer bridge must re-validate object bounds after slicing.",
-                "Bambu autoejection live publish still requires camera, bed-clear, Guardian, and operator checklist gates.",
+                "Bambu autoejection live publish still requires camera, Guardian, and operator checklist gates.",
             ],
         }
 
@@ -952,8 +1029,7 @@ class DesignAgent(BaseAgent):
     def _printer_profile(constraints: dict[str, Any]) -> str:
         nozzle = str(constraints.get("nozzle_diameter_mm", 0.4)).replace(".", "p")
         material = str(constraints.get("material", "PLA")).lower()
-        printer = str(constraints.get("printer_model", "prusa_mk4s")).lower().replace(" ", "_")
-        return f"{printer}_{material}_{nozzle}_nozzle"
+        return str(constraints.get("printer_profile") or f"bambulab_x2d_{material}_{nozzle}_nozzle")
 
     @staticmethod
     def _slicer_profile_hint(constraints: dict[str, Any]) -> str:
@@ -1221,6 +1297,7 @@ class DesignAgent(BaseAgent):
         ctx: AgentContext | Any,
         pool: list[dict[str, Any]],
         constraints: dict[str, Any],
+        selected: dict[str, Any] | None = None,
     ) -> None:
         tools = getattr(ctx, "tools", None)
         if tools is None or not hasattr(tools, "call") or not state.run_id:
@@ -1229,6 +1306,8 @@ class DesignAgent(BaseAgent):
         paths = getattr(ctx, "paths", None)
         run_root = paths.run_root if paths is not None else resolve_path("runs")
         run_dir = run_root / safe_run
+        from workspaces.design.campaign import CANDIDATE, receipt_digest, selected_campaign
+        authoritative = selected is not None and selected_campaign(state, selected, ctx)
         for index, candidate in enumerate(pool[:24], start=1):
             candidate_id = self._safe_artifact_segment(candidate.get("candidate_id"), f"candidate-{index:02d}")
             output_dir = run_dir / "design_candidates" / candidate_id
@@ -1238,11 +1317,24 @@ class DesignAgent(BaseAgent):
                 constraints=constraints,
                 output_dir=output_dir,
             )
+            final = authoritative and candidate["candidate_id"] == selected["candidate_id"]
+            if final:
+                payload.update(experiment_id=state.experiment_id, candidate_id=selected["candidate_id"],
+                               specimen_id=selected["specimen_id"], gyroid_parameterization="wall_cell_v1",
+                               tpms_resolution=selected["tpms_resolution"])
+                if "boundary_cleanup" in selected:
+                    payload["boundary_cleanup"] = selected["boundary_cleanup"]
             try:
                 result = yield ("geometry.generate_metamaterial_stl", payload)
             except Exception as exc:
+                if final:
+                    raise
                 candidate["viewer_capture_error"] = f"preview_generation_failed: {exc}"
                 continue
+            if final:
+                if not isinstance(result, dict) or not result.get("ok") or not result.get("geometry_receipt"):
+                    raise ValueError("Selected Design did not produce a final geometry receipt")
+                selected[CANDIDATE] = receipt_digest(result["geometry_receipt"])
             if not isinstance(result, dict) or not result.get("ok"):
                 candidate["viewer_capture_error"] = str((result or {}).get("error_message") or "preview_generation_failed")
                 continue

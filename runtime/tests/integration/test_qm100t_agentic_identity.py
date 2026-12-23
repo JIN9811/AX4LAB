@@ -9,8 +9,10 @@ from orchestrator.state import OrchestratorState
 
 
 @pytest.mark.asyncio
-async def test_every_new_qm_agentic_run_gets_a_new_number_and_preserves_parent(monkeypatch):
+async def test_every_new_qm_agentic_run_gets_a_new_number_and_preserves_parent(monkeypatch, tmp_path):
+    from dataclasses import replace
     from app import main
+    monkeypatch.setattr(main, 'RUNTIME_PATHS', replace(main.RUNTIME_PATHS, memory_root=tmp_path / 'memory'))
     state = OrchestratorState(run_id='parent-run', experiment_id='E-parent')
     state.current_experiment_spec = {'specimen_id': 'old-specimen', 'other': 'preserved'}
     original = deepcopy(state)
@@ -18,12 +20,13 @@ async def test_every_new_qm_agentic_run_gets_a_new_number_and_preserves_parent(m
     async def emit(**kwargs): pass
     async def run(self, state, ctx, flow, **kwargs):
         captured.append(deepcopy(state))
-        return AgentResult(success=False, summary='fixture interruption', data={})
+        return AgentResult(success=False, summary='fixture interrupted before dispatch', data={'not_dispatched': True})
     flow = {'profile_id': PROFILE, 'blocks': [
         {'id': key, 'skill': {'skill_id': key, 'skill_version': '0.5.0'}} for key in ORDER]}
     monkeypatch.setattr(main, 'controller', SimpleNamespace(_state=state,
         _deps=SimpleNamespace(agent_context=None), emit_workspace_result=emit))
-    monkeypatch.setattr(main, '_equipment_profile_registry', lambda: SimpleNamespace(get=lambda _: {}))
+    profile = SimpleNamespace(profile_id=PROFILE, equipment_module='qm100t')
+    monkeypatch.setattr(main, '_equipment_profile_registry', lambda: SimpleNamespace(get=lambda _: profile))
     monkeypatch.setattr(main, '_equipment_skill_flow_store', lambda: SimpleNamespace(get=lambda _: flow))
     monkeypatch.setattr(main, '_reset_equipment_agentic_progress', lambda _: True)
     monkeypatch.setattr(main.LabEquipmentAgent, '_run_equipment_skill_flow', run)

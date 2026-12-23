@@ -1,0 +1,13 @@
+{
+  "repository": "https://github.com/Seeed-Projects/reBot-DevArm",
+  "revision": "4dc330ca519af324bdb030e44c7b213843184901",
+  "sha256": {
+    "urdf/d405.urdf": "595e3cea9e6c9b7d108c179958e76f07e28e936f6a90eaa38d1017e40af829af",
+    "meshes/mounts/D405_305_Mount.stl": "8f3b8ebbb55b1376c4d3341562ffde0bfc3ccf9dabdce2e233d8b5bd999ee276",
+    "meshes/realsense/d405.stl": "a248f41149d12b28311829feecbe7a80cf1481fd05e0f5df2c4c7ecd556edd48",
+    "licenses/Apache-2.0.txt": "1a325fd390b54e7b142d31dfcbfa4ed4621b83d2ec8e3b9fad054d491b3a4c49",
+    "licenses/CERN-OHL-W-2.0.txt": "e258a9c6833bfd17fb90252df8c33e29d13fabc2768508248927824c17878db7",
+    "source.json": "7534caa04120b69ff7fa0620f0bdd83d60fd9ac7815fa7dc50437c93987ac1cb",
+    "README.md": "2bbf80b1132c4216f47ef96e6c5d159bb8ee1c77a8a0da540fcdc33805a85d45"
+  }
+}

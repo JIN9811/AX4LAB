@@ -131,3 +131,42 @@ async def test_resume_saved_task_does_not_start_again_or_ignore_a_stop(known):
         assert s.run_metadata["mtc_execution"]["receipt"]["status"] == "SUCCEEDED"
     else:
         assert result["failure_code"] == "MTC_STATUS_REVIEW_REQUIRED"
+
+
+@pytest.mark.asyncio
+async def test_console_gap_retries_status_only_and_keeps_the_receipt(monkeypatch):
+    from agents.manipulation.saved_task import execute
+    from unittest.mock import AsyncMock
+    s, job = state(), "c"*32
+    replies = [{"ok": True, "status": "RUNNING", "robot_run_id": job},
+               {"ok": False, "status": "UNKNOWN", "robot_run_id": job, "retryable_status": True},
+               {"ok": True, "status": "SUCCEEDED", "robot_run_id": job}]
+    calls = []
+    async def invoke(ctx, name, request):
+        calls.append(name.rsplit(".", 1)[1])
+        if len(calls) > 1:
+            assert request["robot_run_id"] == job
+            assert s.run_metadata["mtc_execution"]["status"] == "RUNNING"
+        return replies.pop(0)
+    monkeypatch.setattr(asyncio, "sleep", AsyncMock())
+    result = await execute(SimpleNamespace(_call_tool=invoke), s, None, command())
+    assert result["ok"] and calls == ["start", "status", "status"]
+
+
+@pytest.mark.asyncio
+async def test_status_continuation_cannot_fall_through_to_start():
+    from agents.manipulation.saved_task import execute
+    from unittest.mock import AsyncMock
+    agent = SimpleNamespace(_call_tool=AsyncMock())
+    response = await execute(agent, state(), None, command(), resume="c"*32)
+    assert not response["ok"]
+    agent._call_tool.assert_not_awaited()
+
+
+def test_mtc_clearance_preserves_first_failure_for_display():
+    from utils.utm_clear_cycle import _result
+    execution = dict(state="error", specimen_id="example", failure_code="RS_REMOVAL_EVIDENCE_REQUIRED",
+                     task_failure=dict(first_failure=dict(node="grasp", detail="No IK candidate")))
+    reply = _result(execution)
+    assert not reply.success and reply.summary == "No IK candidate"
+    assert reply.data["failure_code"] == execution["failure_code"]

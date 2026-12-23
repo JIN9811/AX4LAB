@@ -85,7 +85,7 @@ test('completed replay retains historical events across same-run refresh but cle
   const noop=()=>{};
   let run='replay';
   const replay={event_type:'replay_event',run_id:'recorded',event_id:'event-1'};
-  const ctx=load({currentRunId:run, recentRuntimeEvents:[replay],runContextRequest:0,selectedTimelineEvent:noop,
+  const ctx=load({currentRunId:run, controlFeedback:{}, recentRuntimeEvents:[replay],runContextRequest:0,selectedTimelineEvent:noop,
     renderLivePreflight:noop,renderRuntimeHeader:noop,renderInfraList:noop,renderRuntimeIdeLivePanels:noop,
     renderArtifactLineage:noop,activeGraph:null,visitedRuntimeStages:new Set(),runtimeTasks:new Map(),
     observedRuntimeEdge:null,runLiveConfirmInput:{},requestJson:async url=>url.startsWith('/api/state')

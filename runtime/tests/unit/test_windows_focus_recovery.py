@@ -145,6 +145,18 @@ def test_focus_endpoint_requires_auth_and_uses_shared_recovery(monkeypatch, tmp_
     module = _load_helper_module()
     module.TOKEN = "focus-test-token"
     seen = []
+    denied = threading.Event()
+    release = threading.Event()
+    original_send = module.Handler._send
+
+    def delay_denied_response(self, status, data):
+        original_send(self, status, data)
+        if status == 401:
+            # Response headers can reach the client before this thread exits.
+            denied.set()
+            release.wait(timeout=10)
+
+    monkeypatch.setattr(module.Handler, "_send", delay_denied_response)
     monkeypatch.setattr(module, "_load_pyautogui", lambda: (object(), ""))
     def focus(gui, action, payload, program):
         seen.append(action)
@@ -159,6 +171,8 @@ def test_focus_endpoint_requires_auth_and_uses_shared_recovery(monkeypatch, tmp_
         with pytest.raises(HTTPError) as error:
             urlopen(Request(endpoint, data=b'{"title":"QM"}', headers=headers), timeout=5)
         assert error.value.code == 401
+        error.value.close()
+        assert denied.wait(timeout=5)
         assert not seen
         headers["X-Bridge-Token"] = module.TOKEN
         with urlopen(Request(endpoint, data=b'{"title":"QM"}', headers=headers), timeout=5) as response:
@@ -166,7 +180,14 @@ def test_focus_endpoint_requires_auth_and_uses_shared_recovery(monkeypatch, tmp_
         assert result["ok"] and result["equipment_actions"] == 0
         assert seen == [{"title": "QM"}]
         assert module.Handler._is_local_setup_path("/window/focus", "POST") is False
+        with module._DESKTOP_INPUT_LOCK:
+            with pytest.raises(HTTPError) as busy:
+                urlopen(Request(endpoint, data=b'{"title":"QM"}', headers=headers), timeout=5)
+            assert busy.value.code == 409
+            assert json.load(busy.value)["failure_code"] == "PYAUTOGUI_WORKER_BUSY"
+        assert seen == [{"title": "QM"}]
     finally:
+        release.set()
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)

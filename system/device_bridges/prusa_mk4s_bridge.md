@@ -2,6 +2,7 @@
 doc_type: reference
 subtype: runtime
 status: active
+provider_status: retired
 authority: descriptive
 audience:
   - researcher
@@ -12,14 +13,15 @@ scope:
   - prusa_mk4s
   - printer_provider
   - prusalink
-summary: Current Prusa MK4S provider contract for slicing, PrusaLink status/transfer/start, validation, and optional ejection.
+summary: Current availability of the retired Prusa MK4S adapter and interpretation of its historical transport and validation records.
 source_of_truth:
-  - runtime/device_bridges/printer_fleet/providers/prusa.py
+  - runtime/device_bridges/printer_fleet/instances.py
+  - runtime/device_bridges/printer_fleet/README.md
   - runtime/configs/devices.yaml
   - runtime/mcp_tools/printer_tools.py
   - runtime/app/main.py
-last_verified: 2026-09-29
-verified_against: dd0d772
+last_verified: 2026-12-22
+verified_against: d6df050 for availability and dd0d772 for the historical reference
 related_docs:
   - system/device_bridges/printer_fleet_bridge.md
   - system/hardware/printer_agent_prusabridge_phase1_runtime_guideline.txt
@@ -36,20 +38,18 @@ physical-evidence entries below retain their original scope and are not rerun cl
 
 ## Status at a Glance
 
-| At a glance | Details |
+**The current fleet does not include a Prusa MK4S or PrusaLink adapter.** The [protocol registry](../../runtime/device_bridges/printer_fleet/instances.py) accepts `bambu_lan_v1`. Use the [Printer Fleet guide](printer_fleet_bridge.md) and [current registration tutorial](../../docs/tutorials/device_workspace_3dp_usage.en.md) to check a supported instance. Do not select a Bambu adapter for a Prusa device.
+
+| Question | Answer |
 |---|---|
-| Purpose | Slicing, PrusaLink transfer/start and optional ejection |
-| Connects | Specimen / 3D workspace ↔ selected Prusa provider |
-| Effect | Remote storage, heating and motion through enabled actions |
-| Implementation | [Prusa implementation](../../runtime/device_bridges/printer_fleet/providers/prusa.py) · [Requirements](../../runtime/device_bridges/printer_fleet/providers/prusa-requirements.txt) |
-| Verification | [Recorded scope and evidence](#current-verification) · 2026-08-09 |
+| Where is the current implementation list? | [Installed printer providers](../../runtime/device_bridges/printer_fleet/README.md) |
+| What did the earlier integration cover? | Slicing, PrusaLink transfer, start, status and optional ejection |
+| What device effects were possible? | Remote storage, heating and motion through enabled actions |
+| Which records are retained? | [Recorded scope and evidence](#current-verification) · 2026-08-09 and [dated live validation](../hardware/evidence/prusa_mk4s_live_validation_20260506.md) |
 
 ## Summary
 
-The Prusa MK4S provider combines PrusaSlicer, G-code validation, PrusaLink
-status/storage/job/transfer operations, and an optional calibrated ejection
-routine. Test mode defaults to virtual PrusaLink; live upload and start remain
-separate allowed actions.
+The following sections describe the earlier MK4S integration for interpreting archived records. Its provider source and requirements file are absent from the current installation. The legacy routes, flags, client names and diagrams below apply to that earlier implementation only.
 
 ## Scope
 
@@ -164,8 +164,7 @@ fallback.
 ## Safety, Approval, and Effect Boundary
 
 Local slicing/validation is non-physical. Upload changes remote storage; start
-can initiate motion and heat. Current config allows live status/upload/start
-but disables ejection and cancel/pause. Ejection additionally requires
+can initiate motion and heat. The recorded configuration allowed live status, upload and start, and disabled ejection and cancel/pause. Ejection additionally requires
 cooldown, calibrated geometry, envelope/feedrate validation, and configured
 vision conditions.
 
@@ -178,22 +177,17 @@ Never assume no effect from a lost HTTP response.
 
 ## Operator and GUI Surfaces
 
-The `/printer` workspace presents selected profile, connection, status,
-preparation, and ejection controls. Operator interpretation must preserve
-virtual versus real transport and upload versus start versus completion state.
+The earlier `/printer` view distinguished virtual transport, upload, start and completion. Today's [printer workspace](../../docs/tutorials/device_workspace_3dp_usage.en.md) lists Bambu LAN instances. A saved Prusa report cannot be used to assign or verify a current job.
 
 ## Current Verification
 
-Inspection covered bridge/workflow/client/slicer/validator classes, current
-configuration and route integration, unit tests, and the dated MK4S live
+The historical inspection covered bridge/workflow/client/slicer/validator classes, the configuration and route integration of that revision, unit tests, and the dated MK4S live
 validation record. The dated record is evidence for that setup, not a universal
 current guarantee.
 
 ## Limitations and Known Gaps
 
-The graph names Prusa as the printer bridge but the configured fleet default is
-Bambu. Ejection remains disabled and incomplete calibration values prevent
-promotion. Firmware/auth/storage variations are not exhaustively evaluated.
+The earlier graph named Prusa while its fleet default was Bambu. Ejection was disabled with incomplete calibration values. The historical work did not cover every firmware, authentication or storage variation. No current MK4S dispatch path is available.
 
 ## Related Documents
 

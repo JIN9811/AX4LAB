@@ -47,7 +47,7 @@ test("session selector sits between Mode and Inference",()=>{
   assert.ok(html.indexOf('id="replay-session-select"') < html.indexOf('id="backend-select"'));
 });
 
-test("Replay hides only experiment fields and restores them without changing values",async()=>{
+test("Replay hides experiment fields and restores the controls allowed for each mode without value changes",async()=>{
   const s=setup();
   const names=["run-inference-field","run-fault-field","run-fault-stage-field"];
   names.forEach(id=>s.nodes[id].value="preserved");
@@ -61,8 +61,9 @@ test("Replay hides only experiment fields and restores them without changing val
     await s.change(mode);
     assert.equal(s.nodes["main-run-control-grid"].dataset.mode,mode);
     for(const id of names) {
-      assert.equal(s.nodes[id].hidden,false);
-      assert.equal(s.nodes[id].style.display,"");
+      const faultOnly = mode === "live" && id !== "run-inference-field";
+      assert.equal(s.nodes[id].hidden,faultOnly);
+      assert.equal(s.nodes[id].style.display,faultOnly ? "none" : "");
       assert.equal(s.nodes[id].value,"preserved");
     }
   }

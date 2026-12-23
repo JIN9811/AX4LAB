@@ -149,6 +149,26 @@ def test_real_health_does_not_attest_unchecked_devices(runtime, monkeypatch):
     assert not main._guardian_status_payload(snapshot={"state": state})["device_data_integrity"]["last_observation"]
 
 
+@pytest.mark.parametrize("status", ["closed", "ready", "writing"])
+def test_previous_server_id_after_another_review(runtime, tmp_path, status):
+    """A second restart leaves a stored server ID distinct from the last review."""
+    (tmp_path / CHECKPOINT).write_text(json.dumps(dict(
+        version=1, status=status, session_id="review", token="prior")))
+    current = runtime._planning_session_id
+    previous = "20261212_223538_KST_planning_bae51500"
+    with pytest.raises(ResearchRecoveryConflict) as error:
+        restore_review(runtime, previous, limit=10)
+    # This 409 is a wire contract: only a closed checkpoint permits Live
+    # to re-read the controller identity. Never adopt a foreign review.
+    if status == "closed":
+        assert str(error.value) == "This research review is closed. Its outcome cannot be resumed from chat."
+        restore_review(runtime, current, limit=10)
+    else:
+        assert "does not own" in str(error.value)
+    assert runtime._planning_session_id == current
+    assert not runtime._planning_messages
+
+
 def test_closed_session_does_not_own_new_window(runtime, tmp_path):
     c = runtime
     (tmp_path / CHECKPOINT).write_text(json.dumps(dict(version=1, status="closed", session_id="old", token="done")))

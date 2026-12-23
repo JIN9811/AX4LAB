@@ -8,10 +8,11 @@ import hashlib
 import math
 
 
-def _bounded_normal_chords(mesh, indices, limit):
+def _bounded_normal_chords(mesh, indices, limit, *, tree=None, offset=0):
     """First hits on short inward segments; no hit gives a lower bound of limit."""
     import numpy as np
-    tree = mesh.triangles_tree
+    if tree is None:
+        tree = mesh.triangles_tree
     triangles = mesh.triangles
     results = []
     for index in indices:
@@ -19,7 +20,7 @@ def _bounded_normal_chords(mesh, indices, limit):
         direction = -mesh.face_normals[index]
         end = origin + direction * limit
         bounds = np.concatenate([np.minimum(origin, end)-1e-7, np.maximum(origin, end)+1e-7])
-        candidates = np.asarray([i for i in tree.intersection(bounds) if i != index], dtype=int)
+        candidates = np.asarray([offset+i for i in tree.intersection(bounds) if offset+i != index], dtype=int)
         if not len(candidates):
             results.append(limit)
             continue
@@ -40,6 +41,23 @@ def _bounded_normal_chords(mesh, indices, limit):
     return np.asarray(results)
 
 
+def _batched_normal_chords(mesh, indices, limit):
+    """Query each global sample against every partition, not just its own."""
+    import numpy as np
+    import trimesh
+    from mcp_tools.mesh_quality import FACE_BATCH_SIZE
+
+    nearest = np.full(len(indices), limit, dtype=float)
+    for start in range(0, len(mesh.faces), FACE_BATCH_SIZE):
+        tree = trimesh.triangles.bounds_tree(mesh.triangles[start:start + FACE_BATCH_SIZE])
+        try:
+            widths = _bounded_normal_chords(mesh, indices, limit, tree=tree, offset=start)
+            np.minimum(nearest, widths, out=nearest)
+        finally:
+            tree.close()
+    return nearest
+
+
 def inspect_wall_thickness(stl_path, minimum_mm=0.4, *, max_samples=4096, exclude_crop=True):
     minimum_mm = float(minimum_mm)
     if not math.isfinite(minimum_mm) or minimum_mm <= 0:
@@ -52,12 +70,17 @@ def inspect_wall_thickness(stl_path, minimum_mm=0.4, *, max_samples=4096, exclud
               "search_limit_mm": max(4*minimum_mm, 1.6)}
     try:
         import numpy as np
-        import trimesh
+        from mcp_tools.mesh_quality import _load_stl, inspection_mode
         path = Path(stl_path)
-        report["stl_sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
-        mesh = trimesh.load_mesh(path, process=True)
+        with path.open("rb") as stream:
+            report["stl_sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
+        mesh = _load_stl(path)
+        mode = inspection_mode(len(mesh.faces))
+        if mode == "over_limit":
+            return {**report, "reason": "mesh_face_budget_exceeded"}
         if not mesh.is_watertight or not mesh.is_winding_consistent:
             return {**report, "reason": "closed_consistently_oriented_mesh_required"}
+        mesh._cache.clear(exclude=["face_normals", "vertex_normals"])
         centers = mesh.triangles_center
         # An inward ray near the crop rim may hit the crop end, rather than
         # the opposite sheet surface. Measure the interior wall, not rim length.
@@ -71,11 +94,14 @@ def inspect_wall_thickness(stl_path, minimum_mm=0.4, *, max_samples=4096, exclud
             rng = np.random.default_rng(0)
             area = mesh.area_faces[indices]
             indices = np.sort(rng.choice(indices, size=max_samples, replace=False, p=area / area.sum()))
-        # Bound peak memory in trimesh's broad-phase ray candidate arrays.
+        # Keep the global area-weighted sample order and rejection thresholds.
+        staged = (_batched_normal_chords(mesh, indices, report["search_limit_mm"])
+                  if mode == "batched" else None)
         chunks = []
         for start in range(0, len(indices), 128):
             batch = indices[start:start + 128]
-            chunks.append(_bounded_normal_chords(mesh, batch, report["search_limit_mm"]))
+            chunks.append(staged[start:start + 128] if staged is not None else
+                          _bounded_normal_chords(mesh, batch, report["search_limit_mm"]))
             current = chunks[-1]
             if np.any(np.isfinite(current) & (current > 0) & (current < minimum_mm)):
                 measured_values = np.concatenate(chunks)
@@ -95,3 +121,42 @@ def inspect_wall_thickness(stl_path, minimum_mm=0.4, *, max_samples=4096, exclud
                 "fraction_below_minimum": float(np.mean(values < minimum_mm))}
     except (ImportError, OSError, ValueError, TypeError) as exc:
         return {**report, "reason": f"measurement_unavailable:{type(exc).__name__}"}
+
+
+def preflight_probe():
+    """Share one exact measurement between the shape and process rules.
+
+    This callable belongs to a single manufacturing check. The path alone
+    cannot identify a measurement. Neither incoming reports nor earlier
+    checks can supply a cached answer.
+    """
+    from copy import deepcopy
+    from utils.mesh_evidence import fingerprint
+    from utils.printing_requirements import file_digest
+
+    previous = None
+
+    def probe(stl_path, minimum_mm, *, exclude_crop=True):
+        nonlocal previous
+        path = Path(stl_path)
+        params = (path, float(minimum_mm), exclude_crop)
+        try:
+            before = fingerprint(path.stat())
+            if previous is not None:
+                args, version, result = previous
+                if (args == params and before == version
+                        and file_digest(path) == result["stl_sha256"] and fingerprint(path.stat()) == before):
+                    return deepcopy(result)
+        except OSError:
+            before = None
+        previous = None
+        measured = inspect_wall_thickness(path, minimum_mm, exclude_crop=exclude_crop)
+        if before and measured.get("status") in {"pass", "fail"} and measured.get("stl_sha256"):
+            try:
+                if fingerprint(path.stat()) == before:
+                    previous = (params, before, deepcopy(measured))
+            except OSError:
+                pass
+        return measured
+
+    return probe

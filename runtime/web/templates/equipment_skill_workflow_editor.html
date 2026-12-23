@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ko">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -78,7 +78,7 @@
           <div>
             <span class="eyebrow">Action Palette</span>
             <h2>Add Step</h2>
-            <p>선택한 단계 다음에 실행 단계를 추가합니다. 조건 분기 없이 위에서 아래 순서로 실행됩니다.</p>
+            <p>Insert a step after the selection. Steps run in order.</p>
           </div>
           <label>
             Action
@@ -108,8 +108,8 @@
           <button id="workflow-editor-apply-computer-use-policy" class="btn" type="button">Apply Policy to Draft</button>
           <div class="skill-workflow-editor-help">
             <strong>Wait behavior</strong>
-            <span>Timer wait는 지정 시간만 대기합니다.</span>
-            <span>Until wait는 조건을 polling하고 timeout에서 종료합니다.</span>
+            <span>Timer waits for a fixed duration.</span>
+            <span>Until checks a condition until it is met or the timeout expires.</span>
           </div>
         </aside>
 
@@ -135,7 +135,7 @@
           <div>
             <span class="eyebrow">Target Locator</span>
             <h2 id="workflow-crop-title">Edit Crop</h2>
-            <p>원본 프레임에서 Target ROI만 조정합니다. Context ROI는 변경하지 않습니다.</p>
+            <p>Adjust the target region on the original frame. The context region stays fixed.</p>
           </div>
           <button id="workflow-crop-cancel" class="btn" type="button">Cancel</button>
         </header>
@@ -158,7 +158,7 @@
           <aside class="workflow-crop-preview-panel">
             <div class="workflow-crop-section-head"><strong>Locator preview</strong><span>PNG · max 512 px</span></div>
             <div class="workflow-crop-preview-wrap"><canvas id="workflow-crop-preview"></canvas></div>
-            <p>드래그하여 이동하고 모서리 또는 변 핸들로 크기를 조정합니다.</p>
+            <p>Drag to move. Resize with a corner or edge handle.</p>
           </aside>
         </div>
         <footer class="workflow-crop-actions">

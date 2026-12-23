@@ -12,6 +12,8 @@ from matplotlib.lines import Line2D
 from matplotlib.ticker import MaxNLocator
 from scipy.interpolate import RegularGridInterpolator
 
+from reporting.bo_visualization_artifacts import observation_label as label_for_observations
+
 
 def _label(name):
     return {"cell_size_mm": "Cell size (mm)", "wall_thickness_mm": "Wall thickness (mm)"}.get(name, name.replace("_", " "))
@@ -46,7 +48,7 @@ def plot_surface_views(payload):
     acq_suffix = "" if "probability" in acq_name.lower() else suffix
     synthetic = bool(payload.get("synthetic_only"))
     title = f"BO objective posterior and {acq_title.lower()}, step {int(payload.get('step') or 0)}"
-    observation_label = "Synthetic observations" if synthetic else "Measured observations"
+    observation_label = label_for_observations(payload, payload.get("training_observations", []))
     panels = [("mean", "Posterior mean", name + suffix, "viridis"),
               ("std", "Posterior uncertainty", "Standard deviation" + suffix, "magma"),
               ("acquisition", acq_title, acq_short + acq_suffix, "YlGnBu")]

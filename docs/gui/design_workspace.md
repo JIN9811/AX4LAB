@@ -1,5 +1,7 @@
 # Design Workspace
 
+<img src="../../runtime/web/static/workspace_icons/design.svg" width="72" alt="Design">
+
 Open **Design** from the workspace launcher, or `/design`, on the server PC.
 Select **Metamaterial Unit Cell Designer**, a geometry and its representation.
 **Airless Tire Designer** is an independent module with its own enable
@@ -10,6 +12,18 @@ Open **Parameter guide & sources** for definitions, default-value rationale and
 research references. Only modules declaring Generate can create new STL jobs.
 Agent handoff additionally requires the provider's capability flag; it never
 implies manufacturing approval.
+
+## Choose how Design will be used
+
+| Research task | Start with | Review before proceeding |
+|---|---|---|
+| Inspect one shape | A workspace profile and **Generate STL** | The exact job, final mesh, thickness results and current printer check |
+| Reuse the same geometry | **Save profile → Plan with saved revision** | The profile ID and revision in the prepared ORC message |
+| Compare known shapes | A fixed [specimen series](#fixed-geometry-series) | One design per specimen, common outer dimensions and fabrication order |
+| Optimize one catalog variable | A [reviewed search space](#search-one-parameter-of-a-saved-profile) | One numeric coordinate, lower and upper bounds, fixed family and budget |
+| Search Gyroid cell size and wall thickness | [ORC study](gui.md#plan-an-initial-search) | Both ranges, LHS count, total count, printer assignment and measurement objective |
+
+The **Design Workspace** owns profiles and geometry jobs. **DesignAgent** evaluates the candidate for the current run. **Specimen Making** checks the resulting artifact and fabrication route. A printer registration, accepted experiment and matching job are separate from all three design records.
 
 ## Configure and generate
 
@@ -61,7 +75,7 @@ is not a strength guarantee; existing STL files need regeneration to use it.
    disabling/removing one makes its profiles unavailable without deleting history.
 5. **Plan with saved revision** uses the saved profile, not the current editor.
    Save again after edits to restore the link. If another profile fails to load,
-   the previous selection and its draft stay together.
+   the previous selection and its draft stay together. Live opens with a prepared ORC message naming the profile ID and revision. Send that message, then give the research goal. Opening the link alone does not select the profile for an experiment.
 
 ### Review a generated STL
 
@@ -178,10 +192,9 @@ the agent input contract. Existing row-fitted honeycomb requests are converted
 to equivalent angle/length-ratio values when validated; new drafts use the
 expanded controls directly.
 
-![Primitive TPMS: reference cell, cylindrical layout and validated STL in the same workspace](assets/screenshots/2026-12-12/design-airless-primitive.png)
+![Airless Tire Designer with the Primitive TPMS controls and geometry views](assets/screenshots/2026-12-22/design-airless-primitive.png)
 
-In this example the sampled core VF is 30.00% while the envelope VF is 20.67%.
-The printer selector uses a test profile. No print was started.
+The example illustrates the difference between a reference cell and the tire layout. Read the generated receipt for the sampled core and envelope volume fractions. The screenshot is an isolated interface example.
 
 | Section | Controls |
 | --- | --- |
@@ -359,7 +372,7 @@ radial pitch and row count. See the [tire formula reference](../../system/refere
 It cannot upload, print or eject. Checks are immutable receipts, separate from
 geometry; changing geometry or resolved profiles marks earlier checks stale.
 `support_required` is true, false or null (unassessed). Required supports reach
-per-job Bambu JSON or Prusa CLI options without changing saved defaults.
+per-job slicer options without changing saved defaults. The current workcell uses Bambu LAN registrations.
 The conservative surface check does not exempt unverified bridges. Unknown
 support removal is not a pass. Physical preparation requires a passed real slice.
 An operator-verified `support_removal_verified: true` in the experiment specification
@@ -474,8 +487,7 @@ after installing new source code. Receipts remain tied to their original source.
 
 ### Use the same designs through DesignAgent
 
-The normal research dialogue and DesignAgent inputs now discover the installed
-catalog, including fourteen unit-cell and six tire IDs. Specify the geometry, **actual XYZ
+The supplied catalog declares fourteen unit-cell and nineteen tire geometries. Use the enabled module descriptors in this installation to check which designs allow agent handoff. Specify the geometry, **actual XYZ
 specimen dimensions**, material and that family's parameters. For example:
 
 ```json
@@ -503,7 +515,7 @@ replaced. Catalog candidates show their own parameters, representation and XYZ
 dimensions in Design Space and Candidate Comparison. The planning image and STL
 are the verified final artifacts, not a second approximate geometry.
 
-These are fixed catalog requests, **not automatic multi-family BO**. Existing
+A single explicit geometry request fixes that design. A series and a reviewed search domain each have a separate contract. Existing
 flat Gyroid wall-thickness/cell-size studies retain their established BO path.
 BO excludes observations with conflicting fixed dimensions instead of assigning
 their scores to new coordinates. Guardian checks the selected catalog request
@@ -528,6 +540,27 @@ second low-quality mesh. The selected final receipt is reused for its image. Spe
 reuses only verified final receipts; corrupted artifacts regenerate the same
 locked request. No graph stage or device admission identity is added.
 
+### Fixed geometry series
+
+Use the [ORC comparison example](gui.md#compare-different-geometries). Review an ordered list of **2–100 specimens** with one set of outer dimensions. Each entry resolves to a saved final profile revision, one final `geometry_request`, or a catalog geometry with family-specific parameters. The same geometry can appear twice, with distinct specimen IDs. Keep the declared number equal to the list length.
+
+For example, a Simple cubic strut uses `strut_diameter_mm` while a Schwarz P sheet uses `wall_thickness_mm`. Review each entry's representation, parameters and position. A fixed series cannot simultaneously request a supplied part, a single overriding shape or a BO domain. The [series resolver](../../runtime/workspaces/design/series.py) records the request and provider fingerprints. Check the [workcell queue](../concepts/workcell.md#plan-a-series-in-live) for the separate order in which physical tests were accepted.
+
+### Search one parameter of a saved profile
+
+1. Save a final profile. Record its ID, revision, representation, outer dimensions and fixed parameters. A useful example is **Simple cubic** with a 10 mm cell.
+2. In **Experimental Setup**, edit the BO search space with **Edit in Chat**. Identify exactly one saved profile ID and revision, the numeric field and ordered bounds in its registered units. For example, vary only `strut_diameter_mm` from 1.6 to 2.2 mm. Avoid also locking the geometry as a fixed profile for this run.
+3. Check the owner readback for the parameter, units, bounds and fixed design. Confirm the draft for the next run. Choose the BoTorch BO strategy, specify the specimen budget and initial LHS count, and review the route.
+4. Check **Design** and **BO** after each result. The initial LHS size must be at least two for this search. It is bounded by the specimen budget. Integer parameters require integer endpoints and enough distinct values. A later acquisition depends on the accepted observations for this same family. A pending or rejected design cannot serve as a measured point.
+
+The [domain validator](../../runtime/workspaces/design/setup_domain.py) binds the profile, provider, request and fixed family. The [catalog search](../../runtime/agents/bo/catalog_search.py) rejects incompatible settings. A domain that spans different families is outside this path. A graph version saved through [Setups](gui.md#save-and-load-an-experiment-setup) still requires fresh input and equipment review.
+
+### Support-free workcell preparation
+
+The reviewed support-free route can deliberately slice without supports while retaining an overhang warning. Inspect the final geometry hash, sliced layers and height, support state and pickup plan. The workcell review identifies the printer, selected station and any explicit duration limit. These choices apply to the reviewed request. A general printability warning remains meaningful.
+
+The 22 December slicer check used **Simple cubic**, **Gyroid**, **Schwarz P** and an LHS Gyroid. All four generated 250-layer artifacts with support disabled and an overhang risk recorded. The bridge and Vision were simulated. See [physical and virtual evidence](gui.md#physical-and-virtual-evidence) for the separate limits of the hardware observations.
+
 ## Installation, extension and verification
 
 The normal runtime install (`python -m pip install ./runtime`, or its built wheel)
@@ -545,7 +578,7 @@ code. Adding a form does not establish scientific validity or manufacturing poli
 From `runtime/`, with test dependencies installed:
 
 ```sh
-PYTHONPATH=. python scripts/verify_design_workspace.py --output-root /tmp/design-check-unique
+PYTHONPATH=. ../.venv/bin/python scripts/verify_design_workspace.py --output-root /tmp/design-check-unique
 ```
 
 The root must not already exist. All mutable roots and worker bindings are
@@ -557,11 +590,4 @@ per-test XML and numerical/Serial regression evidence. It makes no LLM call.
 Isolated validation on 2026-11-02 also completed a separate real configured
 `endpoint:api-main` / `gpt-5.5` Design run through `AgentContext`, with no mock
 fallback. This is bounded model/geometry evidence, not equipment execution.
-The earlier 77 dependency collection errors were resolved by installing missing
-dependencies only in the isolated validation environment. A guarded full-project
-`pytest --collect-only` completed with exit 0: **7,633 tests collected, no collection
-errors, in 3.03 seconds**. It used a read-only root, disabled network, empty `/dev`,
-private `/tmp` and isolated `ATR_PATH_BINDINGS`. The full suite was **not executed**;
-collection success is not a test-pass claim. The previously documented baseline
-specimen golden mismatch remains unresolved. Production was not restarted,
-configured, upgraded or activated by this worktree validation.
+The 2 November collection check covered 7,633 tests in that isolated environment. It did not run the full suite. Its counts and the specimen comparison noted at the time belong to that check. For the current behavior, inspect the [agent integration](../../runtime/tests/integration/test_design_workspace_agent.py), [fixed queue](../../runtime/tests/integration/test_catalog_queue.py) and [adaptive queue](../../runtime/tests/integration/test_catalog_search_queue.py) tests.

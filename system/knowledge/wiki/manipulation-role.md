@@ -1,5 +1,5 @@
 ---
-{"topic_id":"manipulation-role","owner":"manipulation_agent","source_refs":["system/agents/manipulation_agent.md"],"source_revision":{"system/agents/manipulation_agent.md":"0e2c7d36c5630dd7b5f2a884150beb20f5cdc18027df7ff63e2de16eb5b897f9"},"verified_at":"2026-09-29T00:00:00+09:00","applicability":"Public AX4LAB reference: manipulation-role","status":"reviewed"}
+{"topic_id":"manipulation-role","owner":"manipulation_agent","source_refs":["system/agents/manipulation_agent.md"],"source_revision":{"system/agents/manipulation_agent.md":"bbe70cd5b90de6487d354a519cbb95d401eb1c887b9a744da1339210387e7991"},"verified_at":"2026-12-22T22:33:00+09:00","applicability":"Public AX4LAB reference: manipulation-role","status":"reviewed"}
 ---
 
 # Manipulation Agent — Robot Tasks and Result Review
@@ -11,6 +11,10 @@ Manipulation supervises only the supplied robot task and registered executor. Th
 ## Overview
 
 Manipulation (MAN) supervises configured policies, Skills and replay tasks within delegated scope. The LLM does not generate arbitrary joint commands or new robot policies.
+
+## A saved transfer is not a new plan
+
+For a saved MTC task, the task ID, revision, target and backend mode identify the plan. Its dispatch is associated with one robot run and the research run, loop and specimen. If the acknowledgement is missing, the owner status for that robot run matters. A planned trajectory, completed execution and verified placement answer different questions.
 
 ## Execution sequence
 
@@ -24,7 +28,7 @@ Use the latest execution evidence from the same session. An initial action count
 
 ## Before and after testing
 
-Initial tasks transfer and place the specimen. Post-test work runs the configured removal replay, checks home return against the final recorded observation state, and obtains a separate Vision clearance check.
+Initial tasks transfer and place the specimen. On the recorded removal route, post-test work runs the configured replay, checks home return against the last recorded observation state, and obtains a separate Vision clearance check. If dispatch acknowledgement is missing, reconcile the existing robot run with its owner before considering any further action.
 
 Command completion, measured home return and an observed empty platen are distinct evidence requirements.
 

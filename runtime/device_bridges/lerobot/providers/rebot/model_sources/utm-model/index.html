@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>AX4LAB · UTM Motion model</title>
+  <link rel="icon" href="data:,">
+  <script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script>
+  <style>
+    *{box-sizing:border-box}body{margin:0;color:#101d35;font:14px/1.5 Inter, "Segoe UI", system-ui,-apple-system,"Noto Sans KR",sans-serif;background:#f3f6fc}button,input{font:inherit}button{cursor:pointer}button:focus-visible,input:focus-visible{outline:3px solid #184ac9;outline-offset:3px}button{color:inherit;border:1px solid #d9e1ef;border-radius:7px;background:#fff;padding:8px 12px;transition:background .15s}button:hover{background:#eaf1ff}header{height:76px;border-bottom:1px solid #d9e1ef;background:#fff;display:flex;align-items:center;justify-content:space-between;padding:0 30px;gap:20px}.brand{display:flex;align-items:center;gap:15px}.mark{width:36px;height:36px;background:#184ac9;color:#fff;display:grid;place-items:center;border-radius:9px;font-weight:750;font-size:19px}.brand strong{display:block;font-size:17px;letter-spacing:.04em}.brand small{color:#50627d;font-size:11px;letter-spacing:.15em}.headright{display:flex;gap:18px;align-items:center;font-size:12px;color:#50627d}.status{background:#e9f7f0;color:#184ac9;padding:6px 11px;border-radius:30px}.status:before{content:"";display:inline-block;border-radius:50%;width:6px;height:6px;background:#184ac9;margin-right:7px}main{display:grid;grid-template-columns:minmax(0,1fr) 330px;height:calc(100dvh - 76px);min-height:550px}.viewport{position:relative;overflow:hidden;background:radial-gradient(ellipse at 50% 35%,#fff 15%,#f3f6fc 100%)}#scene{width:100%;height:100%;display:block;touch-action:none}.viewtitle{position:absolute;left:28px;top:24px;pointer-events:none}.viewtitle h1{margin:0 0 2px;font-size:26px;letter-spacing:-.04em;font-weight:650}.viewtitle p{margin:0;color:#50627d;font-size:12px}.toolbar{position:absolute;left:28px;bottom:30px;display:flex;gap:6px;background:#ffffffc9;padding:5px;border:1px solid #d9e1ef;border-radius:10px;backdrop-filter:blur(8px)}.toolbar{max-width:calc(100% - 40px);overflow-x:auto}.toolbar button{flex-shrink:0;border-color:transparent;background:transparent;padding:7px 12px;font-size:12px}.toolbar button.active{background:#eaf1ff;color:#184ac9}.orbit-tip{position:absolute;right:25px;bottom:85px;color:#50627d;font-size:11px;pointer-events:none}.badge{position:absolute;transform:translate(10px,-50%);pointer-events:none;border-left:2px solid #184ac9;padding:5px 9px;background:#fff;box-shadow:0 3px 14px #183f2810;font-size:11px;white-space:nowrap;border-radius:0 4px 4px 0}.badge.gap{color:#184ac9;border-color:#184ac9;font-weight:650}.badge.fixed{border-color:#50627d;color:#50627d}.sidebar{background:#fff;border-left:1px solid #d9e1ef;padding:24px;overflow:auto}.eyebrow{font-size:10px;letter-spacing:.13em;color:#50627d;font-weight:650}.controltitle{display:flex;align-items:center;justify-content:space-between;margin:6px 0 15px;font-size:16px;font-weight:650}.axis{background:#f7f9fd;color:#50627d;font-size:10px;letter-spacing:.04em;padding:3px 7px;border-radius:4px}.numberrow{display:flex;align-items:baseline;gap:7px}.numberrow input{width:170px;padding:0;border:0;outline:none;font-size:48px;font-weight:550;letter-spacing:-.06em;color:#184ac9;background:transparent;font-variant-numeric:tabular-nums}.numberrow input::-webkit-inner-spin-button{opacity:.3;width:12px}.unit{color:#50627d;font-size:14px}input[type=range]{width:100%;accent-color:#184ac9;margin:22px 0 4px;cursor:pointer}.range-labels{display:flex;justify-content:space-between;color:#50627d;font-size:11px}.presets{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:18px 0 12px}.presets button{font-size:11px;padding:7px 2px}.primary{background:#184ac9;border-color:#184ac9;color:white;width:100%;padding:12px;display:flex;justify-content:center;gap:8px;font-weight:550}.primary:hover{background:#1436b3}.subnote{font-size:10px;color:#50627d;margin:8px 0 0;text-align:center}.divider{height:1px;background:#d9e1ef;margin:24px 0 19px}.row{display:flex;align-items:center;justify-content:space-between;font-size:12px;margin:12px 0;gap:12px}.row strong{font-weight:550;font-variant-numeric:tabular-nums}.muted{color:#50627d}.toggle{display:flex;align-items:center;justify-content:space-between;font-size:12px;cursor:pointer;padding:8px 0}.toggle input{accent-color:#184ac9;cursor:pointer;width:16px;height:16px}.downloads{display:flex;gap:6px;margin:13px 0}.downloads a{text-decoration:none;border:1px solid #d9e1ef;color:#184ac9;border-radius:6px;flex:1;text-align:center;padding:7px;font-size:11px}.downloads a:hover{background:#eaf1ff}details{font-size:11px;color:#50627d}summary{cursor:pointer;color:#50627d}details p{margin:8px 0}.sourcepill{font-size:9px;display:inline-block;background:#f7f9fd;padding:1px 4px;border-radius:3px;margin-left:4px;color:#50627d}.info{padding:10px 12px;border-radius:7px;background:#f7f9fd;font-size:11px;color:#50627d;line-height:1.7;margin-top:14px}.loading{position:absolute;inset:0;display:grid;place-items:center;color:#50627d;background:#f7f9fd;z-index:5}.error{max-width:500px;padding:30px;color:#af2836}footer{font-size:10px;color:#50627d;margin-top:20px}.mobileonly{display:none}
+    @media(max-width:760px){header{padding:0 18px;height:64px}.headright>span:first-child{display:none}main{display:flex;flex-direction:column;height:auto;min-height:0}.viewport{height:65dvh;min-height:410px}.sidebar{border-left:0;border-top:1px solid #d9e1ef;padding:22px;overflow:visible}.viewtitle{left:18px;top:16px}.viewtitle h1{font-size:21px}.toolbar{left:14px;bottom:14px}.orbit-tip{display:none}.badge{font-size:9px}.numberrow input{font-size:43px}.divider{margin:18px 0}.headright{gap:0}.downloads a{padding:10px}.presets button{padding:10px}}
+
+
+body { font-family: Inter, "Segoe UI", system-ui, sans-serif; font-variant-numeric: tabular-nums; }
+button, a.download, .downloads a, .back-link { min-height: 35px; border-radius: 7px; font-size: 13px; }
+.controls button.active, .toolbar button.active { color: #1436b3; background: #eaf1ff; border: 1px solid #99b7fe; }
+button.primary:hover { background: #1436b3; }
+button:focus-visible,input:focus-visible,a:focus-visible { outline: 2px solid #2461ee; outline-offset: 2px; }
+input { accent-color: #184ac9; }
+
+</style>
+</head>
+<body>
+<header><div class="brand"><span class="mark">A</span><div><strong>AX4LAB</strong><small>EQUIPMENT MODELS</small></div></div><div class="headright"><span>QMESYS · QM100T FAMILY</span><span class="status">Virtual model</span></div></header>
+<main>
+  <section class="viewport" aria-label="3D UTM model">
+    <canvas id="scene" aria-label="Interactive UTM model with orbit and zoom"></canvas>
+    <div class="viewtitle"><h1>Universal Testing Machine</h1><p>Based on measurements, photos and manufacturer drawings</p></div>
+    <div id="gapLabel" class="badge gap">Gap 30.0 mm</div><div id="fixedLabel" class="badge fixed">Lower platen · Fixed</div>
+    <nav class="toolbar" aria-label="Camera view"><button data-view="iso" class="active">3D</button><button data-view="front">Front</button><button data-view="rear">Rear</button><button data-view="side">Side</button><button data-view="work">Zoom to platens</button><button data-view="indicator">Indicator rear</button><button data-view="emergency">Emergency stop</button></nav>
+    <div class="orbit-tip">Drag to orbit · Scroll to zoom · Right-drag to pan</div>
+    <div id="loading" class="loading">Loading UTM model…</div>
+  </section>
+  <aside class="sidebar">
+    <div class="eyebrow">CROSSHEAD POSITION</div><div class="controltitle">Platen gap<span class="axis">Z AXIS</span></div>
+    <div class="numberrow"><input id="gapInput" type="number" min="0" max="740" step="0.1" value="30" aria-label="Platen gap mm"><span class="unit">mm</span></div>
+    <input id="gapSlider" type="range" min="0" max="740" step="0.1" value="30" aria-label="Platen gap slider">
+    <div class="range-labels"><span>0 · Contact</span><span id="maxGapLabel">740 mm</span></div>
+    <div class="presets"><button data-gap="0">Contact</button><button data-gap="30">Default gap</button><button data-gap="450">Open wide</button></div>
+    <button id="play" class="primary" aria-pressed="false"><span id="playIcon">▷</span><span id="playText">Play motion</span></button><p class="subnote">Accelerated motion preview</p>
+    <div class="divider"></div><div class="eyebrow">POSITION READOUT</div>
+    <div class="row"><span class="muted">Upper platen face</span><strong id="upperReadout">—</strong></div>
+    <div class="row"><span class="muted">Lower platen face</span><strong id="lowerReadout">—</strong></div>
+    <div class="row"><span class="muted">Crosshead top</span><strong id="crossheadReadout">—</strong></div>
+    <div class="muted" style="font-size:10px">Height from model base</div>
+    <div class="divider"></div><div class="eyebrow">DISPLAY</div>
+    <label class="toggle">Highlight moving parts<input id="highlight" type="checkbox"></label>
+    <label class="toggle">Show frame and housing<input id="showFrame" type="checkbox" checked></label>
+    <label class="toggle">Show gap and datum<input id="showLabels" type="checkbox" checked></label>
+    <div class="divider"></div><div class="eyebrow">MODEL FILES</div>
+    <div class="downloads"><a href="exports/utm.usdc" download>USD</a><a href="exports/utm.glb" download>GLB</a><a href="utm-model.zip" download>All files ↓</a></div>
+    <details><summary>Dimensions and model limits</summary><p>Base width × depth × overall height<br><span id="bodyDimensions">—</span> mm <span class="sourcepill">Measured</span><br>Base plate top <span id="deckSurfaceHeight">—</span> mm <span class="sourcepill">Base datum</span><br>Front clearance / column depth / rear clearance<br><span id="frameDepthDimensions">—</span> cm <span class="sourcepill">Approximate measurement</span><br>Left column / opening / right column<br><span id="frameWidthDimensions">—</span> mm <span class="sourcepill">Measured</span><br>DSCK Ø118 × 46 mm <span class="sourcepill">Manufacturer drawing</span><br><span id="platenDimensions">Platen dimensions</span> <span class="sourcepill">Photo estimate</span></p><p>See <a href="parameters.json" target="_blank">Dimensions</a> for details. <a href="measurements/photo-measurements.json" target="_blank">Photo references</a> · <a href="measurements/peripheral-measurements.json" target="_blank">Housing references</a>. <span id="previewRange">0–740</span> mm is the preview range. Actual limit switch positions have not been measured.</p></details>
+    <div class="info">The crosshead, load cell and upper platen move together. The lower platen stays fixed.</div>
+    <footer id="modelStatus">Preparing model</footer><footer>Emergency stop CAD: Henrique Enzweiler · <a href="assets/emergency-stop/ATTRIBUTION.md" target="_blank">FreeCAD-library / CC BY 3.0</a></footer>
+  </aside>
+</main>
+<script type="module" src="./viewer.js"></script>
+</body></html>

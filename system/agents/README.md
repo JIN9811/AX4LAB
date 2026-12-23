@@ -38,6 +38,8 @@ This index covers the ten executable AX4LAB agents. Each reference
 describes an agent's responsibilities, handoffs, interfaces, execution,
 evidence, recovery, and verification scope.
 
+For the current screens, start with the [agent report map](../runtime/gui/visual_structure.md#agent-reports). For a new campaign, review [ORC planning and setup inputs](../../docs/tutorials/user_manual.en.md#chat-campaign). Use the [measurement walkthrough](../../docs/tutorials/user_manual.en.md#measurement-audit) to follow a single specimen and the [tool record guide](../../docs/gui/gui.md#live-cards-and-tool-evidence) to distinguish model calls from status queries and device results.
+
 Verification is scoped per reference. The
 [2026-09-28 audit](../maintenance/code_documentation_audit_20260928.md) records
 main-code checks and the fifteen-iteration campaign. Non-actuating tests and
@@ -313,7 +315,7 @@ agent contract:
   `agents/core/<owner>/agent.py`
 - Graph position and transitions: `graphs/configs/atr_closed_loop.yaml`
 - API paths and methods: route declarations and registration/retirement hooks
-  in `app/main.py`, Analysis route modules, and Knowledge API installers;
+  in `app/routes/`, Analysis route modules, and Knowledge API installers;
   deployed `/openapi.json` is the instance-specific schema
 - Tools and connections: module manifests, `AgentContext`, registered tool and
   bridge implementations

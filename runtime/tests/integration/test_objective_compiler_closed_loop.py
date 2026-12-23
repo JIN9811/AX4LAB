@@ -144,11 +144,13 @@ def _curve() -> list[dict[str, float]]:
         {"time_s": 4.0, "displacement_mm": 4.0, "force_N": 390.0},
         {"time_s": 4.5, "displacement_mm": 4.5, "force_N": 340.0},
         {"time_s": 5.0, "displacement_mm": 5.0, "force_N": 300.0},
+        # SEA at 50% compression requires data through 10 mm for this 20 mm specimen.
+        *({"time_s": i / 2, "displacement_mm": i / 2, "force_N": 300.0} for i in range(11, 21)),
     ]
 
 
 @pytest.mark.asyncio
-async def test_objective_compiler_analysis_knowledge_bo_survives_restart(tmp_path, monkeypatch) -> None:
+async def test_objective_compiler_analysis_knowledge_bo_survives_restart(tmp_path) -> None:
     composer = _QueueLLMContext(_invalid_spec(), _corrected_spec())
     store = ObjectiveStore(tmp_path / "memory" / "objectives", run_root=tmp_path / "runs")
     service = ObjectiveService(store=store, registry=MetricRegistry.default(), context=composer)
@@ -199,8 +201,10 @@ async def test_objective_compiler_analysis_knowledge_bo_survives_restart(tmp_pat
         current_experiment_spec={
             "specimen_id": "specimen-objective-e2e",
             "specimen_size_mm": [20.0, 20.0, 20.0],
-            "expected_mass_g": 6.0,
+            "expected_mass_g": 8.0,
             "relative_density": 0.32,
+            "geometry_type": "gyroid",
+            "gyroid_parameterization": "wall_cell_v1",
             "wall_thickness_mm": 1.2,
             "cell_size_mm": 10.0,
         },
@@ -211,13 +215,29 @@ async def test_objective_compiler_analysis_knowledge_bo_survives_restart(tmp_pat
             "objective_hash": binding.objective_hash,
             "direction": "maximize",
         },
-        run_metadata={"equipment_result": {"ok": True, "tool": "equipment.pyautogui.run", "utm_data": _curve()}},
+        run_metadata={
+            "equipment_result": {"ok": True, "tool": "equipment.pyautogui.run", "utm_data": _curve()},
+            # Expected mass alone is not evidence for a mass-normalized objective.
+            "specimen_result": {"run_id": "run-objective-e2e", "specimen_id": "specimen-objective-e2e",
+                                "loop_id": 0, "slicer_result": {"ok": True, "estimated_mass_g": 6.0}},
+        },
     )
+    from dataclasses import replace
+    from utils.runtime_paths import current_paths
     agent_ctx = _AgentContext(tools)
+    agent_ctx.paths = replace(current_paths(), memory_root=tmp_path / "memory", run_root=tmp_path / "runs")
     analysis_result = await AnalysisAgent().run(state, agent_ctx)
     evaluation = analysis_result.data["analysis"]["objective_evaluation"]
 
     assert analysis_result.success is True
+    assert analysis_result.data["analysis"]["specimen_geometry"]["mass_source"] == "slicer"
+    assert analysis_result.data["analysis"]["specimen_geometry"]["mass_g"] == 6.0
+    # 520 N over 400 mm², peak at 2.5 mm (no hinge penalty), trapezoids in N·mm.
+    points = _curve()
+    energy_mj = sum(0.25 * (a["force_N"] + b["force_N"]) for a, b in zip(points, points[1:]))
+    sea = energy_mj / 1000 / 6.0
+    assert evaluation["metrics"]["specific_energy_absorption_j_per_g"] == pytest.approx(sea)
+    assert evaluation["score"] == pytest.approx(0.7 * (520 / 400 / 2) + 0.3 * sea)
     assert evaluation["objective_hash"] == binding.objective_hash
     assert analysis_result.data["bo_handoff"]["objective_evaluation"]["objective_hash"] == binding.objective_hash
 
@@ -232,11 +252,6 @@ async def test_objective_compiler_analysis_knowledge_bo_survives_restart(tmp_pat
     knowledge_store = JsonlKnowledgeStore(
         memory_root=tmp_path / "memory" / "knowledge",
         run_root=tmp_path / "runs",
-    )
-    monkeypatch.setattr(
-        JsonlKnowledgeStore,
-        "default",
-        classmethod(lambda cls, project_root=None: knowledge_store),
     )
     knowledge_result = await KnowledgeAgent().run(state, agent_ctx)
     persisted = knowledge_store.list_experiment_records(objective_hash=binding.objective_hash)

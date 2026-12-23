@@ -16,13 +16,10 @@ def curation_context(ctx):
     from backends.model_router import ModelRouter
     if not isinstance(ctx, AgentContext):
         return ctx
-    backend = ctx.active_backend
-    if ctx.backend_fallbacks.get(backend) == "openai" and "openai" in ctx.primary_backends:
-        backend = "openai"  # Same saved API-first policy as AgentContext.complete.
-    provider = ctx.primary_backends.get(backend, ctx.primary_backend)
-    selected = ctx.model_routers.get(backend, ctx.model_router).select("knowledge_query")
-    router = ModelRouter({"models": {selected.role: {"primary": selected.primary}},
-                          "task_routes": {"knowledge_query": selected.role}})
+    from backends.endpoint_routes import inference_routes
+    backend, provider, reference, role = inference_routes(ctx, "knowledge_query")[0]
+    router = ModelRouter({"models": {role: {"primary": reference}},
+                          "task_routes": {"knowledge_query": role}})
     return replace(ctx, active_backend=backend, model_router=router, primary_backend=provider,
         fallback_backend=provider, model_routers={backend: router},
         primary_backends={backend: provider}, fallback_backends={backend: provider},

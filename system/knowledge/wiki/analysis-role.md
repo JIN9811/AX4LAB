@@ -1,5 +1,5 @@
 ---
-{"topic_id":"analysis-role","owner":"analysis_agent","source_refs":["system/agents/analysis_agent.md"],"source_revision":{"system/agents/analysis_agent.md":"5337a2e66829045faaec2161705a3c0904f69f6cdbcc1a21ecdcbe3f42b877de"},"verified_at":"2026-09-29T00:00:00+09:00","applicability":"Public AX4LAB reference: analysis-role","status":"reviewed"}
+{"topic_id":"analysis-role","owner":"analysis_agent","source_refs":["system/agents/analysis_agent.md"],"source_revision":{"system/agents/analysis_agent.md":"beef195dbae4a39860e9a95cacf014d67f3eb7a7760359667b297a250dd826b6"},"verified_at":"2026-12-22T22:33:00+09:00","applicability":"Public AX4LAB reference: analysis-role","status":"reviewed"}
 ---
 
 # Analysis Agent — Measurements and Objectives
@@ -11,6 +11,10 @@ Analysis interprets supplied measurement evidence using the run-bound objective,
 ## Overview
 
 Analysis (ANL) converts measurement files into curves, physical metrics and objective evaluations. Its scope is experimental-data postprocessing: it performs no FEM/CAE analysis or device actuation and has no device bridge dependency.
+
+## Which mass belongs to this result?
+
+Read the mass source on the approved objective before interpreting SEA. Where a CAS measurement is required, tare and gross records must come from the same profile revision and connection session. Transfer evidence can corroborate the specimen identity but cannot replace the scale reading. If mass is unavailable, the force curve may still be useful without a valid SEA value.
 
 ## Processing
 
@@ -26,7 +30,7 @@ Inputs include Equipment measurements, initial specimen geometry, required mass 
 
 ## Is the evidence sufficient?
 
-Measurements must cover the objective's required interval. Missing coverage is not extrapolated into success. An endpoint-maximum warning remains visible: energy over a sufficiently measured fixed interval is different from an unobserved ultimate failure peak.
+Check which peak the report shows. The maximum inside the evaluation interval can be lower than the maximum over the full trace. Measurements must cover the objective's required interval. Missing coverage is not extrapolated into success. An endpoint-maximum warning remains visible: energy over a sufficiently measured fixed interval is different from an unobserved ultimate failure peak.
 
 SS and FD use the same canonical samples. Display reduction is separate from the original data. Zero remains the recording-start reference; contact detection must not silently shift zero or the integration interval.
 

@@ -27,6 +27,7 @@ from agents.base_agent import AgentContext, AgentResult, BaseAgent
 from utils.agent_artifact_archive import archive_agent_run
 from knowledge.failure_memory import FailureRecord
 from orchestrator.runtime_defaults import TEST_MODE_LOOP_CYCLES
+from orchestrator.cycle_progress import is_final_review, planned_cycles
 from orchestrator.state import OrchestratorState
 from agents.core.guardian.decision import run_guardian_advisory
 
@@ -36,15 +37,6 @@ class GuardianAgent(BaseAgent):
 
     name = "guardian_agent"
     TEST_LOOP_CYCLE_LIMIT = TEST_MODE_LOOP_CYCLES
-    _SUPPORTED_GEOMETRIES = {
-        "lattice_bcc",
-        "lattice_fcc",
-        "lattice_octet",
-        "gyroid",
-        "honeycomb",
-        "auxetic_reentrant",
-        "random_voronoi",
-    }
     _UNHEALTHY_DEVICE_STATES = {
         "error",
         "fault",
@@ -129,7 +121,7 @@ class GuardianAgent(BaseAgent):
             uncertainty=uncertainty,
             retry_pressure=retry_pressure,
         )
-        graph_gate_pressure = self._resolve_graph_gate_pressure(state)
+        graph_gate_pressure = self._resolve_graph_gate_pressure(state, rechecking=True)
 
         policy_note, delivery = await run_guardian_advisory(
             state,
@@ -150,7 +142,7 @@ class GuardianAgent(BaseAgent):
                   else "Safety checks passed.")
         termination = {}
 
-        if state.safe_stop_requested or state.stop_requested:
+        if state.emergency_stop_requested or state.safe_stop_requested or state.stop_requested:
             decision = "stop"
             action = "safe_stop"
             reason = "Operator requested stop."
@@ -199,7 +191,8 @@ class GuardianAgent(BaseAgent):
                     },
                 )
             )
-        elif state.mode.value == "test" and state.loop_count >= self.TEST_LOOP_CYCLE_LIMIT - 1:
+        elif (state.mode.value == "test" and planned_cycles(state) is None
+              and state.loop_count >= self.TEST_LOOP_CYCLE_LIMIT - 1):
             decision = "stop"
             termination = {"termination_kind": "cycle_budget"}
             action = "safe_stop"
@@ -220,6 +213,11 @@ class GuardianAgent(BaseAgent):
             decision = "continue"
             action = "retry"
             reason = "Retry recommended due uncertainty/retry pressure."
+        elif state.mode.value == "test" and is_final_review(state):
+            decision = "stop"
+            termination = {"termination_kind": "cycle_budget"}
+            action = "safe_stop"
+            reason = f"Test run reached planned {planned_cycles(state)}-cycle loop cap."
 
         return AgentResult(
             success=True,
@@ -263,21 +261,38 @@ class GuardianAgent(BaseAgent):
         return list(default)
 
     @staticmethod
-    def _resolve_graph_gate_pressure(state: OrchestratorState) -> dict[str, Any]:
+    def _resolve_graph_gate_pressure(state: OrchestratorState, *, rechecking: bool = False) -> dict[str, Any]:
         """Summarize graph-wide Guardian gates emitted by all agents/stages."""
         metadata = state.run_metadata if isinstance(state.run_metadata, dict) else {}
         gates = metadata.get("guardian_gates") if isinstance(metadata.get("guardian_gates"), list) else []
         incidents = metadata.get("incident_records") if isinstance(metadata.get("incident_records"), list) else []
+
+        from policies.guardian_condition import belongs_to_run, open_incident
+
+        gates = [row for row in gates if belongs_to_run(state, row)]
+        incidents = [row for row in incidents if belongs_to_run(state, row)]
         from copy import deepcopy
         from policies.guardian_gate_lifecycle import resolve_completed_retries, resolve_image_rechecks
 
         resolve_image_rechecks(gates, incidents)
+        if rechecking and state.stage.value == "guardian" and state.retry_counters.get("guardian"):
+            # While checking the same work, do not feed our own previous exception
+            # back into the decision. Only a completed post gate retires it.
+            from policies.guardian_gate_lifecycle import new_agent_attempt, software_failure
+            work = new_agent_attempt(state, "", stage="guardian")["work_id"]
+            gates = [row for row in gates if not (
+                row.get("stage") == "guardian" and row.get("agent") == GuardianAgent.name
+                and row.get("phase") == "exception" and row.get("loop_id") == state.loop_count
+                and row.get("run_id") == state.run_id and row.get("experiment_id") == state.experiment_id
+                and software_failure(row) and row["audit_log"]["agent_attempt"]["work_id"] == work)]
         # Retry summarization must not silently rewrite persisted audit records. The
         # runtime completion hook persists resolution; this projection also
         # handles restored checkpoints already carrying verified completion.
         if any((row.get("audit_log") or {}).get("agent_completion") for row in gates if isinstance(row, dict)):
             gates, incidents = deepcopy((gates, incidents))
             resolve_completed_retries(gates, incidents, [])
+        from policies.graph_review import UNVERIFIED, notice_key, note_occurrence
+        program_notices = {}
         active_gates: list[dict[str, Any]] = []
         warning_gates: list[dict[str, Any]] = []
         for index, gate in enumerate(gates):
@@ -301,8 +316,15 @@ class GuardianAgent(BaseAgent):
             if decision in {"block", "safe_stop"}:
                 active_gates.append(summary)
             elif index >= len(gates) - 30 and decision in {"require_human_approval", "allow_with_warning"}:
+                key = notice_key(gate)
+                if key is not None:
+                    if key in program_notices:
+                        note_occurrence(program_notices[key], gate)
+                        continue
+                    summary.update(reason_code=UNVERIFIED, occurrences=0, unversioned=0, program_hashes=[])
+                    note_occurrence(summary, gate)
+                    program_notices[key] = summary
                 warning_gates.append(summary)
-        from policies.guardian_condition import open_incident
         active_incidents = []
         for incident in incidents:
             if not isinstance(incident, dict):
@@ -388,6 +410,9 @@ class GuardianAgent(BaseAgent):
             if device in observed:
                 observed_states[device] = status
             status_head = status.split(":", 1)[0]
+            if status == "unknown" and device not in observed:
+                # An unobserved placeholder is neither a fresh fault nor a ready device.
+                continue
             if status in self._UNHEALTHY_DEVICE_STATES or status_head in self._UNHEALTHY_DEVICE_STATES:
                 unhealthy.append(f"{device}:{status}")
             elif device not in observed:
@@ -485,43 +510,43 @@ class GuardianAgent(BaseAgent):
                 parameters = self._catalog_parameters(spec, state)
             except (AttributeError, KeyError, OSError, OverflowError, TypeError, ValueError) as exc:
                 return {"status": "fail", "reject_reasons": [f"Invalid catalog geometry: {exc}"], "warnings": []}
-        elif geometry_type not in self._SUPPORTED_GEOMETRIES:
-            reject_reasons.append("geometry_type unsupported by current runtime.")
+        if not geometry_type:
+            reject_reasons.append("geometry_type is missing.")
+        if not catalog_design and geometry_type in {
+            "gyroid", "lattice_bcc", "lattice_fcc", "lattice_octet",
+            "honeycomb", "auxetic_reentrant", "random_voronoi",
+        }:
+            for field in ("wall_thickness_mm", "cell_size_mm"):
+                if self._safe_float(parameters.get(field), 0.0) <= 0:
+                    reject_reasons.append(f"{field} must be positive.")
+        # Geometry belongs to the design owner. Check the actual experiment
+        # constraints here without imposing a second set of design defaults.
+        size = self._vector3(spec.get("specimen_size_mm"), [])
+        for field in ("max_specimen_size_mm", "utm_fixture_limit_mm"):
+            if field not in constraints:
+                continue
+            limits = self._vector3(constraints[field], [])
+            if len(size) != 3 or len(limits) != 3:
+                reject_reasons.append(f"Cannot compare specimen_size_mm with {field}.")
+            elif any(actual > limit for actual, limit in zip(size, limits)):
+                reject_reasons.append(f"specimen_size_mm exceeds {field}.")
 
-        size = self._vector3(spec.get("specimen_size_mm"), [0.0, 0.0, 0.0])
-        max_size = self._vector3(constraints.get("max_specimen_size_mm"), [30.0, 30.0, 30.0])
-        fixture = self._vector3(constraints.get("utm_fixture_limit_mm"), [40.0, 40.0, 60.0])
-        if any(size[idx] > max_size[idx] for idx in range(3)):
-            reject_reasons.append("specimen_size_mm exceeds max_specimen_size_mm.")
-        if any(size[idx] > fixture[idx] for idx in range(3)):
-            reject_reasons.append("specimen_size_mm exceeds utm_fixture_limit_mm.")
+        minimum = max(self._safe_float(source.get(key), 0.0) for source, key in (
+            (constraints, "minimum_feature_size_mm"), (constraints, "nozzle_diameter_mm"),
+            (spec, "nozzle_diameter_mm"), (constraints, "min_wall_thickness_mm"),
+            (constraints, "fdm_min_wall_thickness_mm")))
+        for field in ("wall_thickness_mm", "strut_diameter_mm"):
+            if field in parameters and self._safe_float(parameters[field], -1.0) < minimum:
+                reject_reasons.append(f"{field} below nozzle/feature minimum.")
 
         mass = self._safe_float(spec.get("expected_mass_g"), -1.0)
         print_time = self._safe_float(spec.get("expected_print_time_min"), -1.0)
-
-        min_feature = self._safe_float(constraints.get("minimum_feature_size_mm"), 0.4)
-        minimum = max(min_feature,
-                      self._safe_float(constraints.get("nozzle_diameter_mm"), 0.4),
-                      self._safe_float(spec.get("nozzle_diameter_mm"), 0.4),
-                      self._safe_float(constraints.get("min_wall_thickness_mm"), 0.4),
-                      self._safe_float(constraints.get("fdm_min_wall_thickness_mm"), 0.4))
-        if not catalog_design or "wall_thickness_mm" in parameters:
-            wall = self._safe_float(parameters.get("wall_thickness_mm"), -1.0)
-            if wall < minimum:
-                reject_reasons.append("wall_thickness_mm below nozzle/feature minimum.")
-            if not catalog_design or "cell_size_mm" in parameters:
-                cell = self._safe_float(parameters.get("cell_size_mm"), -1.0)
-                if cell < 3.0 * max(wall, 1e-6):
-                    reject_reasons.append("cell_size_mm below 3x wall_thickness_mm.")
-        if catalog_design and parameters.get("strut_diameter_mm", minimum) < minimum:
-            reject_reasons.append("strut_diameter_mm below nozzle/feature minimum.")
-
-        max_mass = self._safe_float(constraints.get("max_mass_g"), 50.0)
-        max_print_time = self._safe_float(constraints.get("max_print_time_min"), 120.0)
+        max_mass = self._safe_float(constraints.get("max_mass_g"), 0.0)
+        max_print_time = self._safe_float(constraints.get("max_print_time_min"), 0.0)
         allow_time_over = bool(constraints.get("allow_print_time_overrun", False))
-        if mass > max_mass:
+        if 0 < max_mass < mass:
             reject_reasons.append("expected_mass_g exceeds max_mass_g.")
-        if print_time > max_print_time and not allow_time_over:
+        if 0 < max_print_time < print_time and not allow_time_over:
             reject_reasons.append("expected_print_time_min exceeds max_print_time_min.")
 
         require_flat = bool(constraints.get("require_flat_compression_faces", False))
@@ -543,9 +568,9 @@ class GuardianAgent(BaseAgent):
             # design, device and unresolved graph gates still decide blocking.
             warnings.append(f"Historical failure reference: {failure_pattern}")
 
-        if 0 <= mass <= max_mass * 1.05 and mass >= max_mass * 0.9:
+        if 0 < max_mass and max_mass * 0.9 <= mass <= max_mass:
             warnings.append("expected_mass_g is close to max_mass_g.")
-        if 0 <= print_time <= max_print_time * 1.05 and print_time >= max_print_time * 0.9:
+        if 0 < max_print_time and max_print_time * 0.9 <= print_time <= max_print_time * 1.05:
             warnings.append("expected_print_time_min is close to max_print_time_min.")
 
         status = "fail" if reject_reasons else ("warning" if warnings else "pass")

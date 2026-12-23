@@ -1,5 +1,5 @@
 ---
-{"topic_id":"knowledge-role","owner":"knowledge_agent","source_refs":["system/agents/knowledge_agent.md","system/knowledge/wiki_memory.md"],"source_revision":{"system/agents/knowledge_agent.md":"45cb60d59765d485ee653bb1ee18b5167c8c15d8e7f3e3592acca7a6107a9c9a","system/knowledge/wiki_memory.md":"d0175eafee9ed4635f30ead2b838cc5f877db3faff6e9484bb7fcf8a364b6210"},"verified_at":"2026-09-29T00:00:00+09:00","applicability":"Public AX4LAB reference: knowledge-role","status":"reviewed"}
+{"topic_id":"knowledge-role","owner":"knowledge_agent","source_refs":["system/agents/knowledge_agent.md","system/knowledge/wiki_memory.md"],"source_revision":{"system/agents/knowledge_agent.md":"2e341a7162f620cd852f4206daebe8e437e5f9b79eab3e61d3c0473d8d9b08b1","system/knowledge/wiki_memory.md":"f510dfe2b5d8fd63ad99c17a1e3713c521e91935b9461903c89c456464377981"},"verified_at":"2026-12-22T22:33:00+09:00","applicability":"Public AX4LAB reference: knowledge-role","status":"reviewed"}
 ---
 
 # Knowledge Agent — Source-Backed Context
@@ -12,6 +12,10 @@ Knowledge curates sources under the supplied scope and records their provenance 
 
 Knowledge (KNW) inspects, searches, reads and curates experimental evidence, literature and records for other agents. It does not replace Analysis calculations or BO selection, authorize device work or approve settings.
 
+## How a source becomes useful
+
+Start with the source and the question it can answer. A manual can describe a file format; a run-bound measurement is needed to establish the recorded value. Keep the source identifier and scope with each claim. A retrieved excerpt is not proof that a model used it, and an experiment note is not automatically a general operating rule.
+
 ## Work within an experiment
 
 1. Inspect evidence bound to the current run and loop.
@@ -21,6 +25,8 @@ Knowledge (KNW) inspects, searches, reads and curates experimental evidence, lit
 5. Deliver grounded context or explain the evidence gap.
 
 Seeing a search-result ID does not mean the source was read. A successful note receipt can support rereading that new record within the same scope; it does not authorize arbitrary IDs.
+
+The shared context service excludes stale Wiki articles. For an operational decision, only the reviewed excerpt for that owner is eligible. A missing excerpt leaves the active evidence requirements unchanged.
 
 ## Separate stores
 

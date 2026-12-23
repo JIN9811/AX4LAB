@@ -20,12 +20,15 @@ source_of_truth:
   - runtime/device_bridges/lerobot/bridge.py
   - runtime/device_bridges/lerobot/module.py
   - runtime/device_bridges/lerobot/manipulation_api.py
+  - runtime/device_bridges/lerobot/rebot_native.py
   - runtime/device_bridges/isaac_lab_synthetic.py
   - runtime/device_bridges/isaac_lab_hdf5.py
   - runtime/device_bridges/isaac_lab_joint_replay_mimic.py
   - runtime/device_bridges/lerobot/tools.py
   - runtime/configs/lerobot.yaml
   - runtime/app/main.py
+  - runtime/app/routes/lerobot.py
+  - runtime/app/routes/robot_monitor.py
   - runtime/scripts/lerobot_managed_replay.py
   - runtime/utils/utm_clear_cycle.py
 last_verified: 2026-12-12
@@ -39,10 +42,9 @@ related_docs:
 supersedes: []
 -->
 
-The serving checkout links to the consolidated provider outside this tree.
-Provider implementation files in that checkout include
-
-- `runtime/device_bridges/lerobot/providers/rebot/provider.py`
+Both distributions include the native adapter in `runtime/device_bridges/lerobot/rebot_native.py`.
+The serving checkout also exposes the consolidated provider at
+`runtime/device_bridges/lerobot/providers/rebot/provider.py`. The source package can omit that directory.
 
 Earlier verification scope: full-document read and static source/configuration inspection
 at `dd0d772`; no hardware, model-provider or service execution. Dated test and
@@ -71,7 +73,7 @@ the adapter does not replay a command or switch from Isaac to physical.
 Service lifecycle operations are explicit `POST /api/manipulation/services/{id}/{action}`
 requests. Discovery and visiting the workspace never start a service or enable torque.
 
-Rebot source now lives under `runtime/device_bridges/lerobot/providers/rebot/`.
+When installed, the Rebot provider lives under `runtime/device_bridges/lerobot/providers/rebot/`.
 The local profile chooses the active runtime; importing the source is not a
 physical runtime cutover. See the [migration runbook](../hardware/manipulation_bridge_migration.md).
 The 2026-12-11 verification covers the new boundary only; older hardware evidence
@@ -349,21 +351,19 @@ until the old process and physical effect state are reconciled.
 
 ### GUI Screen Reference
 
-![LeRobot profile and section navigation](../../docs/gui/assets/screenshots/2026-09-29/lerobot.png)
+![Manipulation Bridge with LeRobot profile and execution gates](../../docs/gui/assets/screenshots/2026-12-22/lerobot.png)
 
-*LeRobot profile and section navigation.*
+Choose the robot used by the experiment. **Tasks · Vision · Workcell** exposes RS service status, saved task and target. Match the MTC task revision and camera to the pickup station. The LeRobot profile has separate ports, cameras and calibration. The illustrated installation had no physical robot backend.
 
-![Inference / Rollout configuration](../../docs/gui/assets/screenshots/2026-09-29/lerobot-inference.png)
+![Standalone Inference and Rollout settings with no session started](../../docs/gui/assets/screenshots/2026-12-22/lerobot-inference.png)
 
-*Inference / Rollout configuration.*
+Use **Save Rollout Defaults** for standalone inference. Check action rate, interpolation output and RTC options before an authorized launch.
 
-![Manipulation Agent Bridge configuration](../../docs/gui/assets/screenshots/2026-09-29/lerobot-agent-bridge.png)
+![Manipulation Agent Bridge with a task, evidence and runtime status](../../docs/gui/assets/screenshots/2026-12-22/lerobot-agent-bridge.png)
 
-*Manipulation Agent Bridge configuration.*
+Use **Save task defaults** for the selected LeRobot task in the loop. Verify the actual task or session and its completion record in Live. The [operator exercises](../../docs/tutorials/user_manual.en.md) cover port setup, one demonstration and the distinction between these saved profiles.
 
-The numbered sections distinguish standalone rollout from the agent-bridge task path. The screenshots show the existing interpolation and RTC inputs without starting a robot session. Values are installation snapshots, not validated recommendations.
-Captured on 2026-09-29 at 1920 × 1080; private values are redacted.
-See the [GUI structure guide](../runtime/gui/visual_structure.md) for navigation and capture conditions.
+Captured on 22 December 2026 at 1920 × 1080 in an isolated workspace. See the [GUI structure guide](../runtime/gui/visual_structure.md) for navigation and capture conditions.
 
 
 The `/lerobot` workspace exposes profiles, ports, camera, teleop/record/train/

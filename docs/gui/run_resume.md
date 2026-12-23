@@ -10,6 +10,28 @@ review checkpoints retain their existing handlers. Routing checks the run,
 cycle and specimen identity first; old recovery markers remain audit history.
 Equipment terminal review still uses its completed-execution evidence.
 
+## Saved runs
+
+**Live → Chat → Saved runs** lists eligible, unused checkpoints. The experiment title also opens **Saved runs**. For a read-only record, use **View run ↗** or [Replay](run_replay.md). To reuse a plan in a new session, use [Setups](gui.md#save-and-load-an-experiment-setup).
+
+1. Choose the original run ID. Match **Mode**, **Cycle**, **Specimen**, **Test** and **Robot task** where present. Read the saved step and the next action. The list is selective. Finished runs and invalid or claimed checkpoints may be absent.
+2. If **Live is occupied**, preserve the current session. Restore is available when Live is idle. Check the optional **Load missing support programs after restore** choice. It can start support services. It leaves robot power and motion unchanged.
+3. Select **Restore paused** to load the saved state. For a reconnected scale confirm an empty pan only after checking it. After reload verify the run ID, saved graph, cycle count and outstanding work. For a suspended queue, review the workcell again.
+4. Inspect the model, camera, PLC and robot service status. **Load missing programs** can prepare available services. **Refresh** rechecks readiness. A failed preparation can leave the experiment restored and paused. Read the message before acting.
+5. Follow the control for the recorded step. **Resume** can continue physical work. A specialized hold can offer review or recovery instead.
+
+| Last confirmed effect | Matching response |
+|---|---|
+| A print was dispatched | [Monitor the existing job](printer_wait_recovery.md). Match the task ID and station. |
+| The empty bed reached the supplied-specimen stop | Follow the Vision placement and hands-clear prompt. Ordinary Resume cannot supply this confirmation. |
+| Camera review failed before pickup | Inspect [Vision eligibility](vision_review_recovery.md) and the archived capture. |
+| Transfer completed, workflow selection failed before any device action | Check [Equipment selection recovery](equipment_selection_recovery.md). |
+| Compression finished, export or review is incomplete | Verify the test number and original CSV. **Review completed test** checks existing data and screen evidence while compression and robot motion remain held. |
+| The tested specimen is on the platen | **Review disposal** opens checks for the route, fixture, collection area and operator authorization. **Start pickup & disposal** and **Start disposal & finish results** request actual robot work. The latter can continue results after verified clearance. |
+| Analysis, Knowledge, BO or final results remain | Follow the saved step so earlier effects are preserved. Check completion and any next-design preview separately. |
+
+The latest valid recovery boundary takes precedence. A changed execution, missing receipt or used checkpoint must be investigated against the original owner records. Do not remove claim files or repeat a measured compression to repair a missing report. See [checkpoint selection](../../runtime/app/saved_runs.py) and [Resume routing](../../runtime/app/resume_routing.py).
+
 ## SPC retry before device execution
 
 An inactive failed SPC stage can retry the same specimen without repeating

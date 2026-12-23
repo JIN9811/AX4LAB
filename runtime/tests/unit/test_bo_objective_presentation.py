@@ -27,3 +27,17 @@ def test_archive_preserves_original_plot_identity():
     report = project_bo_report({'bo_agent': {'visualization': {'objective': original}}}, {})
     assert report['objective_display']['name'] == 'Historical score'
     assert original == {'name': 'Historical score', 'equation': 'objective_score', 'unit': ''}
+
+
+def test_no_candidate_projection_never_reuses_stale_advice():
+    from agents.bo.presentation import project_bo_report
+
+    for phase in ("awaiting_observations", "final_report", "scheduled_design"):
+        decision = dict(decision=phase, status="completed", reason="measured")
+        report = dict(ok=True, optimization_phase=phase, decision=decision,
+                      observation_integrity=dict(accepted_count=2))
+        view = project_bo_report(dict(bo_agent=report, next_design_request={"candidate_id":"stale"}), {})
+        assert view["decisions"][0]["decision"] == phase
+        assert view["next_design_request"] is None
+        assert not view["role_specific"]["handoff_packet"]
+        assert view["metrics"]["measured_count"] == 2

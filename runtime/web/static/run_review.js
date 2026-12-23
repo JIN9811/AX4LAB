@@ -5,7 +5,7 @@
   const nativeOpen = window.open.bind(window);
   const emptyState = {run_id:"",stage:"idle",mode:"replay",loop_count:0,run_metadata:{},current_experiment_spec:{}};
   let point = null, manifest = {ok:true,agents:[]}, hooks = null, generation = 0;
-  let pointIndex = [];
+  let pointIndex = [], outcomes;
   let legacyManifest = null, layoutKey = "";
   let runArtifacts = [], resolveArtifact = () => '', artifactError = '';
   let session = {state:emptyState,messages:[],is_running:false,is_planning_busy:false};
@@ -176,6 +176,7 @@
   async function loadRun() {
     const revision=++generation, run=document.getElementById('replay-run-select').value;
     const select=document.getElementById('replay-point-select'); select.replaceChildren(); select.disabled=true;
+    outcomes?.selectRun(run);
     pointIndex=[];runArtifacts=[];artifactError='';clearPoint();
     if(!run){select.append(option('', 'Not recorded'));return;}
     const [index,files]=await Promise.all([api(`${encodeURIComponent(run)}/points`).catch(()=>null),
@@ -188,6 +189,7 @@
     if(index.points.length) await loadPoint();
   }
   async function start(callbacks) {
+    outcomes=window.AX4LABOutcomes?.attach(api);
     hooks=callbacks; legacyManifest=manifest=await api('layout'); await hooks.initialize();
     const runSelect=document.getElementById('replay-run-select'), pointSelect=document.getElementById('replay-point-select');
     const data=await api('runs'); runSelect.replaceChildren();
@@ -212,7 +214,10 @@
       anchor.href=url;anchor.rel='noopener noreferrer';
       if(!anchor.hasAttribute('download')) anchor.target='_blank';
     },true);
-    await loadRun();enforceReadOnly();window.dispatchEvent(new Event('ax4lab:live-ready'));
+    await loadRun();enforceReadOnly();
+    const search = new URLSearchParams(location.search);
+    if(search.get("view")==="results" && runSelect.value) outcomes?.open(search.get("cycle"));
+    window.dispatchEvent(new Event('ax4lab:live-ready'));
   }
   function showError(error){const node=document.getElementById('live-sync-chip');if(node)node.textContent=error.message;window.dispatchEvent(new Event('ax4lab:live-ready'));}
   window.AX4LABReplay=Object.freeze({start,artifactError:()=>artifactError,

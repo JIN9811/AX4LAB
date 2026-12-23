@@ -45,7 +45,7 @@ def test_cli_profiles_include_parent_values_and_keep_native_machine_program(tmp_
 def test_saved_settings_and_request_override_reach_effective_cli_profiles(tmp_path):
     runner, _ = runner_with_profiles(tmp_path)
     (tmp_path/'memory').mkdir()
-    (tmp_path/'memory/prusa_print_profile.json').write_text(json.dumps({
+    (tmp_path/'memory/printer_profile.json').write_text(json.dumps({
         'bed_temperature_c': 62, 'first_layer_bed_temperature_c': 63,
         'first_layer_speed_mm_s': 12, 'layer_height_mm': .16,
         'specimen_placement': {'mode': 'custom', 'center_x_mm': 158, 'center_y_mm': 128}}))

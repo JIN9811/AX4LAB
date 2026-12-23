@@ -1,10 +1,17 @@
 """Exercise the shared preparation boundary without device transports."""
 import json
+from importlib.util import find_spec
 from pathlib import Path
 from types import SimpleNamespace
 import pytest
 from tests.unit.test_airless_printability import mesh_file, PROCESS
 from utils.printing_requirements import initial_requirements, bind_requirements
+
+
+requires_prusa = pytest.mark.skipif(
+    find_spec("device_bridges.printer_fleet.providers.prusa") is None,
+    reason="Optional Prusa provider is absent from this installation",
+)
 
 
 def test_legacy_omission_and_stale_stl_binding(tmp_path):
@@ -56,12 +63,40 @@ def test_bambu_effective_profile_support_and_stale_profile_reassessment(tmp_path
     mapped = json.loads(Path(settings.split(';')[-1]).read_text())
     assert mapped['enable_support'] == '1'
     assert json.loads(Path(paths['process']).read_text())['enable_support'] == '0'
-    old = resolved
+    assert resolved['process'] == mapped
     path = Path(paths['process']); path.write_text(json.dumps({'type':'process','layer_height':'.35'}))
     with pytest.raises(ValueError, match='layer_exceeds'):
         prepare_bambu_support(stl, tmp_path, paths['machine']+';'+paths['process'], paths['filament'], spec)
 
 
+def test_local_slicer_profile_reassessment_does_not_require_a_driver(tmp_path):
+    from device_bridges.printer_fleet.print_checks import prepare_prusa_support
+    from utils.printing_requirements import digest
+
+    stl = mesh_file(tmp_path)
+    spec = {"printing_requirements": initial_requirements(stl)}
+    source = tmp_path / "profile.ini"
+    data = ("nozzle_diameter = 0.4\nlayer_height = 0.2\n"
+            "bed_shape = 0x0,250x0,250x210,0x210\nmax_print_height = 220\nfilament_type = PLA\n")
+    source.write_text(data, encoding="utf-8-sig")
+    before = source.read_bytes()
+    checked, evidence = prepare_prusa_support(stl, source, spec, ["--layer-height=0.15"])
+    assert checked["stage"] == "preflight"
+    assert checked["printable"] is None
+    assert checked["process"]["layer_height_mm"] == pytest.approx(.15)
+    assert checked["process"]["build_volume_mm"] == [250, 210, 220]
+    assert evidence["profile_sha256"] == digest(evidence["profile"])
+    with pytest.raises(ValueError):
+        prepare_prusa_support(stl, source, spec, ["--layer-height=0.2", "--layer-height=0.3"])
+    assert source.read_bytes() == before
+    assert spec["printing_requirements"] == initial_requirements(stl)
+    for bad in [data + "layer_height = 0.5\n", data.replace("0.4", "NaN"), "invalid"]:
+        source.write_text(bad)
+        with pytest.raises(ValueError):
+            prepare_prusa_support(stl, source, spec, [])
+
+
+@requires_prusa
 def test_prusa_virtual_cannot_certify_printability(tmp_path):
     from device_bridges.printer_fleet.providers.prusa import PrusaSlicerRunner, SlicerConfig
     stl = mesh_file(tmp_path)
@@ -86,6 +121,7 @@ def prusa_runner(tmp_path, extra_template=()):
     return PrusaSlicerRunner(config, repo_root=tmp_path)
 
 
+@requires_prusa
 def test_prusa_checked_attempt_never_accepts_previous_gcode(tmp_path, monkeypatch):
     runner = prusa_runner(tmp_path)
     stl = mesh_file(tmp_path)
@@ -109,6 +145,7 @@ def test_prusa_checked_attempt_never_accepts_previous_gcode(tmp_path, monkeypatc
 
 
 @pytest.mark.parametrize('load_args', [('--load', '{profile_path}'), ('--load={profile_path}',)])
+@requires_prusa
 def test_prusa_checked_template_loads_assessed_profile_once(tmp_path, monkeypatch, load_args):
     runner = prusa_runner(tmp_path, load_args)
     stl = mesh_file(tmp_path)
@@ -128,6 +165,7 @@ def test_prusa_checked_template_loads_assessed_profile_once(tmp_path, monkeypatc
 
 @pytest.mark.parametrize('args', [('--load', '/different.ini'), ('--load=/different.ini',),
                                    ('--rotate=90',), ('--load',)])
+@requires_prusa
 def test_prusa_checked_template_rejects_conflicting_profile_or_rotation(tmp_path, monkeypatch, args):
     runner = prusa_runner(tmp_path, args)
     stl = mesh_file(tmp_path)
@@ -164,9 +202,9 @@ def test_bambu_checked_retry_uses_fresh_output_directory(tmp_path, monkeypatch):
     assert all(p.is_file() for p in outputs)
 
 
+@requires_prusa
 def test_prusa_final_evidence_reaches_specimen_fabrication_report(tmp_path, monkeypatch):
-    from device_bridges.printer_fleet.providers.prusa import PrinterAgenticWorkflow
-    from tests.integration.test_printer_workflow_modes import _config
+    from device_bridges.printer_fleet.providers.prusa import PrinterAgenticWorkflow, PrusaBridgeConfig
     from agents.specimen.agent import SpecimenMakingAgent
     from orchestrator.state import Mode, OrchestratorState, Stage
     from mcp_tools.printability import assess_mesh_printability
@@ -175,7 +213,12 @@ def test_prusa_final_evidence_reaches_specimen_fabrication_report(tmp_path, monk
     gcode = tmp_path/'final.gcode'; gcode.write_text(GCODE)
     preflight = assess_mesh_printability(stl, PROCESS)
     final = finalize_print_check(preflight, stl, gcode, {'profile':'tested'})
-    workflow = PrinterAgenticWorkflow(_config(tmp_path, mode='test'), repo_root=tmp_path)
+    config = PrusaBridgeConfig.from_devices_config({"devices": {"printer": {
+        "mode": "test", "provider": "prusa_mk4s", "live": {"transport": "virtual"},
+        "connection_memory_path": str(tmp_path / "unused.json"),
+        "slicer": {"enabled": False, "output_dir": str(tmp_path / "sliced")},
+    }}}, repo_root=tmp_path)
+    workflow = PrinterAgenticWorkflow(config, repo_root=tmp_path)
     monkeypatch.setattr(workflow.slicer, 'slice', lambda *a, **k: {
         'ok':True, 'sliced_path':str(gcode), 'printing_requirements':final})
     response = workflow.prepare({'runtime_mode':'test', 'specimen_id':'evidence', 'stl_path':str(stl),

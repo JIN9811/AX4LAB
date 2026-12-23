@@ -57,3 +57,43 @@ test('report refresh preserves opened support details', () => {
   setup().syncLiveReportAttributes(current, {attributes: [], hasAttribute: () => false});
   assert.deepEqual(removed, []);
 });
+
+test('a Live report repaint leaves the mounted tool history intact and still rebinds run attributes',()=>{
+  const ctx=setup('design');
+  ctx.AX4LABToolEvidence=require('../../web/static/tool_evidence.js');
+  for(const name of ['liveReportPreserveKey','patchLiveReportNode']){
+    const start=source.indexOf('function '+name+'(');
+    vm.runInContext(source.slice(start,source.indexOf('\n}',start)+2),ctx);
+  }
+  const container=run_id=>{
+    const html=ctx.renderRuntimeSupportCard({...report,state:{run_id,stage:'design'}},'running');
+    const tag=html.match(/<ax-tool-evidence\b[^>]*>/)[0];
+    const attrs=new Map([...tag.matchAll(/(data-[\w-]+)="([^"]*)"/g)].map(m=>[m[1],m[2]]));
+    return {nodeType:1,tagName:'AX-TOOL-EVIDENCE',childNodes:[],
+      get attributes(){return Array.from(attrs,([name,value])=>({name,value}));},
+      getAttribute:k=>attrs.get(k),hasAttribute:k=>attrs.has(k),setAttribute:(k,v)=>attrs.set(k,v),
+      removeAttribute:k=>attrs.delete(k)};
+  };
+  const mounted=container('run-1');
+  mounted.childNodes.push({remove:()=>assert.fail('report patch discarded the tool-history component output')});
+  const result={structureChanged:false};
+  ctx.patchLiveReportNode(mounted,container('run-1'),result);
+  assert.equal(result.structureChanged,false);
+  ctx.patchLiveReportNode(mounted,container('run-2'),result);
+  assert.equal(mounted.getAttribute('data-run'),'run-2');
+});
+
+test('ending polling preserves the same tool history, while a changed run clears stale numbers',()=>{
+  let Evidence;
+  const sandbox={HTMLElement:class {},customElements:{get:()=>undefined,define:(_,type)=>{Evidence=type;}}};
+  vm.runInNewContext(fs.readFileSync('web/static/tool_evidence.js','utf8'),sandbox);
+  const node=new Evidence();
+  let clears=0,refreshes=0;
+  Object.assign(node,{isConnected:true,replaceChildren:()=>clears++,refresh:()=>refreshes++});
+  node.attributeChangedCallback('data-active','1',null);
+  assert.equal(clears,0);
+  assert.equal(refreshes,1);
+  for(const key of ['data-run','data-owner','data-loop']) node.attributeChangedCallback(key,'previous','next');
+  assert.equal(clears,3);
+  assert.equal(refreshes,4);
+});

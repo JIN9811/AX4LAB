@@ -10,6 +10,7 @@
     #measure fieldset { display: flex; flex-wrap: wrap; gap: .75rem 1.25rem; padding: .75rem; margin-bottom: .75rem; }
     #measure label { display: inline-flex; align-items: center; gap: .45rem; font-size: 1rem; }
     #measure input { inline-size: 1rem; block-size: 1rem; margin: 0; }
+    #results tr:target { background: var(--ax-soft); outline: 2px solid var(--ax-focus); outline-offset: -2px; }
     .table-scroll { overflow: auto; }
     table { width: 100%; border-collapse: collapse; }
     th, td { text-align: start; padding: .65rem; border-bottom: 1px solid var(--ax-line); }
@@ -43,7 +44,7 @@ td[data-result=accepted] { color: var(--ax-ok); background: var(--ax-ok-bg); }
 }
 
 </style>
-  <script type="module" src="/static/workcell-alignment.js?v=20261212-3"></script>
+  <script type="module" src="/static/workcell-alignment.js?v=20261212-4"></script>
 </head>
 <body>
   <main class="page">
@@ -69,7 +70,7 @@ td[data-result=accepted] { color: var(--ax-ok); background: var(--ax-ok-bg); }
       <div class="table-scroll">
         <table>
           <thead>
-            <tr><th scope="col">Device</th><th scope="col">Saved X / Y / yaw (world)</th><th scope="col">Applied bed height</th><th scope="col">Last measurement</th><th scope="col">Live bed status</th></tr>
+            <tr><th scope="col">Device</th><th scope="col">Saved X / Y / yaw (world)</th><th scope="col">Saved bed height</th><th scope="col">Last position fit</th><th scope="col">Tracking and last bed fit</th></tr>
           </thead>
           <tbody id="results"></tbody>
         </table>

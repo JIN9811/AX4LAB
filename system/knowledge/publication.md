@@ -35,9 +35,7 @@ AX4LAB Wiki is reviewed system knowledge. User profiles, conversations, private
 memory, actual experiment data, source originals and generated indexes stay local.
 Do not promote a remembered user statement into a public Wiki page automatically.
 
-Root `oldversion/` is a private local archive for retired outputs and is blocked
-even if force-added to Git. It is distinct from the public, reviewed development
-history under `docs/oldversion/`.
+Root `oldversion/` is a private local archive for retired outputs. The publication check blocks it even if force-added to Git. Reviewed historical development material lives in [system/retained-history](../retained-history/README.md). Keep private outputs in their original local storage.
 
 ## New Public Release Boundary
 

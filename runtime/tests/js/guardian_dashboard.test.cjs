@@ -17,6 +17,20 @@ function render(status) {
     renderDashboardRows:rows=>JSON.stringify(rows), dashboardList:rows=>rows.join(''),
   }).renderDashboard({nextAction:'Do not use generic next action as a safety decision',warnings:[]});
 }
+test('Guardian shows recorded jobs separately from explicit ceilings',()=>{
+  const js=fs.readFileSync(path.join(root,'web/static/planning.js'),'utf8');
+  const start=js.indexOf('function renderGuardianSafetyBudget(');
+  assert.ok(start>=0);
+  const context={renderRuntimeValue:String,runtimeRows:JSON.stringify,renderReportList:(rows,empty)=>rows.length?rows.join(' '):empty};
+  vm.runInNewContext(js.slice(start,js.indexOf('\nfunction ',start+1)),context);
+  const status={safety_budget:{items:[{resource:'loop_count',used:0,limit:8,unit:'cycles'}],
+    observed:{physical_prints:2,robot_live_rollouts:0}}};
+  const html=context.renderGuardianSafetyBudget(status);
+  assert.match(html,/Recorded print jobs",2/);
+  assert.match(html,/Accepted rollout calls",0/);
+  assert.match(html,/0\/8 cycles/);
+  assert.doesNotMatch(html,/2\/1 jobs|print_time|exceeded/);
+});
 test('Guardian uses recorded decisions, gate timeline, device evidence and all history rows',()=>{
   const html=render({status:'blocked',summary:{risk_score:0},
     handoff_packet:{latest_guardian_decision:{decision:'hold',reason_code:'STALE_CAMERA',next_action:'Refresh camera evidence'}},
@@ -37,7 +51,21 @@ test('Guardian missing data is not presented as approval or a zero risk score',(
   assert.ok(!html.includes('Do not use generic next action'));
   assert.ok(!html.includes('0%'));
 });
-test('ATT Recently Resolved spans the full report width',()=>{
+test('ATT shows resolved warnings, read warnings and resolved approvals in separate full-width sections',()=>{
   const planning=fs.readFileSync(path.join(root,'web/static/planning.js'),'utf8');
-  assert.ok(/renderReportSection\("Recently Resolved",[^\n]+\{ wide: true \}/.test(planning));
+  for (const [title, source] of [
+    ["Read · no resolution recorded", "summary.read"],
+    ["Resolved warnings and errors", "summary.resolved"],
+    ["Resolved approvals", "resolvedItems"],
+  ]) {
+    const section=planning.split('\n').find(line=>line.includes(`renderReportSection("${title}",`));
+    assert.ok(section && section.includes(source), title);
+    assert.match(section, /\{\s*wide:\s*true\s*\}/);
+  }
+});
+test('previously resolved gate retains its reason with resolution visible',()=>{
+  const html=render({status:'allow',gate_timeline:[
+    {decision:'block',reason_code:'PAST_ISSUE',resolved_by:'followup',stage:'equipment'}]});
+  assert.ok(html.includes('PAST_ISSUE'));
+  assert.ok(html.includes('resolved'));
 });

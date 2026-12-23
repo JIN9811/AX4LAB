@@ -19,10 +19,42 @@ def script_module(workflow):
         return import_module(f'lerobot.scripts.lerobot_{workflow}')
 
 
+_VALUE_FLAGS = {
+    '--rtc.enabled', '--inference.type', '--strategy.type', '--return_to_initial_position',
+    '--action_queue_size_to_get_new_actions', '--dataset.fps', '--fps',
+}
+
+
+def _normalized_options(argv):
+    """Handle both forms supported by the launcher without splitting paths."""
+    i = 0
+    while i < len(argv):
+        option = argv[i]
+        i += 1
+        if option in _VALUE_FLAGS and i < len(argv) and not argv[i].startswith('--'):
+            option += '=' + argv[i]
+            i += 1
+        yield option
+
+
+def rtc_requested(argv):
+    selected = None
+    legacy = False
+    for item in _normalized_options(argv):
+        key, _, value = item.partition('=')
+        if key == '--inference.type':
+            selected = value.strip().lower() == 'rtc'
+        elif key == '--rtc.enabled':
+            legacy = value.strip().lower() in {'1', 'true', 'yes', 'on'}
+    return legacy if selected is None else selected
+
+
 def rollout_arguments(argv):
     """Translate legacy recording/RTC arguments without changing motion settings."""
     result = []
-    rtc = any(arg == '--rtc.enabled=true' for arg in argv)
+    argv = list(_normalized_options(argv))
+    rtc = rtc_requested(argv)
+    explicit_fps = any(arg.startswith('--fps=') for arg in argv)
     episodic = any(arg.startswith('--dataset.') for arg in argv)
     for arg in argv:
         key, sep, value = arg.partition('=')
@@ -33,7 +65,7 @@ def rollout_arguments(argv):
         elif key == '--action_queue_size_to_get_new_actions':
             key = '--inference.queue_threshold'
         result.append(key + sep + value)
-        if key == '--dataset.fps' and value:
+        if key == '--dataset.fps' and value and not explicit_fps:
             result.append('--fps=' + value)
     if not any(arg.startswith('--strategy.type=') for arg in result):
         result.append('--strategy.type=' + ('episodic' if episodic else 'base'))

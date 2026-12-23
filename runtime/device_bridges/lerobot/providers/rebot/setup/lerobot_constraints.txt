@@ -1,0 +1,6 @@
+# Keep the working ARM64 CUDA / camera ABI when upgrading the Python package.
+torch==2.11.0
+torchvision==0.26.0
+numpy==2.2.6
+torchcodec==0.11.1
+pyrealsense2==2.58.2.0+dds.local

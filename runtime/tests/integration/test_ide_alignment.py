@@ -4,6 +4,7 @@ from copy import deepcopy
 import pytest
 from tests.integration.test_agent_execution_graph_api import module_api as module_api
 from tests.integration.test_orchestrator_setup_loop import actual_controller as actual_controller
+from graphs.schema import GraphConfig
 from orchestrator.state import Mode
 
 
@@ -79,7 +80,7 @@ async def test_background_handoff_keeps_its_own_reservation(actual_controller, m
 def test_stage_attachment_and_duplicate_owner(module_api):
     client, app, _, _, _ = module_api
     data = client.get("/api/graphs/atr_closed_loop").json()["graph"]
-    config = app.GraphConfig.model_validate(data)
+    config = GraphConfig.model_validate(data)
     assert not app._runtime_graph_compiler(config).validate()
     design = next(n for n in config.nodes if n.stage == "design")
     config.nodes.append(design.model_copy(update={"stage":"design_2","id":"design_2"}))
@@ -94,7 +95,7 @@ def test_stage_attachment_and_duplicate_owner(module_api):
     body = {"graph":graph,"node":design.model_dump(mode="json")}
     response = client.post(url,json=body)
     assert response.status_code==200, response.text
-    draft = app.GraphConfig.model_validate(response.json()["graph"])
+    draft = GraphConfig.model_validate(response.json()["graph"])
     assert not app._runtime_graph_compiler(draft).validate()
     assert client.post(url,json={**body, "graph":data}).status_code==409
 

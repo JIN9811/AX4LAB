@@ -28,3 +28,131 @@ body.planning-live-body.run-replay-mode .mission-status-run::before{
   background:#172332;border:1px solid #466176;border-radius:3px;padding:2px 4px;
 }
 body.run-replay-mode .planning-trigger-hint{visibility:hidden}
+
+/* Point navigation stays independent of the durable cycle archive. */
+body.run-replay-mode.planning-live-body .live-runtime-metrics.mission-status-bar{
+  grid-template-columns:minmax(0,1.25fr) minmax(0,1fr) minmax(112px,.5fr) minmax(142px,.83fr) 142px 110px !important;
+}
+body.run-replay-mode.planning-live-body .mission-status-cell.mission-status-resource{
+  display:flex !important;grid-column:auto !important;align-items:stretch !important;
+  padding:0 !important;background:none !important;
+}
+body.run-replay-mode.planning-live-body .mission-status-resource::before,
+body.run-replay-mode.planning-live-body .mission-status-resource::after,
+body.run-replay-mode.planning-live-body .mission-status-resource span[hidden]{display:none !important}
+#replay-results-open,#replay-results button,#replay-results select,#replay-results a{
+  font:600 13px/1.25 system-ui,sans-serif;
+  background:#152c3f;color:#adeaff;
+  border:1px solid #396784;border-radius:6px;
+  padding:9px 13px;min-height:36px;
+  cursor:pointer;text-decoration:none;white-space:nowrap;
+}
+#replay-results-open{width:100%;background:#133950;border-color:#3692ae;color:#baf3ff}
+#replay-results select:disabled{opacity:1;color:#d6e8fb;cursor:default}
+#replay-results :is(button,a,select):hover,#replay-results-open:enabled:hover{background-color:#24516c}
+#replay-results-open:focus-visible,#replay-results :is(button,a,select,summary):focus-visible{outline:2px solid #68e0ff;outline-offset:-3px}
+#replay-results-open:disabled{cursor:default;opacity:.6}
+#replay-results{
+  box-sizing:border-box;position:fixed;inset:0;
+  margin:auto;max-width:calc(100vw - 24px);width:780px;
+  max-height:min(94dvh,960px);padding:0;
+  background:#111d2c;color:#e1edf9;border:1px solid #415872;
+  border-radius:14px;box-shadow:0 12px 62px #0008;
+  font:400 14px/1.5 system-ui,sans-serif;letter-spacing:normal;
+  color-scheme:dark;overflow:hidden;
+}
+#replay-results[open]{display:flex;flex-direction:column}
+#replay-results::backdrop{background:rgba(4,10,18,.76)}
+#replay-results > header{
+  display:flex;align-items:center;gap:12px;padding:18px 24px;
+  background:#152436;border-bottom:1px solid #314458;flex-shrink:0;
+}
+#replay-results > header div{margin-right:auto}
+#replay-results :is(h2,h3,p,dl,dd,dt){margin:0;padding:0;letter-spacing:normal;overflow-wrap:anywhere}
+#replay-results :is(h2,h3){font:650 21px/1.4 system-ui,sans-serif;color:#f6fbff}
+#replay-results .results-kicker{font-size:11px;color:#86dffb;letter-spacing:.08em;text-transform:uppercase}
+#replay-results-content{padding:18px 24px;min-height:80px;overflow:auto;overscroll-behavior:contain;scrollbar-color:#465e77 transparent}
+#replay-results-content:focus-visible{outline:1px solid #5388a8;outline-offset:-1px}
+#replay-results .result-run{color:#e3edf7;font-size:13px}
+#replay-results .result-note{color:#acbfd3;font-size:12px}
+#replay-results .result-subject{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:17px}
+#replay-results .result-mode{font-size:12px;font-weight:600;color:#84e8e3;background:#133535;padding:3px 9px;border-radius:4px}
+#replay-results .result-measures{
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1px;
+  border:1px solid #31495f;border-radius:8px;overflow:hidden;
+  margin:18px 0;background:#31495f;
+}
+#replay-results .result-measures div{background:#192a3b;padding:14px 16px}
+#replay-results .result-measures dt{font-size:13px;color:#c5d8e9}
+#replay-results .result-measures dd:first-of-type{color:#edf7ff;font-size:23px;font-weight:640;font-variant-numeric:tabular-nums}
+#replay-results .result-measures div:first-child dd:first-of-type{color:#74e1ff}
+#replay-results .result-facts{display:grid;grid-template-columns:145px minmax(0,1fr);gap:7px 10px;font-size:14px;margin:14px 0}
+#replay-results .result-facts dt{color:#9db5ce}
+#replay-results .result-facts dd::first-letter,#replay-results .result-stages dt::first-letter{text-transform:uppercase}
+#replay-results .result-source{display:flex;align-items:center;gap:18px;padding-top:16px;margin-top:18px;border-top:1px solid #31465c}
+#replay-results code{font-size:12px;line-height:1.6;color:#9fb5cd;overflow-wrap:anywhere}
+#replay-results .result-stages{margin:18px 0 0;color:#c4d6e6}
+#replay-results summary{cursor:pointer;font-size:13px}
+#replay-results .result-incomplete{padding:16px 0;color:#ecd3a7}
+@media(max-width:1180px){
+  body.planning-live-body.run-replay-mode .mission-status-bar :is(.mission-status-link,.mission-status-agent){display:none !important}
+  body.planning-live-body.run-replay-mode .live-runtime-metrics.mission-status-bar{
+    grid-template-columns:minmax(0,1fr) minmax(0,1fr) 120px 100px !important;
+  }
+}
+@media(max-width:860px){
+  body.planning-live-body.run-replay-mode .live-runtime-header.panel{
+    display:grid !important;grid-template-columns:minmax(0,1fr) !important;grid-template-rows:auto auto !important;
+    gap:6px !important;height:auto !important;max-height:none !important;padding:9px !important;
+  }
+  body.planning-live-body.run-replay-mode .live-runtime-title{display:flex !important;align-items:center;gap:10px;min-height:34px !important}
+  body.planning-live-body.run-replay-mode .live-runtime-metrics.mission-status-bar{
+    display:grid !important;grid-template-columns:minmax(0,1fr) minmax(0,1fr) !important;
+    grid-template-rows:58px 58px 40px !important;grid-auto-flow:row !important;
+    width:100%;gap:6px !important;min-height:0 !important;height:auto !important;max-height:none !important;
+  }
+  body.planning-live-body.run-replay-mode .mission-status-bar .mission-status-cell{
+    position:relative !important;grid-row:auto !important;grid-column:auto !important;
+    width:auto !important;min-width:0 !important;height:auto !important;min-height:0 !important;margin:0 !important;
+  }
+  body.planning-live-body.run-replay-mode .mission-status-bar :is(.mission-status-primary,.mission-status-run){
+    grid-column:1 / -1 !important;grid-template-rows:12px 34px !important;
+  }
+  body.planning-live-body.run-replay-mode .mission-status-bar .mission-status-run{grid-row:1 !important}
+  body.planning-live-body.run-replay-mode :is(#replay-point-select,#replay-run-select){height:34px;font-size:12px}
+}
+@media(max-width:600px){
+  #replay-results{max-width:calc(100vw - 16px);max-height:calc(100dvh - 24px);border-radius:10px}
+  #replay-results > header{gap:6px;padding:12px}
+  #replay-results :is(h2,h3){font-size:17px}
+  #replay-results .results-kicker{font-size:9px}
+  #replay-results :is(button,select){padding:7px 8px;font-size:12px}
+  #replay-results-content{padding:14px}
+  #replay-results .result-subject{gap:6px;margin-top:12px}
+  #replay-results .result-measures{margin:14px 0}
+  #replay-results .result-measures div{padding:10px}
+  #replay-results .result-measures dt{font-size:12px}
+  #replay-results .result-measures dd:first-of-type{font-size:17px}
+  #replay-results .result-facts{font-size:13px;grid-template-columns:86px minmax(0,1fr)}
+  #replay-results .result-source{display:grid;justify-items:start;gap:8px}
+}
+body.planning-live-body.run-replay-mode .mission-status-bar #replay-results-open{
+  width:100% !important;height:100% !important;min-height:36px !important;max-height:none !important;
+  font-size:13px !important;border:1px solid #3692ae !important;
+  background:#133950 !important;color:#baf3ff !important;
+}
+body.planning-live-body.run-replay-mode .mission-status-bar #replay-results-open:enabled:hover{background:#24516c !important}
+@media(max-width:860px){
+  body.planning-live-body.run-replay-mode .live-runtime-title .eyebrow{margin-right:10px !important}
+}
+@media(max-width:360px){
+  #replay-results > header{flex-wrap:wrap}
+  #replay-results .result-measures{grid-template-columns:minmax(0,1fr)}
+  #replay-results .result-facts{grid-template-columns:minmax(0,1fr);gap:3px}
+  #replay-results .result-facts dt:not(:first-child){margin-top:8px}
+}
+
+#replay-results .result-clear-frame {margin:16px 0}
+#replay-results .result-clear-frame a {display:block;max-width:420px;border:none;padding:0;background:none}
+#replay-results .result-clear-frame img {display:block;width:100%;height:auto;border-radius:6px}
+#replay-results .result-clear-frame figcaption {margin-top:6px}

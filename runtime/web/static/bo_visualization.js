@@ -34,6 +34,24 @@
     return numberText(number, digits);
   };
 
+  // An optimizer's completed status alone cannot establish physical provenance.
+  function observationLabel(payload, rows, noun = "observations") {
+    const source = item => {
+      if (item?.synthetic === true || item?.fidelity === "synthetic") return "Synthetic";
+      if (item?.fidelity === "virtual" || item?.execution?.mode === "virtual") return "Virtual";
+      if (item?.fidelity === "simulation") return "Simulated";
+      if (item?.fidelity === "cae_mid") return "CAE";
+      if (["measured", "utm_high"].includes(item?.fidelity)) return "Measured";
+      return "";
+    };
+    const kinds = new Set(Array.isArray(rows) ? rows.map(source) : []);
+    const label = payload?.synthetic_only === true ? "Synthetic"
+      : payload?.execution?.mode === "virtual" ? "Virtual"
+      : kinds.size === 1 ? [...kinds][0] : "";
+    if (label) return `${label} ${noun}`;
+    return noun === "observations" ? "Observations" : `Observed ${noun}`;
+  }
+
   function acquisitionLabel(payload) {
     const name = String((payload.acquisition || {}).name || "");
     const key = name.toLowerCase().replace(/[_\s]/g, "");
@@ -275,7 +293,7 @@
     const bestY = finite(data.currentBest.score);
     const anchorCount = Number(payload.view?.anchor_count || 0);
     const projectionContext = payload.view?.mode === "marginal_projection" && anchorCount > 0
-      ? ` · marginal over ${anchorCount} measured designs`
+      ? ` · marginal over ${anchorCount} observed designs`
       : "";
     const warning = Array.isArray(payload.warnings) && payload.warnings.length ? payload.warnings[0] : "";
 
@@ -290,7 +308,7 @@
         <line class="bo-viz-axis" x1="${left}" y1="${top + mainHeight}" x2="${left + plotWidth}" y2="${top + mainHeight}"></line>
         <polygon class="bo-viz-confidence-band" points="${points(band)}"><title>95% confidence interval</title></polygon>
         <polyline class="bo-viz-mean-line" points="${points(meanLine)}"></polyline>
-        ${data.observations.map((item) => `<circle class="bo-viz-observation" cx="${xScale(item.x)}" cy="${yScale(item.score)}" r="6"><title>Measured observations · ${escapeHtml(item.candidate_id || "observation")} · ${numberText(item.score)}</title></circle>`).join("")}
+        ${data.observations.map((item) => `<circle class="bo-viz-observation" cx="${xScale(item.x)}" cy="${yScale(item.score)}" r="6"><title>${observationLabel(payload, [item])} · ${escapeHtml(item.candidate_id || "observation")} · ${numberText(item.score)}</title></circle>`).join("")}
         ${bestX !== null && bestY !== null ? `<circle class="bo-viz-best" cx="${xScale(bestX)}" cy="${yScale(bestY)}" r="8"><title>Current best · ${escapeHtml(data.currentBest.candidate_id || "best")}</title></circle>` : ""}
         ${nextX !== null ? `<line class="bo-viz-next-guide" x1="${xScale(nextX)}" y1="${top}" x2="${xScale(nextX)}" y2="${top + mainHeight}"></line>${nextY !== null ? `<g class="bo-viz-next-cross" transform="translate(${xScale(nextX)} ${yScale(nextY)})"><line x1="-7" y1="-7" x2="7" y2="7"></line><line x1="-7" y1="7" x2="7" y2="-7"></line><title>${escapeHtml(acquisitionLabel(payload))}-selected next point · ${escapeHtml(data.nextPoint.candidate_id || "selected")}</title></g>` : ""}` : ""}
         ${xTicks.map((tick) => `<text class="bo-viz-tick" x="${xScale(tick)}" y="${top + mainHeight + 22}" text-anchor="middle">${numberText(tick, mode === "candidate_index" ? 0 : 3)}</text>`).join("")}
@@ -299,7 +317,7 @@
         <g class="bo-viz-legend" transform="translate(${left}, 78)">
           <line class="bo-viz-mean-line" x1="0" y1="0" x2="28" y2="0"></line><text x="35" y="4">Posterior mean</text>
           <rect class="bo-viz-confidence-band" x="150" y="-8" width="28" height="12"></rect><text x="185" y="4">95% CI</text>
-          <circle class="bo-viz-observation" cx="275" cy="0" r="5"></circle><text x="287" y="4">Measured observations</text>
+          <circle class="bo-viz-observation" cx="275" cy="0" r="5"></circle><text x="287" y="4">${observationLabel(payload, data.observations)}</text>
           <g class="bo-viz-next-cross" transform="translate(447 0)"><line x1="-5" y1="-5" x2="5" y2="5"></line><line x1="-5" y1="5" x2="5" y2="-5"></line></g><text x="459" y="4">${escapeHtml(acquisitionLabel(payload))}-selected Next point</text>
         </g>
         ${data.candidateIds.map((id, index) => `<title>${escapeHtml(id)} · x=${escapeHtml(data.x[index])}</title>`).join("")}
@@ -356,14 +374,14 @@
     return `<svg class="bo-viz-svg bo-viz-objective-trace" viewBox="0 0 ${width} ${height}" role="img" aria-label="BO objective posterior and ${escapeHtml(acquisitionTitle.toLowerCase())} step ${escapeHtml(payload.step)}">
       <rect class="bo-viz-paper" width="${width}" height="${height}"></rect>
       <text class="bo-viz-title" x="${left}" y="29">BO objective posterior and ${escapeHtml(acquisitionTitle.toLowerCase())} · step ${escapeHtml(payload.step)}</text>
-      <text class="bo-viz-subtitle" x="${left}" y="50">Score posterior, predictive uncertainty, measured scores, and ${escapeHtml(acquisitionTitle)}</text>
+      <text class="bo-viz-subtitle" x="${left}" y="50">Score posterior, predictive uncertainty, ${observationLabel(payload, evaluated, "scores").toLowerCase()}, and ${escapeHtml(acquisitionTitle)}</text>
       ${yTicks.map((tick) => `<g><line class="bo-viz-grid" x1="${left}" y1="${yScale(tick)}" x2="${left + plotWidth}" y2="${yScale(tick)}"></line><text class="bo-viz-tick" x="${left - 10}" y="${yScale(tick) + 4}" text-anchor="end">${numberText(tick, 6)}</text></g>`).join("")}
       ${posteriorBand(3, "#dbeafe", 0.55)}
       ${posteriorBand(2, "#93c5fd", 0.50)}
       ${posteriorBand(1, "#3b82f6", 0.42)}
       ${posteriorLine}
       ${threshold !== null ? `<g class="bo-viz-improvement-threshold"><line x1="${left}" y1="${yScale(threshold)}" x2="${left + plotWidth}" y2="${yScale(threshold)}" stroke="#f59e0b" stroke-width="1.7" stroke-dasharray="8 5"><title>Improvement threshold (best + ξ) · ${numberText(threshold, 7)}</title></line><text x="${left + plotWidth - 4}" y="${Math.max(top + 12, yScale(threshold) - 7)}" text-anchor="end" fill="#b45309" font-size="11" font-weight="600">Improvement threshold (best + ξ)</text></g>` : ""}
-      ${evaluated.map((row) => `<circle cx="${xScale(row.search_x)}" cy="${yScale(row.observed)}" r="5.2" fill="#dc2626" stroke="#fff" stroke-width="1.3"><title>Measured score=${numberText(row.observed, 7)}</title></circle>`).join("")}
+      ${evaluated.map((row) => `<circle cx="${xScale(row.search_x)}" cy="${yScale(row.observed)}" r="5.2" fill="#dc2626" stroke="#fff" stroke-width="1.3"><title>${observationLabel(payload, [row], "score")}=${numberText(row.observed, 7)}</title></circle>`).join("")}
       <line class="bo-viz-axis" x1="${left}" y1="${top}" x2="${left}" y2="${top + posteriorHeight}"></line>
       <line class="bo-viz-axis" x1="${left}" y1="${top + posteriorHeight}" x2="${left + plotWidth}" y2="${top + posteriorHeight}"></line>
       <text class="bo-viz-axis-label" x="22" y="${top + posteriorHeight / 2}" text-anchor="middle" transform="rotate(-90 22 ${top + posteriorHeight / 2})">Score</text>
@@ -376,7 +394,7 @@
       <g class="bo-viz-next-star" transform="translate(${xScale(next.search_x)} ${acquisitionScale(Number(next.acquisition || 0))})"><path d="M0,-8 L2.4,-2.7 L8,-2.5 L3.7,1.2 L5.1,7 L0,4 L-5.1,7 L-3.7,1.2 L-8,-2.5 L-2.4,-2.7 Z" fill="#1d4ed8"><title>${escapeHtml(acquisitionLabel(payload))}-selected next query</title></path></g>
       ${xTicks.map((tick) => `<text class="bo-viz-tick" x="${xScale(tick)}" y="${acquisitionTop + acquisitionHeight + 23}" text-anchor="middle">${numberText(tick, 1)}</text>`).join("")}
       <text class="bo-viz-axis-label" x="${left + plotWidth / 2}" y="${height - 17}" text-anchor="middle">Normalized BO search coordinate</text>
-      <g class="bo-viz-legend" transform="translate(${left + 8} 76)"><line x1="0" y1="0" x2="26" y2="0" stroke="#111827" stroke-width="2.5"></line><text x="33" y="4">GP mean</text><circle cx="116" cy="0" r="4.5" fill="#dc2626"></circle><text x="126" y="4">Measured</text><rect x="204" y="-7" width="22" height="11" fill="#3b82f6" fill-opacity="0.42"></rect><text x="232" y="4">±1σ</text><rect x="278" y="-7" width="22" height="11" fill="#93c5fd" fill-opacity="0.5"></rect><text x="306" y="4">±2σ</text><rect x="352" y="-7" width="22" height="11" fill="#dbeafe" fill-opacity="0.7"></rect><text x="380" y="4">±3σ</text>${threshold !== null ? '<line x1="426" y1="0" x2="452" y2="0" stroke="#f59e0b" stroke-width="1.7" stroke-dasharray="8 5"></line><text x="460" y="4">Improvement threshold (best + ξ)</text>' : ""}</g>
+      <g class="bo-viz-legend" transform="translate(${left + 8} 76)"><line x1="0" y1="0" x2="26" y2="0" stroke="#111827" stroke-width="2.5"></line><text x="33" y="4">GP mean</text><circle cx="116" cy="0" r="4.5" fill="#dc2626"></circle><text x="126" y="4">Observed</text><rect x="204" y="-7" width="22" height="11" fill="#3b82f6" fill-opacity="0.42"></rect><text x="232" y="4">±1σ</text><rect x="278" y="-7" width="22" height="11" fill="#93c5fd" fill-opacity="0.5"></rect><text x="306" y="4">±2σ</text><rect x="352" y="-7" width="22" height="11" fill="#dbeafe" fill-opacity="0.7"></rect><text x="380" y="4">±3σ</text>${threshold !== null ? '<line x1="426" y1="0" x2="452" y2="0" stroke="#f59e0b" stroke-width="1.7" stroke-dasharray="8 5"></line><text x="460" y="4">Improvement threshold (best + ξ)</text>' : ""}</g>
     </svg>`;
   }
 
@@ -509,7 +527,9 @@
     const currentBest = scores.length
       ? (String(payload.objective?.direction || "maximize") === "minimize" ? Math.min(...scores) : Math.max(...scores))
       : null;
-    const margin = 0.01;
+    const margin = finite(payload.acquisition?.xi) ?? finite(payload.objective_trace?.exploration_margin) ?? 0.01;
+    const bestF = finite(payload.acquisition?.best_f);
+    const sign = String(payload.objective?.direction || "maximize") === "minimize" ? -1 : 1;
     return {
       mode: "normalized_search_path",
       path_mode: "continuous_2d_gp_path",
@@ -518,7 +538,7 @@
       next_point: nextPoint,
       current_best: currentBest,
       exploration_margin: margin,
-      improvement_threshold: currentBest === null ? null : currentBest + (String(payload.objective?.direction || "maximize") === "minimize" ? -margin : margin),
+      improvement_threshold: bestF !== null ? sign * bestF : currentBest === null ? null : currentBest + sign * margin,
     };
   }
 
@@ -558,7 +578,7 @@
     const measured = observations.map((item) => {
       const p = item.parameters || {}, a = finite(p[surface.x_parameter]), b = finite(p[surface.y_parameter]), z = finite(item.score);
       if (a === null || b === null || z === null) return '';
-      return `<g transform="translate(${xScale(b)} ${yScale(a)})"><circle r="6" fill="#fff" stroke="#111827" stroke-width="2"></circle><title>${escapeHtml(item.candidate_id || 'measured')} · measured f=${numberText(z, 6)}</title></g>`;
+      return `<g transform="translate(${xScale(b)} ${yScale(a)})"><circle r="6" fill="#fff" stroke="#111827" stroke-width="2"></circle><title>${escapeHtml(item.candidate_id || 'observation')} · ${observationLabel(payload, [item], "f")}=${numberText(z, 6)}</title></g>`;
     }).join('');
     const next = payload.next_point?.parameters || {}, nx = finite(next[surface.y_parameter]), ny = finite(next[surface.x_parameter]);
     const nextMarker = nx === null || ny === null ? '' : `<g class="bo-viz-next-cross" transform="translate(${xScale(nx)} ${yScale(ny)})"><line x1="-9" y1="-9" x2="9" y2="9"></line><line x1="-9" y1="9" x2="9" y2="-9"></line><title>${escapeHtml(acquisitionLabel(payload))}-selected next input</title></g>`;
@@ -576,7 +596,7 @@
       <text class="bo-viz-axis-label" x="24" y="${top+plotHeight/2}" text-anchor="middle" transform="rotate(-90 24 ${top+plotHeight/2})">x1 · ${escapeHtml(titleText(surface.x_parameter || 'input 1'))}</text>
       ${bar}<text class="bo-viz-axis-label" x="${width-right+45}" y="${top-14}" text-anchor="middle">f(x1,x2)</text>
       <text class="bo-viz-tick" x="${width-right+64}" y="${top+5}">${numberText(zDomain[1],6)}</text><text class="bo-viz-tick" x="${width-right+64}" y="${top+plotHeight}">${numberText(zDomain[0],6)}</text>
-      <g transform="translate(${left} 72)"><circle r="5" fill="#fff" stroke="#111827" stroke-width="2"></circle><text x="12" y="4">Measured f</text><g class="bo-viz-next-cross" transform="translate(116 0)"><line x1="-6" y1="-6" x2="6" y2="6"></line><line x1="-6" y1="6" x2="6" y2="-6"></line></g><text x="130" y="4">${escapeHtml(acquisitionLabel(payload))}-selected next input</text></g>
+      <g transform="translate(${left} 72)"><circle r="5" fill="#fff" stroke="#111827" stroke-width="2"></circle><text x="12" y="4">${observationLabel(payload, observations, "f")}</text><g class="bo-viz-next-cross" transform="translate(116 0)"><line x1="-6" y1="-6" x2="6" y2="6"></line><line x1="-6" y1="6" x2="6" y2="-6"></line></g><text x="130" y="4">${escapeHtml(acquisitionLabel(payload))}-selected next input</text></g>
     </svg>`;
   }
 
@@ -650,9 +670,9 @@
       <svg class="bo-viz-svg bo-viz-grouped-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="Grouped Bayesian optimization posterior step ${escapeHtml(payload.step)}">
         <rect class="bo-viz-paper" x="0" y="0" width="${width}" height="${height}"></rect>
         <text class="bo-viz-title" x="${left}" y="30">Bayesian optimization posterior · step ${escapeHtml(payload.step)}</text>
-        <text class="bo-viz-subtitle" x="${left}" y="51">LHS-seeded 2D GP · grouped GP from ${seriesRows.length} measured-design strata · ${escapeHtml(payload.backend?.model || "SingleTaskGP")}</text>
+        <text class="bo-viz-subtitle" x="${left}" y="51">LHS-seeded 2D GP · grouped GP from ${seriesRows.length} observed-design strata · ${escapeHtml(payload.backend?.model || "SingleTaskGP")}</text>
         <g class="bo-viz-legend" transform="translate(${left} 78)">${legend}</g>
-        <g class="bo-viz-legend" transform="translate(${left + plotWidth - 405} 31)"><text x="0" y="0">Posterior mean · 95% CI · Measured observations · ${escapeHtml(acquisitionLabel(payload))}-selected Next point</text></g>
+        <g class="bo-viz-legend" transform="translate(${left + plotWidth - 405} 31)"><text x="0" y="0">Posterior mean · 95% CI · ${observationLabel(payload, seriesRows.flatMap(series => series.observations || []))} · ${escapeHtml(acquisitionLabel(payload))}-selected Next point</text></g>
         ${xTicks.map((tick) => `<line class="bo-viz-grid" x1="${xScale(tick)}" y1="${top}" x2="${xScale(tick)}" y2="${acqTop + acqHeight}"></line>`).join("")}
         ${yTicks.map((tick) => `<g><line class="bo-viz-grid" x1="${left}" y1="${yScale(tick)}" x2="${left + plotWidth}" y2="${yScale(tick)}"></line><text class="bo-viz-tick" x="${left - 12}" y="${yScale(tick) + 4}" text-anchor="end">${numberText(tick, tickDigits(yDomain, yTicks.length))}</text></g>`).join("")}
         ${acqTicks.map((tick) => `<g><line class="bo-viz-grid" x1="${left}" y1="${acqScale(tick)}" x2="${left + plotWidth}" y2="${acqScale(tick)}"></line><text class="bo-viz-tick" x="${left - 12}" y="${acqScale(tick) + 4}" text-anchor="end">${numberText(tick, tickDigits(acqDomain, acqTicks.length))}</text></g>`).join("")}
@@ -695,6 +715,7 @@
     isValid,
     availableParameters,
     renderEquationCard,
+    observationLabel,
     renderPlot,
     renderDecision,
     artifactLinks,

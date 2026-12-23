@@ -23,9 +23,13 @@ from __future__ import annotations
 from typing import Any, Callable
 
 from experiments.job_queue import DeviceJobQueue
+from device_bridges.module_contract import BridgeTool
 from utils.agent_artifact_archive import record_tool_artifact
 
 ToolHandler = Callable[[dict[str, Any]], dict[str, Any]]
+
+
+DeviceKey = str | Callable[[dict[str, Any]], str]
 
 
 class ToolRegistry:
@@ -33,12 +37,43 @@ class ToolRegistry:
 
     def __init__(self, job_queue: DeviceJobQueue | None = None) -> None:
         self._tools: dict[str, ToolHandler] = {}
-        self._tool_devices: dict[str, str] = {}
+        self._tool_devices: dict[str, DeviceKey] = {}
         self._resources: dict[str, Any] = {}
         self._job_queue = job_queue or DeviceJobQueue()
+        self._installed: dict[str, BridgeTool] = {}
+        self._claim_root = None
 
-    def register(self, name: str, handler: ToolHandler, *, device: str | None = None) -> None:
+    def install_bridges(self, modules, *, memory_root):
+        """Validate a startup batch before publishing any names to this registry."""
+        staged = {}
+        for module in modules:
+            if module.install is None:
+                continue
+            declared = module.describe().get("tools")
+            tools = tuple(module.install())
+            if (not tools or not isinstance(declared, list) or len(declared) != len(tools)
+                    or not all(isinstance(tool, BridgeTool) for tool in tools)
+                    or set(declared) != {tool.name for tool in tools}):
+                raise ValueError("Bridge bindings must match declared tools")
+            for tool in tools:
+                from agents.module_discovery import installed_contracts
+                if tool.owner not in installed_contracts():
+                    raise ValueError("Unregistered bridge owner: " + tool.owner)
+                if tool.name in self._tools or tool.name in self._installed or tool.name in staged:
+                    raise ValueError("Duplicate installed tool: " + tool.name)
+                staged[tool.name] = tool
+        if self._claim_root is not None and self._claim_root != memory_root:
+            raise ValueError("Cannot change the workcell ownership root")
+        self._claim_root = memory_root
+        self._installed.update(staged)
+
+    def installed_tool(self, name):
+        return self._installed.get(name)
+
+    def register(self, name: str, handler: ToolHandler, *, device: DeviceKey | None = None) -> None:
         """Register or replace a tool handler."""
+        if name in self._installed:
+            raise ValueError("Cannot shadow an installed tool")
         self._tools[name] = handler
         if device:
             self._tool_devices[name] = device
@@ -55,17 +90,20 @@ class ToolRegistry:
 
     def call(self, name: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
         """Call a registered tool by name."""
+        if name in self._installed:
+            raise PermissionError("Installed tool requires its owning module context")
         if name not in self._tools:
             raise KeyError(f"Tool not found: {name}")
-        normalized = payload or {}
+        normalized = dict(payload or {})
         archived = ({key: value for key, value in normalized.items()
                      if key not in {'_cancel_event', '_progress_callback'}}
                     if name in {'cae.prepare_static_analysis', 'cae.run_static_analysis'} else normalized)
         record_tool_artifact("tool_started", name, archived)
         try:
             if name in self._tool_devices:
+                device = self._tool_devices[name]
                 result = self._job_queue.submit_sync(
-                    device=self._tool_devices[name],
+                    device=device(normalized) if callable(device) else device,
                     tool_name=name,
                     handler=self._tools[name],
                     payload=normalized,
@@ -80,7 +118,7 @@ class ToolRegistry:
 
     def list_tools(self) -> list[str]:
         """Return sorted list of registered tool names."""
-        return sorted(self._tools.keys())
+        return sorted(self._tools.keys() | self._installed.keys())
 
     @property
     def device_job_queue(self) -> DeviceJobQueue:

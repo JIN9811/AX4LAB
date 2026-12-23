@@ -12,7 +12,11 @@ This operator-requested recovery preserves the current run, completed fabricatio
 
 ## Save, restore and resume
 
-1. `python -m app.equipment_selection_checkpoint --run-id RUN_ID` writes `runs/RUN_ID/recovery/equipment_selection.json`, retaining the complete state, planning transcript identity, completed specimen payload and checksums of owner results.
+Start with [Saved runs](run_resume.md#saved-runs). Match the **Equipment selection** checkpoint, run, specimen and completed transfer before choosing **Restore paused**. If a test number, running program or CSV already exists, establish which steps ran. A post-compression result check belongs to a separate recovery.
+
+The following maintenance path describes the same boundary. Only prepare a checkpoint when none exists and the eligibility checks above hold. Run the module from `runtime/` in the same Python environment. Set `RUN_ID` to the selected run ID, `RUN_ROOT` to the absolute directory containing the run folders, and `AX4LAB_URL` to the running controller's base URL without a trailing slash. Confirm all three values against the active installation.
+
+1. `../.venv/bin/python -m app.equipment_selection_checkpoint --run-id "$RUN_ID" --root "$RUN_ROOT" --url "$AX4LAB_URL"` reads the active state and planning session. It writes `$RUN_ROOT/$RUN_ID/recovery/equipment_selection.json` with the complete state, planning transcript identity, completed specimen payload and checksums of owner results.
 2. Restart the server only after the checkpoint validates. Existing checkpoints are never overwritten.
 3. `POST /api/runs/RUN_ID/recovery/restore-equipment-selection` restores the paused run on a fresh inactive server. It performs no device action.
 4. The normal `POST /api/runs/RUN_ID/resume` revalidates the checkpoint, runtime identities and PLC start gate, then enters the existing graph tail at Equipment. Printing and completed robot transfer are not repeated.

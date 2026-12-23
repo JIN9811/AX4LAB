@@ -251,11 +251,15 @@ It performs no polling, subscriptions, DOM mutation, or hardware actions.
         (roleGeometryRequest && (row.candidate_id === selectedId || rows.length === 1) ? roleGeometryRequest : null);
       const catalogGeometry = rows.some(row => rowGeometryRequest(row));
       const measuredObservation = row => {
-        const ids = new Set([row.specimen_id, row.candidate_id].filter(Boolean));
-        let measured = [...observations].reverse().find(item=>ids.has(item.candidate_id) || ids.has(item.specimen_id));
+        let measured = [...observations].reverse().find(item => {
+          // An explicit specimen takes precedence over a reused candidate label.
+          if (row.specimen_id && item.specimen_id) return row.specimen_id === item.specimen_id;
+          if (!row.specimen_id && item.specimen_id === row.candidate_id) return true;
+          return item.candidate_id && (item.candidate_id === row.candidate_id || item.candidate_id === row.specimen_id);
+        });
         // Planned LHS/BO IDs differ from fabricated specimen IDs. Match only
         // a unique, same-run observation at the exact two-variable point.
-        if (!measured && /^(lhs|bo)-candidate-/.test(row.candidate_id || '')) {
+        if (!row.specimen_id && !measured && /^(lhs|bo)-candidate-/.test(row.candidate_id || '')) {
           const keys = axes ? axes.map(a=>a.key) : ['cell_size_mm','wall_thickness_mm'];
           const matches = observations.filter(item=>keys.every(key=>{
             const a=finiteNumber(row.parameters?.[key] ?? row[key]);
@@ -276,10 +280,12 @@ It performs no polling, subscriptions, DOM mutation, or hardware actions.
       };
       const mass = row => {
         const measured = measuredObservation(row);
-        const archived = (report.specimenEvidence || []).find(item =>
-          (row.specimen_id && item.specimen_id === row.specimen_id) ||
-          (row.candidate_id && item.candidate_id === row.candidate_id) ||
-          (measured?.candidate_id && item.candidate_id === measured.candidate_id));
+        const archived = (report.specimenEvidence || []).find(item => {
+          if (item.run_id && item.run_id !== state.run_id) return false;
+          if (row.specimen_id) return item.specimen_id === row.specimen_id;
+          return (row.candidate_id && item.candidate_id === row.candidate_id) ||
+            (measured?.candidate_id && item.candidate_id === measured.candidate_id);
+        });
         const geometry = measured?.specimen_geometry || archived?.specimen_geometry;
         const grams = finiteNumber(geometry?.mass_g);
         return grams !== null && grams > 0 && geometry.mass_source === 'slicer' ? `${grams} g` : 'Not recorded';
@@ -522,20 +528,16 @@ It performs no polling, subscriptions, DOM mutation, or hardware actions.
       if (geometryRequest) selected.geometry_request = geometryRequest;
       if (spec.design_evaluation) selected.design_evaluation = spec.design_evaluation;
       const candidateRows = services.designCandidateRows(screenReport, designReport, report);
-      const specimenRows = services.designActualSpecimenRows(screenReport, designReport, report).map(row => {
-        const archived = specimenEvidence.find(item => item.specimen_id === row.specimen_id);
-        return archived ? {...row, design_evaluation:archived.design_evaluation || row.design_evaluation} : row;
-      });
+      const specimenRows = services.designActualSpecimenRows(screenReport, designReport, report);
       const generatedCount = specimenRows.length;
-      const validCount = specimenRows.filter((item) => !/reject|fail|block|invalid/i.test(String(item.status || item.candidate_status || ""))).length;
       const previewCount = specimenRows.filter((item) => services.designImageUrlFromSource(item)).length;
       return `
-    ${services.renderDashboardCard("Experiment Contract", renderer.renderBriefCard(brief, objective, hypothesis, spec, prior, material, manufacturability, selected), { span: 3, tone: "design", eyebrow: "mission input", className: "ar-design-reference-card ar-design-brief-card" })}
-    ${services.renderDashboardCard("Generated Specimens", services.renderDesignCandidateCards(screenReport, designReport, report, { renderEvidence: renderer.renderEvidence }), { span: 9, tone: "design", eyebrow: "built specimen log", className: "ar-design-reference-card ar-design-candidates-card", meta: `${services.renderRuntimeValue(generatedCount)} built / ${services.renderRuntimeValue(validCount)} usable / ${services.renderRuntimeValue(previewCount)} previews` })}
+    ${services.renderDashboardCard("Experiment Contract", renderer.renderBriefCard(brief, objective, hypothesis, spec, prior, material, manufacturability, selected), { span: 3, cardId:"contract", tone: "design", eyebrow: "mission input", className: "ar-design-reference-card ar-design-brief-card" })}
+    ${services.renderDashboardCard("Generated Specimens", services.renderDesignCandidateCards(screenReport, designReport, report, { renderEvidence: renderer.renderEvidence }), { span: 9, cardId:"specimens", tone: "design", eyebrow: "generated design log", className: "ar-design-reference-card ar-design-candidates-card", meta: `${services.renderRuntimeValue(generatedCount)} generated / ${services.renderRuntimeValue(previewCount)} previews` })}
     ${services.renderDashboardCard("Design Space", renderer.renderDesignSpace(screenReport, selected, plannedPoints, report), { liveSlot:"design_space", span: 4, tone: "metrics", eyebrow: "recorded variables", className: "ar-design-reference-card ar-design-sweep-card" })}
     ${services.renderDashboardCard("Candidate Comparison", renderer.renderExpectedPerformance(screenReport, designReport, selected, [...plannedPoints.map((point,index)=>({...point,candidate_id:point.candidate_id || point.id || `LHS ${index+1}`,status:point.status || 'planned'})), ...candidateRows, ...specimenRows], report), { liveSlot:"candidate_comparison", span: 4, tone: "metrics", eyebrow: "recorded candidate evidence", className: "ar-design-reference-card ar-design-performance-card" })}
-    ${services.renderDashboardCard("Constraint Check", renderer.renderManufacturabilityCard(screenReport, designReport, selected, spec, material, specimenRows.length ? specimenRows : candidateRows), { span: 4, tone: (spec.design_evaluation || screenReport.design_evaluation || designReport.design_evaluation)?.validity?.status === "pass" ? "success" : "warning", eyebrow: "design checks", className: "ar-design-reference-card ar-design-manufacturing-card" })}
-    ${services.renderDashboardCard("Active Handoff", renderer.renderHandoffCard(handoff, selected, material, spec, artifactLedger), { span: 12, tone: handoff.required_fields_present === false || rejected.length ? "warning" : "success", eyebrow: "dsn -> spc", className: "ar-design-reference-card ar-design-handoff-card" })}
+    ${services.renderDashboardCard("Constraint Check", renderer.renderManufacturabilityCard(screenReport, designReport, selected, spec, material, specimenRows.length ? specimenRows : candidateRows), { span: 4, cardId:"constraints", tone: (spec.design_evaluation || screenReport.design_evaluation || designReport.design_evaluation)?.validity?.status === "pass" ? "success" : "warning", eyebrow: "design checks", className: "ar-design-reference-card ar-design-manufacturing-card" })}
+    ${services.renderDashboardCard("Active Handoff", renderer.renderHandoffCard(handoff, selected, material, spec, artifactLedger), { span: 12, cardId:"handoff", tone: handoff.required_fields_present === false || rejected.length ? "warning" : "success", eyebrow: "dsn -> spc", className: "ar-design-reference-card ar-design-handoff-card" })}
   `;
     }
 

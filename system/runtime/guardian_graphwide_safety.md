@@ -16,7 +16,7 @@ The final `GuardianAgent` still owns the loop-level decision (`continue`, `recov
 
 ## Standard Payloads
 
-The common gate implementation is `policies/guardian_gate.py`.
+The common gate implementation is `policies/guardian_gate.py`. It gathers evidence in `guardian_signals.py`, filters compensated conditions in `guardian_filters.py`, evaluates thresholds in `guardian_risk.py` and builds recovery evidence in `guardian_response.py`.
 
 It returns `guardian_gate_result.v1` with these nested records:
 

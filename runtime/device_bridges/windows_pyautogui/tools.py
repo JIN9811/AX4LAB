@@ -34,7 +34,8 @@ from device_bridges.windows_pyautogui.bridge import (
 from mcp_tools.tool_registry import ToolRegistry
 from utils.equipment_runtime_service import EquipmentRuntimeContractError, EquipmentRuntimeService
 from utils.runtime_paths import RuntimePaths
-from utils.equipment_profiles import EquipmentProfileStore, scoped_equipment_profile_id
+from utils.equipment_profiles import (EquipmentProfileStore, scoped_equipment_profile_id,
+                                      LEGACY_QM_PROFILE_ID, is_qm_profile)
 
 
 def register_equipment_tools(
@@ -107,24 +108,62 @@ def register_equipment_tools(
         return str(payload.get("equipment_profile_id") or scoped_equipment_profile_id()
                    or EquipmentProfileStore(memory_root).selected_id())
 
+    def worker_key(payload, *, computer_use=False):
+        import hashlib
+        from urllib.parse import urlsplit
+        payload["equipment_profile_id"] = runtime_profile(payload)
+        worker = None
+        if computer_use:
+            execution_id, flow_id = payload.get("execution_id"), payload.get("flow_transport_id")
+            with computer_use_lock:
+                entry = computer_use_transports.get(execution_id) if isinstance(execution_id, str) else None
+                if entry is None and isinstance(flow_id, str):
+                    entry = computer_use_flows.get(flow_id)
+                if entry is not None:
+                    worker = entry[1]
+        if worker is None:
+            worker = selected_bridge(payload).pin_computer_use_transport(payload)
+        # DeviceJobQueue passes a shallow copy to the handler; keep the private
+        # transport local to this call, never in a receipt or wire payload.
+        payload["_queued_transport"] = worker
+        url = urlsplit(worker._bridge_url())
+        if not url.hostname:
+            return "equipment:windows_pyautogui"
+        # Multiple bridge ports on the same host share mouse and keyboard.
+        key = url.hostname.rstrip(".")
+        return "equipment:" + hashlib.sha256(key.encode()).hexdigest()[:20]
+
+    def queued_worker_call(method, payload):
+        worker = payload.pop("_queued_transport", None) or selected_bridge(payload)
+        return getattr(worker, method)(payload)
+
     def qm100t_measurement_reader(payload):
-        if runtime_profile(payload) != 'utm_6db4e847e56c439a':
+        profile = runtime_profile(payload)
+        if not is_qm_profile(profile, memory_root):
             raise ValueError('QM measurement requires its reviewed equipment profile')
         # Pin the worker for the whole cycle, so changing the GUI selection cannot
         # silently replace the measurement source during a test.
         selected = selected_bridge(payload).pin_computer_use_transport(payload)
         from .qm100t_measurement import QMMeasurementReader
         def optional_serial_owner():
+            if profile != LEGACY_QM_PROFILE_ID:
+                return None  # A different machine must not inherit the legacy auxiliary serial channel.
             owner = registry.resource('serial.equipment_owner')
             return owner() if callable(owner) else owner
         return QMMeasurementReader(lambda: selected.qm100t_measurement(payload), optional_serial_owner)
 
+    def qm_input_readiness(payload):
+        from .qm_input import inspect_input
+        return inspect_input(selected_bridge(payload),payload.get('bridge_id'))
+
+    registry.register_resource('equipment.qm_input_readiness', qm_input_readiness)
     registry.register_resource('equipment.qm100t_measurement_reader', qm100t_measurement_reader)
     registry.register('equipment.pyautogui.qm100t_measurement',
                       lambda payload: qm100t_measurement_reader(payload or {})())
 
     def computer_use_call(operation, payload):
         payload = dict(payload or {})
+        queued = payload.pop("_queued_transport", None)
         profile_id = runtime_profile(payload)
         payload["equipment_profile_id"] = profile_id
         def blocked(code):
@@ -146,6 +185,8 @@ def register_equipment_tools(
                     return blocked("transport_capacity_requires_operator")
                 flow_reference = payload.get("flow_transport_id")
                 if flow_reference:
+                    if not isinstance(flow_reference, str):
+                        return blocked("invalid_identity")
                     flow_entry = computer_use_flows.get(flow_reference)
                     if flow_entry is None:
                         return blocked("resume_requires_operator")
@@ -153,13 +194,15 @@ def register_equipment_tools(
                         return blocked("execution_identity_mismatch")
                     pinned = flow_entry[1]
                 else:
-                    pinned = selected_bridge(payload).pin_computer_use_transport(payload)
+                    pinned = queued or selected_bridge(payload).pin_computer_use_transport(payload)
                 entry = (identity, pinned, payload.get("bridge_id", ""))
                 # Reserve before HTTP. Uncertain acquire retains its transport;
                 # it must not be evicted and silently retried on another worker.
                 computer_use_transports[identity[0]] = entry
             elif entry is None:
                 return blocked("resume_requires_operator")
+            if queued is not None and queued is not entry[1]:
+                return blocked("execution_identity_mismatch")
         result = entry[1].computer_use(operation, {**payload, "bridge_id": entry[2]})
         if operation == "release" and result.get("ok") is True and result.get("status") == "released":
             with computer_use_lock:
@@ -194,17 +237,23 @@ def register_equipment_tools(
             return {"ok": False, "failure_code": "EQUIPMENT_EXECUTION_NOT_FOUND", "message": str(exc)}
         return {"ok": True, "execution": execution, "projection": EquipmentRuntimeService.project(execution)}
 
+    queued_methods = {"run", "capture_locator"}
+
+    def worker_handler(method):
+        if method in queued_methods:
+            return lambda payload: queued_worker_call(method, payload)
+        return lambda payload: getattr(selected_bridge(payload or {}), method)(dict(payload or {}))
+
     for name in ("health", "list_programs", "register_program", "delete_program", "run", "collect_qm_raw_csv", "screenshot",
                  "list_locators", "request_log", "capture_locator", "save_utm_profile", "save_connection",
                  "select_candidate", "delete_candidate"):
-        registry.register(f"equipment.pyautogui.{name}",
-                          lambda payload, method=name: getattr(selected_bridge(payload or {}), method)(dict(payload or {})),
-                          device="equipment:windows_pyautogui" if name in {"run", "capture_locator"} else None)
+        registry.register(f"equipment.pyautogui.{name}", worker_handler(name),
+                          device=worker_key if name in queued_methods else None)
 
     def qm100t_stop(payload):
         # A long read-only GUI monitor owns the normal device queue. STOP must
         # reach the worker immediately, using only the deployed stop program.
-        if (runtime_profile(payload) != "utm_6db4e847e56c439a"
+        if (not is_qm_profile(runtime_profile(payload), memory_root)
                 or payload.get("program_id") not in {"qm100t_stop_0_5_1_segment_001",
                     "qm100t_stop_0_5_2_segment_001", "qm100t_stop_0_5_3_segment_001"}
                 or payload.get("runtime_mode") != "live"
@@ -218,10 +267,12 @@ def register_equipment_tools(
     for operation in ("acquire", "observe", "act", "status", "verify", "release"):
         registry.register(f"equipment.pyautogui.computer_use_{operation}",
                           lambda payload, operation=operation: computer_use_call(operation, payload),
-                          device="equipment:windows_pyautogui" if operation in {"acquire", "act", "verify", "release"} else None)
+                          device=(lambda payload: worker_key(payload, computer_use=True))
+                          if operation in {"acquire", "act", "verify", "release"} else None)
     registry.register("equipment.pyautogui.connection_status", lambda payload: selected_bridge(payload or {}).connection_status())
     registry.register("equipment.runtime.current", runtime_current)
     registry.register("equipment.runtime.list", runtime_list)
     registry.register("equipment.runtime.get", runtime_get)
     registry.register_resource("equipment_runtime", runtime)
+    registry.register_resource("failure.equipment_agent", runtime.latest)
     return bridge

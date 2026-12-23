@@ -1,0 +1,208 @@
+diff --git a/src/lerobot/scripts/lerobot_record.py b/src/lerobot/scripts/lerobot_record.py
+index 820f004..301dfe1 100644
+--- a/src/lerobot/scripts/lerobot_record.py
++++ b/src/lerobot/scripts/lerobot_record.py
+@@ -89,6 +89,7 @@ lerobot-record \\
+ ```
+ """
+ 
++from contextlib import nullcontext
+ import logging
+ import time
+ from dataclasses import asdict, dataclass
+@@ -155,7 +156,7 @@ from lerobot.utils.constants import ACTION, OBS_STR
+ from lerobot.utils.cycle_timer import CycleTimer
+ from lerobot.utils.feature_utils import build_dataset_frame, combine_feature_dicts
+ from lerobot.utils.import_utils import register_third_party_plugins
+-from lerobot.utils.keyboard_input import init_keyboard_listener
++from lerobot.utils.keyboard_input import apply_recording_control, init_keyboard_listener
+ from lerobot.utils.utils import (
+     init_logging,
+     log_say,
+@@ -291,95 +292,102 @@ def record_loop(
+     if timer is None:
+         timer = CycleTimer(fps, records_data=dataset is not None)
+ 
+-    no_action_count = 0
+-    timestamp = 0.0
+-    start_episode_t = time.perf_counter()
+-    while timestamp < control_time_s:
+-        # Checked before `tick()`: this iteration is not a control tick, so it should not
+-        # be timed as one.
+-        if events["exit_early"]:
+-            events["exit_early"] = False
+-            break
+-
+-        timer.tick()
+-
+-        with timer.section("observe"):
+-            # Get robot observation
+-            obs = robot.get_observation()
+-
+-        with timer.section("process_obs"):
+-            # Applies a pipeline to the raw robot observation, default is IdentityProcessor
+-            obs_processed = robot_observation_processor(obs)
+-
++    controls = getattr(teleop, "recording_controls", None)
++    phase = "recording" if dataset is not None else "reset"
++    with controls(phase) if callable(controls) else nullcontext(None) as poll_recording_control:
++        no_action_count = 0
++        timestamp = 0.0
++        start_episode_t = time.perf_counter()
++        while timestamp < control_time_s:
++            # Checked before `tick()`: this iteration is not a control tick, so it should not
++            # be timed as one.
++            if poll_recording_control is not None:
++                control = poll_recording_control()
++                if control in ("right", "left", "esc"):
++                    apply_recording_control(control, events)
++            if events["exit_early"]:
++                events["exit_early"] = False
++                break
++
++            timer.tick()
++
++            with timer.section("observe"):
++                # Get robot observation
++                obs = robot.get_observation()
++
++            with timer.section("process_obs"):
++                # Applies a pipeline to the raw robot observation, default is IdentityProcessor
++                obs_processed = robot_observation_processor(obs)
++
++                if dataset is not None:
++                    observation_frame = build_dataset_frame(dataset.features, obs_processed, prefix=OBS_STR)
++
++            with timer.section("teleop"):
++                # Get action from teleop
++                if isinstance(teleop, Teleoperator):
++                    act = teleop.get_action()
++                    if robot.name == "unitree_g1":
++                        teleop.send_feedback(obs)
++
++                    # Applies a pipeline to the raw teleop action, default is IdentityProcessor
++                    act_processed_teleop = teleop_action_processor((act, obs))
++                    action_values = act_processed_teleop
++                    robot_action_to_send = robot_action_processor((act_processed_teleop, obs))
++
++                elif multi_teleop is not None:
++                    arm_teleop, keyboard_teleop = multi_teleop
++                    arm_action = arm_teleop.get_action()
++                    arm_action = {f"arm_{k}": v for k, v in arm_action.items()}
++                    keyboard_action = keyboard_teleop.get_action()
++                    base_action = robot._from_keyboard_to_base_action(keyboard_action)  # type: ignore[attr-defined]
++                    act = {**arm_action, **base_action} if len(base_action) > 0 else arm_action
++                    act_processed_teleop = teleop_action_processor((act, obs))
++                    action_values = act_processed_teleop
++                    robot_action_to_send = robot_action_processor((act_processed_teleop, obs))
++                else:
++                    robot_action_to_send = None
++                    no_action_count += 1
++                    if no_action_count == 1 or no_action_count % 10 == 0:
++                        logging.warning(
++                            "No teleoperator provided, skipping action generation. "
++                            "This is likely to happen when resetting the environment without a teleop device. "
++                            "The robot won't be at its rest position at the start of the next episode."
++                        )
++
++            # Nothing to send and nothing to record, but the phase still has to be paced and
++            # still has to end: `continue`ing straight past the tail of the loop body used to
++            # spin at full CPU speed on a `control_time_s` that never advanced.
++            if robot_action_to_send is None:
++                timer.wait()
++                timestamp = time.perf_counter() - start_episode_t
++                continue
++
++            with timer.section("send"):
++                # Send action to robot
++                # Action can eventually be clipped using `max_relative_target`,
++                # so action actually sent is saved in the dataset. action = postprocessor.process(action)
++                # TODO(steven, pepijn, adil): we should use a pipeline step to clip the action, so the sent action is the action that we input to the robot.
++                _sent_action = robot.send_action(robot_action_to_send)
++
++            # Write to dataset
+             if dataset is not None:
+-                observation_frame = build_dataset_frame(dataset.features, obs_processed, prefix=OBS_STR)
+-
+-        with timer.section("teleop"):
+-            # Get action from teleop
+-            if isinstance(teleop, Teleoperator):
+-                act = teleop.get_action()
+-                if robot.name == "unitree_g1":
+-                    teleop.send_feedback(obs)
+-
+-                # Applies a pipeline to the raw teleop action, default is IdentityProcessor
+-                act_processed_teleop = teleop_action_processor((act, obs))
+-                action_values = act_processed_teleop
+-                robot_action_to_send = robot_action_processor((act_processed_teleop, obs))
+-
+-            elif multi_teleop is not None:
+-                arm_teleop, keyboard_teleop = multi_teleop
+-                arm_action = arm_teleop.get_action()
+-                arm_action = {f"arm_{k}": v for k, v in arm_action.items()}
+-                keyboard_action = keyboard_teleop.get_action()
+-                base_action = robot._from_keyboard_to_base_action(keyboard_action)  # type: ignore[attr-defined]
+-                act = {**arm_action, **base_action} if len(base_action) > 0 else arm_action
+-                act_processed_teleop = teleop_action_processor((act, obs))
+-                action_values = act_processed_teleop
+-                robot_action_to_send = robot_action_processor((act_processed_teleop, obs))
+-            else:
+-                robot_action_to_send = None
+-                no_action_count += 1
+-                if no_action_count == 1 or no_action_count % 10 == 0:
+-                    logging.warning(
+-                        "No teleoperator provided, skipping action generation. "
+-                        "This is likely to happen when resetting the environment without a teleop device. "
+-                        "The robot won't be at its rest position at the start of the next episode."
++                with timer.section("record"):
++                    action_frame = build_dataset_frame(dataset.features, action_values, prefix=ACTION)
++                    frame = {**observation_frame, **action_frame, "task": single_task}
++                    dataset.add_frame(frame)
++
++            if display_data:
++                with timer.section("telemetry"):
++                    log_visualization_data(
++                        display_mode,
++                        observation=obs_processed,
++                        action=action_values,
++                        compress_images=display_compressed_images,
+                     )
+ 
+-        # Nothing to send and nothing to record, but the phase still has to be paced and
+-        # still has to end: `continue`ing straight past the tail of the loop body used to
+-        # spin at full CPU speed on a `control_time_s` that never advanced.
+-        if robot_action_to_send is None:
+             timer.wait()
+-            timestamp = time.perf_counter() - start_episode_t
+-            continue
+-
+-        with timer.section("send"):
+-            # Send action to robot
+-            # Action can eventually be clipped using `max_relative_target`,
+-            # so action actually sent is saved in the dataset. action = postprocessor.process(action)
+-            # TODO(steven, pepijn, adil): we should use a pipeline step to clip the action, so the sent action is the action that we input to the robot.
+-            _sent_action = robot.send_action(robot_action_to_send)
+-
+-        # Write to dataset
+-        if dataset is not None:
+-            with timer.section("record"):
+-                action_frame = build_dataset_frame(dataset.features, action_values, prefix=ACTION)
+-                frame = {**observation_frame, **action_frame, "task": single_task}
+-                dataset.add_frame(frame)
+-
+-        if display_data:
+-            with timer.section("telemetry"):
+-                log_visualization_data(
+-                    display_mode,
+-                    observation=obs_processed,
+-                    action=action_values,
+-                    compress_images=display_compressed_images,
+-                )
+ 
+-        timer.wait()
+-
+-        timestamp = time.perf_counter() - start_episode_t
++            timestamp = time.perf_counter() - start_episode_t
+ 
+ 
+ @parser.wrap()

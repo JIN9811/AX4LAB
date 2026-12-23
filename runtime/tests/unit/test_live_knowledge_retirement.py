@@ -12,23 +12,31 @@ def test_auxiliary_refresh_does_not_request_retired_knowledge_graph():
     script = """
 const assert = require('node:assert/strict');
 let liveAuxRefreshInFlight = null, liveGuardianStatus = null, liveRecentEvents = [];
-let liveLastSnapshot = {system_resources: {cpu_percent: 12}}, liveLastSession = {}, liveKnowledgeRelationSummary = {};
+let liveLastSnapshot = {system_resources: {cpu_percent: 12}};
+const liveLastSession = {planning_session_id: 'current', state: {run_id: 'test', loop_count: 2}};
 let livePrinterMonitorEvent = null;
-const requests = [], errors = [];
+const requests = [], errors = [], details = [];
 const fetch = async url => { requests.push(url); return {ok: true, json: async () => ({events: []})}; };
 const normalizeGuardianStatusPayload = x => x;
 const refreshLivePrinterMonitorStatus = async () => null;
 const refreshLiveObjectiveState = async () => {};
 const refreshLiveUtmRuntimeStatus = () => {};
 const refreshLiveGraphPayload = async () => {};
-const refreshLiveRunDetails = async () => {};
+const refreshLiveRunDetails = async session => details.push(session.state.run_id);
 const renderLiveRuntime = () => {};
 const persistLivePlanningCache = () => {};
 const markLiveSyncError = e => errors.push(String(e));
-""" + _extract_function(source, "recoverAgentAttentionRequest") + "\n" + "async function refreshPlanningAuxiliaryState(session) {" + function + """
+""" + "\n".join(_extract_function(source, key) for key in (
+        "liveCurrentRunId", "liveGraphBinding", "liveScopeKey", "agentIdFromStage", "recoverAgentAttentionRequest",
+    )) + "\nasync function refreshPlanningAuxiliaryState(session) {" + function + """
 (async () => {
-  await refreshPlanningAuxiliaryState({state: {run_id: 'test'}});
-  await refreshPlanningAuxiliaryState({state: {run_id: 'test'}});
+  await refreshPlanningAuxiliaryState({...liveLastSession, planning_session_id: 'previous'});
+  await refreshPlanningAuxiliaryState({...liveLastSession, state: {run_id: 'test', loop_count: 1}});
+  assert.deepEqual(requests, []);
+  assert.deepEqual(details, []);
+  await refreshPlanningAuxiliaryState(liveLastSession);
+  await refreshPlanningAuxiliaryState(liveLastSession);
+  assert.deepEqual(details, ['test', 'test']);
   assert.deepEqual(errors, []);
   assert.deepEqual(requests, ['/api/guardian/status', '/api/events/recent',
                               '/api/guardian/status', '/api/events/recent']);

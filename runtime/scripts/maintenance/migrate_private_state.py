@@ -26,8 +26,6 @@ STORES = ("run_root", "memory_root", "artifact_root", "output_root",
 _OVERRIDES = [
     {"field": "devices.printer.connection_memory_path", "value": "memory/printer_fleet.json",
      "repository_root": None, "decision": None},
-    {"field": "devices.printer.profiles.prusa_mk4s_lab_01.connection_memory_path",
-     "value": "memory/prusa_connection.json", "repository_root": None, "decision": None},
 ]
 _DEFERRALS = [
     {"source": "docs/knowledge/manuals/sources/Indicator Manual.pdf",

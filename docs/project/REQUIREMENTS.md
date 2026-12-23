@@ -1,8 +1,6 @@
 # AX4LAB Requirements
 
-Source audit: 2026-09-29 against `dd0d772`. Installation examples describe the
-tracked configuration; dated workstation results below are historical evidence,
-not a fresh installation or hardware verification performed during this audit.
+Reviewed against `d6df050` on 22 December 2026. Start with the Linux core, then choose integrations according to the experiment. The workstation examples below retain their own hardware and version assumptions. They are separate from the [December verification results](../gui/gui.md#physical-and-virtual-evidence).
 
 ## Status at a Glance
 
@@ -19,6 +17,18 @@ services, model downloads, and device-side programs required by this repository.
 The main Python contract is `runtime/pyproject.toml` plus `runtime/uv.lock`.
 `runtime/requirements.txt` is a generated, hash-bearing export, not a separately
 maintained dependency list. Use the [source installer](../../runtime/install/README.md).
+
+## Choose the required components
+
+| Intended use | Required on this installation |
+|---|---|
+| Inspect a run, edit a graph or open the GUI | Linux core and access to the correct private state. Start in the outer checkout, with `runtime/` as the source directory. |
+| Plan an experiment in ORC | At least one reachable registered inference endpoint with the required role and tool capabilities. Image review needs vision support. |
+| Rehearse a complete series | A resolved all-virtual **Virtual Bridge** profile, a compatible package, configured owners and a source of synthetic measurements. A preflight without acquisition ends before Analysis and BO. |
+| Generate geometry and optimize | The core includes numerical geometry, LangGraph, BoTorch and GPyTorch dependencies. Geometry generation needs its CPU worker. A local printability check also needs a registered slicer profile. |
+| Follow or compare results | [Virtual Lab Progress](../gui/gui.md#virtual-lab) reads stored events and curves. Scene, Models and X2D use the separate local scene service. Isaac Sim is optional. |
+| Prepare a Bambu job | Bambu Studio CLI, printer registration, LAN credentials and the reviewed transfer route. Add `ffmpeg` for browser video. |
+| Use RS with CAS and QM100T | Saved route-specific robot tasks, a CAS serial connection, matching pickup and UTM cameras, instrument profile, paired Worker, test workflow, export path, PLC configuration and removal evidence. See [workcell review](../concepts/workcell.md). |
 
 ## Fresh Install Entry Points
 
@@ -91,7 +101,7 @@ Optional but commonly used:
 
 - `conda` or Miniconda for LeRobot-specific environments.
 - `nvidia-smi` and NVIDIA driver stack for local GPU runtime checks.
-- Docker for PrusaSlicer or local vLLM/NemoClaw paths. Retired CalculiX/Neo4j
+- Docker for the optional managed local vLLM deployment or a separately installed containerized slicer. Retired CalculiX/Neo4j
   experiments are not dependencies of the active application.
 - Local Ubuntu PyAutoGUI bridge development requires an X11 desktop session,
   `PyAutoGUI` and `python3-xlib` from the `desktop` extra, plus `python3-tk`,
@@ -129,10 +139,7 @@ Optional but commonly used:
   `"$HOME/external_repos/UTM"`; the browser RQT-like view is `usb_cam ->
   rectify_node -> green_dot_monitor -> yolov8`, with live `ros2 node/topic`
   introspection overlaid. Detailed setup and verification are documented in
-  `docs/hardware/utm_ros_vision_runtime_bridge.md` and
-  `docs/oldversion/개선안/16_utm_ros_runtime_bridge_live_gui_plan.md`. Camera bridge setup,
-  V4L2 device mapping, frame probe, and checkerboard calibration are tracked in
-  `docs/oldversion/개선안/17_vision_agent_camera_device_bridge_live_gui_plan.md`. The stable
+  the [UTM runtime reference](../../system/hardware/utm_ros_vision_runtime_bridge.md). See the [camera workspace](../tutorials/device_workspace_vision_camera_bridge_usage.en.md) for device mapping, frame probes and calibration. The stable
   BRIO-class UVC profile on this workstation is `640x480 @ 60fps`,
   `pixel_format=mjpeg2rgb`, `io_method=mmap`; AX4LAB pins
   `exposure_dynamic_framerate=0` with `v4l2-ctl` before runtime start and
@@ -299,6 +306,16 @@ AX4LAB_PORT=7862 bash runtime/install/run_local.sh
 If a one-off inspection script is used, keep screenshots under `runs/` or
 `artifacts/` and stop the temporary server/browser processes after the audit.
 
+### Serial communication
+
+The [serial module](../../runtime/device_bridges/serial_communication/README.md) needs `pyserial`, access to the chosen device and Linux `fuser`. It is an optional `serial` extra. After the Linux bootstrap, install its dependencies in the same checkout environment if you need CAS or QM serial access.
+
+```bash
+uv pip install --python .venv/bin/python -r runtime/device_bridges/serial_communication/requirements.txt
+```
+
+Check [Serial Communication](../gui/serial_communication.md) after starting the server. A detected port is only an OS inventory item. Verify the profile and device identity separately. The QM display stream is independent of the Windows test program's CSV export.
+
 ## BoTorch BO Backend
 
 BoTorch/GPyTorch are part of the default Python dependency set because the BO
@@ -358,40 +375,18 @@ retained internal compatibility names and the AX4LAB source repository.
 
 ## API-Key Inference and Backend Fallback
 
-AX4LAB now has an explicit API-key backend named `openai`.
+The launcher accepts **`vllm`** for the registered local model route and **`openai`** for the API route. Inspect `ax4lab backend` and `ax4lab models` before changing either. A remote OpenAI-compatible local-model service can be registered by its reachable base URL and exact served model ID. Local weights on the AX4LAB server are optional when a separate host serves the model.
 
-Keep real keys out of Git. Use `.env.example` only as a blank variable list,
-store real values in ignored `.env`, and see `docs/runtime/api_keys.md` for the
-full key-handling policy.
+1. Open **Main → Connection Settings ↗**. Register endpoints and assign the Orchestrator and Worker / vision roles by endpoint ID. Configure fallback endpoints only if desired.
+2. Use **Save Endpoint** and **Save & Apply**. A local model needs its serving process running. Only managed targets support local server loading controls.
+3. For API use, check the destination and **API Key → Loading**. Per-endpoint tokens stay associated with their endpoint. Unloading disables API routing. Keep secrets in private stores and retain `.env.example` as a template.
+4. Use **Test Connection** per role. Verify a short Live reply and check the actual route. A text reply cannot establish vision, native tool support or agent readiness. Pinned module and harness settings can constrain fallback.
 
-Backend priority is controlled by:
-
-```yaml
-configs/models.yaml:
-  backend:
-    default: vllm
-    fallback: openai
-```
-
-This means the active backend runs first, its model fallback runs second, and
-OpenAI is tried last as the backend fallback. To skip local AI entirely on
-Windows or any API-only machine, set:
-
-```text
-AX4LAB_BACKEND=openai
-```
-
-To keep local-first behavior with OpenAI as the final fallback, keep the active
-backend as `vllm`, `ollama`, or `nemoclaw` and still set `OPENAI_API_KEY`.
-
-The current implementation uses the Chat Completions endpoint to preserve the
-existing `BaseLLMBackend.complete(...)` contract shared by vLLM/Ollama/NemoClaw.
-New OpenAI-native agent features can later move to the Responses API without
-changing installation requirements.
+See [endpoint setup](../gui/gui.md#connect-a-model-server-on-another-machine), [key handling](../../system/runtime/api_keys.md) and the [route resolver](../../runtime/backends/endpoint_routes.py). The launcher variable `AX4LAB_BACKEND=openai` selects an API startup preference. It does not register credentials.
 
 ## NemoClaw / vLLM Backend
 
-Optional. Required only when using the local-first `vllm` backend:
+The following requirements apply to the bundled managed deployment. A registered external vLLM endpoint can run on another host.
 
 - Docker-capable NemoClaw/k3s environment.
 - A running cluster container named `openshell-cluster-nemoclaw`.
@@ -400,37 +395,9 @@ Optional. Required only when using the local-first `vllm` backend:
 - vLLM image:
   - `vllm/vllm-openai:v0.21.0-cu129-ubuntu2404`
 
-Tracked deployment manifest:
+Inspect the [managed deployment manifest](../../runtime/deploy/nemoclaw-vllm.yaml) before using this example. Confirm the image, served ID, cache mounts, memory and GPU compatibility on the target host.
 
-```bash
-deploy/nemoclaw-vllm.yaml
-```
-
-Managed model checkpoints:
-
-- `nvidia/Gemma-4-31B-IT-NVFP4`
-- `bg-digitalservices/Gemma-4-E4B-it-NVFP4`
-
-The current managed model surface is intentionally limited to two models:
-
-- `gemma4:31b`
-- `gemma4:e4b-it-nvfp4`
-
-`gemma4:e2b-*` is not part of the active `/api/runtime/models` GUI/API
-surface and should not be documented as a required local serving dependency.
-
-MTP assistant checkpoint:
-
-- `google/gemma-4-31B-it-assistant`
-
-Current MTP policy:
-
-- `gemma4:31b` uses Gemma4 MTP speculative decoding with
-  `google/gemma-4-31B-it-assistant` and `num_speculative_tokens=4`.
-- `gemma4:e4b-it-nvfp4` is served as a stable target-only NVFP4 deployment.
-  MTP is disabled for this model in `configs/system.yaml` because the
-  E4B+NVFP4+MTP path repeatedly triggered CUDA device-side asserts during local
-  validation.
+The manifest specifies `nvidia/Gemma-4-31B-IT-NVFP4` served as `gemma4:31b`, a 32,768-token model window and a bounded KV cache. It configures the assistant checkpoint `google/gemma-4-31B-it-assistant` for speculative decoding. Match the served ID in **Connection Settings**. These names describe this example and impose no requirement on unrelated endpoints.
 
 Important runtime setting:
 
@@ -441,131 +408,47 @@ FlashInfer/CUTLASS FP4 paths.
 
 ## Ollama / NemoClaw Compatibility Branch
 
-Optional compatibility backend. OpenAI remains the final fallback when
-`backend.fallback: openai` is configured and an API key is available:
-
-- Ollama installed locally or managed by the operator.
-- NemoClaw Ollama proxy files under the operator's local `~/.nemoclaw` directory
-  when using the `nemoclaw` proxy branch.
-
-The source tree does not commit proxy tokens or local Ollama runtime state.
+Older deployment notes mention Ollama and NemoClaw as launcher backends. The current CLI exposes `vllm` and `openai`. Register a compatible service through [Connection Settings](../gui/gui.md#llm-connections-window) and review both role assignments instead of copying an older backend name. A managed NemoClaw deployment can host vLLM independently of the runtime backend label.
 
 ## Bambu Lab X2D / Prusa MK4S 3DP Runtime
 
-Required for physical 3D printing:
+The current [printer registration](../gui/gui.md#3d-printer) uses **Bambu LAN · MQTT / FTPS**. Each printer needs a distinct registration and LAN identity. For experiment pickup, save the station and ActiveCam key, verify the route, then choose **Fixed** or **Auto · approved printers**. Keep LAN codes and connection data local. Set AMS material priorities on the selected device when applicable.
 
-- Bambu Lab X2D is the default 3DP bridge profile. Store LAN-mode connection
-  info locally in `memory/bambu_connection.json`; never commit the LAN access
-  code.
-- Bambu autoejection is not a Prusa-style appended G-code routine and is not a
-  Manipulation Agent handoff in the primary path. It requires
-  `memory/bambu_autoejection.json` with the native `bambu_gcode_patch` provider:
-  source sliced artifact -> `.autoeject.*` artifact -> validator evidence ->
-  transfer/start gate -> bed-clear gate.
-- Bambu autoejection validation actions must keep `motion_started=false` unless
-  the normal live publish gate is explicitly passed. Robot/Manipulation Agent
-  motion is reserved for failed-ejection recovery or downstream specimen
-  transfer, and still requires its own bridge config, Guardian approval, and
-  operator confirmation.
-- Prusa MK4S on the same reachable network.
-- PrusaLink enabled.
-- PrusaLink connection info stored locally in:
-  - `memory/prusa_connection.json`
+Check Bambu Studio CLI availability, slice identity, credentials and transfer reachability separately. **Pre-start Check** can generate and expose a file. **Publish Start** can dispatch a real job. The scheduler follows the selected task's state. An explicit duration budget applies to the selected plan. See [printer monitoring](../gui/printer_wait_recovery.md).
 
-Do not commit PrusaLink username, password, API key, IP address, or storage
-state. The file is intentionally ignored by Git.
+A support-free pickup retains the part for the approved robot route. A supplied-specimen flow can position an empty bed and wait for placement. Standalone native autoejection uses a different artifact and clearance procedure. Match the procedure to the planned route.
 
 ### PrusaSlicer
 
-The repository provides a Docker wrapper for PrusaSlicer:
-
-```bash
-docker build -t atr-prusa-slicer:ubuntu24.04 runtime/install/prusaslicer
-runtime/install/prusaslicer/prusa-slicer-docker
-```
-
-The wrapper uses:
-
-- `runtime/install/prusaslicer/Dockerfile`
-- `runtime/install/prusaslicer/prusa-slicer-docker`
-
-Docker must be installed and available to the user running the GUI/API.
+The [optional Prusa provider reference](../../system/device_bridges/prusa_mk4s_bridge.md) applies only to distributions that include that provider and its tooling. The Bambu workcell does not require PrusaLink or a PrusaSlicer container. The current registration screen offers Bambu LAN.
 
 ## LeRobot Runtime
 
-Required for real robot teleoperation, recording, training, and rollout:
+Start with the [Manipulation Bridge](../../system/hardware/manipulation_bridge_migration.md) and [experiment device selection](../gui/gui.md#register-devices). A saved B601 RS task and a LeRobot policy rollout are different paths. Check the profile, task service, revision and camera bindings for the chosen path. No deployment-specific robot path is assumed in this guide.
 
-- A separate LeRobot checkout, expected locally at:
-  - Linux default: `~/lerobot`
-  - Windows example: `%USERPROFILE%\Documents\lerobot`
-- Conda environment:
-  - `lerobot`
-- LeRobot CLI entry points available inside that environment:
-  - `lerobot-teleoperate`
-  - `lerobot-record`
-  - `lerobot-train`
-  - `python -m lerobot.teleoperate`
+For LeRobot teleoperation, recording, training and rollout, configure a separate checkout and the intended Python environment in `installation.local.json`. The tracked configuration leaves environment and external source fields blank. Enter the installed paths for this workstation. An environment name alone cannot establish which editable checkout its Python imports.
 
-The GUI expects local datasets under the standard LeRobot/Hugging Face cache by
-default:
-
-```text
-~/.cache/huggingface/lerobot
-```
-
-On Windows, the same path resolves under the user's home directory. If you need a
-different location, update `configs/lerobot.yaml` or the LeRobot GUI settings.
-
-Robot/camera port memory is stored locally and ignored by Git:
-
-```text
-memory/lerobot_device_ports.json
-```
-
-The bridge must run LeRobot through conda, not through the main `.venv`:
-
-```yaml
-configs/lerobot.yaml:
-  conda_executable: conda
-  conda_env_name: lerobot
-  pi05_conda_env_name: lerobot-pi05-torch211
-  xvla_conda_env_name: lerobot-pi05-torch211
-  smolvla_conda_env_name: lerobot-pi05-torch211
-```
-
-Setup outline:
-
-```powershell
-$conda = "$env:USERPROFILE\miniconda3\Scripts\conda.exe"
-winget install -e --id Anaconda.Miniconda3 --scope user
-& $conda tos accept --override-channels --channel https://repo.anaconda.com/pkgs/main
-& $conda tos accept --override-channels --channel https://repo.anaconda.com/pkgs/r
-& $conda tos accept --override-channels --channel https://repo.anaconda.com/pkgs/msys2
-& $conda create -y -n lerobot python=3.10
-& $conda run -n lerobot python -m pip install --upgrade pip
-```
-
-On Linux or WSL, the same setup can use `conda create -y -n lerobot python=3.10`
-when `conda` is already on PATH. With `conda_executable: conda`, that command must
-resolve through PATH. Otherwise select its explicit absolute path in the
-installation profile/local configuration; AX4LAB does not search alternate homes
-or silently substitute the main server Python for a missing live environment.
-
-Use `conda run -n lerobot <command>` to verify entry points before enabling live
-robot actions in the GUI.
-
-Apply the AX4LAB-packaged Spark RealSense D405/RSUSB LeRobot patch when this PC
-will run D405/D455F live robot workflows:
+The launcher can compare the intended interpreter and source. Set `ROBOT_PYTHON` to that environment's absolute Python executable and `ROBOT_SOURCE` to its LeRobot source checkout. Check the reported origin, API compatibility and selected plugins before starting any process.
 
 ```bash
-bash runtime/install/apply_lerobot_d405_patch.sh ~/lerobot
+ax4lab doctor --integration lerobot --lerobot-python "$ROBOT_PYTHON" \
+  --lerobot-source "$ROBOT_SOURCE" --json
+ax4lab doctor --integration rebot_can
 ```
 
-Patch source:
+The second check applies only to RS CAN integration. See [Linux installation](../../runtime/install/README.md) for the optional host setup. Keep recorded datasets, profile-specific camera mappings, policy checkpoints and calibration in their configured private stores.
 
-```text
-patches/lerobot/spark_realsense_d405_rsusb.patch
+### Historical OMX and RealSense workstation notes
+
+The recipes below document a specific Spark workstation and its OMX capture inputs. Verify the chosen hardware, SDK, paths and Python ABI before using any host-specific command. These examples do not configure a B601 RS workcell.
+
+The optional D405/RSUSB patch targets a separate LeRobot tree. To check applicability against the intended checkout without applying it, use the packaged script's **check** mode.
+
+```bash
+bash runtime/install/apply_lerobot_d405_patch.sh --check "$ROBOT_SOURCE"
 ```
+
+Patch source is `runtime/patches/lerobot/spark_realsense_d405_rsusb.patch`.
 
 The patch is intentionally outside the AX4LAB runtime code. It makes the external
 LeRobot checkout reproducible without vendoring LeRobot into this repository.
@@ -1135,114 +1018,18 @@ memory/windows_pyautogui_connection.json
 
 ## Retired Knowledge Graph Backend (Legacy Tooling)
 
-The active application uses Markdown Knowledge memory and manual retrieval, with existing JSON/JSONL contracts preserved; it requires no graph database. Knowledge graph/Neo4j application routes were retired on 2026-09-10. The dependencies, commands, and former endpoints below describe retained legacy tooling, not current application setup. Use [Markdown Knowledge operations](../../system/knowledge/markdown_memory_operations.ko.md) for current procedures.
+Use the [Knowledge workspace](../../system/knowledge/wiki_memory.md), [Markdown operations](../../system/knowledge/markdown_memory_operations.ko.md) and [source library guide](../../system/knowledge/manual_rag_knowledge.ko.md) for current operation. The application retains JSON/JSONL records and curated Markdown. It does not need a Neo4j service, Graphify import or old relation synchronization. The optional `graph` dependencies and older maintenance tools do not establish an active runtime integration.
 
-Install optional dependencies:
-
-```bash
-.venv/bin/pip install -r requirements-graph.txt
-# or, from pyproject extras:
-.venv/bin/pip install -e '.[graph]'
-```
-
-Optional packages:
-
-```text
-neo4j        # Neo4j Python driver for optional graph DB mirror
-networkx     # local graph artifact/query fallback
-graphifyy==0.4.4  # Graphify CLI/package; command name is graphify
-```
-
-Enable the graph backend through environment variables. If disabled or unavailable, AX4LAB continues using JSONL memory.
-
-```bash
-export ATR_KNOWLEDGE_GRAPH_ENABLED=1
-export ATR_KNOWLEDGE_GRAPH_BACKEND=json
-```
-
-For the optional CLI-managed Neo4j instance, AX4LAB uses container
-`ax4lab-neo4j`, HTTP port `17474`, and Bolt port `17687`. The original
-`atr-neo4j` instance is not reused. Set an explicit URI for a separately managed
-Neo4j service:
-
-```bash
-export ATR_KNOWLEDGE_GRAPH_ENABLED=1
-export ATR_KNOWLEDGE_GRAPH_BACKEND=neo4j
-export ATR_NEO4J_URI=bolt://127.0.0.1:17687
-export ATR_NEO4J_USERNAME=neo4j
-export ATR_NEO4J_PASSWORD='<local-password>'
-export ATR_NEO4J_DATABASE=neo4j
-export ATR_KNOWLEDGE_GRAPH_FAIL_OPEN=1
-export ATR_KNOWLEDGE_EVENT_PIPELINE_ENABLED=1
-export ATR_KNOWLEDGE_GRAPH_MAX_ATTEMPTS=5
-```
-
-Graph memory API endpoints:
-
-```text
-GET  /api/knowledge/graph/health
-POST /api/knowledge/graph/import
-GET  /api/knowledge/graph/query
-POST /api/knowledge/graphify/scan
-POST /api/knowledge/graphify/import
-```
-
-The CLI also supports `--json-path` for routing the local JSON graph fallback to a specific file during tests or audits.
-The graph query endpoint supports `project_context` for project code/docs/module graph retrieval separate from runtime experiment memory.
-The installed `graphify` command is also exposed through `"$HOME/.local/bin/graphify"`; AX4LAB uses the installed Graphify Python API when `ax4lab knowledge graphify-scan --external-graphify` is used.
-
-The active Knowledge workflow uses scoped Markdown memory and manual retrieval while preserving ontology definitions and original artifacts. Knowledge graph/Neo4j synchronization and reconciliation are retired; their HTTP endpoints return 410. See `docs/knowledge/markdown_memory_operations.ko.md` for current operation. The graph tooling below is retained legacy context, not an active application dependency.
-For `graphify query`, use the raw Graphify node-link file at `memory/knowledge/graphify/external_raw/graph.json`; use `memory/knowledge/graphify/project_graph.json` for AX4LAB JSON/Neo4j import.
-
-Operational CLI commands:
-
-```bash
-ax4lab knowledge graphify-scan
-ATR_KNOWLEDGE_GRAPH_ENABLED=1 ATR_KNOWLEDGE_GRAPH_BACKEND=json \
-  ax4lab knowledge graphify-import --no-runtime-memory
-
-ax4lab knowledge graph neo4j-start --wait
-ax4lab knowledge graph print-env
-ATR_KNOWLEDGE_GRAPH_ENABLED=1 ATR_KNOWLEDGE_GRAPH_BACKEND=neo4j \
-ATR_KNOWLEDGE_GRAPH_FAIL_OPEN=0 ATR_NEO4J_URI=bolt://127.0.0.1:17687 \
-ATR_NEO4J_USERNAME=neo4j ATR_NEO4J_PASSWORD=atr-knowledge-graph ATR_NEO4J_DATABASE=neo4j \
-  ax4lab knowledge graph import --limit 500
-ATR_KNOWLEDGE_GRAPH_ENABLED=1 ATR_KNOWLEDGE_GRAPH_BACKEND=neo4j \
-ATR_KNOWLEDGE_GRAPH_FAIL_OPEN=0 ATR_NEO4J_URI=bolt://127.0.0.1:17687 \
-ATR_NEO4J_USERNAME=neo4j ATR_NEO4J_PASSWORD=atr-knowledge-graph ATR_NEO4J_DATABASE=neo4j \
-  ax4lab knowledge graph query --kind target_context --target-type prompt --target-id analysis --limit 10
-```
-
-Stop local Neo4j when not needed:
-
-```bash
-ax4lab knowledge graph neo4j-stop
-```
-
-Generated graph artifacts should stay local by default:
-
-```text
-memory/knowledge/graphify/
-memory/knowledge/graph_backend/
-```
-
-Do not scan or import credentials, `.env`, device passwords, Windows bridge tokens, PrusaLink connection files, raw generated hardware logs, model caches, or user-private files into Graphify/Neo4j.
+Never import credentials, private device or Worker settings, model caches, raw hardware logs or user-private content into a shared knowledge store. Review the [publication policy](../../system/knowledge/publication.md) before making records public.
 
 ## Local User Files and Generated Outputs
 
-The following directories are local/user-runtime areas and are ignored except for
-their README files:
-
-- `memory/`
-- `runs/`
-- `artifacts/`
-- `outputs/`
-- `user_files/`
+The local memory, runs, artifacts, outputs and user-file roots follow the installation's path bindings. A source folder with a similar name can contain tracked code. Keep generated data and installation-specific state outside published source, including named setup records, run recovery checkpoints, evidence manifests with private paths and device connection details.
 
 Do not commit:
 
 - `.env`
-- PrusaLink credentials
+- LAN access codes, printer credentials and connection profiles
 - Windows bridge tokens
 - local device IPs
 - generated STL/G-code/3MF files
@@ -1252,66 +1039,29 @@ Do not commit:
 
 ## GitHub Clone Bootstrap Checklist
 
-After cloning on a new machine:
-
-1. Install system tools: `git`, Python, Docker, and optional Conda/NVIDIA stack.
-2. Review `bash runtime/install/bootstrap_linux.sh --dry-run`, then run without the flag.
-3. Use `runtime/install/run_local.sh`; global `ax4lab` is optional and never installed by default.
-4. Configure secrets in `.env`/private stores and external paths in `installation.local.json`;
-   follow the explicit import/calibration boundaries in the install guide.
-5. Build the PrusaSlicer Docker image if 3DP slicing is needed.
-6. Prepare NemoClaw/k3s vLLM and model cache if using the default backend.
-7. Clone/setup LeRobot separately if robot workflows are needed.
-8. Install/run the Windows PyAutoGUI bridge on the Windows machine if GUI macro
-   control is needed.
+1. Install Git, Python 3.11+ and `uv`. Choose the [components](#choose-the-required-components) needed for this host.
+2. From the outer root run `bash runtime/install/bootstrap_linux.sh --dry-run`. Review the plan and run without that switch. Include `--install-cli` only if the optional launcher is wanted.
+3. Review `.env` and `installation.local.json`. Check the private store bindings and run `.venv/bin/python runtime/scripts/doctor.py --core-only`. Repeat diagnostics for each selected integration.
+4. Start the server with `bash runtime/install/run_local.sh`. Register model endpoints and test each assigned role. See [CLI and GUI shortcuts](../cheatsheet.md).
+5. Register only the selected printer, cameras, serial devices and Windows Worker. Review each role and the current experimental package. For a first rehearsal, verify all four Virtual Bridge device boundaries.
+6. Check [Live](../gui/gui.md) and [Replay](../gui/run_replay.md) separately. Retain the setup version and original results with their run IDs.
 
 ## Version-Control Workflow Requirement
 
 Use branches when the operator requests branch work or when a change is risky.
 Keep `main` as the latest known-good version. Avoid unnecessary branch
-proliferation for small, safe edits. See `docs/repository/github_version_control.md`
+proliferation for small, safe edits. See [GitHub version control](../../system/repository/github_version_control.md)
 for the exact workflow.
 
 ## Long Training Stability Tools
 
-Long LeRobot/Pi0.5 training should be run with unrelated broken services stopped
-and a passive monitor writing to disk.
-
-Recommended host packages:
+For long LeRobot training, plan disk and memory capacity and inspect existing workload first. The passive monitor can capture one sample from the outer checkout.
 
 ```bash
-sudo apt-get install -y sysstat
+.venv/bin/python runtime/scripts/training_stability_monitor.py --once
 ```
 
-AX4LAB includes a passive monitor. LeRobot training started from the AX4LAB GUI bridge
-in `live` mode starts this monitor automatically; the command below is for
-manual CLI-only training or one-off diagnosis:
-
-```bash
-python scripts/training_stability_monitor.py --once
-python scripts/training_stability_monitor.py --interval-seconds 30 \
-  --train-log runs/lerobot_sessions/<training-log>.log \
-  --checkpoint-dir outputs/train/<run>/checkpoints/<step>
-```
-
-The monitor records RAM, disk, GPU, recent kernel/system errors, recent
-`ollama.service` state, checkpoint step metadata, and the training log tail under
-`runs/training_watch/`. It is passive and does not start, stop, or control
-training.
-
-If the local systemd Ollama unit is not intentionally used, keep it disabled
-before long training. A broken `ollama.service` restart loop can create system
-noise during training:
-
-```bash
-systemctl is-active ollama.service || true
-sudo systemctl stop ollama.service || true
-sudo systemctl disable ollama.service || true
-sudo systemctl reset-failed ollama.service || true
-```
-
-See `docs/runtime/training_stability.md` for the 2026-06-19 Pi0.5 crash analysis
-and resume policy.
+For ongoing collection, inspect `--interval-seconds`, `--train-log` and `--checkpoint-dir` using the monitor's `--help`. The monitor writes diagnostics. It does not control training or restart unrelated services. See [training stability](../../system/runtime/training_stability.md) for the earlier Pi0.5 incident and resume policy.
 
 ## ROS Specimen Pose Tracking
 

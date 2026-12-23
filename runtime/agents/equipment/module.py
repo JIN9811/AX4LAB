@@ -4,10 +4,18 @@ from pathlib import Path
 
 from agents.equipment.agent import LabEquipmentAgent
 from agents.equipment.presentation import REPORT_PROFILE, project_equipment_report
-from agents.module_contract import AgentModule
+from agents.module_contract import AgentModule, OwnerContract
+
+
+def _admission_evidence(state):
+    from agents.equipment.workflow import _incoming_evidence
+    return _incoming_evidence(state)
 
 
 EQUIPMENT_MODULE = AgentModule(
+    owner=OwnerContract(metadata=("robot_task_result", "equipment_workflow"),
+                        state_fields=("latest_observations",),
+                        evidence=_admission_evidence),
     module_id="equipment",
     agent_name="equipment_agent",
     version="1.0.0",
@@ -61,6 +69,7 @@ EQUIPMENT_MODULE = AgentModule(
                 "equipment.pyautogui.health",
                 "equipment.pyautogui.list_programs",
                 "equipment.pyautogui.run",
+                "equipment.pyautogui.collect_qm_raw_csv",
                 "equipment.pyautogui.screenshot",
                 "equipment.pyautogui.request_log",
                 "vision.equipment_cross_check",

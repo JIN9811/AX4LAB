@@ -15,6 +15,10 @@ summary: System reference linking the current closed-loop execution order to pag
 source_of_truth:
   - runtime/graphs/configs/atr_closed_loop.yaml
   - runtime/orchestrator/langgraph_runtime.py
+  - runtime/app/routes/run_control.py
+  - runtime/app/routes/live_planning.py
+  - runtime/app/routes/pages.py
+  - runtime/app/control/setup.py
   - runtime/app/controller.py
   - runtime/app/main.py
   - runtime/web/templates/planning.html
@@ -34,7 +38,7 @@ supersedes: []
 
 ## Summary
 
-- Start the closed loop with `POST /api/run/start` or `POST /api/runtime/start`.
+- Choose one entry point. Use [Live → ORC](../../docs/tutorials/user_manual.en.md#chat-campaign) for reviewed campaigns or [a single virtual test](../../docs/tutorials/first_autonomous_run.en.md) for familiarization. A direct API start is an independent request.
 - The default execution graph is `atr_closed_loop` in `graphs/configs/atr_closed_loop.yaml`.
 - If no progress is visible, check the start request, event delivery to the current window, and Guardian and lifecycle termination states.
 
@@ -60,8 +64,11 @@ Source inspection and historical test results do not establish current device re
 ## 1) Beginner Overview: How It Works (5-Minute Read)
 
 1. **Start**
-   - GUI: `/live` or `POST /api/run/start` (mode: `live|test|replay|fault-injection`)
-   - The server creates a Run object, sets the `orchestrator stage` to `idle`, then starts the loop.
+   - On **Main → Run Control**, check the experimental package and inference selection. **live → Open Live** opens a session. Use the **ORC** composer to plan and review a campaign.
+   - **test → Start test** on Main submits a direct request. A recognized ORC test command can also start execution. Use one route per run.
+   - **replay → Experiment session → Open recording** reads a saved recording. For an interrupted run use [Saved runs](../../docs/gui/run_resume.md#saved-runs).
+   - An admitted new run has a run ID. An open chat or a planning draft can exist before admission.
+
 2. **First transition**
    - `idle -> design` (the start of execution)
 3. **Default cycle**
@@ -81,27 +88,21 @@ Source inspection and historical test results do not establish current device re
 
 ### Beginner Experiment Startup Checklist
 
-- [ ] Server is running from this checkout (`bash runtime/install/run_local.sh` from the outer root); use `ax4lab up` only after verifying the optional alias belongs to this checkout.
-- [ ] Open `/live`.
-- [ ] Select `mode=test` for testing or `mode=live` for live execution.
-- [ ] For device status, open the dedicated `/printer`, `/equipment/windows`, or `/lerobot` GUI from Main GUI `Device Workspaces` and check bridge status. `/bo` is the optimization workspace; the retired `/cae` page is not a current operating path.
-- [ ] Start the Run and obtain a run_id.
-- [ ] Confirm that these events appear in sequence:
-  - `run.started`
-  - `node.started(node=design)`
-  - `node.completed`
-  - `edge.traversed` or `stage_transition`
-- [ ] Finally, `run_complete` or `run.failed`.
+- [ ] Verify the checkout and service. For local startup from the repository root, see [installation](../../README.md). Reuse an existing service for that checkout.
+- [ ] Check the selected experiment, model connection and device roles on Main. Inspect profile IDs, station and connection evidence in the relevant [device workspaces](../../docs/gui/gui.md#register-devices).
+- [ ] Choose a [test](#테스트-모드) or [live](#실모드) path below. Submit once.
+- [ ] In Live, open **Experiment details**, note the run ID and check the selected mode. For an API client, retain the returned `run_id`.
+- [ ] For that run, check `run.started`, `node.started`, `node.completed` and `edge.traversed` against the selected route. Follow the reason and evidence if a gate pauses or blocks progress.
+- [ ] Inspect the terminal result (`run.completed`, `run.failed` or `run.stopped`) and the final specimen evidence. A paused run can still be resumed when eligible.
 
 <a id="11-device-workspace와-live-gui의-관계"></a>
 
 ### 1.1 Relationship Between Device Workspaces and the Live GUI
 
 Use Main GUI `Device Workspaces` for device-specific configuration and validation.
-The default 3D Printer Bridge profile is Bambu Lab X2D; Prusa MK4S is used only
-when explicitly selected. The BambuLab X2D provider layer, MQTT/FTPS/HTTP/camera
+The default 3D Printer Bridge profile is Bambu Lab X2D. The BambuLab X2D provider layer, MQTT/FTPS/HTTP/camera
 planes, and native G-code autoejection gate are described in
-`docs/hardware/bambulab_x2d_device_bridge_runtime_guideline.md`.
+[Bambu bridge](../device_bridges/bambu_x2d_bridge.md).
 This document covers the closed-loop and page/API contracts.
 
 Bambu bridge evidence has 5 planes: `artifact`, `validation`, `transport`,
@@ -162,10 +163,9 @@ Distinguish execution results from status updates in the 3D Printer workspace.
 `/api/bridges` is the graph-bridge discovery API for Runtime IDE/Live GUI.
 It returns normalized workspace, health/preflight endpoint, standard/custom
 action descriptors in `actions[]`, and evidence contracts.
-Bambu/Prusa selection belongs to the separate `/api/printer/fleet` layer, which
+Printer fleet selection belongs to the separate `/api/printer/fleet` layer, which
 also identifies the default Bambu Lab X2D profile. Use
-[current_code_snapshot.md](current_code_snapshot.md) to maintain the current
-route/API/manifest snapshot.
+the [page map](gui/visual_structure.md#1-page-map) for navigation and the installed route definitions for exact API contracts. The [September inventory](current_code_snapshot.md) records an earlier checkout.
 
 ---
 
@@ -207,8 +207,8 @@ route/API/manifest snapshot.
 
 - `run.started`, `run.stopped`, `run.completed`, `run.failed`
 - `node.started`, `node.completed`, `node.failed`
-- `edge.traversed` (or `stage_transition`)
-- `agent_result`, `tool_event`, `artifact.created`
+- `edge.traversed` (legacy `stage_transition`)
+- `tool_event`, `artifact.created` (legacy `agent_result` maps to `node.completed`)
 - `approval.requested` / `approval.resolved`
 
 <a id="25-live-gui-transcript-저장-계약"></a>
@@ -252,10 +252,9 @@ Domain-specific report authoring for custom stages and custom-action execution U
 remain incomplete. Module Management can hand graph-unattached modules to Runtime
 IDE through `/ide?module=<id>&action=attach`; Runtime IDE highlights the Module
 Library attach target. Actual graph editing/activation still requires Runtime IDE
-drag/drop, port connections, validate/dry-run, and Save Version gates. The backend
+drag/drop, port connections, validation, dry run and **Graph → Save & Apply**. The backend
 can read `supervisor_policy` from the payload/module runtime, and Module Management
-can edit the main descriptor fields through a typed form. Remaining work is tracked
-in `docs/oldversion/개선안/12_free_modularization_gap_analysis.md`.
+can edit the main descriptor fields through a typed form. See the [retained gap analysis](../retained-history/개선안/12_free_modularization_gap_analysis.md) for the original scope.
 
 ---
 
@@ -294,8 +293,20 @@ verifies UTM clearance before handing off to Analysis.
 
 | Page | Path | Template | Purpose | Main APIs |
 |---|---:|---|---|---|
-| Main Dashboard | `/` | `index.html` | Overall runtime status, model/run controls, device cards, Timeline, events, UTM ROS runtime card | `/api/state`, `/api/runtime/state`, `/api/runtime/start`, `/api/runtime/pause`, `/api/runtime/stop`, `/api/runtime/models*`, `/api/runtime/events`, `/api/equipment/utm-runtime/*` |
-| Live Orchestration | `/live` | `planning.html` | Chat-based experiment instructions, planning handoff, stage messages/artifacts | `/api/planning/bootstrap`, `/api/planning/message`, `/api/planning/session`, `/api/planning/artifacts/{...}` |
+| LLM Connections | `/llm-connections` | `llm_connections.html` | Endpoint discovery, tests, roles and fallback | `/api/runtime/llm-connections` |
+| Test Mode Settings | `/test-mode-settings` | `test_mode_settings.html` | Cycle count and per-agent boundaries | `/api/test-mode-execution-profiles` |
+| Design | `/design` | `design.html` | Specimen profiles, jobs and print checks | `/api/design/profiles`, `/api/design/jobs` |
+| Serial Communication | `/serial` | `serial.html` | CAS and QM100T profiles, readback and events | `/api/serial/profiles` |
+| Vision | `/device-bridge/vision-utm` | `vision_utm_device_bridge.html` | Camera selection, acquisition and pose evidence | `/api/equipment/utm-runtime/*` |
+| Virtual Lab | `/static/virtual-lab.html#progress` | `virtual-lab.html` | Station events, traces, comparisons and recorded tool evidence | `/api/virtual-lab/progress` |
+| Replay | `/replay?run_id=…` | `planning.html` | Read-only selection of recorded points | `/api/review/runs` |
+| Live Canvas | `/ide/live-canvas` | `live_canvas.html` | Report layouts and previews | `/api/live-canvas` |
+| Equipment Agent Manager | `/equipment/agent-manager` | `equipment_agent_manager.html` | Profile-bound Skill sequence | `/api/equipment/profiles/{profile_id}/skill-flow` |
+| Expert Teaching | `/equipment/teaching` | `equipment_teaching.html` | Demonstrations, source evidence and proposals | `/api/equipment/teaching/*` |
+| PLC | `/plc` | `plc.html` | Profile, monitoring and latched state | `/api/plc/config`, `/api/plc/status`, `/api/plc/events` |
+| MTC tasks | `/manipulation/tasks/` | Task editor linked from `/lerobot` | Versioned task and position selection | `/api/manipulation/tasks`, `/api/manipulation/services` |
+| Main Dashboard | `/` | `index.html` | Overall runtime status, model/run controls, device cards, Timeline, events, UTM ROS runtime card | `/api/experiments`, `/api/experiment/devices`, `/api/saved-runs`, `/api/state`, `/api/runtime/state`, `/api/runtime/start`, `/api/runtime/pause`, `/api/runtime/stop`, `/api/runtime/models*`, `/api/runtime/events`, `/api/equipment/utm-runtime/*` |
+| Live Orchestration | `/live` | `planning.html` | Chat-based experiment instructions, planning handoff, stage messages/artifacts | `/api/planning/setups`, `/api/planning/bootstrap`, `/api/planning/message`, `/api/planning/session`, `/api/planning/artifacts/{...}` |
 | Live (legacy) | `/planning` | `planning.html` | Alias for `/live` | Same as above |
 | 3DP/Printer GUI | `/printer` | `printer.html` | Default Bambu Lab X2D device bridge, explicit printer-fleet selection, connection, live video probe/proxy, Bambu Studio slicing, sliced-artifact route, pre-start checklist, start gate, guarded MQTT start publish, SPC readiness, autoejection-gate checks, physical-proof package audit | `/api/printer/fleet`, `/api/printer/profile`, `/api/printer/status`, `/api/printer/video-status`, `/api/printer/video-stream.mjpeg`, `/api/printer/connection`, `/api/printer/upload-path-probe`, `/api/printer/bambu-slice-artifact`, `/api/printer/http-artifact-route`, `/api/printer/bambu-prestart-check`, `/api/printer/start-command-draft`, `/api/printer/start-gate`, `/api/printer/start-publish`, `/api/printer/spc-readiness`, `/api/printer/autoejection-status`, `/api/printer/autoejection-config`, `/api/printer/autoejection-test`, `/api/printer/bambu-autoejection-patch`, `/api/printer/bambu-autoejection-sweep-test`, `/api/printer/bed-clear`, `/api/printer/bambu-autoejection-proof-template`, `/api/printer/bambu-autoejection-completion-audit` |
 | BO Workspace | `/bo` | `bo.html` | BO/MBO/LLM preference strategy configuration, reasoning audit, candidate ranking, next-design handoff | `/api/bo/config`, `/api/bo/benchmark`, `/api/bo/run` |
@@ -326,8 +337,8 @@ Each agent follows the module metadata in `graphs/modules/<agent>/module.yaml`: 
 - **Core tools**: `geometry.generate_metamaterial_stl`, `geometry.check_mesh_quality`, `geometry.check_manufacturability`, `artifact.create_specimen_handoff`, `experiment.evaluate`, `printer.prepare`
 - **Main results**: `specimen_result`, `protocol_note`, and manufacturing values in `state.current_experiment_spec` (layer/nozzle/profile/options)
 - **Execution focus**: STL-viewer rendering is secondary; manufacturing status and artifact handoff are central.
-- **Printer-fleet integration**: `/api/printer/fleet` in the 3D Printer workspace reads/saves the active printer profile. The default is `bambulab_x2d_lab_01`. Prusa MK4S is not a fallback; it runs only as an explicitly selected operator profile. Selection is saved in local-only `memory/printer_fleet.json`.
-- **Fleet UI state retention**: preserve the `available_printers` list returned by `/api/printer/fleet` after rendering `/api/printer/status` or `/api/printer/spc-readiness` responses. A later response containing only the selected printer must not make the GUI show an empty Bambu/Prusa selection list.
+- **Printer-fleet integration**: `/api/printer/fleet` in the 3D Printer workspace reads/saves the active printer profile. The default is `bambulab_x2d_lab_01`. Selection is saved in local-only `memory/printer_fleet.json`.
+- **Fleet UI state retention**: preserve the `available_printers` list returned by `/api/printer/fleet` after rendering `/api/printer/status` or `/api/printer/spc-readiness` responses. A later response containing only the selected printer must not make the GUI show an empty printer fleet selection list.
 - **Bambu slicer resolver**: the Bambu profile's slicer payload resolves the executable in this order: `BAMBU_STUDIO_EXECUTABLE` environment variable, configured wrapper path, then `bambu-studio` on `PATH`. `/api/printer/profile` and `/api/printer/status` return `resolved_executable_path`, `available`, `source`, and `output_dir`. The profile route detects the Bambu Studio installation only; it does not establish upload/start readiness.
 - **Bambu slicer runner**: `/api/printer/bambu-slice-artifact` operates only when the active profile is Bambu. The input must be an actual local `.stl` or `.3mf`. The backend runs Bambu Studio CLI as `--slice 0 --arrange 1 --ensure-on-bed --outputdir <artifact-dir> --export-3mf <safe-id>.gcode.3mf --debug 2`. The `--export-3mf` value must be a basename within the output directory; an absolute path can cause Bambu Studio to join the output directory twice. Without explicit `load_settings`, the runner preserves Bambu Studio's default presets and does not inject `--load-settings`/`--load-filaments`.
 
@@ -347,7 +358,7 @@ Each agent follows the module metadata in `graphs/modules/<agent>/module.yaml`: 
 - **Bambu physical-proof/audit contract**: `/api/printer/bambu-autoejection-proof-template` creates fail-closed physical-validation JSON. `/api/printer/bambu-autoejection-completion-audit` reads the specified path or latest package and verifies center ejection, disposable live ejection, left/right lanes, bed-clear, next-job gate, camera files, and patch manifest. Both routes are non-actuating audit helpers: they do not publish MQTT commands, upload, capture camera images, or move axes. If the active printer profile is not Bambu, both proof-template generation and audit are blocked as `NOT_APPLICABLE`, and no proof file is written. The Live GUI and tutorial must not display Bambu native autoejection as physically successful until completion audit returns `complete_evidence_verified`.
 - **SPC screen contract**: `/api/printer/spc-readiness` returns `operator_summary`, `readiness_levels`, `next_actions`, `evidence`, and `sections` alongside the raw gate payload so operators can assess readiness directly. `readiness_levels` separates connection, transfer path, owner-managed publish defaults, publish command, and autoejection. `next_actions` derives from actual blockers, operator actions, and autoejection blockers; the GUI does not invent status.
 - **Bambu Connection Confirmation contract**: the 3D Printer workspace's `Connection Confirmation` board combines saved Bambu connection settings with fresh status/SPC evidence to show LAN-only confirmation, Developer Mode confirmation, sliced-artifact transfer, and HTTP artifact-route status. Display codes derive from `BAMBU_LAN_MODE_NOT_CONFIRMED`, `BAMBU_DEVELOPER_MODE_NOT_CONFIRMED`, `BAMBU_FTPS_WRITE_FAILED`, `BAMBU_STORAGE_TRANSFER_PATH_NOT_VERIFIED`, and `BAMBU_HTTP_ARTIFACT_ROUTE_ACTIVE`. Checkbox/form values alone must not establish upload readiness.
-- **Bambu transfer contract**: successful FTPS login/listing does not establish upload readiness. After root marker write/delete fails, live `prepare` probes `cache`, `sdcard`, `Metadata`, and `data/Metadata` using CWD+basename. If every candidate fails, transfer remains `read_only`, with `BAMBU_FTPS_WRITE_FAILED` / `BAMBU_STORAGE_TRANSFER_PATH_NOT_VERIFIED` as blockers. Only printer-reachable `http://`/`https://` URLs created by `/api/printer/http-artifact-route` with verified `server_fetch_probe.ok=true` and a matching sha256 qualify as HTTP artifact transfer. The AX4LAB server must listen on a LAN-accessible interface (`server.host=0.0.0.0` or an explicit LAN IP), and the artifact URL sent to Bambu must use the AX4LAB server's LAN IP, not `localhost`. An ordinary remote path (`cache/*.gcode.3mf`) is not an HTTP route and cannot bypass FTPS verification.
+- **Bambu transfer contract**: successful FTPS login/listing does not establish upload readiness. After root marker write/delete fails, live `prepare` probes `cache`, `sdcard`, `Metadata`, and `data/Metadata` using CWD+basename. If every candidate fails, transfer remains `read_only`, with `BAMBU_FTPS_WRITE_FAILED` / `BAMBU_STORAGE_TRANSFER_PATH_NOT_VERIFIED` as blockers. For a configured HTTP route, verify the printer-reachable artifact address, `server_fetch_probe.ok=true` and the matching SHA-256 digest. The [artifact delivery implementation](../../runtime/device_bridges/printer_fleet/artifact_delivery.py) also supports a temporary, peer-restricted file server when the controller listens on loopback and the automatic route is eligible. Inspect the selected printer, plate, digest, profile revision, target address and transfer evidence. A loopback URL cannot be fetched from the printer. Keep the controller binding unchanged when diagnosing a failed transfer. An ordinary remote path (`cache/*.gcode.3mf`) is not an HTTP route and cannot bypass FTPS verification.
 - **Bambu start integration**: `/api/printer/start-gate` validates only and does not publish. The direct publish route `/api/printer/start-publish` calls `BambuMqttReportClient.publish_project_file_command()` only when draft validity, the live preprint gate, device `can_start_print`, operator confirmation, Guardian approval, and `dry_run=false` all pass. Printer-owner `prepare` execution, including the guarded standalone live test above, can also publish through its own live gates; `/api/printer/start-publish` is not the only publishing path in the system. The 3D Printer workspace removes manual operator/Guardian/dry-run controls and sends `operator_confirmed=true`, `guardian_approved=true`, and `dry_run=false` as workstation owner/operator-managed defaults.
 
   For `.autoeject.*` artifacts, front path/door, ramp/bin, toolhead cover, release surface, and supervised-first-ejection items are also recorded as `operator_managed=true` evidence, not manual-checkbox blockers. A `project_file` draft is valid only for `.gcode.3mf` artifacts; plain `.gcode` or `plate_id < 1` is blocked with `BAMBU_PROJECT_FILE_PARAM_MISMATCH`. Status-snapshot and publish timeouts are separate. Status timeouts may stay short, while publishing uses the model setting `publish_timeout_sec`, defaulting to 180 seconds with a 60-second minimum.
@@ -355,7 +366,7 @@ Each agent follows the module metadata in `graphs/modules/<agent>/module.yaml`: 
   After publishing, fresh `printer.prepare` results are attached as `post_publish_observation`, `post_publish_status`, and `post_publish_failure_code`, recording `gcode_state`, progress, subtask, and safe-state evidence separately from the MQTT acknowledgment. An `.autoeject.*` artifact locks the bed-clear gate as required immediately after a successful publish acknowledgment. When available, `remote_path`, `subtask_name`, source/patched artifact paths, source/patched sha256, sidecar manifest path, MQTT publish sequence/topic, post-publish status, and camera snapshot reference are saved together in `memory/bambu_bed_clear_evidence.json`. An `IDLE`/not-started observation returns `ok=false` and `BAMBU_PROJECT_FILE_ACCEPTED_BUT_NOT_STARTED` even when `published=true`.
 
   A verified HTTP artifact route may set `device_screen.actions.can_start_print=true` and `technical_ready_for_start=true`, but these indicate only an open technical gate; backend start/publish observations still require checking.
-- **Live GUI Specimen report contract**: `SpecimenMakingAgent` preserves Bambu/SPC evidence from `printer.prepare` in `fabrication_report.printer_runtime` and `specimen_agent_report.spc_readiness`. `MainController` Live GUI compaction must retain `selected_printer`, `device_screen`, `preprint_gate`, `readiness_levels`, `operator_actions`, and `autoejection`. The frontend displays these as `Printer Bridge / SPC Readiness`, showing PrusaLink-specific transport/storage rows as supplementary information only when Prusa is the active profile.
+- **Live GUI Specimen report contract**: `SpecimenMakingAgent` preserves Bambu/SPC evidence from `printer.prepare` in `fabrication_report.printer_runtime` and `specimen_agent_report.spc_readiness`. `MainController` Live GUI compaction must retain `selected_printer`, `device_screen`, `preprint_gate`, `readiness_levels`, `operator_actions`, and `autoejection`. The frontend displays these as `Printer Bridge / SPC Readiness`.
 
 ### Vision Agent (`modules/vision`, `agent.vision_agent`)
 
@@ -415,7 +426,7 @@ Each agent follows the module metadata in `graphs/modules/<agent>/module.yaml`: 
 ## 6) Checking the Loop Through Events (Troubleshooting)
 
 - If the loop appears inactive, first check:
-  1. Whether the `POST /api/run/start` response contains `run_id`.
+  1. Whether **Experiment details** or the original start response contains a `run_id`. A pending setup may still be awaiting review.
   2. Whether `GET /api/runs/{run_id}` reports `active=true` and `snapshot.is_running=true`. `active` identifies the current run; it does not alone mean the run is executing.
   3. Whether `/api/runs/{run_id}/events` or the SSE stream shows successive `node.started`/`edge.traversed`/`run.completed` events.
 - If execution stops at `idle` immediately after entering the loop, first investigate **preconditions that prevented a stage from completing** (device gates or validation failures), rather than assuming a Guardian/default-launch issue.
@@ -431,24 +442,19 @@ Each agent follows the module metadata in `graphs/modules/<agent>/module.yaml`: 
 
 ### Test Mode
 
-`test` alone does not guarantee non-actuation. Explicitly verify that the selected
-profile uses virtual I/O for every device. Installed Printer/Physical Print
-selections retain separate device authority and safety gates. A failed model
-decision is not virtual success.
-
-1. Enter a goal or a test-mode command in the Live GUI.
-2. Call `POST /api/run/start` (mode=test).
-3. Check `run` events, then stage messages/artifacts.
-4. After completion, check whether `guardian` chose continue or stop.
+1. On Main, open **Test Mode Settings → Virtual Bridge · Virtual Lab**. Check **Preflight only** for Specimen, Vision, Manipulation and Lab Equipment. Set **Total Cycles** to 1 for a first test. Save changes if needed and reload to verify. This count is shared across test paths. Installed Printer and Physical Print can exercise real equipment.
+2. Choose **live → Open Live** and send `테스트 모드, 가상 브릿지` once in **ORC**. The built-in scenario can answer routine planning questions and continue into execution. If you already used **Start test** on Main, monitor that run instead.
+3. Check the run ID, mode, physical boundaries and stage messages. Follow tool calls through the returned result and any stored artifact. On completion compare the specimen ID, measurement source, proposed candidate and Guardian decision.
+4. If a model request fails or physical approval appears unexpectedly, inspect the failed request and selected profile before continuing. See [the first virtual run](../../docs/tutorials/first_autonomous_run.en.md).
 
 <a id="실모드"></a>
 
 ### Live Mode
 
-1. Check device/bridge gates and model/connection status.
-2. Enter an experiment command in Live chat (Korean command alias: `실험 수행`, meaning “run the experiment”).
-3. At device-stage transitions after `specimen`, check the selected printer provider/robot/wrapper gates.
-4. Check the `guardian` decision and whether execution enters the next loop.
+1. Inspect model access, device roles, current readbacks and pending work. Open Live and provide the objective, units, specimen, budget, ranges, exclusions and intended physical boundaries in **ORC**.
+2. Inspect **Review setup and route**. If **Review workcell** is offered, confirm the specimen source, pickup stations, task versions, collection, measurement sequence and cameras. **Confirm workcell** records that review. Check validity after edits or expiry.
+3. Give the separate execution approval only for the reviewed plan and current workcell. Record the admitted run ID. An API start after this point would be another request.
+4. Follow printer transfer and actual start, removal and bed clearance, placement, measurements and clearance for the same specimen. Check the result source and Guardian decision before attributing a proposal to the next cycle. See [the operator walkthrough](../../docs/tutorials/user_manual.en.md#chat-campaign).
 
 ---
 
@@ -458,7 +464,7 @@ decision is not virtual success.
 
 - [runtime/langgraph_runtime.md](langgraph_runtime.md)
 - [runtime/agent_program_baseline.md](agent_program_baseline.md)
-- [docs/process/codex_workflow.md](../process/codex_workflow.md)
+- [Development workflow](../process/codex_workflow.md)
 - [runtime/autonomous_experiment_runtime.md](autonomous_experiment_runtime.md)
 - [gui/gui.md](../../docs/gui/gui.md)
 
@@ -470,7 +476,7 @@ decision is not virtual success.
 
 | What to inspect | File/folder |
 |---|---|
-| All server routes | `app/main.py` |
+| Server route registration | `app/main.py`, `app/routes/` and installed routers |
 | Default closed-loop graph | `graphs/configs/atr_closed_loop.yaml` |
 | Graph validation rules | `graphs/validator.py` |
 | Graph compilation/adapters | `graphs/compiler.py`, `graphs/generated_adapter.py` |
@@ -488,7 +494,7 @@ decision is not virtual success.
 
 ## 10) Inspection Order When the Loop Appears Inactive
 
-1. Check `ok` and `run_id` in the `POST /api/run/start` response, then confirm the requested mode through `state.mode` in the runtime snapshot.
+1. Check the run ID in Live or `ok` and `run_id` in the original direct-start response, then confirm the requested mode through `state.mode` in the runtime snapshot.
 2. Check `is_running`, `state.stage`, and `state.run_id` in `GET /api/runtime/state`.
 3. Check that `node.started` and `node.completed` follow each stage in `GET /api/runs/{run_id}/events`.
 4. If execution enters `complete/error` immediately after `guardian`, inspect `guardian_decision`, `approval`, and `failure_code` first.
@@ -499,7 +505,7 @@ decision is not virtual success.
 
 ## 11) One-Sentence Summary for Collaborators
 
-The FastAPI runtime executes the stage graph in `graphs/configs/atr_closed_loop.yaml`; each stage calls LLMs, tools, and device bridges through agent modules in `graphs/modules/*`, while the Live GUI and Runtime IDE share runtime state/event/artifact APIs.
+FastAPI coordinates the selected graph, agent modules use their assigned tools and bridges, and Live and Runtime IDE share the run’s state, events and artifact references.
 
 ## Active Cam Handoff Gate
 
@@ -560,9 +566,7 @@ runs/<run_id>/vision/<observation_id>/active_cam_capture_<timestamp>.<ext>
 ## Verification
 
 Review covers the default graph, FastAPI page/API routes, agent/module registry,
-Knowledge Workspace, and Live GUI event/artifact connections. Check current route
-and graph counts with the reproduction commands in
-[Current Code Snapshot](current_code_snapshot.md). Source review is distinct from
+Knowledge Workspace, and Live GUI event/artifact connections. For current routes, inspect the installed routers. For graph counts use the selected graph revision. The [September snapshot](current_code_snapshot.md) records its own counting method. Source review is distinct from
 validation through actual device execution.
 
 ## Related Documents

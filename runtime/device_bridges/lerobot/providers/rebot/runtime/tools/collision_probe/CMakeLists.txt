@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.16)
+project(collision_probe)
+find_package(ament_cmake REQUIRED)
+find_package(rclcpp REQUIRED)
+find_package(moveit_ros_planning REQUIRED)
+find_package(moveit_core REQUIRED)
+add_executable(collision_probe main.cpp)
+ament_target_dependencies(collision_probe rclcpp moveit_ros_planning moveit_core)

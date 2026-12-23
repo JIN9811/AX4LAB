@@ -3,6 +3,7 @@
   "use strict";
   function createFrontend(services) {
     const { latestVisionReport, latestVisionSignalPacket, renderRuntimeValue, renderReportList, latestVisionAgentReport, visionSpecimenInterventionFor, latestActiveCamArtifact, utmVerificationScope, updateUtmVerificationSelection, selectVerification, escapeHtml, renderVisionUtmPlacementConfirmation, renderVisionSpecimenIntervention, renderVisionUtmVerification, visionLiveCameraProfile, visionLiveFrameEvidence, renderDashboardCard, renderVisionRuntimeControls, renderVisionLiveFrameEvidence, renderVisionCardDetails, renderVisionInspectionFeed, renderVisionSegmentationPanels, renderVisionRuntimeHeaderActions, renderVisionActiveCamEjectionCheck, renderVisionUtmVerificationTabs, renderVisionCameraRuntimeSummary, renderVisionCameraHealthBoard, renderVisionRuntimeNodeFlow, renderVisionHandoffSignal, renderVisionEvidenceReviewBoard, dashboardList, renderVisionAgenticProgress, renderDashboardMetric, renderDashboardRows, renderVisionConfusionMatrix, renderMiniBarChart, visionRuntimeStatus, runtimeRows } = services;
+    const { visionScoreLabel } = services;
     function renderReport(report) {
       const visionReport = latestVisionReport(report);
       if (!visionReport || typeof visionReport !== "object") return "";
@@ -13,14 +14,14 @@
       const zoneItems = Object.entries(zones).map(([zoneId, zone]) => {
         const item = zone && typeof zone === "object" ? zone : {};
         const state = item.state || (item.specimen_present ? "present" : item.clear ? "clear" : "unknown");
-        return `${zoneId} · ${state} · conf=${renderRuntimeValue(item.confidence)}`;
+        return `${zoneId} · ${state} · ${visionScoreLabel(item)}`;
       });
       const signals = Array.isArray(visionReport.signal_board) ? visionReport.signal_board : Array.isArray(visionReport.agent_signals) ? visionReport.agent_signals : [];
-      const signalItems = signals.map((signal) => `${signal.signal || "signal"} · ${signal.status || "-"} · ${signal.zone_id || "-"} · conf=${renderRuntimeValue(signal.confidence)} · expires=${renderRuntimeValue(signal.expires_at)}${signal.blocking_reason ? ` · ${signal.blocking_reason}` : ""}`);
+      const signalItems = signals.map((signal) => `${signal.signal || "signal"} · ${signal.status || "-"} · ${signal.zone_id || "-"} · ${visionScoreLabel(signal)} · expires=${renderRuntimeValue(signal.expires_at)}${signal.blocking_reason ? ` · ${signal.blocking_reason}` : ""}`);
       const events = Array.isArray(visionReport.events) ? visionReport.events : [];
-      const eventItems = events.map((event) => `${event.event_type || "event"} · ${event.status || "-"} · conf=${renderRuntimeValue(event.confidence)}${event.blocking ? " · blocking" : ""}`);
+      const eventItems = events.map((event) => `${event.event_type || "event"} · ${event.status || "-"} · ${visionScoreLabel(event)}${event.blocking ? " · blocking" : ""}`);
       const detections = Array.isArray(visionReport.detections) ? visionReport.detections : [];
-      const detectionItems = detections.map((det) => `${det.label || "object"} · ${det.zone || "-"} · conf=${renderRuntimeValue(det.confidence)} · bbox=${renderRuntimeValue(det.bbox_xyxy || [])}`);
+      const detectionItems = detections.map((det) => `${det.label || "object"} · ${det.zone || "-"} · ${visionScoreLabel(det)} · bbox=${renderRuntimeValue(det.bbox_xyxy || [])}`);
       const artifacts = visionReport.artifacts || {};
       const safety = visionReport.safety_anomaly || {};
       const dataset = visionReport.dataset_ledger || {};
@@ -104,9 +105,9 @@
       const zones = visionReport.scene_map || visionReport.zones || {};
       const anomaly = visionReport.safety_anomaly || {};
       const calibrationRows = Array.isArray(calibration.line_chart) ? calibration.line_chart.map((item) => ({ label: item.x || "metric", value: item.value, tone: "info", meta: renderRuntimeValue(item.value, "-") })) : [];
-      const signalItems = signals.map((signal) => `${signal.signal || signal.name || "signal"} / ${signal.status || "unknown"} / conf=${renderRuntimeValue(signal.confidence)} / ttl=${renderRuntimeValue(signal.expires_at)}`);
+      const signalItems = signals.map((signal) => `${signal.signal || signal.name || "signal"} / ${signal.status || "unknown"} / ${visionScoreLabel(signal)} / ttl=${renderRuntimeValue(signal.expires_at)}`);
       const artifactRows = evidence.artifacts && typeof evidence.artifacts === "object" ? Object.entries(evidence.artifacts).map(([key, value]) => `${key} / ${renderRuntimeValue(value)}`) : [];
-      const liveFrameReady = Boolean(liveFrame.data_url) || ((visionRuntimeStatus() && visionRuntimeStatus().status) === "running");
+      const liveFrameReady = liveFrame.preview_state === "receiving";
       return `
         ${renderDashboardCard("Live Observation", `
           ${renderVisionRuntimeControls(liveFrame, liveProfile)}
@@ -118,16 +119,16 @@
             </div>
           `)}
         `, { liveSlot:"observation", span: 4, tone: liveFrameReady ? "success" : "warning", eyebrow: "camera frame", action: renderVisionRuntimeHeaderActions() })}
-        ${renderDashboardCard("Active Cam Ejection", renderVisionActiveCamEjectionCheck(screenReport, latestActiveCamArtifact(report), activeCamIntervention, utmScope.previews?.active_cam), { liveSlot:"active_cam", span: 4, tone: activeCamConfirmed ? "success" : "warning", eyebrow: "SPC confirmation" })}
+        ${report.state?.rs_workcell ? "" : renderDashboardCard("Active Cam Ejection", renderVisionActiveCamEjectionCheck(screenReport, latestActiveCamArtifact(report), activeCamIntervention, utmScope.previews?.active_cam), { liveSlot:"active_cam", span: 4, tone: activeCamConfirmed ? "success" : "warning", eyebrow: "SPC confirmation" })}
         ${renderDashboardCard("UTM Verification", utmVerificationBody, { liveSlot:"verification", checkpoint:"verification_"+selectedUtmVerification.index, span: 4, tone: selectedUtmVerification.confirmed ? "success" : "warning", eyebrow: selectedUtmVerification.title, action: renderVisionUtmVerificationTabs(utmScope, selectedUtmVerification.index), className: "ar-vis-utm-verification-card" })}
         ${renderDashboardCard("Camera / Runtime", `
           ${renderVisionCameraRuntimeSummary(screenReport, visionReport, liveFrame, liveProfile)}
           ${renderVisionCardDetails("Runtime graph details", `${renderVisionCameraHealthBoard(screenReport, visionReport, liveFrame, liveProfile)}${renderVisionRuntimeNodeFlow()}`)}
-        `, { span: 4, tone: (visionRuntimeStatus() && visionRuntimeStatus().status) === "running" ? "success" : "vision", eyebrow: "device bridge" })}
+        `, { span: 4, cardId:"camera", tone: (visionRuntimeStatus() && visionRuntimeStatus().status) === "running" ? "success" : "vision", eyebrow: "device bridge" })}
         ${renderDashboardCard("Handoff Signal", `
           ${renderVisionHandoffSignal(screenReport, packet)}
           ${renderVisionCardDetails("Evidence and signal details", `${renderVisionEvidenceReviewBoard(evidence, liveFrame, packet)}${dashboardList(signalItems, "No bounded vision signals recorded.", 5)}`)}
-        `, { span: 4, tone: /ready/i.test(String((screenReport.handoff_recommendations || {}).status || packet.status || "")) ? "success" : "warning", eyebrow: "bounded signal" })}
+        `, { span: 4, cardId:"handoff", tone: /ready/i.test(String((screenReport.handoff_recommendations || {}).status || packet.status || "")) ? "success" : "warning", eyebrow: "bounded signal" })}
         ${renderDashboardCard("Agentic Progress", `
           ${renderVisionAgenticProgress(screenReport, visionReport, packet, liveFrame)}
           ${renderVisionCardDetails("Quality and evidence details", `
@@ -161,7 +162,7 @@
           ${dashboardList(artifactRows, "No visual evidence artifacts recorded.", 6)}
           ${calibrationRows.length ? renderMiniBarChart(calibrationRows, { label: "vision calibration trend", compact: true, emptyText: "No calibration trend data recorded." }) : ""}
           `)}
-        `, { span: 4, tone: defectSummary.anomaly || !quality.transfer_ready ? "warning" : "success", eyebrow: "runtime steps" })}
+        `, { span: 4, cardId:"stages", tone: defectSummary.anomaly || !quality.transfer_ready ? "warning" : "success", eyebrow: "runtime steps" })}
       `;
     }
     function dispose() {}

@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from hashlib import sha256
 from uuid import uuid4
 import json
+from graphs.generated_adapter import GENERATED_MODULE_HANDLER_ID
 
 
 def fingerprint(value):
@@ -17,7 +18,7 @@ def graph_config_digest(graph):
 
 def module_binding(state, stage, graph, graph_digest, modules, owners):
     # Store digests for arbitrary module/specimen configuration; these may contain local details.
-    return {
+    binding = {
         "version": 1, "run_id": state.run_id, "experiment_id": state.experiment_id,
         "session_id": state.active_session_id, "stage": stage.value, "loop": state.loop_count,
         "mode": state.mode.value, "graph_id": graph.id, "graph_version": graph.version,
@@ -26,6 +27,23 @@ def module_binding(state, stage, graph, graph_digest, modules, owners):
         "objective_digest": fingerprint(state.current_experiment_objective),
         "setup_digest": fingerprint(state.run_metadata.get("experimental_setup_snapshot")),
     }
+    module = modules.get(stage.value, {})
+    if module.get("handler") == GENERATED_MODULE_HANDLER_ID and module.get("safety", {}).get("requires_human_approval"):
+        binding["generated_adapter"] = {
+            "node_id": graph.node_for_stage(stage.value), "module_id": module["id"],
+            "source_sha256": module["metadata"]["generated_adapter_sha256"],
+        }
+    return binding
+
+
+def generated_target_matches(gate, binding):
+    """Match the displayed review target to the compiled node and source."""
+    target = binding["generated_adapter"]
+    module_id = target["module_id"]
+    return (gate.get("source") == "module_gate" and gate.get("stage") == binding["stage"]
+            and gate.get("module_id") == module_id and gate.get("agent") == f"generated:{module_id}"
+            and gate.get("gate_key") == f"{binding['stage']}:loop-{binding['loop']}:{module_id}"
+            and (gate.get("binding") or {}).get("generated_adapter") == target)
 
 
 def pending_module_gate(binding, **details):

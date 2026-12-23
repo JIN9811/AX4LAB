@@ -61,7 +61,8 @@ class FakeUTMRuntimeManager:
             "graph_hash": self.graph_hash,
             "expected_graph": {"nodes": [{"id": "camera/usb_cam", "kind": "node"}], "edges": []},
             "actual_graph": {"nodes": [], "edges": []},
-            "diagnostics": {"ros2_available": True},
+            "diagnostics": {"ros2_available": True, "workspace_found": True,
+                            "script_found": True, "topic_seen": self.started},
         }
 
     def frame(self):
@@ -230,3 +231,90 @@ def test_utm_camera_probe_reuses_single_graph_snapshot(monkeypatch) -> None:
     assert probe["ok"] is True
     assert fake.probe_calls == 0
     assert fake.graph_calls == 1
+
+
+def test_camera_work_does_not_stall_live_updates(monkeypatch):
+    import asyncio
+    from threading import get_ident
+    from httpx import ASGITransport, AsyncClient
+
+    fake = FakeUTMRuntimeManager()
+    monkeypatch.setattr(app_main, "_utm_runtime_manager", fake)
+
+    async def invoke():
+        event_loop = get_ident()
+        observed = set()
+
+        def record(name, fn):
+            def check(*a, **k):
+                assert get_ident() != event_loop, f"{name} blocked the ASGI loop"
+                observed.add(name)
+                return fn(*a, **k)
+            return check
+
+        calls = {"start", "stop", "status", "probe", "graph", "frame", "cleanup_ports",
+                 "discover_camera_devices", "camera_config", "update_camera_config"}
+        for name in calls:
+            monkeypatch.setattr(fake, name, record(name, getattr(fake, name)))
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            for method, route in [("GET", "status"), ("POST","start"), ("POST","probe"),
+                                  ("POST","camera-config"), ("POST","camera/probe"),
+                                  ("POST","stop"), ("POST","camera/cleanup")]:
+                r = await client.request(method, "/api/equipment/utm-runtime/" + route, json={})
+                assert r.status_code == 200
+        assert observed == calls
+
+    asyncio.run(invoke())
+
+
+def test_camera_cleanup_cannot_overlap_camera_start_on_client_disconnect(monkeypatch):
+    import asyncio
+    from threading import Event
+    from httpx import ASGITransport, AsyncClient
+
+    fake = FakeUTMRuntimeManager()
+    monkeypatch.setattr(app_main, "_utm_runtime_manager", fake)
+    started, release, cleaned = Event(), Event(), Event()
+    order = []
+
+    def start():
+        started.set()
+        assert release.wait(timeout=4)
+        order.append("start finished")
+        return {"ok": True}
+
+    def cleanup():
+        order.append("cleanup")
+        cleaned.set()
+        return {"ok": True}
+
+    monkeypatch.setattr(fake, "start", start)
+    monkeypatch.setattr(fake, "cleanup_ports", cleanup)
+
+    async def invoke():
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            starting = asyncio.create_task(client.post("/api/equipment/utm-runtime/start"))
+            try:
+                assert await asyncio.to_thread(started.wait, 2)
+                starting.cancel()
+                await asyncio.gather(starting, return_exceptions=True)
+                clearing = asyncio.create_task(client.post("/api/equipment/utm-runtime/camera/cleanup"))
+                status = await asyncio.wait_for(client.get("/api/equipment/utm-runtime/status"), timeout=1)
+                assert status.status_code == 200
+                assert not await asyncio.to_thread(cleaned.wait, 0.1)
+            finally:
+                release.set()
+            assert (await clearing).status_code == 200
+            assert order == ["start finished", "cleanup"]
+
+    asyncio.run(invoke())
+
+
+def test_incomplete_runtime_probe_does_not_open_camera_or_overwrite_error(monkeypatch):
+    fake = FakeUTMRuntimeManager()
+    monkeypatch.setattr(app_main, "_utm_runtime_manager", fake)
+    monkeypatch.setattr(fake, "status", lambda: {"ok": False, "status": "error", "failure_code": "UTM_RUNTIME_INCOMPLETE"})
+    r = TestClient(app).post("/api/equipment/utm-runtime/camera/probe").json()
+    assert not r["ok"] and not r["runtime_probe"]["ok"]
+    assert r["runtime_probe"]["failure_code"] == "UTM_RUNTIME_INCOMPLETE"
+    assert not fake.direct_frame_calls and not fake.ros_frame_calls

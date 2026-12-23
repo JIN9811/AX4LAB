@@ -28,12 +28,19 @@ MODULES += ("app.equipment_tail_recovery",)
 
 def stage_cycle_driver(path):
     """Compile only the allowed method, never execute the controller module/class."""
-    import ast
     from app.controller import MainController
-    current = MainController._run_planning_cycle_series
-    tree = ast.parse(Path(path).read_text())
-    owner = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "MainController")
-    node = next(n for n in owner.body if isinstance(n, ast.AsyncFunctionDef) and n.name == current.__name__)
+    return _stage_design_method(path, MainController._run_planning_cycle_series)
+
+
+def _stage_design_method(path, current):
+    import ast
+    from app.control.design import DesignHandoff
+    tree = ast.parse(Path(path).read_bytes())
+    targets = [node for owner in tree.body if isinstance(owner, ast.ClassDef) and owner.name == DesignHandoff.__name__
+               for node in owner.body if isinstance(node, ast.AsyncFunctionDef) and node.name == current.__name__]
+    if len(targets) != 1 or getattr(DesignHandoff, current.__name__, None) is not current:
+        raise ValueError("Design method owner changed; restart required")
+    node = targets[0]
     if node.decorator_list:
         raise ValueError("Cycle driver decorators changed; restart required")
     module = ast.Module(body=[ast.ImportFrom(module="__future__", names=[ast.alias(name="annotations")], level=0), node], type_ignores=[])
@@ -143,7 +150,7 @@ async def reload_equipment_support(controller):
     assert_idle(controller)
     sources = supported_sources()
     root = runtime_source_root(controller)
-    checked_sources = {**sources, "app.controller:cycle_driver": root / "app/controller.py"}
+    checked_sources = {**sources, "app.controller:cycle_driver": root / "app/control/design.py"}
     digests = {name: hashlib.sha256(path.read_bytes()).hexdigest() for name, path in checked_sources.items()}
     driver, candidate = stage_cycle_driver(checked_sources["app.controller:cycle_driver"])
     checked = await asyncio.to_thread(subprocess.run, [sys.executable, "-m", "pytest",
@@ -250,23 +257,15 @@ async def reload_vision_ros_support(controller):
             staged.append((current, candidate))
     # Only the cycle-admission method is published, not other controller edits.
     from app.controller import MainController
-    path = root / "app/controller.py"
-    source = path.read_bytes()
-    digests[str(path)] = hashlib.sha256(source).hexdigest()
-    owner = next(n for n in ast.parse(source).body if isinstance(n, ast.ClassDef) and n.name == "MainController")
-    current = MainController._run_planning_design_stage
-    node = next(n for n in owner.body if isinstance(n, ast.AsyncFunctionDef) and n.name == current.__name__)
-    namespace = dict(current.__globals__)
-    tree = ast.Module(body=[ast.ImportFrom(module="__future__", names=[ast.alias(name="annotations")], level=0), node], type_ignores=[])
-    exec(compile(ast.fix_missing_locations(tree), str(path), "exec"), namespace)
-    candidate = namespace[current.__name__]
-    if inspect.signature(current) != inspect.signature(candidate) or current.__code__.co_freevars != candidate.__code__.co_freevars:
-        raise ValueError("Cycle admission signature changed")
-    staged.append((current, candidate))
+    path = root / "app/control/design.py"
+    digests[str(path)] = hashlib.sha256(path.read_bytes()).hexdigest()
+    staged.append(_stage_design_method(path, MainController._run_planning_design_stage))
     helper = root / "utils/vision_cycle_runtime.py"
     compile(helper.read_bytes(), str(helper), "exec")
     digests[str(helper)] = hashlib.sha256(helper.read_bytes()).hexdigest()
-    staged.append(stage_resume(root / "app/controller.py"))
+    resume_source = root / "app/controller.py"
+    digests[str(resume_source)] = hashlib.sha256(resume_source.read_bytes()).hexdigest()
+    staged.append(stage_resume(resume_source))
     helper = root / "app/vision_ros_recovery.py"
     compile(helper.read_bytes(), str(helper), "exec")
     digests[str(helper)] = hashlib.sha256(helper.read_bytes()).hexdigest()
@@ -380,10 +379,14 @@ def stage_printer_wait_timing(path):
     import ast
     from app.controller import MainController
     name = "_printer_completion_wait_timing"
-    current = MainController.__dict__[name].__func__
-    tree = ast.parse(Path(path).read_text())
-    owner = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "MainController")
-    node = next(node for node in owner.body if isinstance(node, ast.FunctionDef) and node.name == name)
+    from app.control.printer_wait import PrinterCompletion
+    current = MainController._printer_completion_wait_timing.__func__
+    tree = ast.parse(Path(path).read_bytes())
+    targets = [node for owner in tree.body if isinstance(owner, ast.ClassDef) and owner.name == PrinterCompletion.__name__
+               for node in owner.body if isinstance(node, ast.FunctionDef) and node.name == name]
+    if len(targets) != 1 or PrinterCompletion._printer_completion_wait_timing.__func__ is not current:
+        raise ValueError("Printer timing owner changed; restart required")
+    node = targets[0]
     if len(node.decorator_list) != 1 or not isinstance(node.decorator_list[0], ast.Name) or node.decorator_list[0].id != "classmethod":
         raise ValueError("Printer timing contract changed; restart required")
     node.decorator_list = []
@@ -404,7 +407,7 @@ async def reload_printer_wait_support(controller):
     import sys
     assert_printer_wait_inactive(controller)
     root = runtime_source_root(controller)
-    paths = {"app.controller:printer_wait_timing": root / "app/controller.py",
+    paths = {"app.controller:printer_wait_timing": root / "app/control/printer_wait.py",
              "utils.printer_wait_timing": root / "utils/printer_wait_timing.py"}
     digests = {name: hashlib.sha256(path.read_bytes()).hexdigest() for name, path in paths.items()}
     current, candidate = stage_printer_wait_timing(paths["app.controller:printer_wait_timing"])

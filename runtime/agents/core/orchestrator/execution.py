@@ -46,7 +46,8 @@ def orchestrator_execution_catalog(
         return OperationResult("next", {"mission_contract": build_mission_contract(state=state)})
 
     async def plan(state, ctx, scope, config):
-        return OperationResult("next", {"orchestration_plan": build_orchestration_plan(state=state)})
+        inputs = (context or {}).get("plan_inputs") or {}
+        return OperationResult("next", {"orchestration_plan": build_orchestration_plan(state=state, **inputs)})
 
     async def decide(state, ctx, scope, config):
         dispatch_context = context

@@ -96,7 +96,11 @@ try:
     from isaaclab.sensors import CameraCfg, ContactSensorCfg, FrameTransformerCfg
     from isaaclab.sensors.frame_transformer.frame_transformer_cfg import OffsetCfg
     from isaaclab.sim.schemas import schemas as sim_schemas
-    from isaaclab.sim.spawners.from_files.from_files import _spawn_from_usd_file
+    try:
+        from isaaclab.sim.spawners.from_files.from_files import spawn_from_usd_file as _spawn_from_usd_file
+    except ImportError:
+        # Isaac Lab 3.0 beta 2 uses the private name with the same call signature.
+        from isaaclab.sim.spawners.from_files.from_files import _spawn_from_usd_file
     from isaaclab.sim.utils import clone
     from isaaclab.utils.configclass import configclass
 except ImportError:
@@ -503,6 +507,10 @@ class RobotisOMXPhysicalSceneCfg(InteractiveSceneCfg):
         )
 
 
+# Isaac Lab 3.0 split the beta image function into RGB and depth terms.
+_TYPED_CAMERA_TERMS = mdp is not None and hasattr(mdp, "image_rgb") and hasattr(mdp, "image_depth")
+
+
 @configclass
 class RobotisOMXPhysicalObservationsCfg:
     if ObsTerm is not None:
@@ -516,14 +524,22 @@ class RobotisOMXPhysicalObservationsCfg:
             eef_quat = ObsTerm(func=physical_observations.eef_quat)
             eef_pose = ObsTerm(func=physical_observations.eef_pose)
             object_pose = ObsTerm(func=physical_observations.object_pose)
-            top_rgb = ObsTerm(func=mdp.image, params={"sensor_cfg": SceneEntityCfg("top_cam"), "data_type": "rgb", "normalize": False})
-            top_depth = ObsTerm(func=mdp.image, params={"sensor_cfg": SceneEntityCfg("top_cam"), "data_type": "depth", "normalize": False})
-            front_rgb = ObsTerm(func=mdp.image, params={"sensor_cfg": SceneEntityCfg("front_cam"), "data_type": "rgb", "normalize": False})
-            front_depth = ObsTerm(func=mdp.image, params={"sensor_cfg": SceneEntityCfg("front_cam"), "data_type": "depth", "normalize": False})
-            right_rgb = ObsTerm(func=mdp.image, params={"sensor_cfg": SceneEntityCfg("right_cam"), "data_type": "rgb", "normalize": False})
-            right_depth = ObsTerm(func=mdp.image, params={"sensor_cfg": SceneEntityCfg("right_cam"), "data_type": "depth", "normalize": False})
-            wrist_rgb = ObsTerm(func=mdp.image, params={"sensor_cfg": SceneEntityCfg("wrist_cam"), "data_type": "rgb", "normalize": False})
-            wrist_depth = ObsTerm(func=mdp.image, params={"sensor_cfg": SceneEntityCfg("wrist_cam"), "data_type": "depth", "normalize": False})
+            top_rgb = ObsTerm(func=mdp.image_rgb if _TYPED_CAMERA_TERMS else mdp.image,
+                                params={"sensor_cfg": SceneEntityCfg("top_cam"), "data_type": "rgb", "normalize": False})
+            top_depth = ObsTerm(func=mdp.image_depth if _TYPED_CAMERA_TERMS else mdp.image,
+                                params={"sensor_cfg": SceneEntityCfg("top_cam"), "data_type": "depth", "normalize": False})
+            front_rgb = ObsTerm(func=mdp.image_rgb if _TYPED_CAMERA_TERMS else mdp.image,
+                                params={"sensor_cfg": SceneEntityCfg("front_cam"), "data_type": "rgb", "normalize": False})
+            front_depth = ObsTerm(func=mdp.image_depth if _TYPED_CAMERA_TERMS else mdp.image,
+                                params={"sensor_cfg": SceneEntityCfg("front_cam"), "data_type": "depth", "normalize": False})
+            right_rgb = ObsTerm(func=mdp.image_rgb if _TYPED_CAMERA_TERMS else mdp.image,
+                                params={"sensor_cfg": SceneEntityCfg("right_cam"), "data_type": "rgb", "normalize": False})
+            right_depth = ObsTerm(func=mdp.image_depth if _TYPED_CAMERA_TERMS else mdp.image,
+                                params={"sensor_cfg": SceneEntityCfg("right_cam"), "data_type": "depth", "normalize": False})
+            wrist_rgb = ObsTerm(func=mdp.image_rgb if _TYPED_CAMERA_TERMS else mdp.image,
+                                params={"sensor_cfg": SceneEntityCfg("wrist_cam"), "data_type": "rgb", "normalize": False})
+            wrist_depth = ObsTerm(func=mdp.image_depth if _TYPED_CAMERA_TERMS else mdp.image,
+                                params={"sensor_cfg": SceneEntityCfg("wrist_cam"), "data_type": "depth", "normalize": False})
 
             def __post_init__(self) -> None:
                 self.enable_corruption = False

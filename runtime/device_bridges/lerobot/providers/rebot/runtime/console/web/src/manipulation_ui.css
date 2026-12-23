@@ -1,0 +1,72 @@
+/* Shared AX4LAB workspace tokens. The console and workcell ship a local copy
+   for standalone operation without an AX4LAB web server. */
+:root {
+  color-scheme: light;
+  --ax-font: Inter, "Segoe UI", system-ui, sans-serif;
+  --ax-bg: #f3f6fc;
+  --ax-panel: #fff;
+  --ax-soft: #f7f9fd;
+  --ax-line: #d9e1ef;
+  --ax-control: #c4d0e4;
+  --ax-ink: #101d35;
+  --ax-muted: #50627d;
+  --ax-action: #184ac9;
+  --ax-hover: #1436b3;
+  --ax-selected: #eaf1ff;
+  --ax-active-line: #99b7fe;
+  --ax-focus: #2461ee;
+  --ax-ok: #107047;
+  --ax-ok-bg: #e9f7f0;
+  --ax-warn: #8c4a05;
+  --ax-warn-bg: #fff6e6;
+  --ax-warn-line: #efcf96;
+  --ax-error: #af2836;
+  --ax-error-bg: #fff1f2;
+  --ax-error-line: #edb4ba;
+  --ax-radius: 12px;
+  --ax-control-radius: 7px;
+  --ax-shadow: 0 2px 6px rgb(26 52 100 / 4%);
+}
+body {
+  background: var(--ax-bg);
+  color: var(--ax-ink);
+  font-family: var(--ax-font);
+  font-variant-numeric: tabular-nums;
+}
+button, input, select, textarea { font-family: inherit; accent-color: var(--ax-action); }
+:where(button, input, select, textarea, a, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--ax-focus);
+  outline-offset: 2px;
+}
+.ax-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--ax-panel);
+  padding: 5px;
+}
+.ax-tabs :is(a, button) {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 7px;
+  min-height: 36px;
+  border: 1px solid transparent;
+  border-radius: var(--ax-control-radius);
+  padding: 6px 12px;
+  font: 600 13px/1.35 var(--ax-font);
+  color: var(--ax-muted);
+  background: transparent;
+  text-decoration: none;
+  box-shadow: none;
+  cursor: pointer;
+}
+.ax-tabs :is(a, button):hover { background: var(--ax-soft); color: var(--ax-hover); }
+.ax-tabs :is([aria-selected=true], [aria-current=page], button.active) {
+  background: var(--ax-selected);
+  color: var(--ax-hover);
+  border-color: var(--ax-active-line);
+}
+@media (pointer: coarse) {
+  .ax-tabs :is(a, button) { min-height: 42px; }
+}

@@ -32,7 +32,7 @@ class OrchestrationGraph:
     def __init__(self, graph_config_path: str | Path | None = None) -> None:
         self.graph_config_path = graph_config_path
 
-    def next_stage(self, current: Stage, guardian_decision: str = "continue") -> Stage:
+    def next_stage(self, current: Stage, guardian_decision: str | None = None) -> Stage:
         """Compute next stage through the configured graph transition table."""
         return default_next_stage(
             current=current,

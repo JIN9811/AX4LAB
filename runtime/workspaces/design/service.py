@@ -352,8 +352,9 @@ class DesignService:
             stl = self.artifact(job_id, 'stl')
             expected = self.job(job_id)['receipt']['artifacts']['stl']['sha256']
             # Binary STL: header plus 50 bytes per triangle. Bound the ray index.
-            if stl.stat().st_size > 84 + 50 * 4_000_000:
-                raise DesignError('invalid_request', 'Thickness sampling supports up to 4 million triangles')
+            from mcp_tools.mesh_quality import PRINTABILITY_FACE_LIMIT
+            if stl.stat().st_size > 84 + 50 * PRINTABILITY_FACE_LIMIT:
+                raise DesignError('invalid_request', f'Thickness sampling supports up to {PRINTABILITY_FACE_LIMIT:,} triangles')
             submit = self.executor.submit if self.executor is not None else compute_submit
             try:
                 future, _ = submit('geometry.wall_sample',

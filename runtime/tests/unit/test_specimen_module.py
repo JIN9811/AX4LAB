@@ -177,7 +177,7 @@ async def test_uncertain_or_repeated_fabrication_never_replays_and_is_archived(t
 async def test_deterministic_specimen_matches_complete_result_state_and_tool_payload_golden(tmp_path, monkeypatch):
     """Catch changed result fields, owner side effects, or any fabrication tool argument.
 
-    The checked-in synthetic baseline is data from the pre-migration owner.
+    The checked-in baseline uses fixed synthetic tool responses and a real file digest.
     This test never reads Git history, duplicates an old owner, or rewrites it.
     """
     from copy import deepcopy
@@ -195,6 +195,15 @@ async def test_deterministic_specimen_matches_complete_result_state_and_tool_pay
     class SyntheticTools:
         def call(self, name, payload):
             calls.append({"tool": name, "payload": deepcopy(payload)})
+            if name == "geometry.generate_metamaterial_stl":
+                # The owner hashes the actual STL bytes before the handoff.
+                import struct
+                path = Path(fixture["tool_responses"][name]["stl_path"])
+                path.parent.mkdir(parents=True, exist_ok=True)
+                a, b, c, d = (0, 0, 0), (2, 0, 0), (0, 2, 0), (0, 0, 2)
+                triangles = [(a, c, b), (a, b, d), (a, d, c), (b, c, d)]
+                path.write_bytes(bytes(80) + struct.pack("<I", 4) + b"".join(
+                    struct.pack("<12fH", 0, 0, 0, *u, *v, *w, 0) for u, v, w in triangles))
             return deepcopy(fixture["tool_responses"][name])
 
     class Clock(datetime):

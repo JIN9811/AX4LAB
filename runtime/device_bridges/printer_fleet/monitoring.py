@@ -37,8 +37,12 @@ class MqttMonitor:
         self.condition = threading.Condition()
         self.report = {}
         self.received = 0.0
+        self.state_received = 0.0
         self.received_at = ""
         self.connected = False
+        self.connection_epoch = None
+        self.park_observation = None
+        self.park_watch = None
         self.closed = False
         self.last_access = time.monotonic()
         self.stop = threading.Event()
@@ -65,9 +69,13 @@ class MqttMonitor:
         code = int(getattr(reason_code, "value", reason_code))
         with self.condition:
             self.connected = code == 0
+            self.connection_epoch = uuid.uuid4().hex if self.connected else None
+            self.park_observation = None
+            self.park_watch = None
             # Never combine a pre-disconnect job with a new connection's deltas.
             self.report = {}
             self.received = 0.0
+            self.state_received = 0.0
             self.condition.notify_all()
         if code == 0:
             client.subscribe(self.topic, qos=0)
@@ -83,6 +91,7 @@ class MqttMonitor:
     def _on_disconnect(self, *args):
         with self.condition:
             self.connected = False
+            self.park_observation = None
             self.condition.notify_all()
 
     def _on_message(self, client, userdata, msg):
@@ -95,8 +104,43 @@ class MqttMonitor:
         if not isinstance(delta, dict) or not isinstance(delta.get("print"), dict):
             return
         with self.condition:
+            data = delta["print"]
+            # A new task or a break in continuous observation ends the previous idle interval.
+            if self.park_observation is not None:
+                before = self.report.get("print", {})
+                if (data.get("command") in ("project_file", "gcode_line")
+                        or time.monotonic() - self.received > self.MAX_AGE
+                        or any(k in data and data[k] != before.get(k) for k in
+                               ("task_id", "subtask_id", "subtask_name", "gcode_state", "home_flag",
+                                "door_open", "door_status", "mc_print_error_code", "print_error"))):
+                    self.park_observation = None
+            watch = self.park_watch
+            if data.get("command") == "project_file":
+                # Never merge a command response with telemetry from another job.
+                if watch and str(data.get("sequence_id")) == watch["sequence_id"]:
+                    if (watch.get("received_at") or data.get("result") != "FAIL"
+                            or data.get("subtask_name") != watch["subtask_name"]
+                            or str(data.get("reason")) != "2705004002"
+                            or any(data.get(k) not in (None, "", 0, "0")
+                                   for k in ("task_id", "job_id", "lan_task_id", "subtask_id"))
+                            or data.get("gcode_state")):
+                        self.park_watch = None
+                    else:
+                        watch.update(error="2705004002", received_at=datetime.now(timezone.utc).isoformat())
+                    self.condition.notify_all()
+                return
+            if watch:
+                before = self.report.get("print", {})
+                if (data.get("subtask_name") == watch["subtask_name"]
+                        or data.get("gcode_state") not in (None, "IDLE", "FINISH", "FINISHED")
+                        or any(k in data and data[k] != before.get(k) for k in ("task_id", "subtask_name"))
+                        or any(k in data and data[k] not in (0, "0")
+                               for k in ("queue_total", "queue_number", "queue_sts"))):
+                    self.park_watch = None
             _merge(self.report, delta)
             self.received = time.monotonic()
+            if delta["print"].get("gcode_state"):
+                self.state_received = self.received
             self.received_at = datetime.now(timezone.utc).isoformat()
             self.condition.notify_all()
 
@@ -104,14 +148,15 @@ class MqttMonitor:
         deadline = time.monotonic() + max(0.0, timeout_sec)
         with self.condition:
             self.last_access = time.monotonic()
-            previous = self.received if force_refresh else -1.0
+            previous = self.state_received if force_refresh else -1.0
             if force_refresh and self.connected:
                 self._request()
             while True:
                 age = time.monotonic() - self.received if self.received else float("inf")
-                if not self.closed and self.connected and age <= self.MAX_AGE and self.received > previous:
+                if not self.closed and self.connected and age <= self.MAX_AGE and self.state_received > previous:
                     return {"ok": True, "report": copy.deepcopy(self.report), "topic": self.topic,
                             "received_at": self.received_at, "cache_status": "live_subscription",
+                            "state_age_sec": time.monotonic() - self.state_received if self.state_received else None,
                             "cache_age_sec": round(age, 3)}
                 remaining = deadline - time.monotonic()
                 if remaining <= 0 or self.closed:
@@ -143,14 +188,73 @@ _mqtt_lock = threading.Lock()
 _mqtt_monitors = {}
 
 
+def cached_planning_connections():
+    """Inspect existing subscriptions without refreshing, waiting or extending their lifetime."""
+    with _mqtt_lock:
+        monitors = tuple(_mqtt_monitors.values())
+    rows = []
+    for monitor in monitors:
+        with monitor.condition:
+            age = time.monotonic() - monitor.received
+            if (monitor.closed or not monitor.connected or not monitor.connection_epoch or not monitor.received
+                    or not 0 <= age <= monitor.MAX_AGE):
+                continue
+            rows.append({"binding": monitor.connection_epoch, "device": "bambu", "channels": ["print"]})
+    return rows
+
+
+def _monitor_key(config, connection):
+    return (connection["host"], connection["serial"], connection["username"],
+            hashlib.sha256(connection["access_code"].encode()).hexdigest(),
+            config.port, config.report_topic_template, config.request_topic_template)
+
+
+def park_monitor(config, connection):
+    """Locate the current printer subscription without starting a connection."""
+    with _mqtt_lock:
+        return _mqtt_monitors.get(_monitor_key(config, connection))
+
+
+def watch_park_reply(config, command, **connection):
+    """Observe a single unique park command on the already-open status connection."""
+    with _mqtt_lock:
+        monitor = _mqtt_monitors.get(_monitor_key(config, connection))
+    name = command.get("subtask_name")
+    sequence = command.get("sequence_id")
+    if (not monitor or not isinstance(name, str) or not isinstance(sequence, str)
+            or not sequence.isdecimal() or not re.fullmatch(r"[0-9a-f]{32}\.lower-bed", name)):
+        return None
+    watch = dict(sequence_id=sequence, subtask_name=name)
+    with monitor.condition:
+        if monitor.closed or not monitor.connected:
+            return None
+        monitor.park_watch = watch
+
+    def finish(*, wait_for_denial=False):
+        with monitor.condition:
+            # The independent status probe can win the race with the report
+            # subscription. Only a matching controller fault merits a short
+            # drain. Never wait for successful motion or infer a denial.
+            if wait_for_denial:
+                monitor.condition.wait_for(
+                    lambda: (monitor.park_watch is not watch or not monitor.connected
+                             or monitor.closed or bool(watch.get("received_at"))),
+                    timeout=1.0,
+                )
+            if monitor.park_watch is watch:
+                monitor.park_watch = None
+                if monitor.connected and not monitor.closed and watch.get("received_at"):
+                    return dict(watch)
+        return None
+    return finish
+
+
 def read_mqtt_monitor(mqtt, config, *, timeout_sec, force_refresh=False, **connection):
     if mqtt is None:
         return {"ok": False, "failure_code": "PAHO_MQTT_NOT_INSTALLED"}
     if not all(connection.get(key) for key in ("host", "serial", "access_code")):
         return {"ok": False, "failure_code": "BAMBU_MQTT_CONNECTION_INFO_INCOMPLETE"}
-    key = (connection["host"], connection["serial"], connection["username"],
-           hashlib.sha256(connection["access_code"].encode()).hexdigest(),
-           config.port, config.report_topic_template, config.request_topic_template)
+    key = _monitor_key(config, connection)
     with _mqtt_lock:
         for old_key, item in list(_mqtt_monitors.items()):
             if item.closed or (old_key[:2] == key[:2] and old_key != key):
@@ -347,6 +451,8 @@ def shared_video(command, timeout_sec):
 
 
 def close_monitors():
+    from .artifact_delivery import close_deliveries
+    close_deliveries()
     with _mqtt_lock:
         for monitor in _mqtt_monitors.values():
             monitor.close()

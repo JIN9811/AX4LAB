@@ -15,6 +15,10 @@ source_of_truth:
   - runtime/agents/core/orchestrator/structure.py
   - runtime/agents/execution_graph.py
   - runtime/app/controller.py
+  - runtime/app/routes/live_planning.py
+  - runtime/app/control/dialogue.py
+  - runtime/app/control/setup.py
+  - runtime/app/control/loop_tail.py
   - runtime/app/main.py
   - runtime/app/planning_setup.py
   - runtime/app/planning_dialogue.py
@@ -245,11 +249,11 @@ evidence.
 
 ### GUI Screen Reference
 
-![orchestrator agent report at 1920 × 1080](../../docs/gui/assets/screenshots/2026-09-29/live-orchestrator.png)
+![ORC contract, decision register, handoff graph and Experimental Setup](../../docs/gui/assets/screenshots/2026-12-22/live-orchestrator.png)
 
-Mission contract and decision register. The selected ORC report is independent of the active stage shown in the top strip.
-Captured on 2026-09-29 at 1920 × 1080; private values are redacted.
-See the [GUI structure guide](../runtime/gui/visual_structure.md) for shared navigation,
+The retained TEST report shows the contract, decision register and input gates. Selecting ORC leaves the actual stage unchanged. For a new study, use **Chat → ORC**, then check **Review setup and route**. In the ORC report, choose **Hide** to see **Experimental Setup**. Review the schedule, fixed or optimized design and any proposed changes. See [planning a campaign](../../docs/tutorials/user_manual.en.md#chat-campaign), [versioned setups](../../docs/tutorials/user_manual.en.md#setup-versions) and [operator follow-ups](../../docs/tutorials/user_manual.en.md#follow-up).
+
+Captured on 22 December 2026 at 1920 × 1080 from a retained simulation. See the [GUI structure guide](../runtime/gui/visual_structure.md) for shared navigation,
 capture conditions and the distinction between report selection and execution.
 
 ### Research conversation and incremental Setup

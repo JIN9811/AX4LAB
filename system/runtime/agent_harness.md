@@ -30,6 +30,13 @@ source_of_truth:
   - runtime/app/bootstrap.py
   - runtime/app/controller.py
   - runtime/app/main.py
+  - runtime/app/routes/run_control.py
+  - runtime/app/control/contracts.py
+  - runtime/app/control/safety.py
+  - runtime/app/safe_hot_reload.py
+  - runtime/app/run_recovery.py
+  - runtime/orchestrator/stage_admission.py
+  - runtime/policies/guardian_gate.py
   - runtime/backends/endpoint_routes.py
   - runtime/backends/llm_lease.py
   - runtime/backends/vllm_client.py
@@ -70,6 +77,21 @@ outer graph stage, a model call, equipment permissions, or a background
 experiment.
 
 ## Source of Truth
+
+| Change | Owner | Invariant |
+|---|---|---|
+| HTTP surface | [Composition](../../runtime/app/main.py) → [run routes](../../runtime/app/routes/run_control.py) | Mount handlers on the existing app in dispatch order. Route imports must not start a runtime or open a device. |
+| Session | [Controller](../../runtime/app/controller.py) → [admission](../../runtime/app/control/contracts.py) and [stop/recovery](../../runtime/app/control/safety.py) | Controller capabilities share one session, locks and pending handoff. They do not own separate queues. |
+| Stage execution | [Run loop](../../runtime/orchestrator/langgraph_runtime.py) → [stage admission](../../runtime/orchestrator/stage_admission.py), [module steps](../../runtime/orchestrator/module_steps.py), [artifacts](../../runtime/orchestrator/stage_artifacts.py) | Validate the current run and approval before execution. Artifact publication is not approval. |
+| Safety decision | [Guardian gate](../../runtime/policies/guardian_gate.py) → [signals](../../runtime/policies/guardian_signals.py), [filters](../../runtime/policies/guardian_filters.py), [risk](../../runtime/policies/guardian_risk.py), [response](../../runtime/policies/guardian_response.py) | Collect and classify evidence separately from dispatch. Only the gate returns the final decision. |
+
+For a structural release, restart the idle service. The restricted
+[hot reload](../../runtime/app/safe_hot_reload.py) path stages individual methods
+from [DesignHandoff](../../runtime/app/control/design.py) and
+[PrinterCompletion](../../runtime/app/control/printer_wait.py); `resume` still belongs
+to the controller. [Guardian recovery](../../runtime/app/run_recovery.py) checks
+the policy files together with the gate before reloading them. Neither operation
+grants an approval or restarts a device job.
 
 - [Design module declaration](../../runtime/graphs/modules/design/module.yaml)
   and [configuration schema](../../runtime/graphs/schema.py) define the installed
@@ -179,6 +201,37 @@ task records. Its node statuses continue to come from real graph-node events.
 
 ## Interfaces and Schemas
 
+### Installed extensions
+
+1. Export an `AgentModule` from `agents/<id>/module.py`. Its `OwnerContract`
+   selects metadata and state fields to fingerprint across queuing. Use
+   `evidence` for derived inputs and a pure `validate_result` returning a
+   boolean for additional result checks. Pre-steps and internal steps resolve
+   the actual handler; top-level stages retain their built-in policy.
+2. For a new native proposal, declare a flat Pydantic model with
+   `extra="forbid"` in `native_inputs`. Offer its field names at the decision
+   checkpoint and enable the tool in the installed module settings. The
+   model receives the typed schema, not a permission to dispatch. Reserve
+   `reason` and `evidence_refs` for the envelope.
+3. A trusted `BridgeModule.install` returns bindings without opening devices.
+   All names must match the declared tools and be unique. A read binding
+   needs an explicit owner and graph allowlist. A device binding also needs
+   canonical workcell resource keys, a trusted approval lookup returning a
+   unique receipt ID bound to this request, and a verifier matching evidence
+   to that receipt and request. Never derive a grant from a client flag.
+4. The module proxy runs Guardian before dispatch. An intent consumes the
+   receipt in the shared SQLite store. Only an affirmative terminal response
+   verified by the installed adapter and accepted by the post-action gate
+   releases resources. The executing agent must own the declared tool; an
+   internal step never inherits a parent ID as authority. Resources borrowed
+   from the matching running step return to that step. A timeout or failed
+   verification requires reconciliation; there is no generic unlock. These
+   bindings are for synchronous commands, not a background job submission.
+
+See `tests/unit/test_installed_harness.py` and `test_installed_bridge.py`
+for isolated examples. Restart after installing reviewed Python code.
+Imported packages cannot supply a Python factory.
+
 ### Module configuration
 
 Merge these fields into the existing Design module declaration; do not replace
@@ -240,11 +293,11 @@ values, evidence, scope and acceptance before dispatch.
 
 | Owner | Native decision boundary |
 |---|---|
-| Orchestrator | Context/availability inspection, setup proposals, owner review, handoff or defer |
+| Orchestrator | Inspect availability, propose setup and workcell scheduling, request owner review, hand off or defer |
 | Specimen | Inspect fabrication evidence, execute the existing fabrication path, or return |
 | Vision | Select verification; separately accept current visual evidence or return |
-| Manipulation | Select the configured rollout/replay/pick-place proposal; separately review results |
-| Equipment | Select a frozen workflow, terminal outcome or eligible recovery proposal |
+| Manipulation | Propose preparation of reviewed RS services or a saved task, configured rollout, replay or pick-place action; review results separately |
+| Equipment | Select the configured program or a frozen workflow, review outcomes, or propose eligible screen actions and recovery |
 | Analysis | Choose existing processing, acceptance or hold options; no model-authored metrics |
 | Knowledge | Scoped evidence/retrieval/note/context choices; separately scoped source curation |
 | BO | Inspect diagnostics, retrieve context, run the configured optimizer, accept or return |
@@ -255,6 +308,14 @@ creating Design-style child tasks. The pin/budget boundary covers inference only
 fabrication, robot and equipment execution stay outside it. Existing owner
 artifacts retain their decision records. Manipulation's dotted execution IDs
 use explicit native aliases; the aliases do not expose arbitrary drivers.
+
+For a standalone workcell proposal, `propose_workcell_schedule` offers only
+the reviewed pickup stations and the permitted printer counts (one or two).
+The server checks the revision again after inference and validates the queue.
+The result is not a reservation, startup permission or a print request.
+The equipment program chooser accepts a preconfigured program, not arbitrary
+instructions. Screen actions still require current observations and worker
+verification. An invalid native response is not retried as a text command.
 
 Module contexts require matching owner configuration. Standalone setup,
 source-curation and recovery contexts load the installed owner's declaration

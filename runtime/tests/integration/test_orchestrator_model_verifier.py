@@ -157,13 +157,23 @@ async def test_json_fence_never_relaxes_intake_authority(payload):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mode", ["test", "live"])
-async def test_natural_start_reaches_original_missing_input_admission(tmp_path, mode):
+async def test_natural_start_collects_missing_inputs_without_running_owners(tmp_path, mode):
     from scripts.orchestrator_decision_fixtures import exercise_intake_effect
     from scripts.verify_orchestrator_setup import controller_for
     from orchestrator.state import Mode
-    async def forbidden(*args, **kwargs):
-        pytest.fail("Missing required inputs must hold before another model/owner call")
-    ctx = SimpleNamespace(complete=forbidden, active_backend="controlled")
+    calls = []
+
+    async def collect(task, prompt, **kwargs):
+        packet = json.loads(prompt)
+        calls.append((task, packet["operation"]))
+        assert packet["semantic_intent"] == "start_run"
+        assert "goal" in packet["admission_status"]["missing_inputs"]
+        return SimpleNamespace(model="controlled", raw={}, text=json.dumps({
+            "action": "collect", "answer": "실험 목표와 시편 재료를 알려 주세요.",
+            "updates": [], "language": "ko",
+        }))
+
+    ctx = SimpleNamespace(complete=collect, active_backend="controlled")
     controller = controller_for(ctx, tmp_path)
     controller._state.mode = Mode(mode)
     controller.planning_snapshot()
@@ -172,7 +182,13 @@ async def test_natural_start_reaches_original_missing_input_admission(tmp_path, 
         {"intent": "start_run", "reason": "Actual new experiment request", "pending_id": None}, {})
     assert result["effect"] == "START"
     assert result["expectation_met"]
-    assert any(e.get("type") == "planning_design_inputs_required" for e in controller.recent_events())
+    assert result["admission"] == "awaiting_research_inputs"
+    assert result["captured_classification_reused"]
+    assert calls == [("orchestrator_plan", "research_conversation")]
+    assert controller._planning_pending_request()["purpose"] == "provide_inputs"
+    assert controller._run_task is None
+    assert not controller._planning_handoff_active()
+    assert not controller._state.current_experiment_spec
     assert controller._state.mode.value == mode
 
 
@@ -188,6 +204,7 @@ async def test_decision_probe_has_real_scoped_checkpoint_effect(tmp_path, case, 
     async def complete(task, prompt, **kwargs):
         assert kwargs.get("timeout_s") is None, "Verifier must inherit the registered provider budget"
         request = json.loads(prompt)
+        assert "boundary:result" in request["evidence"]
         tool = choices.pop(0)
         return SimpleNamespace(model="controlled-fixture", text=json.dumps({"tool": tool,
             "arguments": {"candidate": "bo"} if tool == "prepare_handoff" else {"condition": "Wait for required owner evidence"},
@@ -219,7 +236,8 @@ async def test_decision_probe_proposes_only_declared_next_run_draft(tmp_path, ca
             block_id, block = next(iter(request["context"]["setup_blocks"].items()))
             setup = request["evidence"]["chat:request"]["setup"]
             space = next(b for b in setup["blocks"] if b["block_id"] == block_id)["draft_values"]["bo.parameter_space"]
-            space.update(cell_size_mm=[7, 8], relative_density=[.3, .4])
+            assert "wall_thickness_mm" in space and "relative_density" not in space
+            space.update(cell_size_mm=[7, 8], wall_thickness_mm=[.7, .9])
             choice = {"tool": "propose_setup_change", "arguments": {"block_id": block_id,
                 "revision": block["revision"], "changes": {"bo.parameter_space": space}}}
         else:

@@ -22,6 +22,9 @@ source_of_truth:
   - runtime/reporting/bo_visualization_artifacts.py
   - runtime/graphs/modules/bo/module.yaml
   - runtime/app/main.py
+  - runtime/app/routes/bo_runs.py
+  - runtime/app/routes/bo_settings.py
+  - runtime/app/control/visualization.py
   - runtime/objectives/authoring.py
   - runtime/objectives/service.py
 last_verified: 2026-09-29
@@ -381,17 +384,15 @@ See [Loop Artifact Archiving](../runtime/loop_artifact_archiving.md).
 
 ### GUI Screen Reference
 
-![BO objective workspace at 1920 × 1080](../../docs/gui/assets/screenshots/2026-09-29/bo.png)
+![BO objective compiler and metric registry](../../docs/gui/assets/screenshots/2026-12-22/bo.png)
 
-The separate BO workspace edits and inspects versioned objectives. The selected
-saved objective in this screenshot is not proof that it is bound to the live run.
-The Live report below instead displays run-bound optimization evidence.
+Use `/bo` to inspect objective settings. Compare them with the admitted objective, units and direction in **Live → BO**.
 
-![bo agent report at 1920 × 1080](../../docs/gui/assets/screenshots/2026-09-29/live-bo.png)
+![BO final assessment with 20 simulated measurements, posterior and initial-design plot](../../docs/gui/assets/screenshots/2026-12-22/live-bo.png)
 
-Objective, posterior and LHS cards are separate. The captured posterior is step 15 with 15 measured observations; the LHS panel shows six designed and measured initial points. Their history controls are independent.
-Captured on 2026-09-29 at 1920 × 1080; private values are redacted.
-See the [GUI structure guide](../runtime/gui/visual_structure.md) for shared navigation,
+This TEST run started with a supplied specimen. Design generated 19 further geometries, seven from Latin hypercube sampling (LHS) and twelve from BoTorch. The report has 20 simulated measurements. Check the selected observation, candidate source and training decision before attributing a point to BO. The initial-design and posterior plots have independent histories. See the [campaign walkthrough](../../docs/tutorials/user_manual.en.md#chat-campaign).
+
+Captured on 22 December 2026 at 1920 × 1080 from a retained simulation. See the [GUI structure guide](../runtime/gui/visual_structure.md) for shared navigation,
 capture conditions and the distinction between report selection and execution.
 
 Live Posterior and Initial Design / LHS have independent previous/next arrows

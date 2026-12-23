@@ -30,8 +30,11 @@ def test_positional_dependency_contract_is_preserved():
         "run_root", "logging_config", "system_config", "runtime_profile", "paths"]
     ctx = AgentContext(None, None, None, None, None, None, None)
     assert ctx.paths is None
-    assert fields(AgentContext)[-2].name == "knowledge_principal"
-    assert fields(AgentContext)[-1].name == "paths"
+    # Positional dependencies retain their original slot when new optional
+    # services are appended. The two newer services follow paths.
+    assert [item.name for item in fields(AgentContext)][22:26] == [
+        "knowledge_principal", "paths", "harness_coordinator", "owner_current_state"]
+    assert ctx.harness_coordinator is None and ctx.owner_current_state is None
 
 
 def test_specimen_preparation_yields_selected_run_directory_without_geometry(disposable_paths, tmp_path):
@@ -344,7 +347,10 @@ def split_bridge_runtime(disposable_paths, tmp_path, monkeypatch):
     from backends.mock_llm import MockLLMBackend
     paths = replace(disposable_paths, repository_root=tmp_path / "legacy-volume/repository",
                     runtime_root=tmp_path / "source-volume/runtime")
-    configs = {"system": {"system": {}}, "models": {}, "devices": {"devices": {}}, "lerobot": {}}
+    # Keep the model routes present when isolating storage roots. A missing
+    # endpoint now correctly prevents boot before bridge paths are evaluated.
+    models = bootstrap._load_configs(disposable_paths)["models"]
+    configs = {"system": {"system": {}}, "models": models, "devices": {"devices": {}}, "lerobot": {}}
     monkeypatch.setattr(bootstrap, "_load_configs", lambda paths: configs)
     monkeypatch.setattr(bootstrap, "_build_backend", lambda *a, **kw: MockLLMBackend())
     return paths, configs
@@ -440,6 +446,11 @@ def test_changed_mixed_bridge_arguments_keep_legacy_storage_base(split_bridge_ru
     registry = controller._deps.agent_context.tools
     equipment = registry.resource("equipment.bridge").config
     lerobot = registry.resource("lerobot.bridge").config
+    # The selected printer is bound when the tool is called, and a later
+    # selection must not be hidden by an eagerly constructed manager.
+    assert "printer" not in captured
+    monkeypatch.setattr(printer_tools.PrinterDeviceBridgeManager, "health", lambda self, payload: {"ok": True})
+    assert registry.call("device.health", {"mode": "test"})["ok"]
     actual = {
         "utm_log": captured["utm"].config.log_dir,
         "utm_memory": captured["utm"].config.camera_config.memory_path,

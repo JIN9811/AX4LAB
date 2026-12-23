@@ -6,6 +6,7 @@ from copy import deepcopy
 from datetime import datetime, timezone
 import base64
 import hashlib
+from heapq import nsmallest
 import json
 import os
 from pathlib import Path
@@ -737,6 +738,28 @@ class EquipmentSkillRegistry:
         if not package_dir.is_dir():
             raise SkillContractError("Skill version not found")
         return _read_json(package_dir / "recording.json")
+
+    def discovery_manifests(self, scan_limit: int) -> tuple[list[dict[str, Any]], bool]:
+        """Read bounded selection evidence; a partial catalogue never implies absence."""
+        manifests = []
+        complete = True
+        paths = nsmallest(scan_limit + 1, self.root.glob("*/*/manifest.json"))
+        for index, path in enumerate(paths):
+            if index >= scan_limit:
+                return manifests, False
+            try:
+                if path.stat().st_size > 2_000_000:
+                    complete = False
+                    continue
+                item = _read_json(path)
+                if self._package_dir(item.get("skill_id"), item.get("version")) != path.parent:
+                    complete = False
+                    continue
+                manifests.append({key: item.get(key) for key in
+                                  ("skill_id", "version", "name", "target_profile", "lifecycle", "enabled")})
+            except (OSError, SkillContractError):
+                complete = False
+        return manifests, complete
 
     def list(self) -> list[dict[str, Any]]:
         items: list[dict[str, Any]] = []

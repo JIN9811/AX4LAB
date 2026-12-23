@@ -36,8 +36,7 @@
       "pi05_hf_home": "../model cache/huggingface-pi05"
     },
     "slicer": {
-      "bambu_studio_executable": "C:\\Program Files\\Bambu Studio\\bambu-studio.exe",
-      "prusa_slicer_executable": "/usr/bin/prusa-slicer"
+      "bambu_studio_executable": "C:\\Program Files\\Bambu Studio\\bambu-studio.exe"
     },
     "isaac": {
       "lab_root": "../external/IsaacLab",

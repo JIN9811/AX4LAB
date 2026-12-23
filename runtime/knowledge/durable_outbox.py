@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from knowledge.audit_ledger import LedgerReceipt
+from knowledge.graph_storage import fsync_directory, serialized, write_json_atomic
 
 
 @dataclass(frozen=True)
@@ -41,7 +41,7 @@ class OutboxItem:
 
 
 class DurableOutbox:
-    _STATES = ("pending", "acknowledged", "dead_letter")
+    _STATES = ("acknowledged", "dead_letter", "pending")
 
     def __init__(self, root: Path, *, max_attempts: int = 5) -> None:
         if max_attempts < 1:
@@ -51,6 +51,7 @@ class DurableOutbox:
         for state in self._STATES:
             (self.root / state).mkdir(parents=True, exist_ok=True)
 
+    @serialized(lambda self: self.root / ".outbox.lock")
     def enqueue(self, event: dict[str, Any], ledger_receipt: LedgerReceipt) -> OutboxItem:
         event_id = str(event.get("event_id") or "")
         if not event_id:
@@ -71,9 +72,11 @@ class DurableOutbox:
         self._write_atomic(self._path("pending", item_id), item)
         return item
 
+    @serialized(lambda self: self.root / ".outbox.lock")
     def pending(self) -> list[OutboxItem]:
-        return self._list_state("pending")
+        return [self._read(path) for path in self._pending_paths()]
 
+    @serialized(lambda self: self.root / ".outbox.lock")
     def acknowledge(self, item_id: str, sync_receipt: dict[str, Any]) -> OutboxItem:
         item = self._load_required("pending", item_id)
         event_id = str(item.event.get("event_id") or "")
@@ -89,6 +92,7 @@ class DurableOutbox:
         self._move(item_id, "pending", "acknowledged", updated)
         return updated
 
+    @serialized(lambda self: self.root / ".outbox.lock")
     def record_failure(self, item_id: str, error: BaseException | str) -> OutboxItem:
         item = self._load_required("pending", item_id)
         attempts = item.attempts + 1
@@ -106,11 +110,30 @@ class DurableOutbox:
             self._write_atomic(self._path("pending", item_id), updated)
         return updated
 
+    @serialized(lambda self: self.root / ".outbox.lock")
     def stats(self) -> dict[str, int]:
+        self._pending_paths()
         return {state: len(list((self.root / state).glob("*.json"))) for state in self._STATES}
 
-    def _list_state(self, state: str) -> list[OutboxItem]:
-        return [self._read(path) for path in sorted((self.root / state).glob("*.json"))]
+    def _pending_paths(self) -> list[Path]:
+        pending = []
+        for path in sorted((self.root / "pending").glob("*.json")):
+            terminal = self._terminal(path.stem)
+            if terminal is None:
+                pending.append(path)
+            else:
+                path.unlink()
+        return pending
+
+    def _terminal(self, item_id: str) -> OutboxItem | None:
+        for state in ("acknowledged", "dead_letter"):
+            path = self._path(state, item_id)
+            if path.exists():
+                item = self._read(path)
+                if item.item_id != item_id or item.state != state:
+                    raise ValueError("Invalid terminal outbox receipt")
+                return item
+        return None
 
     def _find(self, item_id: str) -> OutboxItem | None:
         for state in self._STATES:
@@ -121,30 +144,26 @@ class DurableOutbox:
 
     def _load_required(self, state: str, item_id: str) -> OutboxItem:
         path = self._path(state, item_id)
-        if not path.exists():
+        if not path.exists() or (state == "pending" and self._terminal(item_id) is not None):
             raise FileNotFoundError(f"outbox item not found: {item_id}")
         return self._read(path)
 
     def _move(self, item_id: str, source: str, target: str, item: OutboxItem) -> None:
         source_path = self._path(source, item_id)
-        self._write_atomic(source_path, item)
         target_path = self._path(target, item_id)
-        os.replace(source_path, target_path)
-        _fsync_directory(source_path.parent)
-        _fsync_directory(target_path.parent)
+        # Persist the terminal receipt first. Readers reconcile a leftover pending
+        # copy if the process exits before unlinking it.
+        self._write_atomic(target_path, item)
+        source_path.unlink()
+        fsync_directory(source_path.parent)
 
-    def _write_atomic(self, path: Path, item: OutboxItem) -> None:
-        temp_path = path.with_suffix(f".{os.getpid()}.tmp")
-        payload = item.as_dict()
-        with temp_path.open("w", encoding="utf-8") as handle:
-            json.dump(payload, handle, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
-            handle.write("\n")
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(temp_path, path)
-        _fsync_directory(path.parent)
+    @staticmethod
+    def _write_atomic(path: Path, item: OutboxItem) -> None:
+        write_json_atomic(path, item.as_dict())
 
     def _path(self, state: str, item_id: str) -> Path:
+        if Path(item_id).name != item_id or not item_id:
+            raise ValueError("Invalid outbox item id")
         if state not in self._STATES:
             raise ValueError(f"unknown outbox state: {state}")
         return self.root / state / f"{item_id}.json"
@@ -160,11 +179,3 @@ class DurableOutbox:
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
-
-
-def _fsync_directory(path: Path) -> None:
-    descriptor = os.open(path, os.O_RDONLY)
-    try:
-        os.fsync(descriptor)
-    finally:
-        os.close(descriptor)

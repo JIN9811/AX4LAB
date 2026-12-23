@@ -17,7 +17,7 @@ Dependencies:
 Modification guide:
 - Safe places to edit: payload schema and validation thresholds
 - Risky places to edit: tool names and required output keys
-- Related files: mcp_tools/printer_tools.py, device_bridges/prusa_bridge.py
+- Related files: mcp_tools/printer_tools.py, device_bridges/printer_fleet/bridge.py
 """
 
 from __future__ import annotations
@@ -164,7 +164,7 @@ class SpecimenMakingAgent(BaseAgent):
             return "physical_print"
         if any(token in text for token in ("virtual", "가상", "bridge", "브릿지", "브리지")):
             return "virtual_bridge"
-        if any(token in text for token in ("installed", "real", "prusa", "printer", "설치", "실제", "프린터")):
+        if any(token in text for token in ("installed", "real", "printer", "설치", "실제", "프린터")):
             return "installed_printer"
         return ""
 
@@ -257,12 +257,12 @@ class SpecimenMakingAgent(BaseAgent):
                 "violations": [],
             },
             "printer": {"ok": True, "status": "virtual_bridge_degraded", "transport": "virtual"},
-            "prusalink": {"ok": True, "status": "virtual_ack", "transport": "virtual"},
+            "printer_transport": {"ok": True, "status": "virtual_ack", "transport": "virtual"},
             "print_result": {"ok": True, "status": "dry_run", "start_immediately": False},
             "ejection_result": {"ok": True, "status": "disabled"},
             "step_trace": [
-                {"step": "PRUSASLICER_LAUNCH", "status": "degraded", "detail": failure_code},
-                {"step": "VIRTUAL_PRUSALINK_BOUNDARY", "status": "ok"},
+                {"step": "SLICER_LAUNCH", "status": "degraded", "detail": failure_code},
+                {"step": "VIRTUAL_BRIDGE_BOUNDARY", "status": "ok"},
                 {"step": "DOWNSTREAM_HANDOFF", "status": "ok"},
             ],
         }
@@ -323,11 +323,11 @@ class SpecimenMakingAgent(BaseAgent):
         return "warn"
 
     @staticmethod
-    def _storage_gate_status(printer: dict[str, Any], prusalink: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    def _storage_gate_status(printer: dict[str, Any], printer_transport: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         storage = printer.get("storage") if isinstance(printer.get("storage"), dict) else {}
         evidence = {
-            "selected_storage": prusalink.get("storage"),
-            "transport": prusalink.get("transport"),
+            "selected_storage": printer_transport.get("storage"),
+            "transport": printer_transport.get("transport"),
             "storage": storage,
         }
         if not storage:
@@ -376,7 +376,7 @@ class SpecimenMakingAgent(BaseAgent):
                 self._gate("execution_gate", "blocked", {"request_type": request_type}, "operator_input_required"),
             ],
             "monitoring_plan": {
-                "observe_prusalink_status": False,
+                "observe_printer_transport_status": False,
                 "observe_transfer_idle": False,
                 "observe_camera_after_print": True,
                 "layerwise_monitoring_available": False,
@@ -428,7 +428,7 @@ class SpecimenMakingAgent(BaseAgent):
         duration_evidence = slicer_duration_evidence(tool_result)
         gcode_validation = self._dict_value(tool_result.get("gcode_validation"))
         printer = self._dict_value(tool_result.get("printer"))
-        prusalink = self._dict_value(tool_result.get("prusalink"))
+        printer_transport = self._dict_value(tool_result.get("printer_transport"))
         print_result = self._dict_value(tool_result.get("print_result"))
         ejection_result = self._dict_value(tool_result.get("ejection_result"))
         selected_printer = self._dict_value(tool_result.get("selected_printer"))
@@ -513,6 +513,14 @@ class SpecimenMakingAgent(BaseAgent):
             "failure_code": ejection_result.get("failure_code"),
             "policy_source": "3dp_gui_or_experiment_spec",
         }
+        if print_result.get("post_print_action"):
+            ejection_policy.update(
+                requested=print_result["post_print_action"] == "auto_eject",
+                post_print_action=print_result["post_print_action"],
+                ejection_bed_c=print_result.get("ejection_bed_c"),
+                park_z_mm=print_result.get("park_z_mm"),
+                policy_source="print_result",
+            )
         bambu_autoejection_readiness = self._dict_value(
             spec.get("bambu_autoejection_readiness"),
             printer_payload.get("bambu_autoejection_readiness"),
@@ -533,7 +541,7 @@ class SpecimenMakingAgent(BaseAgent):
             "duration_evidence": duration_evidence,
             "slicer_command": settings.get("resolved_command", []),
         }
-        storage_status, storage_evidence = self._storage_gate_status(printer, prusalink)
+        storage_status, storage_evidence = self._storage_gate_status(printer, printer_transport)
         upload = self._dict_value(tool_result.get("upload"))
         checks = self._dict_value(preprint_gate.get("checks"))
         if (tool_result.get("provider") == "bambulab_x2d" and storage_status == "warn"
@@ -623,7 +631,7 @@ class SpecimenMakingAgent(BaseAgent):
         elif physical_intent and physical_printer_path:
             outcome_status = "ready_for_vision"
             location = "printer_bed"
-        elif printer_path == "virtual_prusalink" or str(tool_result.get("mode", "")).startswith("test"):
+        elif printer_path == "virtual_bridge" or str(tool_result.get("mode", "")).startswith("test"):
             outcome_status = "virtual_finished"
             location = "virtual_bridge"
         elif physical_intent:
@@ -632,6 +640,18 @@ class SpecimenMakingAgent(BaseAgent):
         else:
             outcome_status = "ready_for_vision"
             location = "printer_bed" if state.mode == Mode.LIVE else "virtual_bridge"
+        # The lower-bed policy leaves the part in place. A non-requested eject is
+        # neither failed work nor a passed inspection in the quality score.
+        if (ejection_status == "not_requested" and ejection_policy["requested"] is False
+                and not (ejection_request.get("enabled") or ejection_request.get("allow_ejection") or spec.get("allow_ejection"))
+                and autoejection.get("enabled") is False and autoejection.get("requested") is False
+                and autoejection.get("post_print_action") != "auto_eject"
+                and ejection_result.get("actuation_performed") is False and not ejection_result.get("failure_code")
+                and ejection_result.get("ok", True) is True and not ejection_result.get("error")):
+            quality_gates = [g for g in quality_gates if g["gate"] != "ejection"]
+        if spec.get("existing_specimen") is True:
+            quality_gates = [g for g in quality_gates if g["gate"] not in
+                             {"geometry", "mesh", "manufacturability", "slicer"}]
         passed = sum(1 for gate in quality_gates if gate.get("status") == "pass")
         blocked_or_failed = [gate for gate in quality_gates if gate.get("status") in {"blocked", "fail"}]
         quality_score = round(passed / max(len(quality_gates), 1), 4)
@@ -657,8 +677,8 @@ class SpecimenMakingAgent(BaseAgent):
             "process_plan": process_plan,
             "quality_gates": quality_gates,
             "monitoring_plan": {
-                "observe_prusalink_status": bool(prusalink or printer),
-                "observe_printer_bridge_status": bool(prusalink or printer or selected_printer or device_screen),
+                "observe_printer_transport_status": bool(printer_transport or printer),
+                "observe_printer_bridge_status": bool(printer_transport or printer or selected_printer or device_screen),
                 "observe_transfer_idle": bool(print_result.get("transfer_wait")),
                 "observe_camera_after_print": True,
                 "active_cam_verification_required": bool(location in {"a4_workspace", "robot_workspace", "ejection_basket", "3dp_output_area"}),
@@ -1091,7 +1111,7 @@ class SpecimenMakingAgent(BaseAgent):
             "Specimen Making Agent가 테스트 프린터 경로 선택을 기다립니다.\n\n"
             "- 가상 브릿지: 선택된 3DP bridge의 slicing/upload/start boundary를 가상 통신으로 검증합니다.\n"
             "- 설치 프린터: 실제 STL을 slicing한 뒤 출력 구간을 제거한 ejection-only project file 하나만 active printer로 전송해 실행합니다.\n"
-            "- 실제 출력: 테스트 모드에서 생성한 시편을 active printer bridge로 실제 slicing/upload/start 및 출력 경로까지 실행하고, 출력 G-code 끝에 autoejection tail을 붙입니다. 기본 profile은 Bambu Lab X2D이며, Prusa MK4S는 명시 선택 시만 사용합니다.\n\n"
+            "- 실제 출력: 테스트 모드에서 생성한 시편을 active printer bridge로 실제 slicing/upload/start 및 출력 경로까지 실행하고, 출력 G-code 끝에 autoejection tail을 붙입니다. 승인된 프린터 프로필을 사용합니다.\n\n"
             "답변은 `가상 브릿지`, `설치 프린터`, `실제 출력` 중 하나로 보내주세요."
         )
         fabrication_report = self._build_pending_fabrication_report(
@@ -1182,11 +1202,121 @@ class SpecimenMakingAgent(BaseAgent):
         from utils.compute_pool import run_tool_steps_async
         return await run_tool_steps_async(self._prepare_fabrication_steps(state, ctx), ctx.tools, state)
 
+    @classmethod
+    def reviewed_inputs(cls, state, spec, *, workcell=None):
+        from device_bridges.printer_fleet.bridge import printer_run_inputs
+        reviewed = printer_run_inputs(state)
+        from experiments import support_free
+        supplied = spec.get("existing_specimen") is True
+        reviewed_bed = bool(reviewed and reviewed[3].get("post_print_action") == "lower_bed")
+        if workcell is None and support_free.active(state):
+            if not reviewed_bed or supplied:
+                raise ValueError(support_free.ERROR)
+            support_free.validate(state, spec, reviewed[1], preparing=True)
+        if supplied:
+            if (state.mode != Mode.LIVE or not reviewed or reviewed[0] != state.run_id or reviewed[2]
+                    or reviewed[3] not in ({"post_print_action":"lower_bed"},
+                                           {"post_print_action":"lower_bed", "ejection_bed_c":40})):
+                raise ValueError("Confirm Lower Bed for this run only, without print overrides")
+            if workcell is not None:
+                plan = workcell.get("schedule") or {}
+                routes = plan.get("routes") or []
+                if (workcell.get("existing_specimen") is not True or workcell.get("size") != spec.get("specimen_size_mm")
+                        or plan.get("limit") != 1 or plan.get("width") != 1 or len(routes) != 1
+                        or routes[0].get("task") != workcell.get("mtc_task") or not workcell.get("mtc_task")
+                        or not plan.get("removal") or not workcell.get("cas_scale")
+                        or (workcell.get("qm100t_trial") or {}).get("confirmed") is not True):
+                    raise ValueError("Review the single supplied specimen, scale, transfer, compression and removal")
+            else:
+                from experiments.removal import authorized
+                receipt = spec.get("workcell_transfer_review") or {}
+                route = spec.get("fabrication_route") or {}
+                if (not authorized(state) or not spec.get("qm100t_trial") or not spec.get("cas_scale")
+                        or not spec.get("mtc_task") or receipt.get("task") != spec["mtc_task"]
+                        or receipt.get("run_id") != state.run_id or receipt.get("specimen_id") != spec.get("specimen_id")
+                        or receipt.get("size") != spec.get("specimen_size_mm") or route.get("printer") != reviewed[1]
+                        or route.get("task") != spec["mtc_task"] or spec != state.current_experiment_spec):
+                    raise ValueError("Supplied specimen workcell review is missing or stale")
+        if not reviewed:
+            return spec
+        _, target, profile, finish = reviewed
+        schedule = (workcell or {}).get("schedule") or {}
+        routes = schedule.get("routes", [])
+        paired = schedule.get("paired_selection")
+        if paired:
+            if (profile or supplied or not reviewed_bed or spec.get("printer_selection") != paired
+                    or (workcell.get(support_free.KEY) or {}).get("printer") != target
+                    or finish not in ({"post_print_action": "lower_bed"},
+                                      {"post_print_action": "lower_bed", "ejection_bed_c": 40})
+                    or not all(support_free.admitted(workcell, route["printer"]) for route in routes)):
+                raise ValueError("Review the same printer pair without a single-printer override")
+        for values in (spec, spec.get("constraints") or {}):
+            selection = values.get("printer_selection") or {}
+            request = values.get("print") or {}
+            ejection = values.get("ejection") or {}
+            route = values.get("fabrication_route") or {}
+            pinned = [values.get("printer_profile_id"), request.get("printer_profile_id"),
+                      route.get("printer")]
+            if paired and any(pinned):
+                raise ValueError("A fixed printer conflicts with the reviewed pair")
+            if not paired:
+                pinned.extend(r.get("printer") for r in routes)
+            if selection.get("policy") != "auto":
+                pinned.append(selection.get("active_profile_id"))
+            if (any(key and key != target for key in pinned)
+                    or target not in selection.get("allowed_profile_ids", [target])):
+                raise ValueError("The reviewed printer conflicts with the approved printer or pickup route")
+            if not finish:
+                continue
+            flow = (values.get("test_mode_profile") or {}).get("printer_flow") or {}
+            no_body = (cls._normalize_printer_test_path(values.get("printer_test_path") or
+                        values.get("test_printer_path")) == "installed_printer" or flow.get("print_body") == "skip"
+                        or any(v.get("use_ejection_only_project_file") for v in (values, request, ejection)))
+            auto = finish.get("post_print_action") == "auto_eject"
+            if no_body and (not auto or finish.get("ejection_bed_c") != 40):
+                raise ValueError("Ejection-only paths cannot use a heated or retained finish")
+            if auto and (flow.get("auto_ejection") is False or ejection.get("enabled") is False
+                         or ejection.get("allow_ejection") is False):
+                raise ValueError("The approved plan disallows automatic ejection")
+            if not auto and not supplied and (routes or route or values.get("mtc_task") or values.get("workcell_transfer_review")):
+                if not reviewed_bed or not (support_free.admitted(workcell, target) if workcell is not None
+                                            else support_free.active(state)):
+                    raise ValueError("A retained specimen requires a new pickup review")
+                if any(ejection.get(key) for key in ("enabled", "allow_ejection")) or request.get("allow_ejection"):
+                    raise ValueError("The reviewed bed pickup conflicts with ejection")
+                if workcell is not None:
+                    spec = support_free.apply_controls(spec, workcell)
+        if paired:
+            return spec
+        return {**spec, **profile, "printer_profile_id": target}
+
     def _prepare_fabrication_steps(self, state: OrchestratorState, ctx: AgentContext):
         """Resolve the request and retain the existing geometry/manufacturing gates."""
-        spec = dict(state.current_experiment_spec or {})
+        from device_bridges.printer_fleet.bridge import printer_run_inputs
+        spec = self.reviewed_inputs(state, dict(state.current_experiment_spec or {}))
+        reviewed_printer = printer_run_inputs(state)
         candidate = str(spec.get("candidate_id", "cand-unknown"))
         specimen_id = str(spec.get("specimen_id", f"specimen-{candidate}"))
+        if spec.get("existing_specimen") is True:
+            # The reference STL belongs to DSN. It must not influence printer
+            # assignment, enter a slicer or supply any manufacturing defaults.
+            positioning = {key: value for key, value in spec.items() if key not in {
+                "geometry_request", "geometry_result", "geometry_receipt", "geometry_preview",
+                "stl_path", "preview_image_path", "printing_requirements", "material",
+                "printer_profile", "nozzle_diameter_mm", "slicer_profile_hint", "layer_height_mm",
+            }}
+            # Use the same LAN artifact transport as the installed-printer path.
+            # A successful FTPS write does not imply the firmware can open file:///.
+            printer_payload = dict(existing_specimen=True, prefer_http_artifact=True,
+                experiment_spec=positioning, printer_profile_id=spec["printer_profile_id"],
+                cycle=state.loop_count, run_id=state.run_id, experiment_id=state.experiment_id,
+                specimen_id=specimen_id, candidate_id=candidate, runtime_mode="live",
+                print=dict(start_immediately=True, physical_intent=True, confirm_physical_print=True),
+                ejection=dict(enabled=False, allow_ejection=False))
+            return self._prepare_evaluation(state, ctx, spec, reviewed_printer, candidate, specimen_id,
+                printer_payload, "live", False, False, "", {}, {}, {}, {"mesh_status":"not_applicable"},
+                {"manufacturability_status":"not_applicable"}, {"handoff_status":"existing_specimen"},
+                False, False)
         if "geometry_request" not in spec:
             from workspaces.design.profile_reference import profile_reference
             contract = state.run_metadata.get("orchestrator_design_contract") or {}
@@ -1265,6 +1395,15 @@ class SpecimenMakingAgent(BaseAgent):
             "output_dir": str(output_dir),
             "output_format": "stl",
         }
+        if spec.get("gyroid_parameterization") == "wall_cell_v1":
+            geometry_payload["gyroid_parameterization"] = "wall_cell_v1"
+            from workspaces.design.campaign import CANDIDATE, TOKEN
+            if CANDIDATE in spec and TOKEN not in spec and not (
+                    state.mode == Mode.TEST and state.run_metadata.get("test_design_preset")):
+                raise ValueError("A planned candidate requires its published receipt before fabrication")
+            for key in ("boundary_cleanup", TOKEN, CANDIDATE):
+                if key in spec:
+                    geometry_payload[key] = spec[key]
         for optional_key in ("tpms_surface", "tpms_thickness", "tpms_resolution"):
             if optional_key in spec and spec[optional_key] not in (None, "", []):
                 geometry_payload[optional_key] = spec[optional_key]
@@ -1339,7 +1478,9 @@ class SpecimenMakingAgent(BaseAgent):
                           "candidate_id":candidate,"fabrication_report":report,
                           "manufacturability":manufacturability_result}})
 
+        from experiments.support_free import adopt_campaign
         from utils.printing_requirements import initial_requirements
+        adopt_campaign(state, spec, geometry_result)
         spec["printing_requirements"] = manufacturability_result.get("printing_requirements") or initial_requirements(geometry_result["stl_path"])
         state.current_experiment_spec = spec
         handoff_result = yield (
@@ -1360,6 +1501,7 @@ class SpecimenMakingAgent(BaseAgent):
 
         printer_runtime_mode = "test" if live_gui_test_spec else state.mode.value
         printer_payload = {
+            "cycle": state.loop_count, "printer_profile_id": spec.get("printer_profile_id"),
             "run_id": state.run_id,
             "specimen_placement": spec.get("specimen_placement"),
             "experiment_id": state.experiment_id,
@@ -1435,6 +1577,15 @@ class SpecimenMakingAgent(BaseAgent):
                 )
                 printer_payload["ejection"] = ejection_request
 
+        return self._prepare_evaluation(state, ctx, spec, reviewed_printer, candidate, specimen_id,
+            printer_payload, printer_runtime_mode, printer_preflight_only, live_gui_test_spec, printer_test_path,
+            constraints, geometry_payload, geometry_result, mesh_result, manufacturability_result,
+            handoff_result, top_cap_enabled, bottom_cap_enabled)
+
+    def _prepare_evaluation(self, state, ctx, spec, reviewed_printer, candidate, specimen_id,
+                            printer_payload, printer_runtime_mode, printer_preflight_only, live_gui_test_spec,
+                            printer_test_path, constraints, geometry_payload, geometry_result, mesh_result,
+                            manufacturability_result, handoff_result, top_cap_enabled, bottom_cap_enabled):
         tool_event_callback = getattr(ctx, "on_tool_event", None)
         if callable(tool_event_callback):
             loop = asyncio.get_running_loop()
@@ -1489,6 +1640,12 @@ class SpecimenMakingAgent(BaseAgent):
                 "printer_test_path": printer_test_path,
             },
         }
+        if spec.get("existing_specimen") is True:
+            # ExperimentRuntime merges both layers before printer admission.
+            evaluation_payload["candidate"]["experiment_spec"] = printer_payload["experiment_spec"]
+            evaluation_payload["objective"].update(objective_id=f"position-{specimen_id}",
+                name="Existing specimen intake", description="Lower the bed for a pre-staged specimen. The transfer task observes the pickup location.",
+                metric_name="bed_positioning", tags=["specimen", "printer", "existing_specimen"])
         # Bind the spec that produced the command before the graph exposes
         # preparation to an observer. JSON types matter (e.g. seed 1 vs true).
         owner = current_task_context()
@@ -1504,6 +1661,7 @@ class SpecimenMakingAgent(BaseAgent):
             "geometry_result": geometry_result, "mesh_result": mesh_result,
             "manufacturability_result": manufacturability_result, "handoff_result": handoff_result,
             "printer_payload": printer_payload, "evaluation_payload": evaluation_payload,
+            "reviewed_printer": reviewed_printer,
             "printer_runtime_mode": printer_runtime_mode, "live_gui_test_spec": live_gui_test_spec,
             "printer_test_path": printer_test_path, "top_cap_enabled": top_cap_enabled,
             "bottom_cap_enabled": bottom_cap_enabled, "geometry_payload": geometry_payload,
@@ -1523,8 +1681,10 @@ class SpecimenMakingAgent(BaseAgent):
         async def execute_fabrication():
             owner = current_task_context()
             try:
-                call = asyncio.to_thread(ctx.tools.call, "experiment.evaluate", evaluation_payload)
-                result = await owner.wait_for_tool(call, effectful=True) if owner else await call
+                from device_bridges.printer_fleet.bridge import printer_run_scope
+                with printer_run_scope(state, prepared.get("reviewed_printer")):
+                    call = asyncio.to_thread(ctx.tools.call, "experiment.evaluate", evaluation_payload)
+                    result = await owner.wait_for_tool(call, effectful=True) if owner else await call
                 bridge = result.get("bridge_result") or result
                 started = bridge.get("print_result") or {}
                 if (result.get("ok") and bridge.get("status") == "PRINT_STARTED"
@@ -1559,6 +1719,27 @@ class SpecimenMakingAgent(BaseAgent):
                                       "specimen_id": prepared["specimen_id"], "specimen_decision": specimen_decision}},
         )
 
+    @staticmethod
+    def _printer_not_dispatched(state, specimen_id, evaluation, response):
+        """Distinguish a local FIFO entry from a device task without inferring a no-send."""
+        job = evaluation.get("job")
+        if job is None and response.get("dispatched") is False:
+            return True  # ExperimentRuntime refused the request before calling the tool.
+        receipt = response.get("dispatch_receipt") or {}
+        assignment = response.get("device_assignment") or {}
+        action = assignment.get("action") or {}
+        return (
+            receipt.get("not_dispatched") is True and receipt.get("task_id") is None
+            and response.get("ok") is False and response.get("status") == "blocked"
+            and response.get("will_publish") is False and response.get("start_enabled") is False
+            and not response.get("print_result") and not response.get("dispatched")
+            and action.get("run_id") == state.run_id and action.get("cycle") == state.loop_count
+            and action.get("specimen_id") == specimen_id
+            and isinstance(job, dict) and job == response.get("job")
+            and job.get("tool") == "printer.prepare" and job.get("status") == "blocked"
+            and job.get("device") == assignment.get("resource")
+        )
+
     def _finalize_fabrication(self, state, prepared, decision):
         """Project the completed callback response without replaying fabrication."""
         spec = prepared["spec"]
@@ -1579,6 +1760,33 @@ class SpecimenMakingAgent(BaseAgent):
         experiment_response = decision["experiment_response"]
         protocol_note = str(specimen_decision.get("reason") or specimen_decision.get("failure_code", ""))[:220]
         response = experiment_response.get("bridge_result") if isinstance(experiment_response.get("bridge_result"), dict) else experiment_response
+
+        # A pre-dispatch refusal has no device job to monitor or specimen to
+        # hand off. Never infer this from missing post-publish telemetry.
+        if (
+            experiment_response.get("status") == "blocked"
+            and experiment_response.get("ok") is False
+            and response.get("published") is False
+            and self._printer_not_dispatched(state, specimen_id, experiment_response, response)
+            and response.get("failure_code")
+            and response["failure_code"] == experiment_response.get("failure_code")
+        ):
+            reason = response["failure_code"]
+            return AgentResult(
+                success=False,
+                summary=f"Printer request blocked before dispatch ({reason})",
+                data={
+                    "specimen_decision": specimen_decision,
+                    "failure_code": reason,
+                    "specimen_result": {
+                        "ok": False, "status": "blocked", "failure_code": reason,
+                        "run_id": state.run_id, "loop_id": state.loop_count,
+                        "candidate_id": candidate, "specimen_id": specimen_id,
+                        "printer_path": printer_test_path, "printer_prepare_status": "not_dispatched",
+                        "tool_result": response, "experiment_evaluation": experiment_response,
+                    },
+                },
+            )
 
         fabrication_report = self._build_fabrication_report(
             state=state,
@@ -1628,6 +1836,7 @@ class SpecimenMakingAgent(BaseAgent):
             printer_preflight = None
 
         specimen_result = {
+            "device_assignment": response.get("device_assignment"),
             "specimen_decision": specimen_decision,
             "run_id": state.run_id,
             "loop_id": state.loop_count,
@@ -1636,7 +1845,8 @@ class SpecimenMakingAgent(BaseAgent):
             "experiment_evaluation": experiment_response,
             "candidate_id": candidate,
             "specimen_id": specimen_id,
-            "geometry_status": "generated",
+            "geometry_status": "supplied" if spec.get("existing_specimen") is True else "generated",
+            **({"existing_specimen": True} if spec.get("existing_specimen") is True else {}),
             "mesh_status": str(mesh_result.get("mesh_status", "pass")),
             "manufacturability_status": str(manufacturability_result.get("manufacturability_status", "pass")),
             "handoff_status": str(handoff_result.get("handoff_status", "ready")),
@@ -1651,7 +1861,10 @@ class SpecimenMakingAgent(BaseAgent):
             "operator_actions": response.get("operator_actions") or printer_runtime.get("operator_actions", []),
             "autoejection": response.get("autoejection") or response.get("autoejection_gate") or printer_runtime.get("autoejection", {}),
             "autoejection_handoff": response.get("autoejection_handoff") or response.get("handoff") or printer_runtime.get("autoejection_handoff", {}),
+            **({"design_workspace_receipt": geometry_result["geometry_receipt"]}
+               if geometry_payload.get("gyroid_parameterization") == "wall_cell_v1" and "geometry_receipt" in geometry_result else {}),
             "stl_path": geometry_result.get("stl_path"),
+            **({"original_stl_path": geometry_result["original_stl_path"]} if geometry_result.get("original_stl_path") else {}),
             "sliced_path": response.get("sliced_path"),
             "preview_image_path": geometry_result.get("preview_image_path"),
             "viewer_capture_path": geometry_result.get("viewer_capture_path") or geometry_result.get("capture_image_path"),
@@ -1673,7 +1886,7 @@ class SpecimenMakingAgent(BaseAgent):
             "slicer_result": response.get("slicer_result", {}),
             "gcode_validation": response.get("gcode_validation", {}),
             "printer": response.get("printer", {}),
-            "prusalink": response.get("prusalink", {}),
+            "printer_transport": response.get("printer_transport", {}),
             "print_result": response.get("print_result", {}),
             "ejection_result": response.get("ejection_result", {}),
             "step_trace": response.get("step_trace", []),
@@ -1724,6 +1937,13 @@ class SpecimenMakingAgent(BaseAgent):
                 },
                 next_hint="operator_input_required",
             )
+        if response.get("status") == "waiting" and response.get("failure_code") == "PRINTER_ASSIGNMENT_UNAVAILABLE":
+            prompt = f"{response.get('message') or 'Printer unavailable'}. Send retry when ready."
+            specimen_result.update(ok=False, requires_operator_input=True,
+                                   input_request={"type": "printer_assignment", "prompt": prompt})
+            return AgentResult(success=True, summary=prompt, next_hint="operator_input_required",
+                               data={"specimen_result": specimen_result, "specimen_decision": specimen_decision,
+                                     "specimen_agent_report": specimen_agent_report, "fabrication_report": fabrication_report})
         if not bool(response.get("ok")):
             raise RuntimeError(f"printer.prepare failed: {response}")
         operator_messages = [str(item) for item in response.get("operator_messages", []) if str(item).strip()]

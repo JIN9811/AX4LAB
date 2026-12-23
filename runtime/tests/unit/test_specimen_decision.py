@@ -175,3 +175,28 @@ async def test_model_timeout_does_not_limit_existing_execution_duration():
         return {"ok": True}
     decision, response = await decide_specimen(state, ctx, "s1", evidence, existing_execution)
     assert decision["status"] == "executed" and response["ok"]
+
+
+@pytest.mark.asyncio
+async def test_supplied_plan_and_agent_share_the_lower_then_observe_route():
+    from orchestrator.route_projection import work_items
+
+    state, ctx, evidence, execute = setup([request()])
+    spec = state.current_experiment_spec
+    spec.update(existing_specimen=True, cas_scale={"session_id": "scale"})
+    evidence["context:request"]["existing_specimen"] = True
+    steps = [dict(stage="specimen", purpose="prepare_existing"),
+             dict(stage="vision", purpose="pickup_observation"),
+             dict(stage="manipulation", purpose="transfer"),
+             dict(stage="vision", purpose="placement_verification")]
+    actions, artifacts = work_items(state, steps)
+    assert actions == ["printer.lower_bed", "robot.observe_pickup", "scale.zero",
+                       "robot.pick_to_scale", "scale.measure", "robot.scale_to_utm",
+                       "vision.verify_placement"]
+    assert "specimen.gcode" not in artifacts
+    decision, _ = await decide_specimen(state, ctx, "s1", evidence, execute)
+    assert decision["status"] == "executed"
+    execute.assert_awaited_once_with()
+    prompt = str(ctx.complete.call_args)
+    assert "saved transfer task observes" in prompt
+    assert "placement confirmation" not in prompt and "placement after stop" not in prompt

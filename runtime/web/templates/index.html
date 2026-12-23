@@ -26,7 +26,8 @@ Modification guide:
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>{{ title }}</title>
     <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
-    <link rel="stylesheet" href="/static/styles.css?v=20261121-workspaces-2&amp;device-gutter-20261122=1" />
+    <link rel="stylesheet" href="/static/styles.css?v=20261212-operator-ux&amp;device-gutter-20261122=1" />
+    <link rel="stylesheet" href="/static/experiment_devices.css?v=5" />
   </head>
   <body>
     <div id="live-boot-cover" class="main-boot-cover" data-boot-mode="main" role="status" aria-label="Loading AX4LAB Main GUI">
@@ -53,8 +54,28 @@ Modification guide:
         <div class="panel-title-row">
           <h2>Run Control</h2>
           <span id="metric-cycle" class="badge idle" title="Current closed-loop cycle">C:0</span>
-          <span id="run-indicator" class="badge idle">IDLE</span>
+          <span id="run-indicator" class="badge idle" role="status">UNKNOWN</span>
         </div>
+        <section id="experiment-picker" aria-label="Experiment selection">
+          <div class="experiment-row">
+            <label>Experimental Package
+              <select id="experiment-select" disabled><option>Loading experiments…</option></select>
+            </label>
+            <label id="experiment-goal-field">Research objective
+              <input id="experiment-goal" type="text" maxlength="1000" placeholder="Objective for this test" />
+            </label>
+            <button id="experiment-dry-run" type="button" class="btn" disabled>Dry run</button>
+            <button id="experiment-review-run" class="btn" type="button" hidden>Request test approval</button>
+            <a id="experiment-ide" class="btn" href="/ide" target="_blank" rel="noopener">Edit in IDE</a>
+            <a id="experiment-plan" class="btn" target="_blank" rel="noopener">Plan in Chat / ORC</a>
+            <button id="experiment-reload" class="btn" type="button" aria-label="Reload experiments">↻</button>
+          </div>
+          <section id="workcell-route" aria-label="Planned specimen route" hidden></section>
+          <div class="experiment-checks">
+            <span id="experiment-status" role="status"></span>
+            <details><summary>Setup &amp; requirements</summary><div id="experiment-evidence"></div></details>
+          </div>
+        </section>
         <div id="main-run-control-grid" class="control-grid">
           <label>
             Mode
@@ -75,7 +96,7 @@ Modification guide:
           <label id="run-inference-field">
             Inference
             <select id="backend-select">
-              <option value="nemoclaw">Ollama</option>
+              <option value="openai">OpenAI</option>
               <option value="vllm" selected>vLLM</option>
             </select>
           </label>
@@ -89,22 +110,31 @@ Modification guide:
           </label>
         </div>
         <div class="button-row">
-          <button id="btn-start" class="btn primary">Start</button>
+          <button id="btn-start" class="btn primary" data-locked="true" disabled>Start test</button>
+          <a id="open-live-controls" href="/live" class="btn" target="_blank" rel="noopener" hidden>Live controls ↗</a>
+          <div id="current-run-controls" role="group" aria-label="Current runtime controls">
           <button id="btn-pause" class="btn">Pause</button>
           <button id="btn-resume" class="btn">Resume</button>
           <button id="btn-stop" class="btn danger">Stop</button>
           <button id="btn-safe-stop" class="btn warning">Safe Stop</button>
           <button id="btn-gpu-clear" class="btn warning">GPU Clear</button>
+          </div>
           <button id="btn-test-mode-settings" class="btn">Test Mode Settings</button>
           <a class="btn" href="/static/virtual-lab.html">Virtual Lab</a>
         </div>
+        <details id="test-device-scope">
+          <summary>Saved test paths · may use real devices</summary>
+          <div id="test-path-list" role="status"></div>
+        </details>
+        <div id="run-action-status" role="status" aria-live="polite"></div>
       </section>
 
       <section class="panel workspace-panel">
         <div class="panel-title-row">
           <h2>Device Workspaces</h2>
-          <span class="hint">specialized control surfaces</span>
+          <button type="button" id="open-experiment-devices" class="btn" aria-haspopup="dialog">Experiment devices</button>
         </div>
+        <section id="dashboard-printer-tabs" class="printer-tabs" aria-label="Printer workspaces" hidden></section>
         <div class="workspace-grid">
           <article class="workspace-card">
             <a id="btn-open-printer" class="workspace-launch" href="/printer" target="_blank" rel="noopener"><img src="/static/workspace_icons/printer.webp" width="72" height="72" alt=""><span><strong>3D Printer</strong><small>Workspace</small></span></a>
@@ -195,18 +225,29 @@ Modification guide:
             <strong>Runtime IDE</strong>
             <span>LangGraph graph/module config, validation, dry-run, version activation</span>
           </div>
+          <a class="btn runtime-map-ide-btn" href="/ide/live-canvas" target="_blank" rel="noopener">Live Canvas</a>
           <a id="btn-open-runtime-ide" class="btn primary runtime-map-ide-btn" href="/ide" target="_blank" rel="noopener">Open Runtime IDE</a>
         </div>
       </section>
     </main>
 
+    <dialog id="experiment-devices-dialog" aria-labelledby="experiment-devices-title">
+      <form method="dialog">
+        <h2 id="experiment-devices-title">Experiment devices</h2>
+        <button type="submit" aria-label="Close" autofocus>×</button>
+      </form>
+      <div id="experiment-devices-body"></div>
+    </dialog>
     {% include "partials/api_key_dialog.html" %}
 
     <script src="/static/runtime_graph_geometry.js?v=atr-ui-20260812-graph-layout-4"></script>
     <script src="/static/runtime_cycle.js?v=20260919-cycle-identity-1"></script>
-    <script src="/static/run_review_picker.js?v=3" defer></script>
+    <script src="/static/operator_interaction.js?v=2" defer></script>
+    <script src="/static/run_review_picker.js?v=4" defer></script>
   <script src="/static/llm_model_cards.js?v=2" defer></script>
+    <script src="/static/experiment_devices.js?v=5" defer></script>
     <script src="/static/windows_equipment_selection.js?v=20261027-profile-name" defer></script>
-    <script src="/static/app.js?v=20261027-equipment-profile-link" defer></script>
+    <script src="/static/workcell_route.js?v=4" defer></script>
+    <script src="/static/app.js?v=20261215-workcell-route" defer></script>
   </body>
 </html>

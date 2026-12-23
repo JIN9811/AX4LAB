@@ -146,7 +146,7 @@ def test_archive_failure_summary_is_not_a_new_hazard_but_contract_failure_is():
 
 
 @pytest.mark.asyncio
-async def test_recovery_resumes_guardian_not_completed_physical_stages():
+async def test_recovery_resumes_guardian_not_completed_physical_stages(tmp_path):
     import asyncio
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
@@ -163,8 +163,15 @@ async def test_recovery_resumes_guardian_not_completed_physical_stages():
         _error_resume_lock=asyncio.Lock(), _plc_service_start_rejection=AsyncMock(return_value=None),
         _run_planning_cycle_series=AsyncMock(), _set_planning_handoff_task=tasks.append,
         _emit_control_event=AsyncMock())
+    from policies.guardian_condition import recovery_inputs
+    controller._deps = SimpleNamespace(run_root=tmp_path)
+    with pytest.raises(ValueError, match="legacy checkpoint"):
+        await resume_review(controller)
+    assert not tasks and not list(tmp_path.rglob("*.claim"))
+    state.run_metadata["guardian_review_retry"]["reviewed_inputs"] = recovery_inputs(state)
     result = await resume_review(controller)
     await tasks[0]
+    assert (tmp_path / "run/recovery/guardian_review_6.claim").is_file()
     assert result["resume_stage"] == "guardian"
     kwargs = controller._run_planning_cycle_series.call_args.kwargs
     assert kwargs["start_cycle"] == 6

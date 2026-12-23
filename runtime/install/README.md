@@ -48,7 +48,7 @@ Use this order on a new PC:
 3. Run `doctor --core-only`, then `doctor --integration NAME` for only the
    equipment selected for this workstation. Default checks do not inspect unused integrations.
 4. Install only the external runtimes needed for that workstation: local AI,
-   Bambu/Prusa slicing, LeRobot/RealSense, Windows equipment bridge, or graph
+   printer fleet slicing, LeRobot/RealSense, Windows equipment bridge, or graph
    database.
 
 Public source: [JIN9811/AX4LAB](https://github.com/JIN9811/AX4LAB).
@@ -90,7 +90,7 @@ Windows limitations:
   slicers, and Linux device permissions require WSL/Linux or separate
   conda/toolchain setup.
 - Hardware memory files such as `memory/bambu_connection.json`,
-  `memory/prusa_connection.json`, and `memory/lerobot_device_ports.json` are
+  and `memory/lerobot_device_ports.json` are
   intentionally not copied through Git. Recreate them from the GUI on each PC.
 
 ### Frozen Linux core and optional stacks
@@ -241,6 +241,76 @@ Supported distribution model:
   config, web templates, graph YAML and install helpers remain under `runtime/`.
   Existing private stores must retain their explicitly selected bindings.
 
+### Optional Linux permission for Rebot RS CAN
+
+Only the Linux PC hosting the two physical USB-CAN adapters needs this step.
+Use systemd, system Python 3 (`/usr/bin/python3`), iproute2 (`/usr/sbin/ip`)
+and a non-root AX4LAB account. Neither core installation nor starting AX4LAB
+installs a service. Simulation, status and recovery do not need it.
+
+1. As the operator, run `ax4lab rebot can status`. Identify each arm's USB
+   serial from its physical connection, **not** its current `can0`/`can1`
+   number. Set `RS_OPERATOR`, `RS_LEFT` and `RS_RIGHT` to the operator login
+   and the two distinct case-sensitive serials. From the repository root, preview:
+
+   ```bash
+   runtime/install/install_rebot_can.sh --user "$RS_OPERATOR" --left "$RS_LEFT" --right "$RS_RIGHT" --dry-run
+   ```
+
+2. Once per PC, an administrator should review the preview, installer and
+   adjacent `rebot_can_service.py`. Run from a trusted copy protected against
+   edits during installation. Only this explicit step changes the host:
+
+   ```bash
+   sudo -- runtime/install/install_rebot_can.sh --user "$RS_OPERATOR" --left "$RS_LEFT" --right "$RS_RIGHT" --install
+   ```
+
+   The installer enables only the operator socket `/run/ax4lab-rs-can.sock`
+   (0600) and checks its owner and mode. It does not bring up links. The
+   on-demand service checks the connecting UID and the exact root-owned pair
+   in `/etc/ax4lab/rs-can.json`. It runs a root-owned copy under an isolated
+   system Python and a temporary service account with only `CAP_NET_ADMIN`.
+   AX4LAB does not run as root, store passwords or retry with sudo.
+
+3. As the operator, check installation offline. If the active RS workspace
+   needs a new pair, register it separately while idle and with compatible
+   calibration. Then check status:
+
+   ```bash
+   ax4lab doctor --integration rebot_can
+   ax4lab rebot can register --left "$RS_LEFT" --right "$RS_RIGHT"
+   ax4lab rebot can status
+   ```
+
+   Doctor inspects files and socket permissions only; it does not activate
+   the service or verify adapters. Check that status shows the intended pair
+   and provisioning. Local registration does not grant host permission or
+   change calibration. Replacing an adapter or operator requires another
+   explicit administrator install. Record the previous pair and operator
+   before replacing them; rerun the reviewed installer with those values
+   to restore a previous policy.
+
+When activation is intended, **CAN On** (`ax4lab rebot can on`) or physical
+MoveIt startup requests only the registered links at 1 Mbit/s. Keep cables
+connected throughout. Check status again for the same mapping, both links
+UP and the expected bitrate. A missing/ambiguous adapter, wrong active bitrate,
+bus fault or failed postcheck stops startup. A first link may remain UP if
+the second fails. No automatic link reset, DOWN, torque or calibration command
+is issued; inspect status and resolve the underlying issue before retrying.
+
+To revoke this permission or clean up a partial install, an administrator
+can disable the dedicated socket and remove only these installed files:
+
+```bash
+sudo systemctl disable --now ax4lab-rs-can.socket
+sudo rm -- /etc/systemd/system/ax4lab-rs-can.socket /etc/systemd/system/ax4lab-rs-can@.service
+sudo rm -- /usr/local/libexec/ax4lab-rs-can.py /etc/ax4lab/rs-can.json
+sudo systemctl daemon-reload
+```
+
+Confirm the socket is gone. This does not change existing link state,
+the workspace pair or calibration.
+
 ## Windows Quick Start (API Key, No Local AI)
 
 The manual GUI/API recipe below is retained for existing users. It is not the
@@ -262,7 +332,7 @@ Recommended:
 
 - Miniconda or Mambaforge for LeRobot environments
 - Microsoft C++ Build Tools only if a Python dependency has to build from source
-- PrusaSlicer for local slicing, or Docker Desktop if using Linux containers
+- Bambu Studio for local slicing
 
 ### 2. Create the Main Python Environment
 
@@ -715,33 +785,6 @@ missing, install Bambu Studio or set `BAMBU_STUDIO_EXECUTABLE`. The 3DP GUI can
 still run MQTT/status checks without slicing, but it cannot generate a
 new Bambu-native sliced artifact until the CLI path resolves.
 
-## PrusaSlicer Docker Wrapper
-
-The Prusa MK4S printer bridge can use a Dockerized PrusaSlicer when host-native PrusaSlicer is not installed.
-
-Build the image from the repository root:
-
-```bash
-docker build -t atr-prusa-slicer:ubuntu24.04 runtime/install/prusaslicer
-```
-
-The wrapper is:
-
-```text
-install/prusaslicer/prusa-slicer-docker
-```
-
-`configs/devices.yaml` uses this wrapper as the fallback `slicer.executable_path`. If `PRUSA_SLICER_EXECUTABLE` is set, that environment variable overrides the wrapper.
-
-The wrapper mounts this repository into the container and runs PrusaSlicer without shell expansion. Keep generated G-code under repository paths so the container can write it.
-
-For live Prusa MK4S communication, store connection values in:
-
-```text
-memory/prusa_connection.json
-```
-
-Do not put passwords in docs, prompts, command history, or runtime logs.
 
 ## LeRobot D405 / RSUSB Patch Packaging
 

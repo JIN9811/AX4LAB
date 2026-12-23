@@ -13,8 +13,12 @@ scope:
 summary: Records public, research-artifact-relevant changes to AX4LAB.
 source_of_truth:
   - .git
-last_verified: 2026-08-09
-verified_against: beca57f
+  - runtime/app/research_setups.py
+  - runtime/app/specimen_pipeline.py
+  - runtime/app/saved_runs.py
+  - runtime/app/tool_evidence.py
+last_verified: 2026-12-22
+verified_against: d6df050
 related_docs:
   - README.md
   - docs/README.md
@@ -28,7 +32,21 @@ changes. Detailed implementation history remains in Git.
 
 ## Unreleased
 
+### 2026-12-22 integration
+
+The operator guides reflect the `d6df050` application baseline. This entry records changes within the existing release line.
+
+- **Live and ORC.** [Plan a campaign](../gui/gui.md#orc-chat-route) with quantities, geometry, printer assignments and QM100T settings. Ask for a readback, revise selected inputs or queue a note for the next orchestrator review.
+- **Setup reuse.** [Experiment setups](../gui/gui.md#save-and-load-an-experiment-setup) saves the selected LangGraph version and editable inputs. [Saved runs](../gui/run_resume.md#saved-runs) restores an eligible checkpoint in a paused state.
+- **Design and scheduling.** [Fixed design lists and adaptive searches](../gui/design_workspace.md#fixed-geometry-series) use separate contracts. The [workcell scheduler](../concepts/workcell.md) can overlap independent prints while serializing access to shared test equipment.
+- **Inspection.** Live displays queue, transfer, test and [tool evidence](../gui/gui.md#live-cards-and-tool-evidence). Virtual Lab compares specimen histories and curves. [Replay](../gui/run_replay.md#cycle-results) shows archived results, including planned-window and full-travel peaks.
+- **Recovery.** [Printer monitoring](../gui/printer_wait_recovery.md) follows matching status evidence. Dedicated recovery steps distinguish reviewing a completed compression from physically collecting the specimen.
+- **Verification.** The [December summary](../gui/gui.md#physical-and-virtual-evidence) separates supplied-specimen physical tests, support-free slicer checks and 20 virtual cycles. The 450 trial proceeded automatically after placement. The 425 trial required recovery.
+- **Documentation.** Updated the English and Korean entry points, operating tutorials, GUI references and [screen tour](../../system/runtime/gui/visual_structure.md). Dated campaign reports retain their original scope.
+
 ### Added
+
+The following entries describe earlier development milestones.
 
 - [Retained 15-observation campaign audit](https://github.com/JIN9811/autonomous_researcher/blob/862f36a/docs/paper/evidence/2026-09-28-campaign-archive-audit.md), distinguishing accepted measurements from failed attempts, recoveries, and unsupported claims of unattended operation.
 - Screenshot-based GUI reference and bilingual tutorials for the existing application, with capture conditions and publication manifests.
@@ -67,6 +85,8 @@ changes. Detailed implementation history remains in Git.
   renderings, embeddings, captions, and root README links.
 
 ### Changed
+
+Earlier research documentation changes are retained below.
 
 - Root English and Korean READMEs now act as synchronized paper-first landing
   pages while preserving links to detailed operator and developer guides.

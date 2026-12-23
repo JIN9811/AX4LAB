@@ -41,7 +41,7 @@
         <h5>Live Device Heartbeat</h5>${renderGuardianLiveHeartbeat(status)}
         <h5>Safe-Stop Verification</h5>${renderGuardianSafeStopVerification(status)}
         <h5>Evidence Completeness</h5>${renderGuardianEvidenceCompleteness(status)}
-        <h5>Gate Timeline</h5>${renderReportList((Array.isArray(status.gate_timeline) ? status.gate_timeline : []).slice(-14).reverse().map((item) => `${item.stage || "stage"}.${item.phase || "gate"}${item.tool ? `/${item.tool}` : ""} · ${item.decision || "allow"} · ${item.reason_code || "OK"} · risk=${renderRuntimeValue(item.risk_score)}`), "No Guardian gate timeline recorded.", 14)}
+        <h5>Gate Timeline</h5>${renderReportList((Array.isArray(status.gate_timeline) ? status.gate_timeline : []).slice(-14).reverse().map((item) => `${item.stage || "stage"}.${item.phase || "gate"}${item.tool ? `/${item.tool}` : ""} · ${item.resolved_by ? "resolved" : item.decision || "allow"} · ${item.reason_code || "OK"} · risk=${renderRuntimeValue(item.risk_score)}`), "No Guardian gate timeline recorded.", 14)}
         <h5>Blocked Actions</h5>${renderGuardianBlockedActions(status)}
         <h5>Approval Queue</h5>${renderGuardianApprovalQueue(status)}
         <h5>Incident / Near-Miss Ledger</h5>${renderGuardianIncidentLedger(status)}
@@ -68,12 +68,12 @@
       const evidence = status.evidence_completeness || {};
       const tone = value => /block|deny|stop|critical|fail|stale/.test(String(value).toLowerCase()) ? 'blocked'
         : /hold|review|pending|warn|approval/.test(String(value).toLowerCase()) ? 'review'
-        : /^(allow|pass|verified|ok|healthy|connected|success)$/.test(String(value).toLowerCase()) ? 'clear' : 'unknown';
+        : /^(allow|pass|verified|resolved|ok|healthy|connected|success)$/.test(String(value).toLowerCase()) ? 'clear' : 'unknown';
       const text = value => escapeHtml(value === undefined || value === null || value === '' ? '—' : value);
       const badge = value => `<span class="grd-status grd-${tone(value)}">${text(value)}</span>`;
       const metric = (label, value) => `<div><small>${text(label)}</small><strong>${text(value)}</strong></div>`;
       const table = (headers, rows, empty) => rows.length ? `<div class="grd-table-scroll"><table class="grd-table"><thead><tr>${headers.map(h=>`<th scope="col">${text(h)}</th>`).join('')}</tr></thead><tbody>${rows.map(row=>`<tr>${row.map(cell=>`<td>${cell}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : `<p class="grd-empty">${text(empty)}</p>`;
-      const card = (title, body, span=6, variant) => renderDashboardCard(title, body, {span,variant,tone:'guardian',className:'grd-card',eyebrow:'Guardian'});
+      const card = (cardId, title, body, span=6, variant) => renderDashboardCard(title, body, {cardId,span,variant,tone:'guardian',className:'grd-card',eyebrow:'Guardian'});
       const currentDecision = decision.decision || 'Not evaluated';
       const reason = decision.reason || decision.reason_code || contract.failure_code || 'No decision evidence recorded.';
       const nextAction = decision.next_action || decision.recommended_action || 'No Guardian action recorded.';
@@ -82,17 +82,17 @@
         + metric('Blocked actions', summary.blocked_action_count) + metric('Incidents', summary.incident_count ?? incidents.length)
         + metric('Risk score', typeof risk === 'number' && Number.isFinite(risk) ? risk : undefined);
       const gateRows = [...gates].reverse().map(item=>[
-        text(item.stage || item.name || item.gate), text(item.phase || item.tool), badge(item.decision || item.status || 'unknown'),
+        text(item.stage || item.name || item.gate), text(item.phase || item.tool), badge(item.resolved_by ? 'resolved' : item.decision || item.status || 'unknown'),
         text(item.reason || item.reason_code), text(item.timestamp || item.created_at || item.at),
       ]);
       const deviceRows = devices.map(item=>[text(item.device_id),badge(item.heartbeat_status || 'unknown'),text(item.bridge_state),text(item.last_command)]);
       const approvalRows = pending.map(item=>[text(item.title || item.stage || 'Approval required'),text(item.reason || item.reason_code),badge(item.status || 'pending')]);
       const incidentRows = [...incidents].reverse().map(item=>[badge(item.severity || 'unknown'),text(item.stage),text(item.message || item.summary || item.reason_code),text(item.corrective_action || item.recommended_action)]);
-      return card('Current Decision', `<div class="grd-decision"><div><small>Recorded decision</small>${badge(currentDecision)}<p>Monitor status: ${text(status.status || 'unavailable')}</p></div><div><small>Reason</small><p>${text(reason)}</p></div><div><small>Next action</small><p>${text(nextAction)}</p></div></div><div class="grd-counters">${counters}</div>`,12,'decision')
-        + card('Gate Checks',table(['Stage','Phase / Tool','Decision','Reason','Time'],gateRows,'No gate evaluations recorded.'))
-        + card('Device & Stop Verification', `${table(['Device','Heartbeat','Bridge','Last command'],deviceRows,'No device heartbeat evidence recorded.')}<div class="grd-verification"><div><small>Safe stop</small>${badge(stop.status || 'not_requested')}</div>${metric('Requested',stop.requested === undefined ? undefined : stop.requested ? 'Yes' : 'No')}${metric('Verified',stop.verified === undefined ? undefined : stop.verified ? 'Yes' : 'No')}<div><small>Evidence</small>${badge(evidence.status || 'unavailable')}</div></div><p class="grd-note">Verification basis: ${text(stop.verification_basis)}</p>`)
-        + card('Approval Queue',table(['Request','Reason','Status'],approvalRows,'No pending approvals.'))
-        + card('Incident History',table(['Severity','Stage','Observation','Corrective action'],incidentRows,'No incidents recorded.'));
+      return card('decision','Current Decision', `<div class="grd-decision"><div><small>Recorded decision</small>${badge(currentDecision)}<p>Monitor status: ${text(status.status || 'unavailable')}</p></div><div><small>Reason</small><p>${text(reason)}</p></div><div><small>Next action</small><p>${text(nextAction)}</p></div></div><div class="grd-counters">${counters}</div>`,12,'decision')
+        + card('gates','Gate Checks',table(['Stage','Phase / Tool','Decision','Reason','Time'],gateRows,'No gate evaluations recorded.'))
+        + card('verification','Device & Stop Verification', `${table(['Device','Heartbeat','Bridge','Last command'],deviceRows,'No device heartbeat evidence recorded.')}<div class="grd-verification"><div><small>Safe stop</small>${badge(stop.status || 'not_requested')}</div>${metric('Requested',stop.requested === undefined ? undefined : stop.requested ? 'Yes' : 'No')}${metric('Verified',stop.verified === undefined ? undefined : stop.verified ? 'Yes' : 'No')}<div><small>Evidence</small>${badge(evidence.status || 'unavailable')}</div></div><p class="grd-note">Verification basis: ${text(stop.verification_basis)}</p>`)
+        + card('approvals','Approval Queue',table(['Request','Reason','Status'],approvalRows,'No pending approvals.'))
+        + card('incidents','Incident History',table(['Severity','Stage','Observation','Corrective action'],incidentRows,'No incidents recorded.'));
     }
 
     function dispose() {}

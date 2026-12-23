@@ -351,11 +351,11 @@ evidence failures. Vision observes; it does not directly control equipment input
 
 ### GUI Screen Reference
 
-![equipment agent report at 1920 × 1080](../../docs/gui/assets/screenshots/2026-09-29/live-equipment.png)
+![Lab Equipment step sequence with an unconfigured device bridge](../../docs/gui/assets/screenshots/2026-12-22/live-equipment.png)
 
-The equipment report groups run-bound progress, configured/observed method values and completion evidence. Recorded completion is distinct from current bridge readiness.
-Captured on 2026-09-29 at 1920 × 1080; private values are redacted.
-See the [GUI structure guide](../runtime/gui/visual_structure.md) for shared navigation,
+This TEST checkpoint shows a step sequence and an unconfigured bridge. Check the active equipment profile and Windows worker separately. On a real run, match the execution ID, ordered blocks, test number, terminal review and RAW export to one specimen. A worker receipt and the collected file serve different purposes. See the [operator walkthrough](../../docs/tutorials/user_manual.en.md#measurement-audit).
+
+Captured on 22 December 2026 at 1920 × 1080 from a retained simulation. See the [GUI structure guide](../runtime/gui/visual_structure.md) for shared navigation,
 capture conditions and the distinction between report selection and execution.
 
 `EquipmentExecutionRecord` retains:

@@ -20,7 +20,7 @@ from app.bootstrap import load_runtime
 from graphs import load_graph_config
 from orchestrator.state import AgentRuntimeStatus, Mode, Stage
 from orchestrator.runtime_defaults import TEST_MODE_LOOP_CYCLES
-from tests.unit.test_test_scenario_chat import scenario_controller
+from tests.unit.test_test_scenario_chat import scenario_controller as scenario_controller  # pytest fixture
 
 pytestmark = pytest.mark.usefixtures("handoff_no_external", "simulated_vision_process")
 
@@ -48,31 +48,86 @@ def controlled_chat_intake(monkeypatch, handoff_no_external):
     monkeypatch.setattr(AgentContext, "complete", complete)
 
 
-def _controlled_design_model(monkeypatch):
-    """Keep the configured graph/context route; replace only its model response."""
+def _controlled_design_model(monkeypatch, failure=None):
+    """Inject a registered endpoint double and native proposals at the model boundary."""
     from orchestrator.langgraph_runtime import ModuleRuntimeContext
+    from backends.vllm_client import VLLMBackend
+    configured = ModuleRuntimeContext.owner_decision_settings
+    resolve = ModuleRuntimeContext.harness_decision_endpoint
+    backend = VLLMBackend()
+    backend._endpoint_routes = {"fixture": {"provider": "vllm", "model": "design-fixture",
+                                           "base_url": "https://design.invalid/v1"}}
+
+    def endpoint(self, requested_task="design_reasoning"):
+        if self.runtime_module_config()["id"] == "design":
+            return "vllm", backend, "endpoint:fixture"
+        return resolve(self, requested_task)
+
+    def fixture_settings(self, owner):
+        settings = configured(self, owner)
+        # The shared Orchestrator fixture issues JSON responses.
+        if owner == "orchestrator" and settings:
+            return settings.model_copy(update={"tool_protocol": "json"})
+        return settings
+
+    monkeypatch.setattr(ModuleRuntimeContext, "harness_decision_endpoint", endpoint)
+    monkeypatch.setattr(ModuleRuntimeContext, "owner_decision_settings", fixture_settings)
     original = ModuleRuntimeContext.complete
-    selected_ids = []
+    calls = []
 
     async def complete(self, task_type, prompt, **kwargs):
         if task_type != "design_reasoning":
             return await original(self, task_type, prompt, **kwargs)
-        context = json.loads(prompt[prompt.index('{"context"'):])["context"]
-        candidate = next(c for c in context["candidates"] if c["evaluation"]["validity"]["status"] == "pass")
-        cid = candidate["candidate_id"]
-        selected_ids.append(cid)
-        return SimpleNamespace(text=json.dumps({"tool":"accept_candidate", "arguments":{"candidate_id":cid},
-            "reason":"Requested variables and validity checks are satisfied", "evidence_refs":[f"candidate:{cid}"]}),
-            model="controlled-controller-test", raw={})
+        request = kwargs["tool_request"]
+        if failure:
+            calls.append(failure)
+            if failure == "timeout":
+                raise TimeoutError()
+            if failure == "invalid":
+                return SimpleNamespace(text="invalid", model="design-fixture", raw={}, tool_calls=[])
+            name = "return_to_owner"
+            args = {"reason": "Evidence needs review", "evidence_refs": ["context:request"]}
+        else:
+            context = json.loads(prompt[prompt.index('{"context"'):])["context"]
+            candidate = next(c for c in context["candidates"] if c["evaluation"]["validity"]["status"] == "pass")
+            cid = candidate["candidate_id"]
+            calls.append(cid)
+            name = "accept_candidate"
+            args = dict(candidate_id=cid, reason="Candidate checks passed", evidence_refs=[f"candidate:{cid}"])
+        wire = [{"id": f"fixture{len(calls)}", "type": "function",
+                 "function": {"name": name, "arguments": json.dumps(args)}}]
+        return SimpleNamespace(text="", model="design-fixture", raw={}, tool_calls=request.validate_calls(wire))
 
     monkeypatch.setattr(ModuleRuntimeContext, "complete", complete)
-    return selected_ids
+    return calls
 
 
-def _bind_equipment_simulator(controller, tmp_path):
-    """Replace Windows transport only; keep the registered stacked agent flow."""
-    from tests.unit.test_equipment_agent import _tools
+def _bind_equipment_simulator(controller, tmp_path, monkeypatch):
+    """Provision the configured simulator flow, including its exact version preflight."""
+    from agents.equipment.agent import LabEquipmentAgent
+    from utils.equipment_skill_flow import EquipmentSkillFlowStore
+    from utils.equipment_skill_runtime import EquipmentSkillRegistry, canonical_sha256
+    from tests.unit.test_equipment_agent import _saved_recording, _tools
+
     tools = _tools(tmp_path)
+    profile = "utm_windows_v1"
+    flow = EquipmentSkillFlowStore(LabEquipmentAgent._SKILL_FLOW_PATH).get(profile)
+    assert flow["enabled"] and flow["blocks"]
+    root = tmp_path / "simulator_skills"
+    registry = EquipmentSkillRegistry(root)
+    for block in flow["blocks"]:
+        skill = block["skill"]
+        key, version = skill["skill_id"], skill["skill_version"]
+        registry.create_draft(recording=_saved_recording(), skill_id=key, version=version,
+                              target_profile=profile, model_snapshot={"provider": "simulator", "model": "fixture"})
+        programs = registry.compile(key, version)["programs"]
+        registry.validate(key, version)
+        for program in programs:
+            assert tools.call("equipment.pyautogui.register_program", {"runtime_mode": "test", "program": program})["ok"]
+        hashes = {prog["program_id"]: canonical_sha256(prog) for prog in programs}
+        registry.mark_deployed(key, version, bridge_id="simulator", deployment_sha256=canonical_sha256(hashes),
+                               program_sha256=hashes)
+    monkeypatch.setattr(LabEquipmentAgent, "_skill_registry_root", staticmethod(lambda ctx, *, explicit: root))
     for name in tools.list_tools():
         if name.startswith("equipment.pyautogui."):
             controller._deps.agent_context.tools.register(name, lambda payload, name=name: tools.call(name, payload))
@@ -970,6 +1025,26 @@ def test_planning_bo_result_preserves_live_dashboard_phase_and_candidate_fields(
     assert compact["next_design_request"]["constraints"]["relative_density"] == pytest.approx(0.36)
 
 
+@pytest.mark.parametrize("surface, bottom, skin", [
+    ({}, False, 0.0), ({"bottom_cap_enabled": True, "skin_thickness_mm": 0.7}, True, 0.7),
+    ({"top_bottom_cap": False}, False, 0.0),
+])
+def test_direct_test_handoff_uses_same_surface_for_bo_and_first_spec(surface, bottom, skin):
+    from agents.bo.agent import BOAgent
+    controller = load_runtime()
+    controller._state.mode = Mode.LIVE
+    spec = controller._build_planning_spec(
+        base_spec={"candidate_id": "direct", "geometry_type": "gyroid", "specimen_size_mm": [30] * 3},
+        constraints={"test_mode_autofill": True, "printer_test_path": "virtual_bridge", **surface},
+    )
+    space = BOAgent._fixed_surface_space_for_state(BOAgent.DEFAULT_PARAMETER_SPACE, controller._state, incoming=spec)
+    assert spec["bottom_cap_enabled"] is bottom
+    assert spec["top_cap_enabled"] is False
+    assert spec["skin_thickness_mm"] == skin
+    assert space["bottom_cap_enabled"] == [bottom]
+    assert space["skin_thickness_mm"] == [skin]
+
+
 def test_live_gui_test_mode_flags_survive_design_adaptation() -> None:
     controller = load_runtime()
     controller._state.mode = Mode.LIVE
@@ -1291,8 +1366,8 @@ def test_live_gui_test_defaults_use_3dp_gui_saved_test_size(monkeypatch: pytest.
     controller = load_runtime()
 
     monkeypatch.setattr(
-        "app.controller.load_prusa_print_profile",
-        lambda **kwargs: {
+        "app.control.design_inputs.load_print_profile",
+        lambda *args, **kwargs: {
             "material": "PLA",
             "printer_model": "Prusa MK4S",
             "printer_profile": "prusa_mk4s_pla_0p4_nozzle",
@@ -1341,8 +1416,10 @@ def test_live_gui_live_spec_uses_active_bambu_bridge_by_default(monkeypatch: pyt
     controller = load_runtime()
     controller._state.mode = Mode.LIVE
     monkeypatch.setattr(
-        "app.controller.load_prusa_print_profile",
-        lambda **kwargs: {
+        "app.control.design_inputs.load_print_profile",
+        # An older global profile must not supersede the selected device's own preset.
+        lambda *args, **kwargs: {"top_cap_enabled": False, "bottom_cap_enabled": False,
+                                 "top_bottom_cap": False} if args else {
             "material": "PLA",
             "printer_model": "Prusa MK4S",
             "printer_profile": "prusa_mk4s_pla_0p4_nozzle",
@@ -1488,10 +1565,22 @@ def test_live_gui_text_parser_routes_explicit_bambu_choice_to_bambu_bridge() -> 
     )
 
     assert values["printer_model"] == "Bambu Lab X2D"
-    assert values["printer_profile_id"] == "bambulab_x2d_lab_01"
-    assert values["printer_profile"] == "bambulab_x2d_pla_0p4_nozzle"
-    assert values["storage"] == "ftps"
-    assert values["print"]["storage"] == "ftps"
+    # A model alone cannot authorize a specific printer or override its controls.
+    assert not values.get("printer_profile_id")
+    assert "printer_selection" not in values
+    assert not (values.get("print") or {}).get("start_immediately")
+    spec = controller._build_planning_spec(base_spec={"candidate_id": "configured"}, constraints=values)
+    assert not spec.get("printer_profile_id")
+    assert spec["printer_selection"] == controller._validated_printer_defaults(paths=controller._paths)["printer_selection"]
+    assert spec["printer_profile"] == "bambulab_x2d_pla_0p4_nozzle"
+    assert spec["storage"] == spec["print"]["storage"] == "ftps"
+
+
+@pytest.mark.parametrize("message", ["X2D 말고 다른 기종", "X2D 출력 가능해?", "모델 X2D2", "X2D-XL"])
+def test_text_does_not_pin_a_printer_from_a_comparison_or_an_unrelated_model(message):
+    controller = load_runtime()
+    values = controller._extract_design_values_from_text(message)
+    assert "printer_model" not in values and "printer_profile_id" not in values
 
 
 def test_live_gui_live_spec_uses_saved_printer_profile(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1499,11 +1588,11 @@ def test_live_gui_live_spec_uses_saved_printer_profile(monkeypatch: pytest.Monke
     controller._state.mode = Mode.LIVE
 
     monkeypatch.setattr(
-        "app.controller.load_prusa_print_profile",
-        lambda **kwargs: {
+        "app.control.design_inputs.load_print_profile",
+        lambda *args, **kwargs: {
             "material": "PETG",
-            "printer_model": "Prusa MK4S",
-            "printer_profile": "petg_quality_0p4",
+            "printer_model": "Bambu Lab X2D",
+            "printer_profile": "bambulab_x2d_pla_0p4_nozzle",
             "slicer_profile_hint": "0.15mm_quality",
             "nozzle_diameter_mm": 0.6,
             "layer_height_mm": 0.15,
@@ -1535,7 +1624,7 @@ def test_live_gui_live_spec_uses_saved_printer_profile(monkeypatch: pytest.Monke
     assert spec["slicer_profile_hint"] == "0.15mm_quality"
     assert spec["nozzle_diameter_mm"] == 0.6
     assert spec["layer_height_mm"] == 0.15
-    assert spec["max_print_time_min"] == 180.0
+    assert "max_print_time_min" not in spec  # Old device profiles cannot set a run budget.
     assert spec["print"]["overwrite"] is False
     assert spec["print"]["start_immediately"] is False
     assert spec["print"]["physical_intent"] is False
@@ -1547,8 +1636,8 @@ def test_live_gui_test_spec_uses_saved_auto_ejection_toggle(monkeypatch: pytest.
     controller._state.mode = Mode.LIVE
 
     monkeypatch.setattr(
-        "app.controller.load_prusa_print_profile",
-        lambda **kwargs: {
+        "app.control.design_inputs.load_print_profile",
+        lambda *args, **kwargs: {
             "material": "PLA",
             "printer_model": "Prusa MK4S",
             "printer_profile": "prusa_mk4s_pla_0p4_nozzle",
@@ -1613,25 +1702,26 @@ def test_installed_printer_profile_survives_design_spec_adaptation() -> None:
 def test_specimen_runtime_message_focuses_on_slicer_and_printer_bridge() -> None:
     controller = load_runtime()
     content = controller._format_specimen_runtime_message(
-        {"specimen_id": "sp-1", "printer_profile": "prusa_mk4s_pla_0p4_nozzle", "material": "PLA"},
+        {"specimen_id": "sp-1", "printer_profile": "bambulab_x2d_pla_0p4_nozzle", "material": "PLA"},
         {
             "specimen_id": "sp-1",
             "printer_prepare_status": "simulated_printed",
             "printer_mode": "test_printer_live_virtual",
-            "printer_path": "virtual_prusalink",
+            "printer_path": "virtual_bridge",
+            "selected_printer": {"label": "Printer A", "provider": "bambulab_x2d"},
             "stl_path": "/tmp/sp-1.stl",
-            "sliced_path": "/tmp/sp-1.gcode",
+            "sliced_path": "/tmp/sp-1.3mf",
             "slicer_settings": {
-                "printer_profile": "prusa_mk4s_pla_0p4_nozzle",
+                "printer_profile": "bambulab_x2d_pla_0p4_nozzle",
                 "material": "PLA",
                 "slicer_profile_hint": "0.2mm_quality",
                 "layer_height_mm": 0.2,
                 "relative_density": 0.32,
                 "expected_mass_g": 6.026,
-                "output_gcode_path": "/tmp/sp-1.gcode",
-                "resolved_command": ["prusa-slicer", "--export-gcode", "/tmp/sp-1.stl"],
+                "output_gcode_path": "/tmp/sp-1.3mf",
+                "resolved_command": ["bambu-studio", "--export-gcode", "/tmp/sp-1.stl"],
             },
-            "prusalink": {"transport": "virtual", "upload_endpoint": "/api/v1/files/usb/sp-1.gcode"},
+            "printer_transport": {"transport": "virtual", "upload_endpoint": "/cache/sp-1.3mf"},
             "step_trace": [{"step": "SLICE", "status": "ok"}, {"step": "UPLOAD", "status": "ok"}],
             "print_result": {"status": "virtual_finished"},
             "ejection_result": {"status": "disabled"},
@@ -1641,7 +1731,9 @@ def test_specimen_runtime_message_focuses_on_slicer_and_printer_bridge() -> None
     assert "Slicer / artifact 적용 설정값" in content
     assert "layer_height_mm: 0.2" in content
     assert "expected_mass_g: 6.026" in content
-    assert "transfer_endpoint: /api/v1/files/usb/sp-1.gcode" in content
+    assert "transfer_endpoint: /cache/sp-1.3mf" in content
+    assert "selected_printer: Printer A" in content
+    assert "provider: bambulab_x2d" in content
     assert "Printer Bridge 결과" in content
     assert "[ok] SLICE" in content
     assert "STL 형상 확인은 Design Agent artifact" in content
@@ -2488,8 +2580,8 @@ async def test_live_gui_test_mode_inline_printer_choice_handoffs_without_prompt(
 ) -> None:
     controller = scenario_controller
     monkeypatch.setattr(
-        "app.controller.load_prusa_print_profile",
-        lambda **kwargs: {
+        "app.control.design_inputs.load_print_profile",
+        lambda *args, **kwargs: {
             "material": "PLA",
             "printer_model": "Prusa MK4S",
             "printer_profile": "prusa_mk4s_pla_0p4_nozzle",
@@ -2714,9 +2806,9 @@ async def test_live_gui_test_mode_virtual_bridge_handoff_returns_before_loop_fin
 
 
 @pytest.mark.asyncio
-async def test_planning_tail_continues_original_loop_after_specimen(tmp_path: Path) -> None:
+async def test_planning_tail_continues_original_loop_after_specimen(tmp_path: Path, monkeypatch) -> None:
     controller = load_runtime()
-    _bind_equipment_simulator(controller, tmp_path)
+    _bind_equipment_simulator(controller, tmp_path, monkeypatch)
     controller._state.mode = Mode.LIVE
     # This actual-agent tail previously launched the background UTM runtime.
     # Explicitly simulate that I/O; the suite-wide process denial stays active.
@@ -2812,7 +2904,11 @@ async def test_planning_tail_continues_original_loop_after_specimen(tmp_path: Pa
     assert controller._state.latest_observations["transfer_readiness"]["ready"] is True
     assert controller._state.run_metadata["manipulation_result"]["ok"] is True
     assert controller._state.run_metadata["equipment_handoff"]["status"] == "ready_for_analysis"
-    analysis_result = next(Path("runs", controller._state.run_id).glob(
+    run_dir = controller._paths.run_root / controller._state.run_id
+    equipment_file = next(run_dir.glob("runtime/loops/loop-*/equipment_agent/attempt-000001/result.json"))
+    equipment_data = json.loads(equipment_file.read_text())["data"]
+    assert equipment_data["equipment_skill_flow_execution"]["status"] == "completed"
+    analysis_result = next(run_dir.glob(
         "runtime/loops/loop-*/analysis_agent/attempt-000001/result.json"))
     analysis = json.loads(analysis_result.read_text())["data"]["analysis"]
     assert analysis["ok"] is True
@@ -2831,7 +2927,7 @@ async def test_planning_tail_continues_original_loop_after_specimen(tmp_path: Pa
     assert any(event.get("type") == "node.completed" and event.get("node_id") == "bo" for event in events)
     # Owner modules publish execution traces; the old module.step events were
     # replaced during modularization. Read durable logs, not the recent ring.
-    traces = [json.loads(line) for line in Path("runs", controller._state.run_id, "structured.jsonl").read_text().splitlines()]
+    traces = [json.loads(line) for line in (run_dir / "structured.jsonl").read_text().splitlines()]
     assert any(event.get("event_type") == "execution.node.completed"
                and event.get("payload", {}).get("module_id") == "vision" for event in traces)
     assert any(
@@ -2841,8 +2937,13 @@ async def test_planning_tail_continues_original_loop_after_specimen(tmp_path: Pa
 
 
 @pytest.mark.asyncio
-async def test_specimen_retry_merges_result_before_loop_tail(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_specimen_retry_merges_result_before_loop_tail(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    import trimesh
     _controlled_design_model(monkeypatch)
+    # The completed owner supplies the STL. A missing file would trigger a
+    # separate geometry generation instead of exercising the retry handoff.
+    stl = tmp_path / "finished.stl"
+    trimesh.creation.box(extents=[30, 30, 30]).export(stl)
     controller = load_runtime()
     controller._state.mode = Mode.LIVE
     spec = controller._build_planning_spec(
@@ -2880,7 +2981,7 @@ async def test_specimen_retry_merges_result_before_loop_tail(monkeypatch: pytest
                         "handoff_status": "ready",
                         "printer_prepare_status": "simulated_printed",
                         "printer_path": "virtual_prusalink",
-                        "stl_path": "/tmp/specimen-retry-tail.stl",
+                        "stl_path": str(stl),
                         "sliced_path": "/tmp/specimen-retry-tail.gcode",
                     },
                 },
@@ -3089,21 +3190,7 @@ async def test_design_pregate_block_cannot_reuse_previous_acceptance(monkeypatch
 @pytest.mark.asyncio
 @pytest.mark.parametrize("response", ["return", "timeout", "invalid"])
 async def test_planning_design_failure_does_not_adapt_previous_spec(monkeypatch, response):
-    from orchestrator.langgraph_runtime import ModuleRuntimeContext
-    original_complete = ModuleRuntimeContext.complete
-
-    async def failed_complete(self, task_type, prompt, **kwargs):
-        # Fail only Design's model decision. Orchestrator admission still needs
-        # its own valid response before the current Design invocation can run.
-        if task_type != "design_reasoning":
-            return await original_complete(self, task_type, prompt, **kwargs)
-        if response == "timeout":
-            raise TimeoutError()
-        return SimpleNamespace(text="invalid" if response == "invalid" else json.dumps({
-            "tool":"return_to_owner", "arguments":{}, "reason":"Evidence needs review",
-            "evidence_refs":["context:request"]}), model="controlled-failure", raw={})
-
-    monkeypatch.setattr(ModuleRuntimeContext, "complete", failed_complete)
+    calls = _controlled_design_model(monkeypatch, failure=response)
     controller = load_runtime()
     controller._state.mode = Mode.LIVE
     adapted = []
@@ -3114,7 +3201,8 @@ async def test_planning_design_failure_does_not_adapt_previous_spec(monkeypatch,
             cycle_index=2, total_cycles=3, emit_handoff=False)
     assert adapted == []
     payload = controller._state.run_metadata["design_agent_payload"]
-    assert payload["design_decision"]["status"] in {"returned", "failed"}
+    assert calls == [response]
+    assert payload["design_decision"]["status"] == ("returned" if response == "return" else "failed")
     assert controller._state.run_metadata["design_report"]["handoff_to_specimen"]["required_fields_present"] is False
 
 
@@ -3129,6 +3217,7 @@ async def test_first_live_gui_test_design_cycle_uses_single_artifact(monkeypatch
         design_constraints={
             "geometry_type": "gyroid",
             "specimen_size_mm": [30, 30, 30],
+            "boundary_cleanup": True,
             "test_mode_autofill": True,
             "test_mode_llm_generated": True,
             "printer_test_path": "virtual_bridge",
@@ -3141,6 +3230,18 @@ async def test_first_live_gui_test_design_cycle_uses_single_artifact(monkeypatch
     design_message = [message for message in controller.planning_snapshot()["messages"] if message["role"] == "design_ai"][-1]
 
     assert spec["specimen_id"]
+    assert spec["candidate_receipt_sha256"] == spec["campaign_receipt_sha256"]
+    root = controller._paths.run_root / controller._state.run_id
+    candidate = root / "design_candidates" / spec["candidate_id"] / "geometry_report.json"
+    receipt = json.loads(candidate.read_text())["geometry_receipt"]
+    assert receipt["request"]["boundary_cleanup"] is True
+    assert receipt["checks"]["disconnected_components"] == 1
+    plan = root / "planning" / spec["specimen_id"]
+    archive = json.loads((plan / "experiment_spec.json").read_text())
+    assert receipt["artifacts"]["stl"]["sha256"] == archive["design_workspace_export"]["stl_sha256"]
+    from hashlib import file_digest
+    with (plan / "specimen.stl").open("rb") as stream:
+        assert file_digest(stream, "sha256").hexdigest() == receipt["artifacts"]["stl"]["sha256"]
     assert spec["candidate_id"] == selected_ids[-1]
     assert spec["score_semantics"] == "legacy_heuristic_compatibility_only"
     evaluation = spec["design_evaluation"]
@@ -3582,12 +3683,59 @@ async def test_live_gui_planning_tail_agent_messages_keep_cycle_metadata(monkeyp
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("bound,start,total", [(None, 1, 20), (None, 15, 20), (17, 15, 17)])
+async def test_direct_test_series_publishes_one_count_to_guardian_and_resume(monkeypatch, bound, start, total):
+    from orchestrator.cycle_progress import planned_cycles, is_final_review
+
+    controller = load_runtime()
+    state = controller._state
+    state.mode = Mode.LIVE
+    state.loop_count = start - 1
+    spec = {"specimen_id": "series", "test_mode_autofill": True, "test_total_cycles": 20,
+            "test_mode_profile": {"total_cycles": 15}, "printer_test_path": "virtual_bridge"}
+    if bound:
+        controller._record_cycle_budget(bound, mode="test", source="reviewed")
+    calls = []
+
+    async def tail(current, **kwargs):
+        assert state.run_metadata["_planning_resume_context"]["total_cycles"] == total
+        assert kwargs["total_cycles"] == planned_cycles(state) == total
+        assert state.run_metadata["safety_budget"]["max_loop_count"] == total
+        contract = state.run_metadata["planning_cycle_contract"]
+        assert contract["mode"] == "test"
+        if bound:
+            assert contract["source"] == "reviewed"
+        assert not is_final_review(state)
+        state.loop_count = total - 1
+        assert is_final_review(state)
+        calls.append(current["specimen_id"])
+        return {"ok": True, "decision": "stop"}
+
+    monkeypatch.setattr(controller, "_run_planning_loop_tail", tail)
+    result = await controller._run_planning_cycle_series(
+        first_spec=spec, design_constraints=dict(spec), start_cycle=start)
+    assert result["ok"] and calls == ["series"]
+
+
+@pytest.fixture(scope="module")
+def numerical_runtime():
+    # Load native libraries before function-scoped process denial. CUDA's
+    # dynamic loader and threadpoolctl query ldconfig on a cold import.
+    import botorch
+    import torch
+    from threadpoolctl import threadpool_info
+    threadpool_info()
+    return torch, botorch
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("numerical_runtime")
 async def test_live_gui_test_planning_series_runs_twenty_design_cycles(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
     controller = load_runtime()
-    _bind_equipment_simulator(controller, tmp_path)
+    _bind_equipment_simulator(controller, tmp_path, monkeypatch)
     _controlled_design_model(monkeypatch)
     controller._state.mode = Mode.LIVE
     utm_frame = tmp_path / "utm-confirmed.png"
@@ -3635,6 +3783,7 @@ async def test_live_gui_test_planning_series_runs_twenty_design_cycles(
         constraints={
             "geometry_type": "gyroid",
             "specimen_size_mm": [30, 30, 30],
+            "boundary_cleanup": True,
             "test_mode_autofill": True,
             "test_mode_llm_generated": True,
             "printer_test_path": "virtual_bridge",
@@ -3648,6 +3797,7 @@ async def test_live_gui_test_planning_series_runs_twenty_design_cycles(
         "handoff_status": "ready",
         "stl_path": "/tmp/specimen-series-1.stl",
     }
+    assert spec["bottom_cap_enabled"] is False and spec["skin_thickness_mm"] == 0.0
     # This long-run regression deliberately exercises twenty cycles regardless
     # of the configurable default for new requests.
     spec["test_total_cycles"] = 20
@@ -3678,6 +3828,7 @@ async def test_live_gui_test_planning_series_runs_twenty_design_cycles(
 
     assert result["ok"] is True
     assert controller._state.loop_count == 20
+    assert controller._state.current_experiment_spec["boundary_cleanup"] is True
     design_messages = [message for message in controller.planning_snapshot()["messages"] if message["role"] == "design_ai"]
     # Completed loops are compacted in the session transcript; only the recent
     # expanded Design messages remain even though loop_count is authoritative.
@@ -3700,12 +3851,27 @@ async def test_live_gui_test_planning_series_runs_twenty_design_cycles(
     assert 5.0 <= controller._state.current_experiment_spec["cell_size_mm"] <= 10.0
     assert controller._state.current_experiment_spec["top_bottom_cap"] is False
     assert controller._state.current_experiment_spec["test_loop_surface_caps_disabled"] is True
-    assert 5.0 <= controller._state.run_metadata["bo_recommended_constraints"]["cell_size_mm"] <= 10.0
-    bo_messages = [message for message in controller.planning_snapshot()["messages"] if message["role"] == "bo_ai"]
-    assert bo_messages
-    bo_trace = bo_messages[-1]["bo_result"]["benchmark"]["strategies"]["bo"]["surrogate_trace"]
-    assert bo_trace
-    assert bo_trace[-1]["selected"]["candidate_id"]
+    # Read every recommendation, including rounds evicted from the live window.
+    # The last BO stage reports observations and must not queue a 21st trial.
+    with controller._planning_transcript_path().open(encoding="utf-8") as transcript:
+        reports = [msg["bo_result"] for msg in map(json.loads, transcript) if msg["role"] == "bo_ai"]
+    assert len(reports) == 20
+    assert [row["backend_active"] for row in reports[:-1]] == ["lhs"] * 7 + ["botorch"] * 12
+    for row in reports[:-1]:
+        selected = row["benchmark"]["strategies"]["bo"]["surrogate_trace"][-1]["selected"]
+        assert selected["candidate_id"] == row["recommendation"]["candidate_id"]
+        controls = row["recommendation"]["parameters"]
+        assert controls["bottom_cap_enabled"] is False and controls["skin_thickness_mm"] == 0
+        assert 5.0 <= controls["cell_size_mm"] <= 10.0
+    for control in ("cell_size_mm", "wall_thickness_mm"):
+        assert reports[-2]["recommendation"]["parameters"][control] == controller._state.current_experiment_spec[control]
+    final = controller._state.run_metadata["bo_agent"]
+    assert final["optimization_phase"] == reports[-1]["optimization_phase"] == "final_report"
+    assert final["budget"] == 20 and final["status"] == "completed"
+    assert final["best_observation"]["candidate_id"]
+    assert not final["next_design_request"] and not final["recommendation"]
+    assert not controller._state.run_metadata.get("bo_recommended_constraints")
+    assert not controller._state.run_metadata.get("next_design_request")
     analysis_messages = [message for message in controller.planning_snapshot()["messages"] if message["role"] == "analysis_ai"]
     # Measurement/BO may finish before background FEM. This non-actuating test
     # does not run a solver and must not claim completed contour evidence.
@@ -3826,12 +3992,12 @@ async def test_live_gui_experiment_trigger_uses_session_values(scenario_controll
     async def collect_session_values(*, prompt):
         response, message = await original_complete(prompt=prompt)
         packet = json.loads(prompt)
-        if packet.get("operation") == "research_conversation" and "Prusa MK4S" in packet["message"]:
+        if packet.get("operation") == "research_conversation" and "Bambu Lab X2D" in packet["message"]:
             decision = json.loads(response.text)
             decision["updates"].extend({"field": key, "value": value, "source_quote": quote}
                 for key, value, quote in [
                     ("experiment_domain", "bending_dominated_lattice", "bending-dominated lattice"),
-                    ("printer_model", "Prusa MK4S", "Prusa MK4S"),
+                    ("printer_model", "Bambu Lab X2D", "Bambu Lab X2D"),
                     ("nozzle_diameter_mm", 0.4, "0.4 mm"),
                     ("layer_height_mm", 0.2, "0.2 mm"),
                 ])
@@ -3851,7 +4017,7 @@ async def test_live_gui_experiment_trigger_uses_session_values(scenario_controll
     # from an arbitrary transcript append. A separate review consent starts work.
     reviewed = await controller.planning_message(
         message=("SEA (J/g) 최대화를 목표로 PLA gyroid bending-dominated lattice 시편 30 mm 큐브, "
-                 "셀 5–10 mm 벽 두께 0.8–1.6 mm로 해주세요. 프린터는 Prusa MK4S, nozzle 0.4 mm, layer 0.2 mm."),
+                 "셀 5–10 mm 벽 두께 0.8–1.6 mm로 해주세요. 프린터는 Bambu Lab X2D, nozzle 0.4 mm, layer 0.2 mm."),
     )
     assert reviewed["ok"] is True
     assert captured == {}
@@ -3866,10 +4032,10 @@ async def test_live_gui_experiment_trigger_uses_session_values(scenario_controll
     assert constraints["max_specimen_size_mm"] == [30.0, 30.0, 30.0]
     assert constraints["geometry_type"] == "gyroid"
     assert constraints["experiment_domain"] == "bending_dominated_lattice"
-    assert constraints["printer_model"] == "Prusa MK4S"
+    assert constraints["printer_model"] == "Bambu Lab X2D"
     assert constraints["nozzle_diameter_mm"] == 0.4
     assert constraints["layer_height_mm"] == 0.2
-    assert constraints["storage"] == "usb"
+    assert constraints["storage"] == "ftps"
     assert constraints["cell_size_bounds_mm"] == [5.0, 10.0]
     assert constraints["wall_thickness_bounds_mm"] == [0.8, 1.6]
 
@@ -4247,9 +4413,9 @@ def test_physical_print_choice_carries_profile_calibration_flags(tmp_path, monke
     from dataclasses import replace
     from utils.runtime_paths import current_paths
 
-    profile_path = tmp_path / "prusa_print_profile.json"
-    monkeypatch.setattr(printer_profile, "PRUSA_PRINT_PROFILE_PATH", profile_path)
     controller = load_runtime(paths=replace(current_paths(), memory_root=tmp_path))
+    profile_path = controller._bound_printer(None).profile_root() / "printer_profile.json"
+    assert profile_path.is_relative_to(tmp_path)
 
     physical = controller._apply_specimen_printer_choice_to_spec(
         controller._default_test_constraints({}), "physical_print"
@@ -4265,7 +4431,7 @@ def test_physical_print_choice_carries_profile_calibration_flags(tmp_path, monke
     assert installed["print"]["bed_leveling"] is False
     assert installed["print"]["flow_cali"] is False
 
-    printer_profile.save_prusa_print_profile(
+    printer_profile.save_print_profile(
         {"bed_leveling_enabled": False, "flow_calibration_enabled": True}, path=profile_path
     )
     physical = controller._apply_specimen_printer_choice_to_spec(
@@ -4280,9 +4446,9 @@ def test_live_planning_spec_print_request_carries_profile_calibration_flags(tmp_
     from dataclasses import replace
     from utils.runtime_paths import current_paths
 
-    profile_path = tmp_path / "prusa_print_profile.json"
-    monkeypatch.setattr(printer_profile, "PRUSA_PRINT_PROFILE_PATH", profile_path)
     controller = load_runtime(paths=replace(current_paths(), memory_root=tmp_path))
+    profile_path = controller._bound_printer(None).profile_root() / "printer_profile.json"
+    assert profile_path.is_relative_to(tmp_path)
     controller._state.mode = Mode.LIVE
 
     spec = controller._build_planning_spec(
@@ -4293,7 +4459,7 @@ def test_live_planning_spec_print_request_carries_profile_calibration_flags(tmp_
     assert spec["print"]["bed_leveling"] is True
     assert spec["print"]["flow_cali"] is True
 
-    printer_profile.save_prusa_print_profile({"flow_calibration_enabled": False}, path=profile_path)
+    printer_profile.save_print_profile({"flow_calibration_enabled": False}, path=profile_path)
     spec = controller._build_planning_spec(
         base_spec={"candidate_id": "cand-live", "geometry_type": "gyroid", "specimen_size_mm": [30, 30, 30]},
         constraints={"print": {"start_immediately": True, "bed_leveling": False}},

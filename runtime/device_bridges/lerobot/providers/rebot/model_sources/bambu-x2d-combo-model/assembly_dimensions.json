@@ -1,0 +1,42 @@
+{
+  "status": "photo_proportioned_unmeasured",
+  "reference_index": "sources/assembly-reference/index.json",
+  "ams_feeder": {
+    "centers_x_mm": [
+      -127.5,
+      -42.5,
+      42.5,
+      127.5
+    ],
+    "motor_diameter_mm": 44,
+    "motor_height_mm": 37,
+    "cover_width_mm": 48,
+    "note": "Centers retained from source CAD; motor and cover proportions estimated from official feeder photo. Not measured."
+  },
+  "ams_latch": {
+    "diameter_mm": 20,
+    "note": "Round tab shape from official AMS lid photo; diameter estimated against the nominal 372 mm unit width."
+  },
+  "heater_cover": {
+    "width_mm": 297,
+    "height_mm": 292,
+    "depth_mm": 11,
+    "note": "Purge opening corrected to FRONT-view left, consistent with X2D purge-wiper installation photo 004. Previous right opening came from rear-view interpretation. Absolute dimensions remain unmeasured."
+  },
+  "aux_blower": {
+    "size_mm": [
+      35,
+      109,
+      81
+    ],
+    "note": "Retains original envelope; visible outlet added from official assembled X2D illustration."
+  },
+  "materials": {
+    "note": "Charcoal enclosure, black screen bezel, smoked clear covers and gray feeder motors matched qualitatively to official photos; reflectance and optical parameters are not measured."
+  },
+  "not_added": [
+    "AMS transport fixture shown in unboxing steps 23/24: packaging, not heatbed support",
+    "unverified flexible tubing paths",
+    "hidden drive internals"
+  ]
+}

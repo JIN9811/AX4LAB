@@ -1,0 +1,23 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>QM100T · MoveIt 작업공간</title>
+<style>
+body{margin:0;background:#edf0ec;color:#23332d;font:15px system-ui}canvas{display:block;width:100vw;height:100vh}aside{position:absolute;top:24px;left:24px;width:292px;max-height:calc(100vh - 96px);overflow:auto;background:#ffffffed;border:1px solid #dbe2db;padding:22px;border-radius:18px;box-shadow:0 6px 32px #183b2410}h1{font-size:21px;margin:0 0 8px}p{line-height:1.65;font-size:13px;color:#59675e}label{display:block;margin-top:12px;font-size:13px}input[type=range]{width:100%;accent-color:#377f61}button{border:1px solid #c7d4ca;background:white;padding:8px 12px;border-radius:8px;margin:8px 2px 0 0;cursor:pointer}.tag{color:#377f61;font-size:11px;letter-spacing:1px}#status{position:absolute;bottom:18px;left:24px;font-size:12px;color:#456052;pointer-events:none}.live{padding:12px;background:#f0f6f1;border-radius:10px;margin:14px 0}.live label{margin:0 0 8px;font-weight:600}.live span{font-size:12px;display:inline-block;margin-right:14px}select,input[type=number]{box-sizing:border-box;width:100%;background:white;border:1px solid #c7d4ca;border-radius:6px;padding:6px;color:#23332d}summary{font-size:13px;cursor:pointer;margin:10px 0}details p{margin:8px 0}.hint{font-size:11px;color:#66796a}#serial-values{font:11px/1.7 ui-monospace,monospace;overflow-wrap:anywhere}@media(max-width:640px){aside{top:10px;left:10px;padding:14px;width:220px;max-height:65vh}p{margin:8px 0}#status{bottom:8px;left:10px;font-size:10px;max-width:95vw}}
+</style>
+<style>#gripper-menu{position:fixed;z-index:20;background:white;border:1px solid #b8c8bd;border-radius:9px;padding:6px;box-shadow:0 6px 24px #0002;min-width:170px}#gripper-menu button{display:block;width:100%;margin:0;text-align:left;border:0}#gripper-menu button:hover,#gripper-menu button:focus{background:#e7f1e9}#gripper-menu[hidden]{display:none}</style>
+<canvas id="scene" aria-label="3D 작업공간"></canvas><aside>
+<div class="tag">MOVEIT · LIVE VIEW</div><h1>QM100T + 양팔 작업대</h1>
+<a id="back-serial" class="hint" href="http://127.0.0.1:7861/serial?module_id=qm_indicator" target="_top">← AX4LAB · QM100T 통신</a>
+<div class="live"><label><input id="live" type="checkbox" checked> 실시간 데이터 반영</label><span id="robot-left">왼팔 · 홈</span><span id="robot-right">오른팔 · 홈</span></div>
+<label for="profile">QM100T 수신 프로필</label><select id="profile"><option value="">AX4LAB 연결 대기</option></select>
+<p id="serial-state" role="status">시리얼 · 연결 대기</p><p id="serial-values">Load — · DISP1 — · DISP2 —</p>
+<label for="gap">압축판 간격 <b id="readout">—</b></label><input id="gap" type="range" min="0" max="740" step="0.1">
+<button id="overall">전체 보기</button><button id="side">측면</button><button id="platen">지그 확대</button>
+<details><summary>시리얼 위치 보정</summary><form id="calibration">
+<label for="channel">변위 채널</label><select id="channel"><option value="disp1">DISP1</option><option value="disp2">DISP2</option></select>
+<label for="reference-abs">기준 자세의 변위 절댓값 (mm)</label><input id="reference-abs" type="number" min="0" step="any" placeholder="실측값 입력" required>
+<label for="reference-gap">같은 자세의 압축판 간격 (mm)</label><input id="reference-gap" type="number" min="0" max="740" step="any" required>
+<button type="submit">보정값 적용</button><button type="button" id="clear-calibration">보정 해제</button><button type="button" id="restore-calibration">실측 기준 복원</button></form><p id="calibration-state" class="hint"></p><p id="calibration-reference" class="hint"></p></details>
+<details><summary>장비 치수·배치</summary><p>UTM: 양팔 베이스 쪽 X=0 끝.<br>테이블 상면: 월드 Z=0.<br>테이블 900 × 900 · 높이 약565mm<br>상판25 · 프로파일40mm<br>UTM 920 × 750 × 1,910mm</p></details>
+<p class="hint">미연결 시 화면의 로봇은 홈 자세입니다. 연결·이동 명령은 보내지 않으며 기존 수신값만 표시합니다. 장비 배치는 실물 보정 전입니다.</p>
+</aside><div id="status">모델 불러오는 중…</div>
+<script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script><script type="module" src="./viewer.js"></script></html>

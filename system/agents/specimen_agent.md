@@ -20,9 +20,11 @@ source_of_truth:
   - runtime/device_bridges/printer_fleet/module.py
   - runtime/device_bridges/printer_fleet/bridge.py
   - runtime/device_bridges/printer_fleet/providers/bambu_autoejection.py
-  - runtime/device_bridges/printer_fleet/providers/prusa.py
   - runtime/packages/agents/specimen/package.yaml
   - runtime/app/main.py
+  - runtime/app/routes/printer_status.py
+  - runtime/app/control/specimen.py
+  - runtime/app/control/printer_wait.py
   - runtime/web/static/planning.js
 last_verified: 2026-12-08
 verified_against: 81c475537d68950ee81287aade9629dfbbad328a
@@ -82,14 +84,14 @@ Removing a graph reference never deletes installed code or historical results.
 
 The [Specimen Agent Package](../../runtime/packages/agents/specimen/package.yaml)
 declares `specimen@1.0.0` and its `printer_fleet@1.0.0` dependency. Fleet
-references the existing Bambu and Prusa provider components; it is not another
+references the existing Bambu LAN provider components; it is not another
 printer protocol or an installer.
 
 | Package boundary | Canonical location | Contract |
 |---|---|---|
 | Agent | `agents/specimen/` | Decision, execution, report and frontend ownership |
 | Shared bridge | [Printer Fleet](../../runtime/device_bridges/printer_fleet/README.md) | Registered printer tools and package membership |
-| Internal providers | [Printer Fleet package layout](../../runtime/device_bridges/printer_fleet/README.md) | Bambu and Prusa implementations within one Device Bridge Package |
+| Internal providers | [Printer Fleet package layout](../../runtime/device_bridges/printer_fleet/README.md) | Bambu LAN implementations within one Device Bridge Package |
 | Experimental Package | [Package API](../../runtime/packages/README.md) | Graph plan, exact dependencies and portable module drafts |
 
 Bridge code stays under `device_bridges/`; existing connection memory and
@@ -136,7 +138,7 @@ separate services/agents.
 
 ### Source of Truth
 
-Agent and module files plus Bambu/Prusa bridge implementations, printer routes,
+Agent and module files plus printer fleet bridge implementations, printer routes,
 geometry/artifact tools, and hardware Guides.
 
 ### Actual Role
@@ -161,7 +163,7 @@ The areas describe responsibilities, not five sequential model calls.
 |---|---|---|
 | High-Level Control | LLM judges fabrication suitability and selects bounded inspect, execute or return tools | Global routing/recovery stays with Orchestrator; model selection is not operator approval |
 | Middle-Level Control | Prepare geometry and manufacturing evidence, validate tool requests, dispatch existing printer APIs and assemble handoff | Must keep source, sliced, patched, published, started, completed, ejected, and Vision-confirmed states distinct |
-| Low-Level Control | Selected Printer Fleet provider owns printer communication and physical execution | Transfer protocol, MQTT/HTTP/FTPS/PrusaLink, printer state, autoejection motion and hard interlocks remain provider authority; slicing is Middle software work |
+| Low-Level Control | Selected Printer Fleet provider owns printer communication and physical execution | Transfer protocol, MQTT/HTTP/FTPS, printer state, autoejection motion and hard interlocks remain provider authority; slicing is Middle software work |
 | Guardian / Safety | Hard checks, strict tool arguments, decision budgets, current intent/stop checks, existing provider gates | No model override of specification, mode, approval or G-code |
 | Knowledge / Evidence | Current intent, geometry/QA warnings, manufacturing estimates, decision/tool trace and artifacts | Estimates are not measurements; no synthetic performance prediction |
 
@@ -296,7 +298,6 @@ through existing AgentContext/ModuleRuntimeContext and backend routing.
 | `experiment.evaluate` | experiment service | in-process dispatch | physical_possible through printer tool | evaluation record |
 | `printer.prepare` | printer manager | provider bridge | physical_possible | preparation/start evidence |
 | Bambu provider | MQTT + HTTP artifact path | external printer | physical_possible | ack, fresh status, hashes, proof |
-| Prusa provider | operator-selected bridge | external printer | physical_possible | provider-specific evidence |
 
 Local decision tools do not expand the global module allowlist. Code builds every
 provider argument and the existing global tool registry applies its normal policy.
@@ -306,7 +307,7 @@ provider argument and the existing global tool registry applies its normal polic
 **Figure Specimen-3.** Printer APIs and `printer.prepare` reach a selected
 provider only through the printer manager and artifact, approval, prestart, and
 bed-clear gates; device status and proof return on a separate evidence path.
-Bambu and operator-selected Prusa are different inspected configurations. This
+Each registered printer has its own connection. This
 `inspection` figure is not comparative or live-reliability evidence.
 
 ### Connection lifecycle
@@ -343,7 +344,7 @@ provider/service state.
 
 | Setting / mode | Behavior |
 |---|---|
-| `specimen_reasoning` | Registered `e4b` role and existing API/vLLM model routes |
+| `specimen_reasoning` | Configured `worker` role, subject to the module pin and registered API/vLLM endpoint assignments |
 | `run_metadata.specimen_decision_settings` | Defaults: 6 calls, 45 s per model call, 120 s total decision budget |
 | Budget validation | Calls 1–12; time budgets positive finite values ≤300 s |
 | Normal runtime / forced-real TEST | LLM decision required; invalid/mock/timeout output cannot auto-execute |
@@ -373,8 +374,7 @@ hardware. Unsupported geometry/providers still depend on existing implementation
 
 Test/virtual paths generate artifacts without claiming physical fabrication.
 Live requires selected provider, connection, prestart, approval, publish, and
-fresh observation. Bambu is the default active profile; Prusa is an explicit
-operator selection, not a silent fallback.
+fresh observation. Bambu is the default active profile. No fallback is implicit.
 
 ## Safety and Recovery
 
@@ -415,11 +415,11 @@ never retries an uncertain physical effect.
 
 ### GUI Screen Reference
 
-![specimen agent report at 1920 × 1080](../../docs/gui/assets/screenshots/2026-09-29/live-specimen.png)
+![Specimen geometry, print monitor and status fields without a live report](../../docs/gui/assets/screenshots/2026-12-22/live-specimen.png)
 
-Specimen/print evidence and printer observation. UNKNOWN telemetry and an inactive video are preserved from the idle capture; they are not print-completion evidence.
-Captured on 2026-09-29 at 1920 × 1080; private values are redacted.
-See the [GUI structure guide](../runtime/gui/visual_structure.md) for shared navigation,
+This retained TEST checkpoint shows the specimen and preparation panel without fresh printer evidence. For an active series, open **Specimen queue**. Match the assigned printer, pickup station, artifact and job ID to the specimen. Trace the terminal status, selected post-print action and transfer separately. A missing acknowledgement requires [printer wait review](../../docs/gui/printer_wait_recovery.md) on the original printer.
+
+Captured on 22 December 2026 at 1920 × 1080 from a retained simulation. See the [GUI structure guide](../runtime/gui/visual_structure.md) for shared navigation,
 capture conditions and the distinction between report selection and execution.
 
 The 3D Printer workspace exposes fleet, connection, live status/video, slicing,

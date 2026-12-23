@@ -287,11 +287,11 @@ attachments and active endpoints are retired, while historical files remain.
 
 ### GUI Screen Reference
 
-![knowledge agent report at 1920 × 1080](../../docs/gui/assets/screenshots/2026-09-29/live-knowledge.png)
+![Knowledge activity ledger, reference library and agent knowledge supply](../../docs/gui/assets/screenshots/2026-12-22/live-knowledge.png)
 
-The report summarizes retained knowledge, retrieval and delivery evidence. Its individual cards can have different scopes; the captured unknown-cycle labels are not filled in or inferred.
-Captured on 2026-09-29 at 1920 × 1080; private values are redacted.
-See the [GUI structure guide](../runtime/gui/visual_structure.md) for shared navigation,
+The report groups activity, references and supply to agents. Select the relevant cycle and compare retrieval, delivery and actual citation separately. **Source Library** documents origin. Private **Memory** and **Agent Delivery** require an authorized identity. See the [workspace examples](../knowledge/wiki_memory.md#gui-screen-reference).
+
+Captured on 22 December 2026 at 1920 × 1080 from a retained simulation. See the [GUI structure guide](../runtime/gui/visual_structure.md) for shared navigation,
 capture conditions and the distinction between report selection and execution.
 
 ```text

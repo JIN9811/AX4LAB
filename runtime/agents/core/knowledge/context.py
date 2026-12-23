@@ -16,16 +16,50 @@ _NON_USE = re.compile(r'\[reference_not_used:(irrelevant|applicability_mismatch|
 
 
 def possible_model_targets(ctx: Any) -> frozenset[str]:
-    """Every provider class a routed completion can reach, including fallback."""
-    active = str(getattr(ctx, "active_backend", "")).strip().lower()
+    """Require consent for every destination before freezing a reference pack."""
+    from agents.base_agent import live_route
+    from backends.endpoint_routes import is_loopback_url
+
+    override = getattr(ctx, "_llm", {}) or {}
+    active = str(override.get("backend") or getattr(ctx, "active_backend", "")).strip().lower()
     fallback = str((getattr(ctx, "backend_fallbacks", {}) or {}).get(active, "")).strip().lower()
-    backends = {name for name in (active, fallback) if name}
-    return frozenset("remote" if name == "openai" else "local" for name in backends) or frozenset({"local"})
+    backends = getattr(ctx, "primary_backends", {}) or {}
+    primary = backends.get(active) or getattr(ctx, "primary_backend", None)
+    alternate = ((getattr(ctx, "fallback_backends", {}) or {}).get(active)
+                 or backends.get(fallback) or getattr(ctx, "fallback_backend", None))
+    candidates = [(active, primary)]
+    if fallback or (alternate is not None and alternate is not primary):
+        candidates.append((fallback or active, alternate))
+    live = live_route()
+    if live and live.get("provider") != active:
+        provider = live.get("provider")
+        candidates.append((provider, backends.get(provider)))
 
-
-def _model_target(ctx: Any) -> str:
-    """Task 1 accepts one target; mixed routes are prechecked separately."""
-    return "remote" if "remote" in possible_model_targets(ctx) else "local"
+    targets = set()
+    for name, backend in candidates:
+        if name == "openai":
+            targets.add("remote")
+            continue
+        routes = getattr(backend, "_endpoint_routes", None)
+        if routes is not None:
+            urls = [row.get("base_url", "") for row in routes.values()]
+            manager = getattr(backend, "_nemoclaw_runtime", None)
+            if manager and any(row.get("management_id") for row in routes.values()):
+                # The managed service can resolve to a different host at dispatch.
+                # Its final destination isn't known while freezing the prompt.
+                targets.update(("remote", "local"))
+        else:
+            urls = [getattr(backend, "_base_url", "")]
+            urls.extend((getattr(backend, "_model_base_urls", {}) or {}).values())
+            urls.extend(row.get("base_url", "") for row in
+                        (getattr(backend, "_connection_routes", {}) or {}).values())
+        for url in urls or [""]:
+            if not url:
+                # Unknown destinations cannot inherit either consent alone.
+                targets.update(("remote", "local"))
+            else:
+                targets.add("local" if is_loopback_url(url) else "remote")
+    return frozenset(targets)
 
 
 def _public_delivery(pack: dict[str, Any], *, request_id: str = "", consumer: str = "",
@@ -79,10 +113,11 @@ def build_reference_context(
                              "status": "unavailable", "stage": "unavailable"},
                 "principal": None}
     filters: dict[str, Any] = {"corpora": ["ax4lab_wiki"]}
-    target = _model_target(ctx)
+    targets = possible_model_targets(ctx)
+    target = "remote" if "remote" in targets else "local"
     private_allowed = (principal is not None and
                        all((principal.remote_model_consent if target == "remote" else principal.local_model_consent)
-                           for target in possible_model_targets(ctx)))
+                           for target in targets))
     if include_private and private_allowed:
         # Service enforces the effective local/remote consent.  Do not retry a
         # denied private request with another scope; use only Wiki in that case.

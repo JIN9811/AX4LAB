@@ -1,0 +1,119 @@
+Panels:
+- Class: rviz_common/Displays
+  Name: Displays
+- Class: rviz_common/Views
+  Name: Views
+Visualization Manager:
+  Class: ''
+  Global Options:
+    Fixed Frame: world
+    Frame Rate: 30
+    Background Color: 35; 38; 42
+  Displays:
+  - Class: rviz_default_plugins/Grid
+    Name: Grid
+    Enabled: true
+    Cell Size: 0.1
+    Plane Cell Count: 30
+    Offset:
+      X: 0.0
+      Y: 0.0
+      Z: -0.564
+  - Class: rviz_default_plugins/RobotModel
+    Name: Dual B601 RS + D405 — planning only
+    Enabled: true
+    Description Source: Topic
+    Description Topic:
+      Value: /robot_description
+      Durability Policy: Transient Local
+    Visual Enabled: true
+    Collision Enabled: false
+  - Class: rviz_default_plugins/TF
+    Name: TF
+    Enabled: false
+  - Class: moveit_rviz_plugin/MotionPlanning
+    Name: MotionPlanning
+    Enabled: true
+    Robot Description: robot_description
+    Planning Scene Topic: /monitored_planning_scene
+    Planned Path:
+      Trajectory Topic: /display_planned_path
+      Robot Alpha: 0.5
+      Show Robot Visual: true
+      Show Robot Collision: false
+    Planning Request:
+      Planning Group: left_arm
+      Query Goal State: true
+      Query Start State: false
+      Interactive Marker Size: 0.2
+      Show Workspace: false
+    Scene Robot:
+      Robot Alpha: 1.0
+      Show Robot Visual: true
+      Show Robot Collision: false
+  - Class: rviz_default_plugins/PointCloud2
+    Name: Captured RGB-D points
+    Enabled: false
+    Topic:
+      Value: /graspnet/points
+      Durability Policy: Transient Local
+      Reliability Policy: Reliable
+      Depth: 1
+      History Policy: Keep Last
+    Style: Points
+    Size (Pixels): 2
+    Color Transformer: FlatColor
+    Color: 170; 190; 215
+    Position Transformer: XYZ
+  - Class: rviz_default_plugins/MarkerArray
+    Name: Grasp candidates — nominal CAD
+    Enabled: false
+    Topic:
+      Value: /graspnet/candidates
+      Durability Policy: Transient Local
+      Reliability Policy: Reliable
+      Depth: 1
+      History Policy: Keep Last
+  - Class: rviz_default_plugins/InteractiveMarkers
+    Name: Right-click candidate to PLAN
+    Enabled: false
+    Interactive Markers Namespace: /graspnet_select
+  - Class: rviz_default_plugins/MarkerArray
+    Name: CAS MWII PLUS-300
+    Enabled: true
+    Topic:
+      Value: /scale/visual
+      Durability Policy: Transient Local
+      Reliability Policy: Reliable
+      History Policy: Keep Last
+      Depth: 1
+  - Class: rviz_default_plugins/InteractiveMarkers
+    Name: Gripper assets - right click
+    Enabled: true
+    Interactive Markers Namespace: /gripper_assets/interactive
+    Show Axes: false
+    Show Descriptions: false
+    Show Visual Aids: false
+  - Class: rviz_default_plugins/InteractiveMarkers
+    Name: QM100T measured UTM
+    Enabled: true
+    Interactive Markers Namespace: /utm/interactive
+    Show Axes: false
+    Show Descriptions: false
+    Show Visual Aids: false
+  Tools:
+  - Class: rebot_rviz_controls/Interact
+  - Class: rviz_default_plugins/MoveCamera
+  Views:
+    Current:
+      Class: rviz_default_plugins/Orbit
+      Distance: 1.8
+      Pitch: 0.75
+      Yaw: 3.14159
+      Focal Point:
+        X: 0.4
+        Y: 0.0
+        Z: 0.18
+Window Geometry:
+  Width: 1280
+  Height: 800

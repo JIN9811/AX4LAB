@@ -3,7 +3,7 @@
   "use strict";
 
   function requireMatch(ok) {
-    if (!ok) throw new Error("검토 그래프와 에이전트 편집 내역이 일치하지 않습니다.");
+    if (!ok) throw new Error("The reviewed graph does not match the agent’s edits.");
   }
 
   const roles = new Set(["entry", "guard", "success", "failure", "capability"]);
@@ -140,10 +140,10 @@
     const actions = receipt.actions.map((action, index) => {
       const names = action.op === "add_node" ? [action.stage] : [action.source, action.target];
       const nodeIds = names.map(stage => stages.get(stage)).filter(id => id != null);
-      let reason = "등록된 단계에 연결됨", edgeIndex = null, status = "registered";
+      let reason = "Linked to a registered stage", edgeIndex = null, status = "registered";
       if (nodeIds.length !== names.length) {
         status = "proposal_only";
-        reason = "일치하는 등록 단계가 없거나 모호함";
+        reason = "No unique matching stage";
       } else if (action.op === "connect") {
         // Structural correspondence is narrower than matching endpoints. Never use an overlay
         // or an unrelated conditional edge as evidence that a proposed transition is registered.
@@ -153,10 +153,10 @@
         });
         if (matches.length === 1) {
           edgeIndex = matches[0];
-          reason = "등록된 경로와 분기 조건이 일치함";
+          reason = "Route and branch condition match";
         } else {
           status = "proposal_only";
-          reason = matches.length ? "일치하는 등록 연결이 여러 개임" : "일치하는 등록 경로와 분기 조건이 없음";
+          reason = matches.length ? "Multiple registered connections match" : "No registered route matches this branch condition";
         }
       }
       return {index, status, node_ids:nodeIds, edge_index:edgeIndex, reason, action:{...action}};

@@ -218,3 +218,21 @@ def test_invalid_checkpoint_is_rejected() -> None:
             capture={},
             now=NOW,
         )
+
+
+def test_completed_mtc_transfer_can_keep_observing_until_the_sample_is_seen():
+    metadata = {}
+    def capture(elapsed, session="mtc-1"):
+        return begin_intervention(
+            metadata, run_id="run-1", checkpoint="utm_post_place",
+            capture={"frame_path": f"frame-{elapsed}.png"}, now=NOW + timedelta(seconds=elapsed),
+            automatic_recovery=True, timeout_seconds=None, rollout_session_id=session,
+        )
+
+    start = capture(0)
+    later = capture(3600)
+    assert not later["retry_deadline_at"] and later["retry_count"] == 1
+    assert later["retry_started_at"] == start["retry_started_at"]
+    assert later["capture_path"] == "frame-3600.png"
+    assert not intervention_deadline_expired(later, now=NOW + timedelta(days=1))
+    assert capture(3601, "mtc-2")["retry_count"] == 0

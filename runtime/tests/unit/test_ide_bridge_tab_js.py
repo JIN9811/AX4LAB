@@ -8,13 +8,21 @@ from test_planning_design_report_js import _extract_function
 def test_bridge_navigation_uses_one_tab_and_preserves_graph_module_and_trace():
     source = (Path(__file__).resolve().parents[2] / "web/static/runtime_ide.js").read_text()
     functions = "\n".join(_extract_function(source, name) for name in (
-        "activeGraphTab", "rememberActiveGraphDraft", "upsertGraphTab", "normalizeGraphTabId",
+        "isAuthoredReviewTab", "finishAgentReplay", "activeGraphTab", "rememberActiveGraphDraft", "upsertGraphTab", "normalizeGraphTabId",
         "activateGraphTab", "closeGraphTab", "currentExperimentalPackageGraph",
         "openPackageCompositionView", "closePackageCompositionView", "focusModuleForNode", "selectNode", "openDeviceBridgeInternal",
         "ownerPlanModulePayload",
     ))
     functions += "\nasync " + _extract_function(source, "ensureOwnerPlanModuleDrafts")
     script = """
+let agentReviewWatch = null, agentPlaybackTimer = null;
+let discard = false;
+const window = {clearTimeout, confirm(message) {
+  assert.match(message, /Discard unsaved changes/);
+  return discard;
+}};
+let paintedTab = null;
+const paintAgentReview = tab => { paintedTab = tab; };
 const assert = require('node:assert/strict');
 const MAIN_GRAPH_TAB_ID='main-system', MODULE_TAB_PREFIX='module:', BRIDGE_GRAPH_TAB_ID='infra:device-bridges', PACKAGE_MANAGER_TAB_ID='infra:package-manager';
 const main={id:'main',nodes:[{id:'bridges',kind:'bridge',module_id:null}]};
@@ -55,6 +63,7 @@ const renderGraph=graph=>{activeGraph=graph;graphJson.value=JSON.stringify(graph
 focusModuleForNode('bridges');
 assert.equal(activeGraphTabId,BRIDGE_GRAPH_TAB_ID);
 assert.equal(activeGraphTab().kind,'bridges');
+assert.equal(paintedTab, activeGraphTab());
 assert.equal(dryRunOutput.innerHTML,'previous trace');
 assert.deepEqual(currentExperimentalPackageGraph(),main);
 openPackageCompositionView('bridges');
@@ -99,6 +108,9 @@ const specimenTab=graphTabs.find(tab=>tab.id==='module:specimen');
 const packageTab=graphTabs.find(tab=>tab.id===PACKAGE_MANAGER_TAB_ID);
 graphTabs=[graphTabs[0],packageTab,specimenTab];
 const renderedBeforeClose=packageRenders;
+closeGraphTab('module:specimen');
+assert.ok(graphTabs.some(tab=>tab.id==='module:specimen' && tab.dirty));
+discard = true;
 closeGraphTab('module:specimen');
 assert.equal(activeGraphTabId,PACKAGE_MANAGER_TAB_ID);
 assert.equal(packageRenders,renderedBeforeClose+1);

@@ -82,41 +82,34 @@ class LocalPrintChecker:
     def profiles(self):
         _, config = self.config()
         return [{'id':p.profile_id, 'label':p.label} for p in config.profiles.values()
-                if p.provider in {'bambulab_x2d', 'prusa_mk4s'}]
+                if p.enabled and p.protocol == 'bambu_lan_v1']
 
     def runner(self, profile_id, output):
         from device_bridges.printer_fleet.bridge import BambuStudioSlicerRunner
-        from device_bridges.printer_fleet.providers.prusa import PrusaBridgeConfig, PrusaSlicerRunner
-        cfg, config = self.config()
-        profile = config.profiles[profile_id]
-        if profile.provider == 'bambulab_x2d':
-            runner = BambuStudioSlicerRunner(replace(config.slicer, output_dir=str(output)), paths=self.paths)
-        elif profile.provider == 'prusa_mk4s':
-            prusa = PrusaBridgeConfig.from_devices_config(cfg.get('devices', {}), paths=self.paths)
-            runner = PrusaSlicerRunner(replace(prusa.slicer, output_dir=str(output)), paths=self.paths)
-        else: raise ValueError('Unsupported slicer provider')
-        return profile.provider, runner
+        from device_bridges.printer_fleet.bridge import PrinterDeviceBridgeManager
+        _, config = self.config()
+        profile = config.profile(profile_id)
+        if not profile.enabled or profile.protocol != 'bambu_lan_v1':
+            raise ValueError('Unsupported or disabled printer')
+        manager = PrinterDeviceBridgeManager(config, paths=self.paths)
+        runner = BambuStudioSlicerRunner(replace(config.slicer, output_dir=str(output)), paths=self.paths)
+        runner.memory_root = manager.profile_root(profile)
+        return profile.protocol, runner
 
     def fingerprint(self, profile_id):
         provider, runner = self.runner(profile_id, self.paths.artifact_root/'design_print_checks')
         profiles = []
-        if provider == 'bambulab_x2d':
-            from device_bridges.printer_fleet.slicer_profiles import resolve_profile
-            for key, default in [('machine','machine/Bambu Lab X2D 0.4 nozzle.json'),
-                    ('process','process/0.20mm Standard @BBL X2D.json'),
-                    ('filament','filament/Bambu PLA Basic @BBL X2D 0.4 nozzle.json')]:
-                path = runner._resolve_bambu_profile(getattr(runner.config, 'default_'+key+'_profile'), 'system/BBL/'+default)
-                profiles.append(resolve_profile(path) if path else None)
-        else:
-            path = Path(runner._profile_path(profile_id, ''))
-            profiles.append(file_digest(path) if path.is_file() else None)
-        saved = self.paths.memory_root/'prusa_print_profile.json'
+        from device_bridges.printer_fleet.slicer_profiles import resolve_profile
+        for key, default in [('machine','machine/Bambu Lab X2D 0.4 nozzle.json'),
+                ('process','process/0.20mm Standard @BBL X2D.json'),
+                ('filament','filament/Bambu PLA Basic @BBL X2D 0.4 nozzle.json')]:
+            path = runner._resolve_bambu_profile(getattr(runner.config, 'default_'+key+'_profile'), 'system/BBL/'+default)
+            profiles.append(resolve_profile(path) if path else None)
+        saved = runner.memory_root/'printer_profile.json'
         config = asdict(runner.config); config.pop('paths', None)
         return digest({'config':config, 'profiles':profiles, 'saved':file_digest(saved) if saved.exists() else None})
 
     def __call__(self, stl, profile_id, output):
         provider, runner = self.runner(profile_id, output)
         spec = {'printing_requirements':initial_requirements(stl)}
-        if provider == 'bambulab_x2d':
-            return runner.slice(stl, specimen_id='print-check', auto_orient=False, experiment_spec=spec)
-        return runner.slice(stl, specimen_id='print-check', simulate=False, printer_profile=profile_id, experiment_spec=spec)
+        return runner.slice(stl, specimen_id='print-check', auto_orient=False, experiment_spec=spec)

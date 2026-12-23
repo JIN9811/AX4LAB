@@ -37,6 +37,7 @@ from utils.agent_artifact_archive import archive_agent_run
 from utils.runtime_paths import RuntimePaths
 from knowledge.graph_backend import graph_backend_from_env
 from knowledge.graph_importer import mirror_knowledge_records
+from knowledge.eligibility import bo_eligibility
 from knowledge.pattern_miner import build_agent_performance_records, update_failure_patterns, update_success_patterns
 from knowledge.provenance import build_provenance_ref, stable_id, validate_artifact_refs
 from knowledge.retrieval import format_rag_context, retrieve_research_context
@@ -51,10 +52,34 @@ from knowledge.ontology.validator import OntologyValidator
 from orchestrator.state import OrchestratorState
 
 
+def measurement_summary(metrics, failure_tags, original):
+    """Report the scoring window explicitly when compression ended at the full-curve peak."""
+    quality = metrics.get("curve_quality")
+    if (failure_tags or not isinstance(quality, dict) or quality.get("ok") is not True
+            or quality.get("peak_at_planned_end") is not True or metrics.get("peak_force_limit_reached") is not True):
+        return original
+    try:
+        text = (f"0–{metrics['peak_force_limit_mm']:g} mm 평가 구간에서 최대 하중은 "
+                f"{metrics['displacement_at_peak_mm']:g} mm의 {metrics['peak_force_N']:.2f} N입니다. "
+                f"계획된 종료점 {quality['measured_end_travel_mm']:g} mm에서 전체 측정 최대 하중 "
+                f"{metrics['full_curve_peak_force_N']:.2f} N을 기록했습니다.")
+        if metrics.get("energy_density_50pct_MJ_per_m3") is not None:
+            text += f" 50% 압축까지 에너지 밀도는 {metrics['energy_density_50pct_MJ_per_m3']:.6f} MJ/m³입니다."
+        return text
+    except (KeyError, TypeError, ValueError):
+        return original
+
+
 class KnowledgeAgent(BaseAgent):
     """Handles retrieval, memory persistence, and experiment evidence."""
 
     name = "knowledge_agent"
+
+    def get_route_evidence(self, ctx: AgentContext, *, query: str, studies: dict) -> dict:
+        """Retrieve citeable facts without invoking execution, private memory or archival tools."""
+        from agents.core.knowledge.study_reference import retrieve_studies
+
+        return retrieve_studies(query, studies, owner=self.name)
 
     def plan_contract(self) -> dict[str, Any]:
         from agents.core.knowledge.plan import knowledge_plan_contract
@@ -202,6 +227,8 @@ class KnowledgeAgent(BaseAgent):
                                data={"knowledge": {"decision": decision}, "failure_code": "KNOWLEDGE_INPUTS_CHANGED"})
         memory_summary = (decision["summary"] if decision["status"] == "accepted" else
                           "Knowledge decision unavailable; original analysis and provenance retained.")[:500]
+        if decision["status"] == "accepted":
+            memory_summary = measurement_summary(metrics, failure_tags, memory_summary)
         retrieval = {"coverage": 0.0, "local_chunks": [], "web_results": []}
         for record in decision.get("selected_knowledge", []):
             retrieval["local_chunks"].append({"chunk_id": record["record_id"],
@@ -252,7 +279,7 @@ class KnowledgeAgent(BaseAgent):
             metrics={"objective_score": objective, "uncertainty": uncertainty, **metrics},
             objective_evaluation=objective_evaluation,
             quality={
-                "ok_for_bo": bool(state.latest_analysis.get("ok_for_bo", True)) and not failure_tags,
+                **bo_eligibility(state.latest_analysis, objective_evaluation, failure_tags),
                 "warnings": failure_tags,
                 "artifact_coverage": artifact_quality,
             },

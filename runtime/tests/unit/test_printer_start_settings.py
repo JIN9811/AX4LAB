@@ -4,7 +4,7 @@ import zipfile
 import pytest
 
 from device_bridges.printer_fleet.bridge import BambuSlicerConfig, BambuStudioSlicerRunner
-from utils.printer_profile import load_prusa_print_profile, save_prusa_print_profile
+from utils.printer_profile import load_print_profile, save_print_profile
 
 
 def source_gcode():
@@ -24,11 +24,11 @@ SETTINGS = {'start_point_prime_mm': 0.03, 'early_layer_speed_mm_s': 35.0, 'early
 @pytest.mark.parametrize('prime', [0.03, 0.4, 1.0])
 @pytest.mark.parametrize('prime_enabled,z_enabled', [(True, True), (False, True), (True, False), (False, False)])
 def test_saved_gui_defaults_reach_generated_gcode_and_archive_checksum(tmp_path, suffix, limit_enabled, prime, prime_enabled, z_enabled):
-    profile_path = tmp_path / 'memory/prusa_print_profile.json'
+    profile_path = tmp_path / 'memory/printer_profile.json'
     settings = {**SETTINGS, 'start_point_prime_mm': prime, 'early_layer_speed_limit_enabled': limit_enabled,
                 'start_point_prime_enabled': prime_enabled, 'early_layer_z_speed_limit_enabled': z_enabled}
-    save_prusa_print_profile(settings, path=profile_path)
-    loaded = load_prusa_print_profile(profile_path)
+    save_print_profile(settings, path=profile_path)
+    loaded = load_print_profile(profile_path)
     assert {key: loaded.get(key) for key in settings} == settings
     artifact = tmp_path / f'print{suffix}'
     if suffix == '.gcode':
@@ -62,17 +62,17 @@ def test_saved_gui_defaults_reach_generated_gcode_and_archive_checksum(tmp_path,
 
 def test_profile_preserves_zero_prime(tmp_path):
     path = tmp_path / 'profile.json'
-    save_prusa_print_profile({**SETTINGS, 'start_point_prime_mm': 0}, path)
-    assert load_prusa_print_profile(path).get('start_point_prime_mm') == 0
+    save_print_profile({**SETTINGS, 'start_point_prime_mm': 0}, path)
+    assert load_print_profile(path).get('start_point_prime_mm') == 0
 
 
 @pytest.mark.parametrize('limit_enabled', [True, False])
 def test_recovered_cli_output_uses_same_snapshot_after_profile_changes(tmp_path, limit_enabled):
     runner = BambuStudioSlicerRunner(BambuSlicerConfig(), repo_root=tmp_path)
-    path = tmp_path / 'memory/prusa_print_profile.json'
-    save_prusa_print_profile({**SETTINGS, 'early_layer_speed_limit_enabled': limit_enabled}, path)
+    path = tmp_path / 'memory/printer_profile.json'
+    save_print_profile({**SETTINGS, 'early_layer_speed_limit_enabled': limit_enabled}, path)
     snapshot = runner._print_start_settings()
-    save_prusa_print_profile({'start_point_prime_mm': 0}, path)
+    save_print_profile({'start_point_prime_mm': 0}, path)
     raw = tmp_path / 'plate_1.gcode'
     raw.write_text(source_gcode())
     source = tmp_path / 'specimen.stl'
@@ -113,12 +113,12 @@ def test_disabling_limit_on_already_capped_artifact_requires_original_source():
 ])
 def test_invalid_start_settings_cannot_be_saved(tmp_path, field, value):
     with pytest.raises(ValueError):
-        save_prusa_print_profile({**SETTINGS, field: value}, tmp_path / 'profile.json')
+        save_print_profile({**SETTINGS, field: value}, tmp_path / 'profile.json')
 
 
 def test_machine_max_caps_are_accepted_without_accelerating_slower_moves(tmp_path):
     settings = {**SETTINGS, 'early_layer_speed_mm_s': 1000, 'early_layer_z_speed_mm_s': 20}
-    save_prusa_print_profile(settings, tmp_path / 'memory/prusa_print_profile.json')
+    save_print_profile(settings, tmp_path / 'memory/printer_profile.json')
     runner = BambuStudioSlicerRunner(BambuSlicerConfig(), repo_root=tmp_path)
     text, _ = runner._remove_front_test_line_from_gcode(source_gcode(), **runner._print_start_settings())
     assert 'G1 X11 Y10 E.1 F6000' in text

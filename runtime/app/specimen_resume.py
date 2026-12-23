@@ -1,9 +1,11 @@
 """Retry only proven pre-device SPC failures through the normal planning loop.
 
-The archive is authoritative: unknown/in-flight tools or any printer operation
-require a different recovery path. Resume never turns a failed check into a pass.
+A local tool ticket is retryable only with matching archived no-send and aborted
+claim records. Every retry re-enters the normal SPC and printer admission path.
 """
 import asyncio
+from contextlib import closing
+import sqlite3
 from collections import Counter
 from copy import deepcopy
 import hashlib
@@ -23,6 +25,45 @@ def current_failure(state):
     owner = state.agent_status.get('specimen_agent')
     return bool(state.stage == Stage.ERROR and owner and owner.success is False
                 and owner.run_id == state.run_id and owner.loop_id == state.loop_count)
+
+
+def _confirmed_no_send(controller, events):
+    """Correlate nested tool results with the allocation journal, without changing either."""
+    from agents.specimen.agent import SpecimenMakingAgent
+    from experiments.resource_claims import ClaimStore, action_key
+
+    state = controller._state
+    spec = state.current_experiment_spec
+    if not spec.get('printer_profile_id'):
+        return False
+    ticket = [(e['event'], e['payload']['tool'], e['payload'].get('data')) for e in events
+              if e.get('event') in {'tool_started', 'tool_result', 'tool_failed'}
+              and e.get('payload', {}).get('tool') not in PURE_TOOLS]
+    if [(kind, name) for kind, name, _ in ticket] != [
+            ('tool_started', 'experiment.evaluate'), ('tool_started', 'printer.prepare'),
+            ('tool_result', 'printer.prepare'), ('tool_result', 'experiment.evaluate')]:
+        return False
+    response, evaluation = ticket[2][2], ticket[3][2]
+    if (not isinstance(response, dict) or not isinstance(evaluation, dict)
+            or evaluation.get('bridge_result') != response
+            or evaluation.get('run_id') != state.run_id or evaluation.get('experiment_id') != state.experiment_id
+            or evaluation.get('ok') is not False or evaluation.get('status') != 'blocked'
+            or not evaluation.get('failure_code') or evaluation['failure_code'] != response.get('failure_code')
+            or response.get('published') is not False or not response.get('dispatch_receipt')
+            or not SpecimenMakingAgent._printer_not_dispatched(state, spec['specimen_id'], evaluation, response)):
+        return False
+    assignment = response['device_assignment']
+    action = assignment['action']
+    if (assignment.get('printer_profile_id') != spec['printer_profile_id']
+            or action.get('operation') != 'print' or action.get('stage') != 'spc'
+            or action.get('attempt') != 1 or not action.get('digest')):
+        return False
+    path = ClaimStore(controller._paths.memory_root).path
+    with closing(sqlite3.connect(path.resolve().as_uri()+'?mode=ro', uri=True)) as db:
+        row = db.execute("""SELECT digest,resource,station,profile_id,revision FROM claims
+            WHERE action=? AND status='aborted' AND task_id=''""", (action_key(action),)).fetchone()
+    return row == (action['digest'], assignment['resource'], assignment['station'],
+                   assignment['printer_profile_id'], str(assignment['revision']))
 
 
 def validate(controller):
@@ -67,7 +108,8 @@ def validate(controller):
             raise ValueError('Invalid SPC event archive')
         calls = [event.get('payload', {}).get('tool') for event in events if event.get('event') == 'tool_started']
         finished = [e.get('payload', {}).get('tool') for e in events if e.get('event') in {'tool_result','tool_failed'}]
-        if (not calls or any(tool not in PURE_TOOLS for tool in calls)
+        if (not calls or (any(tool not in PURE_TOOLS for tool in calls)
+                          and (context['current_spec'] != spec or not _confirmed_no_send(controller, events)))
                 or Counter(calls) != Counter(finished)
                 or not events or events[-1].get('event') != 'agent_finished'
                 or events[-1].get('payload', {}).get('status') != 'failed'):
@@ -87,7 +129,7 @@ async def resume(controller):
             return {'ok': True, 'status': 'already_resuming', 'run_id': controller._state.run_id}
         try:
             boundary = validate(controller)
-        except (ValueError, OSError, KeyError, TypeError) as exc:
+        except (ValueError, OSError, KeyError, TypeError, AttributeError, sqlite3.Error) as exc:
             return {'ok': False, 'status': 'blocked', 'message': str(exc)}
         rejection = await controller._plc_service_start_rejection()
         if rejection:
@@ -96,7 +138,7 @@ async def resume(controller):
         try:
             if validate(controller) != boundary:
                 raise ValueError('SPC recovery boundary changed')
-        except (ValueError, OSError, KeyError, TypeError) as exc:
+        except (ValueError, OSError, KeyError, TypeError, AttributeError, sqlite3.Error) as exc:
             return {'ok': False, 'status': 'blocked', 'message': str(exc)}
         state = controller._state
         spec = deepcopy(state.current_experiment_spec)

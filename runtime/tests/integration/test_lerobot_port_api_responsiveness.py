@@ -34,7 +34,9 @@ async def test_ports_detect_does_not_block_safety_event_loop(monkeypatch) -> Non
         camera_key="top",
     )
 
-    task = asyncio.create_task(main_module.post_lerobot_ports_detect(request))
+    handler, = [route.endpoint for route in main_module.app.routes
+                if getattr(route, "path", None) == "/api/lerobot/ports/detect" and "POST" in route.methods]
+    task = asyncio.create_task(handler(request))
     try:
         assert await asyncio.to_thread(started.wait, 0.5)
         await asyncio.sleep(0)

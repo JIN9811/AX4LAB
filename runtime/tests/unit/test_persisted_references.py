@@ -383,7 +383,9 @@ async def test_application_archive_composition_uses_configured_paths(tmp_path):
     source = Path(__file__).resolve().parents[2] / "app/main.py"
     selected = []
     for node in ast.parse(source.read_text()).body:
-        if isinstance(node, ast.AsyncFunctionDef) and node.name in {"start_artifact_preservation", "start_read_only_run_review"}:
+        if isinstance(node, ast.FunctionDef) and node.name == "_installed_agent_module":
+            selected.append(node)
+        elif isinstance(node, ast.AsyncFunctionDef) and node.name in {"start_artifact_preservation", "start_read_only_run_review"}:
             node.decorator_list = []
             selected.append(node)
         elif isinstance(node, ast.Expr) and isinstance(node.value, ast.Call):

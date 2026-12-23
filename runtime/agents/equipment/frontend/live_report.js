@@ -338,9 +338,12 @@
       const snapshot = runtime.snapshot || {};
       const flowExecutionCandidate = snapshot.canonicalSkillFlowExecution || runtime.skillFlowSnapshot?.execution || null;
       const currentRunId = String(runtime.currentRunId || "");
+      const skillFlow = snapshot.canonicalSkillFlow || runtime.skillFlowSnapshot?.flow || null;
       const skillFlowExecution = flowExecutionCandidate
         && currentRunId
         && String(flowExecutionCandidate.run_id || "") === currentRunId
+        && (!skillFlow?.profile_id || !flowExecutionCandidate.profile_id || skillFlow.profile_id === flowExecutionCandidate.profile_id)
+        && (!skillFlow?.flow_id || !flowExecutionCandidate.flow_id || skillFlow.flow_id === flowExecutionCandidate.flow_id)
         ? flowExecutionCandidate
         : null;
       return {
@@ -354,7 +357,7 @@
         snapshot,
         canonicalExecution: snapshot.canonicalExecution || null,
         canonicalProjection: snapshot.canonicalProjection || null,
-        skillFlow: snapshot.canonicalSkillFlow || runtime.skillFlowSnapshot?.flow || null,
+        skillFlow,
         skillFlowExecution,
         visionTasks: snapshot.canonicalVisionTasks || runtime.skillFlowSnapshot?.vision_tasks || [],
         connection: snapshot.connection || {},
@@ -437,6 +440,31 @@
       return ctx.connection.selected ? "configured" : "not configured";
     }
     function equipmentActiveProgram(ctx) {
+      const execution = ctx.skillFlowExecution;
+      const blocks = Array.isArray(ctx.skillFlow?.blocks) ? ctx.skillFlow.blocks : [];
+      if (execution && blocks.length) {
+        // Live QM checkpoints record a flow, not the legacy standalone skill object.
+        // The final checkpoint clears active_block. Keep the last observed skill on screen.
+        const history = Array.isArray(execution.transitions) ? execution.transitions : [];
+        const skills = history.filter(item => item && item.phase === "skill" && item.block_id);
+        const byId = new Map(skills.map(item => [item.block_id, item]));
+        const id = execution.active_block || skills.at(-1)?.block_id;
+        const block = blocks.find(item => item.id === id);
+        const step = byId.get(id);
+        const done = blocks.filter(item => {
+          const row = byId.get(item.id);
+          return row?.success === true && row.target !== "__blocked__";
+        }).length;
+        return {
+          programId: execution.flow_id || ctx.skillFlow.flow_id || "-",
+          skillId: step?.skill_id || block?.skill?.skill_id || "-",
+          version: step?.skill_version || block?.skill?.skill_version || "-",
+          profileId: execution.profile_id || ctx.skillFlow.profile_id || "-",
+          state: execution.status || execution.state || "-",
+          progress: `${done} / ${blocks.length}`,
+          phase: execution.active_phase || (execution.terminal === "__complete__" ? "complete" : "-"),
+        };
+      }
       const controlPlan = ctx.equipment.control_plan || {};
       const profile = controlPlan.profile || {};
       const decision = ctx.equipment.decision || {};
@@ -549,8 +577,13 @@
         ["skill", active.skillId === "-" ? "-" : `${active.skillId}@${active.version}`],
         ["profile", active.profileId],
         ["state", active.state],
-        ["completed_segments", completedSegments.length ? completedSegments.join(", ") : "-"],
-        ["segment", ctx.skill.current_segment || ctx.skill.failed_segment || "-"],
+        ...(active.progress ? [
+          ["completed skills", active.progress],
+          ["phase", active.phase],
+        ] : [
+          ["completed_segments", completedSegments.length ? completedSegments.join(", ") : "-"],
+          ["segment", ctx.skill.current_segment || ctx.skill.failed_segment || "-"],
+        ]),
         ["recovery model", [model.provider, model.model].filter(Boolean).join(" / ") || "not invoked"],
       ]);
     }
@@ -724,17 +757,17 @@
       const cycleAvailable = equipmentCycleContext(ctx).available;
       return `
         ${cycleAvailable ? renderEquipmentCycleHeader(ctx) : ""}
-        ${renderDashboardCard("Bridge / Runtime", renderEquipmentBridgeRuntime(ctx), { span: 4, variant: "controls", tone: /connected|ready|healthy|ok/i.test(equipmentBridgeState(ctx)) ? "success" : "equipment", eyebrow: "device bridge", action: renderEquipmentLiveHeaderActions() })}
-        ${renderDashboardCard("Active Program / Skill", renderEquipmentActiveExecution(ctx), { span: 4, tone: "equipment", eyebrow: "Equipment Skill Execution" })}
-        ${renderDashboardCard("Recovery Boundary", renderEquipmentRecoveryBoundary(ctx), { span: 4, variant: "recovery", tone: failed ? "warning" : "equipment", eyebrow: "exception only" })}
-        ${renderDashboardCard("Agentic Progress", renderEquipmentAgenticProgress(ctx), { span: 12, tone: failed ? "warning" : "equipment", eyebrow: "resolve to handoff", className: "ar-equipment-agentic-card" })}
+        ${renderDashboardCard("Bridge / Runtime", renderEquipmentBridgeRuntime(ctx), { span: 4, cardId:"bridge", variant: "controls", tone: /connected|ready|healthy|ok/i.test(equipmentBridgeState(ctx)) ? "success" : "equipment", eyebrow: "device bridge", action: renderEquipmentLiveHeaderActions() })}
+        ${renderDashboardCard("Active Program / Skill", renderEquipmentActiveExecution(ctx), { span: 4, cardId:"program", tone: "equipment", eyebrow: "Equipment Skill Execution" })}
+        ${renderDashboardCard("Recovery Boundary", renderEquipmentRecoveryBoundary(ctx), { span: 4, cardId:"recovery", variant: "recovery", tone: failed ? "warning" : "equipment", eyebrow: "exception only" })}
+        ${renderDashboardCard("Agentic Progress", renderEquipmentAgenticProgress(ctx), { span: 12, cardId:"stages", tone: failed ? "warning" : "equipment", eyebrow: "resolve to handoff", className: "ar-equipment-agentic-card" })}
         ${cycleAvailable ? `
-          ${renderDashboardCard("Method Values", renderEquipmentMethodValues(ctx), { span: 4, tone: "equipment", eyebrow: "observed / configured" })}
-          ${renderDashboardCard("Screen Transitions", renderEquipmentScreenTransitions(ctx), { span: 4, tone: "equipment", eyebrow: "step completion evidence" })}
-          ${renderDashboardCard("Raw Data / Next Specimen", renderEquipmentRawDataReadiness(ctx), { span: 4, tone: "equipment", eyebrow: "CSV + clearance" })}
+          ${renderDashboardCard("Method Values", renderEquipmentMethodValues(ctx), { span: 4, cardId:"method", tone: "equipment", eyebrow: "observed / configured" })}
+          ${renderDashboardCard("Screen Transitions", renderEquipmentScreenTransitions(ctx), { span: 4, cardId:"transitions", tone: "equipment", eyebrow: "step completion evidence" })}
+          ${renderDashboardCard("Raw Data / Next Specimen", renderEquipmentRawDataReadiness(ctx), { span: 4, cardId:"raw", tone: "equipment", eyebrow: "CSV + clearance" })}
         ` : ""}
         ${renderDashboardCard("Execution Evidence", renderEquipmentExecutionEvidence(ctx), { liveSlot:"execution_evidence", span: 8, tone: equipmentEvidenceVerified(ctx) ? "success" : "equipment", eyebrow: "screen + data" })}
-        ${renderDashboardCard("Handoff", renderEquipmentHandoff(ctx), { span: 4, tone: ctx.result.failure_code ? "warning" : "equipment", eyebrow: "analysis contract" })}
+        ${renderDashboardCard("Handoff", renderEquipmentHandoff(ctx), { span: 4, cardId:"handoff", tone: ctx.result.failure_code ? "warning" : "equipment", eyebrow: "analysis contract" })}
       `;
     }
 

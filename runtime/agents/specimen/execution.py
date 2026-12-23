@@ -19,8 +19,12 @@ def specimen_execution_catalog(agent):
             raise ExecutionGraphError("Specimen preparation cannot repeat within an invocation")
         scope["preparation_started"] = True
         from utils.compute_pool import compute_enabled
-        prepared = (await agent._prepare_fabrication_async(state, ctx) if compute_enabled()
-                    else agent._prepare_fabrication(state, ctx))
+        from workspaces.design.campaign import CANDIDATE, TOKEN
+        spec = state.current_experiment_spec or {}
+        if compute_enabled() or CANDIDATE in spec or TOKEN in spec:
+            prepared = await agent._prepare_fabrication_async(state, ctx)
+        else:
+            prepared = agent._prepare_fabrication(state, ctx)
         if isinstance(prepared, AgentResult):
             return OperationResult("operator_input", {"pending_result": prepared})
         return OperationResult("ready", {"prepared": prepared})

@@ -40,13 +40,11 @@ import base64
 from contextlib import contextmanager
 from copy import deepcopy
 import csv
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from io import BytesIO, StringIO
 from dataclasses import dataclass
 import hashlib
 import importlib
 import importlib.util
-import ipaddress
 import json
 import locale
 import os
@@ -64,9 +62,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable
-from urllib.error import HTTPError, URLError
-from urllib.parse import parse_qs, quote, unquote, urlparse
-from urllib.request import HTTPRedirectHandler, Request as URLRequest, build_opener, urlopen
+from urllib.parse import parse_qs, unquote, urlparse
 from uuid import uuid4
 
 
@@ -82,6 +78,7 @@ except Exception:
     COMPUTER_USE = None
 _COMPUTER_USE_CONTROLLER = None
 _COMPUTER_USE_INIT_LOCK = threading.Lock()
+_DESKTOP_INPUT_LOCK = threading.Lock()
 
 
 def _computer_use_controller():
@@ -1165,7 +1162,6 @@ class RecordingFrameBuffer:
     def _acquire_periodic(self, *, wait: bool) -> bool:
         with self._lock:
             started = self._started_monotonic
-            recording_dir = self._recording_dir
         if not started:
             return False
         try:
@@ -4812,7 +4808,7 @@ def _configured_locator_names(program_id: str = "utm_compression_start_v1") -> l
 
 def _utm_readiness(program_id: str = "utm_compression_start_v1") -> dict[str, Any]:
     """Passive Windows-side UTM setup check; does not execute the UTM protocol."""
-    health = _health() if "_health" in globals() else health_payload()
+    health = _health()
     required = _required_utm_locator_names(program_id)
     configured = _configured_locator_names(program_id)
     missing = [name for name in required if name not in configured]
@@ -7454,7 +7450,6 @@ def _request_audit_event_from_payload(payload: dict[str, Any]) -> dict[str, Any]
         "run_id": str(public.get("run_id") or ""),
         "specimen_id": str(public.get("specimen_id") or ""),
         "program_id": str(public.get("program_id") or ""),
-        "command_preview": str(public.get("command") or "")[:180],
         "simulate_utm_protocol": bool(public.get("simulate_utm_protocol")),
         "require_screen_assertions": bool(public.get("require_screen_assertions")),
     }
@@ -7520,8 +7515,10 @@ def _request_log_payload(sequence_id: str = "") -> dict[str, Any]:
                 try:
                     item = json.loads(line)
                 except json.JSONDecodeError:
-                    item = {"raw": line}
+                    continue
                 if isinstance(item, dict) and (not sequence_id or item.get("sequence_id") == sequence_id):
+                    # Older worker logs could include unfiltered free-form commands.
+                    item.pop("command_preview", None)
                     recent.append(item)
     events = list(recent)
     recent_paths = [str(event.get("path") or "") for event in events if isinstance(event, dict) and str(event.get("path") or "").strip()]
@@ -7680,6 +7677,20 @@ def _run_custom_sequence(sequence_id: str, payload: dict[str, Any], *, program_i
             "target_coordinate", "observed_coordinate", "input_error", "desktop_input", "pointer_recovery")}
            if result.get("failure_code") == "PYAUTOGUI_POINTER_DELIVERY_FAILED" else {}),
     }
+
+
+def _priority_stop(payload: dict[str, Any]) -> bool:
+    """Only a confirmed, deployed stop may interrupt a long-running monitor."""
+    if payload.get("runtime_mode") != "live" or payload.get("confirm_execute") is not True:
+        return False
+    program_id = str(payload.get("program_id") or "")
+    if program_id == "utm_stop_or_abort_v1":
+        return not payload.get("sequence") or payload["sequence"] == PROGRAMS[program_id]["sequence"]
+    if "sequence" in payload or not re.fullmatch(r"qm100t_stop_0_5_[123]_segment_001", program_id):
+        return False
+    program = _all_programs().get(program_id, {})
+    return (program.get("managed_by") == "atr_equipment_skill" and program.get("integrity_ok") is True
+            and program.get("enabled") is not False)
 
 
 def _execute(payload: dict[str, Any]) -> dict[str, Any]:
@@ -8436,6 +8447,10 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:
                 self._send(200, {"ok": False, "status": "blocked", "failure_code": "computer_use_unavailable"})
             return
+        # A rejected focus probe can still be writing its response when the
+        # client retries. Authenticate it before reserving a diagnostic slot.
+        if path == "/window/focus" and not self._require_auth(path, "POST"):
+            return
         self._legacy_owned_request(self._legacy_POST)
 
     def _legacy_owned_request(self, callback) -> None:
@@ -8452,7 +8467,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _legacy_POST(self) -> None:
         path = urlparse(self.path).path
-        if path != "/pairing/complete" and not self._require_auth(path, "POST"):
+        if path not in {"/pairing/complete", "/window/focus"} and not self._require_auth(path, "POST"):
             return
         if not self._require_json_content_type():
             return
@@ -8519,7 +8534,13 @@ class Handler(BaseHTTPRequestHandler):
             if controller is not None and controller.legacy_active > 1:
                 self._send(409, {"ok": False, "failure_code": "PYAUTOGUI_WORKER_BUSY"})
                 return
-            result = _window_focus_response(payload)
+            if not _DESKTOP_INPUT_LOCK.acquire(blocking=False):
+                self._send(409, {"ok": False, "failure_code": "PYAUTOGUI_WORKER_BUSY"})
+                return
+            try:
+                result = _window_focus_response(payload)
+            finally:
+                _DESKTOP_INPUT_LOCK.release()
             self._write_audit_event({"auth_ok": True, "status": "window_focus",
                                     "result_ok": result["ok"], "focus_result": result})
             self._send(200, result)
@@ -8572,10 +8593,19 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200 if result.get("ok") else 400, result)
             return
         self._write_audit_event({"auth_ok": True, "status": "execute_payload", "audit_kind": "execute_payload", **_request_audit_event_from_payload(payload)})
+        # Direct API clients can bypass the Linux job queue. Never leave a
+        # second macro waiting to run after its caller has timed out.
+        acquired = _DESKTOP_INPUT_LOCK.acquire(blocking=False)
         try:
-            result = _execute(payload)
+            if acquired or _priority_stop(payload):
+                result = _execute(payload)
+            else:
+                result = {"ok": False, "status": "blocked", "failure_code": "PYAUTOGUI_WORKER_BUSY"}
         except Exception as exc:
             result = _execution_exception_result(payload, exc)
+        finally:
+            if acquired:
+                _DESKTOP_INPUT_LOCK.release()
         self._write_audit_event({
             "auth_ok": True,
             "status": "execute_result",
@@ -8615,7 +8645,9 @@ class Handler(BaseHTTPRequestHandler):
         self._send(status, result)
 
     def log_message(self, format: str, *args: Any) -> None:
-        print(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {self.address_string()} {format % args}")
+        # BaseHTTPRequestHandler includes the raw URL, including query credentials.
+        message = re.sub(r"\?\S+", "", format % args)
+        print(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {self.address_string()} {message}")
 
 
 class BridgeHTTPServer(ThreadingHTTPServer):

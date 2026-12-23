@@ -193,9 +193,10 @@ def test_knowledge_evolution_outcome_api_appends_reviewed_attribution(tmp_path: 
     {},
 ])
 def test_knowledge_agent_report_preserves_memory_and_recorded_evidence(monkeypatch, recorded_decision) -> None:
+    from app.routes import agent_reports
     real_controller = app_main.controller
     monkeypatch.setattr(
-        app_main,
+        agent_reports,
         "_knowledge_relation_summary",
         lambda: {
             "examined": 14,

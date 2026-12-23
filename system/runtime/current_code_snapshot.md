@@ -15,6 +15,10 @@ scope:
 summary: Reproducible snapshot of the routes, graph, workspaces, and runtime contracts, including Knowledge relation reconciliation.
 source_of_truth:
   - runtime/app/main.py
+  - runtime/app/routes/run_control.py
+  - runtime/app/routes/bridge_descriptors.py
+  - runtime/app/control/contracts.py
+  - runtime/orchestrator/module_steps.py
   - runtime/objectives/service.py
   - runtime/objectives/compiler.py
   - runtime/objectives/evaluator.py
@@ -33,6 +37,8 @@ supersedes: []
 
 # Current Code Snapshot
 
+> **Operator note · 22 December 2026.** The route inventory, model examples and verification scripts below describe the 28 September checkout. For today's interface use the [page map](gui/visual_structure.md#1-page-map), [run and event guide](closed_loop_and_pages_reference.md) and [saved setups](../../docs/tutorials/user_manual.en.md#setup-versions). The former `/cae` and `/api/cae/*` routes are retired. Inspect the [Analysis report](../agents/analysis_agent.md) (`/api/agents/analysis/report`) for measurements and [BO](../agents/bo_agent.md) for candidate selection.
+
 ## Summary
 
 This Reference records the main-branch implementation at `e70daa1`, inspected
@@ -40,7 +46,7 @@ on 2026-09-28. Current inventory and contracts are distinguished from dated
 browser/model/device checks below. Those older checks retain their original
 scope; they are not fresh deployment health checks. See the
 [documentation reconciliation](../maintenance/code_documentation_audit_20260928.md)
-for current domain references and the separate, not-yet-deployed RPT worktree.
+for the domain references and RPT worktree status at that date.
 
 ## Scope
 
@@ -146,7 +152,7 @@ API/page/artifact APIRoute entries: 420
 total app.routes entries including docs/openapi/static: 430
 ```
 
-Machine-checked snapshot labels used by `docs/document_manifest.yaml`:
+The current `system/document_manifest.yaml` lists these historical snapshot labels.
 
 ```text
 FastAPI APIRoute count: 420
@@ -208,20 +214,10 @@ path. Renderer profile behavior is covered by targeted module-template tests.
 artifact, GPU, documentation-baseline, and compatibility endpoints that do not
 fit the primary workspace prefixes.
 
-Historical source-size observations (not current counts and not API contracts):
-
-```text
-app/main.py: 15977 lines
-web/static/planning.js: 19446 lines
-web/static/styles.css: 25484 lines
-web/static/runtime_ide.js: 7659 lines
-web/static/module_management.js: 1592 lines
-web/static/knowledge.js: 407 lines
-web/static/knowledge.css: 439 lines
-graphs/configs/atr_closed_loop.yaml: 963 lines
-app/controller.py: 8871 lines
-orchestrator/supervisor.py: 1251 lines
-```
+To check the current core boundaries, start with [app registration](../../runtime/app/main.py),
+[controller composition](../../runtime/app/controller.py), [stage dispatch](../../runtime/orchestrator/langgraph_runtime.py)
+and the [Guardian gate](../../runtime/policies/guardian_gate.py). The [ownership table](agent_harness.md#source-of-truth)
+lists the modules that implement each responsibility.
 
 2026-08-08 Knowledge browser/runtime verification snapshot:
 
@@ -259,13 +255,13 @@ Historical browser audit results do not establish current feature availability.
 | Group | Primary source | Operator-facing meaning |
 |---|---|---|
 | Main/Live/IDE pages | `web/templates/*`, `web/static/*` | Human control surfaces |
-| Runtime graph/module APIs | `graphs/*`, `app/main.py` | Graph, module, handler, dry-run, version, run gates |
-| Live planning APIs | `app/controller.py`, `app/main.py` | Chat/session transcript and orchestrator handoff |
-| Printer APIs/artifacts | `device_bridges/bambu_*`, `device_bridges/prusa_bridge.py`, `app/main.py` | 3DP provider fleet, Bambu/Prusa status, slicing, start, autoejection, proof, Bambu HTTP artifact fetch route |
-| LeRobot APIs | `device_bridges/lerobot_bridge.py`, `app/main.py` | ROBOTIS/LeRobot teleop, record, train, rollout, manipulation bridge, Isaac Sim mirror-state probe and mirror loop |
-| PyAutoGUI equipment APIs | `device_bridges/windows_pyautogui_bridge.py`, `utils/local_pyautogui_bridge.py`, `app/main.py` | Windows bridge discovery plus managed localhost development target, proof, execution |
+| Runtime graph/module APIs | `graphs/*`, `app/routes/graph_editing.py`, `app/routes/runtime_modules.py` | Graph, module, handler, dry-run, version, run gates |
+| Live planning APIs | `app/controller.py`, `app/routes/live_planning.py` | Chat/session transcript and orchestrator handoff |
+| Printer APIs/artifacts | `device_bridges/bambu_*`, `device_bridges/printer_fleet/bridge.py`, `app/routes/printer_fleet.py`, `app/routes/printer_start.py` | 3DP provider fleet, printer fleet status, slicing, start, autoejection, proof, Bambu HTTP artifact fetch route |
+| LeRobot APIs | `device_bridges/lerobot_bridge.py`, `app/routes/lerobot.py`, `app/routes/manipulation.py` | ROBOTIS/LeRobot teleop, record, train, rollout, manipulation bridge, Isaac Sim mirror-state probe and mirror loop |
+| PyAutoGUI equipment APIs | `device_bridges/windows_pyautogui_bridge.py`, `utils/local_pyautogui_bridge.py`, `app/routes/windows_bridge.py` | Windows bridge discovery plus managed localhost development target, proof, execution |
 | Recorded Equipment Skills | `utils/equipment_skill_runtime.py`, `Pyautogui_server_for_window/bridge/windows_pyautogui_bridge_server.py`, `agents/equipment/agent.py`, `policies/guardian_gate.py` | Versioned demonstration packages, v2 image-first click/drag locators, deterministic segment execution, exact-model bounded recovery |
-| Knowledge APIs | `knowledge/`, `app/main.py`, `web/templates/knowledge.html`, `web/static/knowledge.*` | Shared Wiki, scoped private/typed memory, Source Library, Agent Delivery receipts and Ontology; historical graph projections are not an active relation-review UI |
+| Knowledge APIs | `knowledge/`, `app/routes/knowledge.py`, `web/templates/knowledge.html`, `web/static/knowledge.*` | Shared Wiki, scoped private/typed memory, Source Library, Agent Delivery receipts and Ontology; historical graph projections are not an active relation-review UI |
 
 Do not use this document as an instruction prompt. Use it as the "what the code
 currently does" layer when updating operator docs, README files, or improvement
@@ -347,7 +343,7 @@ The FastAPI app currently serves these operator pages:
 | `/planning` | `web/templates/planning.html` | `web/static/planning.js` | Legacy alias for Live GUI |
 | `/ide` | `web/templates/runtime_ide.html` | `web/static/runtime_ide.js` | Runtime IDE graph/module editor |
 | `/module-management` | `web/templates/module_management.html` | `web/static/module_management.js` | Module validation, dry-run, versioning, draft module templates |
-| `/printer` | `web/templates/printer.html` | `web/static/printer.js` | 3D Printer workspace, Bambu/Prusa fleet, slicing/start/autoejection gates |
+| `/printer` | `web/templates/printer.html` | `web/static/printer.js` | 3D Printer workspace, printer fleet fleet, slicing/start/autoejection gates |
 | `/lerobot` | `web/templates/lerobot.html` | `web/static/lerobot.js` | ROBOTIS/LeRobot port, teleop, record, train, rollout, manipulation bridge |
 | `/bo` | `web/templates/bo.html` | `web/static/bo.js` | BO/MBO strategy, benchmark, candidate ranking |
 | `/equipment/windows` | `web/templates/windows_equipment.html` | `web/static/windows_equipment.js` | Windows/local PyAutoGUI target management and UTM bridge workspace |
@@ -682,11 +678,11 @@ There are two different device discovery layers in the current code.
 graphs/configs/atr_closed_loop.yaml -> graph.metadata.device_bridges
 ```
 
-and normalizes the metadata through `app/main.py::_normalized_bridge_manifests()`.
+and normalizes the metadata through `app/routes/bridge_descriptors.py::_normalized_bridge_manifests()`.
 It currently returns these graph-level bridge entries:
 
 ```text
-prusa_bridge
+printer_fleet
 lerobot_bridge
 windows_pyautogui_bridge
 camera_utm_bridge
@@ -788,7 +784,7 @@ Current normalized bridge endpoint defaults:
 
 | Bridge | Workspace | Health | Preflight |
 |---|---|---|---|
-| `prusa_bridge` | `/printer` | `/api/printer/status` | `/api/printer/spc-readiness` |
+| `printer_fleet` | `/printer` | `/api/printer/status` | `/api/printer/spc-readiness` |
 | `lerobot_bridge` | `/lerobot` | `/api/lerobot/config` | `/api/lerobot/profiles/validate` |
 | `windows_pyautogui_bridge` | `/equipment/windows` | `/api/equipment/windows/readiness` | `/api/equipment/windows/live-preflight` |
 | `camera_utm_bridge` | `/lerobot` | `/api/lerobot/config` | `/api/lerobot/camera/test` |
@@ -809,13 +805,12 @@ active_profile_id: bambulab_x2d_lab_01
 default_profile_id: bambulab_x2d_lab_01
 available profiles:
   - bambulab_x2d_lab_01 / provider=bambulab_x2d
-  - prusa_mk4s_lab_01 / provider=prusa_mk4s
 automatic_fallback: false
 settings_path: memory/printer_fleet.json
 ```
 
 Bambu Lab X2D is therefore the default 3DP provider, but it is exposed through
-the printer fleet and `/api/printer/*` endpoints. Prusa is not a fallback path;
+the printer fleet and `/api/printer/*` endpoints.
 it is selected explicitly through the fleet/profile layer.
 
 ## 6. Printer API Groups
@@ -939,13 +934,11 @@ The saved key lives in `memory/api_keys.json`, which is local-only and must stay
 ignored by Git. API responses report `has_key` / `key_status` only and must not
 return the raw key.
 
-When API-key loading is enabled, OpenAI becomes the first inference route in the
-backend setting. When unloaded, the key can remain registered while local vLLM
-returns to first priority.
+In the September snapshot, enabling the key gave OpenAI first priority. Unloading restored local vLLM priority and kept the registered key. For the present backend and role assignments, see [API Key Setup](api_keys.md).
 
 ## 8. Other Workspace API Groups
 
-The current app also exposes:
+The 28 September inventory also recorded these route families. The CAE entry is historical.
 
 ```text
 /api/lerobot/*
@@ -968,7 +961,7 @@ The workspace APIs are direct controls for setup, debugging, or operator-driven
 execution. They are not a substitute for the closed-loop graph path unless the
 controller explicitly calls them through the relevant agent/tool bridge.
 
-Current endpoint ownership rules:
+Endpoint ownership recorded for that revision
 
 - `/api/bo/*` and `/api/cae/*` are workspace and agent-support APIs. They may
   produce BO/measurement artifacts, but they do not directly start printers or robots.
@@ -1158,26 +1151,18 @@ free-modularization goal:
   supported path is the allowlisted `ui.renderer` profile plus descriptor
   cards/report sections and safe actions.
 
-These are tracked in `docs/oldversion/개선안/12_free_modularization_gap_analysis.md`.
+See the [retained gap analysis](../retained-history/개선안/12_free_modularization_gap_analysis.md) for the original record.
 
 ## 12. Documentation Update Rules For This Snapshot
 
-When code changes after this snapshot, update docs in this order:
+Keep the revision ID, counts, conditions and older proof together. When reviewing another revision, record its own inventory, starting with the installed routers and selected graph. Update the guide that owns each changed step.
 
-1. Re-run the route extraction command below and update the route count if it
-   changed materially.
-2. Update this file first with the actual API/page/contract change.
-3. Update the relevant operator-facing document:
-   - GUI or route change: `docs/gui/gui.md`
-   - Loop/agent contract change: `docs/runtime/closed_loop_and_pages_reference.md`
-   - Graph/module/runtime change: `docs/runtime/langgraph_runtime.md`
-   - Device bridge change: `docs/hardware/*` plus the relevant tutorial
-4. Update `README.md`, `README.ko.md`, and `docs/README.md` only when the
-   public entry point, folder responsibility, or high-level runtime contract
-   changed.
-5. Keep design-package or improvement-plan documents separate from this
-   snapshot. They can describe target direction, but they should not override
-   the current code contract.
+- [GUI](../../docs/gui/gui.md) covers operator navigation and controls.
+- [Closed-loop reference](closed_loop_and_pages_reference.md) and [LangGraph](langgraph_runtime.md) describe stage transitions, events and authoring.
+- [Device bridges](../device_bridges/README.md) and the [operator manual](../../docs/tutorials/user_manual.en.md) cover device assignments, setup and recovery.
+- [Repository overview](../../README.md), [Docs](../../docs/README.md) and [한국어 문서](../../docs/README.ko.md) cover entry points and folder responsibilities.
+
+Keep implementation proposals and historical proof separate from current operating instructions.
 
 ## 13. Verification Commands
 
@@ -1189,7 +1174,7 @@ imports against a production workspace merely to count routes. The recorded
 2026-09-28 inventory used that stubbed boundary. Source/AST inspection is the
 non-initializing alternative.
 
-Use these commands when this snapshot needs to be refreshed:
+These examples retain the old page list and route classifiers, including CAE. Inspect route additions, aliases and retirements before comparing another revision.
 
 ```bash
 cd <repository-root>
@@ -1274,21 +1259,19 @@ for key, value in sorted(Counter(group(r.path) for r in routes).items()):
 PY
 ```
 
-For raw route extraction:
+For a static inventory of domain handlers (not the mounted route count):
 
 ```bash
 python3 - <<'PY'
 import ast
 from pathlib import Path
-p = Path("app/main.py")
-mod = ast.parse(p.read_text())
-for node in mod.body:
-    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-        for d in node.decorator_list:
-            if isinstance(d, ast.Call) and isinstance(d.func, ast.Attribute):
-                if getattr(d.func.value, "id", "") == "app" and d.func.attr in {"get", "post", "put", "delete", "patch"}:
-                    path = d.args[0].value if d.args else ""
-                    print(d.func.attr.upper(), path, node.name)
+for source in [Path("app/main.py"), *sorted(Path("app/routes").glob("*.py"))]:
+    for node in ast.walk(ast.parse(source.read_text(encoding="utf-8"))):
+        for d in getattr(node, "decorator_list", ()):
+            if not isinstance(d, ast.Call) or not isinstance(d.func, ast.Attribute):
+                continue
+            if d.func.attr in {"get", "post", "put", "delete", "patch", "websocket", "api_route"} and d.args:
+                print(source, d.func.attr.upper(), ast.unparse(d.args[0]), node.name)
 PY
 ```
 

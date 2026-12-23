@@ -114,7 +114,8 @@ async def test_design_agent_returns_specimen_design_schema() -> None:
     assert spec["first_layer_bed_temperature_c"] == 60.0
     assert spec["slicer_profile_hint"] == "0.2mm_quality"
     assert 0.0 <= spec["expected_objective_proxy_score"] <= 1.0
-    assert spec["expected_print_time_min"] <= spec["constraints"]["max_print_time_min"]
+    assert spec["expected_print_time_min"] > 0
+    assert not spec["constraints"].get("max_print_time_min")
 
 
 @pytest.mark.asyncio

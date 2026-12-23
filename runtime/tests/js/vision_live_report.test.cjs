@@ -14,6 +14,10 @@ test('Vision module mounts once, retains six cards and verification selections, 
   const host = sandbox.window.AX4LABAgentModuleHost.createModuleHost({globalObject: sandbox.window, loadAsset: async () => {
     loads++; vm.runInNewContext(fs.readFileSync(modulePath, 'utf8'), sandbox);
   }});
+  const planning = fs.readFileSync(`${root}/web/static/planning.js`, 'utf8');
+  const start = planning.indexOf('function visionScoreLabel(');
+  assert.ok(start >= 0);
+  vm.runInNewContext(planning.slice(start, planning.indexOf('\nfunction ', start + 1)), sandbox);
   const names = ['renderVisionUtmPlacementConfirmation','renderVisionSpecimenIntervention','renderVisionUtmVerification','renderVisionRuntimeControls','renderVisionLiveFrameEvidence','renderVisionInspectionFeed','renderVisionSegmentationPanels','renderVisionRuntimeHeaderActions','renderVisionActiveCamEjectionCheck','renderVisionUtmVerificationTabs','renderVisionCameraRuntimeSummary','renderVisionCameraHealthBoard','renderVisionRuntimeNodeFlow','renderVisionHandoffSignal','renderVisionEvidenceReviewBoard','renderVisionAgenticProgress','renderVisionConfusionMatrix','renderMiniBarChart'];
   const services = Object.fromEntries(names.map(name => [name, (...args) => `${name}:${JSON.stringify(args)}`]));
   Object.assign(services, {
@@ -22,9 +26,9 @@ test('Vision module mounts once, retains six cards and verification selections, 
     latestActiveCamArtifact: () => ({}), utmVerificationScope: () => ({}),
     updateUtmVerificationSelection: () => ({index:2}),
     selectVerification: (_, index) => ({index, title:'Clearance', status:'pending', confirmed:false}),
-    visionLiveCameraProfile: () => ({}), visionLiveFrameEvidence: () => ({}),
-    visionRuntimeStatus: () => ({status:'stopped'}),
-    escapeHtml: String, renderRuntimeValue: String,
+    visionLiveCameraProfile: () => ({}), visionLiveFrameEvidence: report => report.frame || {},
+    visionRuntimeStatus: () => ({status:'running'}),
+    escapeHtml: String, renderRuntimeValue: String, visionScoreLabel: sandbox.visionScoreLabel,
     renderDashboardCard: (title, body, options) => `<article>${title}:${body}:${JSON.stringify(options)}</article>`,
     renderVisionCardDetails: (label, body) => `${label}:${body}`,
     renderDashboardMetric: (label,value) => `${label}:${value}`,
@@ -40,6 +44,19 @@ test('Vision module mounts once, retains six cards and verification selections, 
   const report = {vision:{task:'placement',signal_board:[{signal:'ready',status:'blocked',confidence:0}],safety_anomaly:{anomaly:false}}};
   const details = ui.renderReport(report);
   assert.match(details, /ready · blocked/); assert.match(details, /conf=0/); assert.match(details, /placement/);
+  const coverage = {confidence: 0.113, confidence_basis:'scaled_frame_area', frame_area:{width:640,height:480,pixels:5770}};
+  const platen = {vision:{zones:{utm_platen:coverage}, detections:[coverage], signal_board:[coverage]}};
+  const areaView = ui.renderReport(platen);
+  assert.equal((areaView.match(/1\.88% of frame/g) || []).length, 3);
+  assert.doesNotMatch(areaView, /conf=0\.113/);
+  const liveArea = ui.renderDashboard(platen, 'running', 'Vision', {});
+  const frameTone = report => ui.renderDashboard(report, 'running', 'Vision', {})
+    .match(/"liveSlot":"observation".*?"tone":"([^"]+)"/)[1];
+  assert.equal(frameTone(platen), 'warning');
+  assert.equal(frameTone({...platen, frame:{data_url:'saved-still',preview_state:'snapshot'}}), 'warning');
+  assert.equal(frameTone({...platen, frame:{preview_state:'receiving'}}), 'success');
+  assert.match(liveArea, /1\.88% of frame/);
+  assert.doesNotMatch(liveArea, /conf=0\.113/);
   const html = ui.renderDashboard(report, 'running', 'Vision', {});
   assert.equal((html.match(/<article>/g)||[]).length, 6);
   for (const title of ['Live Observation','Active Cam Ejection','UTM Verification','Camera / Runtime','Handoff Signal','Agentic Progress']) assert.ok(html.includes(title));

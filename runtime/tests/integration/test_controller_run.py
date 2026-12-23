@@ -8,82 +8,48 @@ from pathlib import Path
 
 import pytest
 
-# Initialize numerical dependencies before the scoped external-effect denial.
-# threadpoolctl resolves libc with the read-only ldconfig query on first use.
-# Keep that discovery outside the run; process/network denial remains active
-# for every agent and device boundary during the actual test.
-import torch
-import botorch
-from threadpoolctl import threadpool_info
-threadpool_info()
-
 from app.bootstrap import load_runtime
 from agents.design.agent import DesignAgent
-from agents.core.guardian.agent import GuardianAgent
-from device_bridges.lerobot_bridge import LeRobotBridge
+from tests.virtual_cycle import virtual_controller
 from orchestrator.state import Mode, Stage
 from utils.agent_artifact_archive import list_executions
 
 pytestmark = pytest.mark.usefixtures("handoff_no_external", "simulated_vision_process")
 
 
+def _virtual_cycle_watchdog(*, total: int, started: float, idle_s: float):
+    """Monitor committed cycles. Repeated display polls or stage retries cannot buy time."""
+    completed, last_progress = 0, started
+
+    def check(count: int, stage: str, now: float) -> None:
+        nonlocal completed, last_progress
+        assert type(count) is int and completed <= count <= total
+        if count > completed:
+            completed, last_progress = count, now
+        elif now - last_progress >= idle_s:
+            raise TimeoutError(f"no completed cycle in {idle_s}s at {count}/{total}, stage={stage}")
+
+    return check
+
+
+def test_virtual_loop_watchdog_tracks_completed_cycles_not_polling_or_wall_time():
+    advance = _virtual_cycle_watchdog(total=20, started=0.0, idle_s=1200.0)
+    # Once the run has passed an hour, new cycles still contain fresh evidence.
+    for index in range(1, 18):
+        advance(index, "specimen", index * 230)
+    advance(17, "vision", 17 * 230 + 1199)
+    with pytest.raises(TimeoutError, match="17/20.*stage=equipment"):
+        advance(17, "equipment", 17 * 230 + 1200)
+    with pytest.raises(AssertionError):
+        advance(16, "design", 17 * 230 + 1201)
+    with pytest.raises(AssertionError):
+        advance(21, "design", 17 * 230 + 1202)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("cycle_count", [2, 20, 3])
-async def test_controller_completes_test_run(monkeypatch: pytest.MonkeyPatch, cycle_count: int) -> None:
-    # Exercise the production graph and agents with explicit virtual boundaries.
-    # An absent disposal policy intentionally requires operator clearance.
-    original_design_payload = DesignAgent._finalize_design_payload
-
-    def virtual_design_payload(self, *args, **kwargs):
-        payload = original_design_payload(self, *args, **kwargs)
-        payload["experiment_spec"].pop("execution_policy", None)
-        payload["experiment_spec"]["ejection"] = {"enabled": True, "allow_ejection": True}
-        payload["experiment_spec"]["printer_test_path"] = "virtual_bridge"
-        payload["experiment_spec"]["test_printer_transport"] = "virtual"
-        payload["experiment_spec"] = controller._apply_specimen_printer_choice_to_spec(
-            payload["experiment_spec"], "virtual_bridge")
-        return payload
-
-    monkeypatch.setattr(DesignAgent, "_finalize_design_payload", virtual_design_payload)
-    monkeypatch.setattr(GuardianAgent, "TEST_LOOP_CYCLE_LIMIT", cycle_count)
-    def virtual_post_place_telemetry(_bridge: LeRobotBridge, session: dict[str, object]) -> dict[str, object]:
-        session_id = str(session.get("session_id") or "test-rollout")
-        packet = {
-            "schema": "atr.robot_joint_telemetry.v1",
-            "type": "joint_sample",
-            "session_id": session_id,
-            "sequence": 2,
-            "actual_source": {"source": "virtual_controller_fixture"},
-            "target_source": {"source": "virtual_controller_fixture"},
-            "motion_state": {
-                "measured": {"base_state": "home", "gripper_state": "idle", "home_gate": {"passed": True}},
-                "policy": {"base_state": "home", "gripper_state": "idle", "home_gate": {"passed": True}},
-            },
-        }
-        return {
-            "joint_telemetry": {
-                "schema": "atr.robot_joint_telemetry.v1",
-                "status": "available",
-                "session_id": session_id,
-                "log_path": "virtual://controller-test-rollout",
-                "packet": packet,
-            },
-            "post_place_interlock": {
-                "schema": "post_place_interlock.v1",
-                "session_id": session_id,
-                "ungrasping_seen": True,
-                "ungrasping_sequence": 1,
-                "measured_base_state": "home",
-                "measured_gripper_state": "idle",
-                "home_gate_passed": True,
-                "home_after_ungrasping": True,
-                "ready_for_utm_snapshot": True,
-                "latest_sequence": 2,
-            },
-        }
-
-    monkeypatch.setattr(LeRobotBridge, "_rollout_joint_telemetry_contract", virtual_post_place_telemetry)
-    controller = load_runtime()
+async def test_controller_completes_test_run(monkeypatch: pytest.MonkeyPatch, tmp_path, cycle_count: int) -> None:
+    controller = virtual_controller(monkeypatch, tmp_path, cycle_count)
     if cycle_count == 3:
         # Explicit user-requested warm start: seven synthetic observations,
         # then the last LHS specimen and two BO-guided specimens.
@@ -96,7 +62,10 @@ async def test_controller_completes_test_run(monkeypatch: pytest.MonkeyPatch, cy
             first = not seeded
             if not seeded:
                 seeded = True
-                points = BOParameterSpace.from_mapping(BOAgent.DEFAULT_PARAMETER_SPACE).lhs_points(8, seed=7)
+                # This test route is open on both ends. A capped measurement
+                # is deliberately incompatible and has separate negative coverage.
+                domain = dict(BOAgent.DEFAULT_PARAMETER_SPACE, bottom_cap_enabled=[False], skin_thickness_mm=[0.])
+                points = BOParameterSpace.from_mapping(domain).lhs_points(8, seed=7)
                 for index, point in enumerate(points[:7]):
                     score = 0.1 + 0.03 * index
                     state.experiment_evaluations.append({
@@ -122,6 +91,9 @@ async def test_controller_completes_test_run(monkeypatch: pytest.MonkeyPatch, cy
     goal = "maximize SEA specific energy absorption" if cycle_count == 3 else "integration test run"
     result = await controller.start(mode=Mode.TEST, goal=goal)
     assert result["ok"] is True
+    assert controller._state.run_metadata["test_design_preset"]["boundary_cleanup"] is True
+    assert controller._state.run_metadata["planning_cycle_contract"]["total_cycles"] == cycle_count
+    assert controller._state.run_metadata["safety_budget"]["max_loop_count"] == cycle_count
     created_events = [event for event in controller.recent_events() if event.get("type") == "run.created"]
     assert created_events
     assert created_events[-1]["payload"]["mode"] == Mode.TEST.value
@@ -130,20 +102,24 @@ async def test_controller_completes_test_run(monkeypatch: pytest.MonkeyPatch, cy
     log_records = [json.loads(line) for line in json_log_path.read_text(encoding="utf-8").splitlines() if line.strip()]
     assert any(record["event_type"] == "run.created" for record in log_records)
 
-    timeout_s = max(1200.0, cycle_count * 180.0)
-    start = asyncio.get_running_loop().time()
+    clock = asyncio.get_running_loop().time
+    check_progress = _virtual_cycle_watchdog(total=cycle_count, started=clock(), idle_s=1200.0)
     while True:
-        snapshot = controller.snapshot()
-        stage = snapshot["state"]["stage"]
+        # Poll via the same compact projection the Live UI consumes.
+        # Load the complete history only for the final integrity assertions.
+        displayed = controller.display_snapshot()["state"]
+        stage = displayed["stage"]
         if stage in {Stage.COMPLETE.value, Stage.ERROR.value}:
+            snapshot = controller.snapshot()
+            assert snapshot["state"]["stage"] == stage
             break
-        if snapshot["state"]["is_paused"]:
+        if displayed["is_paused"]:
+            snapshot = controller.snapshot()
             controller._run_task.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await controller._run_task
             pytest.fail(f"virtual loop paused: {snapshot['state']['run_metadata'].get('guardian', {})}")
-        if asyncio.get_running_loop().time() - start > timeout_s:
-            raise TimeoutError(f"run did not finish within {timeout_s}s; stage={stage}")
+        check_progress(displayed["loop_count"], stage, clock())
         await asyncio.sleep(0.1)
 
     assert snapshot["state"]["stage"] == Stage.COMPLETE.value
@@ -169,7 +145,14 @@ async def test_controller_completes_test_run(monkeypatch: pytest.MonkeyPatch, cy
         observation = snapshot["state"]["latest_analysis"]["bo_observation"]
         assert observation["metric_name"] == "specific_energy_absorption_J_per_g"
         assert observation["unit"] == "J/g"
-        assert snapshot["state"]["run_metadata"]["bo_agent"]["optimization_phase"] == "acquisition"
+        history = sorted(json_log_path.parent.glob("runtime/loops/*/bo_agent/attempt-*/result.json"))
+        for position, record in enumerate(history, 1):
+            decision = json.loads(record.read_bytes())["data"]["bo_result"]
+            assert decision["optimization_phase"] == ("acquisition" if position < cycle_count else "final_report")
+            assert decision["parameter_space"]["bottom_cap_enabled"] == [False]
+            assert decision["parameter_space"]["skin_thickness_mm"] == [0.]
+            assert set(decision["observation_integrity"]["accepted_observation_ids"]) >= {
+                f"synthetic-sea-{i}" for i in range(7)}
     assert any(
         item.get("schema") == "experiment_evaluation.v1" and item.get("source") == "analysis_agent"
         for item in snapshot["state"].get("experiment_evaluations", [])
@@ -182,6 +165,38 @@ async def test_controller_completes_test_run(monkeypatch: pytest.MonkeyPatch, cy
     assert any(packet["packet"]["schema"] == "vision_signal.v1" for packet in snapshot["state"]["run_metadata"]["handoff_packets"])
 
     run_dir = json_log_path.parent
+    import hashlib
+    results = sorted(run_dir.glob("runtime/loops/*/bo_agent/attempt-*/result.json"))
+    assert len(results) == cycle_count
+    for index, record in enumerate(results, 1):
+        decision = json.loads(record.read_bytes())["data"]["bo_result"]
+        expected = index + (7 if cycle_count == 3 else 0)
+        integrity = decision["observation_integrity"]
+        assert integrity["accepted_count"] == expected
+        assert len(set(integrity["accepted_observation_ids"])) == expected
+        assert all(integrity["accepted_observation_ids"])
+        assert not integrity["rejected"]
+        if index == cycle_count:
+            assert decision["optimization_phase"] == "final_report" and decision["budget"] == cycle_count
+            assert not decision["next_design_request"] and not decision["recommendation"]
+            assert not snapshot["state"]["run_metadata"].get("next_design_request")
+        else:
+            assert decision["optimization_phase"] in {"initial_design", "acquisition"}
+            assert decision["prior_summary"]["measured_count"] == expected
+            assert decision["decision"]["diagnostics"]["observation_count"] == expected
+        if decision["optimization_phase"] == "acquisition":
+            assert decision["visualization"]["backend"]["training_count"] == expected
+        loop = record.parents[2]
+        designed, = loop.glob("design_agent/attempt-*/result.json")
+        spec = json.loads(designed.read_bytes())["data"]["experiment_spec"]
+        assert spec["skin_thickness_mm"] == 0 and spec["bottom_cap_enabled"] is False
+        for section, key in (("design_candidates", "candidate_id"), ("specimens", "specimen_id")):
+            folder = run_dir / section / spec[key]
+            receipt = json.loads((folder / "geometry_report.json").read_bytes())["geometry_receipt"]
+            from workspaces.design.campaign import receipt_digest
+            assert spec["candidate_receipt_sha256"] == receipt_digest(receipt)
+            with (folder / "specimen.stl").open("rb") as stream:
+                assert hashlib.file_digest(stream, "sha256").hexdigest() == receipt["artifacts"]["stl"]["sha256"]
     artifact_paths = {item.relative_to(run_dir).as_posix() for item in run_dir.rglob("*") if item.is_file()}
     # Current storage is per-loop/per-agent, not the retired runtime/analysis root.
     for loop_index in range(cycle_count):
@@ -222,11 +237,42 @@ async def test_controller_completes_test_run(monkeypatch: pytest.MonkeyPatch, cy
 
 
 @pytest.mark.asyncio
-async def test_safe_physical_printer_preflight_completes_twenty_redesign_cycles_without_actuation(
-    monkeypatch: pytest.MonkeyPatch,
+async def test_physical_printer_preflight_ends_before_analysis_without_actuation(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 ) -> None:
     """Exercise the real post-print agent chain while every physical boundary is a tripwire."""
-    controller = load_runtime()
+    from agents.equipment.agent import LabEquipmentAgent
+    from utils.equipment_skill_runtime import EquipmentSkillRegistry, canonical_sha256
+    from utils.equipment_utm_skills import bind_deployed_utm_skills, stage_utm_skill_packages
+    from utils.runtime_paths import current_paths
+
+    # A clean install has no operator deployment. Bind the exact reference
+    # programs in a private simulator registry so real resource checks run.
+    skills, flow = tmp_path / "equipment_skills", tmp_path / "flows.json"
+    packages = stage_utm_skill_packages(
+        registry_root=skills,
+        reference_root=current_paths().system_root / "references/trapeziumx_v_equipment_agent",
+    )
+    registry = EquipmentSkillRegistry(skills)
+    for package in packages:
+        manifest = package["manifest"]
+        registry.mark_deployed(manifest["skill_id"], manifest["version"], bridge_id="simulator",
+                               deployment_sha256=canonical_sha256(package["programs"]))
+    bind_deployed_utm_skills(registry_root=skills, flow_path=flow)
+    monkeypatch.setattr(LabEquipmentAgent, "_SKILL_FLOW_PATH", flow)
+    from dataclasses import replace
+    from experiments.workcell import Workcell
+
+    def reject_reservation(*args, **kwargs):
+        raise AssertionError("preflight attempted to reserve a physical workcell")
+
+    monkeypatch.setattr(Workcell, "begin", reject_reservation)
+    paths = replace(current_paths(), repository_root=tmp_path, workspace_root=tmp_path / "workspace",
+                    run_root=tmp_path / "runs", memory_root=tmp_path / "memory",
+                    artifact_root=tmp_path / "artifacts", output_root=tmp_path / "outputs",
+                    source_inbox_root=tmp_path / "source_inbox", user_file_root=tmp_path / "user_files",
+                    log_root=tmp_path / "logs")
+    controller = load_runtime(paths=paths)
     controller.TEST_MODE_LOOP_CYCLES = 20
     tools = controller._deps.agent_context.tools
 
@@ -252,16 +298,10 @@ async def test_safe_physical_printer_preflight_completes_twenty_redesign_cycles_
         {
             "test_mode_llm_generated": True,
             "candidate_id": "safe-cycle-01",
+            "equipment_skill_registry_root": str(skills),
             "test_total_cycles": 20,
             "specimen_id": "specimen-safe-cycle-01",
-            "execution_policy": {
-                "printer": "preflight_only",
-                "manipulation": "preflight_only",
-                "lab_equipment": "preflight_only",
-                "cae": "execute",
-                "analysis": "execute",
-                "bo": "execute",
-            },
+            "execution_policy": controller._normalize_execution_policy({"printer": "preflight_only"}),
         }
     )
     controller._state.mode = Mode.TEST
@@ -308,88 +348,29 @@ async def test_safe_physical_printer_preflight_completes_twenty_redesign_cycles_
         }
 
     install_specimen_contract(first_spec)
-    applied_recommendations: list[dict[str, float]] = []
-
-    async def fast_design_stage(
-        *,
-        previous_spec: dict[str, object] | None,
-        design_constraints: dict[str, object],
-        cycle_index: int,
-        total_cycles: int,
-        emit_handoff: bool,
-    ) -> dict[str, object]:
-        del total_cycles, emit_handoff
-        spec = dict(previous_spec or first_spec)
-        recommendation = controller._state.run_metadata.get("bo_recommended_constraints")
-        assert isinstance(recommendation, dict)
-        applied = {
-            "cell_size_mm": float(recommendation["cell_size_mm"]),
-            "relative_density": float(recommendation["relative_density"]),
-        }
-        applied_recommendations.append(applied)
-        spec.update(design_constraints)
-        spec.update(recommendation)
-        spec["candidate_id"] = f"safe-cycle-{cycle_index:02d}"
-        spec["specimen_id"] = f"specimen-safe-cycle-{cycle_index:02d}"
-        spec["execution_policy"] = dict(first_spec["execution_policy"])
-        return spec
-
-    async def fast_specimen_stage(spec: dict[str, object], *, emit_handoff: bool = True) -> dict[str, object]:
-        del emit_handoff
-        controller._state.current_experiment_spec = dict(spec)
-        install_specimen_contract(spec)
-        return {"pending": False, "specimen": controller._state.run_metadata["specimen_result"]}
-
-    original_tail = controller._run_planning_loop_tail
-    cycle_records: list[dict[str, object]] = []
-
-    async def audited_tail(
-        spec: dict[str, object],
-        *,
-        cycle_index: int = 1,
-        total_cycles: int = 1,
-    ) -> dict[str, object]:
-        result = await original_tail(spec, cycle_index=cycle_index, total_cycles=total_cycles)
-        observation = controller._state.latest_analysis.get("bo_observation", {})
-        assert observation["status"] == "ready"
-        assert observation["metric_name"] == "energy_density_50pct_MJ_per_m3"
-        assert observation["fidelity"] == "cae_mid"
-        assert observation["objective_score"] > 0.0
-        for key, schema in (
-            ("printer_preflight", "printer_preflight.v1"),
-            ("vision_preflight", "vision_preflight.v1"),
-            ("manipulation_preflight", "manipulation_preflight.v1"),
-            ("equipment_preflight", "equipment_preflight.v1"),
-        ):
-            record = controller._state.run_metadata[key]
-            assert record["schema"] == schema
-            assert record["status"] == "execution_ready_pending_approval"
-            assert record["actuation_performed"] is False
-        assert controller._state.current_experiment_spec["execution_policy"] == first_spec["execution_policy"]
-        cycle_records.append(
-            {
-                "cycle_index": cycle_index,
-                "cell_size_mm": float(spec["cell_size_mm"]),
-                "relative_density": float(spec["relative_density"]),
-                "objective_score": float(observation["objective_score"]),
-            }
-        )
-        return result
-
-    monkeypatch.setattr(controller, "_run_planning_design_stage", fast_design_stage)
-    monkeypatch.setattr(controller, "_run_planning_specimen_stage", fast_specimen_stage)
-    monkeypatch.setattr(controller, "_run_planning_loop_tail", audited_tail)
-
+    # The CAE solver has been retired. A standalone preflight has no UTM
+    # curve and no BO training point, even with a requested twenty-cycle budget.
+    # The full virtual bridge's twenty redesigns are exercised separately above.
     result = await controller._run_planning_cycle_series(
-        first_spec=first_spec,
-        design_constraints=first_spec,
-        start_cycle=1,
+        first_spec=first_spec, design_constraints=first_spec, start_cycle=1,
     )
-
-    assert result["ok"] is True
-    assert len(cycle_records) == 20
-    assert controller._state.loop_count == 20
-    assert len(applied_recommendations) == 19
-    for applied, cycle in zip(applied_recommendations, cycle_records[1:], strict=True):
-        assert cycle["cell_size_mm"] == pytest.approx(applied["cell_size_mm"])
-        assert cycle["relative_density"] == pytest.approx(applied["relative_density"])
+    assert result["ok"] and result["decision"] == "preflight_complete", result
+    assert controller._state.stage == Stage.COMPLETE
+    assert controller._state.loop_count == 0
+    assert not controller._state.latest_analysis.get("bo_observation")
+    assert not controller._state.run_metadata.get("bo_recommended_constraints")
+    # Genuine setup warnings (e.g. no configured action clamp) still apply.
+    gates = controller._state.run_metadata["guardian_gates"]
+    assert all(gate.get("status") != "blocked" for gate in gates)
+    assert not [alarm for gate in gates for alarm in gate.get("alarms", [])
+                if "signals.pickup_ready" in alarm.get("source_path", "")]
+    assert controller._state.current_experiment_spec["execution_policy"] == first_spec["execution_policy"]
+    for role in ("printer", "vision", "manipulation", "equipment"):
+        record = controller._state.run_metadata[role + "_preflight"]
+        assert record["schema"] == role + "_preflight.v1"
+        assert record["status"] == "execution_ready_pending_approval"
+        assert record["actuation_performed"] is False
+        assert record["specimen_id"] == first_spec["specimen_id"]
+    assert controller._state.run_metadata["equipment_handoff"]["ready_for_analysis"] is False
+    assert not list(paths.run_root.glob("*/runtime/loops/*/analysis_agent"))
+    assert not list(paths.run_root.glob("*/runtime/loops/*/bo_agent"))

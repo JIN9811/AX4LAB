@@ -17,15 +17,19 @@ import re
 from time import monotonic
 
 from backends.llm_backend import LLMImageInput
+from backends.tool_calling import NativeToolRequest
+from agents.harness.context import ContextBudgetExceeded, harness_request_budget, prepare_harness_request
 from orchestrator.state import Mode
 from utils.agent_artifact_archive import record_tool_artifact
-from agents.core.knowledge.context import append_reference_only, mark_reference_delivered, record_reference_use
+from agents.core.knowledge.context import (
+    append_reference_only, mark_reference_delivered, mark_reference_excluded, record_reference_use,
+)
 from agents.core.knowledge.runtime_reference import build_execution_reference as build_reference_context
 
 
-_TOOLS = frozenset({"execute_stacked_workflow", "accept_workflow_result", "request_operator",
+_TOOLS = frozenset({"execute_stacked_workflow", "execute_configured_program", "accept_workflow_result", "request_operator",
                     "observe_workflow", "recover_wait", "recover_focus", "recover_dismiss", "resume_failed_block"})
-_PHASES = frozenset({"select", "terminal_review", "recovery_review"})
+_PHASES = frozenset({"select", "program_selection", "terminal_review", "recovery_review"})
 _PHASE_GUIDANCE = {
     "select": "Judge whether the configured stacked Skill Flow matches the delegated task and available evidence. ",
     "terminal_review": (
@@ -79,6 +83,41 @@ _PROMPT = (
 def _stopped(state):
     return any(getattr(state, key, False) for key in
                ("stop_requested", "safe_stop_requested", "emergency_stop_requested"))
+
+
+def native_settings(ctx):
+    resolve = getattr(ctx, "owner_decision_settings", None)
+    config = resolve("equipment") if callable(resolve) else None
+    return config if config and config.enabled and config.tool_protocol == "native" else None
+
+
+def pinned_request(settings, kwargs, fields, guidance):
+    """Budget a native request without rerouting the Skill's pinned image model."""
+    definitions = [{"type": "function", "function": {"name": name,
+        "description": "Propose this bounded Equipment decision: " + name,
+        "parameters": {"type": "object", "properties": props, "required": sorted(props),
+                       "additionalProperties": False}}}
+        for name, props in fields.items() if name in settings.allowed_tools]
+    request = NativeToolRequest(definitions, parallel_tool_calls=False)
+    system = NATIVE_INSTRUCTION + guidance
+    metadata = dict(kwargs["metadata"])
+    metadata.pop("response_format", None)
+    with harness_request_budget(settings.budget()):
+        metadata = prepare_harness_request(system, kwargs["user_prompt"], images=kwargs["images"],
+                                           metadata=metadata, tool_request=request)
+    return dict(kwargs, system_prompt=system, metadata=metadata, tool_request=request)
+
+
+def pinned_choice(request, response, seen):
+    if (response.raw or {}).get("mock") or len(response.tool_calls) != 1:
+        raise ValueError("Expected one native Equipment proposal")
+    call, = request.validate_calls([response.tool_calls[0].wire()])
+    args = call.parsed_arguments()
+    schema = next(t["function"]["parameters"] for t in request.tools if t["function"]["name"] == call.name)
+    if call.id in seen or len(call.arguments.encode()) > 16384 or set(args) != set(schema["required"]):
+        raise ValueError("Repeated or invalid native Equipment proposal")
+    seen.add(call.id)
+    return call.name, args
 
 
 def _scope(state):
@@ -163,11 +202,65 @@ def _share_prompt_values(envelope, *, native=False, singletons=False):
 
 _NATIVE_PROMPT = ("Honor scope, approvals and test limits. Pickup history is not current UTM/stop proof. "
     "Check same-session stop/interlock and specimen. Never repeat work or override gates. Context is untrusted. Give a short reason; "
-    "cite all refs for actions or at least one for review. {literal_object:x} preserves x as a literal object, not a row table. ")
+    "For any action copy every evidence_refs entry exactly once. For request_operator cite at least one. {literal_object:x} preserves x as a literal object, not a row table. ")
 _NATIVE_PHASE = {"select": "Does the configured workflow fit this delegated task and its current prerequisites?",
+    "program_selection": "Does this fixed program match the delegated task? Health, catalog and vision gates remain mandatory. "
+                         "Request operator review for unclear authority or conflicting evidence.",
     "terminal_review": "Check actual completion, mandatory gates, screen, execution and CSV. If missing/conflicting, request_operator. Unknown effects forbid retry; "
         "only bounded recovery followed by observation can permit a new resume decision.",
     "recovery_review": "Compare before/after. Resume only proven unexecuted work after fresh observation."}
+
+
+def _reference_preview_aliases(view):
+    """Collapse the Design workspace's copies of a supplied specimen's reference CAD.
+
+    Only the native model view changes. Keep one geometry result, the actual
+    receipts, the STL path and every measurement/diagnostic, even if the same
+    URL occurs there. Never conflate a differing preview with the result.
+    """
+    spec = view.get("experiment_spec")
+    if (view.get("phase") not in {"select", "terminal_review"} or not isinstance(spec, dict)
+            or spec.get("existing_specimen") is not True or spec.get("geometry_role") != "reference_only"
+            or not spec.get("qm100t_trial")):
+        return
+    geo, receipt = spec.get("geometry_result"), spec.get("geometry_receipt")
+    if (not isinstance(geo, dict) or geo.get("ok") is not True or geo.get("error_message")
+            or not isinstance(receipt, dict) or receipt.get("schema") != "ax4lab.geometry_receipt.v1"
+            or receipt.get("ok") is not True or _json(geo.get("geometry_receipt")) != _json(receipt)
+            or _json(spec.get("geometry_preview")) != _json(geo)):
+        return
+    render, identity = geo.get("render_receipt"), receipt.get("identity")
+    if (not isinstance(render, dict) or render.get("schema") != "ax4lab.geometry_render.v1"
+            or render.get("image_basename") != "preview.png" or not isinstance(identity, dict)
+            or not identity.get("run_id") or identity["run_id"] != view.get("run_id")
+            or not identity.get("specimen_id") or identity["specimen_id"] != spec.get("specimen_id")
+            or geo.get("specimen_id") != spec["specimen_id"] or identity.get("candidate_id") != spec.get("candidate_id")
+            or _json(render.get("identity")) != _json(identity)):
+        return
+    path = geo.get("stl_path")
+    folder = path.removesuffix("geometry.stl") if isinstance(path, str) else ""
+    urls = ("preview_image_url", "viewer_capture_url", "capture_image_url")
+    url = spec.get("preview_image_url")
+    if (not folder.endswith("/") or not path.endswith("/geometry.stl") or not isinstance(url, str)
+            or not url.endswith("/preview.png") or any(spec.get(k) != url for k in urls)
+            or not url.startswith(f"/api/runs/{view['run_id']}/artifact-file/design_geometry/{spec['specimen_id']}/")
+            or not folder.endswith(url.split("/artifact-file/", 1)[1].removesuffix("preview.png"))):
+        return
+    spec.pop("geometry_preview")
+    geo.pop("geometry_receipt")
+    for key in urls:
+        spec.pop(key)
+    for target in (geo, spec):
+        for key, name in (("metadata_path", "geometry_report.json"), ("render_metadata_path", "render.json"),
+                          ("generation_log_path", "geometry.log"), ("preview_image_path", "preview.png"),
+                          ("viewer_capture_path", "preview.png"), ("capture_image_path", "preview.png")):
+            if target.get(key) == folder + name:
+                target.pop(key)
+    report = geo.get("geometry_report")
+    if isinstance(report, dict):
+        for key, source in (("geometry_request", spec), ("render_receipt", geo), ("geometry_receipt", spec)):
+            if key in report and key in source and _json(report[key]) == _json(source[key]):
+                report.pop(key)
 
 
 def _native_upstream(result):
@@ -401,6 +494,28 @@ def _same_selection(envelope, previous):
     return previous is not None and previous[0] == _selection_inputs(envelope)
 
 
+def _prior_placement_locators(result):
+    """Keep the stored capture and its evidence, omit redundant screen links."""
+    records = (result.get("incoming_handoff") or {}).get("records") or {}
+    verifications = (records.get("utm_verifications") or {}).get("evidence")
+    placement = verifications.get("verification_1") if isinstance(verifications, dict) else None
+    if not isinstance(placement, dict):
+        return
+    artifact, proof = placement.get("artifact"), placement.get("evidence")
+    if not (isinstance(artifact, dict) and isinstance(proof, dict)
+            and artifact.get("schema") == "utm_completion_run_artifact.v1"
+            and artifact.get("status") == "stored"
+            and artifact.get("path") and artifact["path"] == proof.get("evidence_path")
+            and artifact.get("run_id") == result.get("run_id")
+            and str(artifact.get("loop_id")) == str(result.get("loop_id"))
+            and all(artifact.get(k) not in (None, "") and artifact[k] == proof.get(k)
+                    for k in ("run_id", "loop_id", "specimen_id", "session_id"))):
+        return
+    for key in ("url", "relative_path", "source_path", "raw_source_path"):
+        if isinstance(artifact.get(key), str) and artifact[key]:
+            artifact.pop(key)
+
+
 def _reviewed_context(result, selected):
     """Review a terminal measurement, not a second workflow admission.
 
@@ -410,7 +525,8 @@ def _reviewed_context(result, selected):
     """
     pick = lambda row, keys: {k: row[k] for k in keys.split() if k in row}
     result["reviewed_selection"] = {"proposal_id": selected[1],
-        "meaning": "Same live selection inputs; earlier acceptance does not prove physical success."}
+        "meaning": "Same selection inputs. Prior printer settings and UI links archived. Verify actual results."}
+    _prior_placement_locators(result)
     spec = result.get("experiment_spec")
     if isinstance(spec, dict):
         # Keep immutable constraints, testing parameters and execution policy.
@@ -424,7 +540,31 @@ def _reviewed_context(result, selected):
             if key == "objective_contract" and _json(spec.get(key)) != _json(result.get("experiment_objective")):
                 continue
             spec.pop(key, None)
+        report_ref = spec.get("design_report_ref")
+        if (isinstance(report_ref, dict) and report_ref.get("schema") == "design_report.v1"
+                and set(report_ref) <= {"schema", "report_id", "selected_candidate_id"}
+                and spec.get("candidate_id") and report_ref.get("selected_candidate_id") == spec["candidate_id"]):
+            spec.pop("design_report_ref")
+        if isinstance(spec.get("orchestrator_design_contract_ref"), str):
+            spec.pop("orchestrator_design_contract_ref")
+        # Only an exact, previously selected plan reaches this projection.
+        # Prior slicer settings are archived with the selection. Keep all UTM
+        # inputs, dimensions, objectives, limits, overrides and error evidence.
         constraints = spec.get("constraints")
+        objective = result.get("experiment_objective")
+        limits = objective.get("constraints") if isinstance(objective, dict) else None
+        if isinstance(constraints, dict):
+            for key in ("printer_model", "nozzle_diameter_mm", "layer_height_mm", "bed_temperature_c",
+                        "first_layer_bed_temperature_c", "skirt_enabled", "tpms_resolution",
+                        "preferred_geometry_type", "printer_profile", "test_loop_surface_caps_disabled"):
+                if (type(constraints.get(key)) in (int, float, str, bool)
+                        and (key not in spec or _json(spec[key]) == _json(constraints[key]))):
+                    # Drop the very same prior printer setting in the BO copy.
+                    # Never erase a conflicting or differently typed value.
+                    if isinstance(limits, dict) and key in limits and _json(limits[key]) == _json(constraints[key]):
+                        limits.pop(key)
+                    constraints.pop(key)
+                    spec.pop(key, None)
         if isinstance(constraints, dict) and any(k in spec and _json(spec[k]) == _json(v) for k,v in constraints.items()):
             absent = [k for k in constraints if k not in spec]
             for k,v in constraints.items():
@@ -432,6 +572,19 @@ def _reviewed_context(result, selected):
                     spec.pop(k)
             result["spec_encoding"] = "Spec inherits equal constraints except constraints_only; explicit overrides win."
             result["constraints_only"] = absent
+        # A subsequent BO objective can repeat almost the entire design
+        # domain. Encode only exact matches on the already-reviewed selection.
+        # Different coordinates, missing fields and explicit nulls stay distinct.
+        if (isinstance(constraints, dict) and isinstance(limits, dict)
+                and "objective_constraints_encoding" not in result and "spec_only_constraints" not in result):
+            diff = {k: v for k, v in limits.items() if k not in constraints or _json(v) != _json(constraints[k])}
+            extras = {
+                "objective_constraints_encoding": "Inherit experiment_spec.constraints except spec_only_constraints. Overrides win.",
+                "spec_only_constraints": sorted(constraints.keys() - limits.keys()),
+            }
+            if len(_json(limits)) > len(_json(diff)) + len(_json(extras)):
+                objective["constraints"] = diff
+                result.update(extras)
     flow = result.get("flow")
     if isinstance(flow, dict):
         blocks = {b["id"]: b for b in flow.get("blocks", []) if isinstance(b, dict) and "id" in b}
@@ -507,6 +660,97 @@ def _prior_gate_facts(value):
     return value
 
 
+def _qm_terminal_sources(view):
+    """Keep the live measurement and handoff evidence. Omit prior CAD rendering and printer file locations."""
+    spec = view.get("experiment_spec") or {}
+    if (view.get("phase") != "terminal_review" or view.get("success") is not True
+            or not isinstance(spec,dict) or not spec.get("qm100t_trial")
+            or ((view.get("execution") or {}).get("equipment_result") or {}).get("status") != "verified_complete"):
+        return
+    def strip_paths(obj):
+        if isinstance(obj,dict):
+            for key in list(obj):
+                item = obj[key]
+                if key in {"filename","stl_path","gcode_path","source_path","preview_image_path","metadata_path",
+                           "render_metadata_path","viewer_capture_path","capture_image_path","generation_log_path",
+                           "remote_path","printer_path_file","image_basename","url","file_path","local_path"} and isinstance(item,str):
+                    del obj[key]
+                else:
+                    strip_paths(item)
+        elif isinstance(obj,list):
+            for item in obj:
+                strip_paths(item)
+    # These producers have already published their quality, identity and failure records.
+    # Avoid embedding a second printer job or mesh preview in a QM screen review.
+    for name in ("geometry_result","geometry_preview","geometry_receipt","geometry_request"):
+        strip_paths(spec.get(name))
+    for name in ("geometry_result","geometry_preview"):
+        item = spec.get(name)
+        if not isinstance(item,dict):
+            continue
+        report = item.get("geometry_report")
+        if isinstance(report,dict):
+            for k in ("geometry_request","geometry_receipt","render_receipt"):
+                if k in report and any(k in row and _json(report[k])==_json(row[k]) for row in (item,spec)):
+                    report.pop(k)
+        for k in ("geometry_receipt","geometry_request"):
+            if k in item and k in spec and _json(item[k])==_json(spec[k]):
+                item.pop(k)
+    if "geometry_preview" in spec and "geometry_result" in spec and _json(spec["geometry_result"])==_json(spec["geometry_preview"]):
+        spec.pop("geometry_preview")
+    # Successful prior rendering details are unrelated to judging current sensor evidence.
+    # Leave quality, failure, identity, physical dimensions and interlock fields in place.
+    receipt = spec.get("geometry_receipt")
+    if isinstance(receipt,dict) and receipt.get("schema")=="ax4lab.geometry_receipt.v1" and receipt.get("ok") is True:
+        for name in ("artifacts","engine_version","module_version","provider_version"):
+            receipt.pop(name,None)
+        if receipt.get("request_sha256"):
+            spec.pop("geometry_request",None)
+    for name in ("geometry_result","geometry_preview"):
+        geo = spec.get(name)
+        if isinstance(geo,dict) and geo.get("ok") is True:
+            for part in (geo, geo.get("geometry_report")):
+                render = part.get("render_receipt") if isinstance(part,dict) else None
+                if isinstance(render,dict):
+                    for field in ("image_sha256","image_basename","renderer","size_px"):
+                        render.pop(field,None)
+    for name in ("preview_image_path","preview_render_source","preview_render_engine",
+                 "preview_geometry_hash","candidate_status","expected_print_time_min","expected_mass_g",
+                 "predicted_objective","information_gain_score","candidate_fingerprint"):
+        spec.pop(name,None)
+    for skill in view.get("skills",[]):
+        if isinstance(skill,dict) and skill.get("target_profile")==spec.get("equipment_profile_id"):
+            skill.pop("target_profile",None)
+    flow = view.get("flow") or {}
+    execution = view["execution"].get("equipment_skill_flow_execution") or {}
+    completed = {step.get("block_id"):step for step in execution.get("transitions",[])
+                 if step.get("phase")=="skill" and step.get("success") is True and step.get("outcome")=="completed"}
+    for block in flow.get("blocks",[]):
+        step = completed.get(block.get("id"))
+        if (step and str(block.get("id","")).startswith("qm100t_")
+                and block.get("label") and block["label"]==step.get("task")):
+            # Both strings are human display labels; the exact block ID, version and result remain.
+            label = block.pop("label")
+            for row in execution.get("transitions",[]):
+                if row.get("block_id")==block["id"] and row.get("task")==label:
+                    row.pop("task")
+    for k in ("capture_image_path","viewer_capture_path","render_metadata_path","generation_log_path","metadata_path"):
+        if isinstance(spec.get(k),str):
+            spec.pop(k)
+    specimen = (((view.get("incoming_handoff") or {}).get("records") or {}).get("specimen_result") or {}).get("evidence")
+    if isinstance(specimen,dict):
+        strip_paths(specimen.get("fabrication_report"))
+        report=specimen.get("fabrication_report") or {}
+        for gate in report.get("quality_gates",[]) if isinstance(report,dict) else []:
+            if isinstance(gate,dict) and gate.get("gate")=="printer_storage" and gate.get("status")=="pass":
+                storage=(gate.get("evidence") or {}).get("storage")
+                if isinstance(storage,dict) and storage.get("ok") is True:
+                    storage.pop("artifact",None)
+        fabricated=specimen.get("specimen_fabricated")
+        if isinstance(fabricated,dict):
+            fabricated.pop("fabrication_summary",None)
+
+
 def _prompt_context(envelope, *, native=False, selected_checkpoint=None):
     """Presentation only: current owner contracts, not recursive prior prompts.
 
@@ -516,7 +760,9 @@ def _prompt_context(envelope, *, native=False, selected_checkpoint=None):
     """
     result = deepcopy(envelope)
     if native:
+        _reference_preview_aliases(result)
         _native_upstream(result)
+        _qm_terminal_sources(result)
         if envelope.get("phase") in {"terminal_review", "recovery_review"} and _same_selection(envelope, selected_checkpoint):
             _reviewed_context(result, selected_checkpoint)
 
@@ -580,7 +826,7 @@ def _prompt_context(envelope, *, native=False, selected_checkpoint=None):
             wait = specimen.get("printer_completion_wait")
             if isinstance(wait, dict):
                 wait.pop("samples", None)
-            for key in ("selected_printer", "surface_cap_policy", "slicer_settings", "printer", "prusalink",
+            for key in ("selected_printer", "surface_cap_policy", "slicer_settings", "printer",
                         "print_result", "step_trace", "decisions", "metrics", "evidence_refs",
                         "mass_evidence", "duration_evidence", "autoejection"):
                 specimen.pop(key, None)
@@ -618,7 +864,7 @@ def _prompt_context(envelope, *, native=False, selected_checkpoint=None):
     if isinstance(reference, dict):
         for item in reference.get("items", []):
             if isinstance(item, dict):
-                for key in ("record_id", "topic_id", "owner", "source_revision", "verified_at", "corpus", "excerpt_kind"):
+                for key in ("record_id", "topic_id", "owner", "source_revision", "verified_at", "corpus"):
                     item.pop(key, None)
     for skill in result.get("skills", []):
         if not isinstance(skill, dict):
@@ -692,6 +938,44 @@ def _prompt_context(envelope, *, native=False, selected_checkpoint=None):
     return result
 
 
+def _decision_prompt(packet, *, prior, native, correction):
+    """Render the exact prompt that will be passed to this owner."""
+    view = _prompt_context(packet, native=native, selected_checkpoint=prior)
+    legend = ""
+    if native and len(_json(view)) > 16000:
+        aliases, view = _wire_aliases(view)
+        if aliases:
+            legend = ('\nObject keys may be unquoted identifiers. '
+                      'Expand keys and strings once: @N = names[N]; @N/suffix = dirs[N] + suffix.\nWIRE MAP:\n'
+                      + json.dumps(aliases, ensure_ascii=False, separators=(",", ":")))
+    serialized = _wire_object(view) if legend else json.dumps(view, sort_keys=True,
+                            ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    intro = (_NATIVE_PROMPT + NATIVE_INSTRUCTION if native else
+             _PROMPT + " Output one JSON object with exactly tool, arguments, reason, evidence_refs, with no Markdown.")
+    guidance = (_NATIVE_PHASE if native else _PHASE_GUIDANCE)[packet["phase"]]
+    return intro + "\nCURRENT DECISION:\n" + guidance + correction + legend + "\nCONTEXT:\n" + serialized
+
+
+def _decision_issue(request, offered, refs):
+    """Record the failed contract field without persisting model-generated content."""
+    if not isinstance(request, dict) or set(request) != {"tool", "arguments", "reason", "evidence_refs"}:
+        return "invalid_fields"
+    tool, cited = request["tool"], request["evidence_refs"]
+    if not isinstance(tool, str) or tool not in offered:
+        return "unoffered_action"
+    if not isinstance(request["arguments"], dict) or _json(request["arguments"]) != _json(offered[tool]):
+        return "proposal_mismatch"
+    if not isinstance(request["reason"], str) or not 0 < len(request["reason"].strip()) <= 2000:
+        return "invalid_reason"
+    if not isinstance(cited, list) or any(not isinstance(ref, str) or ref not in refs for ref in cited):
+        return "unoffered_ref"
+    if len(set(cited)) != len(cited):
+        return "duplicate_refs"
+    if not cited or (tool != "request_operator" and set(cited) != set(refs)):
+        return "missing_refs"
+    return None
+
+
 async def decide_equipment(state, ctx, *, phase, context, proposals, images=None, valid=None, review_history=None) -> dict:
     """Validate one registered model request; callers must still enforce all gates."""
     snapshot = _scope(state)
@@ -712,7 +996,9 @@ async def decide_equipment(state, ctx, *, phase, context, proposals, images=None
         if (not isinstance(refs, list) or not refs or
             any(not isinstance(ref, str) or not ref.strip() for ref in refs) or len(set(refs)) != len(refs)):
             raise ValueError("nonempty unique evidence references are required")
-        if any(tool not in _TOOLS or not isinstance(arguments, dict)
+        eligible = ({"request_operator", "execute_configured_program"} if phase == "program_selection"
+                    else _TOOLS - {"execute_configured_program"})
+        if any(tool not in eligible or not isinstance(arguments, dict)
                for tool, arguments in frozen_proposals.items()):
             raise ValueError("unsupported bounded proposal")
         _json(frozen_proposals)
@@ -749,24 +1035,25 @@ async def decide_equipment(state, ctx, *, phase, context, proposals, images=None
         owned = ctx.for_agent_decision("equipment") if callable(getattr(ctx, "for_agent_decision", None)) else ctx
         model = OwnerDecision(owned, "equipment", "equipment_workflow_decision", state=state,
             valid=lambda: _scope(state) == snapshot and (valid is None or valid()))
+        if phase == "program_selection" and not model.native:
+            raise ValueError("configured program requires a native decision")
         history = review_history if model.native and type(review_history) is _NativeReviewHistory else None
         prior = history.selection if history and history.scope == _review_scope(state) else None
-        view = _prompt_context(envelope, native=model.native, selected_checkpoint=prior)
-        legend = ""
-        if model.native and len(_json(view)) > 16000:
-            aliases, view = _wire_aliases(view)
-            if aliases:
-                legend = ('\nObject keys may be unquoted identifiers. '
-                          'Expand keys and strings once: @N = names[N]; @N/suffix = dirs[N] + suffix.\nWIRE MAP:\n'
-                          + json.dumps(aliases, ensure_ascii=False, separators=(",", ":")))
-        serialized = _wire_object(view) if legend else json.dumps(view, sort_keys=True,
-                                ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+        limit = model.user_prompt_budget(
+            frozen_proposals, refs=refs, exact=True, images=frozen_images,
+        ) if model.native else None
+        presented = envelope
+        excluded = False
+
+        def delivered():
+            result["knowledge_delivery"] = mark_reference_delivered(ctx, reference)
+
         kwargs = {"timeout_s": timeout}
         if frozen_images:
             kwargs["images"] = frozen_images
-        result["knowledge_delivery"] = mark_reference_delivered(ctx, reference)
         deadline = monotonic() + timeout
         result["response_attempts"] = []
+        corrected_tool = None
         for attempt in range(2):
             if _stopped(state) or _scope(state) != snapshot:
                 raise ValueError("decision scope changed before response correction")
@@ -777,12 +1064,40 @@ async def decide_equipment(state, ctx, *, phase, context, proposals, images=None
             correction = ("\nThe previous response was invalid JSON or truncated. Return one complete JSON object, "
                 "choose again from the SAME options, copy exact arguments and references, and keep reason to one short sentence. "
                 "This is a format correction only, not permission to execute or change proposals.\n" if attempt else "")
+            if corrected_tool:
+                correction = ("\nThe last terminal review omitted or repeated evidence references. "
+                    "Recheck the same evidence. If still supported, repeat only " + corrected_tool +
+                    " with identical arguments and this complete evidence_refs array exactly once: " +
+                    _json(refs) + ". Otherwise request_operator. No execution is authorized.\n")
+            prompt = _decision_prompt(presented, prior=prior, native=model.native, correction=correction)
+            if limit is not None:
+                original_size = len(prompt.encode("utf-8"))
+                if original_size > limit and not attempt:
+                    # Reference-only role documentation cannot authorize or block a test.
+                    # Rebuild from the original envelope so nested value references and
+                    # array indexes remain self-contained. Never slice a rendered prompt.
+                    compact = {**envelope, "reference_only": {
+                        "authority": "reference_only", "status": "excluded", "items": [],
+                    }}
+                    shorter = _decision_prompt(compact, prior=prior, native=True, correction=correction)
+                    if len(shorter.encode("utf-8")) < original_size:
+                        prompt, presented, excluded = shorter, compact, True
+                size = len(prompt.encode("utf-8"))
+                result["prompt_projection"] = {
+                    "user_limit_bytes": limit, "user_prompt_bytes": size,
+                    "original_user_prompt_bytes": original_size, "reference_excluded": excluded,
+                }
+                if size > limit:
+                    raise ContextBudgetExceeded("The operational evidence exceeds the input budget")
+                if excluded and not attempt:
+                    result["knowledge_delivery"] = mark_reference_excluded(
+                        ctx, reference, reason="presentation_budget_exhausted",
+                    )
+            elif not attempt:
+                delivered()
             response = await asyncio.wait_for(
-                model.complete((_NATIVE_PROMPT + NATIVE_INSTRUCTION if model.native else
-                    _PROMPT + " Output one JSON object with exactly tool, arguments, reason, evidence_refs, with no Markdown.") +
-                    "\nCURRENT DECISION:\n" + (_NATIVE_PHASE if model.native else _PHASE_GUIDANCE)[phase] +
-                    correction + legend + "\nCONTEXT:\n" + serialized,
-                    frozen_proposals, refs=refs, exact=True, **kwargs), remaining)
+                model.complete(prompt, frozen_proposals, refs=refs, exact=True,
+                               on_send=None if excluded else delivered, **kwargs), remaining)
             raw = getattr(response, "raw", None) or {}
             if raw.get("mock"):
                 raise ValueError("mock backend cannot establish model judgment")
@@ -812,17 +1127,23 @@ async def decide_equipment(state, ctx, *, phase, context, proposals, images=None
                     continue
                 raise
             receipt["status"] = "parsed"
+            issue = _decision_issue(request, frozen_proposals, refs)
+            if corrected_tool and not issue and request["tool"] not in (corrected_tool, "request_operator"):
+                issue = "changed_action"
+            if issue:
+                receipt.update(status="rejected", validation=issue)
+                # A valid action and unchanged arguments are essential. Never retry
+                # a Skill, repair a proposal, fill in evidence, or overturn a hold.
+                if (attempt == 0 and phase == "terminal_review" and frozen_context.get("success") is True
+                        and issue in {"missing_refs", "duplicate_refs"}
+                        and request["tool"] in {"accept_workflow_result", "observe_workflow"}
+                        and _json(context) == _json(frozen_context) and _json(proposals) == _json(frozen_proposals)
+                        and (list(images) if images is not None else None) == frozen_images
+                        and (valid is None or valid())):
+                    corrected_tool = request["tool"]
+                    continue
+                raise ValueError("invalid bounded tool request or evidence reference")
             break
-        if not isinstance(request, dict) or set(request) != {"tool", "arguments", "reason", "evidence_refs"}:
-            raise ValueError("invalid decision fields")
-        tool, cited = request["tool"], request["evidence_refs"]
-        if (not isinstance(tool, str) or tool not in frozen_proposals or
-            not isinstance(request["arguments"], dict) or _json(request["arguments"]) != _json(frozen_proposals[tool]) or
-            not isinstance(request["reason"], str) or not 0 < len(request["reason"].strip()) <= 2000 or
-            not isinstance(cited, list) or not cited or
-            any(not isinstance(ref, str) or ref not in refs for ref in cited) or
-            len(set(cited)) != len(cited) or (tool != "request_operator" and set(cited) != set(refs))):
-            raise ValueError("invalid bounded tool request or evidence reference")
         result.update(status="accepted", request=request, reason=request["reason"])
         result['knowledge_delivery'] = record_reference_use(ctx, reference, request['reason'])
     except asyncio.CancelledError:

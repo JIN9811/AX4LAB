@@ -93,6 +93,10 @@ class UpdateProfile(Profile):
     revision: int = Field(ge=1, strict=True)
 
 
+def save_profile(service, profile_id, body: UpdateProfile):
+    return service.update_profile(profile_id, body.model_dump(exclude={'revision'}), body.revision)
+
+
 class DeleteProfile(Payload):
     revision: int = Field(ge=1, strict=True)
     confirmed: StrictBool
@@ -182,7 +186,7 @@ def create_router(service, templates=None, *, select_sea_proposal=None):
 
     @router.put('/api/design/profiles/{profile_id}')
     def update(profile_id: str, body: UpdateProfile):
-        return call(lambda s:s.update_profile(profile_id, body.model_dump(exclude={'revision'}), body.revision))
+        return call(lambda s:save_profile(s, profile_id, body))
 
     @router.delete('/api/design/profiles/{profile_id}')
     def delete(profile_id: str, body: DeleteProfile):

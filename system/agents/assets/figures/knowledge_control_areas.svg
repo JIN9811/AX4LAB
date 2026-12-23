@@ -66,12 +66,12 @@ agents/core/knowledge/agent.py · KnowledgeAgent._run_task</title>
       <rect x="920" y="328" width="184" height="76" rx="5" fill="#ffffff" stroke="#79529c" stroke-opacity=".65" stroke-dasharray="4 3"/>
       <text x="930" y="346" fill="#172b4d" font-size="12">Markdown, JSONL, report</text><text x="930" y="361" fill="#172b4d" font-size="12">and evidence persistence</text>
       <text x="930" y="395" fill="#526174" font-size="9">CODE · task</text>
-    </g><g data-implementation-node="task::handoff" data-implementation-owner="task" pointer-events="auto" role="img"  aria-label="Knowledge context and evolution proposal; code-owned; KnowledgeAgent._run_task">
-      <title>Knowledge context and evolution proposal
+    </g><g data-implementation-node="task::handoff" data-implementation-owner="task" pointer-events="auto" role="img"  aria-label="Knowledge context and experiment evidence; code-owned; KnowledgeAgent._run_task">
+      <title>Knowledge context and experiment evidence
 Code-owned inside task
 agents/core/knowledge/agent.py · KnowledgeAgent._run_task</title>
       <rect x="624" y="504" width="184" height="76" rx="5" fill="#ffffff" stroke="#177768" stroke-opacity=".65" stroke-dasharray="4 3"/>
-      <text x="634" y="522" fill="#172b4d" font-size="12">Knowledge context and</text><text x="634" y="537" fill="#172b4d" font-size="12">evolution proposal</text>
+      <text x="634" y="522" fill="#172b4d" font-size="12">Knowledge context and</text><text x="634" y="537" fill="#172b4d" font-size="12">experiment evidence</text>
       <text x="634" y="571" fill="#526174" font-size="9">CODE · task</text>
     </g><g data-implementation-node="deliver::result" data-implementation-owner="deliver" pointer-events="auto" role="img"  aria-label="Fresh composite AgentResult; code-owned; knowledge_execution_catalog">
       <title>Fresh composite AgentResult

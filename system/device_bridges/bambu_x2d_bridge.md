@@ -19,6 +19,8 @@ source_of_truth:
   - runtime/configs/devices.yaml
   - runtime/mcp_tools/printer_tools.py
   - runtime/app/main.py
+  - runtime/app/routes/printer_slicing.py
+  - runtime/app/routes/printer_start.py
   - runtime/utils/specimen_placement.py
   - runtime/utils/bambu_material_priority.py
   - runtime/web/static/printer.js
@@ -108,6 +110,8 @@ General layer height and bed temperature remain in the general defaults area.
 
 ### Current operator-tuned profile (2026-09-17)
 
+The following values identify the **September installation**. For a new job, read the selected instance, its current profile and the approved run overrides. The recorded 180-minute limit is specific to that snapshot.
+
 #### Adjustable XYZ speed scale (2026-09-23)
 
 The 3D Printer workspace's **Start-Point Prime & Speed Controls** section includes
@@ -139,7 +143,7 @@ does not alter an active print or start any equipment.
 
 #### Saved tuning snapshot
 
-These saved settings were cross-checked against `memory/prusa_print_profile.json`
+These saved settings were cross-checked against the saved operator preset
 and `GET /api/printer/profile` for `bambulab_x2d_lab_01`. They document the
 operator's tuning, **not a change to code defaults or a universal validated
 preset**. Disabled controls retain their numeric values without applying them.
@@ -219,8 +223,7 @@ skirt, brim or substitute purge line.
 1. Edit the grouped controls and **Save Print Defaults**. Each checkbox is
    directly above its corresponding input.
 2. `POST /api/printer/profile` validates and stores the values in
-   `memory/prusa_print_profile.json`; `GET` returns them. This historical filename
-   is shared profile storage, not a restriction to the Prusa provider.
+   `memory/printer_profile.json`; `GET` returns them. Added instances use `memory/printers/<id>/printer_profile.json`.
 3. Re-slice the **original STL/3MF**. The Bambu runner snapshots the three new
    settings at slice entry. Saving during slicing affects the next slice. These
    operator-owned postprocessing values are not overridden by experiment/LLM
@@ -235,8 +238,7 @@ Profiles missing keys receive code fallbacks, not necessarily the current
 operator-tuned values. Without a saved
 profile file, `devices.printer.bambu.slicer.start_point_prime_mm` remains a legacy
 priming fallback. These controls apply to **Bambu slicing**, including test and
-actual-print paths using that runner; they do not change the Prusa slicer or
-virtual paths that do not generate Bambu G-code.
+actual-print paths using that runner; they do not change virtual paths that do not generate Bambu G-code.
 
 Saving or generating G-code does **not** upload, publish MQTT commands, start a
 print or modify an active print. Existing artifacts remain unchanged. G-code
@@ -344,7 +346,7 @@ metadata, not proof that the printer fetched or ran the artifact.
 
 Test behavior can create deterministic artifacts and avoid real publish.
 Network-in-test promotion must be explicit. Live behavior requires configured
-connection and live gates. Bambu failure does not automatically select Prusa;
+connection and live gates. Bambu failure does not automatically select another printer;
 robot pickoff recovery is separately configured and false by default.
 
 ## Safety, Approval, and Effect Boundary
@@ -367,17 +369,17 @@ has no device effect.
 
 ### GUI Screen Reference
 
-![3D Printer workspace: provider selection, telemetry and preparation](../../docs/gui/assets/screenshots/2026-09-29/printer.png)
+![Bambu LAN printer fleet with assigned printer and preparation controls](../../docs/gui/assets/screenshots/2026-12-22/printer.png)
 
-*3D Printer workspace: provider selection, telemetry and preparation.*
+Choose a printer by stable ID. **Apply** makes it active. Compare the saved station, task revision and ActiveCam with the workcell. [AMS / Material Slots](../../docs/gui/assets/screenshots/2026-12-22/printer-materials.png) ranks compatible material on this printer. The [Speed / Queue panel](../../docs/gui/assets/screenshots/2026-12-22/printer-queue.png) shows device status, while Live's **Specimen queue** shows assignments across the run. The example has no active MQTT report.
 
-![Saved Print Start & Early Layers controls](../../docs/gui/assets/screenshots/2026-09-29/printer-print-options.png)
+![Print Start and Early Layers with Test Specimen Defaults and Save Print Defaults](../../docs/gui/assets/screenshots/2026-12-22/printer-print-options.png)
 
-*Saved Print Start & Early Layers controls.*
+Use the shared **Save Print Defaults** button below **Test Specimen Defaults**, reload and re-slice the source. Check the output file and digest before any transfer. **Post-print action** offers slicer shutdown, **Lower Bed** to retain a part on the bed, or **Auto Ejection** to expose push and sweep settings. The latter can include reheating. Inspect the authorized action and final G-code for each run.
 
-The workspace separates connection/observation from slicing defaults and explicit print actions. These are captured installation values, not recommended settings; saved defaults apply through newly prepared artifacts.
-Captured on 2026-09-29 at 1920 × 1080; private values are redacted.
-See the [GUI structure guide](../runtime/gui/visual_structure.md) for navigation and capture conditions.
+In Live, an existing specimen can use a separately reviewed empty-bed lowering job. A new support-free print with pickup requires its own review of the print, overhang risk and finish. Check the original printer and matching terminal job before acknowledging placement. See the [printer tutorial](../../docs/tutorials/device_workspace_3dp_usage.en.md) and [printer wait recovery](../../docs/gui/printer_wait_recovery.md).
+
+Captured on 22 December 2026 at 1920 × 1080 in an isolated workspace. See the [GUI structure guide](../runtime/gui/visual_structure.md) for navigation and capture conditions.
 
 
 The `/printer` workspace exposes fleet, connection, slicing, video, probe,
@@ -403,6 +405,8 @@ handlers, Bambu unit tests, autoejection tests, and the existing completion
 audit contract. It does not establish continuous live reliability for X2D.
 
 ### Effective slicing settings and execution modes (2026-09-14)
+
+This dated comparison covers the auto-ejection configuration used for those checks. For a retained specimen with **Lower Bed**, verify the selected finish and absence of a push or sweep in the actual job.
 
 The default CLI path resolves vendor preset `inherits` and `include` references
 before exporting standalone machine, process, and filament settings. This

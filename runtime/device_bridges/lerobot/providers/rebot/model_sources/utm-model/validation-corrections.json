@@ -1,0 +1,21 @@
+{
+  "holder_body_diameters_mm": [
+    82,
+    82
+  ],
+  "upper_holder_body_length_mm": 54,
+  "lower_holder_body_length_mm": 60,
+  "holder_stack_continuous": true,
+  "no_upper_bolt_body_overlap": true,
+  "revision": "2026-11-09 indicator cable and both cable connectors omitted",
+  "full_width_black_top_plate_mm": [
+    882,
+    320
+  ],
+  "white_columns_terminate_at_black_plate": true,
+  "central_beam_contacts_plate": true,
+  "no_exterior_badge_meshes": true,
+  "verified_by": "tests/test_model.py::test_black_top_plate_covers_columns_and_centre_beam; browser top view",
+  "indicator_cable_absent": true,
+  "indicator_cable_connectors_absent": true
+}

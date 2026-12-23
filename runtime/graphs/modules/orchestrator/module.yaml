@@ -4,7 +4,7 @@ module:
     enabled: true
     tool_protocol: native
     context_window_tokens: 32768
-    allowed_tools: [inspect_context, inspect_availability, propose_setup_change, request_owner_review, prepare_handoff, defer]
+    allowed_tools: [inspect_context, inspect_availability, propose_setup_change, request_owner_review, prepare_handoff, defer, propose_workcell_schedule]
   orchestration_contract:
     version: orchestration_contract.v1
     admission:

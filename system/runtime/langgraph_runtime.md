@@ -17,6 +17,11 @@ source_of_truth:
   - runtime/graphs/compiler.py
   - runtime/graphs/registry.py
   - runtime/orchestrator/langgraph_runtime.py
+  - runtime/app/routes/graph_editing.py
+  - runtime/app/routes/runtime_modules.py
+  - runtime/orchestrator/module_steps.py
+  - runtime/orchestrator/module_context.py
+  - runtime/orchestrator/stage_admission.py
   - runtime/app/bootstrap.py
   - runtime/agents/harness/integration.py
   - runtime/agents/harness/tasks.py
@@ -279,7 +284,7 @@ versions, or start physical/live execution.
 Device bridge discovery is also exposed as a manifest:
 
 - `GET /api/bridges` reads `graphs/configs/atr_closed_loop.yaml` `metadata.device_bridges`.
-- The response normalizes bridge id, label, workspace route, tools, config file, live boundary, health/preflight endpoints, actions, evidence contracts, and current health snapshot through `app/main.py::_normalized_bridge_manifests()`.
+- The response normalizes bridge id, label, workspace route, tools, config file, live boundary, health/preflight endpoints, actions, evidence contracts, and current health snapshot through `app/routes/bridge_descriptors.py::_normalized_bridge_manifests()`.
 - If a bridge does not declare actions in graph metadata, the backend creates the standard `open_workspace`, `health_check`, and `preflight` actions. Each action has `id`, `label`, `kind`, `method`, `endpoint`, `requires_confirmation`, `read_only`, `tool`, and `mode_support`.
 - The same normalized bridge shape is embedded in `GET /api/runtime/state -> runtime_ide_contract.device_bridges`, so Runtime IDE and Live GUI should not keep separate bridge schemas.
 - Live GUI reads `runtime_ide_contract.device_bridges` through `liveBridgeContracts()` and renders the same registry as device-strip cards via `renderBridgeContractDeviceCards()`. The card shows workspace, health/preflight endpoints, action summary, and evidence-contract count. The standard `open_workspace` action only opens the workspace route in a new window. `health_check` and `preflight` can run from the card only when the manifest action is `read_only=true`, `method=GET`, and points at an `/api/` endpoint.
@@ -292,12 +297,7 @@ Device bridge discovery is also exposed as a manifest:
 - This is a read-only registry for GUI/IDE discovery. Actual live device execution remains inside bridge-specific APIs and Guardian/device gates.
 - Bambu Lab X2D is the default printer provider, but it is intentionally managed by the printer fleet API (`/api/printer/fleet`) and printer workspace APIs (`/api/printer/*`), not by `/api/bridges`. Do not infer that Bambu is inactive just because it is absent from the graph bridge registry.
 
-For the latest route/API snapshot, see `docs/runtime/current_code_snapshot.md`.
-That snapshot is the implementation-facing reference for current route count,
-module lifecycle fields, bridge action normalization, printer fleet separation,
-and model/API-key state. This document describes the runtime contract and
-should point to the snapshot instead of duplicating every endpoint when the
-endpoint list changes.
+Use the [page map](gui/visual_structure.md#1-page-map) and [closed-loop reference](closed_loop_and_pages_reference.md) for navigation and events. Verify endpoint contracts against the installed routers. The [September inventory](current_code_snapshot.md) retains route counts and ownership for its recorded revision. For versioning a graph independently of an experimental setup, see [Save and reload](../../docs/tutorials/user_manual.en.md#setup-versions).
 
 ## Logical Transition Candidates
 
@@ -357,7 +357,7 @@ attach/save uses Runtime IDE as the source of truth:
 Module Management can deep-link graph-unattached modules into
 `/ide?module=<id>&action=attach`, where the Module Library target is highlighted,
 but actual activation still requires graph drag/drop, port/route edits,
-validate, dry-run, and `Save Version`.
+validate, dry-run, and **Graph → Save & Apply**.
 
 Current modularization status:
 
@@ -433,7 +433,7 @@ Current installed owners use `module.execution_graph` and their registered opera
 catalogs. For migrated modules the runtime skips legacy `internal_graph` execution;
 the checkpoint/explicit-handler rules below apply only to unmigrated modules.
 See [the editable module contract](runtime_ide.md#five-area-editable-module-canvas)
-and [`_module_internal_steps`](../../runtime/orchestrator/langgraph_runtime.py).
+and [`_module_internal_steps`](../../runtime/orchestrator/module_steps.py).
 
 `LangGraphRunLoop` loads `graphs/modules/*/module.yaml` for every stage referenced by the active graph. The module file is not only a UI document: the runtime wraps `AgentContext` with a stage-scoped `ModuleRuntimeContext` before calling `BaseAgent.run(state, ctx)`.
 
@@ -537,7 +537,7 @@ A graph must validate and dry-run before live execution. The runtime API enforce
 
 Current implementation preserves existing live/test safety gates inside agents and device bridges:
 
-- printer live gates remain in the selected Printer Fleet provider (Bambu or Prusa) and its tool code
+- printer live gates remain in the selected Printer Fleet provider (Bambu LAN) and its tool code
 - LeRobot live gates remain in LeRobot bridge/tool code
 - Windows equipment live gates remain in PyAutoGUI bridge/tool code
 - Guardian remains the graph-level safety review node
@@ -632,10 +632,10 @@ Refactor execution wiring through graph config and registry first; agent behavio
   The same readiness evidence is projected onto graph nodes as `readiness-ok`, `readiness-warn`, or `readiness-error` with compact node badges, so missing handlers/modules/routes and pending generated-module registration are visible directly on the canvas. Route coverage follows graph semantics: entry nodes do not require incoming logical routes, and finish/terminal nodes do not require outgoing logical routes; module internal graph tabs derive those entry/finish markers from the first and last configured module steps.
 
   Clicking a readiness issue focuses the appropriate repair surface: handler/runtime issues focus Node Inspector and Runtime Recovery, route coverage issues focus the Transition Editor and preselect the current/baseline default target when available, and module/registration issues focus the module tools entry point. This gives operators a single operational preflight view before they inspect individual nodes. The always-visible Draft safety gate above the canvas is kept as a compressed status-chip strip so validation/dry-run/save/live-gate evidence remains visible without pushing the graph canvas below the first viewport.
-- Draft Safety Strip sits directly above the graph canvas and summarizes the active tab gate state at all times: graph/module draft dirty state, route diff, full config fingerprint diff, validation evidence, dry-run evidence, save/live-gate state, and the next operator action. Its primary action button executes the same guarded Runtime API path as the toolbar (`Validate`, `Dry Run`, `Save Version`, `Record Gate`, or `Open Run Launcher`) so the strip is an operational gate, not a passive warning banner. This is intentionally always visible because the saved active graph, not an unsaved editor draft, is what run buttons execute.
+- Draft Safety Strip sits directly above the graph canvas and summarizes the active tab gate state at all times: graph/module draft dirty state, route diff, full config fingerprint diff, validation evidence, dry-run evidence, save/live-gate state, and the next operator action. Its primary action button executes the same guarded Runtime API path as the toolbar (`Validate`, `Dry Run`, `Save & Apply`, `Record Gate`, or `Open Run Launcher`) so the strip is an operational gate, not a passive warning banner. This is intentionally always visible because the saved active graph, not an unsaved editor draft, is what run buttons execute.
 - Activation Checklist shows draft validation, compile, dry-run, and saved-version evidence as expandable operator evidence cards. The cards include compiled graph summary, default routes, conditional candidate routes, full graph config fingerprint status, stage-dispatch mapping, dry-run payload type, live-gate/digest status, and a stage/next/node/handler sequence table. Runtime IDE dry-run sends the current editor graph payload to `/api/graphs/{graph_id}/dry-run`, so draft/version-loaded graph changes are simulated before save. Draft dry-run evidence is not recorded as the live gate.
 
-  `Save Version` repeats the same non-device dry-run on the server; when the save activates the graph, the returned dry-run record is also registered as the backend live-run gate for that exact config digest.
+  **Graph → Save & Apply** repeats the same non-device dry-run on the server. When the save activates the graph, the returned dry-run record is also registered as the backend live-run gate for that exact config digest.
 - Run Launcher starts the saved active graph through `/api/graphs/{graph_id}/run`. Its drawer now begins with a Saved Active Graph Execution summary that repeats the exact target, selected mode, required action, and blocker text before the operator reaches run buttons. The run buttons are labeled `Run Saved Test` and `Run Saved Live` to make it explicit that unsaved editor JSON is never executed directly. Every run mode is blocked when the editor contains unsaved draft route/config differences, because test/replay/fault/live all execute the active graph config rather than the unsaved editor draft.
 
   The browser compares both logical route records and the full normalized graph config fingerprint, so non-route edits such as handler, module, model, timeout, retry, safety metadata, or YAML import changes cannot silently run against the wrong saved graph. Live mode additionally requires the operator confirmation checkbox and a backend active dry-run gate. The Runtime IDE reads `/api/graphs/{graph_id}/dry-run-gate` to show run preflight status and blocks the run button in the browser before the request is sent when any required preflight item is missing.
@@ -648,7 +648,7 @@ Refactor execution wiring through graph config and registry first; agent behavio
   The Code Mapping card is read-only and includes a node-scoped dry-run shortcut; it never edits Python source directly.
 - Module creation, operational module loading/unloading, and module configuration editing are integrated into `/module-management` as the **Module Management Tool**. Runtime IDE opens it in a new window from the Module Library area. Module Management graph-usage rows open `/ide?graph=<graph_id>&node=<node_id>` so operators can jump directly from a module draft to the affected runtime graph node.
 
-  If the selected module has no graph usage, Module Management opens `/ide?module=<module_id>&action=attach`; Runtime IDE selects and highlights that Module Library item and tells the operator to drag it onto the main graph canvas, connect ports, validate, dry-run, and `Save Version`. The Module Library rows are select-only and show loaded/select-only badges; load/unload operations live in the Workbench action row, and loaded-strip chips only refocus already loaded modules. The management load/unload state is a workspace state for operator module management and does not delete module files or change graph/module config by itself.
+  If the selected module has no graph usage, Module Management opens `/ide?module=<module_id>&action=attach`; Runtime IDE selects and highlights that Module Library item and tells the operator to drag it onto the main graph canvas, connect ports, validate, dry-run, and **Graph → Save & Apply**. The Module Library rows are select-only and show loaded/select-only badges; load/unload operations live in the Workbench action row, and loaded-strip chips only refocus already loaded modules. The management load/unload state is a workspace state for operator module management and does not delete module files or change graph/module config by itself.
 
   Module config save still writes versioned `module.yaml` through the runtime module API.
 - Bottom Dock includes Live Runtime, Agent Status, Device Status, Metrics, Human Approval Queue, Run Timeline, Artifact Lineage, Artifact Preview, Replay Preview, and Event Log panels. The dock uses compact rows with internal scroll regions so it stays close to the graph canvas instead of pushing the operator into a long dashboard page. Agent/device/metric views are derived from `/api/state`, buffered run events, and SSE events.
@@ -682,7 +682,7 @@ Refactor execution wiring through graph config and registry first; agent behavio
   - show which graph nodes currently reference the selected module before the operator saves module changes
   - load or unload a selected module in the operator workspace state
   - edit the selected module handler, LLM route, backend/model override, timeout/retry policy, safety gates, prompt overrides, tool allowlist, pre-execution steps, internal graph steps, and raw module JSON
-  - inspect module save preflight state before activation; form edits must be applied to the draft JSON and changed module drafts must validate and dry-run before `Save Version` is allowed in the GUI
+  - inspect module save preflight state before activation; form edits must be applied to the draft JSON and changed module drafts must validate and dry-run before **Save Version** in Module Management or **Save & Apply** on the Runtime IDE module tab
   - use the sticky Module Configuration section shortcuts (`Summary`, `Steps`, `Evidence`, `Raw JSON`) to jump through long module configs without losing the current draft context
   - validate, dry-run, or save a selected module through the same runtime APIs used by Runtime IDE compatibility controls
   - inspect dry-run evidence showing exact draft step order, pre/internal counts, executable handler count, checkpoint count, stale-draft warnings, and current graph nodes affected by the module, with one-click Runtime IDE deep links for each affected graph node
@@ -743,7 +743,7 @@ The active closed-loop graph declares these runtime planes:
 
 - `orchestrator_supervisor`: `agent.orchestrator_agent` sidecar that exposes mission contract, orchestration plan, handoff packet, decision register, and loop reflection contracts.
 - `safety_gate_plane`: Guardian graph-wide gate that exposes safety/continue-stop decisions without replacing the executable Guardian stage.
-- `device_bridge_plane`: hardware/software boundary for PrusaLink, LeRobot/Pi0.5, Windows PyAutoGUI/UTM and camera/UTM evidence tools.
+- `device_bridge_plane`: hardware/software boundary for printer bridge, LeRobot/Pi0.5, Windows PyAutoGUI/UTM and camera/UTM evidence tools.
 - `memory_evidence_plane`: Knowledge/Graphify/BO evidence plane for experiment evidence, BO observations, and improvement proposals.
 
 `/api/state` includes `runtime_ide_contract` with `runtime_planes`, `device_bridges`, `module_contracts`, `supervisor_evidence`, and `device_health`. The IDE sidebar `Runtime Contract`, the `Device Status` panel, and the selected-node `Runtime Contract` inspector all read this payload. Route editing and readiness checks still use only `logical_transition` edges, so overlay lines cannot accidentally become executable routes. Double-clicking `Orchestrator Supervisor` opens `graphs/modules/orchestrator/module.yaml`, making supervisor internals inspectable like other agent modules.
@@ -812,7 +812,7 @@ When an internal module graph tab is active, the top-level `Validate`, `Compile`
 
 Opening a module tab starts as a clean draft with missing validation/dry-run evidence; it is marked changed only after step movement, route edits, config edits, raw JSON edits, or generated-module changes. Evidence is shown in the central `Dry-run Trace` panel and in Module Management evidence cards, not in a second visible Runtime IDE config editor: validation displays schema/allowlist status and dry-run displays pre-execution/internal step counts plus the ordered checkpoint/handler-backed step list. Runtime IDE stores a fingerprint for the validated and dry-run module draft.
 
-`Save Version` from the internal module graph tab or Module Management Tool is blocked until both evidence records match the exact current draft, and any graph/step/config/raw JSON edit invalidates the evidence. The backend save API repeats the non-device module dry-run before writing a version and returns the resulting sequence/summary, so GUI, CUI, and direct API saves all leave the same validation/dry-run evidence trail.
+Saving from the internal module graph tab (**Save & Apply**) or Module Management Tool is blocked until both evidence records match the exact current draft, and any graph/step/config/raw JSON edit invalidates the evidence. The backend save API repeats the non-device module dry-run before writing a version and returns the resulting sequence/summary, so GUI, CUI, and direct API saves all leave the same validation/dry-run evidence trail.
 
 When a module graph tab is selected, the `Activation Checklist` switches from graph live-run gates to module gates (`Validate Module Draft`, `Dry-run Module Draft`, and `Save Module Version`) so operators can see whether the current module draft is ready before pressing save. This keeps graph-tab edits auditable before a module version is saved.
 
@@ -832,8 +832,8 @@ Before merging Runtime IDE changes, exercise these controls against the running 
    Unit coverage also verifies a saved `design -> guardian` candidate leaves the default `design -> specimen` route intact, then drives an actual LangGraph run-loop transition to `guardian` when the design agent returns `next_stage=guardian`, with the selected candidate emitted in `edge.traversed`. Confirm changing the source stage auto-selects its active default target and that the route inventory lists all outgoing default/candidate routes.
 
    Current browser evidence for minimap-pan plus port drag: `artifacts/ui/runtime_ide_port_drag_after_minimap_v109.png`, where dragging `design:right` to `vision:left` keeps `graph.transitions.design=specimen`, adds `next_stage:vision`, marks the tab dirty, and disables saved-run buttons until save.
-5. Export graph YAML, import the same YAML, validate, compile, and confirm no active graph is changed until `Save Version` is pressed. Current browser evidence: `artifacts/ui/runtime_ide_yaml_import_draft_v113.png`, where an imported YAML name change stays as an editor draft, `window.atrRuntimeIdeState.activeTabDirty=true`, saved-run buttons stay disabled, validate/dry-run operate on the draft payload, and `/api/graphs/atr_closed_loop` remains unchanged.
-6. Load a module, change the module handler dropdown to another allowlisted handler and back, edit LLM role/backend/model, prompt path/system/developer overrides, tools, timeout/retry/safety flags, add an internal checkpoint and an executable agent step, duplicate one step, drag/drop reorder steps within a phase, confirm checkpoint steps stay checkpoints when the module handler changes, confirm Save Version is blocked before Apply Draft + Validate + Dry Run, then validate/dry-run before any save.
+5. Export graph YAML, import the same YAML, validate, compile, and confirm that the active graph stays unchanged until **Graph → Save & Apply**. Earlier browser evidence includes `artifacts/ui/runtime_ide_yaml_import_draft_v113.png`, where an imported YAML name change stays as an editor draft, `window.atrRuntimeIdeState.activeTabDirty=true`, saved-run buttons stay disabled, validate/dry-run operate on the draft payload, and `/api/graphs/atr_closed_loop` remains unchanged.
+6. Load a module, change the module handler dropdown to another allowlisted handler and back, edit LLM role/backend/model, prompt path/system/developer overrides, tools, timeout/retry/safety flags, add an internal checkpoint and an executable agent step, duplicate one step, drag/drop reorder steps within a phase, confirm checkpoint steps stay checkpoints when the module handler changes, confirm that saving (**Save Version** in Module Management, **Save & Apply** in Runtime IDE) is blocked before Apply Draft + Validate + Dry Run, then validate/dry-run before any save.
 
    Confirm Node Inspector Code Mapping displays graph/module/effective handler signatures and `runtime-callable` evidence from `/api/handlers`; current browser evidence: `artifacts/ui/runtime_ide_design_handler_signature_inspector_v115.png` selecting `design` with `agent.design_agent`, graph/effective signatures, and handler catalog rows visible; `artifacts/ui/runtime_ide_graph_first_layout_v119.png` confirms the graph canvas starts at y=470px after compacting the draft gate and closed launch panels.
 
@@ -848,9 +848,9 @@ Before merging Runtime IDE changes, exercise these controls against the running 
 10. Confirm graph compile/check failures and successes appear in the event stream as `graph.validation_failed` and `graph.compiled`, then debug any missing payload fields before merge. Confirm run preflight blocks every run mode when unsaved draft route/config changes or non-route graph config changes exist, and confirm live mode also blocks when the active dry-run gate is missing/stale or live confirmation is unchecked.
 
     Current automated evidence: `tests/ui/runtime_ide_browser_audit.py --scenario run-preflight`, screenshot `/tmp/atr_runtime_audit_run_preflight_v87/runtime_ide_browser_audit_run_preflight.png`, full-audit screenshot `/tmp/atr_runtime_audit_all_v89/runtime_ide_browser_audit_run_preflight.png`, `tests/ui/runtime_ide_browser_audit.py --scenario discard-draft` screenshot `/tmp/atr_runtime_audit_all_v89/runtime_ide_browser_audit_discard_draft.png`, and `tests/ui/runtime_ide_browser_audit.py --scenario save-version-lifecycle` screenshot `/tmp/atr_runtime_audit_all_v89/runtime_ide_browser_audit_save_version_lifecycle.png`.
-11. Browser-check the saved-active execution invariant before merging UI changes: drag a main graph node, confirm `Run Saved Test`, `Run Saved Live`, and `Record Active Dry-run Gate` are disabled, validate and dry-run the draft without saving, and confirm run buttons remain blocked until `Save Version` activates the checked graph. Then open `design` as a module tab and use Module Management deep links or graph/node URLs to confirm module/node context opens without replacing the fixed Main System tab.
+11. Browser-check the saved-active execution invariant before merging UI changes: drag a main graph node, confirm `Run Saved Test`, `Run Saved Live`, and `Record Active Dry-run Gate` are disabled, validate and dry-run the draft without saving, and confirm run buttons remain blocked until **Graph → Save & Apply** activates the checked graph. Then open `design` as a module tab and use Module Management deep links or graph/node URLs to confirm module/node context opens without replacing the fixed Main System tab.
 
-    Current reference screenshots: `artifacts/ui/runtime_ide_run_launcher_unsaved_draft_block_v104.png`, `artifacts/ui/runtime_ide_run_launcher_validated_unsaved_still_blocked_v104b.png`, and `artifacts/ui/runtime_ide_module_selector_tab_switch_v105.png`. Module-tab browser evidence: `artifacts/ui/runtime_ide_module_tab_step_dryrun_v110.png`, where double-clicking `design` opens `module:design`, dragging `01_intake_constraints` writes `metadata.position`, preflight blocks Save Version before exact validate/dry-run evidence, and `Module validation passed` / `Module dry-run passed` evidence appears in `Dry-run Trace`.
+    Earlier reference screenshots include `artifacts/ui/runtime_ide_run_launcher_unsaved_draft_block_v104.png`, `artifacts/ui/runtime_ide_run_launcher_validated_unsaved_still_blocked_v104b.png`, and `artifacts/ui/runtime_ide_module_selector_tab_switch_v105.png`. Module-tab browser evidence: `artifacts/ui/runtime_ide_module_tab_step_dryrun_v110.png`, where double-clicking `design` opens `module:design`, dragging `01_intake_constraints` writes `metadata.position`, preflight blocks Save Version before exact validate/dry-run evidence, and `Module validation passed` / `Module dry-run passed` evidence appears in `Dry-run Trace`.
 12. Inspect `/live` to verify measured Analysis cards and objective-bound BO visualization without starting devices.
 13. Run `node --check web/static/runtime_ide.js web/static/planning.js web/static/module_management.js`, `python -m py_compile`, Runtime IDE unit tests, planning loop tests, full pytest, and `git diff --check`.
 
@@ -914,7 +914,7 @@ live provider, service, or hardware behavior.
 
 Historical verification: the runtime contract was compared on 2026-08-08 with commit `09bbe32`, including
 `graphs/configs/atr_closed_loop.yaml`, `graphs/compiler.py`,
-`orchestrator/langgraph_runtime.py`, the graph/module APIs in `app/main.py`, and
+`orchestrator/langgraph_runtime.py`, the graph/module APIs in `app/routes/graph_editing.py` and `app/routes/runtime_modules.py`, and
 the Runtime IDE frontend. That revision's primary graph contained 19 nodes, 68 edges, and 12
 stage-dispatch mappings; reproduction commands are maintained in
 `current_code_snapshot.md`.

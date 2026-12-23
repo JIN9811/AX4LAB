@@ -234,7 +234,7 @@ def test_planning_input_materialization_keeps_one_admission(tmp_path, monkeypatc
     monkeypatch.setattr(controller, "_run_planning_langgraph_stage", enter)
     async def run():
         state = controller._state
-        record = await review_handoff(state=state, ctx=controller._deps.agent_context,
+        await review_handoff(state=state, ctx=controller._deps.agent_context,
             registry=controller._deps.agent_registry, catalog=controller._run_owner_catalog(),
             key="materialize", candidate="design", payload={"constraints": {"cell_size_mm": 7}}, settings={})
         checkpoints.handoff_checkpoint(state.run_metadata, "materialize", action="consume")
@@ -376,7 +376,10 @@ def test_refresh_runs_actual_clearance_vision_without_replaying_manipulation(tmp
         # already-saved result boundary (no professional-agent replacement).
         result = await controller._deps.agent_registry.get("manipulation_agent").run(state, controller._deps.agent_context)
         runtime._merge_agent_data(Stage.MANIPULATION, result.data)
-        assert state.run_metadata["utm_clear_execution"]["replay_execution_verified"]
+        preview = state.run_metadata["utm_clear_execution"]
+        assert preview["simulated"] is True and preview["state"] == "waiting"
+        assert preview["replay_execution_verified"] is False
+        assert preview["actuation_performed"] is False
         completed_loop = state.loop_count
         completed_retries = dict(state.retry_counters)
         checkpoints.handoff_checkpoint(state.run_metadata, "completed-clear-result", action="prepare", payload={
@@ -406,6 +409,8 @@ def test_refresh_runs_actual_clearance_vision_without_replaying_manipulation(tmp
         assert state.loop_count == completed_loop and state.retry_counters == completed_retries
         assert state.run_metadata["utm_clear_execution"]["state"] == "done"
         assert state.run_metadata["utm_clear_execution"]["session_id"] == "completed-clear"
+        assert state.run_metadata["utm_clear_execution"]["replay_execution_verified"] is False
+        assert state.run_metadata["utm_clear_execution"]["actuation_performed"] is False
         assert state.run_metadata["utm_verifications"]["verification_2"]["confirmed"] is True
         assert trace[trace.index("vision_agent") - 1] == "orchestrator"
         assert trace[trace.index("vision_agent") + 1] == "vision_agent:completed"
@@ -646,7 +651,7 @@ def test_controller_pins_decision_settings_with_owner_catalog(monkeypatch):
     controller._state = OrchestratorState(run_id="settings", experiment_id="exp")
     controller._active_graph_config_path = None
     current = {"max_steps": 2}
-    monkeypatch.setattr("app.controller.load_module_config", lambda path: SimpleNamespace(
+    monkeypatch.setattr("app.control.setup.load_module_config", lambda path: SimpleNamespace(
         model_dump=lambda **kwargs: {"handler": "agent.orchestrator_agent", "decision_settings": dict(current)}))
     controller._run_owner_catalog()
     assert controller._execution_orchestrator_settings == {"max_steps": 2}
@@ -778,8 +783,14 @@ def test_planning_new_series_applies_setup_before_review_preserving_profile(tmp_
             space = {"cell_size_mm": [7, 8], "wall_thickness_mm": [0.6, 0.9]}
             p = store.propose(block["block_id"], block["block_revision"], {"research.goal": "new confirmed goal",
                 "bo.parameter_space": space}, "draft")
-            confirmed = await SetupApplication(store, OwnerCatalog(registry, load_graph_config("graphs/configs/atr_closed_loop.yaml")).snapshot()).confirm(
-                p["proposal_id"], p["block_revision"], "confirm", old)
+            application = SetupApplication(store, OwnerCatalog(registry, load_graph_config(
+                "graphs/configs/atr_closed_loop.yaml")).snapshot())
+            normalized = await application.confirm(p["proposal_id"], p["block_revision"], "confirm", old)
+            assert normalized["requires_confirmation"] is True
+            domain = normalized["normalized_values"]["bo.parameter_space"]
+            assert all(domain[key] == value for key, value in space.items())
+            confirmed = await application.confirm(normalized["proposal_id"], normalized["block_revision"],
+                                                   "confirm-normalized", old)
             assert confirmed.get("proposal", {}).get("target") == "next_run", confirmed
         result = await controller._handoff_planning_to_design(goal="generated goal", constraints=constraints)
         assert result["status"] == "deferred"
@@ -982,4 +993,72 @@ def test_actual_guardian_result_wait_resume_does_not_rerun_owner_or_increment(tm
         record = next(record for record in state.run_metadata["orchestrator_checkpoints"].values()
                       if record["payload"].get("next_stage") == "design")
         assert state.run_metadata["latest_orchestrator_handoff"] == record["payload"]["decision"]["effect"]
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("case", ["deferred", "cancelled", "wrong_key", "wrong_run", "wrong_experiment", "changed_route"])
+def test_live_initial_design_retry_uses_only_the_bound_workcell(tmp_path, monkeypatch, case):
+    from dataclasses import replace
+    import app
+    from app import planning_printer, workcell_review
+    from orchestrator.state import Mode
+    from tests.unit.test_chat_printer_route import register
+
+    cancelled = case == "cancelled"
+    c, calls = _planning_boundary_controller(tmp_path, ["prepare_handoff"] if cancelled else ["defer", "prepare_handoff"])
+    c._paths = replace(c._paths, memory_root=tmp_path / "memory")
+    c._state.mode = Mode.LIVE
+    register(SimpleNamespace(controller=c), monkeypatch)
+    devices = SimpleNamespace(snapshot=lambda: {"revision": 2})
+    fake_app = SimpleNamespace(state=SimpleNamespace(experiment_devices=devices))
+    monkeypatch.setattr(app, "main", SimpleNamespace(app=fake_app), raising=False)
+    choice = planning_printer.spoken(c, "425번 프린터로 시편 총 3개")[planning_printer.KEY]
+    constraints = {"requested_printer": choice, "specimen_count": 3, "parallel_printers": 1}
+    route = {"printer": "p_a", "station": "printer_left", "task": "transfer-a"}
+    reviewed = {"schedule": {"routes": [route], "width": 1, "limit": 3}, "mtc_task": "transfer-a"}
+    seen = []
+
+    async def design(**kwargs):
+        seen.append((kwargs["total_cycles"], kwargs["design_constraints"]["requested_printer"],
+                     workcell_review.run_inputs(c)))
+        raise RuntimeError("Stop at owner boundary")
+
+    async def interrupted(*args, **kwargs):
+        raise asyncio.CancelledError()
+
+    monkeypatch.setattr(c, "_run_planning_design_stage", design)
+    async def run():
+        if cancelled:
+            with monkeypatch.context() as m:
+                m.setattr(c, "_append_planning_message", interrupted)
+                with pytest.raises(asyncio.CancelledError):
+                    await c._handoff_planning_to_design(goal="compress", constraints=constraints, workcell_inputs=reviewed)
+        else:
+            result = await c._handoff_planning_to_design(goal="compress", constraints=constraints, workcell_inputs=reviewed)
+            assert result["status"] == "deferred", result
+        boundary = c._state.run_metadata["orchestrator_planning_boundary"]
+        assert boundary["workcell_review_required"] and not seen
+        if case == "wrong_key":
+            c._run_workcell = ("stale", reviewed)
+        if case == "wrong_run":
+            c._state.run_id = "different"
+        if case == "wrong_experiment":
+            c._state.experiment_id = "different"
+        if case == "changed_route":
+            c._run_workcell[1]["schedule"]["routes"][0]["station"] = "printer_right"
+        if cancelled:
+            await c._resume_planning_handoff_from_context({"goal": "compress", "current_spec": {}, "design_constraints": {}})
+        else:
+            resumed = await c._planning_message_locked(message="Reviewed; please continue", goal=None,
+                                                        constraints={}, session_id=None)
+            if case != "deferred":
+                assert resumed.get("failure_code") == "SETTINGS_PLAN_CONFLICT"
+                assert len(calls) == 1 and not seen
+                return
+        assert boundary is c._state.run_metadata["orchestrator_planning_boundary"]
+        assert seen == [(3, choice, reviewed)]
+        assert len(calls) == (1 if cancelled else 2)
+        assert c._state.run_metadata["orchestrator_checkpoints"][boundary["key"]]["status"] == "consumed"
+        await c._handoff_planning_to_design(goal="compress", constraints=constraints, new_series=False)
+        assert len(seen) == 1
     asyncio.run(run())

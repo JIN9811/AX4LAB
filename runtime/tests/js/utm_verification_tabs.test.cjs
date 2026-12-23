@@ -150,13 +150,19 @@ test("verification ROI uses the recorded bounds with no invented fallback", () =
 });
 
 test("placement overlay uses raised default but preserves recorded historical ROI", () => {
-  const context = loadPlanningFunctions([], {renderVisionSpecimenIntervention: () => ""});
+  const context = loadPlanningFunctions(["visionScoreLabel"], {renderVisionSpecimenIntervention: () => ""});
   const start = planningSource.indexOf("function renderVisionUtmPlacementConfirmation(");
   const end = planningSource.indexOf("\nfunction ", start + 1);
   vm.runInContext(planningSource.slice(start, end), context);
   const artifact = {path:"/frame.png", frame_width:640, frame_height:480};
   const fresh = context.renderVisionUtmPlacementConfirmation({}, {}, artifact);
   assert.match(fresh, /x="200" y="240" width="200" height="160"/);
+  const observation = {confidence_basis:"scaled_frame_area", frame_area:{pixels:5770, width:640, height:480}, confidence:0.1127};
+  const observed = context.renderVisionUtmPlacementConfirmation({}, {}, {...artifact, ...observation});
+  assert.match(observed, /1\.88% of frame/);
+  assert.doesNotMatch(observed, /conf(?:idence)?[ =]0\.11/);
+  assert.equal(context.visionScoreLabel({confidence:0}), "conf=0");
+  assert.equal(context.visionScoreLabel({...observation, frame_area:{height:480, width:640, pixels:Infinity}}), "area unavailable");
   const historical = context.renderVisionUtmPlacementConfirmation({}, {},
     {...artifact, roi_xyxy:[200,240,400,420]});
   assert.match(historical, /x="200" y="240" width="200" height="180"/);
@@ -184,6 +190,16 @@ test("both snapshot selectors stay visible and missing Verification 2 is Pending
   assert.equal(selected.imageUrl, "");
   assert.doesNotMatch(rendered, /placement\.png/);
   assert.match(rendered, /No image — Pending/);
+});
+
+test("a missing first UTM observation does not issue a manual placement instruction", () => {
+  const ctx = loadPlanningFunctions(["utmVerificationScope", "selectVerification", "renderVisionUtmVerification"]);
+  const data = report();
+  delete data.state.run_metadata.utm_verifications.verification_1;
+  const first = ctx.selectVerification(ctx.utmVerificationScope(data), 1);
+  const rendered=ctx.renderVisionUtmVerification(first);
+  assert.match(rendered, /UTM verification pending/);
+  assert.doesNotMatch(rendered, /awaiting placement|data-vision-specimen-retry/i);
 });
 
 test("Verification 2 title, image, and status all come from its selected record", () => {
@@ -368,4 +384,98 @@ test("matching UTM clear lifecycle takes sidebar priority over the completed tra
     snapshot.run_metadata.utm_clear_execution.success = success;
     assert.equal(context.manipulationExecutionDisplayState(snapshot, true), wanted);
   }
+});
+
+test("a run-scoped clearance preview and final frame use run files and retain the selected tab", () => {
+  const ctx = loadPlanningFunctions(["utmVerificationScope", "utmVerificationScopeKey", "selectVerification",
+    "updateUtmVerificationSelection", "handleUtmVerificationSelectionClick", "renderVisionUtmVerification"],
+    {liveUtmVerificationSelection:{scopeKey:"", index:1}});
+  const snapshot = report();
+  const records = snapshot.state.run_metadata.utm_verifications;
+  const cleared = records.verification_2;
+  const path = "/lab/runs/run-1/vision/clear-0/utm clear_annotated.png";
+  const url = "/api/runs/run-1/artifact-file/vision/clear-0/utm%20clear_annotated.png";
+  cleared.artifact = {path, url:""};
+  delete records.verification_2;
+  const scope = () => ctx.utmVerificationScope(snapshot);
+  const selection = () => ctx.updateUtmVerificationSelection(scope());
+  assert.equal(selection().index, 1);
+  records.previews = {verification_2:{captured_at:cleared.captured_at,artifact:cleared.artifact}};
+  assert.equal(selection().index, 2);
+  const preview = ctx.selectVerification(scope(),2);
+  assert.equal(preview.status, "pending");
+  assert.equal(preview.imageUrl, url);
+  records.verification_2 = cleared;
+  const final = ctx.selectVerification(scope(),2);
+  assert.equal(final.status, "clear");
+  assert.equal(final.imageUrl, url);
+  assert.ok(ctx.renderVisionUtmVerification(final).includes('src="'+url+'"'));
+  assert.equal(cleared.artifact.url, "", "saved record is immutable");
+  ctx.handleUtmVerificationSelectionClick({dataset:{utmVerificationScope:selection().scopeKey,utmVerificationSelect:"1"}});
+  assert.equal(selection().index, 1, "keep manual choice on later polls");
+  ctx.liveUtmVerificationSelection = {scopeKey:"", index:1};
+  assert.equal(selection().index, 2, "open the latest evidence on reload");
+});
+
+test("verification paths cannot reuse another run, escape vision, or open a live route during replay", () => {
+  const ctx = loadPlanningFunctions(["utmVerificationScope", "selectVerification"]);
+  const scope = ctx.utmVerificationScope(report());
+  const resolve = path => {
+    scope.verification_2.artifact = {path, url:""};
+    return ctx.selectVerification(scope,2).imageUrl;
+  };
+  for (const path of ["/lab/runs/other/vision/clear-0/b.png", "/lab/runs/run-1/vision/../b.png",
+      "/lab/runs/run-1/other/b.png", "/lab/runs/run-1/vision/clear-9/b.png"]) {
+    assert.equal(resolve(path), "");
+  }
+  assert.match(resolve("/datasets/clear.png"), /^\/api\/lerobot\/visualization\/file\?/);
+  scope.verification_1.artifact = {path:"/lab/runs/run-1/vision/frame-0-vision-placement-9/capture.png",url:""};
+  assert.equal(ctx.selectVerification(scope,1).artifact.url,
+    "/api/runs/run-1/artifact-file/vision/frame-0-vision-placement-9/capture.png");
+  ctx.window = {AX4LABReplay:{}, AX4LABReplayFiles:require("../../web/static/run_review_artifacts.js")};
+  assert.equal(resolve("/lab/runs/run-1/vision/clear-0/old.png"), "");
+  assert.equal(resolve("/api/review/run-1/assets/old.png"), "/api/review/run-1/assets/old.png");
+});
+
+test("completed run shows only the immediately preceding verified specimen through Live presentation", () => {
+  const live = require("../../web/static/live_presentation.js");
+  const ctx = loadPlanningFunctions(["utmVerificationScope","selectVerification","utmClearCompletionView",
+    "manipulationExecutionDisplayState"], {window:{AX4LABLivePresentation:live}});
+  const layout = {schema:"live.presentation.v1",source:"run",run_id:"run-1",layout_digest:"same",
+    owners:[{id:"vision",live_version:1,bindings:[{role:"stage_dispatch"},{role:"overlay"}]}]};
+  const done = () => {
+    const snapshot = report();
+    const meta = snapshot.state.run_metadata;
+    Object.assign(snapshot.state,{stage:"complete",loop_count:1});
+    meta.live_presentation_id = "same";
+    Object.assign(meta.utm_verifications.verification_2,{loop_id:0,run_id:"run-1",specimen_id:"specimen-1"});
+    return snapshot;
+  };
+  try {
+    const snapshot = done();
+    assert.ok(live.sync(snapshot,layout));
+    const scope = ctx.utmVerificationScope(snapshot);
+    assert.equal(scope.loop_id,0);
+    assert.equal(ctx.selectVerification(scope,2).imageUrl,"/clear.png");
+    assert.equal(ctx.selectVerification(scope,1).imageUrl,"/placement.png");
+    assert.equal(ctx.utmClearCompletionView(snapshot.state).status,"done");
+    assert.equal(ctx.manipulationExecutionDisplayState(snapshot.state,false),"done");
+    assert.equal(live.accepts("vision","verification_2",{loop_id:1}),false);
+    assert.equal(live.accepts("vision","active_cam",{loop_id:0}),false);
+    for (const change of [
+      s => s.stage="design", s => s.loop_count=2, s => s.run_id="next",
+      s => s.current_experiment_spec.specimen_id="other",
+      s => s.run_metadata.utm_clear_execution.state="waiting",
+      s => s.run_metadata.utm_clear_execution.loop_id=1,
+      s => s.run_metadata.utm_verifications.verification_2.confirmed=false,
+      s => s.run_metadata.utm_verifications.verification_2.evidence.specimen_id="other",
+    ]) {
+      const other = done();
+      change(other.state);
+      live.sync(other,layout);
+      const stale = ctx.utmVerificationScope(other);
+      assert.equal(ctx.selectVerification(stale,2).imageUrl,"",String(change));
+      assert.notEqual(ctx.utmClearCompletionView(other.state).status,"done",String(change));
+    }
+  } finally { live.sync(null,null); }
 });

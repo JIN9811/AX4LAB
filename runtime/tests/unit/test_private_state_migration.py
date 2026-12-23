@@ -410,8 +410,13 @@ def test_empty_requests_do_not_claim_historical_coverage(migration, stores):
 def test_explicit_printer_and_registry_authorities_remain_unresolved(migration, stores, tmp_path):
     plan = migration.plan_copy(*stores)
     fields = {row["field"] for row in plan["selected_overrides"]}
-    assert fields == {"devices.printer.connection_memory_path",
-        "devices.printer.profiles.prusa_mk4s_lab_01.connection_memory_path"}
+    assert fields == {"devices.printer.connection_memory_path"}
+    # An operator-supplied profile is still an independent authority even
+    # when its provider is absent from this deployment.
+    plan["selected_overrides"].append({
+        "field": "devices.printer.profiles.prusa_mk4s_lab_01.connection_memory_path",
+        "value": "memory/prusa_connection.json", "repository_root": None, "decision": None,
+    })
     for row in plan["selected_overrides"]:
         row["repository_root"] = str(tmp_path / "retained-repository")
     result = migration.copy_and_verify(plan, writers_quiescent=True)
@@ -557,7 +562,10 @@ def test_actual_bound_profile_defaults_and_retained_external_authorities(migrati
     plan = migration.plan_copy(*stores)
     plan["selected_overrides"][0].update(repository_root=str(tmp_path / "repository"))
     external = str(tmp_path / "external" / "prusa-connection.json")
-    plan["selected_overrides"][1].update(value=external, repository_root=str(tmp_path / "repository"))
+    plan["selected_overrides"].append({
+        "field": "devices.printer.profiles.external.connection_memory_path",
+        "value": external, "repository_root": str(tmp_path / "repository"), "decision": None,
+    })
     copied = migration.copy_and_verify(plan, writers_quiescent=True)
     proposal = migration.propose_bindings(copied)
     paths = RuntimePaths(repository_root=tmp_path / "repository", runtime_root=SCRIPT.parents[2],
@@ -565,7 +573,10 @@ def test_actual_bound_profile_defaults_and_retained_external_authorities(migrati
         **{key: Path(value) for key, value in proposal["selected_bindings"]["stores"].items()})
     before = tree(tmp_path)
     omitted = PrinterProfile.from_dict("omitted", {}, repo_root=paths.repository_root, paths=paths)
-    assert omitted.connection_memory_path == paths.memory_root / "bambu_connection.json"
+    assert omitted.connection_memory_path == paths.memory_root / "printers/omitted/connection.json"
+    legacy = PrinterProfile.from_dict("bambulab_x2d_lab_01", {}, repo_root=paths.repository_root,
+                                      paths=paths)
+    assert legacy.connection_memory_path == paths.memory_root / "bambu_connection.json"
     relative = PrinterProfile.from_dict("explicit", {"connection_memory_path": "memory/printer_fleet.json"},
         repo_root=paths.repository_root, paths=paths)
     assert relative.connection_memory_path == paths.repository_root / "memory/printer_fleet.json"

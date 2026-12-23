@@ -1,5 +1,5 @@
 ---
-{"topic_id":"equipment-role","owner":"equipment_agent","source_refs":["system/agents/equipment_agent.md"],"source_revision":{"system/agents/equipment_agent.md":"fe5de4b2313a048aa757c479b3b51fa69469c4ac9cabef097d361bd2c44cf69d"},"verified_at":"2026-09-29T00:00:00+09:00","applicability":"Public AX4LAB reference: equipment-role","status":"reviewed"}
+{"topic_id":"equipment-role","owner":"equipment_agent","source_refs":["system/agents/equipment_agent.md","docs/gui/run_resume.md"],"source_revision":{"system/agents/equipment_agent.md":"f10c462d7895eff1157739cc567d1eefa289082ca9e18f93071aabcf764e6886","docs/gui/run_resume.md":"c41246759ecf3507ae6e98faf09fd06d241c88259899704aac6093d4637dc309"},"verified_at":"2026-12-22T22:33:00+09:00","applicability":"Public AX4LAB reference: equipment-role","status":"reviewed"}
 ---
 
 # Lab Equipment Agent — Testing and Measurement Handoff
@@ -11,6 +11,10 @@ Equipment reviews the supplied approved Flow, scoped task results and measuremen
 ## Overview
 
 Lab Equipment (EQP) executes configured Skills and Flows in an approved order, then reviews test completion and measurement export. Arbitrary model text is not executed as an equipment command.
+
+## When the export exists but the run paused
+
+Compare the ordered completed blocks with the saved decision scope. Revalidation can reuse a completed workflow only when the run, specimen and export still match, including the CSV digest. A fresh screenshot supports the review; it cannot establish an unrecorded physical action. An uncertain partial run is not a completed test.
 
 ## Profile, Skill and Flow
 
@@ -25,6 +29,10 @@ A Profile defines the equipment and execution environment. A Skill is a configur
 5. Hand verified measurements and provenance to Analysis.
 
 CSV existence alone does not satisfy completion. Run/specimen identity, integrity and completed task order must also agree.
+
+## Choosing a recovery action
+
+If the hold offers **Review completed test**, match the original test number and export before reviewing the saved result. A subsequent **Review disposal** is a separate decision. Starting pickup and disposal can move the robot. Follow the [saved step](../../../docs/gui/run_resume.md#saved-runs) for the original run.
 
 ## Handling errors
 

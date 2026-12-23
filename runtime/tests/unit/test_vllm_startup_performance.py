@@ -405,3 +405,31 @@ def test_gemma31b_launch_bounds_kv_reservation_without_shortening_context() -> N
     assert int(args[args.index("--kv-cache-memory-bytes") + 1]) == 8 * 1024**3
     assert int(args[args.index("--max-model-len") + 1]) == 32768
     assert args[args.index("--tool-call-parser") + 1] == "gemma4"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reason,status,explicit,attempts", [
+    ("maximum context length exceeded", 400, False, [4096, 2048]),
+    ("maximum context length exceeded", 400, True, [4096]),
+    ("invalid tool", 400, False, [4096]),
+    ("maximum context length exceeded", 503, False, [4096]),
+])
+async def test_curation_rejection_is_bounded_and_preserves_evidence(monkeypatch, reason, status, explicit, attempts):
+    import httpx
+    import json
+    requests = []
+    original = httpx.AsyncClient
+
+    def server(request):
+        requests.append(json.loads(request.content))
+        return httpx.Response(status, json={"error": {"message": reason}})
+
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: original(transport=httpx.MockTransport(server), **kw))
+    metadata = {"task_type": "knowledge_query"}
+    if explicit:
+        metadata["max_tokens"] = 4096
+    with pytest.raises(httpx.HTTPStatusError):
+        await VLLMBackend().complete(model="gemma4:31b", system_prompt="curate",
+            user_prompt="unchanged", metadata=metadata)
+    assert [item.pop("max_tokens") for item in requests] == attempts
+    assert all(item == requests[0] for item in requests)

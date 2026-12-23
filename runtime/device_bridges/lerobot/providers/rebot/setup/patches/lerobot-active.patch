@@ -1,0 +1,4236 @@
+diff --git a/src/lerobot/cameras/opencv/camera_opencv.py b/src/lerobot/cameras/opencv/camera_opencv.py
+index 786228f..c416f70 100644
+--- a/src/lerobot/cameras/opencv/camera_opencv.py
++++ b/src/lerobot/cameras/opencv/camera_opencv.py
+@@ -600,6 +600,15 @@ class OpenCVCamera(Camera):
+             RuntimeError: If the camera is connected but has not captured any frames yet.
+         """
+ 
++        return self._latest_with_time(max_age_ms)[0]
++
++    @check_if_not_connected
++    def read_recording_frames(self, max_age_ms: int = 500) -> tuple[dict[str, NDArray[Any]], float]:
++        """Return the very same buffered RGB frame and host timestamp."""
++        frame, stamp = self._latest_with_time(max_age_ms)
++        return {"": frame}, stamp
++
++    def _latest_with_time(self, max_age_ms: int) -> tuple[NDArray[Any], float]:
+         if self.thread is None or not self.thread.is_alive():
+             raise RuntimeError(f"{self} read thread is not running.")
+ 
+@@ -616,7 +625,7 @@ class OpenCVCamera(Camera):
+                 f"{self} latest frame is too old: {age_ms:.1f} ms (max allowed: {max_age_ms} ms)."
+             )
+ 
+-        return frame
++        return frame, timestamp
+ 
+     def disconnect(self) -> None:
+         """
+diff --git a/src/lerobot/cameras/realsense/camera_realsense.py b/src/lerobot/cameras/realsense/camera_realsense.py
+index 5b531b2..aa0630a 100644
+--- a/src/lerobot/cameras/realsense/camera_realsense.py
++++ b/src/lerobot/cameras/realsense/camera_realsense.py
+@@ -17,8 +17,12 @@ Provides the RealSenseCamera class for capturing frames from Intel RealSense cam
+ """
+ 
+ import logging
++import math
++import os
+ import sys
+ import time
++from functools import lru_cache
++from ipaddress import IPv4Address
+ from threading import Event, Lock, Thread
+ from typing import TYPE_CHECKING, Any
+ 
+@@ -45,6 +49,20 @@ logger = logging.getLogger(__name__)
+ pkg_name = "pyrealsense2-macosx" if sys.platform == "darwin" else "pyrealsense2"
+ 
+ 
++def _create_rs_context() -> Any:
++    """Enable PoE discovery only when a host DDS interface is explicitly configured."""
++    interface_ip = os.environ.get("LEROBOT_REALSENSE_DDS_IP", "").strip()
++    if not interface_ip:
++        return rs.context()
++    return _dds_context(rs, str(IPv4Address(interface_ip)))
++
++
++@lru_cache(maxsize=4)
++def _dds_context(sdk: Any, interface_ip: str) -> Any:
++    """Keep one SDK owner for all USB and network pipelines on the interface."""
++    return sdk.context({"dds": {"enabled": True, "udp": {"whitelist": [interface_ip]}}})
++
++
+ class RealSenseCamera(Camera):
+     """
+     Manages interactions with Intel RealSense cameras for frame and depth recording.
+@@ -151,6 +169,10 @@ class RealSenseCamera(Camera):
+         self.frame_lock: Lock = Lock()
+         self.latest_color_frame: NDArray[Any] | None = None
+         self.latest_depth_frame: NDArray[Any] | None = None
++        self.latest_raw_depth_frame = None
++        self.depth_scale_m_per_unit = config.depth_scale_m_per_unit
++        self._color_format = getattr(rs.format, config.color_format)
++        self._align = rs.align(rs.stream.color) if config.align_depth_to_color and config.use_rgb and config.use_depth else None
+         self.latest_timestamp: float | None = None
+         self.new_frame_event: Event = Event()
+ 
+@@ -180,7 +202,7 @@ class RealSenseCamera(Camera):
+ 
+     def _hardware_reset(self, wait_s: float = 5.0) -> None:
+         """Issue a USB hardware reset to recover an unresponsive device (common on D405)."""
+-        context = rs.context()
++        context = _create_rs_context()
+         for device in context.query_devices():
+             if device.get_info(rs.camera_info.serial_number) == self.serial_number:
+                 logger.info(f"{self} performing hardware reset.")
+@@ -198,7 +220,7 @@ class RealSenseCamera(Camera):
+             ConnectionError: If the camera is found but fails to start the pipeline or no RealSense devices are detected at all.
+             RuntimeError: If the pipeline starts but fails to apply requested settings.
+         """
+-        rs_pipeline = rs.pipeline()
++        rs_pipeline = rs.pipeline(_create_rs_context())
+         rs_config = rs.config()
+         self._configure_rs_pipeline_config(rs_config)
+ 
+@@ -319,7 +341,7 @@ class RealSenseCamera(Camera):
+             ImportError: If pyrealsense2 is not installed.
+         """
+         found_cameras_info = []
+-        context = rs.context()
++        context = _create_rs_context()
+         devices = context.query_devices()
+ 
+         for device in devices:
+@@ -328,7 +350,11 @@ class RealSenseCamera(Camera):
+                 "type": "RealSense",
+                 "id": device.get_info(rs.camera_info.serial_number),
+                 "firmware_version": device.get_info(rs.camera_info.firmware_version),
+-                "usb_type_descriptor": device.get_info(rs.camera_info.usb_type_descriptor),
++                "usb_type_descriptor": (
++                    device.get_info(rs.camera_info.usb_type_descriptor)
++                    if device.supports(rs.camera_info.usb_type_descriptor)
++                    else ""
++                ),
+                 "physical_port": device.get_info(rs.camera_info.physical_port),
+                 "product_id": device.get_info(rs.camera_info.product_id),
+                 "product_line": device.get_info(rs.camera_info.product_line),
+@@ -383,7 +409,7 @@ class RealSenseCamera(Camera):
+         if self.width and self.height and self.fps:
+             if self.use_rgb:
+                 rs_config.enable_stream(
+-                    rs.stream.color, self.capture_width, self.capture_height, rs.format.rgb8, self.fps
++                    rs.stream.color, self.capture_width, self.capture_height, self._color_format, self.fps
+                 )
+             if self.use_depth:
+                 rs_config.enable_stream(
+@@ -552,7 +578,7 @@ class RealSenseCamera(Camera):
+ 
+         Returns:
+             np.ndarray: The depth map as a NumPy array (height, width, 1)
+-                  of type `np.uint16` (raw depth values in millimeters).
++                  of type `np.float32` (meters; zero means invalid or outside the configured range).
+ 
+         Raises:
+             DeviceNotConnectedError: If the camera is not connected.
+@@ -664,6 +690,27 @@ class RealSenseCamera(Camera):
+ 
+         return processed_image
+ 
++    def _process_depth_frame(self, frame: "rs.depth_frame") -> NDArray[np.float32]:
++        """Convert SDK Z16 units to meters and invalidate depths outside optional bounds.
++
++        Read the scale from the frame rather than assuming a camera model's default:
++        D405 commonly uses 0.1 mm units, while D555 commonly uses 1 mm units.
++        The SDK buffer is never modified. Omitting both bounds preserves all valid distances.
++        """
++        scale = frame.get_units()
++        if not math.isfinite(scale) or scale <= 0:
++            raise ValueError(f"{self}: invalid depth scale {scale!r} meters per unit.")
++        depth = np.asarray(frame.get_data(), dtype=np.float32) * np.float32(scale)
++        # SDK scales are float32. Allow one representable step at inclusive endpoints
++        # so e.g. D405 raw 700 at 0.1 mm is not rejected by a 0.07 m lower bound.
++        if self.config.depth_min_m is not None:
++            lower = np.nextafter(np.float32(self.config.depth_min_m), np.float32(-np.inf))
++            depth[depth < lower] = 0.0
++        if self.config.depth_max_m is not None:
++            upper = np.nextafter(np.float32(self.config.depth_max_m), np.float32(np.inf))
++            depth[depth > upper] = 0.0
++        return self._postprocess_image(depth, depth_frame=True)
++
+     def _read_loop(self) -> None:
+         """
+         Internal loop run by the background thread for asynchronous reading.
+@@ -683,16 +730,22 @@ class RealSenseCamera(Camera):
+         while not stop_event.is_set():
+             try:
+                 frame = self._read_from_hardware()
++                if self._align is not None:
++                    frame = self._align.process(frame)
+ 
+                 if self.use_rgb:
+                     color_frame_raw = frame.get_color_frame()
+                     color_frame = np.asanyarray(color_frame_raw.get_data())
++                    if self.config.color_format == "bgr8":
++                        color_frame = cv2.cvtColor(color_frame, cv2.COLOR_BGR2RGB)
+                     processed_color_frame = self._postprocess_image(color_frame)
+ 
+                 if self.use_depth:
+                     depth_frame_raw = frame.get_depth_frame()
+-                    depth_frame = np.asanyarray(depth_frame_raw.get_data())
+-                    processed_depth_frame = self._postprocess_image(depth_frame, depth_frame=True)
++                    raw_depth = np.asanyarray(depth_frame_raw.get_data())
++                    if self.rotation is not None:
++                        raw_depth = cv2.rotate(raw_depth, self.rotation)
++                    processed_depth_frame = self._process_depth_frame(depth_frame_raw)
+                     if processed_depth_frame.ndim == 2:  # (H, W) -> (H, W, 1)
+                         processed_depth_frame = processed_depth_frame[..., np.newaxis]
+ 
+@@ -706,6 +759,8 @@ class RealSenseCamera(Camera):
+                         self.latest_color_frame = processed_color_frame
+                     if self.use_depth:
+                         self.latest_depth_frame = processed_depth_frame
++                        self.latest_raw_depth_frame = raw_depth.copy()
++                        self.depth_scale_m_per_unit = float(depth_frame_raw.get_units())
+                     self.latest_timestamp = capture_time
+                 self.new_frame_event.set()
+                 failure_count = 0
+@@ -817,6 +872,24 @@ class RealSenseCamera(Camera):
+ 
+         return self._async_read(timeout_ms=timeout_ms)
+ 
++    @check_if_not_connected
++    def read_recording_frames(self, max_age_ms: int = 500) -> tuple[dict[str, NDArray[Any]], float]:
++        """Return enabled streams and the host receipt time of the same buffered frameset."""
++        if self.thread is None or not self.thread.is_alive():
++            raise RuntimeError(f"{self} read thread is not running.")
++        with self.frame_lock:
++            frames = {}
++            if self.use_rgb:
++                frames[""] = self.latest_color_frame
++            if self.use_depth:
++                frames["_depth"] = self.latest_depth_frame
++            stamp = self.latest_timestamp
++        if stamp is None or any(value is None for value in frames.values()):
++            raise RuntimeError(f"{self} has not captured all configured streams yet.")
++        if not 0 <= time.perf_counter() - stamp <= max_age_ms / 1000:
++            raise TimeoutError(f"{self} latest frameset is stale.")
++        return frames, stamp
++
+     def _read_latest(self, max_age_ms: int, read_depth: bool = False) -> NDArray[Any]:
+         """Shared helper for :meth:`read_latest`/:meth:`read_latest_depth`: peek the latest buffered frame."""
+         if self.thread is None or not self.thread.is_alive():
+@@ -859,12 +932,12 @@ class RealSenseCamera(Camera):
+         return self._read_latest(max_age_ms=max_age_ms)
+ 
+     @check_if_not_connected
+-    def async_read_depth(self, timeout_ms: float = 200) -> NDArray[np.uint16]:
+-        """Read the latest depth frame asynchronously, in millimeters.
++    def async_read_depth(self, timeout_ms: float = 200) -> NDArray[np.float32]:
++        """Read the latest depth frame asynchronously, in meters.
+ 
+         Mirrors :meth:`async_read` but returns the depth stream rather than the
+-        color stream. Output is ``np.uint16`` of shape ``(H, W, 1)``, where each
+-        pixel is the distance from the sensor in millimeters.
++        color stream. Output is ``np.float32`` of shape ``(H, W, 1)``, where each
++        pixel is the distance from the sensor in meters (float32); zero is invalid.
+ 
+         Raises:
+             DeviceNotConnectedError: If the camera is not connected.
+@@ -879,11 +952,11 @@ class RealSenseCamera(Camera):
+ 
+     @check_if_not_connected
+     def read_latest_depth(self, max_age_ms: int = 500) -> NDArray[Any]:
+-        """Return the most recent depth frame in millimeters (peeking).
++        """Return the most recent depth frame in meters (peeking).
+ 
+         Non-blocking counterpart of :meth:`read_latest` for the depth stream.
+-        Output is ``np.uint16`` of shape ``(H, W, 1)``, where each pixel is the
+-        distance from the sensor in millimeters.
++        Output is ``np.float32`` of shape ``(H, W, 1)``, where each pixel is the
++        distance from the sensor in meters (float32); zero is invalid.
+ 
+         Raises:
+             DeviceNotConnectedError: If the camera is not connected.
+@@ -914,3 +987,11 @@ class RealSenseCamera(Camera):
+         self._cleanup_resources()
+ 
+         logger.info(f"{self} disconnected.")
++
++    def async_read_color_depth(self, timeout_ms: float = 200):
++        """Return one aligned RGB/Z16 pair for AX4LAB's existing OMX sidecars."""
++        self._async_read(timeout_ms=timeout_ms)
++        with self.frame_lock:
++            if self.latest_color_frame is None or self.latest_raw_depth_frame is None:
++                raise TimeoutError(f"{self}: no coherent RGB-D pair is available")
++            return self.latest_color_frame.copy(), self.latest_raw_depth_frame.copy()
+diff --git a/src/lerobot/cameras/realsense/configuration_realsense.py b/src/lerobot/cameras/realsense/configuration_realsense.py
+index c4f1c0e..fe340c3 100644
+--- a/src/lerobot/cameras/realsense/configuration_realsense.py
++++ b/src/lerobot/cameras/realsense/configuration_realsense.py
+@@ -12,6 +12,7 @@
+ # See the License for the specific language governing permissions and
+ # limitations under the License.
+ 
++import math
+ from dataclasses import dataclass
+ 
+ from ..configs import CameraConfig, ColorMode, Cv2Rotation
+@@ -44,6 +45,10 @@ class RealSenseCameraConfig(CameraConfig):
+         color_mode: Color mode for image output (RGB or BGR). Defaults to RGB.
+         use_rgb: Whether to enable the color stream. Defaults to True.
+         use_depth: Whether to enable depth stream. Defaults to False.
++        depth_min_m: Optional inclusive minimum depth in meters. Smaller depths become
++            invalid (zero). Defaults to None, which disables the lower range filter.
++        depth_max_m: Optional inclusive maximum depth in meters. Larger depths become
++            invalid (zero). Defaults to None, which disables the upper range filter.
+         rotation: Image rotation setting (0°, 90°, 180°, or 270°). Defaults to no rotation.
+         warmup_s: Time reading frames before returning from connect (in seconds)
+         exposure: Manual exposure value for the color sensor. When set, auto-exposure is
+@@ -68,8 +73,16 @@ class RealSenseCameraConfig(CameraConfig):
+ 
+     serial_number_or_name: str
+     color_mode: ColorMode = ColorMode.RGB
++    # AX4LAB legacy RGB-D observations; native Rebot depth remains meters.
++    color_format: str = "rgb8"
++    align_depth_to_color: bool = False
++    depth_scale_m_per_unit: float = 0.001
++    depth_clip_min_mm: float = 0.0
++    depth_clip_max_mm: float = 2000.0
+     use_rgb: bool = True
+     use_depth: bool = False
++    depth_min_m: float | None = None
++    depth_max_m: float | None = None
+     rotation: Cv2Rotation = Cv2Rotation.NO_ROTATION
+     warmup_s: int = 1
+     exposure: int | None = None
+@@ -77,12 +90,32 @@ class RealSenseCameraConfig(CameraConfig):
+     white_balance: int | None = None
+ 
+     def __post_init__(self) -> None:
++        self.color_format = str(self.color_format).lower()
++        if self.color_format not in {"rgb8", "bgr8"}:
++            raise ValueError("color_format must be rgb8 or bgr8")
++        if self.depth_scale_m_per_unit <= 0 or self.depth_clip_max_mm <= self.depth_clip_min_mm:
++            raise ValueError("Depth scale and clip range must be positive")
+         self.color_mode = ColorMode(self.color_mode)
+         self.rotation = Cv2Rotation(self.rotation)
+ 
+         if not self.use_rgb and not self.use_depth:
+             raise ValueError("At least one of `use_rgb` or `use_depth` must be enabled.")
+ 
++        for name, value in (("depth_min_m", self.depth_min_m), ("depth_max_m", self.depth_max_m)):
++            if value is not None:
++                if not self.use_depth:
++                    raise ValueError(f"{name} requires use_depth=True.")
++                if not math.isfinite(value) or value < 0 or (name == "depth_max_m" and value == 0):
++                    raise ValueError(
++                        f"{name} must be finite and {'positive' if name == 'depth_max_m' else 'non-negative'}."
++                    )
++        if (
++            self.depth_min_m is not None
++            and self.depth_max_m is not None
++            and self.depth_min_m >= self.depth_max_m
++        ):
++            raise ValueError("depth_min_m must be smaller than depth_max_m.")
++
+         manual_color_options = {
+             "exposure": self.exposure,
+             "gain": self.gain,
+diff --git a/src/lerobot/configs/default.py b/src/lerobot/configs/default.py
+index 232c32b..4c0e946 100644
+--- a/src/lerobot/configs/default.py
++++ b/src/lerobot/configs/default.py
+@@ -306,3 +306,15 @@ class JobConfig:
+     def is_remote(self) -> bool:
+         """True when training should run on HF Jobs rather than this machine."""
+         return self.is_remote_target(self.target)
++
++
++@dataclass
++class WandBConfig:
++    enable: bool = False
++    # Set to true to disable saving an artifact despite training.save_checkpoint=True
++    disable_artifact: bool = False
++    project: str = "lerobot"
++    entity: str | None = None
++    notes: str | None = None
++    run_id: str | None = None
++    mode: str | None = None
+diff --git a/src/lerobot/configs/train.py b/src/lerobot/configs/train.py
+index f30fc33..0dbf626 100644
+--- a/src/lerobot/configs/train.py
++++ b/src/lerobot/configs/train.py
+@@ -44,6 +44,7 @@ from .default import (
+     JobConfig,
+     PeftConfig,
+     TrackioConfig,
++    WandBConfig,
+ )
+ from .parallelism import ParallelismConfig
+ from .policies import PreTrainedConfig
+@@ -204,6 +205,7 @@ class TrainPipelineConfig(HubMixin):
+     # pushed main branch use the EMA weights.
+     ema: EMAConfig | None = None
+     trackio: TrackioConfig = field(default_factory=TrackioConfig)
++    wandb: WandBConfig = field(default_factory=WandBConfig)
+     peft: PeftConfig | None = None
+ 
+     # Where to run training (local default, or an HF Jobs flavor). See JobConfig.
+@@ -532,7 +534,7 @@ class TrainPipelineConfig(HubMixin):
+                 # Reset before draccus constructs nested configs: their __post_init__
+                 # may load custom tokenizer code. Explicit CLI overrides apply below.
+                 updated = sanitize_checkpoint_consent(config)
+-            for migrate in (_migrate_legacy_rabc_fields, _migrate_legacy_wandb_section):
++            for migrate in (_migrate_legacy_rabc_fields,):
+                 migrated_config = migrate(config)
+                 if migrated_config is not None:
+                     config, updated = migrated_config, True
+diff --git a/src/lerobot/datasets/ax4lab_adapter.py b/src/lerobot/datasets/ax4lab_adapter.py
+new file mode 100644
+index 0000000..1ccb8c2
+--- /dev/null
++++ b/src/lerobot/datasets/ax4lab_adapter.py
+@@ -0,0 +1,1128 @@
++"""AX4LAB RGB-D sidecars and Isaac training-source adapters.
++
++Ported from the existing AX4LAB LeRobot 0.3/0.4 patches. The adapter delegates
++storage and batching to LeRobot; no hardware or model is opened on import.
++"""
++import json
++import logging
++import os
++import random
++import shutil
++from pathlib import Path
++import datasets
++import numpy as np
++import PIL.Image
++import torch
++import torch.nn.functional as F
++
++ATR_RAW_DEPTH_SIDECAR_KEY = "__atr_raw_depth_sidecar__"
++ATR_RAW_DEPTH_FRAME_PATH_TEMPLATE = "{camera_key}/episode_{episode_index:06d}/frame_{frame_index:06d}.png"
++
++def _atr_env_bool(name: str, default: bool = False) -> bool:
++    value = os.environ.get(name)
++    if value is None:
++        return default
++    return value.strip().lower() in {"1", "true", "yes", "on", "enabled"}
++
++def _atr_env_float(name: str, default: float) -> float:
++    try:
++        return float(os.environ.get(name, "").strip())
++    except ValueError:
++        return default
++
++def _atr_env_int(name: str, default: int = 0) -> int:
++    try:
++        return int(float(os.environ.get(name, "").strip()))
++    except ValueError:
++        return default
++
++def _atr_source_fidelity_weight(source_kind: str) -> float:
++    if not _atr_env_bool("ATR_LEROBOT_FIDELITY_WEIGHTING_ENABLED", False):
++        return 1.0
++    source = str(source_kind or "real_original").strip().lower()
++    env_keys = {
++        "real_original": ("ATR_LEROBOT_FIDELITY_REAL_ORIGINAL_WEIGHT", 1.0),
++        "isaac_rgbd": ("ATR_LEROBOT_FIDELITY_ISAAC_RGBD_WEIGHT", 0.5),
++        "isaac_augmentation": ("ATR_LEROBOT_FIDELITY_ISAAC_AUGMENTATION_WEIGHT", 0.3),
++        "isaac_lab_synthetic": ("ATR_LEROBOT_FIDELITY_ISAAC_LAB_SYNTHETIC_WEIGHT", 0.25),
++    }
++    env_key, default = env_keys.get(source, ("ATR_LEROBOT_FIDELITY_REAL_ORIGINAL_WEIGHT", 1.0))
++    return min(1.0, max(0.0, _atr_env_float(env_key, default)))
++
++def _atr_data_mix_seed(namespace: str = "") -> int:
++    base = _atr_env_int("ATR_LEROBOT_DATA_MIX_SEED", 0)
++    offset = sum((index + 1) * ord(char) for index, char in enumerate(str(namespace or "")))
++    return base + offset
++
++def _atr_data_mix_limit(base_count: int, weight_env: str, default_weight: float, max_env: str) -> int:
++    weight = max(0.0, _atr_env_float(weight_env, default_weight))
++    raw_desired = max(0, int(base_count)) * weight
++    desired = int(raw_desired)
++    if raw_desired > desired:
++        desired += 1
++    max_samples = _atr_env_int(max_env, -1)
++    if max_samples >= 0:
++        desired = min(desired, max_samples)
++    return desired
++
++def _atr_sample_indices(count: int, limit: int, namespace: str) -> list[int]:
++    count = max(0, int(count))
++    limit = max(0, int(limit))
++    if limit >= count:
++        return list(range(count))
++    if limit <= 0:
++        return []
++    rng = random.Random(_atr_data_mix_seed(namespace))
++    return sorted(rng.sample(range(count), limit))
++
++def _atr_sample_rows(
++    rows: list[dict],
++    hf_dataset: datasets.Dataset,
++    *,
++    weight_env: str,
++    default_weight: float,
++    max_env: str,
++    namespace: str,
++) -> list[dict]:
++    limit = _atr_data_mix_limit(len(hf_dataset), weight_env, default_weight, max_env)
++    return [rows[index] for index in _atr_sample_indices(len(rows), limit, namespace)]
++
++def _atr_real_sample_indices(hf_dataset: datasets.Dataset) -> list[int]:
++    limit = _atr_data_mix_limit(
++        len(hf_dataset),
++        "ATR_LEROBOT_DATA_MIX_REAL_ORIGINAL_WEIGHT",
++        1.0,
++        "ATR_LEROBOT_DATA_MIX_REAL_ORIGINAL_MAX_SAMPLES",
++    )
++    return _atr_sample_indices(len(hf_dataset), limit, "real_original")
++
++def _atr_env_camera_depth_scales(name: str) -> dict[str, float]:
++    raw = os.environ.get(name, "").strip()
++    if not raw:
++        return {}
++    try:
++        loaded = json.loads(raw)
++    except json.JSONDecodeError:
++        loaded = {}
++        for item in raw.split(","):
++            if "=" not in item:
++                continue
++            key, value = item.split("=", 1)
++            loaded[key.strip()] = value.strip()
++    if not isinstance(loaded, dict):
++        return {}
++    scales: dict[str, float] = {}
++    for key, value in loaded.items():
++        try:
++            scale = float(value)
++        except (TypeError, ValueError):
++            continue
++        if str(key).strip() and scale > 0.0:
++            scales[str(key).strip()] = scale
++    return scales
++
++def _atr_camera_depth_clips_from_mapping(raw: object) -> dict[str, tuple[float, float]]:
++    if not isinstance(raw, dict):
++        return {}
++    clips: dict[str, tuple[float, float]] = {}
++    for key, value in raw.items():
++        camera_key = str(key).strip()
++        if not camera_key:
++            continue
++        if isinstance(value, dict):
++            raw_min = value.get("min_mm", value.get("min", value.get("clip_min_mm")))
++            raw_max = value.get("max_mm", value.get("max", value.get("clip_max_mm")))
++        elif isinstance(value, (list, tuple)) and len(value) >= 2:
++            raw_min, raw_max = value[0], value[1]
++        elif isinstance(value, str) and ":" in value:
++            raw_min, raw_max = value.split(":", 1)
++        else:
++            continue
++        try:
++            clip_min = float(raw_min)
++            clip_max = float(raw_max)
++        except (TypeError, ValueError):
++            continue
++        if clip_max > clip_min:
++            clips[camera_key] = (clip_min, clip_max)
++    return clips
++
++def _atr_env_camera_depth_clips(name: str) -> dict[str, tuple[float, float]]:
++    raw = os.environ.get(name, "").strip()
++    if not raw:
++        return {}
++    try:
++        loaded = json.loads(raw)
++    except json.JSONDecodeError:
++        loaded = {}
++        for item in raw.split(","):
++            if "=" not in item:
++                continue
++            key, value = item.split("=", 1)
++            loaded[key.strip()] = value.strip()
++    return _atr_camera_depth_clips_from_mapping(loaded)
++
++def _atr_raw_depth_sidecar_root(dataset_root: Path) -> Path:
++    configured = (
++        os.environ.get("ATR_LEROBOT_RAW_DEPTH_SOURCE_DIR", "").strip()
++        or os.environ.get("ATR_LEROBOT_RAW_DEPTH_DIR", "").strip()
++    )
++    return Path(configured).expanduser() if configured else dataset_root / "sidecar" / "depth_raw"
++
++def _atr_record_raw_depth_sidecar_root() -> Path | None:
++    configured = os.environ.get("ATR_LEROBOT_RAW_DEPTH_DIR", "").strip()
++    return Path(configured).expanduser() if configured else None
++
++def _atr_raw_depth_feature_key(camera_key: str) -> str:
++    return f"observation.images.{camera_key}_depth"
++
++def _atr_raw_depth_camera_keys_from_features(features: dict[str, dict]) -> list[str]:
++    prefix = "observation.images."
++    suffix = "_depth"
++    return sorted(
++        key.removeprefix(prefix).removesuffix(suffix)
++        for key in features
++        if key.startswith(prefix) and key.endswith(suffix)
++    )
++
++def _atr_load_raw_depth_manifest(sidecar_root: Path) -> dict:
++    manifest_path = sidecar_root / "transform_manifest.json"
++    if not manifest_path.is_file():
++        if _atr_env_bool("ATR_LEROBOT_RAW_DEPTH_ADAPTER_STRICT", True):
++            raise RuntimeError(f"ATR raw depth adapter requires manifest: {manifest_path}")
++        return {}
++    try:
++        loaded = json.loads(manifest_path.read_text(encoding="utf-8"))
++    except (OSError, json.JSONDecodeError) as exc:
++        raise RuntimeError(f"ATR raw depth adapter cannot read manifest {manifest_path}: {exc}") from exc
++    return loaded if isinstance(loaded, dict) else {}
++
++def _atr_raw_depth_frame_path(
++    config: dict,
++    camera_key: str,
++    episode_index: int,
++    frame_index: int,
++) -> Path:
++    root = Path(config["root"])
++    manifest = config.get("manifest", {})
++    scope = str(manifest.get("frame_index_scope") if isinstance(manifest, dict) else "").strip().lower()
++    candidates: list[Path] = []
++    templated = _atr_raw_depth_template_path(config, camera_key, episode_index, frame_index)
++    if templated is not None:
++        candidates.append(templated)
++    if scope == "episode":
++        candidates.append(root / camera_key / f"episode_{episode_index:06d}" / f"frame_{frame_index:06d}.png")
++    candidates.append(root / camera_key / f"frame_{frame_index:06d}.png")
++    for candidate in candidates:
++        if candidate.is_file():
++            return candidate
++    return candidates[0]
++
++def _atr_raw_depth_adapter_config(dataset_root: Path, features: dict[str, dict]) -> dict | None:
++    if not _atr_env_bool("ATR_LEROBOT_RAW_DEPTH_ADAPTER", False):
++        return None
++    sidecar_root = _atr_raw_depth_sidecar_root(dataset_root)
++    manifest = _atr_load_raw_depth_manifest(sidecar_root)
++    env_camera_keys = [
++        item.strip()
++        for item in os.environ.get("ATR_LEROBOT_RAW_DEPTH_CAMERA_KEYS", "").split(",")
++        if item.strip()
++    ]
++    manifest_camera_keys = [str(item).strip() for item in manifest.get("camera_keys", []) if str(item).strip()]
++    camera_keys = env_camera_keys or manifest_camera_keys or _atr_raw_depth_camera_keys_from_features(features)
++    target_map = {
++        camera_key: _atr_raw_depth_feature_key(camera_key)
++        for camera_key in camera_keys
++        if _atr_raw_depth_feature_key(camera_key) in features
++    }
++    if not target_map and _atr_env_bool("ATR_LEROBOT_RAW_DEPTH_ADAPTER_STRICT", True):
++        raise RuntimeError(
++            "ATR raw depth adapter is enabled but no matching LeRobot depth features were found. "
++            f"camera_keys={camera_keys}, feature_keys={list(features)}"
++        )
++    visual = manifest.get("visual_depth_feature", {}) if isinstance(manifest.get("visual_depth_feature"), dict) else {}
++    clip_min = _atr_env_float(
++        "ATR_LEROBOT_DEPTH_CLIP_MIN_MM",
++        float(manifest.get("depth_clip_min_mm", visual.get("clip_min_mm", 0.0))),
++    )
++    clip_max = _atr_env_float(
++        "ATR_LEROBOT_DEPTH_CLIP_MAX_MM",
++        float(manifest.get("depth_clip_max_mm", visual.get("clip_max_mm", 2000.0))),
++    )
++    if clip_max <= clip_min:
++        raise RuntimeError(f"ATR raw depth adapter has invalid clip range: {clip_min}..{clip_max} mm")
++    manifest_camera_scales = manifest.get("camera_depth_scale_m_per_unit", {})
++    if not isinstance(manifest_camera_scales, dict):
++        manifest_camera_scales = {}
++    camera_depth_scales = {
++        str(key).strip(): float(value)
++        for key, value in manifest_camera_scales.items()
++        if str(key).strip()
++    }
++    camera_depth_scales.update(_atr_env_camera_depth_scales("ATR_LEROBOT_CAMERA_DEPTH_SCALE_M_PER_UNIT"))
++    logging.info(
++        "ATR raw depth adapter enabled: root=%s features=%s clip_mm=(%s, %s)",
++        sidecar_root,
++        sorted(target_map.values()),
++        clip_min,
++        clip_max,
++    )
++    return {
++        "root": sidecar_root,
++        "manifest": manifest,
++        "target_map": target_map,
++        "depth_scale_m_per_unit": _atr_env_float(
++            "ATR_LEROBOT_DEPTH_SCALE_M_PER_UNIT",
++            float(manifest.get("depth_scale_m_per_unit", 0.001)),
++        ),
++        "camera_depth_scale_m_per_unit": camera_depth_scales,
++        "depth_clip_min_mm": clip_min,
++        "depth_clip_max_mm": clip_max,
++        "strict": _atr_env_bool("ATR_LEROBOT_RAW_DEPTH_ADAPTER_STRICT", True),
++    }
++
++def _atr_tensor_int(value, fallback: int) -> int:
++    if isinstance(value, torch.Tensor):
++        if value.numel() == 1:
++            return int(value.item())
++        return fallback
++    try:
++        return int(value)
++    except (TypeError, ValueError):
++        return fallback
++
++def _atr_raw_depth_png_to_tensor(
++    path: Path,
++    config: dict,
++    target: torch.Tensor | None = None,
++    camera_key: str = "",
++) -> torch.Tensor:
++    if not path.is_file():
++        raise RuntimeError(f"ATR raw depth frame is missing: {path}")
++    try:
++        raw = np.asarray(PIL.Image.open(path))
++    except OSError as exc:
++        raise RuntimeError(f"ATR raw depth frame cannot be read: {path}: {exc}") from exc
++    if raw.ndim == 3:
++        raw = raw[..., 0]
++    if raw.ndim != 2:
++        raise RuntimeError(f"ATR raw depth frame must be HxW uint16-like data, got shape={raw.shape}: {path}")
++    camera_scales = config.get("camera_depth_scale_m_per_unit", {})
++    camera_scale = camera_scales.get(camera_key) if isinstance(camera_scales, dict) and camera_key else None
++    scale_mm_per_unit = float(camera_scale if camera_scale is not None else config["depth_scale_m_per_unit"]) * 1000.0
++    depth_mm = raw.astype(np.float32) * scale_mm_per_unit
++    clip_min = float(config["depth_clip_min_mm"])
++    clip_max = float(config["depth_clip_max_mm"])
++    normalized = np.clip((depth_mm - clip_min) / (clip_max - clip_min), 0.0, 1.0)
++    tensor = torch.from_numpy(normalized).unsqueeze(0).repeat(3, 1, 1).to(dtype=torch.float32)
++    if isinstance(target, torch.Tensor):
++        if tuple(tensor.shape[-2:]) != tuple(target.shape[-2:]):
++            tensor = torch.nn.functional.interpolate(
++                tensor.unsqueeze(0),
++                size=tuple(target.shape[-2:]),
++                mode="bilinear",
++                align_corners=False,
++            ).squeeze(0)
++        tensor = tensor.to(device=target.device)
++        if target.dtype.is_floating_point:
++            tensor = tensor.to(dtype=target.dtype)
++    return tensor
++
++def _atr_raw_depth_sequence_to_tensor(
++    config: dict,
++    camera_key: str,
++    episode_index: int,
++    frame_indices: list[int],
++    current_abs_index: int,
++    current_frame_index: int,
++    target: torch.Tensor | None = None,
++) -> torch.Tensor:
++    frames = [
++        _atr_raw_depth_png_to_tensor(
++            _atr_raw_depth_frame_path(
++                config,
++                camera_key,
++                episode_index,
++                _atr_episode_local_frame_index(frame_index, current_abs_index, current_frame_index),
++            ),
++            config,
++            target[0] if isinstance(target, torch.Tensor) and target.ndim == 4 else target,
++            camera_key,
++        )
++        for frame_index in frame_indices
++    ]
++    if isinstance(target, torch.Tensor) and target.ndim == 3:
++        return frames[0]
++    if len(frames) == 1 and not (isinstance(target, torch.Tensor) and target.ndim == 4):
++        return frames[0]
++    stacked = torch.stack(frames, dim=0)
++    if isinstance(target, torch.Tensor) and target.ndim == 4:
++        stacked = stacked.to(device=target.device)
++        if target.dtype.is_floating_point:
++            stacked = stacked.to(dtype=target.dtype)
++    return stacked
++
++def _atr_isaac_augmentation_manifest_path(dataset_root: Path) -> Path:
++    configured = os.environ.get("ATR_LEROBOT_ISAAC_AUGMENTATION_MANIFEST", "").strip()
++    return Path(configured).expanduser() if configured else dataset_root / "sidecar" / "isaac_augmentation" / "latest" / "manifest.jsonl"
++
++def _atr_isaac_rgbd_source_root(dataset_root: Path) -> Path:
++    configured = os.environ.get("ATR_LEROBOT_ISAAC_RGBD_SOURCE_ROOT", "").strip()
++    return Path(configured).expanduser() if configured else dataset_root / "sidecar" / "isaac_rgbd"
++
++def _atr_isaac_augmentation_feature_key(camera_key: str, kind: str) -> str:
++    clean = str(camera_key or "").strip()
++    if not clean:
++        return ""
++    base = clean if clean.startswith("observation.images.") else f"observation.images.{clean}"
++    if kind == "depth":
++        return base if base.endswith("_depth") else f"{base}_depth"
++    if base.endswith("_depth"):
++        return base.removesuffix("_depth")
++    return base
++
++def _atr_isaac_augmentation_resolve_file(raw_path: object, dataset_root: Path, manifest_path: Path) -> Path | None:
++    clean = str(raw_path or "").strip()
++    if not clean:
++        return None
++    path = Path(clean).expanduser()
++    candidates = [path] if path.is_absolute() else [manifest_path.parent / path, dataset_root / path]
++    for candidate in candidates:
++        if candidate.is_file():
++            return candidate
++    return None
++
++def _atr_isaac_augmentation_base_lookup(hf_dataset: datasets.Dataset) -> dict[tuple[int, int], int]:
++    column_names = set(getattr(hf_dataset, "column_names", []) or [])
++    length = len(hf_dataset)
++    episodes = list(hf_dataset["episode_index"]) if "episode_index" in column_names else [0] * length
++    frames = list(hf_dataset["frame_index"]) if "frame_index" in column_names else []
++    indices = list(hf_dataset["index"]) if "index" in column_names else []
++    lookup: dict[tuple[int, int], int] = {}
++    for rel_idx in range(length):
++        ep_idx = _atr_tensor_int(episodes[rel_idx], 0) if rel_idx < len(episodes) else 0
++        if rel_idx < len(frames):
++            lookup.setdefault((ep_idx, _atr_tensor_int(frames[rel_idx], rel_idx)), rel_idx)
++        if rel_idx < len(indices):
++            lookup.setdefault((ep_idx, _atr_tensor_int(indices[rel_idx], rel_idx)), rel_idx)
++        lookup.setdefault((ep_idx, rel_idx), rel_idx)
++    return lookup
++
++def _atr_load_isaac_augmentation_rows(dataset_root: Path, hf_dataset: datasets.Dataset, features: dict[str, dict]) -> list[dict]:
++    if not _atr_env_bool("ATR_LEROBOT_ISAAC_AUGMENTATION_ADAPTER", False):
++        return []
++    manifest_path = _atr_isaac_augmentation_manifest_path(dataset_root)
++    strict = _atr_env_bool("ATR_LEROBOT_ISAAC_AUGMENTATION_STRICT", False)
++    if not manifest_path.is_file():
++        if strict:
++            raise RuntimeError(f"ATR Isaac augmentation adapter requires manifest: {manifest_path}")
++        logging.warning("ATR Isaac augmentation adapter enabled but manifest is missing: %s", manifest_path)
++        return []
++    lookup = _atr_isaac_augmentation_base_lookup(hf_dataset)
++    rows: list[dict] = []
++    try:
++        lines = manifest_path.read_text(encoding="utf-8").splitlines()
++    except OSError as exc:
++        if strict:
++            raise RuntimeError(f"ATR Isaac augmentation adapter cannot read manifest {manifest_path}: {exc}") from exc
++        logging.warning("ATR Isaac augmentation adapter could not read manifest %s: %s", manifest_path, exc)
++        return []
++    for line_number, line in enumerate(lines, start=1):
++        if not line.strip():
++            continue
++        try:
++            row = json.loads(line)
++        except json.JSONDecodeError as exc:
++            if strict:
++                raise RuntimeError(f"ATR Isaac augmentation manifest has invalid JSON at line {line_number}: {exc}") from exc
++            continue
++        if not isinstance(row, dict) or row.get("schema") != "atr.isaac_data_augmentation.variant.v1":
++            continue
++        source = row.get("source") if isinstance(row.get("source"), dict) else {}
++        episode_index = _atr_tensor_int(source.get("episode_index", row.get("episode_index")), 0)
++        frame_index = _atr_tensor_int(source.get("frame_index", source.get("sample_index", row.get("frame_index"))), -1)
++        base_index = lookup.get((episode_index, frame_index))
++        if base_index is None:
++            continue
++        outputs: dict[str, dict] = {}
++        image_outputs = row.get("image_outputs") if isinstance(row.get("image_outputs"), dict) else {}
++        for camera_key, camera_outputs in image_outputs.items():
++            if not isinstance(camera_outputs, dict):
++                continue
++            for kind, path_key in (("rgb", "rgb_path"), ("depth", "depth_path")):
++                target_key = _atr_isaac_augmentation_feature_key(str(camera_key), kind)
++                if not target_key or target_key not in features:
++                    continue
++                resolved = _atr_isaac_augmentation_resolve_file(camera_outputs.get(path_key), dataset_root, manifest_path)
++                if resolved is not None:
++                    outputs[target_key] = {"path": resolved, "camera_key": str(camera_key), "kind": kind}
++        if outputs:
++            rows.append(
++                {
++                    "base_index": base_index,
++                    "variant_id": str(row.get("variant_id") or f"line_{line_number}"),
++                    "source_kind": "isaac_augmentation",
++                    "fidelity_weight": _atr_source_fidelity_weight("isaac_augmentation"),
++                    "outputs": outputs,
++                }
++            )
++    logging.info("ATR Isaac augmentation adapter enabled: manifest=%s variants=%s", manifest_path, len(rows))
++    return rows
++
++def _atr_load_isaac_rgbd_source_rows(dataset_root: Path, hf_dataset: datasets.Dataset, features: dict[str, dict]) -> list[dict]:
++    if not _atr_env_bool("ATR_LEROBOT_ISAAC_RGBD_SOURCE_ADAPTER", False):
++        return []
++    source_root = _atr_isaac_rgbd_source_root(dataset_root)
++    strict = _atr_env_bool("ATR_LEROBOT_ISAAC_RGBD_SOURCE_STRICT", False)
++    manifest_paths = sorted(source_root.glob("**/manifest.jsonl"))
++    if not manifest_paths:
++        if strict:
++            raise RuntimeError(f"ATR Isaac RGBD source adapter requires manifests under: {source_root}")
++        logging.warning("ATR Isaac RGBD source adapter enabled but no manifests were found under: %s", source_root)
++        return []
++    lookup = _atr_isaac_augmentation_base_lookup(hf_dataset)
++    rows: list[dict] = []
++    for manifest_path in manifest_paths:
++        try:
++            lines = manifest_path.read_text(encoding="utf-8").splitlines()
++        except OSError as exc:
++            if strict:
++                raise RuntimeError(f"ATR Isaac RGBD source adapter cannot read manifest {manifest_path}: {exc}") from exc
++            continue
++        for line_number, line in enumerate(lines, start=1):
++            if not line.strip():
++                continue
++            try:
++                row = json.loads(line)
++            except json.JSONDecodeError as exc:
++                if strict:
++                    raise RuntimeError(f"ATR Isaac RGBD source manifest has invalid JSON at {manifest_path}:{line_number}: {exc}") from exc
++                continue
++            if not isinstance(row, dict):
++                continue
++            episode_index = _atr_tensor_int(row.get("episode_index"), 0)
++            frame_index = _atr_tensor_int(row.get("frame_index", row.get("sample_index")), -1)
++            base_index = lookup.get((episode_index, frame_index))
++            if base_index is None:
++                continue
++            outputs: dict[str, dict] = {}
++            files = row.get("files") if isinstance(row.get("files"), list) else []
++            for file_info in files:
++                if not isinstance(file_info, dict):
++                    continue
++                camera_key = str(file_info.get("camera") or "").strip()
++                kind = str(file_info.get("kind") or "").strip()
++                if kind not in {"rgb", "depth"}:
++                    continue
++                target_key = _atr_isaac_augmentation_feature_key(camera_key, kind)
++                if not target_key or target_key not in features:
++                    continue
++                resolved = _atr_isaac_augmentation_resolve_file(file_info.get("path"), dataset_root, manifest_path)
++                if resolved is not None:
++                    outputs[target_key] = {"path": resolved, "camera_key": camera_key, "kind": kind}
++            if outputs:
++                rows.append(
++                    {
++                        "base_index": base_index,
++                        "variant_id": str(row.get("attempt_id") or manifest_path.parent.name) + f":line_{line_number}",
++                        "source_kind": "isaac_rgbd",
++                        "fidelity_weight": _atr_source_fidelity_weight("isaac_rgbd"),
++                        "outputs": outputs,
++                    }
++                )
++    logging.info("ATR Isaac RGBD source adapter enabled: root=%s variants=%s", source_root, len(rows))
++    return rows
++
++def _atr_isaac_augmented_image_to_tensor(path: Path, target: torch.Tensor | None = None) -> torch.Tensor:
++    with PIL.Image.open(path) as image:
++        if image.mode in {"I;16", "I;16B", "I", "F", "L"}:
++            raw = np.asarray(image).copy()
++            if raw.ndim == 3:
++                raw = raw[..., 0]
++            max_value = float(np.iinfo(raw.dtype).max) if np.issubdtype(raw.dtype, np.integer) else float(np.nanmax(raw) or 1.0)
++            array = np.clip(raw.astype(np.float32) / max(1.0, max_value), 0.0, 1.0)
++            tensor = torch.from_numpy(array).unsqueeze(0).repeat(3, 1, 1).to(dtype=torch.float32)
++        else:
++            array = np.asarray(image.convert("RGB"), dtype=np.float32).copy() / 255.0
++            tensor = torch.from_numpy(array).permute(2, 0, 1).to(dtype=torch.float32)
++    return _atr_resize_image_tensor(tensor, target)
++
++def _atr_raw_depth_template_path(
++    config: dict,
++    camera_key: str,
++    episode_index: int,
++    frame_index: int,
++) -> Path | None:
++    manifest = config.get("manifest", {})
++    if not isinstance(manifest, dict):
++        return None
++    template = str(manifest.get("frame_path_template") or "").strip()
++    if not template:
++        return None
++    try:
++        relative = template.format(
++            camera_key=camera_key,
++            camera=camera_key,
++            episode_index=episode_index,
++            frame_index=frame_index,
++        )
++    except (IndexError, KeyError, ValueError):
++        return None
++    return Path(config["root"]) / relative
++
++def _atr_episode_local_frame_index(raw_frame_index: int, current_abs_index: int, current_frame_index: int) -> int:
++    offset = current_abs_index - current_frame_index
++    if offset > 0 and raw_frame_index >= offset:
++        return raw_frame_index - offset
++    return raw_frame_index
++
++def _atr_isaac_lab_synthetic_manifest_path(dataset_root: Path) -> Path:
++    configured = os.environ.get("ATR_LEROBOT_ISAAC_LAB_SYNTHETIC_MANIFEST", "").strip()
++    return (
++        Path(configured).expanduser()
++        if configured
++        else dataset_root / "sidecar" / "isaac_lab_synthetic" / "latest" / "training_import" / "manifest.jsonl"
++    )
++
++def _atr_isaac_lab_synthetic_resolve_file(raw_path: object, dataset_root: Path, manifest_path: Path) -> Path | None:
++    clean = str(raw_path or "").strip()
++    if not clean:
++        return None
++    path = Path(clean).expanduser()
++    candidates = [path] if path.is_absolute() else [
++        manifest_path.parent / path,
++        manifest_path.parent.parent / path,
++        dataset_root / path,
++    ]
++    for candidate in candidates:
++        if candidate.is_file():
++            return candidate
++    return None
++
++def _atr_load_isaac_lab_synthetic_rows(dataset_root: Path, hf_dataset: datasets.Dataset, features: dict[str, dict]) -> list[dict]:
++    if not _atr_env_bool("ATR_LEROBOT_ISAAC_LAB_SYNTHETIC_ADAPTER", False):
++        return []
++    manifest_path = _atr_isaac_lab_synthetic_manifest_path(dataset_root)
++    strict = _atr_env_bool("ATR_LEROBOT_ISAAC_LAB_SYNTHETIC_STRICT", False)
++    if not manifest_path.is_file():
++        if strict:
++            raise RuntimeError(f"ATR Isaac Lab synthetic adapter requires manifest: {manifest_path}")
++        logging.warning("ATR Isaac Lab synthetic adapter enabled but manifest is missing: %s", manifest_path)
++        return []
++    try:
++        import h5py  # noqa: F401
++    except ModuleNotFoundError as exc:
++        raise RuntimeError(
++            "ATR Isaac Lab synthetic adapter requires h5py in the LeRobot training environment. "
++            "Install h5py or disable ATR_LEROBOT_ISAAC_LAB_SYNTHETIC_ADAPTER."
++        ) from exc
++    lookup = _atr_isaac_augmentation_base_lookup(hf_dataset)
++    rows: list[dict] = []
++    try:
++        lines = manifest_path.read_text(encoding="utf-8").splitlines()
++    except OSError as exc:
++        if strict:
++            raise RuntimeError(f"ATR Isaac Lab synthetic adapter cannot read manifest {manifest_path}: {exc}") from exc
++        logging.warning("ATR Isaac Lab synthetic adapter could not read manifest %s: %s", manifest_path, exc)
++        return []
++    demo_indices_by_hdf5: dict[str, int] = {}
++    for line_number, line in enumerate(lines, start=1):
++        if not line.strip():
++            continue
++        try:
++            row = json.loads(line)
++        except json.JSONDecodeError as exc:
++            if strict:
++                raise RuntimeError(f"ATR Isaac Lab synthetic manifest has invalid JSON at line {line_number}: {exc}") from exc
++            continue
++        if not isinstance(row, dict) or row.get("schema") != "atr.lerobot.training_import_row.v1":
++            continue
++        if str(row.get("source_type") or "") != "isaac_lab_synthetic" or row.get("success") is False:
++            continue
++        hdf5_path = _atr_isaac_lab_synthetic_resolve_file(row.get("artifact_path"), dataset_root, manifest_path)
++        if hdf5_path is None:
++            if strict:
++                raise RuntimeError(f"ATR Isaac Lab synthetic HDF5 is missing for manifest line {line_number}: {row.get('artifact_path')}")
++            continue
++        hdf5_key = str(hdf5_path)
++        demo_index = demo_indices_by_hdf5.get(hdf5_key, 0)
++        demo_indices_by_hdf5[hdf5_key] = demo_index + 1
++        demo_name = str(row.get("generated_demo") or "").strip()
++        if not demo_name:
++            demo_name = f"demo_{demo_index}"
++        episode_index = _atr_tensor_int(row.get("episode_index"), 0)
++        frame_start = _atr_tensor_int(row.get("frame_start"), 0)
++        frame_end = _atr_tensor_int(row.get("frame_end"), frame_start)
++        if frame_end < frame_start:
++            frame_end = frame_start
++        for local_frame in range(frame_start, frame_end + 1):
++            base_index = lookup.get((episode_index, local_frame))
++            if base_index is None:
++                continue
++            rows.append(
++                {
++                    "base_index": base_index,
++                    "source_kind": "isaac_lab_synthetic",
++                    "fidelity_weight": _atr_source_fidelity_weight("isaac_lab_synthetic"),
++                    "hdf5_path": hdf5_path,
++                    "demo": demo_name,
++                    "frame_index": local_frame - frame_start,
++                    "source_id": str(row.get("source_id") or f"{demo_name}:{local_frame}"),
++                }
++            )
++    logging.info("ATR Isaac Lab synthetic adapter enabled: manifest=%s frames=%s", manifest_path, len(rows))
++    return rows
++
++def _atr_array_to_tensor(array: np.ndarray, target: torch.Tensor | None = None) -> torch.Tensor:
++    values = np.asarray(array).copy()
++    if values.ndim == 0:
++        values = values.reshape(1)
++    tensor = torch.from_numpy(values.astype(np.float32, copy=False))
++    if isinstance(target, torch.Tensor):
++        tensor = tensor.to(device=target.device)
++        if target.dtype.is_floating_point:
++            tensor = tensor.to(dtype=target.dtype)
++    return tensor
++
++def _atr_robot_state_sequence_to_tensor(
++    robot_state: np.ndarray,
++    frame_indices: list[int],
++    target: torch.Tensor,
++) -> torch.Tensor:
++    states = np.asarray(robot_state)
++    if states.ndim != 2:
++        raise RuntimeError(f"ATR Isaac Lab robot_state must be TxD, got shape={states.shape}")
++    if not frame_indices:
++        frame_indices = [0]
++
++    clipped_indices = np.clip(np.asarray(frame_indices, dtype=np.int64), 0, states.shape[0] - 1)
++    values = states[clipped_indices].astype(np.float32, copy=False)
++
++    output = torch.zeros_like(target)
++    copy_dim = min(output.shape[-1], values.shape[-1])
++    if output.ndim == 1:
++        output[:copy_dim] = torch.from_numpy(values[0, :copy_dim]).to(device=output.device, dtype=output.dtype)
++        return output
++
++    seq_len = min(output.shape[0], values.shape[0])
++    output[:seq_len, :copy_dim] = torch.from_numpy(values[:seq_len, :copy_dim]).to(
++        device=output.device,
++        dtype=output.dtype,
++    )
++    return output
++
++def _atr_isaac_lab_depth_to_tensor(
++    array: np.ndarray,
++    config: dict | None = None,
++    target: torch.Tensor | None = None,
++) -> torch.Tensor:
++    depth = np.asarray(array).copy()
++    if depth.ndim == 3 and depth.shape[-1] == 1:
++        depth = depth[..., 0]
++    if depth.ndim != 2:
++        raise RuntimeError(f"ATR Isaac Lab synthetic depth must be HxW or HxWx1, got shape={depth.shape}")
++    if config:
++        clip_min = float(config.get("depth_clip_min_mm", 0.0))
++        clip_max = float(config.get("depth_clip_max_mm", 2000.0))
++    else:
++        clip_min, clip_max = 0.0, 2000.0
++    depth_mm = depth.astype(np.float32) * (1000.0 if float(np.nanmax(depth)) <= 20.0 else 1.0)
++    normalized = np.clip((depth_mm - clip_min) / max(1e-6, clip_max - clip_min), 0.0, 1.0)
++    tensor = torch.from_numpy(normalized).unsqueeze(0).repeat(3, 1, 1).to(dtype=torch.float32)
++    return _atr_resize_image_tensor(tensor, target)
++
++def _atr_isaac_lab_rgb_to_tensor(array: np.ndarray, target: torch.Tensor | None = None) -> torch.Tensor:
++    rgb = np.asarray(array).copy()
++    if rgb.ndim != 3:
++        raise RuntimeError(f"ATR Isaac Lab synthetic RGB must be HxWxC, got shape={rgb.shape}")
++    if rgb.shape[-1] == 1:
++        rgb = np.repeat(rgb, 3, axis=-1)
++    if rgb.shape[-1] > 3:
++        rgb = rgb[..., :3]
++    tensor = torch.from_numpy(rgb.astype(np.float32) / 255.0).permute(2, 0, 1).to(dtype=torch.float32)
++    return _atr_resize_image_tensor(tensor, target)
++
++def _atr_resize_image_tensor(tensor: torch.Tensor, target: torch.Tensor | None = None) -> torch.Tensor:
++    if isinstance(target, torch.Tensor):
++        reference = target[0] if target.ndim == 4 else target
++        if tuple(tensor.shape[-2:]) != tuple(reference.shape[-2:]):
++            tensor = torch.nn.functional.interpolate(
++                tensor.unsqueeze(0),
++                size=tuple(reference.shape[-2:]),
++                mode="bilinear",
++                align_corners=False,
++            ).squeeze(0)
++        tensor = tensor.to(device=reference.device)
++        if reference.dtype.is_floating_point:
++            tensor = tensor.to(dtype=reference.dtype)
++    return tensor
++
++class Ax4labDatasetAdapter:
++    def __init__(self, dataset):
++        self.dataset = dataset
++        self._atr_raw_depth_adapter_config = _atr_raw_depth_adapter_config(dataset.root, dataset.features)
++        self._atr_isaac_rgbd_source_rows = None
++        self._atr_isaac_augmentation_rows = None
++        self._atr_isaac_lab_synthetic_rows = None
++
++    def __getattr__(self, name):
++        return getattr(self.dataset, name)
++
++    @property
++    def delta_indices(self):
++        return self.dataset._ensure_reader().delta_indices
++
++    def _ensure_hf_dataset_loaded(self):
++        self.dataset._ensure_reader().load_and_activate()
++
++    def extra_rows(self):
++        self._atr_ensure_isaac_extra_rows()
++        return [*(self._atr_isaac_rgbd_source_rows or []),
++                *(self._atr_isaac_augmentation_rows or []),
++                *(self._atr_isaac_lab_synthetic_rows or [])]
++
++    def base_indices(self):
++        if not hasattr(self, '_base_indices'):
++            self._base_indices = _atr_real_sample_indices(self.hf_dataset)
++        return self._base_indices
++
++    def count(self):
++        return len(self.base_indices()) + len(self.extra_rows())
++
++    def get_items(self, indices):
++        base = self.base_indices()
++        extras = self.extra_rows()
++        mapped, augmentations = [], []
++        for idx in indices:
++            idx = int(idx)
++            if idx < 0:
++                idx += len(base) + len(extras)
++            if idx < 0 or idx >= len(base) + len(extras):
++                raise IndexError(idx)
++            aug = extras[idx - len(base)] if idx >= len(base) else None
++            mapped.append(int(aug['base_index']) if aug else base[idx])
++            augmentations.append(aug)
++
++        def postprocess(i, item, abs_idx, queries):
++            aug = augmentations[i]
++            source = str(aug.get('source_kind') or 'isaac_augmentation') if aug else 'real_original'
++            item['atr.source'] = source
++            item['atr.source_fidelity_weight'] = torch.tensor(
++                float(aug.get('fidelity_weight', _atr_source_fidelity_weight(source))) if aug
++                else _atr_source_fidelity_weight(source), dtype=torch.float32)
++            self._apply_atr_raw_depth_adapter(item, abs_idx, queries)
++            if aug:
++                if source == 'isaac_lab_synthetic':
++                    self._apply_atr_isaac_lab_synthetic(item, aug)
++                else:
++                    self._apply_atr_isaac_augmentation(item, aug)
++        return self.dataset._ensure_reader().get_items(mapped, postprocess=postprocess)
++
++    def _atr_ensure_isaac_extra_rows(self) -> None:
++            if (
++                self._atr_isaac_rgbd_source_rows is not None
++                and self._atr_isaac_augmentation_rows is not None
++                and self._atr_isaac_lab_synthetic_rows is not None
++            ):
++                return
++            self._ensure_hf_dataset_loaded()
++            if self._atr_isaac_rgbd_source_rows is None:
++                self._atr_isaac_rgbd_source_rows = _atr_load_isaac_rgbd_source_rows(self.root, self.hf_dataset, self.meta.features)
++            if self._atr_isaac_augmentation_rows is None:
++                self._atr_isaac_augmentation_rows = _atr_load_isaac_augmentation_rows(self.root, self.hf_dataset, self.meta.features)
++            if self._atr_isaac_lab_synthetic_rows is None:
++                self._atr_isaac_lab_synthetic_rows = _atr_load_isaac_lab_synthetic_rows(self.root, self.hf_dataset, self.meta.features)
++
++    def _apply_atr_raw_depth_adapter(
++            self,
++            item: dict,
++            idx: int,
++            query_indices: dict[str, list[int]] | None,
++        ) -> None:
++            config = self._atr_raw_depth_adapter_config
++            if not config:
++                return
++            for camera_key, target_key in config["target_map"].items():
++                if target_key not in item:
++                    if config["strict"]:
++                        raise RuntimeError(f"ATR raw depth adapter expected depth feature in item: {target_key}")
++                    continue
++                if query_indices is not None and target_key in query_indices:
++                    frame_indices = [_atr_tensor_int(frame_idx, idx) for frame_idx in query_indices[target_key]]
++                else:
++                    frame_indices = [_atr_tensor_int(item.get("frame_index", item.get("index", idx)), idx)]
++                episode_index = _atr_tensor_int(item.get("episode_index", 0), 0)
++                current_frame_index = _atr_tensor_int(item.get("frame_index", item.get("index", idx)), idx)
++                item[target_key] = _atr_raw_depth_sequence_to_tensor(
++                    config,
++                    camera_key,
++                    episode_index,
++                    frame_indices,
++                    idx,
++                    current_frame_index,
++                    item.get(target_key) if isinstance(item.get(target_key), torch.Tensor) else None,
++                )
++
++    def _apply_atr_isaac_augmentation(self, item: dict, augmentation: dict) -> None:
++            outputs = augmentation.get("outputs") if isinstance(augmentation.get("outputs"), dict) else {}
++            for target_key, spec in outputs.items():
++                if not isinstance(spec, dict):
++                    continue
++                path = spec.get("path")
++                if not isinstance(path, Path) or not path.is_file():
++                    continue
++                target = item.get(target_key) if isinstance(item.get(target_key), torch.Tensor) else None
++                if spec.get("kind") == "depth" and self._atr_raw_depth_adapter_config:
++                    item[target_key] = _atr_raw_depth_png_to_tensor(
++                        path,
++                        self._atr_raw_depth_adapter_config,
++                        target,
++                        str(spec.get("camera_key") or ""),
++                    )
++                else:
++                    item[target_key] = _atr_isaac_augmented_image_to_tensor(path, target)
++
++    def _apply_atr_isaac_lab_synthetic(self, item: dict, augmentation: dict) -> None:
++            hdf5_path = augmentation.get("hdf5_path")
++            demo_name = str(augmentation.get("demo") or "").strip()
++            frame_index = _atr_tensor_int(augmentation.get("frame_index"), 0)
++            if not isinstance(hdf5_path, Path) or not hdf5_path.is_file() or not demo_name:
++                return
++            try:
++                import h5py
++            except ModuleNotFoundError as exc:
++                raise RuntimeError(
++                    "ATR Isaac Lab synthetic adapter requires h5py in the LeRobot training environment."
++                ) from exc
++            with h5py.File(hdf5_path, "r") as handle:
++                demo = handle.get(f"data/{demo_name}")
++                if demo is None:
++                    raise RuntimeError(f"ATR Isaac Lab synthetic demo is missing: {hdf5_path}::{demo_name}")
++                obs = demo.get("obs")
++                if obs is None:
++                    raise RuntimeError(f"ATR Isaac Lab synthetic demo has no obs group: {hdf5_path}::{demo_name}")
++                frame_count = int(demo["actions"].shape[0]) if "actions" in demo else int(obs["robot_state"].shape[0])
++                source_frame = max(0, min(frame_count - 1, frame_index))
++                if "observation.state" in item and "robot_state" in obs:
++                    state_target = item.get("observation.state")
++                    if isinstance(state_target, torch.Tensor):
++                        state_len = int(state_target.shape[0]) if state_target.ndim > 1 else 1
++                        state_offsets = (
++                            list(self.delta_indices.get("observation.state", []))
++                            if self.delta_indices is not None
++                            else []
++                        )
++                        if len(state_offsets) != state_len:
++                            state_offsets = [0] * state_len
++                        state_frames = [source_frame + int(offset) for offset in state_offsets]
++                        item["observation.state"] = _atr_robot_state_sequence_to_tensor(
++                            np.asarray(obs["robot_state"]),
++                            state_frames,
++                            state_target,
++                        )
++                if "action" in item and "robot_state" in obs:
++                    action_target = item.get("action")
++                    action_source = os.environ.get(
++                        "ATR_LEROBOT_ISAAC_LAB_SYNTHETIC_ACTION_SOURCE",
++                        "base",
++                    ).strip().lower()
++                    if isinstance(action_target, torch.Tensor) and action_source in {"robot_state", "robot_state_next"}:
++                        action_len = int(action_target.shape[0]) if action_target.ndim > 1 else 1
++                        action_offsets = (
++                            list(self.delta_indices.get("action", []))
++                            if self.delta_indices is not None
++                            else []
++                        )
++                        if len(action_offsets) != action_len:
++                            action_offsets = list(range(action_len))
++                        # HDF5 actions are Isaac articulation-space, not LeRobot's command-space labels.
++                        # Keep the original LeRobot action chunk by default; this opt-in path is only for
++                        # debugging generated state-as-target labels.
++                        frame_shift = 1 if action_source == "robot_state_next" else 0
++                        action_frames = [source_frame + int(offset) + frame_shift for offset in action_offsets]
++                        item["action"] = _atr_robot_state_sequence_to_tensor(
++                            np.asarray(obs["robot_state"]),
++                            action_frames,
++                            action_target,
++                        )
++                self._apply_atr_isaac_lab_synthetic_image(item, obs, "top_rgb", "observation.images.top", source_frame)
++                self._apply_atr_isaac_lab_synthetic_image(item, obs, "top_depth", "observation.images.top_depth", source_frame)
++
++    def _apply_atr_isaac_lab_synthetic_image(
++            self,
++            item: dict,
++            obs: object,
++            source_key: str,
++            target_key: str,
++            frame_index: int,
++        ) -> None:
++            if target_key not in item or source_key not in obs:
++                return
++            target = item.get(target_key) if isinstance(item.get(target_key), torch.Tensor) else None
++            array = np.asarray(obs[source_key][frame_index])
++            if source_key.endswith("_depth"):
++                item[target_key] = _atr_isaac_lab_depth_to_tensor(array, self._atr_raw_depth_adapter_config, target)
++            else:
++                item[target_key] = _atr_isaac_lab_rgb_to_tensor(array, target)
++
++    def _write_atr_raw_depth_sidecar(
++            self,
++            payload: object,
++            *,
++            episode_index: int,
++            frame_index: int,
++        ) -> None:
++            root = _atr_record_raw_depth_sidecar_root()
++            if root is None or not isinstance(payload, dict):
++                return
++            raw_format = os.environ.get("ATR_LEROBOT_RAW_DEPTH_FORMAT", "png16").strip().lower()
++            if raw_format not in {"png16", "png"}:
++                logging.warning("Unsupported ATR_LEROBOT_RAW_DEPTH_FORMAT=%s; skipping raw depth sidecar", raw_format)
++                return
++            allowed_keys = {
++                item.strip()
++                for item in os.environ.get("ATR_LEROBOT_RAW_DEPTH_CAMERA_KEYS", "").split(",")
++                if item.strip()
++            }
++            for camera_key, spec in payload.items():
++                camera_key = str(camera_key).strip()
++                if not camera_key or (allowed_keys and camera_key not in allowed_keys) or not isinstance(spec, dict):
++                    continue
++                if f"observation.images.{camera_key}" not in self.features:
++                    continue
++                depth = np.asarray(spec.get("depth"))
++                if depth.ndim == 3 and depth.shape[-1] == 1:
++                    depth = depth[..., 0]
++                if depth.ndim != 2:
++                    logging.warning("Skipping raw depth sidecar for %s: expected HxW, got shape=%s", camera_key, depth.shape)
++                    continue
++                if depth.dtype != np.uint16:
++                    depth = np.clip(np.nan_to_num(depth.astype(np.float32), nan=0.0, posinf=0.0, neginf=0.0), 0, 65535).astype(
++                        np.uint16
++                    )
++                camera_dir = root / camera_key / f"episode_{int(episode_index):06d}"
++                if frame_index == 0 and camera_dir.is_dir():
++                    shutil.rmtree(camera_dir)
++                camera_dir.mkdir(parents=True, exist_ok=True)
++                frame_path = camera_dir / f"frame_{int(frame_index):06d}.png"
++                try:
++                    PIL.Image.fromarray(depth).save(frame_path)
++                except OSError as exc:
++                    logging.warning("Failed to write raw depth sidecar frame %s: %s", frame_path, exc)
++                    continue
++                self._write_atr_raw_depth_transform_manifest(
++                    root,
++                    camera_key,
++                    depth_scale_m_per_unit=spec.get("depth_scale_m_per_unit"),
++                    depth_clip_range_mm=spec.get("depth_clip_range_mm"),
++                )
++
++    def _write_atr_raw_depth_transform_manifest(
++            self,
++            root: Path,
++            camera_key: str,
++            *,
++            depth_scale_m_per_unit: object = None,
++            depth_clip_range_mm: object = None,
++        ) -> None:
++            manifest_path = root / "transform_manifest.json"
++            try:
++                payload = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.is_file() else {}
++            except (OSError, json.JSONDecodeError):
++                payload = {}
++            if not isinstance(payload, dict):
++                payload = {}
++
++            clip_min_mm = _atr_env_float("ATR_LEROBOT_DEPTH_CLIP_MIN_MM", float(payload.get("depth_clip_min_mm", 0.0)))
++            clip_max_mm = _atr_env_float("ATR_LEROBOT_DEPTH_CLIP_MAX_MM", float(payload.get("depth_clip_max_mm", 2000.0)))
++            if clip_max_mm <= clip_min_mm:
++                clip_min_mm, clip_max_mm = 0.0, 2000.0
++            try:
++                scale = float(depth_scale_m_per_unit)
++            except (TypeError, ValueError):
++                scale = _atr_env_float("ATR_LEROBOT_DEPTH_SCALE_M_PER_UNIT", float(payload.get("depth_scale_m_per_unit", 0.001)))
++            if scale <= 0.0:
++                scale = 0.001
++
++            payload.update(
++                {
++                    "version": 1,
++                    "kind": "atr_lerobot_realsense_rgbd_transform",
++                    "camera_keys": sorted(dict.fromkeys([*payload.get("camera_keys", []), camera_key])),
++                    "aligned_to": os.environ.get("ATR_LEROBOT_DEPTH_ALIGNED_TO", "color").strip() or "color",
++                    "depth_encoding": os.environ.get("ATR_LEROBOT_RAW_DEPTH_FORMAT", "png16").strip() or "png16",
++                    "raw_depth_dtype": "uint16",
++                    "depth_unit": "z16",
++                    "depth_scale_m_per_unit": _atr_env_float("ATR_LEROBOT_DEPTH_SCALE_M_PER_UNIT", float(payload.get("depth_scale_m_per_unit", 0.001))),
++                    "depth_clip_min_mm": clip_min_mm,
++                    "depth_clip_max_mm": clip_max_mm,
++                    "frame_index_scope": "episode",
++                    "frame_path_template": ATR_RAW_DEPTH_FRAME_PATH_TEMPLATE,
++                    "visual_depth_feature": {
++                        "keys_suffix": "_depth",
++                        "encoding": "uint8_rgb",
++                        "clip_min_mm": clip_min_mm,
++                        "clip_max_mm": clip_max_mm,
++                    },
++                    "contract": "raw depth is written only when LeRobot accepts an RGB frame into the episode buffer",
++                }
++            )
++            camera_scales = payload.get("camera_depth_scale_m_per_unit")
++            if not isinstance(camera_scales, dict):
++                camera_scales = {}
++            camera_scales[camera_key] = float(scale)
++            payload["camera_depth_scale_m_per_unit"] = {str(key): float(value) for key, value in sorted(camera_scales.items())}
++
++            camera_clip = None
++            if isinstance(depth_clip_range_mm, (list, tuple)) and len(depth_clip_range_mm) >= 2:
++                try:
++                    clip_min, clip_max = float(depth_clip_range_mm[0]), float(depth_clip_range_mm[1])
++                    if clip_max > clip_min:
++                        camera_clip = {"min_mm": clip_min, "max_mm": clip_max}
++                except (TypeError, ValueError):
++                    camera_clip = None
++            camera_clips = payload.get("camera_depth_clip_mm")
++            if not isinstance(camera_clips, dict):
++                camera_clips = {}
++            if camera_clip and (
++                abs(camera_clip["min_mm"] - clip_min_mm) > 1e-9 or abs(camera_clip["max_mm"] - clip_max_mm) > 1e-9
++            ):
++                camera_clips[camera_key] = camera_clip
++            else:
++                camera_clips.pop(camera_key, None)
++            if camera_clips:
++                payload["camera_depth_clip_mm"] = {str(key): value for key, value in sorted(camera_clips.items())}
++            else:
++                payload.pop("camera_depth_clip_mm", None)
++
++            root.mkdir(parents=True, exist_ok=True)
++            manifest_path.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
++
++    def _clear_atr_raw_depth_episode_sidecar(self, episode_index: int) -> None:
++            roots = []
++            configured = _atr_record_raw_depth_sidecar_root()
++            if configured is not None:
++                roots.append(configured)
++            roots.append(self.root / "sidecar" / "depth_raw")
++            for root in roots:
++                if not root.is_dir():
++                    continue
++                for camera_dir in root.iterdir():
++                    episode_dir = camera_dir / f"episode_{int(episode_index):06d}"
++                    if episode_dir.is_dir():
++                        shutil.rmtree(episode_dir)
++
++
++def adapter_enabled():
++    return any(_atr_env_bool(key) for key in (
++        'ATR_LEROBOT_RAW_DEPTH_ADAPTER', 'ATR_LEROBOT_ISAAC_RGBD_SOURCE_ADAPTER',
++        'ATR_LEROBOT_ISAAC_AUGMENTATION_ADAPTER', 'ATR_LEROBOT_ISAAC_LAB_SYNTHETIC_ADAPTER',
++        'ATR_LEROBOT_FIDELITY_WEIGHTING_ENABLED'))
++
++
++def adapter(dataset):
++    value = getattr(dataset, '_ax4lab_adapter', None)
++    if value is None:
++        value = Ax4labDatasetAdapter(dataset)
++        dataset._ax4lab_adapter = value
++    return value
+diff --git a/src/lerobot/datasets/dataset_reader.py b/src/lerobot/datasets/dataset_reader.py
+index 4548c0d..8d2ac02 100644
+--- a/src/lerobot/datasets/dataset_reader.py
++++ b/src/lerobot/datasets/dataset_reader.py
+@@ -476,7 +476,7 @@ class DatasetReader(BaseDatasetReader):
+         """
+         return self.get_items([idx])[0]
+ 
+-    def get_items(self, indices: list[int]) -> list[dict]:
++    def get_items(self, indices: list[int], *, postprocess=None) -> list[dict]:
+         """Assemble frame dicts for a batch of *relative* indices.
+ 
+         "Relative" indices are row positions in the (possibly episode-filtered) ``hf_dataset``,
+@@ -522,7 +522,9 @@ class DatasetReader(BaseDatasetReader):
+             for item, query_ts, ep_idx in zip(items, query_timestamps, ep_idxs, strict=True):
+                 item.update(self._query_videos(query_ts, ep_idx))
+ 
+-        for item in items:
++        for i, item in enumerate(items):
++            if postprocess is not None:
++                postprocess(i, item, abs_idxs[i], query_indices_per_item[i])
+             apply_rgb_transforms(item, self._image_transforms, self._meta.camera_keys, self._meta.depth_keys)
+             convert_image_depth_units(item, self._image_depth_units, self._depth_output_unit)
+             item["task"] = task_name(self._meta.tasks, item["task_index"])
+diff --git a/src/lerobot/datasets/lerobot_dataset.py b/src/lerobot/datasets/lerobot_dataset.py
+index e123686..256b4c2 100644
+--- a/src/lerobot/datasets/lerobot_dataset.py
++++ b/src/lerobot/datasets/lerobot_dataset.py
+@@ -487,6 +487,9 @@ class LeRobotDataset(torch.utils.data.Dataset):
+         # (create/resume) we rely on metadata rather than initializing a reader.
+         if self.reader is None:
+             return self.meta.total_frames
++        from .ax4lab_adapter import adapter, adapter_enabled
++        if adapter_enabled():
++            return adapter(self).count()
+         return self.reader.num_frames
+ 
+     @property
+@@ -540,7 +543,15 @@ class LeRobotDataset(torch.utils.data.Dataset):
+         Raises:
+             RuntimeError: If the dataset is read-only (no writer).
+         """
+-        self._require_writer("add_frame").add_frame(frame)
++        payload = frame.get("__atr_raw_depth_sidecar__")
++        clean_frame = {key: value for key, value in frame.items() if key != "__atr_raw_depth_sidecar__"}
++        writer = self._require_writer("add_frame")
++        writer.add_frame(clean_frame)
++        if payload:
++            from .ax4lab_adapter import adapter
++            adapter(self)._write_atr_raw_depth_sidecar(payload,
++                episode_index=int(writer.episode_buffer['episode_index']),
++                frame_index=int(writer.episode_buffer['size']) - 1)
+ 
+     def save_episode(self, episode_data: dict | None = None, parallel_encoding: bool = True) -> None:
+         """Save the current episode buffer to disk.
+@@ -572,7 +583,11 @@ class LeRobotDataset(torch.utils.data.Dataset):
+         Raises:
+             RuntimeError: If the dataset is read-only (no writer).
+         """
+-        self._require_writer("clear_episode_buffer").clear_episode_buffer(delete_images)
++        writer = self._require_writer("clear_episode_buffer")
++        if writer.episode_buffer:
++            from .ax4lab_adapter import adapter
++            adapter(self)._clear_atr_raw_depth_episode_sidecar(int(writer.episode_buffer['episode_index']))
++        writer.clear_episode_buffer(delete_images)
+ 
+     def has_pending_frames(self) -> bool:
+         """Check if there are unsaved frames in the episode buffer."""
+@@ -629,9 +644,15 @@ class LeRobotDataset(torch.utils.data.Dataset):
+         if isinstance(idx, slice):
+             return [self[item_idx] for item_idx in range(*idx.indices(len(self)))]
+ 
++        from .ax4lab_adapter import adapter, adapter_enabled
++        if adapter_enabled():
++            return adapter(self).get_items([idx])[0]
+         return self._ensure_reader().get_item(idx)
+ 
+     def __getitems__(self, indices: list[int]) -> list[dict]:
++        from .ax4lab_adapter import adapter, adapter_enabled
++        if adapter_enabled():
++            return adapter(self).get_items(indices)
+         return self._ensure_reader().get_items(list(indices))
+ 
+     def select_columns(self, column_names: str | list[str]):
+diff --git a/src/lerobot/datasets/v30/__init__.py b/src/lerobot/datasets/v30/__init__.py
+new file mode 100644
+index 0000000..7938ecb
+--- /dev/null
++++ b/src/lerobot/datasets/v30/__init__.py
+@@ -0,0 +1 @@
++"""Compatibility entry points for existing dataset conversion commands."""
+diff --git a/src/lerobot/datasets/v30/convert_dataset_v21_to_v30.py b/src/lerobot/datasets/v30/convert_dataset_v21_to_v30.py
+new file mode 100644
+index 0000000..5b61db7
+--- /dev/null
++++ b/src/lerobot/datasets/v30/convert_dataset_v21_to_v30.py
+@@ -0,0 +1,5 @@
++"""Run the official converter from its new module location."""
++import runpy
++
++if __name__ == "__main__":
++    runpy.run_module("lerobot.scripts.convert_dataset_v21_to_v30", run_name="__main__")
+diff --git a/src/lerobot/motors/dynamixel/__init__.py b/src/lerobot/motors/dynamixel/__init__.py
+index 287ad5d..f2723fc 100644
+--- a/src/lerobot/motors/dynamixel/__init__.py
++++ b/src/lerobot/motors/dynamixel/__init__.py
+@@ -1,20 +1,2 @@
+-#!/usr/bin/env python
+-
+-# Copyright 2025 The HuggingFace Inc. team. All rights reserved.
+-#
+-# Licensed under the Apache License, Version 2.0 (the "License");
+-# you may not use this file except in compliance with the License.
+-# You may obtain a copy of the License at
+-#
+-#     http://www.apache.org/licenses/LICENSE-2.0
+-#
+-# Unless required by applicable law or agreed to in writing, software
+-# distributed under the License is distributed on an "AS IS" BASIS,
+-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+-# See the License for the specific language governing permissions and
+-# limitations under the License.
+-
+-from ..motors_bus import DriveMode
+-from .dynamixel import DynamixelMotorsBus, OperatingMode, TorqueMode
+-
+-__all__ = ["DriveMode", "DynamixelMotorsBus", "OperatingMode", "TorqueMode"]
++"""Legacy AX4LAB import name for the current serial bus implementation."""
++from lerobot.motors import SerialMotorsBus as DynamixelMotorsBus
+diff --git a/src/lerobot/motors/dynamixel/dynamixel.py b/src/lerobot/motors/dynamixel/dynamixel.py
+index 7d1deb5..b07321f 100644
+--- a/src/lerobot/motors/dynamixel/dynamixel.py
++++ b/src/lerobot/motors/dynamixel/dynamixel.py
+@@ -1,59 +1,2 @@
+-# Copyright 2024 The HuggingFace Inc. team. All rights reserved.
+-#
+-# Licensed under the Apache License, Version 2.0 (the "License");
+-# you may not use this file except in compliance with the License.
+-# You may obtain a copy of the License at
+-#
+-#     http://www.apache.org/licenses/LICENSE-2.0
+-#
+-# Unless required by applicable law or agreed to in writing, software
+-# distributed under the License is distributed on an "AS IS" BASIS,
+-# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+-# See the License for the specific language governing permissions and
+-# limitations under the License.
+-
+-
+-"""Deprecated: `SerialMotorsBus` drives Dynamixel servos, from each motor's model.
+-
+-`DynamixelMotorsBus` and the enums below stay for one release, so code written for them keeps
+-working; they will then be removed.
+-"""
+-
+-import warnings
+-from enum import Enum
+-
+-from ..motors_bus import Motor, MotorCalibration, SerialMotorsBus
+-
+-
+-class OperatingMode(Enum):
+-    """Values of the Dynamixel operating mode register; use `SerialMotorsBus.set_operating_mode` instead."""
+-
+-    CURRENT = 0
+-    VELOCITY = 1
+-    POSITION = 3
+-    EXTENDED_POSITION = 4
+-    CURRENT_POSITION = 5
+-    PWM = 16
+-
+-
+-class TorqueMode(Enum):
+-    ENABLED = 1
+-    DISABLED = 0
+-
+-
+-class DynamixelMotorsBus(SerialMotorsBus):
+-    """Deprecated alias of `SerialMotorsBus`, which finds each motor's family from its model."""
+-
+-    def __init__(
+-        self,
+-        port: str,
+-        motors: dict[str, Motor],
+-        calibration: dict[str, MotorCalibration] | None = None,
+-    ) -> None:
+-        warnings.warn(
+-            "`DynamixelMotorsBus` is deprecated and will be removed in a future release: use `SerialMotorsBus` "
+-            "from `lerobot.motors`, which finds each motor's family from its model.",
+-            DeprecationWarning,
+-            stacklevel=2,
+-        )
+-        super().__init__(port, motors, calibration)
++"""Compatibility import for installed AX4LAB maintenance commands."""
++from . import DynamixelMotorsBus
+diff --git a/src/lerobot/robots/bi_rebot_b601_follower/bi_rebot_b601_follower.py b/src/lerobot/robots/bi_rebot_b601_follower/bi_rebot_b601_follower.py
+index e032bbf..2ea3374 100644
+--- a/src/lerobot/robots/bi_rebot_b601_follower/bi_rebot_b601_follower.py
++++ b/src/lerobot/robots/bi_rebot_b601_follower/bi_rebot_b601_follower.py
+@@ -125,14 +125,41 @@ class BiRebotB601Follower(BimanualMixin, Robot):
+     def action_features(self) -> dict[str, type]:
+         return self._motors_ft
+ 
++    @property
++    def recording_time_names(self) -> list[str]:
++        names = []
++        for side, arm in (("left", self.left_arm), ("right", self.right_arm)):
++            names.append(f"state.{side}")
++            for key, camera in arm.cameras.items():
++                kind = "camera" if callable(getattr(camera, "read_recording_frames", None)) else "read"
++                name = key if key in self._top_level_cam_keys else f"{side}_{key}"
++                names.append(f"{kind}.{name}")
++        return names
++
++    def _observation(self, timed: bool) -> tuple[RobotObservation, dict[str, float]]:
++        obs: RobotObservation = {}
++        times: dict[str, float] = {}
++        for side, arm in (("left", self.left_arm), ("right", self.right_arm)):
++            arm_times: dict[str, float] = {}
++            values = arm.get_observation(source_times=arm_times) if timed else arm.get_observation()
++            for key, value in values.items():
++                name = key if key in self._top_level_cam_keys else f"{side}_{key}"
++                obs[name] = value
++            if timed:
++                times[f"state.{side}"] = arm_times.pop("state")
++                for source, stamp in arm_times.items():
++                    kind, key = source.split(".", 1)
++                    name = key if key in self._top_level_cam_keys else f"{side}_{key}"
++                    times[f"{kind}.{name}"] = stamp
++        return obs, times
++
++    @check_if_not_connected
++    def get_observation_with_times(self) -> tuple[RobotObservation, dict[str, float]]:
++        return self._observation(timed=True)
++
+     @check_if_not_connected
+     def get_observation(self) -> RobotObservation:
+-        obs_dict: RobotObservation = {}
+-        for k, v in self.left_arm.get_observation().items():
+-            obs_dict[k if k in self._top_level_cam_keys else f"left_{k}"] = v
+-        for k, v in self.right_arm.get_observation().items():
+-            obs_dict[f"right_{k}"] = v
+-        return obs_dict
++        return self._observation(timed=False)[0]
+ 
+     @check_if_not_connected
+     def send_action(self, action: RobotAction) -> RobotAction:
+diff --git a/src/lerobot/robots/bi_rebot_b601_follower/teleop_startup.py b/src/lerobot/robots/bi_rebot_b601_follower/teleop_startup.py
+new file mode 100644
+index 0000000..72641f1
+--- /dev/null
++++ b/src/lerobot/robots/bi_rebot_b601_follower/teleop_startup.py
+@@ -0,0 +1,86 @@
++#!/usr/bin/env python
++
++# Copyright 2026 The HuggingFace Inc. team. All rights reserved.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++
++import math
++
++from lerobot.lerobot_types import RobotAction, RobotObservation
++
++from .bi_rebot_b601_follower import BiRebotB601Follower
++
++
++class TeleopStartup:
++    """Blend measured joint angles into live leader targets in public degrees."""
++
++    speed_deg_s = 30.0
++
++    def __init__(self, robot: BiRebotB601Follower, fps: int):
++        self.limits = {
++            f"{side}_{joint}.pos": bounds
++            for side, arm in (("left", robot.left_arm), ("right", robot.right_arm))
++            for joint, bounds in (arm.config.joint_limits or {}).items()
++            if f"{side}_{joint}.pos" in robot.action_features
++        }
++        if self.limits.keys() != robot.action_features.keys():
++            raise ValueError("Missing reBot joint travel limits for teleop startup")
++        self.max_dt = min(1 / fps, 0.05)
++        self.origin: dict[str, float] = {}
++        self.previous: RobotAction = {}
++        self.target: dict[str, float] = {}
++        self.last_time: float | None = None
++        self.elapsed = 0.0
++        self.duration = 2.0
++
++    def next_action(self, action: RobotAction, obs: RobotObservation, now: float) -> RobotAction:
++        for key, (lo, hi) in self.limits.items():
++            goal = float(action[key])
++            if not math.isfinite(goal):
++                raise ValueError(f"Invalid leader angle for {key}: {goal}")
++            self.target[key] = max(lo, min(hi, goal))
++
++        if self.last_time is None:
++            for key, (lo, hi) in self.limits.items():
++                angle = float(obs[key])
++                # Allow encoder noise at a stop without silently snapping a distant
++                # out-of-range reading to a limit on the very first command.
++                if not lo - 1.0 <= angle <= hi + 1.0:
++                    raise ValueError(f"Invalid startup angle for {key}: {angle}°, expected {lo}..{hi}°")
++                self.origin[key] = max(lo, min(hi, angle))
++            distance = max(abs(goal - self.origin[key]) for key, goal in self.target.items())
++            # Cubic smoothstep peaks at 1.5 times its average speed.
++            self.duration = max(self.duration, 1.5 * distance / self.speed_deg_s)
++            self.last_time = now
++            return self.origin.copy()
++
++        dt = min(max(0.0, now - self.last_time), self.max_dt)
++        self.last_time = now
++        self.elapsed += dt
++        phase = min(1.0, self.elapsed / self.duration)
++        blend = phase * phase * (3 - 2 * phase)
++        step = self.speed_deg_s * dt
++        result = {}
++        for key, goal in self.target.items():
++            desired = goal if phase == 1.0 else self.origin[key] + blend * (goal - self.origin[key])
++            last = self.previous[key]
++            result[key] = max(last - step, min(last + step, desired))
++        return result
++
++    def accept_sent(self, sent: RobotAction) -> bool:
++        """Advance from the commands actually issued after follower-side clipping."""
++        self.previous = sent
++        return self.elapsed >= self.duration and all(
++            math.isclose(sent[key], goal, abs_tol=1e-6) for key, goal in self.target.items()
++        )
+diff --git a/src/lerobot/robots/omx_follower/omx_follower.py b/src/lerobot/robots/omx_follower/omx_follower.py
+index a7d233d..9b695ec 100644
+--- a/src/lerobot/robots/omx_follower/omx_follower.py
++++ b/src/lerobot/robots/omx_follower/omx_follower.py
+@@ -14,6 +14,12 @@
+ # See the License for the specific language governing permissions and
+ # limitations under the License.
+ 
++import json
++import os
++from pathlib import Path
++from typing import Any
++import numpy as np
++
+ import logging
+ import time
+ from functools import cached_property
+@@ -34,6 +40,7 @@ from ..utils import ensure_safe_goal_position
+ from .config_omx_follower import OmxFollowerConfig
+ 
+ logger = logging.getLogger(__name__)
++ATR_RAW_DEPTH_SIDECAR_KEY = "__atr_raw_depth_sidecar__"
+ 
+ 
+ class OmxFollower(Robot):
+@@ -83,7 +90,7 @@ class OmxFollower(Robot):
+             if getattr(cfg, "use_rgb", True):
+                 features[cam] = (cfg.height, cfg.width, 3)
+             if getattr(cfg, "use_depth", False):
+-                features[f"{cam}_depth"] = (cfg.height, cfg.width, 1)
++                features[f"{cam}_depth"] = (cfg.height, cfg.width, 3)
+         return features
+ 
+     @cached_property
+@@ -184,19 +191,33 @@ class OmxFollower(Robot):
+         logger.debug(f"{self} read state: {dt_ms:.1f}ms")
+ 
+         # Capture images from cameras
++        raw_depth_sidecar: dict[str, dict[str, Any]] = {}
+         for cam_key, cam in self.cameras.items():
+-            if getattr(cam, "use_rgb", True):
+-                start = time.perf_counter()
+-                obs_dict[cam_key] = cam.read_latest()
+-                dt_ms = (time.perf_counter() - start) * 1e3
+-                logger.debug(f"{self} read {cam_key}: {dt_ms:.1f}ms")
+-
+-            if isinstance(cam, DepthCamera) and cam.use_depth:
+-                start = time.perf_counter()
+-                obs_dict[f"{cam_key}_depth"] = cam.read_latest_depth()
+-                dt_ms = (time.perf_counter() - start) * 1e3
+-                logger.debug(f"{self} read {cam_key} depth: {dt_ms:.1f}ms")
++            start = time.perf_counter()
++            config = self.config.cameras[cam_key]
++            if self._camera_uses_depth(config) and hasattr(cam, "async_read_color_depth"):
++                color_image, depth_map = cam.async_read_color_depth()
++                obs_dict[cam_key] = color_image
++                depth_scale_m_per_unit = self._camera_depth_scale_m_per_unit(cam_key, config, cam)
++                depth_clip_range_mm = self._camera_depth_clip_range_mm(cam_key, config)
++                if self._raw_depth_sidecar_camera_enabled(cam_key):
++                    raw_depth_sidecar[cam_key] = self._raw_depth_sidecar_payload(
++                        depth_map,
++                        depth_scale_m_per_unit=depth_scale_m_per_unit,
++                        depth_clip_range_mm=depth_clip_range_mm,
++                    )
++                obs_dict[self._depth_feature_key(cam_key)] = self._depth_map_to_uint8_rgb(
++                    depth_map,
++                    depth_scale_m_per_unit=depth_scale_m_per_unit,
++                    depth_clip_range_mm=depth_clip_range_mm,
++                )
++            else:
++                obs_dict[cam_key] = cam.async_read()
++            dt_ms = (time.perf_counter() - start) * 1e3
++            logger.debug(f"{self} read {cam_key}: {dt_ms:.1f}ms")
+ 
++        if raw_depth_sidecar:
++            obs_dict[ATR_RAW_DEPTH_SIDECAR_KEY] = raw_depth_sidecar
+         return obs_dict
+ 
+     @check_if_not_connected
+@@ -245,3 +266,319 @@ class OmxFollower(Robot):
+             cam.disconnect()
+ 
+         logger.info(f"{self} disconnected.")
++
++    @staticmethod
++    def _camera_uses_depth(camera_config: Any) -> bool:
++        return bool(getattr(camera_config, "use_depth", False))
++
++    @staticmethod
++    def _depth_feature_key(camera_key: str) -> str:
++        return f"{camera_key}_depth"
++
++    @staticmethod
++    def _depth_map_to_uint8_rgb(
++        depth_map: np.ndarray,
++        *,
++        depth_scale_m_per_unit: float | None = None,
++        depth_clip_range_mm: tuple[float, float] | None = None,
++    ) -> np.ndarray:
++        """Convert RealSense millimeter depth to LeRobot's current 3-channel image format."""
++        depth = np.asarray(depth_map)
++        if depth.ndim == 3 and depth.shape[-1] == 3 and depth.dtype == np.uint8:
++            return depth
++        if depth.ndim == 3 and depth.shape[-1] == 1:
++            depth = depth[..., 0]
++        if depth.ndim != 2:
++            raise ValueError(f"Depth map must be HxW or HxWx1, got shape={depth.shape}.")
++
++        depth_values = np.nan_to_num(depth.astype(np.float64), nan=0.0, posinf=0.0, neginf=0.0)
++        if depth_scale_m_per_unit is not None and depth_scale_m_per_unit > 0.0:
++            depth_values = depth_values * float(depth_scale_m_per_unit) * 1000.0
++        clip_min_mm, clip_max_mm = depth_clip_range_mm or OmxFollower._depth_clip_range_mm()
++        depth_u8 = np.clip(depth_values, clip_min_mm, clip_max_mm)
++        depth_u8 = np.rint((depth_u8 - clip_min_mm) / (clip_max_mm - clip_min_mm) * 255.0).astype(np.uint8)
++        return np.repeat(depth_u8[..., None], 3, axis=2)
++
++    @staticmethod
++    def _depth_clip_range_mm() -> tuple[float, float]:
++        clip_min = OmxFollower._env_float("ATR_LEROBOT_DEPTH_CLIP_MIN_MM", 0.0)
++        clip_max = OmxFollower._env_float("ATR_LEROBOT_DEPTH_CLIP_MAX_MM", 2000.0)
++        if clip_max <= clip_min:
++            logger.warning(
++                "Invalid ATR depth clip range min=%s max=%s; using 0..2000 mm.", clip_min, clip_max
++            )
++            return 0.0, 2000.0
++        return clip_min, clip_max
++
++    @classmethod
++    def _camera_depth_clip_range_mm(cls, camera_key: str, camera_config: Any) -> tuple[float, float]:
++        env_range = cls._env_camera_depth_clip_range_mm(camera_key)
++        if env_range is not None:
++            return env_range
++        config_range = cls._coerce_depth_clip_range_mm(
++            getattr(camera_config, "depth_clip_min_mm", None),
++            getattr(camera_config, "depth_clip_max_mm", None),
++        )
++        if config_range is not None:
++            return config_range
++        return cls._depth_clip_range_mm()
++
++    @staticmethod
++    def _coerce_depth_clip_range_mm(raw_min: Any, raw_max: Any) -> tuple[float, float] | None:
++        try:
++            clip_min = float(raw_min)
++            clip_max = float(raw_max)
++        except (TypeError, ValueError):
++            return None
++        return (clip_min, clip_max) if clip_max > clip_min else None
++
++    @staticmethod
++    def _env_float(name: str, default: float) -> float:
++        value = os.environ.get(name, "").strip()
++        if not value:
++            return default
++        try:
++            return float(value)
++        except ValueError:
++            logger.warning("Invalid %s=%r; using %s.", name, value, default)
++            return default
++
++    @staticmethod
++    def _raw_depth_sidecar_camera_enabled(camera_key: str) -> bool:
++        if not os.environ.get("ATR_LEROBOT_RAW_DEPTH_DIR", "").strip():
++            return False
++        allowed_keys = {
++            item.strip()
++            for item in os.environ.get("ATR_LEROBOT_RAW_DEPTH_CAMERA_KEYS", "").split(",")
++            if item.strip()
++        }
++        return not allowed_keys or camera_key in allowed_keys
++
++    @staticmethod
++    def _raw_depth_sidecar_payload(
++        depth_map: np.ndarray,
++        *,
++        depth_scale_m_per_unit: float,
++        depth_clip_range_mm: tuple[float, float],
++    ) -> dict[str, Any]:
++        depth = np.asarray(depth_map)
++        if depth.ndim == 3 and depth.shape[-1] == 1:
++            depth = depth[..., 0]
++        return {
++            "depth": np.array(depth, copy=True),
++            "depth_scale_m_per_unit": float(depth_scale_m_per_unit),
++            "depth_clip_range_mm": (float(depth_clip_range_mm[0]), float(depth_clip_range_mm[1])),
++        }
++
++    def _write_raw_depth_sidecar(
++        self,
++        camera_key: str,
++        depth_map: np.ndarray,
++        *,
++        depth_scale_m_per_unit: float | None = None,
++        depth_clip_range_mm: tuple[float, float] | None = None,
++    ) -> None:
++        root_value = os.environ.get("ATR_LEROBOT_RAW_DEPTH_DIR", "").strip()
++        if not root_value:
++            return
++        allowed_keys = {
++            item.strip()
++            for item in os.environ.get("ATR_LEROBOT_RAW_DEPTH_CAMERA_KEYS", "").split(",")
++            if item.strip()
++        }
++        if allowed_keys and camera_key not in allowed_keys:
++            return
++        raw_format = os.environ.get("ATR_LEROBOT_RAW_DEPTH_FORMAT", "png16").strip().lower()
++        if raw_format not in {"png16", "png"}:
++            logger.warning("Unsupported ATR_LEROBOT_RAW_DEPTH_FORMAT=%s; skipping raw depth sidecar", raw_format)
++            return
++
++        depth = np.asarray(depth_map)
++        if depth.ndim == 3 and depth.shape[-1] == 1:
++            depth = depth[..., 0]
++        if depth.ndim != 2:
++            logger.warning("Skipping raw depth sidecar for %s: expected HxW, got shape=%s", camera_key, depth.shape)
++            return
++        if depth.dtype != np.uint16:
++            depth = np.clip(np.nan_to_num(depth.astype(np.float32), nan=0.0, posinf=0.0, neginf=0.0), 0, 65535).astype(
++                np.uint16
++            )
++
++        try:
++            import cv2
++
++            camera_dir = Path(root_value).expanduser() / camera_key
++            camera_dir.mkdir(parents=True, exist_ok=True)
++            self._write_raw_depth_transform_manifest(
++                Path(root_value).expanduser(),
++                camera_key,
++                sorted(allowed_keys),
++                depth_scale_m_per_unit=depth_scale_m_per_unit,
++                depth_clip_range_mm=depth_clip_range_mm,
++            )
++            frame_index = self._next_raw_depth_frame_index(camera_dir, camera_key)
++            path = camera_dir / f"frame_{frame_index:06d}.png"
++            if not cv2.imwrite(str(path), depth):
++                logger.warning("Failed to write raw depth sidecar frame: %s", path)
++        except Exception as exc:
++            logger.warning("Failed to write raw depth sidecar for %s: %s: %s", camera_key, exc.__class__.__name__, exc)
++
++    def _write_raw_depth_transform_manifest(
++        self,
++        root: Path,
++        camera_key: str,
++        allowed_keys: list[str],
++        *,
++        depth_scale_m_per_unit: float | None = None,
++        depth_clip_range_mm: tuple[float, float] | None = None,
++    ) -> None:
++        manifest_path = root / "transform_manifest.json"
++        clip_min_mm, clip_max_mm = self._depth_clip_range_mm()
++        camera_clip_min_mm, camera_clip_max_mm = depth_clip_range_mm or (clip_min_mm, clip_max_mm)
++        camera_keys = allowed_keys or [camera_key]
++        payload = {}
++        if manifest_path.exists():
++            try:
++                payload = json.loads(manifest_path.read_text(encoding="utf-8"))
++            except (OSError, json.JSONDecodeError):
++                payload = {}
++        if not isinstance(payload, dict):
++            payload = {}
++        payload.update(
++            {
++                "version": 1,
++                "kind": "atr_lerobot_realsense_rgbd_transform",
++                "camera_keys": sorted(dict.fromkeys([*payload.get("camera_keys", []), *camera_keys])),
++                "aligned_to": os.environ.get("ATR_LEROBOT_DEPTH_ALIGNED_TO", "color").strip() or "color",
++                "depth_encoding": os.environ.get("ATR_LEROBOT_RAW_DEPTH_FORMAT", "png16").strip() or "png16",
++                "raw_depth_dtype": "uint16",
++                "depth_unit": "z16",
++                "depth_scale_m_per_unit": self._env_float("ATR_LEROBOT_DEPTH_SCALE_M_PER_UNIT", 0.001),
++                "depth_clip_min_mm": clip_min_mm,
++                "depth_clip_max_mm": clip_max_mm,
++                "visual_depth_feature": {
++                    "keys_suffix": "_depth",
++                    "encoding": "uint8_rgb",
++                    "clip_min_mm": clip_min_mm,
++                    "clip_max_mm": clip_max_mm,
++                },
++                "contract": "recording and rollout must use the same aligned RGB-D camera transform",
++            }
++        )
++        camera_scales = payload.get("camera_depth_scale_m_per_unit")
++        if not isinstance(camera_scales, dict):
++            camera_scales = {}
++        scale = depth_scale_m_per_unit if depth_scale_m_per_unit and depth_scale_m_per_unit > 0 else payload["depth_scale_m_per_unit"]
++        camera_scales[camera_key] = float(scale)
++        payload["camera_depth_scale_m_per_unit"] = {str(key): float(value) for key, value in sorted(camera_scales.items())}
++        camera_clips = payload.get("camera_depth_clip_mm")
++        if not isinstance(camera_clips, dict):
++            camera_clips = {}
++        if abs(camera_clip_min_mm - clip_min_mm) > 1e-9 or abs(camera_clip_max_mm - clip_max_mm) > 1e-9:
++            camera_clips[camera_key] = {"min_mm": float(camera_clip_min_mm), "max_mm": float(camera_clip_max_mm)}
++        else:
++            camera_clips.pop(camera_key, None)
++        if camera_clips:
++            payload["camera_depth_clip_mm"] = {str(key): value for key, value in sorted(camera_clips.items())}
++        else:
++            payload.pop("camera_depth_clip_mm", None)
++        root.mkdir(parents=True, exist_ok=True)
++        manifest_path.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
++
++    @classmethod
++    def _camera_depth_scale_m_per_unit(cls, camera_key: str, camera_config: Any, camera: Any) -> float:
++        for candidate in (
++            cls._sdk_depth_scale_m_per_unit(camera),
++            getattr(camera, "depth_scale_m_per_unit", None),
++            getattr(camera_config, "depth_scale_m_per_unit", None),
++            cls._env_camera_depth_scale_m_per_unit(camera_key),
++            cls._env_float("ATR_LEROBOT_DEPTH_SCALE_M_PER_UNIT", 0.001),
++        ):
++            try:
++                value = float(candidate)
++            except (TypeError, ValueError):
++                continue
++            if value > 0.0:
++                return value
++        return 0.001
++
++    @staticmethod
++    def _sdk_depth_scale_m_per_unit(camera: Any) -> float | None:
++        profile = getattr(camera, "rs_profile", None)
++        if profile is None:
++            return None
++        try:
++            return float(profile.get_device().first_depth_sensor().get_depth_scale())
++        except Exception:
++            return None
++
++    @staticmethod
++    def _env_camera_depth_scale_m_per_unit(camera_key: str) -> float | None:
++        raw = os.environ.get("ATR_LEROBOT_CAMERA_DEPTH_SCALE_M_PER_UNIT", "").strip()
++        if not raw:
++            return None
++        try:
++            data = json.loads(raw)
++        except json.JSONDecodeError:
++            data = {}
++            for item in raw.split(","):
++                if "=" not in item:
++                    continue
++                key, value = item.split("=", 1)
++                data[key.strip()] = value.strip()
++        if not isinstance(data, dict):
++            return None
++        try:
++            value = float(data.get(camera_key))
++        except (TypeError, ValueError):
++            return None
++        return value if value > 0.0 else None
++
++    @classmethod
++    def _env_camera_depth_clip_range_mm(cls, camera_key: str) -> tuple[float, float] | None:
++        raw = os.environ.get("ATR_LEROBOT_CAMERA_DEPTH_CLIP_MM", "").strip()
++        if not raw:
++            return None
++        try:
++            data = json.loads(raw)
++        except json.JSONDecodeError:
++            data = {}
++            for item in raw.split(","):
++                if "=" not in item:
++                    continue
++                key, value = item.split("=", 1)
++                data[key.strip()] = value.strip()
++        if not isinstance(data, dict):
++            return None
++        value = data.get(camera_key)
++        if isinstance(value, dict):
++            return cls._coerce_depth_clip_range_mm(
++                value.get("min_mm", value.get("min", value.get("clip_min_mm"))),
++                value.get("max_mm", value.get("max", value.get("clip_max_mm"))),
++            )
++        if isinstance(value, (list, tuple)) and len(value) >= 2:
++            return cls._coerce_depth_clip_range_mm(value[0], value[1])
++        if isinstance(value, str) and ":" in value:
++            raw_min, raw_max = value.split(":", 1)
++            return cls._coerce_depth_clip_range_mm(raw_min, raw_max)
++        return None
++
++    def _next_raw_depth_frame_index(self, camera_dir: Path, camera_key: str) -> int:
++        counters = getattr(self, "_raw_depth_sidecar_frame_indices", None)
++        if not isinstance(counters, dict):
++            counters = {}
++            setattr(self, "_raw_depth_sidecar_frame_indices", counters)
++        if camera_key not in counters:
++            existing = []
++            try:
++                existing = [
++                    int(path.stem.rsplit("_", 1)[-1])
++                    for path in camera_dir.glob("frame_*.png")
++                    if path.stem.rsplit("_", 1)[-1].isdigit()
++                ]
++            except OSError:
++                existing = []
++            counters[camera_key] = (max(existing) + 1) if existing else 0
++        frame_index = int(counters[camera_key])
++        counters[camera_key] = frame_index + 1
++        return frame_index
+diff --git a/src/lerobot/robots/rebot_b601_follower/motor_family.py b/src/lerobot/robots/rebot_b601_follower/motor_family.py
+index 3a62ce4..892b5b5 100644
+--- a/src/lerobot/robots/rebot_b601_follower/motor_family.py
++++ b/src/lerobot/robots/rebot_b601_follower/motor_family.py
+@@ -160,7 +160,7 @@ RS_PROFILE = MotorFamilyProfile(
+     # Public limits corresponding to the reversed raw motor ranges.
+     joint_limits={
+         "shoulder_pan": (-145.0, 145.0),
+-        "shoulder_lift": (-170.0, 0.0),
++        "shoulder_lift": (-200.0, 0.0),
+         "elbow_flex": (-200.0, 0.0),
+         "wrist_flex": (-90.0, 80.0),
+         "wrist_yaw": (-90.0, 90.0),
+diff --git a/src/lerobot/robots/rebot_b601_follower/rebot_b601_follower.py b/src/lerobot/robots/rebot_b601_follower/rebot_b601_follower.py
+index 468280d..902edae 100644
+--- a/src/lerobot/robots/rebot_b601_follower/rebot_b601_follower.py
++++ b/src/lerobot/robots/rebot_b601_follower/rebot_b601_follower.py
+@@ -289,13 +289,21 @@ class RebotB601Follower(Robot):
+         }
+ 
+     @check_if_not_connected
+-    def get_observation(self) -> RobotObservation:
++    def get_observation(self, *, source_times: dict[str, float] | None = None) -> RobotObservation:
+         start = time.perf_counter()
+         obs_dict: RobotObservation = {f"{motor}.pos": pos for motor, pos in self._present_pos().items()}
+-        dt_ms = (time.perf_counter() - start) * 1e3
++        feedback_read = time.perf_counter()
++        if source_times is not None:
++            source_times["state"] = feedback_read
++        dt_ms = (feedback_read - start) * 1e3
+         logger.debug(f"{self} read state: {dt_ms:.1f}ms")
+ 
+         for cam_key, cam in self.cameras.items():
++            if source_times is not None and callable(getattr(cam, "read_recording_frames", None)):
++                packet, stamp = cam.read_recording_frames()
++                obs_dict.update({cam_key + suffix: value for suffix, value in packet.items()})
++                source_times[f"camera.{cam_key}"] = stamp
++                continue
+             if getattr(cam, "use_rgb", True):
+                 start = time.perf_counter()
+                 obs_dict[cam_key] = cam.read_latest()
+@@ -308,6 +316,9 @@ class RebotB601Follower(Robot):
+                 dt_ms = (time.perf_counter() - start) * 1e3
+                 logger.debug(f"{self} read {cam_key} depth: {dt_ms:.1f}ms")
+ 
++            if source_times is not None:
++                source_times[f"read.{cam_key}"] = time.perf_counter()
++
+         return obs_dict
+ 
+     @check_if_not_connected
+diff --git a/src/lerobot/scripts/lerobot_record.py b/src/lerobot/scripts/lerobot_record.py
+index d02e644..fdee41f 100644
+--- a/src/lerobot/scripts/lerobot_record.py
++++ b/src/lerobot/scripts/lerobot_record.py
+@@ -89,11 +89,14 @@ lerobot-record \\
+ ```
+ """
+ 
++from contextlib import nullcontext
+ import logging
+ import time
+ from dataclasses import asdict, dataclass
+ from pprint import pformat
+ 
++import numpy as np
++
+ from lerobot.cameras import CameraConfig  # noqa: F401
+ from lerobot.cameras.opencv import OpenCVCameraConfig  # noqa: F401
+ from lerobot.cameras.realsense import RealSenseCameraConfig  # noqa: F401
+@@ -162,7 +165,7 @@ from lerobot.utils.constants import ACTION, OBS_STR
+ from lerobot.utils.cycle_timer import CycleTimer
+ from lerobot.utils.feature_utils import build_dataset_frame, combine_feature_dicts
+ from lerobot.utils.import_utils import register_third_party_plugins
+-from lerobot.utils.keyboard_input import init_keyboard_listener
++from lerobot.utils.keyboard_input import apply_recording_control, init_keyboard_listener
+ from lerobot.utils.utils import init_logging, log_say
+ from lerobot.utils.visualization_utils import (
+     init_visualization,
+@@ -267,92 +270,118 @@ def record_loop(
+     if timer is None:
+         timer = CycleTimer(fps, records_data=dataset is not None)
+ 
+-    no_action_count = 0
+-    timestamp = 0.0
+-    start_episode_t = time.perf_counter()
+-    while timestamp < control_time_s:
+-        # Checked before `tick()`: this iteration is not a control tick, so it should not
+-        # be timed as one.
+-        if events["exit_early"]:
+-            events["exit_early"] = False
+-            break
+-
+-        timer.tick()
+-
+-        with timer.section("observe"):
+-            # Get robot observation
+-            obs = robot.get_observation()
+-
+-        with timer.section("process_obs"):
+-            # Applies a pipeline to the raw robot observation, default is IdentityProcessor
+-            obs_processed = robot_observation_processor(obs)
+-
++    timed = "recording.source_time" in getattr(dataset, "features", {})
++    controls = getattr(teleop, "recording_controls", None)
++    phase = "recording" if dataset is not None else "reset"
++    with controls(phase) if callable(controls) else nullcontext(None) as poll_recording_control:
++        no_action_count = 0
++        timestamp = 0.0
++        start_episode_t = time.perf_counter()
++        while timestamp < control_time_s:
++            # Checked before `tick()`: this iteration is not a control tick, so it should not
++            # be timed as one.
++            if poll_recording_control is not None:
++                control = poll_recording_control()
++                if control in ("right", "left", "esc"):
++                    apply_recording_control(control, events)
++            if events["exit_early"]:
++                events["exit_early"] = False
++                break
++
++            timer.tick()
++
++            with timer.section("observe"):
++                # Get robot observation
++                if timed:
++                    obs, source_times = robot.get_observation_with_times()
++                else:
++                    obs = robot.get_observation()
++
++            with timer.section("process_obs"):
++                # Applies a pipeline to the raw robot observation, default is IdentityProcessor
++                obs_processed = robot_observation_processor(obs)
++
++                if dataset is not None:
++                    observation_frame = build_dataset_frame(dataset.features, obs_processed, prefix=OBS_STR)
++
++            with timer.section("teleop"):
++                # Get action from teleop
++                if isinstance(teleop, Teleoperator):
++                    act = teleop.get_action()
++                    if robot.name == "unitree_g1":
++                        teleop.send_feedback(obs)
++
++                    # Applies a pipeline to the raw teleop action, default is IdentityProcessor
++                    act_processed_teleop = teleop_action_processor((act, obs))
++                    action_values = act_processed_teleop
++                    robot_action_to_send = robot_action_processor((act_processed_teleop, obs))
++
++                else:
++                    robot_action_to_send = None
++                    no_action_count += 1
++                    if no_action_count == 1 or no_action_count % 10 == 0:
++                        logging.warning(
++                            "No teleoperator provided, skipping action generation. "
++                            "This is likely to happen when resetting the environment without a teleop device. "
++                            "The robot won't be at its rest position at the start of the next episode."
++                        )
++
++            # Nothing to send and nothing to record, but the phase still has to be paced and
++            # still has to end: `continue`ing straight past the tail of the loop body used to
++            # spin at full CPU speed on a `control_time_s` that never advanced.
++            if robot_action_to_send is None:
++                timer.wait()
++                timestamp = time.perf_counter() - start_episode_t
++                continue
++
++            with timer.section("send"):
++                # Send action to robot
++                # Action can eventually be clipped using `max_relative_target`,
++                # so action actually sent is saved in the dataset. action = postprocessor.process(action)
++                # TODO(steven, pepijn, adil): we should use a pipeline step to clip the action, so the sent action is the action that we input to the robot.
++                sent_action = robot.send_action(robot_action_to_send)
++                if robot.record_sent_action:
++                    action_values = sent_action
++                if timed:
++                    source_times["send_return"] = time.perf_counter()
++
++            # Write to dataset
+             if dataset is not None:
+-                observation_frame = build_dataset_frame(dataset.features, obs_processed, prefix=OBS_STR)
+-
+-        with timer.section("teleop"):
+-            # Get action from teleop
+-            if isinstance(teleop, Teleoperator):
+-                act = teleop.get_action()
+-                if robot.name == "unitree_g1":
+-                    teleop.send_feedback(obs)
+-
+-                # Applies a pipeline to the raw teleop action, default is IdentityProcessor
+-                act_processed_teleop = teleop_action_processor((act, obs))
+-                action_values = act_processed_teleop
+-                robot_action_to_send = robot_action_processor((act_processed_teleop, obs))
+-
+-            else:
+-                robot_action_to_send = None
+-                no_action_count += 1
+-                if no_action_count == 1 or no_action_count % 10 == 0:
+-                    logging.warning(
+-                        "No teleoperator provided, skipping action generation. "
+-                        "This is likely to happen when resetting the environment without a teleop device. "
+-                        "The robot won't be at its rest position at the start of the next episode."
++                with timer.section("record"):
++                    # B601 timed datasets label actions in the follower's public coordinates.
++                    action_frame = build_dataset_frame(
++                        dataset.features, sent_action if timed else action_values, prefix=ACTION
++                    )
++                    frame = {**observation_frame, **action_frame, "task": single_task}
++                    if timed:
++                        frame["recording.source_time"] = np.asarray(
++                            [source_times[key] for key in dataset.features["recording.source_time"]["names"]],
++                            dtype=np.float64,
++                        )
++                        frame["recording.requested_action"] = np.asarray(
++                            [robot_action_to_send[key] for key in dataset.features[ACTION]["names"]],
++                            dtype=np.float32,
++                        )
++                    raw_depth = obs.get("__atr_raw_depth_sidecar__")
++                    if raw_depth:
++                        frame["__atr_raw_depth_sidecar__"] = raw_depth
++                    dataset.add_frame(frame)
++
++            if display_data:
++                with timer.section("telemetry"):
++                    log_visualization_data(
++                        display_mode,
++                        observation=obs_processed,
++                        action=action_values,
++                        compress_images=display_compressed_images,
+                     )
+ 
+-        # Nothing to send and nothing to record, but the phase still has to be paced and
+-        # still has to end: `continue`ing straight past the tail of the loop body used to
+-        # spin at full CPU speed on a `control_time_s` that never advanced.
+-        if robot_action_to_send is None:
+-            timer.wait()
+-            timestamp = time.perf_counter() - start_episode_t
+-            continue
+-
+-        with timer.section("send"):
+-            # Send action to robot
+-            # Action can eventually be clipped using `max_relative_target`,
+-            # so action actually sent is saved in the dataset. action = postprocessor.process(action)
+-            # TODO(steven, pepijn, adil): we should use a pipeline step to clip the action, so the sent action is the action that we input to the robot.
+-            sent_action = robot.send_action(robot_action_to_send)
+-            # Opted-in drivers record returned commands after clamping; others keep the teleop action.
+-            if robot.record_sent_action:
+-                action_values = sent_action
+-
+-        # Write to dataset
+-        if dataset is not None:
+-            with timer.section("record"):
+-                action_frame = build_dataset_frame(dataset.features, action_values, prefix=ACTION)
+-                frame = {**observation_frame, **action_frame, "task": single_task}
+-                dataset.add_frame(frame)
+-
+-        if display_data:
+-            with timer.section("telemetry"):
+-                log_visualization_data(
+-                    display_mode,
+-                    observation=obs_processed,
+-                    action=action_values,
+-                    compress_images=display_compressed_images,
+-                )
+-
+-        # End the recorded episode when the sim robot's episode ends (success, failure or step limit).
+-        if dataset is not None and episode_ended(robot):
+-            break
++            if dataset is not None and episode_ended(robot):
++                break
+ 
+-        timer.wait()
++            timer.wait()
+ 
+-        timestamp = time.perf_counter() - start_episode_t
++            timestamp = time.perf_counter() - start_episode_t
+ 
+ 
+ @parser.wrap()
+@@ -410,6 +439,16 @@ def record(
+         ),
+     )
+ 
++    time_names = getattr(robot, "recording_time_names", ())
++    timing_features = {}
++    if time_names:
++        timing_features = {
++            "recording.source_time": {
++                "dtype": "float64", "shape": (len(time_names) + 1,), "names": [*time_names, "send_return"]
++            },
++            "recording.requested_action": dict(dataset_features[ACTION]),
++        }
++
+     dataset = None
+     listener = None
+     # One timer for the whole session, so its statistics describe the recording rather
+@@ -435,6 +474,9 @@ def record(
+                 if num_cameras > 0
+                 else 0,
+             )
++            # Keep old episodes and their action semantics consistent on resume.
++            if "recording.source_time" in dataset.features:
++                dataset_features.update(timing_features)
+             sanity_check_dataset_robot_compatibility(dataset, robot, cfg.dataset.fps, dataset_features)
+         else:
+             # Reject eval_ prefix — for policy evaluation use lerobot-rollout
+@@ -444,6 +486,7 @@ def record(
+                     "Dataset names starting with 'eval_' are reserved for policy evaluation. "
+                     "lerobot-record is for data collection only. Use lerobot-rollout for policy deployment."
+                 )
++            dataset_features.update(timing_features)
+             cfg.dataset.stamp_repo_id()
+             num_cameras = len(robot.cameras)  # type: ignore[attr-defined]
+             dataset = LeRobotDataset.create(
+@@ -537,6 +580,8 @@ def record(
+                     continue
+ 
+                 dataset.save_episode()
++                events["exit_early"] = False
++                events["rerecord_episode"] = False
+                 recorded_episodes += 1
+                 # Close the window on the episode just saved.  The digest is emitted on
+                 # the next episode's first tick, so the reset phase, `save_episode` and
+diff --git a/src/lerobot/scripts/lerobot_teleoperate.py b/src/lerobot/scripts/lerobot_teleoperate.py
+index 13b43c7..21ada38 100644
+--- a/src/lerobot/scripts/lerobot_teleoperate.py
++++ b/src/lerobot/scripts/lerobot_teleoperate.py
+@@ -80,6 +80,7 @@ lerobot-teleoperate \
+ """
+ 
+ import logging
++import math
+ import time
+ from dataclasses import asdict, dataclass
+ from pprint import pformat
+@@ -117,6 +118,8 @@ from lerobot.robots import (  # noqa: F401
+     unitree_g1 as unitree_g1_robot,
+     yam_follower,
+ )
++from lerobot.robots.bi_rebot_b601_follower.teleop_startup import TeleopStartup
++from lerobot.robots.rebot_b601_follower.motor_family import GRIPPER_MOTOR, JOINT_NAMES
+ from lerobot.teleoperators import (  # noqa: F401
+     Teleoperator,
+     TeleoperatorConfig,
+@@ -165,6 +168,24 @@ class TeleoperateConfig:
+     display_port: int | None = None
+     # Whether to display compressed (JPEG) images instead of raw frames
+     display_compressed_images: bool = False
++    # Optional Star Arm trace, e.g. right_shoulder_lift. Values appear in observation.trace.*.
++    trace_joint: str | None = None
++
++    def __post_init__(self) -> None:
++        if self.trace_joint is None:
++            return
++        side, _, joint = self.trace_joint.partition("_")
++        if (
++            not self.display_data
++            or self.teleop.type != "bi_rebot_102_leader"
++            or self.robot.type != "bi_rebot_b601_follower"
++            or side not in ("left", "right")
++            or joint not in JOINT_NAMES
++            or joint == GRIPPER_MOTOR
++        ):
++            raise ValueError(
++                "trace_joint requires a Star Arm / B601 session, display_data=true and an arm joint such as right_shoulder_lift"
++            )
+ 
+ 
+ def teleop_loop(
+@@ -178,6 +199,7 @@ def teleop_loop(
+     display_mode: str = "rerun",
+     duration: float | None = None,
+     display_compressed_images: bool = False,
++    trace_joint: str | None = None,
+ ):
+     """
+     This function continuously reads actions from a teleoperation device, processes them through optional
+@@ -203,6 +225,19 @@ def teleop_loop(
+     # only.  The live readout below is the instantaneous rate; the timer adds the
+     # warning when the loop cannot keep up and the summary of where the time went.
+     timer = CycleTimer(fps, records_data=False)
++    startup = None
++    stararm_session = isinstance(robot, bi_rebot_b601_follower.BiRebotB601Follower) and isinstance(
++        teleop, bi_rebot_102_leader.BiRebot102Leader
++    )
++    if stararm_session:
++        startup = TeleopStartup(robot, fps)
++    trace_key = f"{trace_joint}.pos" if trace_joint is not None else None
++    if trace_joint is not None:
++        side, joint = trace_joint.split("_", 1)
++        arm = getattr(robot, f"{side}_arm")
++        leader_arm = getattr(teleop, f"{side}_arm")
++        native_direction = arm.profile.joint_directions[joint]
++        lower_deg, upper_deg = arm.config.joint_limits[joint]
+     start = time.perf_counter()
+     try:
+         while True:
+@@ -211,6 +246,8 @@ def teleop_loop(
+ 
+             with timer.section("observe"):
+                 obs = robot.get_observation()
++                if trace_key:
++                    feedback_deg = float(obs[trace_key])
+ 
+                 if robot.name == "unitree_g1":
+                     teleop.send_feedback(obs)
+@@ -218,6 +255,8 @@ def teleop_loop(
+             with timer.section("teleop"):
+                 # Get teleop action
+                 raw_action = teleop.get_action()
++                if trace_key:
++                    leader_deg = float(raw_action[trace_key])
+ 
+                 # Process teleop action through pipeline
+                 teleop_action = teleop_action_processor((raw_action, obs))
+@@ -227,7 +266,15 @@ def teleop_loop(
+ 
+             with timer.section("send"):
+                 # Send processed action to robot (robot_action_processor.to_output should return RobotAction)
+-                _ = robot.send_action(robot_action_to_send)
++                if startup is not None:
++                    robot_action_to_send = startup.next_action(robot_action_to_send, obs, time.perf_counter())
++                if trace_key:
++                    in_startup = startup is not None
++                    requested_deg = float(robot_action_to_send[trace_key])
++                sent = robot.send_action(robot_action_to_send)
++                displayed_action = sent if stararm_session else teleop_action
++                if startup is not None and startup.accept_sent(sent):
++                    startup = None
+ 
+             # A sim robot stops when its episode ends: start a new one, without counting the reset as loop time.
+             if episode_ended(robot):
+@@ -239,19 +286,45 @@ def teleop_loop(
+                     # Process robot observation through pipeline
+                     obs_transition = robot_observation_processor(obs)
+ 
++                    if stararm_session:
++                        obs_transition = {
++                            **obs_transition,
++                            **{f"leader.{k}": angle for k, angle in teleop_action.items()},
++                        }
++                        if trace_key:
++                            prefix = f"trace.{trace_joint}."
++                            sent_deg = float(sent[trace_key])
++                            obs_transition.update(
++                                {prefix + k: v for k, v in leader_arm.joint_sample(joint).items()}
++                            )
++                            obs_transition.update(
++                                {
++                                    prefix + "leader_deg": leader_deg,
++                                    prefix + "requested_deg": requested_deg,
++                                    prefix + "sent_deg": sent_deg,
++                                    prefix + "feedback_pre_deg": feedback_deg,
++                                    prefix + "sent_minus_requested_deg": sent_deg - requested_deg,
++                                    prefix + "sent_native_rad": math.radians(sent_deg * native_direction),
++                                    prefix + "follower_min_deg": lower_deg,
++                                    prefix + "follower_max_deg": upper_deg,
++                                    prefix + "startup": int(in_startup),
++                                }
++                            )
++
+                     log_visualization_data(
+                         display_mode,
+                         observation=obs_transition,
+-                        action=teleop_action,
++                        action=displayed_action,
+                         compress_images=display_compressed_images,
+                     )
+ 
+                     print("\n" + "-" * (display_len + 10))
+-                    print(f"{'NAME':<{display_len}} | {'NORM':>7}")
+-                    # Display the final robot action that was sent
+-                    for motor, value in robot_action_to_send.items():
++                    column = "SENT °" if stararm_session else "NORM"
++                    console_action = sent if stararm_session else robot_action_to_send
++                    print(f"{'NAME':<{display_len}} | {column:>7}")
++                    for motor, value in console_action.items():
+                         print(f"{motor:<{display_len}} | {value:>7.2f}")
+-                    move_cursor_up(len(robot_action_to_send) + 3)
++                    move_cursor_up(len(console_action) + 3)
+ 
+             timer.wait()
+             loop_s = time.perf_counter() - loop_start
+@@ -303,6 +376,7 @@ def teleoperate(cfg: TeleoperateConfig):
+             robot_action_processor=robot_action_processor,
+             robot_observation_processor=robot_observation_processor,
+             display_compressed_images=display_compressed_images,
++            trace_joint=cfg.trace_joint,
+         )
+     except KeyboardInterrupt:
+         pass
+diff --git a/src/lerobot/scripts/lerobot_train.py b/src/lerobot/scripts/lerobot_train.py
+index 1b7b53f..bdd6b78 100644
+--- a/src/lerobot/scripts/lerobot_train.py
++++ b/src/lerobot/scripts/lerobot_train.py
+@@ -168,6 +168,42 @@ def _preprocess_dataset_batch(
+     return preprocessor(batch)
+ 
+ 
++def _atr_source_fidelity_weights(batch: Any, device: torch.device) -> torch.Tensor | None:
++    if not isinstance(batch, dict) or "atr.source_fidelity_weight" not in batch:
++        return None
++    weights = batch.get("atr.source_fidelity_weight")
++    if isinstance(weights, torch.Tensor):
++        return weights.to(device=device, dtype=torch.float32).flatten()
++    try:
++        return torch.as_tensor(weights, device=device, dtype=torch.float32).flatten()
++    except (TypeError, ValueError):
++        return None
++
++def _atr_apply_source_fidelity_loss(loss: torch.Tensor, batch: Any, output_dict: dict | None) -> torch.Tensor:
++    weights = _atr_source_fidelity_weights(batch, loss.device)
++    if weights is None or weights.numel() == 0:
++        return loss
++    mean_weight = weights.mean().clamp(min=0.0, max=1.0)
++    if isinstance(output_dict, dict):
++        output_dict["atr_source_fidelity_mean_weight"] = float(mean_weight.detach().cpu())
++    return loss * mean_weight
++
++def _atr_apply_per_sample_source_fidelity_loss(
++    per_sample_loss: torch.Tensor,
++    batch: Any,
++    output_dict: dict | None,
++) -> torch.Tensor:
++    weights = _atr_source_fidelity_weights(batch, per_sample_loss.device)
++    if weights is None or weights.numel() == 0:
++        return per_sample_loss.mean()
++    weights = weights.to(device=per_sample_loss.device, dtype=per_sample_loss.dtype).flatten()
++    if isinstance(output_dict, dict):
++        output_dict["atr_source_fidelity_mean_weight"] = float(weights.mean().detach().cpu())
++    if per_sample_loss.flatten().numel() != weights.numel():
++        return per_sample_loss.mean() * weights.mean().clamp(min=0.0, max=1.0)
++    return (per_sample_loss.flatten() * weights.clamp(min=0.0, max=1.0)).mean()
++
++
+ def update_policy(
+     train_metrics: MetricsTracker,
+     policy: PreTrainedPolicy,
+@@ -247,7 +283,7 @@ def update_policy(
+                 # A mean over the samples, like the unweighted loss, so that ranks and accumulated
+                 # micro-batches combine in the same way. Weighters scale their weights with constants
+                 # of the dataset, never with statistics of the batch.
+-                loss = (per_sample_loss * sample_weights).mean()
++                loss = _atr_apply_per_sample_source_fidelity_loss(per_sample_loss * sample_weights, batch, output_dict)
+ 
+                 # Log weighting statistics
+                 if output_dict is None:
+@@ -255,7 +291,17 @@ def update_policy(
+                 for key, value in weight_stats.items():
+                     output_dict[f"sample_weight_{key}"] = value
+             else:
+-                loss, output_dict = policy(batch)
++                weights = _atr_source_fidelity_weights(batch, accelerator.device)
++                if weights is not None and weights.numel():
++                    try:
++                        per_sample_loss, output_dict = policy(batch, reduction="none")
++                    except TypeError:
++                        loss, output_dict = policy(batch)
++                        loss = _atr_apply_source_fidelity_loss(loss, batch, output_dict)
++                    else:
++                        loss = _atr_apply_per_sample_source_fidelity_loss(per_sample_loss, batch, output_dict)
++                else:
++                    loss, output_dict = policy(batch)
+ 
+             # TODO(rcadene): policy.unnormalize_outputs(out_dict)
+ 
+@@ -557,7 +603,11 @@ def train(cfg: TrainPipelineConfig) -> None:
+     if is_main_process():
+         logging.info(pformat(cfg.to_dict()))
+ 
+-    trackio_logger = make_trackio_logger(cfg) if is_main_process() else None
++    if is_main_process() and cfg.wandb.enable:
++        from lerobot.utils.ax4lab_wandb import WandBLogger
++        trackio_logger = WandBLogger(cfg)
++    else:
++        trackio_logger = make_trackio_logger(cfg) if is_main_process() else None
+ 
+     if cfg.seed is not None:
+         set_seed(cfg.seed, accelerator=accelerator)
+@@ -1057,6 +1107,9 @@ def _remote_target_in_argv() -> bool:
+ 
+ 
+ def main():
++    import sys
++    sys.argv[1:] = [arg.replace("--eval_freq=", "--env_eval_freq=", 1)
++                    if arg.startswith("--eval_freq=") else arg for arg in sys.argv[1:]]
+     register_third_party_plugins()
+     if _remote_target_in_argv():
+         # The policy device is resolved on the remote pod, not here, so silence the
+diff --git a/src/lerobot/teleoperators/rebot_102_leader/rebot_102_leader.py b/src/lerobot/teleoperators/rebot_102_leader/rebot_102_leader.py
+index e557991..5c336dc 100644
+--- a/src/lerobot/teleoperators/rebot_102_leader/rebot_102_leader.py
++++ b/src/lerobot/teleoperators/rebot_102_leader/rebot_102_leader.py
+@@ -15,6 +15,7 @@
+ # limitations under the License.
+ 
+ import logging
++import math
+ import time
+ from typing import TYPE_CHECKING
+ 
+@@ -55,7 +56,9 @@ class RebotArm102Leader(Teleoperator):
+         self.config = config
+         self.bus: FashionStarServo | None = None
+         self.motor_names = list(config.joint_ids.keys())
++        self._unwrapped_positions: dict[str, float] = {}
+         self._last_raw_positions: dict[str, float] = {}
++        self._sample_fresh = False
+ 
+     @property
+     def action_features(self) -> dict[str, type]:
+@@ -72,12 +75,14 @@ class RebotArm102Leader(Teleoperator):
+     @check_if_already_connected
+     def connect(self, calibrate: bool = True) -> None:
+         logger.info(f"Connecting {self} on {self.config.port}...")
++        self._unwrapped_positions.clear()
++        self._last_raw_positions.clear()
++        self._sample_fresh = False
+         bus = FashionStarServo(self.config.port, baudrate=self.config.baudrate)
+         try:
+             for motor_name, motor_id in self.config.joint_ids.items():
+                 if not bus.ping(motor_id):
+                     raise RuntimeError(f"Servo not found for {motor_name} (id={motor_id}).")
+-                self._last_raw_positions[motor_name] = 0.0
+             self.bus = bus
+ 
+             if not self.is_calibrated and calibrate:
+@@ -158,53 +163,58 @@ class RebotArm102Leader(Teleoperator):
+             raw_positions[motor_name] = monitor.angle_deg
+         return raw_positions
+ 
+-    @staticmethod
+-    def _round_to_valid_range(value: float, min_value: float, max_value: float) -> tuple[float, int]:
+-        """Unwrap a multi-turn angle into the ±180° window centred on (min+max)/2.
+-
+-        The servo may report an angle that has accumulated extra full rotations
+-        (value = true_angle + N*360). Subtract the nearest whole number of turns
+-        to bring it back into [center-180, center+180]. Returns the unwrapped
+-        angle and the number of turns removed.
+-        """
+-        center = (min_value + max_value) / 2.0
+-        turns = round((value - center) / 360.0)
+-        return value - turns * 360.0, abs(turns)
+-
+     @check_if_not_connected
+     def get_action(self) -> RobotAction:
+         start = time.perf_counter()
+         try:
+             raw_positions = self._read_raw_positions()
++            positions = {}
++            for name in self.motor_names:
++                raw = raw_positions[name]
++                if not math.isfinite(raw):
++                    raise ValueError(f"Invalid angle for {name}: {raw}")
++                direction = self.config.joint_directions[name]
++                if direction == 0:
++                    positions[name] = 0.0
++                    continue
++                lo, hi = self.config.joint_ranges[name]
++                # Only seed the turn from the calibrated window on the first sample.
++                # Track in servo degrees before scaling and before travel limits.
++                reference = self._unwrapped_positions.get(name, (lo + hi) / (2 * direction))
++                turns = round((reference - raw) / 360)
++                angle = raw + 360 * turns
++                if name not in self._unwrapped_positions and turns and not lo <= angle * direction <= hi:
++                    raise ValueError(f"Ambiguous initial {name} angle {raw}°; start inside its joint range")
++                positions[name] = angle
++            self._unwrapped_positions = positions
+             self._last_raw_positions = raw_positions
+-        except Exception as e:
+-            logger.error(f"Failed to read raw positions: {e}")
+-            logger.warning("[EMERGENCY STOP] Hold the follower arm and cut off the main power to the arms.")
+-            logger.warning(
+-                "[EMERGENCY STOP] Break the teleoperation session and check the leader USB connection or power."
+-            )
+-            raw_positions = self._last_raw_positions
++            self._sample_fresh = True
++        except Exception:
++            self._sample_fresh = False
++            if not self._unwrapped_positions:
++                raise
++            logger.exception("Leader sample failed; retaining the last complete target")
+ 
+         action_dict: dict[str, float] = {}
+-        for motor_name in self.motor_names:
+-            range_min, range_max = self.config.joint_ranges[motor_name]
+-            direction = self.config.joint_directions[motor_name]
+-            sign = 1.0 if direction >= 0 else -1.0
+-            unwrapped, k = self._round_to_valid_range(
+-                raw_positions[motor_name], range_min * sign, range_max * sign
+-            )
+-            position = unwrapped * direction
+-            if k > 0:
+-                logger.debug(
+-                    f"Servo {motor_name} (id={self.config.joint_ids[motor_name]}) wrapped {k} * 360°. "
+-                    f"Unwrapped pos: {unwrapped:.1f}° (raw: {raw_positions[motor_name]:.1f}°)"
+-                )
+-            action_dict[f"{motor_name}.pos"] = max(float(range_min), min(float(range_max), position))
++        for name, angle in self._unwrapped_positions.items():
++            lo, hi = self.config.joint_ranges[name]
++            position = angle * self.config.joint_directions[name]
++            action_dict[f"{name}.pos"] = max(float(lo), min(float(hi), position))
+ 
+         dt_ms = (time.perf_counter() - start) * 1e3
+         logger.debug(f"{self} read action: {dt_ms:.1f}ms")
+         return action_dict
+ 
++    def joint_sample(self, name: str) -> dict[str, float]:
++        """Inspect the last complete UART sample used by get_action without another bus read."""
++        angle = self._unwrapped_positions[name]
++        return {
++            "servo_raw_deg": self._last_raw_positions[name],
++            "servo_unwrapped_deg": angle,
++            "leader_unclipped_deg": angle * self.config.joint_directions[name],
++            "leader_fresh": int(self._sample_fresh),
++        }
++
+     def send_feedback(self, feedback: dict[str, float]) -> None:
+         raise NotImplementedError("Feedback is not implemented for the reBot Arm 102 leader.")
+ 
+diff --git a/src/lerobot/utils/ax4lab_wandb.py b/src/lerobot/utils/ax4lab_wandb.py
+new file mode 100644
+index 0000000..28cbbab
+--- /dev/null
++++ b/src/lerobot/utils/ax4lab_wandb.py
+@@ -0,0 +1,206 @@
++#!/usr/bin/env python
++
++# Copyright 2024 The HuggingFace Inc. team. All rights reserved.
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++#     http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++import logging
++import os
++import re
++from glob import glob
++from pathlib import Path
++
++from huggingface_hub.constants import SAFETENSORS_SINGLE_FILE
++from termcolor import colored
++
++from lerobot.configs.train import TrainPipelineConfig
++from lerobot.utils.constants import PRETRAINED_MODEL_DIR
++
++
++def cfg_to_group(
++    cfg: TrainPipelineConfig, return_list: bool = False, truncate_tags: bool = False, max_tag_length: int = 64
++) -> list[str] | str:
++    """Return a group name for logging. Optionally returns group name as list."""
++
++    def _maybe_truncate(tag: str) -> str:
++        """Truncate tag to max_tag_length characters if required.
++
++        wandb rejects tags longer than 64 characters.
++        See: https://github.com/wandb/wandb/blob/main/wandb/sdk/wandb_settings.py
++        """
++        if len(tag) <= max_tag_length:
++            return tag
++        return tag[:max_tag_length]
++
++    lst = [
++        f"policy:{cfg.policy.type}",
++        f"seed:{cfg.seed}",
++    ]
++    if cfg.dataset is not None:
++        lst.append(f"dataset:{cfg.dataset.repo_id}")
++    if cfg.env is not None:
++        lst.append(f"env:{cfg.env.type}")
++    if truncate_tags:
++        lst = [_maybe_truncate(tag) for tag in lst]
++    return lst if return_list else "-".join(lst)
++
++
++def get_wandb_run_id_from_filesystem(log_dir: Path) -> str:
++    # Get the WandB run ID.
++    paths = glob(str(log_dir / "wandb/latest-run/run-*"))
++    if len(paths) != 1:
++        raise RuntimeError("Couldn't get the previous WandB run ID for run resumption.")
++    match = re.search(r"run-([^\.]+).wandb", paths[0].split("/")[-1])
++    if match is None:
++        raise RuntimeError("Couldn't get the previous WandB run ID for run resumption.")
++    wandb_run_id = match.groups(0)[0]
++    return wandb_run_id
++
++
++def get_safe_wandb_artifact_name(name: str):
++    """WandB artifacts don't accept ":" or "/" in their name."""
++    return name.replace(":", "_").replace("/", "_")
++
++
++class WandBLogger:
++    """A helper class to log object using wandb."""
++
++    def __init__(self, cfg: TrainPipelineConfig):
++        self.cfg = cfg.wandb
++        self.log_dir = cfg.output_dir
++        self.job_name = cfg.job_name
++        self.env_fps = cfg.env.fps if cfg.env else None
++        self._group = cfg_to_group(cfg)
++
++        # Set up WandB.
++        os.environ["WANDB_SILENT"] = "True"
++        import wandb
++
++        wandb_run_id = (
++            cfg.wandb.run_id
++            if cfg.wandb.run_id
++            else get_wandb_run_id_from_filesystem(self.log_dir)
++            if cfg.resume
++            else None
++        )
++        wandb.init(
++            id=wandb_run_id,
++            project=self.cfg.project,
++            entity=self.cfg.entity,
++            name=self.job_name,
++            notes=self.cfg.notes,
++            tags=cfg_to_group(cfg, return_list=True, truncate_tags=True),
++            dir=self.log_dir,
++            config=cfg.to_dict(),
++            # TODO(rcadene): try set to True
++            save_code=False,
++            # TODO(rcadene): split train and eval, and run async eval with job_type="eval"
++            job_type="train_eval",
++            resume="must" if cfg.resume else None,
++            mode=self.cfg.mode if self.cfg.mode in ["online", "offline", "disabled"] else "online",
++        )
++        run_id = wandb.run.id
++        # NOTE: We will override the cfg.wandb.run_id with the wandb run id.
++        # This is because we want to be able to resume the run from the wandb run id.
++        cfg.wandb.run_id = run_id
++        # Handle custom step key for rl asynchronous training.
++        self._wandb_custom_step_key: set[str] | None = None
++        logging.info(colored("Logs will be synced with wandb.", "blue", attrs=["bold"]))
++        logging.info(f"Track this run --> {colored(wandb.run.get_url(), 'yellow', attrs=['bold'])}")
++        self._wandb = wandb
++
++    def log_policy(self, checkpoint_dir: Path):
++        """Checkpoints the policy to wandb."""
++        if self.cfg.disable_artifact:
++            return
++
++        step_id = checkpoint_dir.name
++        artifact_name = f"{self._group}-{step_id}"
++        artifact_name = get_safe_wandb_artifact_name(artifact_name)
++        artifact = self._wandb.Artifact(artifact_name, type="model")
++        pretrained_model_dir = checkpoint_dir / PRETRAINED_MODEL_DIR
++
++        # Check if this is a PEFT model (has adapter files instead of model.safetensors)
++        adapter_model_file = pretrained_model_dir / "adapter_model.safetensors"
++        standard_model_file = pretrained_model_dir / SAFETENSORS_SINGLE_FILE
++
++        if adapter_model_file.exists():
++            # PEFT model: add adapter files and configs
++            artifact.add_file(adapter_model_file)
++            adapter_config_file = pretrained_model_dir / "adapter_config.json"
++            if adapter_config_file.exists():
++                artifact.add_file(adapter_config_file)
++            # Also add the policy config which is needed for loading
++            config_file = pretrained_model_dir / "config.json"
++            if config_file.exists():
++                artifact.add_file(config_file)
++        elif standard_model_file.exists():
++            # Standard model: add the single safetensors file
++            artifact.add_file(standard_model_file)
++        else:
++            logging.warning(
++                f"No {SAFETENSORS_SINGLE_FILE} or adapter_model.safetensors found in {pretrained_model_dir}. "
++                "Skipping model artifact upload to WandB."
++            )
++            return
++
++        self._wandb.log_artifact(artifact)
++
++    def log_dict(
++        self, d: dict, step: int | None = None, mode: str = "train", custom_step_key: str | None = None
++    ):
++        if mode not in {"train", "eval"}:
++            raise ValueError(mode)
++        if step is None and custom_step_key is None:
++            raise ValueError("Either step or custom_step_key must be provided.")
++
++        # NOTE: This is not simple. Wandb step must always monotonically increase and it
++        # increases with each wandb.log call, but in the case of asynchronous RL for example,
++        # multiple time steps is possible. For example, the interaction step with the environment,
++        # the training step, the evaluation step, etc. So we need to define a custom step key
++        # to log the correct step for each metric.
++        if custom_step_key is not None:
++            if self._wandb_custom_step_key is None:
++                self._wandb_custom_step_key = set()
++            new_custom_key = f"{mode}/{custom_step_key}"
++            if new_custom_key not in self._wandb_custom_step_key:
++                self._wandb_custom_step_key.add(new_custom_key)
++                self._wandb.define_metric(new_custom_key, hidden=True)
++
++        for k, v in d.items():
++            if not isinstance(v, (int | float | str)):
++                logging.warning(
++                    f'WandB logging of key "{k}" was ignored as its type "{type(v)}" is not handled by this wrapper.'
++                )
++                continue
++
++            # Do not log the custom step key itself.
++            if self._wandb_custom_step_key is not None and k in self._wandb_custom_step_key:
++                continue
++
++            if custom_step_key is not None:
++                value_custom_step = d[custom_step_key]
++                data = {f"{mode}/{k}": v, f"{mode}/{custom_step_key}": value_custom_step}
++                self._wandb.log(data)
++                continue
++
++            self._wandb.log(data={f"{mode}/{k}": v}, step=step)
++
++    def log_video(self, video_path: str, step: int, mode: str = "train"):
++        if mode not in {"train", "eval"}:
++            raise ValueError(mode)
++
++        wandb_video = self._wandb.Video(video_path, fps=self.env_fps, format="mp4")
++        self._wandb.log({f"{mode}/video": wandb_video}, step=step)
++
++    def finish(self):
++        self._wandb.finish()
+diff --git a/src/lerobot/utils/utils.py b/src/lerobot/utils/utils.py
+index 0a76a46..32352dd 100644
+--- a/src/lerobot/utils/utils.py
++++ b/src/lerobot/utils/utils.py
+@@ -17,6 +17,7 @@ from __future__ import annotations
+ 
+ import logging
+ import os
++import shutil
+ import platform
+ import select
+ import subprocess
+@@ -113,16 +114,73 @@ def format_big_number(num, precision=0):
+     return num
+ 
+ 
+-def say(text: str, blocking: bool = False) -> None:
++def _tts_rate_from_env(default: int = 0) -> int:
++    try:
++        return max(-100, min(100, int(os.environ.get("LEROBOT_TTS_RATE", str(default)))))
++    except ValueError:
++        return default
++
++def say(text: str, blocking: bool = False):
+     system = platform.system()
+ 
+     if system == "Darwin":
+         cmd = ["say", text]
+ 
+     elif system == "Linux":
+-        cmd = ["spd-say", text]
+-        if blocking:
+-            cmd.append("--wait")
++        engine = os.environ.get("LEROBOT_TTS_ENGINE", "spd-say").strip().lower() or "spd-say"
++        voice = os.environ.get("LEROBOT_TTS_VOICE", "").strip()
++        rate = _tts_rate_from_env(0)
++
++        if engine == "piper":
++            atr_root = Path(os.environ.get("ATR_REPO_ROOT", "/home/jin/autonomous_researcher")).expanduser()
++            piper_python = os.environ.get("LEROBOT_TTS_PIPER_PYTHON") or str(atr_root / ".venv" / "bin" / "python")
++            piper_script = os.environ.get("LEROBOT_TTS_PIPER_SCRIPT") or str(atr_root / "tools" / "tts" / "atr_piper_say.py")
++            piper_bin = os.environ.get("LEROBOT_TTS_PIPER_BIN") or str(atr_root / ".venv" / "bin" / "piper")
++            piper_model = os.environ.get("LEROBOT_TTS_PIPER_MODEL") or str(
++                atr_root / "models" / "tts" / "piper" / "en_US-lessac-medium" / "en_US-lessac-medium.onnx"
++            )
++            piper_config = os.environ.get("LEROBOT_TTS_PIPER_CONFIG") or f"{piper_model}.json"
++            piper_player = os.environ.get("LEROBOT_TTS_PIPER_PLAYER", "").strip()
++            executable = piper_python if Path(piper_python).expanduser().exists() else (shutil.which("python3") or sys.executable)
++            cmd = [
++                executable,
++                piper_script,
++                "--rate",
++                str(rate),
++                "--model",
++                piper_model,
++                "--config",
++                piper_config,
++                "--piper-bin",
++                piper_bin,
++            ]
++            if piper_player:
++                cmd.extend(["--player", piper_player])
++            cmd.append(text)
++        elif engine in {"spd-say", "speech-dispatcher"} or engine not in {"espeak", "espeak-ng"}:
++            executable = shutil.which("spd-say") or "spd-say"
++            cmd = [executable, "--rate", str(rate)]
++            if voice:
++                cmd.extend(["--voice", voice])
++            if blocking:
++                cmd.append("--wait")
++            cmd.append(text)
++        else:
++            executable = shutil.which(engine) or shutil.which("spd-say") or "spd-say"
++            if Path(executable).name == "spd-say":
++                cmd = [executable, "--rate", str(rate)]
++                if voice:
++                    cmd.extend(["--voice", voice])
++                if blocking:
++                    cmd.append("--wait")
++                cmd.append(text)
++            else:
++                # espeak/espeak-ng use words-per-minute, so map Speech Dispatcher -100..100 to a safe WPM range.
++                wpm = max(80, min(450, 175 + rate))
++                cmd = [executable, "-s", str(wpm)]
++                if voice:
++                    cmd.extend(["-v", voice])
++                cmd.append(text)
+ 
+     elif system == "Windows":
+         cmd = [
+@@ -135,16 +193,10 @@ def say(text: str, blocking: bool = False) -> None:
+     else:
+         raise RuntimeError("Unsupported operating system for text-to-speech.")
+ 
+-    try:
+-        if blocking:
+-            subprocess.run(cmd, check=True, timeout=5)
+-        else:
+-            creationflags = 0
+-            if sys.platform == "win32":
+-                creationflags = subprocess.CREATE_NO_WINDOW
+-            subprocess.Popen(cmd, creationflags=creationflags)
+-    except (FileNotFoundError, subprocess.TimeoutExpired) as e:
+-        logging.warning("Text-to-speech command failed: %s | Error: %s", cmd, e)
++    if blocking:
++        subprocess.run(cmd, check=True)
++    else:
++        subprocess.Popen(cmd, creationflags=subprocess.CREATE_NO_WINDOW if system == "Windows" else 0)
+ 
+ 
+ def log_say(text: str, play_sounds: bool = True, blocking: bool = False):
+diff --git a/tests/ax4lab/test_atr_source_fidelity.py b/tests/ax4lab/test_atr_source_fidelity.py
+new file mode 100644
+index 0000000..12524e1
+--- /dev/null
++++ b/tests/ax4lab/test_atr_source_fidelity.py
+@@ -0,0 +1,136 @@
++import json
++
++import datasets
++import numpy as np
++import PIL.Image
++import torch
++
++from lerobot.datasets.ax4lab_adapter import (
++    _atr_load_isaac_augmentation_rows,
++    _atr_load_isaac_rgbd_source_rows,
++    _atr_robot_state_sequence_to_tensor,
++)
++
++
++def test_atr_isaac_rows_carry_source_fidelity_weights(tmp_path, monkeypatch):
++    dataset_root = tmp_path / "dataset"
++    aug_dir = dataset_root / "sidecar" / "isaac_augmentation" / "latest"
++    rgbd_dir = dataset_root / "sidecar" / "isaac_rgbd" / "episode_000" / "attempt_fidelity"
++    aug_dir.mkdir(parents=True)
++    rgbd_dir.mkdir(parents=True)
++    rgb_path = aug_dir / "rgb.png"
++    depth_path = aug_dir / "depth.png"
++    PIL.Image.fromarray(np.full((3, 3, 3), 127, dtype=np.uint8), mode="RGB").save(rgb_path)
++    PIL.Image.fromarray(np.full((3, 3), 1000, dtype=np.uint16)).save(depth_path)
++    (aug_dir / "manifest.jsonl").write_text(
++        json.dumps(
++            {
++                "schema": "atr.isaac_data_augmentation.variant.v1",
++                "variant_id": "aug_fidelity",
++                "qa_ok": True,
++                "source": {"episode_index": 0, "frame_index": 0},
++                "image_outputs": {"top": {"rgb_path": str(rgb_path), "depth_path": str(depth_path)}},
++            }
++        )
++        + "\n",
++        encoding="utf-8",
++    )
++    (rgbd_dir / "manifest.jsonl").write_text(
++        json.dumps(
++            {
++                "schema": "atr.isaac_rgbd.render_manifest.v1",
++                "status": "rendered",
++                "attempt_id": "attempt_fidelity",
++                "episode_index": 0,
++                "frame_index": 0,
++                "cameras": ["top"],
++                "files": [
++                    {"camera": "top", "kind": "rgb", "path": str(rgb_path)},
++                    {"camera": "top", "kind": "depth", "path": str(depth_path)},
++                ],
++            }
++        )
++        + "\n",
++        encoding="utf-8",
++    )
++    hf_dataset = datasets.Dataset.from_list([{"episode_index": 0, "frame_index": 0, "index": 0}])
++    features = {
++        "observation.images.top": {"dtype": "video", "shape": [3, 3, 3]},
++        "observation.images.top_depth": {"dtype": "video", "shape": [3, 3, 3]},
++    }
++    monkeypatch.setenv("ATR_LEROBOT_ISAAC_AUGMENTATION_ADAPTER", "1")
++    monkeypatch.setenv("ATR_LEROBOT_ISAAC_AUGMENTATION_MANIFEST", str(aug_dir / "manifest.jsonl"))
++    monkeypatch.setenv("ATR_LEROBOT_ISAAC_RGBD_SOURCE_ADAPTER", "1")
++    monkeypatch.setenv("ATR_LEROBOT_ISAAC_RGBD_SOURCE_ROOT", str(dataset_root / "sidecar" / "isaac_rgbd"))
++    monkeypatch.setenv("ATR_LEROBOT_FIDELITY_WEIGHTING_ENABLED", "1")
++    monkeypatch.setenv("ATR_LEROBOT_FIDELITY_ISAAC_RGBD_WEIGHT", "0.45")
++    monkeypatch.setenv("ATR_LEROBOT_FIDELITY_ISAAC_AUGMENTATION_WEIGHT", "0.25")
++
++    rgbd_loaded = _atr_load_isaac_rgbd_source_rows(dataset_root, hf_dataset, features)
++    aug_loaded = _atr_load_isaac_augmentation_rows(dataset_root, hf_dataset, features)
++
++    assert rgbd_loaded[0]["source_kind"] == "isaac_rgbd"
++    assert rgbd_loaded[0]["fidelity_weight"] == 0.45
++    assert aug_loaded[0]["source_kind"] == "isaac_augmentation"
++    assert aug_loaded[0]["fidelity_weight"] == 0.25
++
++
++def test_atr_train_source_fidelity_scales_scalar_loss():
++    from lerobot.scripts.lerobot_train import (
++        _atr_apply_per_sample_source_fidelity_loss,
++        _atr_apply_source_fidelity_loss,
++    )
++
++    output_dict = {}
++    loss = _atr_apply_source_fidelity_loss(
++        torch.tensor(10.0),
++        {"atr.source_fidelity_weight": torch.tensor([1.0, 0.5])},
++        output_dict,
++    )
++
++    assert torch.allclose(loss, torch.tensor(7.5))
++    assert output_dict["atr_source_fidelity_mean_weight"] == 0.75
++
++    per_sample_output = {}
++    per_sample_loss = _atr_apply_per_sample_source_fidelity_loss(
++        torch.tensor([10.0, 20.0]),
++        {"atr.source_fidelity_weight": torch.tensor([1.0, 0.5])},
++        per_sample_output,
++    )
++
++    assert torch.allclose(per_sample_loss, torch.tensor(10.0))
++    assert per_sample_output["atr_source_fidelity_mean_weight"] == 0.75
++
++
++def test_atr_isaac_lab_robot_state_sequence_preserves_lerobot_shapes():
++    robot_state = np.array(
++        [
++            [1.0, 2.0, 3.0],
++            [4.0, 5.0, 6.0],
++            [7.0, 8.0, 9.0],
++        ],
++        dtype=np.float32,
++    )
++
++    action_target = torch.zeros((5, 2), dtype=torch.float32)
++    action = _atr_robot_state_sequence_to_tensor(robot_state, [0, 1, 2, 3, 4], action_target)
++
++    assert action.shape == action_target.shape
++    assert torch.allclose(
++        action,
++        torch.tensor(
++            [
++                [1.0, 2.0],
++                [4.0, 5.0],
++                [7.0, 8.0],
++                [7.0, 8.0],
++                [7.0, 8.0],
++            ]
++        ),
++    )
++
++    state_target = torch.zeros((1, 2), dtype=torch.float32)
++    state = _atr_robot_state_sequence_to_tensor(robot_state, [1], state_target)
++
++    assert state.shape == state_target.shape
++    assert torch.allclose(state, torch.tensor([[4.0, 5.0]]))
+diff --git a/tests/ax4lab/test_dataset_roundtrip.py b/tests/ax4lab/test_dataset_roundtrip.py
+new file mode 100644
+index 0000000..2d8a236
+--- /dev/null
++++ b/tests/ax4lab/test_dataset_roundtrip.py
+@@ -0,0 +1,36 @@
++"""Keep recorded RGB/Z16 pairs and batched training reads on the same frame."""
++import numpy as np
++import torch
++from lerobot.datasets.lerobot_dataset import LeRobotDataset
++
++
++def test_recorded_sidecar_and_batched_training_roundtrip(tmp_path, monkeypatch):
++    root = tmp_path / 'dataset'
++    sidecar = root / 'sidecar/depth_raw'
++    monkeypatch.setenv('ATR_LEROBOT_RAW_DEPTH_DIR', str(sidecar))
++    features = {
++        'observation.state': {'dtype': 'float32', 'shape': (1,), 'names': ['joint']},
++        'action': {'dtype': 'float32', 'shape': (1,), 'names': ['joint']},
++        'observation.images.top': {'dtype': 'image', 'shape': (4, 5, 3), 'names': ['height', 'width', 'channels']},
++        'observation.images.top_depth': {'dtype': 'image', 'shape': (4, 5, 3), 'names': ['height', 'width', 'channels']},
++    }
++    ds = LeRobotDataset.create('local/rgbd', fps=10, root=root, features=features, use_videos=False)
++    for idx in range(2):
++        ds.add_frame({
++            'observation.state': np.array([idx], dtype=np.float32),
++            'action': np.array([idx], dtype=np.float32),
++            'observation.images.top': np.zeros((4, 5, 3), dtype=np.uint8),
++            'observation.images.top_depth': np.zeros((4, 5, 3), dtype=np.uint8),
++            'task': 'roundtrip',
++            '__atr_raw_depth_sidecar__': {'top': {'depth': np.full((4, 5), 1000, dtype=np.uint16),
++                'depth_scale_m_per_unit': 0.001, 'depth_clip_range_mm': (0, 2000)}},
++        })
++    ds.save_episode(); ds.finalize()
++    assert (sidecar / 'top/episode_000000/frame_000001.png').is_file()
++    monkeypatch.setenv('ATR_LEROBOT_RAW_DEPTH_ADAPTER', '1')
++    monkeypatch.setenv('ATR_LEROBOT_FIDELITY_WEIGHTING_ENABLED', '1')
++    read = LeRobotDataset('local/rgbd', root=root)
++    batch = read.__getitems__([1, 0])
++    assert len(read) == 2 and int(batch[0]['index']) == 1
++    assert all(torch.allclose(row['observation.images.top_depth'], torch.full((3, 4, 5), 0.5)) for row in batch)
++    assert batch[0]['atr.source'] == 'real_original'
+diff --git a/tests/ax4lab/test_omx_follower_realsense_depth.py b/tests/ax4lab/test_omx_follower_realsense_depth.py
+new file mode 100644
+index 0000000..441b063
+--- /dev/null
++++ b/tests/ax4lab/test_omx_follower_realsense_depth.py
+@@ -0,0 +1,164 @@
++import json
++
++import numpy as np
++
++from lerobot.robots.omx_follower.omx_follower import OmxFollower
++
++
++class _FakeBus:
++    is_connected = True
++    motors = {
++        "shoulder_pan": object(),
++        "shoulder_lift": object(),
++        "elbow_flex": object(),
++        "wrist_flex": object(),
++        "wrist_roll": object(),
++        "gripper": object(),
++    }
++
++    def sync_read(self, _key):
++        return {name: 0.0 for name in self.motors}
++
++
++class _FakeCameraConfig:
++    width = 640
++    height = 480
++    use_depth = True
++    depth_scale_m_per_unit = 0.001
++    depth_clip_min_mm = 0.0
++    depth_clip_max_mm = 2000.0
++
++
++class _FakeD405CameraConfig:
++    width = 640
++    height = 480
++    use_depth = True
++    depth_scale_m_per_unit = 0.0001
++    depth_clip_min_mm = 50.0
++    depth_clip_max_mm = 150.0
++
++
++class _FakeCamera:
++    is_connected = True
++
++    def async_read_color_depth(self):
++        color = np.full((480, 640, 3), 16, dtype=np.uint8)
++        depth_mm = np.full((480, 640), 1000, dtype=np.uint16)
++        return color, depth_mm
++
++
++def _fake_follower() -> OmxFollower:
++    follower = OmxFollower.__new__(OmxFollower)
++    follower.id = "test-omx"
++    follower.bus = _FakeBus()
++    follower.config = type("Config", (), {"cameras": {"top": _FakeCameraConfig()}})()
++    follower.cameras = {"top": _FakeCamera()}
++    return follower
++
++
++def _fake_multi_camera_follower() -> OmxFollower:
++    follower = OmxFollower.__new__(OmxFollower)
++    follower.id = "test-omx"
++    follower.bus = _FakeBus()
++    follower.config = type(
++        "Config",
++        (),
++        {"cameras": {"top": _FakeCameraConfig(), "wrist": _FakeD405CameraConfig()}},
++    )()
++    follower.cameras = {"top": _FakeCamera(), "wrist": _FakeCamera()}
++    return follower
++
++
++def test_omx_follower_exposes_realsense_depth_as_visual_feature():
++    follower = _fake_follower()
++
++    features = follower.observation_features
++
++    assert features["top"] == (480, 640, 3)
++    assert features["top_depth"] == (480, 640, 3)
++
++
++def test_omx_follower_returns_depth_visual_frame_for_realsense_camera():
++    follower = _fake_follower()
++
++    observation = follower.get_observation()
++
++    assert observation["top"].shape == (480, 640, 3)
++    assert observation["top_depth"].shape == (480, 640, 3)
++    assert observation["top_depth"].dtype == np.uint8
++    assert observation["top_depth"].min() > 0
++
++
++def test_omx_follower_stages_raw_uint16_depth_sidecar_payload_without_writing(tmp_path, monkeypatch):
++    follower = _fake_follower()
++    monkeypatch.setenv("ATR_LEROBOT_RAW_DEPTH_DIR", str(tmp_path))
++    monkeypatch.setenv("ATR_LEROBOT_RAW_DEPTH_CAMERA_KEYS", "top")
++    monkeypatch.setenv("ATR_LEROBOT_RAW_DEPTH_FORMAT", "png16")
++
++    observation = follower.get_observation()
++
++    assert not list(tmp_path.glob("**/frame_*.png"))
++    payload = observation["__atr_raw_depth_sidecar__"]
++    assert sorted(payload) == ["top"]
++    depth = payload["top"]["depth"]
++    assert depth.shape == (480, 640)
++    assert depth.dtype == np.uint16
++    assert int(depth[0, 0]) == 1000
++    assert payload["top"]["depth_scale_m_per_unit"] == 0.001
++    assert payload["top"]["depth_clip_range_mm"] == (0.0, 2000.0)
++
++
++def test_omx_follower_depth_visual_respects_configured_clip_range(monkeypatch):
++    monkeypatch.setenv("ATR_LEROBOT_DEPTH_CLIP_MIN_MM", "500")
++    monkeypatch.setenv("ATR_LEROBOT_DEPTH_CLIP_MAX_MM", "1500")
++
++    depth_rgb = OmxFollower._depth_map_to_uint8_rgb(np.full((4, 4), 750, dtype=np.uint16))
++
++    assert int(depth_rgb[0, 0, 0]) == 64
++
++
++def test_omx_follower_raw_depth_sidecar_writes_transform_manifest(tmp_path, monkeypatch):
++    follower = _fake_follower()
++    monkeypatch.setenv("ATR_LEROBOT_RAW_DEPTH_DIR", str(tmp_path))
++    monkeypatch.setenv("ATR_LEROBOT_RAW_DEPTH_CAMERA_KEYS", "top")
++    monkeypatch.setenv("ATR_LEROBOT_RAW_DEPTH_FORMAT", "png16")
++    monkeypatch.setenv("ATR_LEROBOT_DEPTH_ALIGNED_TO", "color")
++    monkeypatch.setenv("ATR_LEROBOT_DEPTH_SCALE_M_PER_UNIT", "0.001")
++    monkeypatch.setenv("ATR_LEROBOT_DEPTH_CLIP_MIN_MM", "0.0")
++    monkeypatch.setenv("ATR_LEROBOT_DEPTH_CLIP_MAX_MM", "2000.0")
++
++    observation = follower.get_observation()
++
++    assert not (tmp_path / "transform_manifest.json").exists()
++    payload = observation["__atr_raw_depth_sidecar__"]
++    assert payload["top"]["depth_scale_m_per_unit"] == 0.001
++    assert payload["top"]["depth_clip_range_mm"] == (0.0, 2000.0)
++
++
++def test_omx_follower_raw_depth_sidecar_records_camera_specific_depth_scales(tmp_path, monkeypatch):
++    follower = _fake_multi_camera_follower()
++    monkeypatch.setenv("ATR_LEROBOT_RAW_DEPTH_DIR", str(tmp_path))
++    monkeypatch.setenv("ATR_LEROBOT_RAW_DEPTH_CAMERA_KEYS", "top,wrist")
++    monkeypatch.setenv("ATR_LEROBOT_RAW_DEPTH_FORMAT", "png16")
++    monkeypatch.setenv("ATR_LEROBOT_DEPTH_SCALE_M_PER_UNIT", "0.001")
++
++    observation = follower.get_observation()
++
++    payload = observation["__atr_raw_depth_sidecar__"]
++    assert payload["top"]["depth_scale_m_per_unit"] == 0.001
++    assert payload["wrist"]["depth_scale_m_per_unit"] == 0.0001
++
++
++def test_omx_follower_depth_visual_and_manifest_use_camera_specific_clip_ranges(tmp_path, monkeypatch):
++    follower = _fake_multi_camera_follower()
++    monkeypatch.setenv("ATR_LEROBOT_RAW_DEPTH_DIR", str(tmp_path))
++    monkeypatch.setenv("ATR_LEROBOT_RAW_DEPTH_CAMERA_KEYS", "top,wrist")
++    monkeypatch.setenv("ATR_LEROBOT_RAW_DEPTH_FORMAT", "png16")
++    monkeypatch.setenv("ATR_LEROBOT_DEPTH_SCALE_M_PER_UNIT", "0.001")
++
++    observation = follower.get_observation()
++
++    payload = observation["__atr_raw_depth_sidecar__"]
++    assert payload["wrist"]["depth_clip_range_mm"] == (50.0, 150.0)
++    assert int(observation["top_depth"][0, 0, 0]) == 128
++    assert int(observation["wrist_depth"][0, 0, 0]) == 128
+diff --git a/tests/cameras/test_realsense_dds.py b/tests/cameras/test_realsense_dds.py
+new file mode 100644
+index 0000000..a14bc7b
+--- /dev/null
++++ b/tests/cameras/test_realsense_dds.py
+@@ -0,0 +1,55 @@
++"""Opt-in network discovery without requiring connected hardware."""
++
++import os
++import unittest
++from unittest.mock import MagicMock, patch
++
++from lerobot.cameras.realsense import camera_realsense as cameras
++
++
++class DDSContextTest(unittest.TestCase):
++    def test_discovery_accepts_network_camera_without_usb_descriptor(self):
++        device = MagicMock()
++        usb_field = cameras.rs.camera_info.usb_type_descriptor
++        device.supports.side_effect = lambda field: field != usb_field
++
++        def info(field):
++            if field == usb_field:
++                raise RuntimeError("USB descriptor is unsupported")
++            return "network-camera"
++
++        device.get_info.side_effect = info
++        device.query_sensors.return_value = []
++        with patch.object(cameras, "_create_rs_context") as context:
++            context.return_value.query_devices.return_value = [device]
++            found = cameras.RealSenseCamera.find_cameras()
++        self.assertEqual(found[0]["usb_type_descriptor"], "")
++
++    def test_default_context_is_unchanged(self):
++        with patch.dict(os.environ, {}, clear=True), patch.object(cameras, "rs") as sdk:
++            cameras._create_rs_context()
++            sdk.context.assert_called_once_with()
++
++    def test_dds_context_uses_validated_interface_and_is_shared(self):
++        with (
++            patch.dict(os.environ, {"LEROBOT_REALSENSE_DDS_IP": "192.168.11.70"}),
++            patch.object(cameras, "rs") as sdk,
++        ):
++            first = cameras._create_rs_context()
++            self.assertIs(first, cameras._create_rs_context())
++            sdk.context.assert_called_once_with(
++                {"dds": {"enabled": True, "udp": {"whitelist": ["192.168.11.70"]}}}
++            )
++
++    def test_invalid_interface_fails_before_sdk(self):
++        with (
++            patch.dict(os.environ, {"LEROBOT_REALSENSE_DDS_IP": "not-an-ip"}),
++            patch.object(cameras, "rs") as sdk,
++        ):
++            with self.assertRaises(ValueError):
++                cameras._create_rs_context()
++            sdk.context.assert_not_called()
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tests/cameras/test_realsense_depth_units.py b/tests/cameras/test_realsense_depth_units.py
+new file mode 100644
+index 0000000..49a4ebe
+--- /dev/null
++++ b/tests/cameras/test_realsense_depth_units.py
+@@ -0,0 +1,115 @@
++"""Metric depth and range filtering at the SDK → LeRobot boundary."""
++
++from threading import Event
++from types import SimpleNamespace
++
++import numpy as np
++import pytest
++
++pytest.importorskip("pyrealsense2")
++
++from lerobot.cameras.realsense import RealSenseCamera, RealSenseCameraConfig
++from lerobot.configs import infer_depth_unit
++from lerobot.utils.errors import DeviceNotConnectedError
++
++
++def publish_depth(monkeypatch, raw, scale, **config):
++    """Run the real acquisition loop with one SDK frame and then unplug."""
++    camera = RealSenseCamera(
++        RealSenseCameraConfig(
++            serial_number_or_name="042",
++            use_rgb=False,
++            use_depth=True,
++            width=raw.shape[1],
++            height=raw.shape[0],
++            fps=30,
++            **config,
++        )
++    )
++    camera.stop_event = Event()
++    depth = SimpleNamespace(get_data=lambda: raw, get_units=lambda: scale)
++    frames = iter([SimpleNamespace(get_depth_frame=lambda: depth)])
++
++    def read_hardware():
++        try:
++            return next(frames)
++        except StopIteration:
++            raise DeviceNotConnectedError("test unplug") from None
++
++    monkeypatch.setattr(camera, "_read_from_hardware", read_hardware)
++    camera._read_loop()
++    return camera.latest_depth_frame
++
++
++@pytest.mark.parametrize("raw,scale", [([0, 2000, 5000], 0.0001), ([0, 200, 500], 0.001)])
++def test_camera_scales_produce_same_metric_distance(monkeypatch, raw, scale):
++    source = np.array([raw], dtype=np.uint16)
++    result = publish_depth(monkeypatch, source, scale)
++    assert result.dtype == np.float32
++    assert infer_depth_unit(result.dtype) == "m"
++    np.testing.assert_allclose(result, [[[0], [0.2], [0.5]]], atol=1e-7)
++    np.testing.assert_array_equal(source, [raw])
++
++
++def test_d405_keeps_submillimeter_values_without_range(monkeypatch):
++    result = publish_depth(monkeypatch, np.array([[2001, 6000]], np.uint16), 0.0001)
++    np.testing.assert_allclose(result, [[[0.2001], [0.6]]], atol=1e-7)
++
++
++@pytest.mark.parametrize(
++    "raw,scale,limits,want",
++    [
++        (
++            [0, 699, 700, 2001, 5000, 5001],
++            9.999999747378752e-5,
++            {"depth_min_m": 0.07, "depth_max_m": 0.5},
++            [0, 0, 0.07, 0.2001, 0.5, 0],
++        ),
++        (
++            [0, 499, 500, 1000, 1500, 1501],
++            0.0010000000474974513,
++            {"depth_min_m": 0.5, "depth_max_m": 1.5},
++            [0, 0, 0.5, 1, 1.5, 0],
++        ),
++        ([0, 499, 500, 2000], 0.001, {"depth_min_m": 0.5}, [0, 0, 0.5, 2]),
++        ([0, 100, 500, 501], 0.001, {"depth_max_m": 0.5}, [0, 0.1, 0.5, 0]),
++    ],
++)
++def test_range_keeps_endpoints_and_invalidates_outliers(monkeypatch, raw, scale, limits, want):
++    source = np.array([raw], np.uint16)
++    result = publish_depth(monkeypatch, source, scale, **limits)
++    np.testing.assert_allclose(result, np.array(want)[None, :, None], atol=1e-7)
++    np.testing.assert_array_equal(source, [raw])
++
++
++@pytest.mark.parametrize(
++    "limits",
++    [
++        {"depth_min_m": -0.1},
++        {"depth_max_m": 0},
++        {"depth_min_m": float("nan")},
++        {"depth_max_m": float("inf")},
++        {"depth_min_m": 1, "depth_max_m": 0.5},
++        {"depth_min_m": 0.5, "depth_max_m": 0.5},
++    ],
++)
++def test_invalid_ranges_rejected_before_connect(limits):
++    with pytest.raises(ValueError):
++        RealSenseCameraConfig(serial_number_or_name="042", use_depth=True, **limits)
++
++
++def test_range_requires_depth_stream():
++    with pytest.raises(ValueError, match="use_depth"):
++        RealSenseCameraConfig(serial_number_or_name="042", depth_min_m=0.5)
++
++
++def test_metric_depth_survives_image_storage(monkeypatch, tmp_path):
++    from lerobot.datasets.image_writer import write_image
++    from lerobot.datasets.io_utils import load_image_as_numpy
++
++    result = publish_depth(monkeypatch, np.array([[0, 2001, 5000]] * 2, np.uint16), 0.0001)
++    path = tmp_path / "depth.tiff"
++    write_image(result, path)
++    loaded = load_image_as_numpy(path, channel_first=False)
++    assert loaded.dtype == np.float32
++    np.testing.assert_allclose(loaded, [[0, 0.2001, 0.5]] * 2, atol=1e-7)
+diff --git a/tests/robots/test_rebot_b601_follower.py b/tests/robots/test_rebot_b601_follower.py
+index d722bbb..d5b0ebb 100644
+--- a/tests/robots/test_rebot_b601_follower.py
++++ b/tests/robots/test_rebot_b601_follower.py
+@@ -225,7 +225,7 @@ def test_rs_defaults_are_selected():
+     assert config.mit_kp == RS_PROFILE.mit_kp
+     assert config.joint_limits == {
+         "shoulder_pan": (-145.0, 145.0),
+-        "shoulder_lift": (-170.0, 0.0),
++        "shoulder_lift": (-200.0, 0.0),
+         "elbow_flex": (-200.0, 0.0),
+         "wrist_flex": (-90.0, 80.0),
+         "wrist_yaw": (-90.0, 90.0),
+@@ -397,6 +397,21 @@ def test_rs_asymmetric_joint_limits_use_public_coordinates(
+         assert motor_position == pytest.approx(expected_motor_position)
+ 
+ 
++def test_rs_shoulder_follows_through_former_limit_and_back():
++    with _connected(MotorFamily.RS) as robot:
++        for requested, expected in [
++            (-100, -100),
++            (-170, -170),
++            (-199.6, -199.6),
++            (-205, -200),
++            (-180.2, -180.2),
++        ]:
++            sent = robot.send_action({"shoulder_lift.pos": requested})
++            assert sent["shoulder_lift.pos"] == expected
++            motor_goal = robot.motors["shoulder_lift"].send_mit.call_args.args[0]
++            assert math.degrees(motor_goal) == pytest.approx(-expected)
++
++
+ def test_rs_calibration_converts_public_joint_limits_to_motor_coordinates():
+     with (
+         _connected(MotorFamily.RS) as robot,
+diff --git a/tests/scripts/test_b601_recording_times.py b/tests/scripts/test_b601_recording_times.py
+new file mode 100644
+index 0000000..d3fa238
+--- /dev/null
++++ b/tests/scripts/test_b601_recording_times.py
+@@ -0,0 +1,110 @@
++"""Validate B601 acquisition clocks and clipped action labels without any devices."""
++
++import time
++from types import SimpleNamespace
++
++import numpy as np
++import pyarrow.parquet as pq
++import pytest
++
++from lerobot.cameras.opencv.camera_opencv import OpenCVCamera
++from lerobot.cameras.realsense.camera_realsense import RealSenseCamera
++from lerobot.configs.dataset import DatasetRecordConfig
++from lerobot.robots.bi_rebot_b601_follower.bi_rebot_b601_follower import BiRebotB601Follower
++from lerobot.robots.rebot_b601_follower.rebot_b601_follower import RebotB601Follower
++from lerobot.scripts import lerobot_record as record_cli
++from tests.mocks.mock_robot import MockRobot, MockRobotConfig
++from tests.mocks.mock_teleop import MockTeleopConfig
++
++
++def test_two_wrists_are_distinct_and_rgbd_has_one_frameset_time():
++    import threading
++
++    def camera(value):
++        stamp = time.perf_counter()
++        packet = SimpleNamespace(
++            is_connected=True,
++            frame_lock=threading.Lock(),
++            thread=SimpleNamespace(is_alive=lambda: True),
++            latest_timestamp=stamp,
++            use_rgb=True,
++            use_depth=True,
++            latest_color_frame=np.full((2, 3, 3), value),
++            latest_depth_frame=np.full((2, 3, 1), value / 10),
++        )
++        packet.read_recording_frames = lambda: RealSenseCamera.read_recording_frames(packet)
++        return packet
++
++    def arm(cameras):
++        device = SimpleNamespace(is_connected=True, cameras=cameras, _present_pos=lambda: {"joint.pos": 2.0})
++        device.get_observation = lambda **kw: RebotB601Follower.get_observation(device, **kw)
++        return device
++
++    robot = SimpleNamespace(
++        is_connected=True,
++        _top_level_cam_keys={"front", "aux"},
++        left_arm=arm({"front": camera(1), "wrist": camera(2), "aux": camera(4)}),
++        right_arm=arm({"wrist": camera(3)}),
++    )
++    aux = robot.left_arm.cameras["aux"]
++    aux.latest_frame = aux.latest_color_frame
++    aux._latest_with_time = lambda age: OpenCVCamera._latest_with_time(aux, age)
++    aux.read_recording_frames = lambda: OpenCVCamera.read_recording_frames(aux)
++    robot._observation = lambda timed: BiRebotB601Follower._observation(robot, timed)
++    obs, stamps = BiRebotB601Follower.get_observation_with_times(robot)
++    assert set(stamps) == set(BiRebotB601Follower.recording_time_names.fget(robot))
++    assert np.all(obs["left_wrist_depth"] == 0.2) and np.all(obs["right_wrist_depth"] == 0.3)
++    assert np.all(obs["aux"] == 4) and "left_aux_depth" not in obs
++    assert stamps["camera.aux"] == aux.latest_timestamp
++    assert stamps["camera.left_wrist"] == robot.left_arm.cameras["wrist"].latest_timestamp
++    assert stamps["camera.right_wrist"] == robot.right_arm.cameras["wrist"].latest_timestamp
++    robot.left_arm.cameras["front"].latest_timestamp -= 1
++    with pytest.raises(TimeoutError, match="stale"):
++        BiRebotB601Follower.get_observation_with_times(robot)
++
++
++@pytest.mark.parametrize("legacy", [False, True])
++def test_record_and_resume_has_consistent_action_semantics(tmp_path, monkeypatch, legacy):
++    config = MockRobotConfig(n_motors=3, random_values=False, static_values=[1, 2, 3])
++    robot = MockRobot(config)
++    robot.recording_time_names = [] if legacy else ["state"]
++    robot.get_observation_with_times = lambda: (robot.get_observation(), {"state": time.perf_counter()})
++    robot.send_action = lambda action: {key: min(6.0, val) for key, val in action.items()}
++    monkeypatch.setattr(record_cli, "make_robot_from_config", lambda cfg: robot)
++    monkeypatch.setattr(
++        record_cli,
++        "init_keyboard_listener",
++        lambda **kwargs: (None, dict(exit_early=False, stop_recording=False, rerecord_episode=False)),
++    )
++    cfg = record_cli.RecordConfig(
++        robot=config,
++        teleop=MockTeleopConfig(n_motors=3, random_values=False, static_values=[9, 8, 7]),
++        dataset=DatasetRecordConfig(
++            repo_id="local/test",
++            no_stamp=True,
++            root=tmp_path / "ds",
++            single_task="mock timed recording",
++            num_episodes=1,
++            episode_time_s=0.12,
++            reset_time_s=0,
++            push_to_hub=False,
++        ),
++        play_sounds=False,
++    )
++
++    record_cli.record(cfg)
++    robot.recording_time_names = ["state"]
++    cfg.resume = True
++    record_cli.record(cfg)
++    rows = pq.read_table(cfg.dataset.root / "data")
++    assert set(rows["episode_index"].to_pylist()) == {0, 1}
++    if legacy:
++        assert "recording.source_time" not in rows.column_names
++        np.testing.assert_array_equal(np.unique(rows["action"].to_pylist(), axis=0), [[9, 8, 7]])
++    else:
++        np.testing.assert_array_equal(np.unique(rows["action"].to_pylist(), axis=0), [[6, 6, 6]])
++        np.testing.assert_array_equal(
++            np.unique(rows["recording.requested_action"].to_pylist(), axis=0), [[9, 8, 7]]
++        )
++        times = np.asarray(rows["recording.source_time"].to_pylist())
++        assert np.all(times[:, 0] <= times[:, 1]) and np.all(np.diff(times[:, 1]) > 0)
+diff --git a/tests/scripts/test_rebot_joint_trace.py b/tests/scripts/test_rebot_joint_trace.py
+new file mode 100644
+index 0000000..b132799
+--- /dev/null
++++ b/tests/scripts/test_rebot_joint_trace.py
+@@ -0,0 +1,100 @@
++from types import SimpleNamespace
++from unittest.mock import Mock, patch
++
++import pytest
++
++from lerobot.robots.bi_rebot_b601_follower import BiRebotB601Follower
++from lerobot.robots.rebot_b601_follower.motor_family import RS_PROFILE
++from lerobot.scripts import lerobot_teleoperate as cli
++from lerobot.teleoperators.rebot_102_leader import RebotArm102Leader, RebotArm102LeaderTeleopConfig
++
++
++def test_selected_joint_separates_leader_request_submission_and_earlier_feedback(monkeypatch, capsys):
++    key = "right_shoulder_lift.pos"
++    robot = Mock(spec=BiRebotB601Follower)
++    robot.name = "bi_rebot_b601_follower"
++    robot.action_features = {key: float}
++    arm = SimpleNamespace(
++        config=SimpleNamespace(joint_limits={"shoulder_lift": (-200.0, 0.0)}), profile=RS_PROFILE
++    )
++    robot.left_arm = robot.right_arm = arm
++    robot.get_observation.return_value = {key: -160.0}
++    robot.send_action.side_effect = lambda action: {key: max(-170.0, action[key])}
++    teleop = Mock(spec=cli.bi_rebot_102_leader.BiRebot102Leader)
++    teleop.right_arm = Mock()
++    teleop.right_arm.joint_sample.return_value = {
++        "servo_raw_deg": -179.8,
++        "servo_unwrapped_deg": 180.2,
++        "leader_unclipped_deg": -180.2,
++        "leader_fresh": 1,
++    }
++    teleop.get_action.side_effect = [{key: -199.6}, {key: -180.2}, KeyboardInterrupt()]
++    readings = []
++    monkeypatch.setattr(cli, "log_visualization_data", lambda _, **data: readings.append(data))
++    monkeypatch.setattr(cli.CycleTimer, "wait", lambda self: None)
++    # End startup after the first frame. Second frame has a non-identity processor
++    # and a follower-side cap, so every stage has a distinct, checkable value.
++    monkeypatch.setattr(cli.TeleopStartup, "accept_sent", lambda *args: True)
++    with pytest.raises(KeyboardInterrupt):
++        cli.teleop_loop(
++            teleop,
++            robot,
++            30,
++            lambda pair: pair[0],
++            lambda pair: {key: pair[0][key] - 1},
++            lambda obs: obs,
++            display_data=True,
++            trace_joint="right_shoulder_lift",
++        )
++    first, second = [data["observation"] for data in readings]
++    prefix = "trace.right_shoulder_lift."
++    assert first[prefix + "startup"] == 1
++    assert first[prefix + "requested_deg"] == -160.0
++    assert second[prefix + "startup"] == 0
++    assert second[prefix + "leader_deg"] == -180.2
++    assert second[prefix + "servo_raw_deg"] == -179.8
++    assert second[prefix + "requested_deg"] == -181.2
++    assert second[prefix + "sent_deg"] == -170
++    assert second[prefix + "feedback_pre_deg"] == -160
++    assert second[prefix + "sent_minus_requested_deg"] == pytest.approx(11.2)
++    assert second[prefix + "sent_native_rad"] == pytest.approx(2.9670597283903604)
++    assert readings[-1]["action"] == {key: -170}
++    assert robot.get_observation.call_count == 3
++    assert robot.send_action.call_count == 2
++    displayed = [line for line in capsys.readouterr().out.splitlines() if line.startswith(key)]
++    assert float(displayed[-1].split("|")[-1]) == -170.0
++
++
++@pytest.mark.parametrize(
++    "name,display", [("right_gripper", True), ("bad", True), ("left_shoulder_lift", False)]
++)
++def test_invalid_trace_rejected_during_config_parsing(name, display):
++    with pytest.raises(ValueError, match="trace_joint"):
++        cli.TeleoperateConfig(
++            SimpleNamespace(type="bi_rebot_102_leader"),
++            SimpleNamespace(type="bi_rebot_b601_follower"),
++            display_data=display,
++            trace_joint=name,
++        )
++
++
++def test_trace_preserves_servo_turn_and_reports_reused_sample(monkeypatch):
++    monkeypatch.setattr(
++        "lerobot.teleoperators.rebot_102_leader.rebot_102_leader.require_package", lambda *a, **kw: None
++    )
++    leader = RebotArm102Leader(RebotArm102LeaderTeleopConfig(port="/dev/null"))
++    leader.bus = Mock()
++    raw = dict.fromkeys(leader.motor_names, 0.0)
++    raw["shoulder_lift"] = -170.0
++    with patch.object(leader, "_read_raw_positions", return_value=raw):
++        assert leader.get_action()["shoulder_lift.pos"] == -190.0
++    sample = leader.joint_sample("shoulder_lift")
++    assert sample == {
++        "servo_raw_deg": -170.0,
++        "servo_unwrapped_deg": 190.0,
++        "leader_unclipped_deg": -190.0,
++        "leader_fresh": 1,
++    }
++    with patch.object(leader, "_read_raw_positions", return_value={}):
++        assert leader.get_action()["shoulder_lift.pos"] == -190.0
++    assert leader.joint_sample("shoulder_lift") == {**sample, "leader_fresh": 0}
+diff --git a/tests/scripts/test_rebot_teleop_startup.py b/tests/scripts/test_rebot_teleop_startup.py
+new file mode 100644
+index 0000000..c4750ea
+--- /dev/null
++++ b/tests/scripts/test_rebot_teleop_startup.py
+@@ -0,0 +1,87 @@
++from itertools import pairwise
++from types import SimpleNamespace
++from unittest.mock import Mock
++
++import pytest
++
++from lerobot.robots.bi_rebot_b601_follower import BiRebotB601Follower
++from lerobot.robots.rebot_b601_follower import RebotB601FollowerConfig
++from lerobot.scripts import lerobot_teleoperate as cli
++
++
++def drive(monkeypatch, goals, times, initial, name="bi_rebot_102_leader", shoulder_range=(-170, 0)):
++    keys = ("left_shoulder_lift.pos", "right_gripper.pos")
++    pose = dict(zip(keys, initial, strict=True))
++    sends = []
++    robot = Mock(spec=BiRebotB601Follower)
++    robot.name = "bi_rebot_b601_follower"
++    robot.action_features = dict.fromkeys(keys, float)
++    robot.left_arm = SimpleNamespace(config=RebotB601FollowerConfig(port="can1", motor_family="rs"))
++    robot.right_arm = SimpleNamespace(config=RebotB601FollowerConfig(port="can0", motor_family="rs"))
++    robot.get_observation.side_effect = lambda: {**pose, "front": object()}
++
++    def send(action):
++        sends.append(action.copy())
++        pose.update(action)
++        return action.copy()
++
++    robot.send_action.side_effect = send
++    teleop = Mock(spec=cli.bi_rebot_102_leader.BiRebot102Leader) if name == "bi_rebot_102_leader" else Mock()
++    teleop.name = name
++    teleop.left_arm = SimpleNamespace(config=SimpleNamespace(joint_ranges={"shoulder_lift": shoulder_range}))
++    teleop.right_arm = SimpleNamespace(config=SimpleNamespace(joint_ranges={"gripper": (-270, 0)}))
++    goals = iter(goals)
++    clock = iter(times)
++    now = [0.0]
++
++    def read():
++        target = next(goals, None)
++        if target is None:
++            raise KeyboardInterrupt
++        now[0] = next(clock)
++        return dict(zip(keys, target, strict=True))
++
++    teleop.get_action.side_effect = read
++    monkeypatch.setattr(cli.CycleTimer, "wait", lambda self: None)
++    monkeypatch.setattr(cli, "time", SimpleNamespace(perf_counter=lambda: now[0]))
++    with pytest.raises(KeyboardInterrupt):
++        cli.teleop_loop(teleop, robot, 30, lambda pair: pair[0], lambda pair: pair[0], lambda obs: obs)
++    return [tuple(action.values()) for action in sends]
++
++
++def test_start_from_feedback_then_ease_into_tracking(monkeypatch):
++    times = [i / 30 for i in range(1, 152)]
++    goals = [(-30, -90)] * 150 + [(-45, -100)]
++    poses = drive(monkeypatch, goals, times, (-60, -30))
++    assert poses[0] == (-60, -30)
++    assert 0 < poses[1][0] - poses[0][0] < poses[35][0] - poses[34][0]
++    assert all(0 <= a[1] - b[1] <= 1.00001 for a, b in pairwise(poses[:150]))
++    assert poses[-2:] == [(-30, -90), (-45, -100)]
++
++
++def test_stall_and_moving_leader_do_not_skip_alignment(monkeypatch):
++    times = [i / 30 for i in range(1, 20)] + [10 + i / 30 for i in range(1, 151)]
++    goals = [(-100, -130)] * 19 + [(-10, -10)] * 150
++    poses = drive(monkeypatch, goals, times, (-60, -30))
++    assert poses[0] == (-60, -30)
++    assert all(max(abs(x - y) for x, y in zip(a, b, strict=True)) <= 1.00001 for a, b in pairwise(poses))
++    assert poses[-1] == (-10, -10)
++
++
++def test_other_teleoperator_keeps_direct_control(monkeypatch):
++    assert drive(monkeypatch, [(-30, -90)], [1], (-60, -30), "other") == [(-30, -90)]
++
++
++@pytest.mark.parametrize("invalid", [float("nan"), float("inf"), 90.0])
++def test_invalid_start_angle_stops_alignment(monkeypatch, invalid):
++    with pytest.raises(ValueError, match="left_shoulder_lift"):
++        drive(monkeypatch, [(-30, -90)], [1], (invalid, -30))
++
++
++def test_stararm_shoulder_uses_leader_degrees_after_startup(monkeypatch):
++    samples = [-100, -170, -199.6, -195.5, -180.2, -166.7]
++    goals = [(-100, -30)] * 150 + [(value, -30) for value in samples]
++    times = [(i + 1) / 30 for i in range(len(goals))]
++    poses = drive(monkeypatch, goals, times, (-85, -30), shoulder_range=(-200, 1))
++    assert poses[0] == (-85, -30)
++    assert [angle for angle, _ in poses[-len(samples) :]] == pytest.approx(samples)
+diff --git a/tests/teleoperators/test_rebot_102_leader.py b/tests/teleoperators/test_rebot_102_leader.py
+index aaf986a..02f3e24 100644
+--- a/tests/teleoperators/test_rebot_102_leader.py
++++ b/tests/teleoperators/test_rebot_102_leader.py
+@@ -100,3 +100,41 @@ def test_bimanual_prefixes_features():
+     assert any(k.startswith("right_") for k in teleop.action_features)
+     assert "left_gripper.pos" in teleop.action_features
+     assert "right_gripper.pos" in teleop.action_features
++
++
++@pytest.mark.parametrize(
++    ("joint", "samples", "expected"),
++    [
++        ("shoulder_pan", [140, 179, -179, 179, 140], [-140, -150, -150, -150, -140]),
++        ("shoulder_lift", [0, -79, -82, -79, 5], [0, 1, 1, 1, -5]),
++        ("elbow_flex", [-175, 179, 170, 179, -175], [-175, -181, -190, -181, -175]),
++        ("gripper", [360, 390, 406, 400], [0, -180, -270, -240]),
++    ],
++)
++def test_continuous_targets_across_encoder_boundaries(leader, joint, samples, expected):
++    actual = []
++    for sample in samples:
++        raw = dict.fromkeys(leader.motor_names, 0.0)
++        raw[joint] = sample
++        with patch.object(leader, "_read_raw_positions", return_value=raw):
++            actual.append(leader.get_action()[f"{joint}.pos"])
++    assert actual == pytest.approx(expected)
++
++
++def test_invalid_sample_preserves_whole_previous_frame(leader):
++    with patch.object(leader, "_read_raw_positions", return_value={}):
++        with pytest.raises(KeyError):
++            leader.get_action()
++    action = leader.get_action()
++    bad = dict.fromkeys(leader.motor_names, 40.0)
++    bad["gripper"] = float("nan")
++    with patch.object(leader, "_read_raw_positions", return_value=bad):
++        assert leader.get_action() == action
++
++
++def test_ambiguous_first_read_does_not_command_opposite_stop(leader):
++    raw = dict.fromkeys(leader.motor_names, 0.0)
++    raw["shoulder_lift"] = -82.0
++    with patch.object(leader, "_read_raw_positions", return_value=raw):
++        with pytest.raises(ValueError, match="Ambiguous initial shoulder_lift"):
++            leader.get_action()

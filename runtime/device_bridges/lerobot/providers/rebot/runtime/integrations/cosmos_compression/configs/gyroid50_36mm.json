@@ -1,0 +1,8 @@
+{
+  "height_mm": 50, "area_mm2": 2500, "speed_mm_min": 2, "stroke_mm": 36,
+  "density_kg_m3": 1250, "E_Pa": 3200000000, "nu": 0.36,
+  "trial_shear_yield_Pa": 30000000, "trial_pressure_Pa": 300000000,
+  "trial_mu": 0.2, "seed": 3612,
+  "displacement_kind": "nominal_crosshead",
+  "material": "PLA", "geometry": "gyroid_sheet_50x50x50mm_a7a8f3ef0056.stl"
+}

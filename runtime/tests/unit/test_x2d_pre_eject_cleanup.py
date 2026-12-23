@@ -143,7 +143,10 @@ def test_regular_print_prepare_path_keeps_all_layers_and_uses_validated_cleanup(
     source=tmp_path/'full-specimen.gcode'
     body='; total layer number: 150\n; CHANGE_LAYER\n'+BODY+'; CHANGE_LAYER\nG1 X130 Y130 Z30 E1\n'
     source.write_text(body+END)
-    manager=PrinterDeviceBridgeManager.from_devices_config(_devices_config(tmp_path),repo_root=tmp_path)
+    config = _devices_config(tmp_path)
+    profiles = config["devices"]["printer"]["profiles"]
+    config["devices"]["printer"]["profiles"] = {"bambulab_x2d_lab_01": profiles["bambulab_x2d_lab_01"]}
+    manager=PrinterDeviceBridgeManager.from_devices_config(config,repo_root=tmp_path)
     manager.save_autoejection_config({'enabled':True,'provider':'bambu_gcode_patch'})
     result=manager._patch_bambu_native_autoejection_for_prepare(artifact_path=source,
         payload={'runtime_mode':'live','specimen_id':'specimen-regular','ejection':{'enabled':True}},plate_id=1)

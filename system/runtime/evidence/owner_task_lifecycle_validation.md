@@ -25,7 +25,7 @@ live API, model deployment, KV settings or hardware was changed or tested.
 
 The ten installed graph bindings, real coordinator, journal and independent LLM
 lease are exercised through the [owner tests](../../../runtime/tests/unit/test_owner_task_lifecycle.py).
-The [run-read suite](../../../runtime/tests/integration/test_runtime_refresh_contract.py)
+The run-read suite (`f2abea5:runtime/tests/integration/test_runtime_refresh_contract.py`)
 uses the actual ASGI route without startup. The [adapter suite](../../../runtime/tests/unit/test_owner_adapter_contract.py)
 uses real OpenAI/vLLM code with HTTP replaced, not provider accounts.
 

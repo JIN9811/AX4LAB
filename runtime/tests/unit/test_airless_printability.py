@@ -2,6 +2,7 @@
 from copy import deepcopy
 from pathlib import Path
 import hashlib
+import json
 import pytest
 import trimesh
 
@@ -85,15 +86,34 @@ def test_real_gcode_and_support_evidence_required_for_final_pass(tmp_path):
     with pytest.raises(ValueError, match='geometry'): finalize_print_check(r, stl, gcode, settings, simulated=False)
 
 
-def test_prusa_receives_support_flags_and_explicit_disable_is_rejected(tmp_path):
+@pytest.mark.parametrize("disable", [{"enable_support": "0"}, {"print": {"support_material": False}}])
+def test_bambu_receives_support_flags_and_explicit_disable_is_rejected(tmp_path, disable):
+    from device_bridges.printer_fleet.print_checks import prepare_bambu_support
     from mcp_tools.printability import assess_mesh_printability
-    from device_bridges.printer_fleet.providers.prusa import PrusaSlicerRunner, SlicerConfig
-    r = assess_mesh_printability(mesh_file(tmp_path, True), PROCESS)
-    runner = PrusaSlicerRunner(SlicerConfig(), repo_root=tmp_path)
-    args = runner._slicer_option_args({'printing_requirements':r})
-    assert '--support-material' in args and '--support-material-auto' in args
-    with pytest.raises(ValueError, match='support'):
-        runner._slicer_option_args({'printing_requirements':r, 'print':{'support_material': False}})
+
+    stl = mesh_file(tmp_path, True)
+    requirements = assess_mesh_printability(stl, PROCESS)
+    assert requirements["support_required"] is True
+    original = {"type": "process", "layer_height": "0.2", "enable_support": "0"}
+    profiles = [{"type": "machine", "nozzle_diameter": ["0.4"],
+                 "printable_area": ["0x0", "256x0", "256x256", "0x256"], "printable_height": "256"},
+                original, {"type": "filament", "filament_type": ["PLA"]}]
+    machine, process, filament = paths = [tmp_path / (row["type"] + ".json") for row in profiles]
+    for path, row in zip(paths, profiles):
+        path.write_text(json.dumps(row))
+    args = (stl, tmp_path, f"{machine};{process}", str(filament))
+    spec = {"printing_requirements": requirements}
+    mapped, checked, resolved = prepare_bambu_support(*args, spec)
+    assert checked["support_required"] is True
+    machine_file, process_file = mapped.split(";")
+    assert machine_file == str(machine) and process_file != str(process)
+    options = json.loads(Path(process_file).read_text())
+    assert options == resolved["process"]
+    assert options["enable_support"] == "1" and options["support_type"] == "normal(auto)"
+    assert options["support_on_build_plate_only"] == "0"
+    assert json.loads(process.read_text()) == original
+    with pytest.raises(ValueError, match="support"):
+        prepare_bambu_support(*args, {**spec, **disable})
 
 
 def test_bambu_fractional_extrusion_syntax_is_recognized(tmp_path):

@@ -19,6 +19,11 @@ source_of_truth:
   - runtime/graphs/modules/guardian/module.yaml
   - runtime/graphs/modules/guardian/ui.yaml
   - runtime/policies/guardian_gate.py
+  - runtime/app/routes/guardian_status.py
+  - runtime/app/control/incidents.py
+  - runtime/policies/guardian_signals.py
+  - runtime/policies/guardian_risk.py
+  - runtime/policies/guardian_response.py
   - runtime/app/controller.py
   - runtime/app/main.py
 last_verified: 2026-12-08
@@ -87,7 +92,7 @@ quality check.
 
 New bridge traces mark unused FTPS storage checks as `not_used` when HTTP is the
 verified transfer route. SPC storage/readiness cards consume Bambu upload and
-post-publish evidence rather than requiring Prusa-specific storage fields.
+post-publish evidence rather than requiring vendor-specific storage fields.
 Explicit readiness blockers still take precedence. Historical incidents are
 retained, not rewritten by this reporting correction.
 
@@ -117,7 +122,7 @@ This Reference does not claim that control presence proves safety effectiveness.
 - Agent: `agents/core/guardian/agent.py`
 - Module: `graphs/modules/guardian/module.yaml`
 - Policy: `policies/guardian_gate.py`
-- State/API aggregation: `app/controller.py`, `app/main.py`
+- State/API aggregation: `app/control/incidents.py`, `app/routes/guardian_status.py`
 
 ## Actual Role
 
@@ -308,11 +313,11 @@ missing evidence, stale health, or unknown effect routes to review/stop/error.
 
 ### GUI Screen Reference
 
-![guardian agent report at 1920 × 1080](../../docs/gui/assets/screenshots/2026-09-29/live-guardian.png)
+![Recorded Guardian gate checks, device verification and incident history](../../docs/gui/assets/screenshots/2026-12-22/live-guardian.png)
 
-Safety and decision evidence belong to the selected run/stage. Empty decision or heartbeat projections in this completed-session view must not be read as proof of hardware safety.
-Captured on 2026-09-29 at 1920 × 1080; private values are redacted.
-See the [GUI structure guide](../runtime/gui/visual_structure.md) for shared navigation,
+The report presents recorded gate checks, device verification and incident history from a simulated run. Read the decision in the context of the same run, cycle and stage. For an unresolved hold, review the latest device state, safety latches and the [eligible checkpoint](../../docs/gui/run_resume.md#saved-runs) before continuing. A historic approval cannot authorize new motion.
+
+Captured on 22 December 2026 at 1920 × 1080 from a retained simulation. See the [GUI structure guide](../runtime/gui/visual_structure.md) for shared navigation,
 capture conditions and the distinction between report selection and execution.
 
 In the 2026-09-06 working-tree update, `decision=continue` with `action=recover`

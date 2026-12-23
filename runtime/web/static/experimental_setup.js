@@ -66,6 +66,11 @@
     return {};
   }
 
+  function reviewOnlySetting(block) {
+    return Boolean(block.topic_key?.startsWith('settings.') &&
+      block.fields?.some(field=>field.id === block.topic_key && field.review_only === true));
+  }
+
   function groupedBlocks(snapshot) {
     const originals = (snapshot && snapshot.blocks || []).filter(b=>!b.internal_default_only);
     if (!originals.some(b=>String(b.topic_key).startsWith('conversation.input.'))) return originals;
@@ -78,7 +83,7 @@
     ];
     const groups = definitions.map(([id,title,keys])=>({block_id:`__setup_${id}__`,title,keys,
       grouped:true,revision:snapshot.revision,active:true,editable:false,owners:[],
-      draft_values:{}, source_fields:{}, source_blocks:[], current_run_values:{}}));
+      draft_values:{}, source_fields:{}, source_blocks:[], current_run_values:{}, overlapping:[]}));
     const remaining = [];
     // Conversation values supersede their legacy presentation aliases only.
     // The underlying versioned blocks remain intact for edits and audit.
@@ -99,6 +104,10 @@
       }
       for (const [key,value] of entries) {
         const group = groups.find(g=>g.keys.includes(key));
+        const previous = group.source_fields[key];
+        if (previous && !previous.conversation_input && !group.overlapping.includes(previous)) {
+          group.overlapping.push(previous);
+        }
         group.draft_values[key] = value;
         group.source_fields[key] = block;
         if (!group.source_blocks.includes(block)) group.source_blocks.push(block);
@@ -112,9 +121,11 @@
     if (block.live_fields) return block.live_fields.some(f=>f.mismatch) ? 'Mismatch' : 'Read-only';
     if (block.grouped) {
       if (block.source_blocks.some(b=>shortStatus(b)==='Needs attention')) return 'Needs attention';
-      return Object.entries(block.current_run_values).some(([k,v])=>JSON.stringify(v)!==JSON.stringify(block.draft_values[k])) ? 'Differs from run' : 'Saved inputs';
+      if (Object.entries(block.current_run_values).some(([k,v])=>JSON.stringify(v)!==JSON.stringify(block.draft_values[k]))) return 'Differs from run';
+      if (block.source_blocks.some(b=>!b.conversation_input && b.current_draft_proposal_id)) return 'Review draft';
+      return 'Saved inputs';
     }
-    if (block.package_summary) return block.active ? 'Bound' : 'Not bound';
+    if (block.package_summary) return block.active ? 'Bound' : block.selected ? 'Selected' : 'Not bound';
     if (block.active === false) return 'Inactive';
     if (['failed','invalid','blocked'].includes(block.validation_status) || ['failed','blocked','rejected','partial','unknown'].includes(block.application_status)) return 'Needs attention';
     if (block.application_status === 'applying') return 'Applying';
@@ -178,9 +189,29 @@
     return view;
   }
 
+  function fieldActions(cell, source, name, callbacks, editOnly = false) {
+    const pending = callbacks.actionRequests?.get(source.block_id);
+    const actions = [['Edit','onEdit']];
+    if (!editOnly && !source.conversation_input && source.current_draft_proposal_id) {
+      actions.push(['Confirm','onConfirm'],['Discard','onDiscard']);
+    }
+    for (const [label,handler] of actions) {
+      const retry = pending && !pending.pending && pending.body?.action === label.toLowerCase()
+        && pending.body.proposal_id === source.current_draft_proposal_id && pending.body.expected_revision === source.revision;
+      const text = retry ? `Retry ${label.toLowerCase()}` : label;
+      const button = element(cell.ownerDocument,'button','btn setup-field-edit',text);
+      button.type = 'button';
+      button.disabled = !(source.active && source.editable) || !!pending?.pending;
+      button.setAttribute('aria-label', `${text} ${name}`);
+      button.onclick = () => { if (!button.disabled && callbacks[handler]) callbacks[handler](source); };
+      cell.append(button);
+    }
+  }
+
   function updateCard(view, block, callbacks) {
     const title = block.title || fieldLabel(block.topic_key || block.block_id);
-    const writable = block.active === true && block.editable === true;
+    const reviewed = reviewOnlySetting(block);
+    const writable = block.active === true && block.editable === true && !reviewed;
     const request = callbacks.actionRequests && callbacks.actionRequests.get(block.block_id);
     const busy = Boolean(request && request.pending);
     const draft = Boolean(block.current_draft_proposal_id);
@@ -192,7 +223,8 @@
     view.card.dataset.kind = block.package_summary ? 'package' : 'setting';
     view.details.hidden = Boolean(block.package_summary || block.live_fields);
     setText(view.title, title);
-    const entries = Object.entries(currentValues(block));
+    const record = currentValues(block)[block.topic_key];
+    const entries = Object.entries(reviewed ? {target:record?.target,...record?.values} : currentValues(block));
     const preview = block.live_fields ? block.live_fields.length + ' fields' : block.package_summary ? readableValue(currentValues(block).package, 'package')
       : entries.map(([key,value])=>readableValue(value,key)).join(' · ') || 'Not set';
     setText(view.preview, preview);
@@ -200,7 +232,12 @@
     view.toggle.setAttribute('title', `${title}: ${preview}`);
     setText(view.badge, shortStatus(block));
     view.card.dataset.status = shortStatus(block).toLowerCase().replace(/ /g, '-');
-    const signature = JSON.stringify([entries, block.current_run_values, block.source_blocks, callbacks.editContext]);
+    // Chat and the selected graph can each own a proposal for the same
+    // parameter. Keep the Chat editor and one review per original proposal.
+    const sources = block.source_blocks || [];
+    const review = (block.overlapping || []).filter(s=>s.current_draft_proposal_id || s.confirmed_proposal_id);
+    const requests = sources.map(s=>callbacks.actionRequests?.get(s.block_id));
+    const signature = JSON.stringify([entries, block.current_run_values, sources, requests, callbacks.editContext]);
     if (view.readableSignature !== signature) {
       view.readable.textContent = '';
       entries.forEach(([key, value])=>{
@@ -217,23 +254,18 @@
             cell.append(element(doc,'small','setup-run-value',`Current run: ${readableValue(applied[key],key)}`));
           }
           const source = block.source_fields[key];
-          const edit = element(doc,'button','btn setup-field-edit','Edit');
-          edit.type='button'; edit.disabled=!(source.active && source.editable);
-          edit.setAttribute('aria-label',`Edit ${fieldLabel(key)}`);
-          edit.onclick=()=>{if(!edit.disabled && callbacks.onEdit) callbacks.onEdit(source);};
-          cell.append(edit);
-          if (!source.conversation_input && source.current_draft_proposal_id) {
-            for (const [label,handler] of [['Confirm','onConfirm'],['Discard','onDiscard']]) {
-              const action=element(doc,'button','btn setup-field-edit',label);
-              action.type='button'; action.disabled=edit.disabled;
-              action.setAttribute('aria-label',`${label} ${fieldLabel(key)}`);
-              action.onclick=()=>{if(!action.disabled && callbacks[handler]) callbacks[handler](source);};
-              cell.append(action);
-            }
-          }
+          fieldActions(cell,source,fieldLabel(key),callbacks,review.includes(source));
         }
         view.readable.append(element(doc, 'dt', '', fieldLabel(field?.key || key)),cell);
       });
+      for (const source of review) {
+        const doc = view.card.ownerDocument;
+        const name = source.topic_key === 'bo.parameter_space' ? 'BO search space' : fieldLabel(source.topic_key);
+        const title = name + (source.current_draft_proposal_id ? ' draft' : ' · next run');
+        const cell = element(doc,'dd','',readableValue(currentValues(source)[source.topic_key],source.topic_key));
+        fieldActions(cell,source,title,callbacks);
+        view.readable.append(element(doc,'dt','',title),cell);
+      }
       view.readableSignature = signature;
     }
     setText(view.meta, `Owner: ${(block.owners || []).join(', ') || 'Unknown'} · Revision ${block.revision}`);
@@ -266,9 +298,11 @@
       const retry = request && !request.pending && request.body.action === label.toLowerCase()
         && request.body.proposal_id === block.current_draft_proposal_id && request.body.expected_revision === block.revision;
       setText(button, retry ? `Retry ${label.toLowerCase()}` : label);
-      button.disabled = !writable || busy || (label !== 'Edit' && !draft);
+      const discardOnly = reviewed && label === 'Discard' && block.active === true;
+      button.disabled = !(writable || discardOnly) || busy || (label !== 'Edit' && !draft);
       if (block.conversation_input && label !== 'Edit') button.disabled = true;
-      button.hidden = Boolean(block.live_fields || block.package_summary || block.grouped || (block.conversation_input && label !== 'Edit'));
+      button.hidden = Boolean(block.live_fields || block.package_summary || block.grouped ||
+        (reviewed && !(discardOnly && draft)) || (block.conversation_input && label !== 'Edit'));
       button.setAttribute('aria-label', `${retry ? 'Retry ' : ''}${label} ${title}`);
       button.onclick = () => { if (!button.disabled && callbacks[callback]) callbacks[callback](block); };
     }
@@ -297,6 +331,18 @@
     setText(view.notice, callbacks.notice || ''); view.notice.hidden = !callbacks.notice;
     const ids = new Set();
     const blocks = [...groupedBlocks(snapshot)];
+    const step = snapshot?.workcell;
+    if (step?.operation && step.status) {
+      const values = {operation:step.operation, status:step.status};
+      if (step.specimen_id) values.specimen = step.specimen_id;
+      if (step.resources?.length) values.reserved = step.resources.join(", ");
+      if (step.reason) values.reason = step.reason;
+      if (step.released) values.fixture = "Released after verification";
+      const fields = Object.entries(values).map(([key,value])=>({key,value,owner:"Workcell"}));
+      blocks.unshift({block_id:"__workcell__", title:"Workcell · "+step.status, revision:0,
+        active:true, editable:false, live_fields:fields, effective_values:fields,
+        owners:["Workcell"], readonly_reason:"Last recorded step"});
+    }
     const presentation = callbacks.presentation;
     if (presentation?.fields?.length) {
       const title = {run:'Current run',recorded:'Recorded setup',preview:'Setup preview'}[presentation.source];
@@ -307,12 +353,17 @@
     if (callbacks.graph !== undefined) {
       const graph = callbacks.graph || {};
       const pkg = graph.metadata && graph.metadata.experimental_package;
-      const bound = Boolean(pkg && pkg.id && pkg.version);
-      blocks.unshift({block_id:'__experimental_package__', title:'Experimental Package',
+      const installed = !pkg && graph.id && graph.name && graph.version;
+      const bound = Boolean(installed || (pkg && pkg.id && pkg.version));
+      const selected = callbacks.selection;
+      blocks.unshift({block_id:'__experimental_package__', title:selected?.name || 'Experimental Package', selected:!!selected,
         revision:0, package_summary:true, active:bound, editable:false,
         readonly_reason:'Composition follows the active orchestration plan. Configure packages in Runtime IDE.',
-        draft_values:bound ? {package:pkg.display_name || pkg.id, package_id:pkg.id,
-          version:pkg.version, orchestration_plan:graph.name || graph.id} : {package:'Not bound',
+        draft_values:installed ? {package:graph.name, package_id:graph.id,version:graph.version,orchestration_plan:graph.id}
+          : bound ? {package:pkg.display_name || pkg.id, package_id:pkg.id,
+          version:pkg.version, orchestration_plan:graph.name || graph.id} : selected ? {
+          package_id:selected.id, revision:selected.revision || 'Installed', orchestration_plan:selected.name
+          } : {package:'Not bound',
           orchestration_plan:graph.name || graph.id || 'Not bound'},
         owners:[], agreement_status:'unknown', application_status:'not_applied'});
     }
@@ -344,5 +395,37 @@
     for (const [id, card] of view.ownerCards) if (!ownerIds.has(id)) { card.remove(); view.ownerCards.delete(id); }
   }
 
-  return {beginEdit, acceptSnapshot, renderBlocks, groupedBlocks};
+  function researchPreview(state) {
+    const d = state.research_draft;
+    if (!d || !state.run_id || d.run_id !== state.run_id || state.stage !== 'idle' || state.loop_count ||
+        state.is_paused || Object.keys(state.current_experiment_spec || {}).length ||
+        !d.session_id || d.session_id !== state.setup?.session_id || d.setup_revision !== state.setup.revision ||
+        !['provide_inputs','run_review'].includes(d.stage) || !Array.isArray(d.missing)) return null;
+    const missingRows = d.missing.map(key=>({
+      key, label:key.startsWith('geometry_type or ') ? 'Specimen geometry' : fieldLabel(key), missing:true
+    }));
+    const driver = missingRows.length ? 'Complete draft inputs' : d.owner_drafts ? 'Review setup drafts' :
+      d.stage === 'run_review' ? 'Review experiment plan' : 'Request plan review';
+    const next = missingRows.length ? 'Provide '+missingRows.map(r=>r.label).join(', ')+' in Chat.' :
+      d.owner_drafts ? 'Review the proposed values in Experimental Setup.' :
+      d.stage === 'run_review' ? 'Check the plan in ORC before deciding whether to proceed.' : 'Ask ORC to review these inputs.';
+    const kind = d.existing_specimen ? 'Supplied specimen' : d.series_length ? 'Specimen series' : d.geometry;
+    const size = Array.isArray(d.size_mm) && d.size_mm.join(' × ')+' mm';
+    const trial = d.trial || {};
+    const count = d.specimen_count || d.series_length;
+    const lhs = d.initial_design_size;
+    const join = parts => parts.filter(Boolean).join(' · ');
+    const rows = [
+      ['Goal',d.goal], ['Specimen',join([kind,d.material,size])],
+      ['Schedule',!d.existing_specimen && count && join([count+(count===1?' specimen':' specimens'),
+        !d.series_length && lhs && 'LHS '+lhs, !d.series_length && lhs && count>lhs && 'BO '+(count-lhs)])],
+      ['Printers',!d.existing_specimen && d.parallel_printers],
+      ['UTM',join([trial.speed_mm_min && trial.speed_mm_min+' mm/min',
+        trial.load_range_kgf && Number(trial.load_range_kgf).toLocaleString('en-US')+' kgf',
+        trial.end_displacement_mm && trial.end_displacement_mm+' mm'])],
+    ].filter(([,value])=>value);
+    return {driver, next, rows, missingRows, proposals:d.owner_drafts || 0};
+  }
+
+  return {beginEdit, acceptSnapshot, renderBlocks, groupedBlocks, reviewOnlySetting, researchPreview};
 });

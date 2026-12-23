@@ -2,6 +2,20 @@
 from itertools import pairwise
 
 
+def travel_direction(points: list[dict[str, float]], eps: float = 1e-9) -> int:
+    """Keep acquisition order. A reversal is not a single compression branch."""
+    direction = 0
+    for left, right in pairwise(points):
+        step = right["displacement_mm"] - left["displacement_mm"]
+        if abs(step) <= eps:
+            continue
+        sign = 1 if step > 0 else -1
+        if direction and direction != sign:
+            return 0
+        direction = sign
+    return direction
+
+
 def integrate_loading_work_mj(points: list[dict[str, float]]) -> float:
     energy = 0.0
     for left, right in pairwise(points):
@@ -18,7 +32,7 @@ def curve_through_displacement(
     """Clip a monotonic curve at a measured boundary, interpolating but never extrapolating."""
     if not points or limit_mm < 0.0:
         return [], False
-    ordered = sorted(points, key=lambda item: float(item["displacement_mm"]))
+    ordered = points
     eps = endpoint_tolerance_mm
     if float(ordered[-1]["displacement_mm"]) + eps < limit_mm:
         return [], False

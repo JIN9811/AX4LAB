@@ -1,0 +1,263 @@
+diff --git a/src/lerobot/cameras/realsense/camera_realsense.py b/src/lerobot/cameras/realsense/camera_realsense.py
+--- a/src/lerobot/cameras/realsense/camera_realsense.py
++++ b/src/lerobot/cameras/realsense/camera_realsense.py
+@@ -17,6 +17,7 @@
+ """
+ 
+ import logging
++import math
+ import os
+ import sys
+ import time
+@@ -573,7 +574,7 @@
+ 
+         Returns:
+             np.ndarray: The depth map as a NumPy array (height, width, 1)
+-                  of type `np.uint16` (raw depth values in millimeters).
++                  of type `np.float32` (meters; zero means invalid or outside the configured range).
+ 
+         Raises:
+             DeviceNotConnectedError: If the camera is not connected.
+@@ -685,6 +686,27 @@
+ 
+         return processed_image
+ 
++    def _process_depth_frame(self, frame: "rs.depth_frame") -> NDArray[np.float32]:
++        """Convert SDK Z16 units to meters and invalidate depths outside optional bounds.
++
++        Read the scale from the frame rather than assuming a camera model's default:
++        D405 commonly uses 0.1 mm units, while D555 commonly uses 1 mm units.
++        The SDK buffer is never modified. Omitting both bounds preserves all valid distances.
++        """
++        scale = frame.get_units()
++        if not math.isfinite(scale) or scale <= 0:
++            raise ValueError(f"{self}: invalid depth scale {scale!r} meters per unit.")
++        depth = np.asarray(frame.get_data(), dtype=np.float32) * np.float32(scale)
++        # SDK scales are float32. Allow one representable step at inclusive endpoints
++        # so e.g. D405 raw 700 at 0.1 mm is not rejected by a 0.07 m lower bound.
++        if self.config.depth_min_m is not None:
++            lower = np.nextafter(np.float32(self.config.depth_min_m), np.float32(-np.inf))
++            depth[depth < lower] = 0.0
++        if self.config.depth_max_m is not None:
++            upper = np.nextafter(np.float32(self.config.depth_max_m), np.float32(np.inf))
++            depth[depth > upper] = 0.0
++        return self._postprocess_image(depth, depth_frame=True)
++
+     def _read_loop(self) -> None:
+         """
+         Internal loop run by the background thread for asynchronous reading.
+@@ -712,8 +734,7 @@
+ 
+                 if self.use_depth:
+                     depth_frame_raw = frame.get_depth_frame()
+-                    depth_frame = np.asanyarray(depth_frame_raw.get_data())
+-                    processed_depth_frame = self._postprocess_image(depth_frame, depth_frame=True)
++                    processed_depth_frame = self._process_depth_frame(depth_frame_raw)
+                     if processed_depth_frame.ndim == 2:  # (H, W) -> (H, W, 1)
+                         processed_depth_frame = processed_depth_frame[..., np.newaxis]
+ 
+@@ -880,12 +901,12 @@
+         return self._read_latest(max_age_ms=max_age_ms)
+ 
+     @check_if_not_connected
+-    def async_read_depth(self, timeout_ms: float = 200) -> NDArray[np.uint16]:
+-        """Read the latest depth frame asynchronously, in millimeters.
++    def async_read_depth(self, timeout_ms: float = 200) -> NDArray[np.float32]:
++        """Read the latest depth frame asynchronously, in meters.
+ 
+         Mirrors :meth:`async_read` but returns the depth stream rather than the
+-        color stream. Output is ``np.uint16`` of shape ``(H, W, 1)``, where each
+-        pixel is the distance from the sensor in millimeters.
++        color stream. Output is ``np.float32`` of shape ``(H, W, 1)``, where each
++        pixel is the distance from the sensor in meters (float32); zero is invalid.
+ 
+         Raises:
+             DeviceNotConnectedError: If the camera is not connected.
+@@ -900,11 +921,11 @@
+ 
+     @check_if_not_connected
+     def read_latest_depth(self, max_age_ms: int = 500) -> NDArray[Any]:
+-        """Return the most recent depth frame in millimeters (peeking).
++        """Return the most recent depth frame in meters (peeking).
+ 
+         Non-blocking counterpart of :meth:`read_latest` for the depth stream.
+-        Output is ``np.uint16`` of shape ``(H, W, 1)``, where each pixel is the
+-        distance from the sensor in millimeters.
++        Output is ``np.float32`` of shape ``(H, W, 1)``, where each pixel is the
++        distance from the sensor in meters (float32); zero is invalid.
+ 
+         Raises:
+             DeviceNotConnectedError: If the camera is not connected.
+diff --git a/src/lerobot/cameras/realsense/configuration_realsense.py b/src/lerobot/cameras/realsense/configuration_realsense.py
+--- a/src/lerobot/cameras/realsense/configuration_realsense.py
++++ b/src/lerobot/cameras/realsense/configuration_realsense.py
+@@ -12,6 +12,7 @@
+ # See the License for the specific language governing permissions and
+ # limitations under the License.
+ 
++import math
+ from dataclasses import dataclass
+ 
+ from ..configs import CameraConfig, ColorMode, Cv2Rotation
+@@ -44,6 +45,10 @@
+         color_mode: Color mode for image output (RGB or BGR). Defaults to RGB.
+         use_rgb: Whether to enable the color stream. Defaults to True.
+         use_depth: Whether to enable depth stream. Defaults to False.
++        depth_min_m: Optional inclusive minimum depth in meters. Smaller depths become
++            invalid (zero). Defaults to None, which disables the lower range filter.
++        depth_max_m: Optional inclusive maximum depth in meters. Larger depths become
++            invalid (zero). Defaults to None, which disables the upper range filter.
+         rotation: Image rotation setting (0°, 90°, 180°, or 270°). Defaults to no rotation.
+         warmup_s: Time reading frames before returning from connect (in seconds)
+         exposure: Manual exposure value for the color sensor. When set, auto-exposure is
+@@ -70,6 +75,8 @@
+     color_mode: ColorMode = ColorMode.RGB
+     use_rgb: bool = True
+     use_depth: bool = False
++    depth_min_m: float | None = None
++    depth_max_m: float | None = None
+     rotation: Cv2Rotation = Cv2Rotation.NO_ROTATION
+     warmup_s: int = 1
+     exposure: int | None = None
+@@ -82,6 +89,21 @@
+ 
+         if not self.use_rgb and not self.use_depth:
+             raise ValueError("At least one of `use_rgb` or `use_depth` must be enabled.")
++
++        for name, value in (("depth_min_m", self.depth_min_m), ("depth_max_m", self.depth_max_m)):
++            if value is not None:
++                if not self.use_depth:
++                    raise ValueError(f"{name} requires use_depth=True.")
++                if not math.isfinite(value) or value < 0 or (name == "depth_max_m" and value == 0):
++                    raise ValueError(
++                        f"{name} must be finite and {'positive' if name == 'depth_max_m' else 'non-negative'}."
++                    )
++        if (
++            self.depth_min_m is not None
++            and self.depth_max_m is not None
++            and self.depth_min_m >= self.depth_max_m
++        ):
++            raise ValueError("depth_min_m must be smaller than depth_max_m.")
+ 
+         manual_color_options = {
+             "exposure": self.exposure,
+diff --git a/tests/cameras/test_realsense_depth_units.py b/tests/cameras/test_realsense_depth_units.py
+new file mode 100644
+--- /dev/null
++++ b/tests/cameras/test_realsense_depth_units.py
+@@ -0,0 +1,115 @@
++"""Metric depth and range filtering at the SDK → LeRobot boundary."""
++
++from threading import Event
++from types import SimpleNamespace
++
++import numpy as np
++import pytest
++
++pytest.importorskip("pyrealsense2")
++
++from lerobot.cameras.realsense import RealSenseCamera, RealSenseCameraConfig
++from lerobot.configs import infer_depth_unit
++from lerobot.utils.errors import DeviceNotConnectedError
++
++
++def publish_depth(monkeypatch, raw, scale, **config):
++    """Run the real acquisition loop with one SDK frame and then unplug."""
++    camera = RealSenseCamera(
++        RealSenseCameraConfig(
++            serial_number_or_name="042",
++            use_rgb=False,
++            use_depth=True,
++            width=raw.shape[1],
++            height=raw.shape[0],
++            fps=30,
++            **config,
++        )
++    )
++    camera.stop_event = Event()
++    depth = SimpleNamespace(get_data=lambda: raw, get_units=lambda: scale)
++    frames = iter([SimpleNamespace(get_depth_frame=lambda: depth)])
++
++    def read_hardware():
++        try:
++            return next(frames)
++        except StopIteration:
++            raise DeviceNotConnectedError("test unplug") from None
++
++    monkeypatch.setattr(camera, "_read_from_hardware", read_hardware)
++    camera._read_loop()
++    return camera.latest_depth_frame
++
++
++@pytest.mark.parametrize("raw,scale", [([0, 2000, 5000], 0.0001), ([0, 200, 500], 0.001)])
++def test_camera_scales_produce_same_metric_distance(monkeypatch, raw, scale):
++    source = np.array([raw], dtype=np.uint16)
++    result = publish_depth(monkeypatch, source, scale)
++    assert result.dtype == np.float32
++    assert infer_depth_unit(result.dtype) == "m"
++    np.testing.assert_allclose(result, [[[0], [0.2], [0.5]]], atol=1e-7)
++    np.testing.assert_array_equal(source, [raw])
++
++
++def test_d405_keeps_submillimeter_values_without_range(monkeypatch):
++    result = publish_depth(monkeypatch, np.array([[2001, 6000]], np.uint16), 0.0001)
++    np.testing.assert_allclose(result, [[[0.2001], [0.6]]], atol=1e-7)
++
++
++@pytest.mark.parametrize(
++    "raw,scale,limits,want",
++    [
++        (
++            [0, 699, 700, 2001, 5000, 5001],
++            9.999999747378752e-5,
++            {"depth_min_m": 0.07, "depth_max_m": 0.5},
++            [0, 0, 0.07, 0.2001, 0.5, 0],
++        ),
++        (
++            [0, 499, 500, 1000, 1500, 1501],
++            0.0010000000474974513,
++            {"depth_min_m": 0.5, "depth_max_m": 1.5},
++            [0, 0, 0.5, 1, 1.5, 0],
++        ),
++        ([0, 499, 500, 2000], 0.001, {"depth_min_m": 0.5}, [0, 0, 0.5, 2]),
++        ([0, 100, 500, 501], 0.001, {"depth_max_m": 0.5}, [0, 0.1, 0.5, 0]),
++    ],
++)
++def test_range_keeps_endpoints_and_invalidates_outliers(monkeypatch, raw, scale, limits, want):
++    source = np.array([raw], np.uint16)
++    result = publish_depth(monkeypatch, source, scale, **limits)
++    np.testing.assert_allclose(result, np.array(want)[None, :, None], atol=1e-7)
++    np.testing.assert_array_equal(source, [raw])
++
++
++@pytest.mark.parametrize(
++    "limits",
++    [
++        {"depth_min_m": -0.1},
++        {"depth_max_m": 0},
++        {"depth_min_m": float("nan")},
++        {"depth_max_m": float("inf")},
++        {"depth_min_m": 1, "depth_max_m": 0.5},
++        {"depth_min_m": 0.5, "depth_max_m": 0.5},
++    ],
++)
++def test_invalid_ranges_rejected_before_connect(limits):
++    with pytest.raises(ValueError):
++        RealSenseCameraConfig(serial_number_or_name="042", use_depth=True, **limits)
++
++
++def test_range_requires_depth_stream():
++    with pytest.raises(ValueError, match="use_depth"):
++        RealSenseCameraConfig(serial_number_or_name="042", depth_min_m=0.5)
++
++
++def test_metric_depth_survives_image_storage(monkeypatch, tmp_path):
++    from lerobot.datasets.image_writer import write_image
++    from lerobot.datasets.io_utils import load_image_as_numpy
++
++    result = publish_depth(monkeypatch, np.array([[0, 2001, 5000]] * 2, np.uint16), 0.0001)
++    path = tmp_path / "depth.tiff"
++    write_image(result, path)
++    loaded = load_image_as_numpy(path, channel_first=False)
++    assert loaded.dtype == np.float32
++    np.testing.assert_allclose(loaded, [[0, 0.2001, 0.5]] * 2, atol=1e-7)

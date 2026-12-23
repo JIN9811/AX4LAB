@@ -104,3 +104,52 @@ console.log(JSON.stringify(result));
 
     assert primary["decision"] == ""
     assert primary["latestDecision"] == {}
+
+
+def test_chat_replies_cancelled_and_duplicate_resolutions_do_not_count_as_approval():
+    source = PLANNING_JS.read_text(encoding="utf-8")
+    helpers = "\n".join(_extract_function(source, name)
+        for name in ("isBlockedDecisionEvent", "decisionRegisterCounts"))
+    script = helpers + """
+let liveApprovals = {pending: [], resolved: []};
+const report = {state:{run_id:"run1",stage:"idle"},decisionItems:["Load setup","Loaded"],events:[]};
+const afterLoad = decisionRegisterCounts(report);
+const confirmed = {approval_id:"1",status:"resolved",decision:"approved",run_id:"run1"};
+liveApprovals.resolved = [confirmed,confirmed,{...confirmed,approval_id:"2",decision:"cancelled"},
+  {...confirmed,approval_id:"3",decision:"rejected"},{...confirmed,approval_id:"4",decision:""},
+  {...confirmed,approval_id:"5",run_id:"other"}];
+liveApprovals.pending = [{approval_id:"1"},{approval_id:"6"},{approval_id:"6"}];
+report.state.run_metadata = {runtime_approvals:{
+  same:{approval_id:"1",status:"approved"},pending:{approval_id:"6",status:"pending"},
+  second:{approval_id:"7",status:"approved"}}};
+const afterReview = decisionRegisterCounts(report);
+console.log(JSON.stringify({afterLoad,afterReview}));
+"""
+    counts = json.loads(subprocess.check_output(["node", "-e", script], text=True))
+    assert counts["afterLoad"] == {"approved": 0, "pending": 0, "blocked": 0, "info": 0}
+    assert counts["afterReview"]["approved"] == 2
+    assert counts["afterReview"]["blocked"] == 1
+    assert counts["afterReview"]["pending"] == 1
+
+
+def test_empty_decision_register_has_no_approval_or_warning_slices():
+    source = PLANNING_JS.read_text(encoding="utf-8")
+    functions = "\n".join(_extract_function(source, name) for name in
+                          ("orcDecisionDonutOption", "renderOrcCanvasDecisionFallback"))
+    script = functions + """
+const dashboardFiniteNumber = Number, orcBaseChartTextStyle = () => ({}), colors = [];
+const payload = {total:0, rows:["success","warning","danger","info"].map(color => ({color,value:0}))};
+const ctx = new Proxy({fill(){colors.push(this.fillStyle)}}, {get:(obj,key)=>obj[key] || (()=>{})});
+const orcCanvasFallbackSize = () => ({canvas:{},ctx,width:200,height:200});
+const container = {classList:{add(){}},appendChild(){}};
+renderOrcCanvasDecisionFallback(container,payload);
+const empty = orcDecisionDonutOption(payload).series[0];
+const one = orcDecisionDonutOption({total:1,rows:[{value:1,color:"green",label:"Approved"}]}).series[0];
+console.log(JSON.stringify({empty,one,colors}));
+"""
+    data = json.loads(subprocess.check_output(["node", "-e", script], text=True))
+    assert not data["empty"]["data"]
+    assert data["empty"]["stillShowZeroSum"] is False
+    assert data["empty"]["emptyCircleStyle"]["color"] in data["colors"]
+    assert not set(data["colors"]) & {"success", "warning", "danger", "info"}
+    assert data["one"]["data"][0]["value"] == 1

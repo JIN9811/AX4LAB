@@ -90,17 +90,29 @@ def test_canonical_agent_classes_keep_registry_identities() -> None:
 def test_maintained_python_uses_no_retired_agent_imports() -> None:
     """Would fail if a maintained caller still depended on a removed root module."""
     retired_imports = {f"agents.{stem}" for stem in RETIRED_TO_CANONICAL}
-    completed = subprocess.run(
-        ["git", "ls-files", "-z", "*.py"],
-        cwd=REPOSITORY_ROOT,
-        check=True,
-        capture_output=True,
-    )
-    paths = [
-        REPOSITORY_ROOT / item.decode("utf-8")
-        for item in completed.stdout.split(b"\0")
-        if item and b"oldversion" not in item
-    ]
+    if (REPOSITORY_ROOT / ".git").exists():
+        completed = subprocess.run(
+            ["git", "ls-files", "-z", "*.py"],
+            cwd=REPOSITORY_ROOT,
+            check=True,
+            capture_output=True,
+        )
+        paths = [
+            REPOSITORY_ROOT / item.decode("utf-8")
+            for item in completed.stdout.split(b"\0")
+            if item and b"oldversion" not in item
+        ]
+    else:
+        # Source archives, offline QA and installations carry no Git index.
+        # Traverse maintained code only, never external providers or user data.
+        paths = [
+            path for base in (ROOT, REPOSITORY_ROOT / "system", REPOSITORY_ROOT / "docs")
+            for path in base.rglob("*.py")
+            if not path.is_symlink()
+            and not {"oldversion", ".venv", "dist", "build", "runs", "artifacts", "memory", "node_modules"}
+            .intersection(path.relative_to(base).parts)
+        ]
+        assert ROOT / "app" / "controller.py" in paths and Path(__file__) in paths
     stale: list[str] = []
     for path in paths:
         if not path.is_file():

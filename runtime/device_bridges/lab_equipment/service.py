@@ -27,10 +27,15 @@ class LabEquipmentBridge:
 
     def resolve(self, profile):
         try:
-            self.host.profile(profile)
+            registered = self.host.profile(profile)
         except ValueError as exc:
             raise BridgeError('profile_not_found', str(exc), 404) from exc
-        if profile not in self.bindings:
+        adapter = getattr(registered, 'equipment_module', '')
+        if adapter and registered.profile_id == profile:
+            for module in self.modules:
+                if module.module_id == adapter and self.bindings.get(profile, module) is module:
+                    return module
+        if profile not in self.bindings or adapter:
             raise BridgeError('module_not_registered', 'No Lab Equipment module is bound to this profile', 404)
         return self.bindings[profile]
 
@@ -43,8 +48,12 @@ class LabEquipmentBridge:
                 'modules': [module.describe() for module in self.modules]}
 
     def capabilities(self, profile):
+        description = self.resolve(profile).describe()
+        description['profile_ids'] = [profile]
+        for branch in description.get('branch_modules', []):
+            branch['profile_ids'] = [profile]
         return self.envelope(profile, 'capabilities',
-            {'ok': True, 'non_actuating': True, **self.resolve(profile).describe()})
+            {'ok': True, 'non_actuating': True, **description})
 
     def validate(self, profile, parameters):
         module = self.resolve(profile)

@@ -1,0 +1,109 @@
+{
+  "status": "official_X2D_photo_reconstruction_not_manufacturing_CAD",
+  "toolhead": {
+    "front_width_mm": 57.0,
+    "front_height_mm": 95.9097,
+    "front_bottom_mm": 8.0,
+    "front_y_mm": -29.0,
+    "body_depth_mm": 57.0,
+    "rod_diameter_mm": 8.8,
+    "rod_spacing_z_mm": 50.0,
+    "rod_y_mm": 18.0,
+    "front_fan_outer_diameter_mm": 44.0,
+    "rear_perforations": [
+      12,
+      10
+    ],
+    "source": "https://wiki.bambulab.com/en/x2d/maintenance/replace-toolhead-housing",
+    "note": "FAE053 front silhouette height/width ~1.683, circular fan diameter/width ~0.77 from near-front SKU photo (perspective not calibrated). 57 mm width retained from source as an unmeasured scale anchor, NOT official. Vertical rod arrangement and 12 x 10 rear hole pattern are directly visible. Rod diameter/spacing are unmeasured scale estimates, not official dimensions. Main nozzle datum and 20.5 mm auxiliary offset stay separate.",
+    "front_height_basis": "FAE053 front photo contour: 1230 / 731 width-normalized; width remains unmeasured 57 mm."
+  },
+  "heatbed": {
+    "heater_width_mm": 258,
+    "heater_depth_mm": 258,
+    "heater_thickness_mm": 7,
+    "corner_radius_mm": 5,
+    "source": "https://wiki.bambulab.com/en/x2d/maintenance/replace-heatbed",
+    "note": "FAC219 outline, corner fixings, side tabs and rear cable exit reconstructed from official photos; heater thickness and corner radius are unmeasured source/photo estimates. Official slicer build plate is preserved separately."
+  },
+  "reference_policy": "Only component arrangements visible in X2D official photographs are modeled. Hidden interiors remain unmodeled. Separate generic/source dimensions from manufacturer dimensions. No printer actuator dynamics or live state implied.",
+  "revision_20261128_detail_photos": {
+    "photos": "sources/user-interior-reference/index.json",
+    "scope": "Rigid details only. No cables, PTFE tubes or cable chains per user request. LCD blank black, fascia markings planar silk-screen.",
+    "side_belts": "Two continuous photo-derived CoreXY belts, 12 idlers, 2 rear motors and 4 clamps. XY-dependent mesh deformation preserves endpoints and nominal path length. Hidden offsets/wraps remain estimates, not OEM routing CAD.",
+    "y_guide_height": "Between stacked X rods, matched to new bored carriage. Photo-proportioned, not measured.",
+    "toolhead_camera": "Right-side protruding cover in installed closed pose. Not calibrated camera optics; no added hinge actuator.",
+    "heatbed": "Existing heater/carrier and official slicer plate retained, front fascia and right calibration board added. Label pattern is only a visual approximation; not a calibration target.",
+    "typography": "DejaVu Sans vector substitute; planar non-collision surfaces 0.02 mm off support to avoid z-fighting; no raised letters."
+  },
+  "main_extruder": {
+    "sources": [
+      "https://wiki.bambulab.com/en/x2d/maintenance/replace-extruder-components",
+      "https://wiki.bambulab.com/en/x2d/maintenance/replace-3508-extruder-servo-motor"
+    ],
+    "local_reference_index": "sources/extruder-reference/index.json",
+    "observed_structure": [
+      "FAM018 circular servo behind mounting plate",
+      "Single main-drive reduction gear; steel drive/driven gears and hobbed rollers",
+      "Sprung driven-roller carrier and retainer",
+      "FAE056 stepped front cover",
+      "DLB067/DLB068 separate inlet detector assemblies",
+      "Toolhead connection board across upper carriage",
+      "Metal filament cutter levers"
+    ],
+    "motor_radius_mm": 17,
+    "motor_body_depth_mm": 8,
+    "reduction_gear_outer_radius_mm": 12.5,
+    "reduction_gear_visual_teeth": 50,
+    "pinion_visual_teeth": 10,
+    "dimension_status": "All gear dimensions, tooth counts, tooth profiles, body thicknesses and internal positions are unmeasured visual estimates. Not a functional gear train CAD, engineering fit, extrusion or torque simulation.",
+    "scope": "Main toolhead extruder only. Right inlet is a guide/sensor path, not a second head-mounted extruder motor. Rear auxiliary extruder source geometry still needs a separate dimensional audit.",
+    "flexible_components": "Omitted per user instruction: no tubes, wires or cable chain."
+  },
+  "calibration_board": {
+    "center_xy_mm": [
+      142,
+      0
+    ],
+    "size_xy_mm": [
+      18,
+      52
+    ],
+    "top_z_mm": -1,
+    "thickness_mm": 1.5,
+    "edge_gap_to_plate_mm": 4,
+    "status": "User corrected: thinner, centered on right side and separated from heatbed. Numeric thickness/gap remain visual estimates, not measured."
+  },
+  "nozzle_switch": {
+    "selector_range_mm": [
+      0,
+      20.5
+    ],
+    "aux_tip_z_mm": [
+      4,
+      -4
+    ],
+    "cap_z_mm": [
+      4,
+      0
+    ],
+    "sources": [
+      "https://wiki.bambulab.com/en/x2d/maintenance/replace-flow-blocker",
+      "https://wiki.bambulab.com/en/x2d/maintenance/replace-flow-blocker-assembly"
+    ],
+    "status": "Observed mechanical arrangement, unmeasured motion amplitudes. Parametric visual endpoints only; not firmware, servo linkage dynamics or calibrated contact geometry."
+  },
+  "corexy_drive": {
+    "belt_stock": {
+      "pitch_mm": 1.5,
+      "width_mm": 7,
+      "length_mm": 1444,
+      "source": "https://wiki.bambulab.com/en/x2d/maintenance/replace-xy-belt"
+    },
+    "idler_count": 12,
+    "rear_motors": 2,
+    "head_clamps": 4,
+    "reconstructed_centerline_length_mm": 1440.884,
+    "route_status": "Hidden center coordinates, pulley radii and wraps remain photo estimates. About 3.1 mm difference from OEM stock length is not a manufacturing fit validation; clamp engagement is unmeasured. No tension/contact/friction simulation."
+  }
+}

@@ -1,16 +1,17 @@
 // Keep the file in this composer until Send and bind it to the displayed destination.
-window.LiveChatAttachment = (() => {
-  const input = document.getElementById("live-chat-file");
-  const notice = document.getElementById("live-chat-file-status");
-  const remove = document.getElementById("live-chat-file-remove");
-  const pick = document.getElementById("live-chat-file-pick");
-  const chip = document.getElementById("live-chat-file-chip");
-  const name = document.getElementById("live-chat-file-name");
-  const meta = document.getElementById("live-chat-file-meta");
-  const thumbnail = document.getElementById("live-file-thumb");
-  const feedback = document.getElementById("live-chat-file-feedback");
+window.createLiveAttachment = (prefix = "live") => {
+  const get = suffix => document.getElementById(prefix + "-" + suffix);
+  const input = get("chat-file");
+  const notice = get("chat-file-status");
+  const remove = get("chat-file-remove");
+  const pick = get("chat-file-pick");
+  const chip = get("chat-file-chip");
+  const name = get("chat-file-name");
+  const meta = get("chat-file-meta");
+  const thumbnail = get("file-thumb");
+  const feedback = get("chat-file-feedback");
   const label = pick?.querySelector(".composer-attach-label");
-  const ko = document.documentElement.lang.startsWith("ko");
+  const ko = (input?.closest?.("[lang]")?.lang || document.documentElement.lang).startsWith("ko");
   const copy = (korean, english) => ko ? korean : english;
   const pickerLabel = copy("사진 및 파일 추가", "Add photos & files");
   if (label) label.textContent = pickerLabel;
@@ -122,7 +123,7 @@ window.LiveChatAttachment = (() => {
     current = {id, run, messageTotal: session.message_total, options: options || {available:false, reason:"Attachment support is unavailable."},
       scope: JSON.stringify([id, run, options?.route_revision])};
     show();
-    window.LiveSessionContext?.sync(current);
+    if (prefix === "live") window.LiveSessionContext?.sync(current);
   }
 
   function capture() {
@@ -169,8 +170,9 @@ window.LiveChatAttachment = (() => {
       sent() { if (selected === pending) clear(); }
     };
   }
-  return {sync, capture};
-})();
+  return {sync, capture, clear};
+};
+window.LiveChatAttachment = window.createLiveAttachment();
 
 // The server owns the selection. Open the disclosure to fetch the current view.
 window.LiveSessionContext = (() => {

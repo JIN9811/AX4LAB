@@ -238,7 +238,8 @@ test('a successor draft is labelled Confirm, never Retry for an older uncertain 
 
 function planningHarness(names, extras={}) {
   const source=fs.readFileSync(path.join(__dirname,'../../web/static/planning.js'),'utf8');
-  const ctx=vm.createContext({ExperimentalSetup:Setup,liveSetupSnapshot:null,liveSetupSessionId:'',liveSetupEditContext:null,
+  const ctx=vm.createContext({window:{},planningMessageInput:null,acceptedRouteSession:null,researchReviewDialog:null,
+    ExperimentalSetup:Setup,liveSetupSnapshot:null,liveSetupSessionId:'',liveSetupEditContext:null,
     liveSetupTransportVersion:0,liveSetupAppliedVersion:0,liveSetupActionRequests:new Map(),liveSetupNotice:'',
     liveLastSession:{},planningSessionId:'tab-local',renderLiveExperimentSetupPanel:()=>{},renderLiveChatContextStrip:()=>{},
     ...extras});
@@ -288,7 +289,7 @@ test('newer server revision wins over earlier request dispatch without lowering 
   assert.equal(ctx.liveSetupAppliedVersion,2);
 });
 test('Chat attaches pinned context only to setup_context and uses the canonical session', () => {
-  const ctx=planningHarness(['collectPlanningPayload'],{collectOptionalConstraints:()=>({live_is_running:false}),
+  const ctx=planningHarness(['collectPlanningPayload','reviewActionPayload'],{collectOptionalConstraints:()=>({live_is_running:false}),
     // Another tab may have updated shared localStorage after this tab bound its snapshot.
     ensurePlanningSessionId:()=> 'other-tab-id',liveSetupSessionId:'canonical-a',planningGoalInput:null,queryGoal:'',queryBackend:'test',
     liveSetupEditContext:{block_id:'b1',revision:3}});
@@ -297,6 +298,15 @@ test('Chat attaches pinned context only to setup_context and uses the canonical 
   assert.deepEqual(JSON.parse(JSON.stringify(payload.setup_context)),{block_id:'b1',revision:3});
   assert.equal(payload.session_id,'canonical-a'); assert.equal(payload.constraints.setup_context,undefined);
   ctx.liveSetupEditContext=null; assert.equal('setup_context' in ctx.collectPlanningPayload('Question'),false);
+  ctx.acceptedRouteSession = {planning_session_id:'other-tab-id',
+    state:{pending_request:{purpose:'route_design', pending_id:'design-17'}}};
+  assert.equal(ctx.collectPlanningPayload('Change plan').expected_pending_id, undefined);
+  ctx.acceptedRouteSession.planning_session_id='canonical-a';
+  assert.equal(ctx.collectPlanningPayload('Change plan').expected_pending_id,'design-17');
+  ctx.window.LiveConversation={routeRevision:()=>24};
+  const routed=ctx.collectPlanningPayload('Change plan');
+  assert.equal(routed.route_revision,24);
+  assert.equal(routed.backend,undefined);
 });
 
 test('Edit opens existing Chat and focuses its untouched unsent message without fetching', () => {
@@ -336,3 +346,60 @@ test('transport retry keeps the identical body and request ID, never automatical
 });
 
 module.exports={block,snapshot};
+
+test("Native proposals remain reachable when Chat supplies aliases for the same inputs", () => {
+  const el = root(), calls = [];
+  const proposal = block({block_id:"native",revision:7,current_draft_proposal_id:"review-me"});
+  const input = snapshot({blocks:[
+    proposal,
+    block({block_id:"chat",topic_key:"conversation.input.goal",conversation_input:true,draft_values:{goal:"Chat version"}}),
+    block({block_id:"domain",topic_key:"bo.parameter_space",draft_values:{"bo.parameter_space":{cell_size_mm:[9,11],wall_thickness_mm:[0.8,1.1]}}}),
+    block({block_id:"limits",topic_key:"conversation.input.cell_size_bounds_mm",conversation_input:true,draft_values:{cell_size_bounds_mm:[8,12]}}),
+  ]});
+  const callbacks = {onEdit:b=>calls.push(["edit",b.block_id]),onConfirm:b=>calls.push(["confirm",b.current_draft_proposal_id,b.revision]),
+    onDiscard:b=>calls.push(["discard",b.block_id])};
+  Setup.renderBlocks(el,input,callbacks);
+  for (const toggle of all(el).filter(e=>e.className==="setup-block-toggle")) toggle.onclick();
+  const text=visibleText(el);
+  for(const value of ["Chat version","Next goal","9, 11","8, 12","Review draft"]) assert.ok(text.includes(value),value);
+  const buttons = () => all(el).filter(e=>e.tagName==="button" && e.textContent==="Confirm" && !e.hidden);
+  assert.equal(buttons().length,2);
+  find(el,e=>e.attributes["aria-label"]==="Edit Goal").onclick();
+  find(el,e=>e.attributes["aria-label"]==="Confirm Goal draft").onclick();
+  find(el,e=>e.attributes["aria-label"]==="Discard BO search space draft").onclick();
+  assert.deepEqual(calls,[["edit","chat"],["confirm","review-me",7],["discard","domain"]]);
+  const actionRequests=new Map([["native",{pending:true}]]);
+  Setup.renderBlocks(el,input,{...callbacks,actionRequests});
+  assert.ok(find(el,e=>e.attributes["aria-label"]==="Confirm Goal draft").disabled);
+  assert.equal(input.blocks[0],proposal);
+});
+
+test("Live draft cards use the active planning session and never imply an approved contract", () => {
+  const state = {stage:"idle",run_id:"one",loop_count:0,setup:{session_id:"a",revision:9},
+    research_draft:{stage:"provide_inputs",run_id:"one",session_id:"a",setup_revision:9,missing:[],
+      goal:"에너지 흡수 최대화",geometry:"gyroid",material:"PLA",size_mm:[50,50,50],
+      specimen_count:8,initial_design_size:4,parallel_printers:2,owner_drafts:3,
+      trial:{speed_mm_min:50,load_range_kgf:2000,end_displacement_mm:35}}};
+  const before=JSON.stringify(state);
+  const draft=Setup.researchPreview(state);
+  assert.equal(draft.driver,"Review setup drafts");
+  assert.equal(draft.missingRows.length,0);
+  const rows=Object.fromEntries(draft.rows);
+  assert.equal(rows.Goal,state.research_draft.goal);
+  assert.match(rows.Specimen,/gyroid · PLA · 50 × 50 × 50 mm/);
+  assert.equal(rows.Schedule,"8 specimens · LHS 4 · BO 4");
+  assert.match(rows.UTM,/50 mm\/min · 2,000 kgf · 35 mm/);
+  assert.equal(JSON.stringify(state),before);
+  for(const changes of [{run_id:"two"},{stage:"design"},{loop_count:1},{is_paused:true},
+    {setup:{session_id:"b",revision:9}},{setup:{session_id:"a",revision:10}},
+    {current_experiment_spec:{specimen_id:"bound"}}]) assert.equal(Setup.researchPreview({...state,...changes}),null);
+  const supplied = Setup.researchPreview({...state,research_draft:{...state.research_draft,existing_specimen:true,
+    size_mm:null,missing:["specimen_size_mm"],owner_drafts:0}});
+  assert.deepEqual(supplied.missingRows.map(r=>r.label),["Specimen size"]);
+  assert.equal(Object.fromEntries(supplied.rows).Schedule,undefined);
+  const partial=Setup.researchPreview({...state,research_draft:{...state.research_draft,
+    specimen_count:null,initial_design_size:null,trial:{},parallel_printers:null,stage:"run_review",owner_drafts:0}});
+  assert.equal(partial.driver,"Review experiment plan");
+  assert.equal(Object.fromEntries(partial.rows).Schedule,undefined);
+  assert.equal(Object.fromEntries(partial.rows).UTM,undefined);
+});

@@ -47,7 +47,9 @@
     if (!visible || !matches(layout,context) || layout.source !== "run") return false;
     const provider = providers[name];
     if (!provider || fact(layout,context,provider) !== true) return false;
-    return Boolean(owner(layout,id)?.slots?.some(entry => entry.subscriptions?.includes(name)
+    const page = layout.canvas?.pages?.[id];
+    return Boolean(owner(layout,id)?.slots?.some(entry => !page?.some(row => row.id === entry.id && row.hidden)
+      && entry.subscriptions?.includes(name)
       && slot(layout,context,id,entry.id)?.status === "ready"));
   }
   function attention(layout, id, checkpoint) {
@@ -59,9 +61,33 @@
       || Boolean(status.selected || status.running || status.alert || status.pending
         || layout.owners.some(item => item.id === id && item.bindings?.length));
   }
+  // A finished run advances loop_count after its last specimen. Display only
+  // that completed clearance, never a previous loop during an active run.
+  function verificationLoop(state) {
+    const count = state.loop_count;
+    const records = state.run_metadata?.utm_verifications;
+    const clear = state.run_metadata?.utm_clear_execution;
+    const specimen = state.current_experiment_spec?.specimen_id;
+    const final = records?.verification_2;
+    if (state.stage !== "complete" || !Number.isInteger(count) || count < 1 || !state.run_id || !specimen
+        || clear?.state !== "done" || clear.success !== true || final?.confirmed !== true || final.status !== "clear"
+        || ![records,clear].every(item => item.run_id === state.run_id && item.specimen_id === specimen
+            && item.loop_id === count - 1)) return count;
+    for (const record of [records.verification_1, final]) {
+      for (const source of [record, record?.artifact, record?.evidence]) {
+        if ((source?.run_id && source.run_id !== state.run_id) || (source?.specimen_id && source.specimen_id !== specimen)
+            || (source?.loop_id != null && source.loop_id !== records.loop_id)) return count;
+      }
+    }
+    return records.loop_id;
+  }
+  function evidenceLoop(state,id,checkpoint) {
+    return id === "vision" && ["verification_1","verification_2"].includes(checkpoint)
+      ? verificationLoop(state) : state.loop_count;
+  }
   function evidenceKey(context,binding,checkpoint,key) {
     const state = context?.state || {};
-    return JSON.stringify([state.run_id, state.loop_count, state.current_experiment_spec?.specimen_id,
+    return JSON.stringify([state.run_id, evidenceLoop(state, "vision", checkpoint), state.current_experiment_spec?.specimen_id,
       binding?.owner, binding?.node_id, binding?.role, binding?.step_id, checkpoint, key]);
   }
   function bindingFor(layout,id,checkpoint,record={}) {
@@ -80,7 +106,7 @@
     if (!expected || bindingFor(layout,id,checkpoint,record) !== expected) return false;
     return (!record.run_id || record.run_id === state.run_id)
       && (!record.specimen_id || record.specimen_id === state.current_experiment_spec?.specimen_id)
-      && (record.loop_id == null || record.loop_id === state.loop_count)
+      && (record.loop_id == null || record.loop_id === evidenceLoop(state,id,checkpoint))
       && (!record.checkpoint || record.checkpoint === checkpoint);
   }
   function nativePlot(layout, visualization) {
@@ -126,11 +152,18 @@
         '</tr></thead><tbody>'+body+'</tbody></table>' : '<p>Waiting for recorded coordinates.</p>') + '</div>';
   }
   function permits(id,name,selected,view,page) {
-    if (!session || root.AX4LABReplay || root.document?.hidden || selected !== id || view !== "report" || page === "attention") return false;
+    if (!session || root.AX4LABReplay || root.document?.hidden || root.LiveConversation?.active
+        || selected !== id || view !== "report" || page === "attention") return false;
     if (!active) return Boolean(!session.state?.run_metadata?.live_presentation_id && session.state?.run_id);
+    if (id === "specimen" && name === "printer.connection_test") {
+      return active.source === "run" && matches(active,session)
+        && fact(active,session,"printer.physical") === true
+        && fact(active,session,"printer.available") === true
+        && slot(active,session,id,"print_connection")?.status === "ready";
+    }
     return demand(active,session,id,name,true);
   }
-  const api = Object.freeze({sync,matches,slot,demand,attention,visible,evidenceKey,bindingFor,evidenceMatches,nativePlot,values,label,rows,series,permits,
+  const api = Object.freeze({sync,matches,slot,demand,attention,visible,verificationLoop,evidenceKey,bindingFor,evidenceMatches,nativePlot,values,label,rows,series,permits,
     accepts:(id,key,data)=>evidenceMatches(active,session,id,key,data),
     current:()=>active, currentSlot:(id,key)=>slot(active,session,id,key),
     currentFact:name=>fact(active,session,name),

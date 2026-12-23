@@ -375,17 +375,19 @@ not satisfy a new acquisition.
 
 ### GUI Screen Reference
 
-![Windows equipment connection workspace](../../docs/gui/assets/screenshots/2026-09-29/equipment-windows.png)
+![Lab Equipment Workspace with selected profile and automation progress](../../docs/gui/assets/screenshots/2026-12-22/equipment-windows.png)
 
-*Windows equipment connection workspace.*
+In **Equipment Profile**, choose the intended test system. **New Profile** creates a separate profile. **Apply** changes the selected equipment. Check the paired Windows worker, method and application window before reviewing the route. A connected worker establishes availability. The current test number and matching RAW file establish which measurement was collected.
 
-![Equipment Agent Manager: deployed Skill and Vision sequence](../../docs/gui/assets/screenshots/2026-09-29/equipment-agent-manager.png)
+![Equipment Agent Manager with the UTM Skill sequence](../../docs/gui/assets/screenshots/2026-12-22/equipment-agent-manager.png)
 
-*Equipment Agent Manager: deployed Skill and Vision sequence.*
+**Open Agent Manager** shows the selected Flow. Verify the deployed Skill versions, Vision slots and completion branches. For QM100T check that measurement, both stop variants and RAW collection resolve to the same worker. Compare the execution ID, ordered steps and evidence in **Live → EQP**.
 
-The Windows workspace owns worker/profile setup; Agent Manager displays the profile-bound Flow. Displaying a saved worker or Flow does not execute its actions.
-Captured on 2026-09-29 at 1920 × 1080; private values are redacted.
-See the [GUI structure guide](../runtime/gui/visual_structure.md) for navigation and capture conditions.
+![Expert Teaching before a demonstration session is selected](../../docs/gui/assets/screenshots/2026-12-22/equipment-teaching.png)
+
+[Expert Teaching](../../docs/gui/equipment_demonstration.md) prepares demonstrations and drafts. Review each operation and postcondition before validation or deployment. The Linux installation and running Windows worker have separate update paths.
+
+Captured on 22 December 2026 at 1920 × 1080 in an isolated workspace. See the [GUI structure guide](../runtime/gui/visual_structure.md) for navigation and capture conditions.
 
 
 ### Windows Console

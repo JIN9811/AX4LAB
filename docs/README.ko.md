@@ -70,18 +70,35 @@ supersedes: []
 
 | 문서 | 주요 내용 |
 |:---:|:---:|
+| **[채팅으로 실험 계획하기](tutorials/user_manual.ko.md#chat-campaign)** | 목표, 시편 수, LHS·BO 배분, 사용할 프린터와 압축시험 조건을 정합니다. |
+| **[시편 한 개의 이동 경로](concepts/workcell.md)** | 제작, 이송, 계량, 압축, 회수, 시험대 비움 확인까지 기록을 따라갑니다. |
 | **[제어 모델](../system/runtime/three_level_control_model.md)** | 추론·소프트웨어 처리·장비 실행의 역할과 경계. |
 | **[시스템 아키텍처](../system/runtime/architecture.md)** | 오케스트레이션, 에이전트별 책임, 실행 인터페이스. |
 | **[모듈화](../system/modularity.md)** | 코어·전문 owner, Package, Device Bridge, 설정 수명주기. |
 | **[에이전트 상세 문서](../system/agents/README.md)** | 각 에이전트의 역할, LLM 판단, 도구, 검증 현황. |
 | **[Device Bridges](../system/device_bridges/README.md)** | 로봇, 실험 장비, 해석 도구의 연동 규약. |
 | **[Runtime IDE](../system/runtime/runtime_ide.md)** | 실행 계획 편집, 실행 제어, 런 상태 확인. |
-| **[결과와 근거](../system/runtime/evidence/2026-09-28-campaign-archive-audit.md)** | 실증 결과와 이를 뒷받침하는 아티팩트. |
+| **[실증과 근거](#실증과-근거)** | 실제 시험, 가상 반복 검증, 기존 캠페인 기록을 구분합니다. |
 | **[설치와 운영](../runtime/install/README.md)** | 설치, 설정, 운영 절차. |
 | **[치트시트 (영문)](cheatsheet.md)** | 자주 쓰는 명령어, GUI 주소, 설정, 빠른 문제 확인. |
 | **[전체 문서](README.md)** | 상세 문서, 가이드, 문서 작성 규칙. |
 
 </div>
+
+## 연구 질문에서 실험까지
+
+**Run Control**에서 실험 패키지를 고르고 **Setup & requirements**를 확인한 뒤 **Plan in Chat / ORC**를 엽니다. “PLA Gyroid의 셀 크기가 50% 압축 구간의 에너지 흡수량에 어떤 영향을 줄까?”처럼 평가할 수 있는 질문으로 시작하세요.
+
+1. **ORC에서 시편 계획을 잡습니다.** 크기, 설계 변수 범위, 재료, 목표와 평가 구간을 적습니다. “시편 총 8개 중 초기 LHS 4개, 나머지는 BO로 계획해 줘”처럼 숫자와 단위를 함께 적습니다. 초기 4개는 라틴 하이퍼큐브 샘플링(LHS)에, 나머지 4개는 베이지안 최적화(BO)에 배정됩니다. 서로 다른 형상을 순서대로 비교할 때는 각 시편의 조건과 순서를 적고 최적화를 제외합니다.
+2. **입력과 경로를 검토합니다.** 프린터, 픽업 위치, 저울, 시험 조건과 회수 작업을 확인합니다. [Design Workspace](gui/design_workspace.md)의 저장 버전이나 새 설계 후보도 확인하세요. [Setups](tutorials/user_manual.ko.md#setup-versions)는 입력과 선택한 LangGraph 버전을 함께 보관합니다. 불러온 초안을 검토하고 [저장한 실험 버전과 Dry run 결과](tutorials/user_manual.ko.md#setup-versions)를 대조한 뒤 실행을 별도로 승인합니다.
+3. **진행 상황을 확인합니다.** 정상 경로에서는 단계마다 채팅으로 지시할 필요가 없습니다. ORC에 상태를 묻거나 다음 검토에 전달할 메모를 남길 수 있습니다. [Live 카드](gui/gui.md#live-cards-and-tool-evidence)에서 실제 진행 단계와 미해결 경고를 확인합니다.
+4. **결과 확인과 복구를 구분합니다.** [Virtual Lab](gui/gui.md#virtual-lab)에서는 시편별 이력과 곡선을 비교하고 [Replay](gui/run_replay.md)에서는 저장한 시점의 화면을 봅니다. [Saved runs](gui/run_resume.md#saved-runs)는 복구 가능한 실행 기록을 일시 정지 상태로 복원합니다.
+
+첫 가상 실습에서는 **Test Mode Settings → Virtual Bridge** 네 항목이 모두 **Preflight only**인지 확인하세요. 설정 탭은 프로필을 편집하는 곳입니다. 실행할 경로는 첫 실습의 ORC 명령으로 지정합니다. 일부 테스트 설정은 실제 장비를 사용합니다. [첫 실행](tutorials/first_autonomous_run.ko.md) · [사용자 설명서](tutorials/user_manual.ko.md)
+
+**화면으로 따라가기**
+
+[ORC 테스트 모드](assets/readme/live-gui-orchestrator-test-mode.png) → [설계 보고서](assets/readme/live-gui-design-agent-report.png) → [설계 산출물](assets/readme/live-gui-design-artifacts.png) → [형상 미리보기](assets/readme/live-gui-design-preview-modal.png)
 
 ## Graphical Abstract
 
@@ -157,6 +174,7 @@ High-Level은 작업 판단을, Middle-Level은 절차 감독을, Low-Level 도�
 
 - 제어 계층별 책임과 공유 근거 — [제어 모델](../system/runtime/three_level_control_model.md).
 - 모델 응답과 작업 실행의 경계 — [에이전트 하네스](concepts/agent_harness.ko.md), [그래프 호출 태스크와 판단 런타임](../system/runtime/agent_harness.md).
+- 시편 이송 경로와 장비 점유 확인 — [워크셀과 장비 인계(영문)](concepts/workcell.md).
 
 ### 장비 연동
 
@@ -179,7 +197,15 @@ High-Level은 작업 판단을, Middle-Level은 절차 감독을, Low-Level 도�
 
 ## 실증과 근거
 
-최신 [캠페인 아카이브 검증](../system/runtime/evidence/2026-09-28-campaign-archive-audit.md)에서는
+[2026년 12월 22일 검증 범위](gui/gui.md#physical-and-virtual-evidence)를 세 가지로 나눠 봐야 합니다.
+
+| 검증 | 확인한 결과 | 해석 범위 |
+|---|---|---|
+| 450번 프린터에 직접 배치한 시편 | 빈 베드를 내리고 사용자가 시편을 놓은 뒤 이송, CAS 계량, QM100T 압축, 회수·폐기, 시험대 비움 확인, 분석과 다음 설계 생성까지 자동 진행했습니다. | 배치 이후 실제 1회입니다. 425번 경로에는 중간 복구가 필요했습니다. 두 사례 모두 무인 출력 전 과정을 입증하지 않습니다. |
+| 가상 반복 실험 | 20회 후 최종 보고 단계에 도달했습니다. 첫 시편은 시험 입력이었고, 이후 설계 엔진이 LHS 7개와 BoTorch 12개의 STL을 만들었습니다. | 장비 동작은 모의 환경에서 검증했습니다. |
+| 서포트 없는 슬라이싱 | 여러 형상에 대해 슬라이서 파일을 만들고 검사했습니다. | 별도 실물 관찰은 첫 층까지였습니다. 무서포트 완제품 출력은 확인하지 않았습니다. |
+
+9월의 [캠페인 아카이브 검증](../system/runtime/evidence/2026-09-28-campaign-archive-audit.md)에서는
 **완료된 실험 관측 15개**의 Gyroid STL, 응력–변형률 곡선, 물성,
 BO 입력·다음 추천 기록을 대조했습니다. 산출물 해시와 SEA 정규화가 일치하며,
 실패 시도와 복구 이력도 보존되어 있습니다. 이는 기록된 다중 사이클 실행의
@@ -237,7 +263,7 @@ BO 입력·다음 추천 기록을 대조했습니다. 산출물 해시와 SEA �
 |---|---|---|
 | 프린터 플릿 | 프린터 제공자를 선택하고 조율 | [Printer Fleet](../system/device_bridges/printer_fleet_bridge.md) |
 | Bambu Lab | 프린터 제어와 제작 아티팩트 관리 | [Bambu X2D](../system/device_bridges/bambu_x2d_bridge.md) |
-| Prusa | 프린터 제공자 연동 | [Prusa MK4S](../system/device_bridges/prusa_mk4s_bridge.md) |
+| Prusa | 해당 제공자가 포함된 배포본용 참고 자료입니다. 현재 등록 화면은 Bambu LAN을 사용합니다. | [Prusa MK4S](../system/device_bridges/prusa_mk4s_bridge.md) |
 | 로보틱스 | 학습 정책 실행, 리플레이, 로봇 워크스페이스 | [LeRobot](../system/device_bridges/lerobot_bridge.md) |
 | PC 조작 계측기 | 저장된 GUI 워크플로우와 데이터 획득 | [Windows PyAutoGUI](../system/device_bridges/windows_pyautogui_bridge.md) |
 | 시험 영역 비전 | 카메라 관측과 검증 근거 | [UTM Vision](../system/device_bridges/utm_vision_bridge.md) |
@@ -245,9 +271,7 @@ BO 입력·다음 추천 기록을 대조했습니다. 산출물 해시와 SEA �
 
 ## 시작하기
 
-실제 1920 × 1080 화면으로 Main/Live, 에이전트 리포트, 장비 Workspace,
-Runtime IDE와 Replay를 설명한
-[GUI 구조·화면 안내](../system/runtime/gui/visual_structure.md)를 참고하세요.
+[GUI 구조·화면 안내](../system/runtime/gui/visual_structure.md)와 [운영 가이드](gui/gui.md)에서 Main, Live, 에이전트 보고서, 장비별 설정, Runtime IDE와 Replay를 확인하세요. 화면 예시는 분리된 검증 환경에서 촬영했습니다. 실제 장비 상태는 연결된 설치본에서 확인해야 합니다.
 
 | 독자 | 시작할 문서 |
 |---|---|

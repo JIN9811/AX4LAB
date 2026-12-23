@@ -78,7 +78,9 @@ test('a terminal update during an in-flight read gets a trailing refresh', async
   await h.c.liveEquipmentRuntimeRefreshInFlight;
   let release;
   const read = h.c.fetchJsonOrThrow;
-  h.c.fetchJsonOrThrow = () => new Promise(resolve => { release = () => resolve({ execution: { run_id: 'r1', updated_at: 't2', status: 'running' } }); });
+  h.c.fetchJsonOrThrow = url => url.includes('/skill-flow')
+    ? new Promise(resolve => { release = () => resolve({ execution: { run_id: 'r1', updated_at: 't2', status: 'running' } }); })
+    : read(url);
   h.c.ensureEquipmentRuntimeSnapshot();
   const pending = h.c.liveEquipmentRuntimeRefreshInFlight;
   h.setExecution({ run_id: 'r1', updated_at: 't3', status: 'completed', terminal: '__complete__' });
@@ -121,7 +123,7 @@ test('authoritative session updates refresh equipment while another agent page i
   const h = harness();
   const c = h.c;
   Object.assign(c, {
-    liveSelectedAgent: 'analysis', liveLastSnapshot: {}, planningSessionId: '',
+    liveSelectedAgent: 'analysis', liveLastSnapshot: {}, planningSessionId: '', syncLiveEndpointReady: () => {},
     liveRecentEvents: [], recoverAgentAttentionRequest: () => {},
     planningStageLabel: null, planningCycleLabel: null, planningRunDetail: null,
     planningHistorySessionId: '', planningMessagesCache: [], queryGoal: '',
@@ -199,4 +201,89 @@ test('an unresponsive progress read is aborted and releases the synchronization 
   await pending;
   assert.equal(h.c.liveEquipmentRuntimeRefreshInFlight, null);
   assert.match(h.c.liveEquipmentRuntimeError, /timed out/);
+});
+
+test('a configured trial takes precedence over old report and default profile', () => {
+  const h = harness(), c = h.c;
+  c.latestEquipmentReport = () => ({workflow_agentic_task: {profile_id:"previous"}});
+  c.liveLastSession.state.current_experiment_spec.equipment_profile_id = "utm_lab";
+  load(c, ['activeEquipmentProfileId']);
+  assert.equal(c.activeEquipmentProfileId(), 'utm_lab');
+});
+
+test('open before Design: when the device binds, leave the default profile and track the new trial', async () => {
+  const h=harness(), c=h.c;
+  const observed = [];
+  c.latestEquipmentReport = () => ({});
+  load(c, ['activeEquipmentProfileId']);
+  let tick=0;
+  c.fetchJsonOrThrow = async url => {
+    observed.push(url);
+    if(url.includes('/windows/config'))return {connection:{status:"ready"}};
+    if(url.includes('/runtime/current'))return {execution:tick?{identity:{run_id:"r1"},profile_id:"utm_lab",status:"running"}:null};
+    return url.includes('/profiles/utm_lab/')
+      ? {profile_id:"utm_lab",flow:{profile_id:"utm_lab"},execution:{profile_id:"utm_lab",run_id:"r1",updated_at:tick,active_block:tick===1?"measure":"raw"}}
+      : {profile_id:"utm_windows_v1",flow:{},execution:null};
+  };
+  await c.refreshEquipmentRuntimeSnapshot({progressOnly:true,render:true});
+  assert.equal(c.liveEquipmentRuntimeSnapshot.canonicalSkillFlowExecution,null);
+  c.liveLastSession.state.agent_status={equipment_agent:{state:"running"}};
+  tick=1;
+  await c.refreshEquipmentRuntimeSnapshot({progressOnly:true,render:true});
+  assert.equal(c.liveEquipmentRuntimeSnapshot.canonicalSkillFlowExecution?.active_block,"measure");
+  tick=2;
+  await c.refreshEquipmentRuntimeSnapshot({progressOnly:true,render:true});
+  assert.equal(c.liveEquipmentRuntimeSnapshot.canonicalSkillFlowExecution?.active_block,"raw");
+  assert.equal(observed.filter(url=>url.includes('/windows/config')).length,1);
+  assert.equal(observed.at(-1),"/api/equipment/profiles/utm_lab/skill-flow?run_id=r1");
+});
+
+test('mismatched runtime identity never redirects skill flow observation',async()=>{
+  const h=harness(), c=h.c;
+  c.latestEquipmentReport=()=>({});
+  load(c,['activeEquipmentProfileId']);
+  const read=c.fetchJsonOrThrow;
+  c.fetchJsonOrThrow=async url=>url.includes('/runtime/current')
+    ? {execution:{identity:{run_id:'old'},profile_id:'old_device'}}:read(url);
+  await c.refreshEquipmentRuntimeSnapshot({progressOnly:true});
+  assert.equal(c.liveEquipmentRuntimeSnapshot.canonicalExecution,null);
+  assert.equal(c.activeEquipmentProfileId(),'utm_windows_v1');
+  assert.ok(!h.requests.some(url=>url.includes('old_device')));
+});
+
+test('a cached empty pre-Design snapshot cannot hide a bound execution after the equipment stage', async () => {
+  const {c} = harness();
+  c.latestEquipmentReport = () => ({});
+  load(c, ['activeEquipmentProfileId']);
+  let ready = false;
+  c.fetchJsonOrThrow = async url => {
+    if (url.includes('runtime/current')) return {execution: ready ? {profile_id:'utm_line', identity:{run_id:'r1',specimen_id:'s1'},status:'completed'} : null};
+    if (url.includes('skill-flow')) return {execution: url.includes('/utm_line/') ? {run_id:'r1',profile_id:'utm_line',terminal:'__complete__'} : null};
+    return {};
+  };
+  await c.refreshEquipmentRuntimeSnapshot();
+  ready = true;
+  c.liveLastSession.state.stage = 'analysis';
+  await c.refreshEquipmentRuntimeSnapshot({progressOnly:true});
+  assert.equal(c.liveEquipmentRuntimeSnapshot.canonicalSkillFlowExecution?.terminal, '__complete__');
+});
+
+test('a late read for an earlier specimen in the same run must not repaint', async () => {
+  const {c,renders} = harness();
+  const pending = c.refreshEquipmentRuntimeSnapshot({render:true});
+  c.liveLastSession.state.current_experiment_spec.specimen_id = 's2';
+  await pending;
+  assert.deepEqual(renders, []);
+  assert.equal(c.liveEquipmentRuntimeSnapshot, null);
+});
+
+test('a mismatch with current equipment specimen cannot reuse a same-run terminal flow', async () => {
+  const {c} = harness();
+  const read=c.fetchJsonOrThrow;
+  c.fetchJsonOrThrow=async url=>url.includes('runtime/current')
+    ? {execution:{identity:{run_id:'r1',specimen_id:'old'},profile_id:'utm_windows_v1'}}
+    : read(url);
+  await c.refreshEquipmentRuntimeSnapshot();
+  assert.equal(c.liveEquipmentRuntimeSnapshot.canonicalSkillFlowExecution, null);
+  assert.equal(c.liveEquipmentRuntimeSnapshot.canonicalExecution, null);
 });

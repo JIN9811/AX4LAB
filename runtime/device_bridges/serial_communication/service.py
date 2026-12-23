@@ -1,5 +1,6 @@
 """Shared QM/CAS serial sessions with identity-pinned connection restoration."""
 from copy import deepcopy
+import errno
 import json
 import math
 import os
@@ -14,6 +15,20 @@ from .profiles import ProfileStore
 from .recording import Recording
 from .session import Session
 from .transport import enumerate_ports, open_transport
+
+
+def _restore_errno(exc):
+    """Unwrap the transport and pySerial errors without publishing their text."""
+    for _ in range(6):
+        if exc is None:
+            break
+        number = getattr(exc, 'errno', None)
+        if type(exc).__module__ == 'termios' and exc.args:
+            number = exc.args[0]
+        if type(number) is int and number > 0:
+            return number
+        exc = exc.__cause__ or (None if exc.__suppress_context__ else exc.__context__)
+    return None
 
 
 class SerialService:
@@ -89,13 +104,47 @@ class SerialService:
                             state['failures'] = state.get('failures', 0)+1
                         session.close()
                     self.connect(identity, _restoring=True)
-                    state.update(state='connected', last_restored_at=time.time(), last_error=None)
+                    state.update(state='connected', last_restored_at=time.time())
                 except Exception as exc:
                     failures = state.get('failures', 0)+1
+                    number = _restore_errno(exc)
                     state.update(state='waiting_for_device', failures=failures,
-                        last_error=getattr(exc, 'code', type(exc).__name__))
+                        last_error=exc.code if isinstance(exc, SerialError) else type(exc).__name__,
+                        last_errno=number, last_errno_name=errno.errorcode.get(number),
+                        last_error_at=time.time())
                 delay = min(30., 2. ** min(state.get('failures', 0)+1, 5))
                 state['next_attempt'] = now+delay
+
+    def cached_planning_connections(self):
+        """Inspect only host-owned open sessions and never request another measurement."""
+        if self.transport_factory is not open_transport:
+            return []
+        with self.lock:
+            if not self.sessions:
+                return []
+            if len(self.sessions) > 64:
+                raise SerialError('planning_limit', 'Too many retained serial sessions')
+            saved = {profile['id']: profile for profile in self.store.list()}
+            rows = []
+            for identity, session in self.sessions.items():
+                profile = saved.get(identity)
+                with session.cv:
+                    if (not profile or profile['revision'] != session.profile['revision']
+                            or profile['module_id'] != session.descriptor.get('id') or session.state != 'connected'
+                            or session.transport_closed or session.stop.is_set()):
+                        continue
+                    sample = session.measurement or {}
+                    received = sample.get('received_at')
+                    if (sample.get('valid') is not True or type(received) not in (int, float)
+                            or not 0 <= time.time() - received < profile['settings']['stale_after_s']):
+                        continue
+                    declared = {channel['key'] for channel in session.descriptor['channels']}
+                    channels = sorted(key for key, value in sample.get('values', {}).items() if key in declared
+                                      and type(value) in (int, float) and math.isfinite(value))
+                    if channels:
+                        rows.append({'binding': session.id, 'revision': profile['revision'], 'device': profile['module_id'],
+                                     'channels': channels, 'capabilities': sorted(session.descriptor['capabilities'])})
+            return rows
 
     def profiles(self):
         result = self.store.list()
@@ -208,7 +257,8 @@ class SerialService:
                 self.sessions[identity] = Session(active,d,transport,parser,self.log_root)
                 if self._restorable(p):
                     self.restore_state.setdefault(identity, {'attempts': 0}).update(
-                        connected_at=time.monotonic(), state='connected')
+                        connected_at=time.monotonic(), state='connected', last_error=None,
+                        last_errno=None, last_errno_name=None, last_error_at=None)
             except Exception:
                 transport.close()
                 raise
@@ -262,6 +312,34 @@ class SerialService:
         with self.lock:
             s = self.sessions.get(identity)
         return s.events(after) if s else {'session_id':None,'cursor':0,'gap':False,'events':[]}
+
+    def zero_for_transfer(self, binding):
+        """Use the bound physical CAS session exclusively for the empty-pan check."""
+        with self.lock:
+            profile = self.store.get(binding['profile_id'])
+            session = self._session(profile['id'])
+            if (self.transport_factory is not open_transport or profile['module_id'] != 'cas_mwii_plus'
+                    or session.id != binding['session_id'] or session.profile['revision'] != profile['revision']
+                    or binding['revision'] != profile['revision'] or session.state != 'connected'):
+                raise ValueError("Physical scale session required")
+        return session.zero_for_transfer()
+
+    def transfer_frames(self, binding, sequences):
+        """Authenticate a contiguous transfer window against the actual serial owner."""
+        with self.lock:
+            profile = self.store.get(binding['profile_id'])
+            session = self._session(profile['id'])
+            with session.cv:
+                if (self.transport_factory is not open_transport or profile['module_id'] != 'cas_mwii_plus'
+                        or session.state != 'connected' or session.id != binding['session_id']
+                        or session.profile['revision'] != profile['revision'] or profile['revision'] != binding['revision']
+                        or len(sequences) != 3):
+                    raise ValueError("Physical scale session required")
+                rows = [r for r in session.history if r['kind'] == 'measurement'
+                        and sequences[0] <= r['sequence'] <= sequences[-1]]
+                if [r['sequence'] for r in rows] != sequences:
+                    raise ValueError("CAS frames missing or not contiguous")
+                return deepcopy(rows)
 
     def mass_window(self, selection):
         """Snapshot selected received frames without issuing a scale request."""

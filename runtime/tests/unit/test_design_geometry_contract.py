@@ -460,7 +460,8 @@ def test_first_generation_rejects_dependency_changed_after_preload(tmp_path, pre
     runtime = Path(__file__).resolve().parents[2]
     isolated = tmp_path / "runtime"
     shutil.copytree(runtime / "workspaces", isolated / "workspaces", ignore=shutil.ignore_patterns("__pycache__"))
-    for name in ("mcp_tools/tpms_geometry.py", "mcp_tools/mesh_quality.py", "utils/source_identity.py"):
+    for name in ("mcp_tools/tpms_geometry.py", "mcp_tools/mesh_quality.py", "utils/source_identity.py",
+                 "utils/yaml_cache.py"):
         source = runtime / name
         if source.exists():
             target = isolated / name

@@ -20,6 +20,8 @@ source_of_truth:
   - runtime/graphs/schema.py
   - runtime/agents/harness/integration.py
   - runtime/orchestrator/langgraph_runtime.py
+  - runtime/app/control/design.py
+  - runtime/app/control/design_inputs.py
   - runtime/backends/prompt_registry.py
   - runtime/app/controller.py
   - runtime/policies/validation_policy.py
@@ -412,11 +414,11 @@ responses cannot stand in for normal model decisions.
 
 ### GUI Screen Reference
 
-![design agent report at 1920 × 1080](../../docs/gui/assets/screenshots/2026-09-29/live-design.png)
+![Three Gyroid specimens with design space, comparison and constraint checks](../../docs/gui/assets/screenshots/2026-12-22/live-design.png)
 
-Generated specimen history, design space, candidate comparison and constraint evidence. A selected candidate is not automatically a measured result.
-Captured on 2026-09-29 at 1920 × 1080; private values are redacted.
-See the [GUI structure guide](../runtime/gui/visual_structure.md) for shared navigation,
+The short TEST archive shows three generated Gyroid specimens at the third Guardian checkpoint. Compare candidate and specimen IDs, dimensions, design parameters and the final STL digest with SPC's input. The geometry is generated. Device events in this example are simulated. For a mixed campaign, verify the representation and parameter names for every [saved design](../../docs/gui/design_workspace.md).
+
+Captured on 22 December 2026 at 1920 × 1080 from a retained simulation. See the [GUI structure guide](../runtime/gui/visual_structure.md) for shared navigation,
 capture conditions and the distinction between report selection and execution.
 
 Live GUI exposes candidate previews, the Design report, evidence-based evaluation
@@ -550,7 +552,7 @@ tracked in the linked verification records.
 - [Code module declaration](../../runtime/agents/design/module.py)
 - [Module implementation and verification](../retained-history/superpowers/plans/2026-09-13-design-agent-module.md)
 - [Module](../../runtime/graphs/modules/design/module.yaml)
-- [Controller](../../runtime/app/controller.py)
+- [Controller](../../runtime/app/controller.py) and [design handoff](../../runtime/app/control/design.py)
 - [Implementation and verification plan](../retained-history/superpowers/plans/2026-09-07-design-decision-layer.md)
 - [Five-area contract](../retained-history/superpowers/specs/2026-09-07-five-area-agent-restructuring-contract-design.md)
 - [API and Connection Matrix](agent_api_connection_matrix.md)

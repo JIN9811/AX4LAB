@@ -812,3 +812,30 @@ def test_terminal_projection_deduplicates_worker_artifacts_but_keeps_failure_and
     assert projected["last_worker_call"]["result"]["executed_action_count"] == 0
     assert projected["raw_data_export"]["validated"] is False
     assert projected["equipment_skill_flow_execution"]["transitions"][0]["success"] is False
+
+
+@pytest.mark.asyncio
+async def test_missing_deployment_retains_block_id_and_failure_in_graph_and_cache(tmp_path, monkeypatch):
+    from policies.validation_policy import validate_agent_output
+
+    agent, state, tools, executed, _, _ = setup_flow(tmp_path, monkeypatch)
+    (tmp_path / "skills/measure/1.0.0").rename(tmp_path / "withdrawn")
+    model = Model(tools)
+    first = await agent.run(state, model)
+    repeated = await agent.run(deepcopy(state), model)
+    assert not model.calls and executed == []
+    assert repeated.data["equipment_workflow_cached"] is True
+    for result in (first, repeated):
+        assert not result.success
+        handoff = result.data["equipment_handoff"]
+        assert handoff["failure_code"] == "EQUIPMENT_SKILL_FLOW_PREFLIGHT_FAILED"
+        assert handoff["block_id"] == "measure"
+        assert "not found" in handoff["message"].lower()
+        assert validate_agent_output("equipment", result.data) == (True, "ok")
+        assert handoff["ready_for_analysis"] is False
+        assert result.data["verified"] is False
+        assert result.data["failure_code"] == handoff["failure_code"]
+        assert result.data["equipment_workflow_failure"]["failure_code"] == handoff["failure_code"]
+        mixed = deepcopy(result.data)
+        mixed["equipment_handoff"]["ready_for_analysis"] = True
+        assert not validate_agent_output("equipment", mixed)[0]

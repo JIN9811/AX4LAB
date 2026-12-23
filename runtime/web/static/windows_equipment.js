@@ -84,6 +84,10 @@ const completionAuditDetail = document.getElementById("equipment-completion-audi
 const requestAuditCard = document.getElementById("equipment-request-audit-card");
 const profileItems = document.getElementById("equipment-profile-items");
 const profileNameInput = document.getElementById("equipment-profile-name");
+const profileManufacturerInput = document.getElementById("equipment-profile-manufacturer");
+const profileModelInput = document.getElementById("equipment-profile-model");
+const profileModuleInput = document.getElementById("equipment-profile-module");
+let selectedEquipmentModule = "";
 const btnNewProfile = document.getElementById("btn-equipment-new-profile");
 const btnApplyProfile = document.getElementById("btn-equipment-apply-profile");
 const btnDeleteProfile = document.getElementById("btn-equipment-delete-profile");
@@ -209,6 +213,7 @@ let equipmentFlowDigest = "";
 let equipmentBranchDraft = null;
 let equipmentBranchDraftDigest = "";
 let agenticLiveRunActive = false;
+let equipmentRunnerAvailable = false;
 let agenticLiveResetRequested = false;
 
 const EQUIPMENT_PROGRESS_ORDER = ["recording", "transfer", "annotation", "skill", "preflight", "execute", "verify", "handoff"];
@@ -241,10 +246,20 @@ function equipmentFlowAvailability(flow, readiness) {
   return {ready, label, rows, detail};
 }
 
+function syncAgenticRunButton() {
+  if (!btnAgenticRun) return;
+  const flow = equipmentFlowAvailability(equipmentSkillFlow, equipmentSkillFlowReadiness);
+  btnAgenticRun.disabled = agenticLiveRunActive || !equipmentRunnerAvailable || !flow.ready;
+  btnAgenticRun.title = agenticLiveRunActive ? "Run in progress"
+    : !equipmentRunnerAvailable ? "Runner not confirmed"
+    : !flow.ready ? flow.detail : "Check the profile before confirming live execution";
+}
+
 function renderEquipmentSkillFlow() {
+  syncAgenticRunButton();
   if (!equipmentSkillFlow) return;
   const qmTrial = document.getElementById("qm100t-trial-settings");
-  if (qmTrial) qmTrial.hidden = selectedEquipmentProfileId !== "utm_6db4e847e56c439a";
+  if (qmTrial) qmTrial.hidden = selectedEquipmentModule !== "qm100t";
   const blocks = Array.isArray(equipmentSkillFlow.blocks) ? equipmentSkillFlow.blocks : [];
   const transitions = Array.isArray(equipmentSkillFlowExecution.transitions) ? equipmentSkillFlowExecution.transitions : [];
   const transitionByNode = new Map(transitions.map((item) => [String(item.node_id || ""), item]));
@@ -273,9 +288,10 @@ function renderEquipmentSkillFlow() {
   }
   if (equipmentFlowReadiness) {
     equipmentFlowReadiness.textContent = availability.label;
+    equipmentFlowReadiness.title = availability.detail;
     equipmentFlowReadiness.className = `badge ${availability.ready ? "ready" : "idle"}`;
   }
-  if (selectedEquipmentProfileId === "utm_6db4e847e56c439a") updateProofDashboard();
+  if (selectedEquipmentModule === "qm100t") updateProofDashboard();
 }
 
 async function loadEquipmentSkillFlow() {
@@ -305,7 +321,7 @@ async function refreshEquipmentSkillFlowRuntime() {
   equipmentFlowDigest = payload.flow_digest;
   equipmentSkillFlowCatalog = Array.isArray(payload.skills) ? payload.skills : equipmentSkillFlowCatalog;
   equipmentVisionTasks = Array.isArray(payload.vision_tasks) ? payload.vision_tasks : equipmentVisionTasks;
-  equipmentSkillFlowReadiness = payload.readiness && typeof payload.readiness === "object" ? payload.readiness : equipmentSkillFlowReadiness;
+  equipmentSkillFlowReadiness = payload.readiness && typeof payload.readiness === "object" ? payload.readiness : {};
   equipmentSkillFlowExecution = agenticLiveResetRequested
     ? {}
     : payload.execution && typeof payload.execution === "object"
@@ -414,13 +430,15 @@ async function refreshAgenticRunCapability() {
     const capability = await apiJson(`/api/equipment/profiles/${encodeURIComponent(profileId)}/agentic-run`);
     equipmentAgenticBridgeApis.set(profileId, capability.bridge_api || "");
     if (profileId !== selectedEquipmentProfileId) return false;
-    const available = capability.available === true;
-    btnAgenticRun.disabled = !available;
-    if (!available) setAgenticLiveRunStatus("blocked", "backend unavailable");
-    return available;
+    equipmentRunnerAvailable = capability.available === true;
+    syncAgenticRunButton();
+    if (!equipmentRunnerAvailable) setAgenticLiveRunStatus("blocked", "backend unavailable");
+    return equipmentRunnerAvailable;
   } catch (_error) {
-    btnAgenticRun.disabled = true;
-    setAgenticLiveRunStatus("idle", "backend update pending");
+    if (profileId !== selectedEquipmentProfileId) return false;
+    equipmentRunnerAvailable = false;
+    syncAgenticRunButton();
+    setAgenticLiveRunStatus("blocked", "runner unavailable · reload to retry");
     return false;
   }
 }
@@ -937,12 +955,28 @@ async function stopSkillDeployment() {
   }
 }
 
+let profileSelectionRevision = null;
 function renderEquipmentProfiles(payload) {
+  const revision = payload?.selection_revision;
+  if (!Number.isSafeInteger(revision) || revision < 0) throw new Error("Refresh the equipment list.");
+  if (profileSelectionRevision !== null && revision < profileSelectionRevision) return;
+  profileSelectionRevision = revision;
   const profiles = Array.isArray(payload && payload.profiles) ? payload.profiles : [];
   if (!profiles.some((profile) => profile.profile_id === selectedEquipmentProfileId)) {
     throw new Error("Selected equipment profile is unavailable. Select a registered profile.");
   }
+  const appliedProfile = profiles.find(profile => profile.profile_id === payload.selected_profile_id);
+  const appliedText = document.getElementById("equipment-profile-active");
+  if (appliedText) {
+    appliedText.textContent = payload.experiment_utm_off
+      ? "UTM is off for experiments. Select a UTM in Live to use it."
+      : (payload.selection_applied ? "Applied profile · " : "Default profile · ") +
+        (appliedProfile?.label || payload.selected_profile_id);
+  }
   const view = equipmentProfileView(payload, selectedEquipmentProfileId);
+  selectedEquipmentModule = profiles.find(p => p.profile_id === selectedEquipmentProfileId).equipment_module || "";
+  const qmTrial = document.getElementById("qm100t-trial-settings");
+  if (qmTrial) qmTrial.hidden = selectedEquipmentModule !== "qm100t";
   if (currentProfileName) currentProfileName.textContent = view.label;
   // Remember the viewed workspace, never change the profile applied to experiments.
   try { localStorage.setItem(PROFILE_VIEW_KEY, view.profileId); } catch (_) { /* Storage may be disabled. */ }
@@ -980,7 +1014,13 @@ async function createEquipmentProfile() {
   setBusy(btnNewProfile, true);
   if (profileApplyStatus) profileApplyStatus.textContent = "Creating profile…";
   try {
-    const result = await apiJson("/api/equipment/profiles", {method: "POST", body: JSON.stringify({label})});
+    const manufacturer = profileManufacturerInput.value.trim();
+    const model = profileModelInput.value.trim();
+    const body = {label};
+    if (manufacturer) body.manufacturer = manufacturer;
+    if (model) body.model = model;
+    if (profileModuleInput?.value) body.equipment_module = profileModuleInput.value;
+    const result = await apiJson("/api/equipment/profiles", {method: "POST", body: JSON.stringify(body)});
     openEquipmentProfile(result.profile.profile_id);
   } catch (err) {
     if (profileApplyStatus) profileApplyStatus.textContent = err.message;
@@ -989,14 +1029,37 @@ async function createEquipmentProfile() {
 }
 
 async function applyEquipmentProfile() {
+  if (btnApplyProfile?.disabled) return;
+  const label = profileItems?.selectedOptions[0]?.textContent || selectedEquipmentProfileId;
+  if (!selectedBridgeId || !Number.isSafeInteger(profileSelectionRevision)) {
+    if (profileApplyStatus) profileApplyStatus.textContent = selectedBridgeId
+      ? "Refresh the equipment list before applying." : "Pair and select a worker before applying.";
+    return;
+  }
+  if (!window.confirm("Apply " + label + " with worker " + selectedBridgeId + "?")) return;
+  const reviewed = {worker_id: selectedBridgeId, revision: profileSelectionRevision, confirmed: true};
   setBusy(btnApplyProfile, true);
   try {
-    await apiJson(`/api/equipment/profiles/${encodeURIComponent(selectedEquipmentProfileId)}/apply`, {
-      method: "POST", body: JSON.stringify({worker_id: selectedBridgeId}),
+    const applied = await apiJson(`/api/equipment/profiles/${encodeURIComponent(selectedEquipmentProfileId)}/apply`, {
+      method: "POST", body: JSON.stringify(reviewed),
     });
-    await refreshConfig({logResult: false});
-    if (profileApplyStatus) profileApplyStatus.textContent = "Profile applied.";
+    // The write committed. A failed readback must not cause a second Apply.
+    if (btnDeleteProfile) btnDeleteProfile.disabled = true;
+    try {
+      await Promise.all([refreshConfig({logResult: false}), loadEquipmentProfileState()]);
+      if (profileApplyStatus) {
+        profileApplyStatus.textContent = profileSelectionRevision !== (applied.selection_revision ?? reviewed.revision + 1)
+          ? "The selection changed again. Review the current profile."
+          : applied.experiment_utm_off ? "Profile saved. UTM remains off in Live." : "Profile applied.";
+      }
+    } catch (_) {
+      if (profileApplyStatus) profileApplyStatus.textContent = "Profile applied. Reload to refresh the current selection.";
+    }
   } catch (err) {
+    if (err.status === 409) {
+      // Refresh the operator's view only. A new selection requires a new decision.
+      await Promise.allSettled([refreshConfig({logResult: false}), loadEquipmentProfileState()]);
+    }
     if (profileApplyStatus) profileApplyStatus.textContent = err.message;
   } finally {
     setBusy(btnApplyProfile, false);
@@ -1101,10 +1164,10 @@ async function loadEquipmentProfileState() {
 }
 
 async function runEquipmentProfileAction(action, button) {
+  if (action === "agentic-live" && (agenticLiveRunActive || button.disabled)) return;
   setBusy(button, true);
   try {
     if (action === "agentic-live") {
-      if (agenticLiveRunActive) return;
       agenticLiveRunActive = true;
       agenticLiveResetRequested = false;
       setAgenticLiveRunStatus("running", "preflight");
@@ -1124,7 +1187,7 @@ async function runEquipmentProfileAction(action, button) {
       if (blockers.length) throw new Error(`Profile preflight blocked: ${blockers.join(", ")}`);
 
       setAgenticLiveRunStatus("idle", "confirming");
-      const qmParameters = selectedEquipmentProfileId === "utm_6db4e847e56c439a"
+      const qmParameters = selectedEquipmentModule === "qm100t"
         ? Object.fromEntries(["x_mm", "y_mm", "z_mm", "end_displacement_mm", "speed_mm_min", "load_range_kgf"]
             .map(key => [key, Number(document.getElementById("qm-trial-" + key).value)])) : null;
       const warning = [
@@ -1132,10 +1195,10 @@ async function runEquipmentProfileAction(action, button) {
           `QM100T · ${qmParameters.x_mm} × ${qmParameters.y_mm} × ${qmParameters.z_mm} mm`,
           `Compression ${qmParameters.end_displacement_mm} mm · ${qmParameters.speed_mm_min} mm/min · ${qmParameters.load_range_kgf} kgf range · Sample 0`
         ] : []),
-        "경고: Lab Equipment Agentic Progress를 LIVE로 실행합니다.",
-        `현재 등록된 프로세스의 ${blocks.length}개 Skill이 정식 Lab Equipment Agent와 실제 Windows Worker를 통해 실행되며 장비가 움직일 수 있습니다.`,
+        "Warning · Lab Equipment Agentic Progress will run in Live mode.",
+        `The Lab Equipment Agent and Windows Worker will run ${blocks.length} registered skill${blocks.length === 1 ? "" : "s"}. Equipment may move.`,
         `Profile: ${selectedEquipmentProfileId}`,
-        "비상 정지 상태와 작업 영역을 확인했습니다. 계속하려면 확인을 누르세요.",
+        "Select OK to confirm you have checked the emergency stop and work area.",
       ].join("\n\n");
       if (!window.confirm(warning)) {
         setAgenticLiveRunStatus("cancelled", "operator cancelled");
@@ -1156,7 +1219,7 @@ async function runEquipmentProfileAction(action, button) {
       await refreshEquipmentSkillFlowRuntime();
       if (result.data?.equipment_handoff?.status === "stopped") {
         setAgenticLiveRunStatus("stopped", result.summary);
-        setActionStatus("미접촉 종료", result.summary, "warning");
+        setActionStatus("Stopped before contact", result.summary, "warning");
         writeLog(result);
         return;
       }
@@ -1190,6 +1253,7 @@ async function runEquipmentProfileAction(action, button) {
   } finally {
     if (action === "agentic-live") agenticLiveRunActive = false;
     setBusy(button, false);
+    if (action === "agentic-live") syncAgenticRunButton();
   }
 }
 
@@ -1287,7 +1351,7 @@ function updateProofDashboard() {
   const locatorOk = readinessGates.require_screen_assertions ? Boolean(readinessGates.required_locators_complete) : Boolean(readinessGates.locator_count || !readinessGates.require_screen_assertions);
   const setupOk = Boolean(programOk && locatorOk);
   const missingLocators = Array.isArray(readinessGates.missing_required_locators) ? readinessGates.missing_required_locators.filter(Boolean) : [];
-  if (selectedEquipmentProfileId === "utm_6db4e847e56c439a") {
+  if (selectedEquipmentModule === "qm100t") {
     const availability = equipmentFlowAvailability(equipmentSkillFlow, equipmentSkillFlowReadiness);
     setProofGate("utmProgram", availability.ready ? "registered" : "blocked",
       `${availability.detail} · QM automatic CSV · live Run preflight required`,
@@ -1372,7 +1436,10 @@ function setActionStatus(label, detail = "", kind = "idle") {
   if (commandDetail) commandDetail.textContent = detail || "Scan, pair, and save a Windows worker, then run readiness, preflight, simulation, and evidence checks.";
   if (commandPill) {
     commandPill.className = `badge ${normalizedKind === "ok" ? "running" : normalizedKind === "blocked" ? "warning" : "idle"}`;
-    commandPill.textContent = normalizedKind;
+    commandPill.textContent = normalizedKind === "working" ? "Request pending"
+      : normalizedKind === "ok" ? "Last request: OK"
+      : normalizedKind === "blocked" ? "Last request: blocked" : "Request: idle";
+    commandPill.title = [label, detail].filter(Boolean).join(" · ");
   }
 }
 
@@ -1496,11 +1563,22 @@ function renderUtmLiveValidation(report) {
   utmLiveValidationStatus.textContent = `UTM live validation: ${status} · gates=${passed}/${required}`;
   const blockerText = blockers.length
     ? `Blockers: ${blockers.map((item) => item.name || item.failure_code || item.detail || "gate").join(", ")}`
-    : data.ok === true
-      ? "Live bridge is ready for a physical run decision. /execute was not sent."
-      : "Build the non-actuating report before physical UTM execution.";
+    : data.execute_sent
+      ? "Physical validation sent to the Windows bridge."
+      : data.ok === true
+        ? "Live bridge is ready for a physical run decision. /execute was not sent."
+        : "Build the non-actuating report before physical UTM execution.";
   const artifactText = artifact.path ? `report=${artifact.path}` : "report artifact not saved yet";
-  utmLiveValidationDetail.textContent = `${blockerText} · ${artifactText}`;
+  const scope = data.runtime_promotion?.evidence_scope === "standalone" ? "Standalone validation · " : "";
+  utmLiveValidationDetail.textContent = `${scope}${blockerText} · ${artifactText}`;
+  if (artifact.url?.startsWith("/api/equipment/windows/live-validation/")) {
+    const link = document.createElement("a");
+    link.href = artifact.url;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.textContent = "Open saved report";
+    utmLiveValidationDetail.append(" · ", link);
+  }
   if (utmLiveValidationGates) {
     utmLiveValidationGates.textContent = gates.length
       ? gates.map((item) => `${item.ok === true ? "OK" : item.required === false ? "INFO" : "OPEN"} ${item.name || "gate"}: ${item.detail || ""}`).join(" · ")
@@ -1622,7 +1700,9 @@ async function apiJson(url, options = {}) {
   const data = await response.json();
   if (!response.ok) {
     const detail = data && data.detail;
-    throw new Error((detail && typeof detail === "object" ? detail.message || detail.failure_code : detail) || data.message || `HTTP ${response.status}`);
+    const message = (detail && typeof detail === "object" ? detail.message || detail.failure_code : detail)
+      || data.message || `HTTP ${response.status}`;
+    throw Object.assign(new Error(message), {status: response.status});
   }
   return data;
 }
@@ -2094,10 +2174,17 @@ async function checkReadiness() {
   }
 }
 
+function validationEvidenceQuery() {
+  const promotion = latestUtmLiveValidation.runtime_promotion;
+  if (promotion?.evidence_scope !== "standalone") return "";
+  if (!promotion.evidence_id) throw new Error("The experiment changed. Open the saved validation report.");
+  return "?run_id=" + encodeURIComponent(promotion.evidence_id);
+}
+
 async function checkEvidenceAudit() {
   setBusy(btnEvidenceAudit, true);
   try {
-    const data = await apiJson("/api/equipment/windows/evidence-audit");
+    const data = await apiJson("/api/equipment/windows/evidence-audit" + validationEvidenceQuery());
     renderUtmEvidenceAudit(data);
     if (data.request_audit_log) renderRequestAudit(data.request_audit_log);
     writeLog(data);
@@ -2111,7 +2198,7 @@ async function checkEvidenceAudit() {
 async function buildProofPackage() {
   setBusy(btnProofPackage, true);
   try {
-    const data = await apiJson("/api/equipment/windows/proof-package");
+    const data = await apiJson("/api/equipment/windows/proof-package" + validationEvidenceQuery());
     if (data.evidence_audit) renderUtmEvidenceAudit(data.evidence_audit);
     if (data.evidence_audit && data.evidence_audit.request_audit_log) renderRequestAudit(data.evidence_audit.request_audit_log);
     const artifact = data.package_artifact && typeof data.package_artifact === "object" ? data.package_artifact : {};
@@ -2295,6 +2382,7 @@ async function runPhysicalLiveValidation() {
       method: "POST",
       body: JSON.stringify(collectLiveValidationPayload({ physical: true })),
     });
+    latestProofPackagePath = "";
     renderUtmLiveValidation(data);
     if (data.request_audit_log) renderRequestAudit(data.request_audit_log);
     writeLog(data);
@@ -2563,7 +2651,10 @@ Promise.all([
 window.setInterval(() => {
   if (document.hidden) return;
   refreshEquipmentRuntime().catch(() => {});
-  refreshEquipmentSkillFlowRuntime().catch(() => {});
+  refreshEquipmentSkillFlowRuntime().catch(() => {
+    equipmentSkillFlowReadiness = {};
+    renderEquipmentSkillFlow();
+  });
 }, 3000);
 
 window.setInterval(() => {

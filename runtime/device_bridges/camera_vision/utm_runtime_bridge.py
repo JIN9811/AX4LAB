@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import base64
 from collections import deque
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field, fields, replace
 from datetime import datetime, timezone
 import hashlib
@@ -26,6 +28,7 @@ import threading
 import time
 from typing import Any, Callable, Iterator
 
+from device_bridges.camera_vision.owned_session import stop_owned_group
 from utils.runtime_paths import RuntimePaths
 
 CommandRunner = Callable[[list[str]], tuple[int, str, str]]
@@ -700,6 +703,7 @@ class UTMCameraProfile:
     checkerboard_square_m: float = 0.021
     calibration_file: str = ""
     notes: str = "Default profile follows the cloned UTM camera_rect.launch.py camera settings."
+    platen_roi_xyxy: tuple[int, int, int, int] | None = None
 
     @property
     def rectified_topic(self) -> str:
@@ -713,8 +717,15 @@ class UTMCameraProfile:
     def from_dict(cls, raw: dict[str, Any] | None, *, base: "UTMCameraProfile | None" = None) -> "UTMCameraProfile":
         source = base or cls()
         data = raw if isinstance(raw, dict) else {}
+        roi = data.get("platen_roi_xyxy")
+        if roi is not None:
+            from utils.utm_specimen_presence import utm_platen_roi_normalized
+            utm_platen_roi_normalized(roi)
+            if (int(data.get("width", source.width)), int(data.get("height", source.height))) != (640, 480):
+                raise ValueError("A registered platen ROI requires 640×480 capture.")
         return cls(
             profile_id=str(data.get("profile_id") or source.profile_id),
+            platen_roi_xyxy=tuple(roi) if roi is not None else None,
             label=str(data.get("label") or source.label),
             device_path=str(data.get("device_path") or source.device_path),
             width=_coerce_int(data.get("width"), source.width, minimum=160, maximum=7680),
@@ -807,6 +818,7 @@ class UTMCameraProfile:
             "checkerboard_square_m": self.checkerboard_square_m,
             "calibration_file": self.calibration_file,
             "notes": self.notes,
+            "platen_roi_xyxy": list(self.platen_roi_xyxy) if self.platen_roi_xyxy else None,
         }
         if repo_root is not None:
             payload["camera_info_url"] = self.camera_info_url(repo_root=repo_root, paths=paths)
@@ -898,6 +910,10 @@ class UTMCameraConfig:
             for key, value in payload.items()
             if value is not None and key not in {"active_profile_id", "profiles"}
         })
+        if current.platen_roi_xyxy and any(profile_payload.get(key) != getattr(current, key)
+                for key in ("profile_id", "device_path", "width", "height", "ros_image_topic", "ros_rect_topic")):
+            # A different camera, crop or ROS feed must not inherit the previous calibration.
+            profile_payload.pop("platen_roi_xyxy", None)
         profile = UTMCameraProfile.from_dict(profile_payload, base=current)
         self.active_profile_id = profile.profile_id
         self.profiles[profile.profile_id] = profile
@@ -1194,6 +1210,47 @@ class UTMGraphSnapshotBuilder:
         return edges
 
 
+_CAMERA_RUN = ContextVar("camera_run", default=None)
+
+
+@contextmanager
+def camera_run_scope(state):
+    """Bind only the three reviewed image controls to owner calls, never to a tool argument."""
+    from orchestrator.settings_setup import run_profile, run_target
+    target = run_target(state, "vision.camera")
+    profile = run_profile(state, "vision.camera", target) if target else {}
+    token = _CAMERA_RUN.set((target, profile))
+    try:
+        yield
+    finally:
+        _CAMERA_RUN.reset(token)
+
+
+def runtime_probe_result(status: dict[str, Any], snapshot: dict[str, Any]) -> dict[str, Any]:
+    """Report ROS prerequisites without masking an existing process failure."""
+    diagnostics = dict(snapshot.get("diagnostics", {}))
+    code = status.get("failure_code") or None
+    if not code:
+        if status.get("ok") is not True:
+            code = "UTM_RUNTIME_STATUS_UNKNOWN"
+        elif not diagnostics.get("ros2_available"):
+            code = "ROS2_NOT_INSTALLED"
+        elif diagnostics.get("workspace_found") is not True:
+            code = "UTM_RUNTIME_WORKSPACE_NOT_FOUND"
+        elif diagnostics.get("script_found") is not True:
+            code = "UTM_RUNTIME_SCRIPT_NOT_FOUND"
+        elif status.get("status") == "running" and not diagnostics.get("topic_seen"):
+            code = "UTM_TOPIC_NOT_READY"
+    return {
+        **status,
+        "ok": code is None,
+        "tool": "utm.runtime.probe",
+        "diagnostics": diagnostics,
+        "graph_hash": snapshot.get("graph_hash", ""),
+        "failure_code": code,
+    }
+
+
 class UTMRuntimeProcessManager:
     """Start, stop, probe, and report the UTM Vision ROS process group."""
 
@@ -1214,6 +1271,8 @@ class UTMRuntimeProcessManager:
         self.config = config
         self._lock = threading.Lock()
         self._process: subprocess.Popen[bytes] | None = None
+        self._launch_digest = None
+        self._reviewed_launch = False
         self._calibration_process: subprocess.Popen[bytes] | None = None
         self._calibration_log_path: Path | None = None
         self._calibration_started_at = ""
@@ -1241,9 +1300,18 @@ class UTMRuntimeProcessManager:
                     "environment": cfg.environment, "camera": {f.name: getattr(profile, f.name) for f in fields(profile)}}
         return hashlib.sha256(json.dumps(contract, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
+    def _check_run_camera(self):
+        # An incompatible existing process needs the normal approved reload,
+        # not an implicit restart or evidence captured with the wrong settings.
+        run = _CAMERA_RUN.get()
+        if run and (run[0] or self._reviewed_launch) and (
+                not self._launch_digest or self._launch_digest != self.cycle_target_digest()):
+            raise ValueError("Review the camera configuration and restart through cycle admission")
+
     def start(self, *, managed_only: bool = False, expected_target: str | None = None) -> dict[str, Any]:
         with self._lock:
-            if managed_only and (not expected_target or self.cycle_target_digest() != expected_target):
+            launch_digest = self.cycle_target_digest()
+            if managed_only and (not expected_target or launch_digest != expected_target):
                 return self._error_payload("UTM_VISION_TARGET_CHANGED", "Review the current vision configuration.")
             if self.config.workspace_root is None or self.config.script_path is None:
                 return self._error_payload("UTM_RUNTIME_NOT_CONFIGURED", "Configure UTM workspace_root and script_path before launch.")
@@ -1253,6 +1321,7 @@ class UTMRuntimeProcessManager:
             if managed_only and (self._is_running_locked() or self._external_runtime_processes()):
                 return self._error_payload("UTM_VISION_OWNERSHIP_CHANGED", "Vision process already present at start.")
             if self._is_running_locked():
+                self._check_run_camera()
                 payload = self._status_locked()
                 payload["already_running"] = True
                 payload["message"] = "UTM Vision runtime is already running."
@@ -1284,6 +1353,8 @@ class UTMRuntimeProcessManager:
                     )
             except OSError as exc:
                 return self._error_payload("UTM_RUNTIME_START_FAILED", str(exc))
+            self._launch_digest = launch_digest
+            self._reviewed_launch = bool((_CAMERA_RUN.get() or (None,))[0])
             self._started_at = _now_iso()
             self._started_monotonic = time.monotonic()
             self._last_log_path = log_path
@@ -1296,6 +1367,10 @@ class UTMRuntimeProcessManager:
 
     def stop(self, *, managed_only: bool = False, expected_pid: int | None = None,
              expected_target: str | None = None) -> dict[str, Any]:
+        return self._stop_runtime(managed_only=managed_only, expected_pid=expected_pid, expected_target=expected_target)
+
+    def _stop_runtime(self, *, managed_only: bool = False, expected_pid: int | None = None,
+                      expected_target: str | None = None, shutting_down: bool = False) -> dict[str, Any]:
         with self._lock:
             if managed_only:
                 if not expected_target or self.cycle_target_digest() != expected_target:
@@ -1310,6 +1385,9 @@ class UTMRuntimeProcessManager:
             process = self._process
             if process is None or process.poll() is not None:
                 self._process = None
+                if shutting_down:
+                    # A web restart is not a request to clean up someone else's camera.
+                    return {**self._status_locked(), "was_running": False}
                 external_processes = self._external_runtime_processes()
                 if external_processes:
                     if managed_only:
@@ -1327,13 +1405,10 @@ class UTMRuntimeProcessManager:
                 return payload
             pid = process.pid
             try:
-                self._terminate_process_group(process, signal.SIGTERM)
-                process.wait(timeout=self.config.stop_timeout_sec)
-            except subprocess.TimeoutExpired:
-                self._terminate_process_group(process, signal.SIGKILL)
-                process.wait(timeout=max(self.config.stop_timeout_sec, 0.5))
-            finally:
-                self._process = None
+                stop_owned_group(process, self.config.stop_timeout_sec)
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                return {**self._error_payload("UTM_RUNTIME_STOP_UNCONFIRMED", str(exc)), "previous_pid": pid}
+            self._process = None
             return {
                 "ok": True,
                 "status": "stopped",
@@ -1349,30 +1424,15 @@ class UTMRuntimeProcessManager:
 
     def status(self, *, managed_only: bool = False, expected_target: str | None = None) -> dict[str, Any]:
         with self._lock:
+            if not managed_only:
+                self._check_run_camera()
             if managed_only and (not expected_target or self.cycle_target_digest() != expected_target):
                 return self._error_payload("UTM_VISION_TARGET_CHANGED", "Review the current vision configuration.")
             return self._status_locked()
 
     def probe(self) -> dict[str, Any]:
         snapshot = self.graph()
-        diagnostics = dict(snapshot.get("diagnostics", {}))
-        payload = self.status()
-        payload.update(
-            {
-                "ok": bool(diagnostics.get("ros2_available") and diagnostics.get("workspace_found") and diagnostics.get("script_found")),
-                "tool": "utm.runtime.probe",
-                "diagnostics": diagnostics,
-                "graph_hash": snapshot.get("graph_hash", ""),
-                "failure_code": None,
-            }
-        )
-        if not diagnostics.get("ros2_available"):
-            payload["failure_code"] = "ROS2_NOT_INSTALLED"
-        elif not diagnostics.get("script_found"):
-            payload["failure_code"] = "UTM_RUNTIME_SCRIPT_NOT_FOUND"
-        elif not diagnostics.get("topic_seen"):
-            payload["failure_code"] = "UTM_TOPIC_NOT_READY"
-        return payload
+        return runtime_probe_result(self.status(), snapshot)
 
     def graph(self, *, previous_hash: str = "") -> dict[str, Any]:
         return self._graph_builder.snapshot(previous_hash=previous_hash)
@@ -1417,9 +1477,11 @@ class UTMRuntimeProcessManager:
                 })
             attempts.append(attempt)
             if code == 0 and parsed and parsed.get("ok") and parsed.get("data_url"):
+                camera = self._active_camera_profile()
                 parsed.update({
                     "mode": mode,
-                    "camera_profile_id": self._active_camera_profile().profile_id,
+                    "camera_profile_id": camera.profile_id,
+                    "platen_roi_xyxy": list(camera.platen_roi_xyxy) if camera.platen_roi_xyxy else None,
                     "frame_available": True,
                     "runtime_status": status.get("status"),
                     "runtime_pid": status.get("pid"),
@@ -1817,7 +1879,7 @@ class UTMRuntimeProcessManager:
 
     def shutdown(self) -> dict[str, Any]:
         self.stop_calibration()
-        return self.stop()
+        return self._stop_runtime(shutting_down=True)
 
     def cleanup_ports(self) -> dict[str, Any]:
         """Release Camera/UTM runtime resources without stopping the GUI server."""
@@ -1859,6 +1921,13 @@ class UTMRuntimeProcessManager:
             external_processes = self._external_runtime_processes()
             if external_processes:
                 primary = external_processes[0]
+                if all("tracking_node" in proc["cmd"] and "/image_utm" in proc["cmd"]
+                       for proc in external_processes):
+                    return {
+                        **self._error_payload("UTM_RUNTIME_INCOMPLETE", "Only the UTM tracker is running."),
+                        "managed": False,
+                        "external_pids": [proc["pid"] for proc in external_processes],
+                    }
                 return {
                     "ok": True,
                     "status": "running",
@@ -1970,6 +2039,13 @@ class UTMRuntimeProcessManager:
 
     def _active_camera_profile(self) -> UTMCameraProfile:
         camera_config = self.config.camera_config
+        run = _CAMERA_RUN.get()
+        if run and run[0]:
+            target, options = run
+            if (not camera_config or camera_config.active_profile_id != target
+                    or target not in camera_config.profiles or camera_config.profiles[target].profile_id != target):
+                raise ValueError("The active camera differs from the reviewed profile")
+            return replace(camera_config.profiles[target], **options)
         if camera_config is None:
             return UTMCameraProfile()
         return camera_config.active_profile()
@@ -1978,7 +2054,7 @@ class UTMRuntimeProcessManager:
         camera_config = self.config.camera_config
         if camera_config is None:
             return {}
-        return camera_config.active_profile().to_env(repo_root=camera_config.repo_root, paths=camera_config.paths)
+        return self._active_camera_profile().to_env(repo_root=camera_config.repo_root, paths=camera_config.paths)
 
     def _apply_camera_runtime_controls(self) -> dict[str, Any]:
         """Pin UVC controls that otherwise let BRIO drop below the requested FPS."""

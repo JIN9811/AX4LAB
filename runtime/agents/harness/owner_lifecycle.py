@@ -12,18 +12,6 @@ from .tasks import TaskScope
 
 
 _KEY = secrets.token_bytes(32)
-_OWNER_METADATA = {
-    "design": ("orchestrator_design_contract", "bo_recommended_constraints", "next_design_request"),
-    "specimen": ("design_handoff_packet", "design_report"),
-    "vision": ("specimen_result", "vision_operator_intervention"),
-    "manipulation": ("specimen_result", "vision_result"),
-    "equipment": ("robot_task_result", "equipment_workflow"),
-    "analysis": ("equipment_result", "utm_result"),
-    "knowledge": ("guardian_decision", "incident_records"),
-    "bo": ("knowledge", "objective_binding"),
-    "guardian": ("guardian_gates", "incident_records"),
-    "orchestrator": ("orchestrator_pending_handoff", "orchestrator_stage_entry_key"),
-}
 
 
 def _admission_revision(owner, state):
@@ -32,15 +20,14 @@ def _admission_revision(owner, state):
     values = [getattr(state, field, None) for field in (
         "active_goal", "current_experiment_spec", "current_experiment_objective",
         "stop_requested", "safe_stop_requested", "emergency_stop_requested")]
-    if owner in {"vision", "manipulation", "equipment", "analysis", "guardian"}:
-        values.append(getattr(state, "latest_observations", None))
-    if owner in {"knowledge", "bo", "guardian"}:
-        values.append(getattr(state, "latest_analysis", None))
-    if owner == "equipment":
-        from agents.equipment.workflow import _incoming_evidence
-        values.append(_incoming_evidence(state))
-    values.extend(metadata.get(field) for field in (*_OWNER_METADATA.get(owner, ()),
-                                                    f"{owner}_decision_settings"))
+    from agents.module_discovery import installed_contracts
+    contract = installed_contracts().get(owner)
+    if contract is None:
+        raise ValueError("Unknown installed owner")
+    values.extend(getattr(state, field, None) for field in contract.state_fields)
+    if contract.evidence:
+        values.append(contract.evidence(state))
+    values.extend(metadata.get(field) for field in (*contract.metadata, f"{owner}_decision_settings"))
     # Never export raw/private state or a guessable digest of it.
     raw = json.dumps(values, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()
     return hmac.digest(_KEY, raw, hashlib.sha256).hex()

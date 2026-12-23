@@ -1,0 +1,76 @@
+{
+  "source_units": "mm",
+  "cad_bounds_mm": [
+    [
+      -125.0,
+      -1.4130832128154e-14,
+      -113.137084989848
+    ],
+    [
+      125.0,
+      114.23380877672335,
+      2.22044604925031e-15
+    ]
+  ],
+  "mount_hole_centers_mm": [
+    [
+      85.0,
+      88.7419010389118,
+      -88.7419010389117
+    ],
+    [
+      -85.0,
+      88.7419010389117,
+      -88.7419010389117
+    ],
+    [
+      85.0000000000001,
+      25.1022907321225,
+      -25.1022907321225
+    ],
+    [
+      -85.0,
+      25.1022907321224,
+      -25.1022907321224
+    ]
+  ],
+  "mount_origin_cad_mm": [
+    2.4868995751603507e-14,
+    56.922095885517095,
+    -56.92209588551708
+  ],
+  "mount_hole_spacing_mm": [
+    170,
+    90
+  ],
+  "R_cad_from_robot": [
+    [
+      0.0,
+      -1.0,
+      0.0
+    ],
+    [
+      0.7071067811865476,
+      0.0,
+      0.7071067811865476
+    ],
+    [
+      -0.7071067811865476,
+      0.0,
+      0.7071067811865476
+    ]
+  ],
+  "table_contact_plane_cad": "y=0 (largest outer planar face)",
+  "mount_center_above_table_m": 0.056922095885517096,
+  "triangles": 35138,
+  "mesh_frame": "robot base_link at mounting-hole rectangle center",
+  "fit_note": "CAD mounting hole placement inferred from STEP; bolt/structural compatibility not certified",
+  "source_file": "robot45_FINAL.stp",
+  "source_url": "https://drive.google.com/file/d/1Nt26EfzsgJNt4ukflDt7tmp5WvB3a1v1/view",
+  "source_sha256": "0e861e757440f42608fef5d761a0385e680e31106cb64f5355f7c144551a1f85",
+  "mesh_file": "robot45_FINAL.stl",
+  "mesh_sha256": "f73381283e7849a52890f08844bcdd5d058c646abbc9cc3898cb36e20f5efcb9",
+  "updated": "2026-11-29",
+  "linear_deflection_mm": 0.08,
+  "angular_deflection_rad": 0.16
+}

@@ -31,14 +31,22 @@ supersedes: []
 
 # Documentation Index
 
-Use this index to find the system description, operating guides, and technical
-references. Each linked reference explains its own part of the system in detail.
+[Project overview](../README.md) · [한국어 안내](README.ko.md) · [첫 실행](tutorials/first_autonomous_run.ko.md) · [사용자 설명서](tutorials/user_manual.ko.md)
+
+Start with the task you have in front of you. The [operator manual](tutorials/user_manual.en.md) follows a complete session. The sections below explain individual screens and decisions.
 
 | Goal | Start here |
 |---|---|
 | Install and run the application | [Installation](../runtime/install/README.md) → [Tutorial selector](tutorials/first_autonomous_run.md) |
 | Look up a command or screen | [AX4LAB cheat sheet](cheatsheet.md) |
-| Understand the existing screens | [GUI structure and 1920 × 1080 screenshots](../system/runtime/gui/visual_structure.md) |
+| Plan from a chat message | [ORC and follow-ups](gui/gui.md#orc-chat-route) · [English worked example](tutorials/user_manual.en.md#chat-campaign) · [한국어 예시](tutorials/user_manual.ko.md#chat-campaign) |
+| Choose or change specimens | [Design Workspace](gui/design_workspace.md) → [Specimen schedule and shared equipment](concepts/workcell.md#plan-a-series-in-live) |
+| Reuse a plan or continue a stopped run | [Setup versions](gui/gui.md#save-and-load-an-experiment-setup) · [Saved runs and Resume](gui/run_resume.md#saved-runs) |
+| Prepare the workcell | [Register devices](gui/gui.md#register-devices) · [Weighing and serial data](gui/serial_communication.md) · [Equipment Skills](gui/equipment_demonstration.md) |
+| Check an active run | [Live cards and tool evidence](gui/gui.md#live-cards-and-tool-evidence) · [Active hardware alerts](gui/hardware_alert_lifecycle.md) |
+| Inspect a result | [Virtual Lab](gui/gui.md#virtual-lab) · [Replay](gui/run_replay.md) · [Original files](gui/artifact_preservation.md) |
+| Understand the existing screens | [Screen tour and illustrated examples](../system/runtime/gui/visual_structure.md) |
+| Review or extend operator controls | [Operator interaction contract](../system/standards/operator_interaction.md) |
 | Understand the system and retained results | [Control model](../system/runtime/three_level_control_model.md) → [Recorded results](../system/runtime/evidence/2026-09-28-campaign-archive-audit.md) |
 | Change or extend a module | [Modularity](../system/modularity.md) → [Runtime IDE](../system/runtime/runtime_ide.md) → [Packages](../runtime/packages/README.md) |
 | Inspect an agent or device contract | [Agent references](../system/agents/README.md) · [Bridge references](../system/device_bridges/README.md) |
@@ -59,6 +67,8 @@ The [documentation manifest](../system/document_manifest.yaml) defines the subse
 machine-enforced metadata; it is not the complete repository file inventory.
 
 ## Evidence Basis
+
+- [December integration, 2026-12-22](gui/gui.md#physical-and-virtual-evidence) covers the supplied-specimen physical runs, the virtual series, isolated local-model planning, graph restoration and slicer checks. Each has a separate scope.
 
 - [Campaign archive audit, 2026-09-28](../system/runtime/evidence/2026-09-28-campaign-archive-audit.md):
   15 retained experimental observations and their STL, curves, properties and BO
@@ -108,6 +118,7 @@ when documents disagree; do not treat a past successful run as current device re
 | Execution, routes and modes | [Current snapshot](../system/runtime/current_code_snapshot.md), [closed loop and pages](../system/runtime/closed_loop_and_pages_reference.md), [experiment API](../system/runtime/autonomous_experiment_runtime.md) |
 | Graph and module lifecycle | [LangGraph](../system/runtime/langgraph_runtime.md), [Runtime IDE](../system/runtime/runtime_ide.md), [modularity](../system/modularity.md), [packages](../runtime/packages/README.md) |
 | Graph-owner tasks and inference | [Agent harness](concepts/agent_harness.en.md) → [Task and decision runtime](../system/runtime/agent_harness.md) |
+| Check a specimen route and follow a handoff | [Workcell and station ownership](concepts/workcell.md) |
 | Models and credentials | [Agent program baseline](../system/runtime/agent_program_baseline.md), [API keys](../system/runtime/api_keys.md) |
 | Safety and recovery evidence | [Guardian](../system/runtime/guardian_graphwide_safety.md), [hardware alerts](gui/hardware_alert_lifecycle.md) |
 | Run persistence and playback | [Loop artifacts](../system/runtime/loop_artifact_archiving.md), [read-only Replay](gui/run_replay.md) |
@@ -130,17 +141,27 @@ The table below points to operating instructions, not archived design proposals.
 
 | Page | Route | Instructions |
 |---|---|---|
-| Main GUI | `/` | [User manual](tutorials/user_manual.en.md) |
-| Live GUI | `/live`, `/planning` | [Live reference](gui/gui.md) |
+| Main GUI | `/` | [User manual](tutorials/user_manual.en.md), [register and assign devices](gui/gui.md#register-devices) |
+| Live GUI | `/live`, `/planning` | [Live reference](gui/gui.md), [Setup and Chat contracts](gui/reference/live_gui_reference_alignment.md) |
+| LLM Connections | `/llm-connections` | [Register a model endpoint](gui/gui.md#llm-connections-window) |
+| Test Mode Settings | `/test-mode-settings` | [Check device modes and length](gui/gui.md#test-mode-settings-run-length) |
+| Virtual Lab | `/static/virtual-lab.html#progress` | [Compare two specimens](gui/gui.md#virtual-lab) |
+| Design | `/design` | [Profiles, final STL and DesignAgent](gui/design_workspace.md) |
+| Serial Communication | `/serial` | [CAS and QM100T](gui/serial_communication.md), [QM100T display calibration](gui/qm100t_model.md) |
+| PLC Safety | `/plc` | [PLC bridge](../system/device_bridges/plc_safety_bridge.md) |
 | Replay | `/replay` | [Read-only replay](gui/run_replay.md) |
 | Runtime IDE | `/ide` | [Runtime IDE](../system/runtime/runtime_ide.md) |
+| Live Canvas | `/ide/live-canvas` | [Report layout and module settings](gui/gui.md#module-management) |
 | Module Management | `/module-management` | [Module lifecycle](../system/modularity.md) |
-| Knowledge | `/knowledge` | [Wiki and memory](../system/knowledge/wiki_memory.md) |
+| Knowledge | `/knowledge` | [Find a source or delivery receipt](gui/gui.md#knowledge-and-sources), [Wiki and memory](../system/knowledge/wiki_memory.md) |
 | 3DP | `/printer` | [English](tutorials/device_workspace_3dp_usage.en.md) / [Korean](tutorials/device_workspace_3dp_usage.ko.md), [Bambu runtime](../system/hardware/bambulab_x2d_device_bridge_runtime_guideline.md) |
 | Vision Camera Bridge | `/device-bridge/vision-utm` | [English](tutorials/device_workspace_vision_camera_bridge_usage.en.md) / [Korean](tutorials/device_workspace_vision_camera_bridge_usage.ko.md), [ROS runtime](../system/hardware/utm_ros_vision_runtime_bridge.md) |
 | LeRobot | `/lerobot` | [Robot workspace](../system/hardware/lerobot_robotis_manipulation_runtime_guideline.md), [dataset naming](../system/runtime/lerobot_dataset_policy_naming.md) |
-| BO | `/bo` | [BO reference](../system/agents/bo_agent.md) |
-| Windows Equipment | `/equipment/windows` | [Windows equipment guide](../system/hardware/windows_pyautogui_equipment_agent_guideline.md) |
+| BO | `/bo` | [Objective and bounds](gui/gui.md#objective-and-bo-workspace), [BO reference](../system/agents/bo_agent.md) |
+| Windows Automation | `/equipment/windows` | [Equipment profile and evidence](gui/gui.md#windows-equipment-evidence-proof-checklist), [Windows equipment guide](../system/hardware/windows_pyautogui_equipment_agent_guideline.md) |
+| Equipment Agent Manager and Expert Teaching | `/equipment/agent-manager`, `/equipment/teaching` | [Author and review Skills](gui/equipment_demonstration.md) |
+
+For a paused run, first identify the **last confirmed effect**. Start with [Resume routing](gui/run_resume.md), then check [printer monitoring](gui/printer_wait_recovery.md), [Vision review](gui/vision_review_recovery.md), or [Equipment selection](gui/equipment_selection_recovery.md). A missing receipt calls for reconciliation before any retry.
 
 <a id="4-에이전트별-문서-맵"></a>
 
@@ -163,8 +184,8 @@ Some are still consumed by runtime code; consult their explicit scope before edi
 
 ## 4.1 Documentation by Device Bridge
 
-[Seven canonical capability references](../system/device_bridges/README.md) cover Printer
-Fleet, Bambu, Prusa, LeRobot, Windows PyAutoGUI, UTM Vision, and simulators.
+[The device bridge references](../system/device_bridges/README.md) cover Printer
+Fleet, Bambu, LeRobot, Windows PyAutoGUI, UTM Vision, and simulators.
 [PLC Safety](../system/device_bridges/plc_safety_bridge.md) is a supplementary integration.
 The [bridge matrix](../system/device_bridges/bridge_api_connection_matrix.md) distinguishes
 graph-projected entries from provider, sidecar and tool registrations.
@@ -179,27 +200,20 @@ the specific tested nozzle sequence. Neither document replaces a live readiness 
 
 | Location | Responsibility |
 |---|---|
-| `app/`, `orchestrator/`, `graphs/` | API, coordination, graph and module runtime |
-| `agents/`, `packages/`, `device_bridges/` | Owner modules, composition contracts and device effects |
-| `web/` | Shared GUI hosts and browser assets |
-| `knowledge/`, `memory/` | Knowledge services; private generated memory is separate from tracked source |
-| `runs/`, `artifacts/`, `outputs/`, `user_files/` | Local run evidence and generated/user data, not public documentation |
-| `tests/`, `scripts/`, `install/` | Regression checks, operational utilities and installation |
-| `docs/`, `image/` | Documentation, evidence, figures and presentation provenance |
+| `runtime/app/`, `runtime/orchestrator/`, `runtime/graphs/` | API, run coordination, graph versions and module configuration |
+| `runtime/agents/`, `runtime/packages/`, `runtime/device_bridges/` | Agent implementation, packages and device integrations |
+| `runtime/web/`, `runtime/workspaces/` | Web pages, browser assets and workspaces |
+| `runtime/knowledge/`, `runtime/memory/` | Knowledge and memory code. Private generated records use installation-specific paths. |
+| `runtime/tests/`, `runtime/scripts/`, `runtime/install/` | Tests, utilities and installation |
+| `docs/`, `system/` | Operator guides, technical references, evidence reports and figures |
+
+Keep the outer `.env` and `.venv` separate from executable source. Resolve runs, private memory and artifacts using the installation's path bindings. Moving a checkout does not transfer that state.
 
 <a id="6-설명용-문서-폴더"></a>
 
 ## 6. Documentation Folders
 
-Current owner documentation lives in `runtime/`, `gui/`, `agents/`,
-`device_bridges/`, `hardware/` and `knowledge/`. Start-to-finish procedures
-live in `tutorials/`; dated experiment records live in `runtime/evidence/` and
-device-specific records in `hardware/evidence/`. The manuscript is maintained
-separately from repository documentation.
-`standards/` and `templates/` define authoring contracts.
-`maintenance/` records audits; `repository/` and `process/` describe contributor workflows.
-`superpowers/` contains work plans/designs with explicit lifecycle;
-`oldversion/` preserves historical material.
+Operator procedures live in `docs/tutorials/`, `docs/gui/` and `docs/concepts/`. Technical references live under `system/runtime/`, `system/agents/`, `system/device_bridges/`, `system/hardware/` and `system/knowledge/`. Dated evidence belongs to the matching reference's evidence folder. Standards and templates are under `system/`. [Retained history](../system/retained-history/README.md) preserves earlier design decisions.
 
 <a id="7-이전-개발-자료"></a>
 
@@ -244,12 +258,10 @@ cleanup must not silently change experiment decisions.
 The [file-by-file review](../system/maintenance/documentation_review_20260929.md) records
 repository-wide coverage, corrections, link checks and preserved runtime inputs.
 
-The page routes and document ownership above were checked against the
-`dd0d772` source baseline on 2026-09-29. This is documentation/static inspection,
-not a hardware trial. Run the governed-document validator from repository root:
+The operator paths above were reviewed against `d6df050` on 2026-12-22. Check routes in `runtime/app/` and labels in `runtime/web/` when updating this index. Run the governed-document validator from the repository root.
 
 ```bash
-.venv/bin/python scripts/validate_documentation.py
+.venv/bin/python runtime/scripts/validate_documentation.py
 ```
 
 ## Related Documents

@@ -59,7 +59,7 @@ def _printer_prepare(payload: dict[str, Any]) -> dict[str, Any]:
         "ok": True,
         "tool": "printer.prepare",
         "mode": payload.get("runtime_mode", "test"),
-        "printer_path": "mock_virtual_prusalink",
+        "printer_path": "mock_virtual_bridge",
         "specimen_id": specimen_id,
         "stl_path": stl_path,
         "sliced_path": sliced_path,
@@ -79,12 +79,12 @@ def _printer_prepare(payload: dict[str, Any]) -> dict[str, Any]:
             "bed_temperature_c": 60.0,
             "first_layer_bed_temperature_c": 60.0,
             "nozzle_diameter_mm": 0.4,
-            "resolved_command": ["virtual-prusaslicer", "--export-gcode", "--output", sliced_path or "{output_path}", stl_path or "{stl_path}"],
+            "resolved_command": ["virtual-slicer", "--export-gcode", "--output", sliced_path or "{output_path}", stl_path or "{stl_path}"],
         },
         "slicer_result": {"ok": True, "sliced_path": sliced_path, "simulated": True, "failure_code": None},
         "gcode_validation": {"ok": True, "failure_code": None, "violations": []},
-        "printer": {"provider": "prusa_mk4s", "host_configured": False, "state": "MOCK_READY"},
-        "prusalink": {"transport": "mock_virtual", "upload_endpoint": "/api/v1/files/usb/mock.gcode"},
+        "printer": {"provider": "simulator", "host_configured": False, "state": "MOCK_READY"},
+        "printer_transport": {"transport": "mock_virtual", "upload_endpoint": "virtual://mock.gcode"},
         "print_result": {"status": "mock_prepared", "failure_code": None},
         "ejection_result": {"status": "disabled", "attempts": 0, "failure_code": None},
         "step_trace": [
@@ -262,8 +262,9 @@ def _try_write_stl_iso_capture_png(
     material_color: tuple[int, int, int] | None = None,
     canvas_size: tuple[int, int] = (760, 420),
     background_color: tuple[int, int, int] | None = None,
+    framing_rect: tuple[int, int, int, int] | None = None,
 ) -> bool:
-    """Render an actual STL mesh into a deterministic isometric PNG preview."""
+    """Render the full mesh, optionally framed inside a camera's pixel rectangle."""
     try:
         from PIL import Image, ImageDraw
         import numpy as np
@@ -273,7 +274,9 @@ def _try_write_stl_iso_capture_png(
     if not stl_path.exists():
         return False
     try:
-        mesh = trimesh.load_mesh(str(stl_path), force="mesh")
+        # This renderer projects triangles only; do not build mesh topology
+        # or weld the STL's repeated vertices just to draw a PNG.
+        mesh = trimesh.load_mesh(str(stl_path), force="mesh", process=False)
         vertices = np.asarray(mesh.vertices, dtype=float)
         faces = np.asarray(mesh.faces, dtype=int)
     except Exception:
@@ -282,9 +285,6 @@ def _try_write_stl_iso_capture_png(
             or vertices.ndim != 2 or vertices.shape[1] != 3 or faces.ndim != 2 or faces.shape[1] != 3
             or faces.min() < 0 or faces.max() >= len(vertices)):
         return False
-    if not math.isfinite(float(mesh.area)) or mesh.area <= 0:
-        return False
-
     # Never discard triangles: subsampling faces opens holes in closed sheets.
 
     width, height = canvas_size
@@ -306,20 +306,33 @@ def _try_write_stl_iso_capture_png(
     min_y, max_y = float(iso_y.min()), float(iso_y.max())
     span_x = max(max_x - min_x, 1e-6)
     span_y = max(max_y - min_y, 1e-6)
-    margin_x = 58 * scale_factor
-    margin_y = 44 * scale_factor
-    fit = min((render_size[0] - margin_x * 2) / span_x, (render_size[1] - margin_y * 2) / span_y)
-    px = (iso_x - (min_x + max_x) / 2.0) * fit + render_size[0] / 2.0
-    py = (iso_y - (min_y + max_y) / 2.0) * fit + render_size[1] / 2.0 + 8 * scale_factor
+    center_x, center_y = render_size[0] / 2.0, render_size[1] / 2.0
+    if framing_rect is None:
+        # Preserve the existing Design Workspace preview, including its baseline.
+        fit = min((render_size[0] - 116 * scale_factor) / span_x,
+                  (render_size[1] - 88 * scale_factor) / span_y)
+        offset_y = 8 * scale_factor
+    else:
+        x0, y0, x1, y1 = framing_rect
+        if not (0 <= x0 < x1 <= width and 0 <= y0 < y1 <= height):
+            return False
+        center_x = (x0 + x1) * scale_factor / 2.0
+        center_y = (y0 + y1) * scale_factor / 2.0
+        # A uniform projection keeps the whole part, with 10% clearance on
+        # each side, inside the synthetic platen. Never crop the detector input.
+        fit = 0.8 * scale_factor * min((x1 - x0) / span_x, (y1 - y0) / span_y)
+        offset_y = 0
+    px = (iso_x - (min_x + max_x) / 2.0) * fit + center_x
+    py = (iso_y - (min_y + max_y) / 2.0) * fit + center_y + offset_y
 
     shadow_w = min(render_size[0] * 0.54, span_x * fit * 1.10)
     shadow_h = min(render_size[1] * 0.18, max(18 * scale_factor, span_y * fit * 0.16))
     draw.ellipse(
         [
-            render_size[0] / 2.0 - shadow_w / 2.0,
-            render_size[1] / 2.0 + span_y * fit * 0.33,
-            render_size[0] / 2.0 + shadow_w / 2.0,
-            render_size[1] / 2.0 + span_y * fit * 0.33 + shadow_h,
+            center_x - shadow_w / 2.0,
+            center_y + span_y * fit * 0.33,
+            center_x + shadow_w / 2.0,
+            center_y + span_y * fit * 0.33 + shadow_h,
         ],
         fill=(0, 0, 0, 62),
     )
@@ -327,6 +340,11 @@ def _try_write_stl_iso_capture_png(
     tri_vertices = centered[faces]
     normals = np.cross(tri_vertices[:, 1] - tri_vertices[:, 0], tri_vertices[:, 2] - tri_vertices[:, 0])
     lengths = np.linalg.norm(normals, axis=1)
+    # Reuse the cross products (twice each triangle area) for the same
+    # finite, positive mesh-area check instead of rebuilding mesh.area.
+    area = float(lengths.sum() * 0.5)
+    if not math.isfinite(area) or area <= 0:
+        return False
     normals = normals / np.maximum(lengths[:, None], 1e-9)
     light = np.array([-0.35, -0.55, 0.78], dtype=float)
     light = light / np.linalg.norm(light)
@@ -346,17 +364,20 @@ def _try_write_stl_iso_capture_png(
     }
     base = material_color if material_color is not None else palette.get(str(geometry_type), (96, 165, 250))
     screen_points = np.column_stack([px, py])
-    for face_index in order:
-        face = faces[face_index]
-        pts = [(float(screen_points[idx, 0]), float(screen_points[idx, 1])) for idx in face]
-        s = float(shade[face_index])
-        fill = (
-            int(base[0] * s + 12 * (1.0 - s)),
-            int(base[1] * s + 22 * (1.0 - s)),
-            int(base[2] * s + 38 * (1.0 - s)),
-            255,
-        )
-        draw.polygon(pts, fill=fill)
+    # Only the shadow is translucent. Opaque triangle fills can write RGB
+    # directly without blending every covered pixel against the canvas.
+    draw = ImageDraw.Draw(image)
+    # Batch projection and shading without changing painter order or
+    # material color. Pillow accepts flat [x1,y1,x2,y2,x3,y3] lists.
+    batch_size = 8192
+    shadow = np.array([12, 22, 38])
+    for start in range(0, len(order), batch_size):
+        indices = order[start:start + batch_size]
+        points = screen_points[faces[indices]].reshape(-1, 6).tolist()
+        intensity = shade[indices, None]
+        colors = (intensity * base + (1.0 - intensity) * shadow).astype(int).tolist()
+        for pts, (r, g, b) in zip(points, colors):
+            draw.polygon(pts, fill=(r, g, b))
 
     try:
         resample = Image.Resampling.LANCZOS
@@ -409,7 +430,6 @@ def _write_viewer_capture_png(
     grid = max(3, min(8, round(9 - float(cell or 10.0) / 2.0 + density * 3.0)))
     stroke_width = max(2, min(6, round(float(wall or 1.6) * 1.7)))
     angle = float(orientation_deg or 0.0) * 3.141592653589793 / 180.0
-    accent = (69, 227, 162, 210)
     accent2 = (56, 189, 248, 190)
 
     unit = min(width * 0.23, height * 0.38)
@@ -640,6 +660,29 @@ def _auxetic_reentrant_stl(name: str, size: list[float], wall: float, cell_size:
     return _cuboids_stl(name, cuboids)
 
 
+def _campaign_mesh_report(receipt: dict[str, Any]) -> dict[str, Any]:
+    """Report the fabricated STL while retaining the writer's original checks in its receipt."""
+    provider = receipt["provider_metadata"]
+    legacy = provider["legacy"]
+    cleanup = provider.get("boundary_cleanup")
+    if not cleanup:
+        return legacy
+    final = receipt["checks"]
+    return {
+        **legacy,
+        "estimated_volume_mm3": round(receipt["volume_mm3"], 3),
+        "triangle_count": final["triangle_count"], "vertex_count": final["vertex_count"],
+        "stl_sha256": receipt["artifacts"]["stl"]["sha256"],
+        "connected_component_count_after_cleanup": final["disconnected_components"],
+        "removed_disconnected_component_count": cleanup["removed_components"],
+        "removed_disconnected_triangle_count": legacy["triangle_count"] - final["triangle_count"],
+        "component_cleanup_action": cleanup["policy"] if cleanup["removed_components"] else "none",
+        "boundary_cleanup": cleanup,
+        "serialized_mesh_cleanup": {**legacy["serialized_mesh_cleanup"], "final_validation": final,
+                                    "triangle_count_after_cleanup": final["triangle_count"]},
+    }
+
+
 def _generate_geometry_stl(payload: dict[str, Any]) -> dict[str, Any]:
     if "geometry_request" in payload:
         from workspaces.design.tool_adapter import generate_tool
@@ -698,7 +741,16 @@ def _generate_geometry_stl(payload: dict[str, Any]) -> dict[str, Any]:
     generator_meta: dict[str, Any] = {}
     wrote_stl = False
 
-    if geometry_type == "gyroid":
+    workspace_receipt = None
+    if geometry_type == "gyroid" and payload.get("gyroid_parameterization") == "wall_cell_v1":
+        from workspaces.design.campaign import CANDIDATE, TOKEN, adopt_planned_stl, write_campaign_gyroid
+        inputs = {**payload, "skin_thickness_mm": skin_thickness_mm,
+                  "top_cap_enabled": top_cap, "bottom_cap_enabled": bottom_cap}
+        writer = adopt_planned_stl if TOKEN in payload or CANDIDATE in payload else write_campaign_gyroid
+        workspace_receipt = writer(stl_path, inputs)
+        generator_meta = _campaign_mesh_report(workspace_receipt)
+        wrote_stl = True
+    elif geometry_type == "gyroid":
         generator_meta = write_smooth_gyroid_stl(
             stl_path=stl_path,
             name=specimen_id,
@@ -766,6 +818,8 @@ def _generate_geometry_stl(payload: dict[str, Any]) -> dict[str, Any]:
         "tpms_resolution": payload.get("tpms_resolution"),
         "tool_version": "tpms-geometry-wall-cell-v2-clean-stl",
     }
+    if workspace_receipt and workspace_receipt["request"].get("boundary_cleanup"):
+        digest_source.update(boundary_cleanup=True, stl_sha256=workspace_receipt["artifacts"]["stl"]["sha256"])
     geometry_hash = hashlib.sha1(json.dumps(digest_source, sort_keys=True).encode("utf-8")).hexdigest()
     estimated_volume = float(generator_meta.get("estimated_volume_mm3") or (float(size[0] * size[1] * size[2]) * relative_density))
     density = 0.00124 if str(payload.get("material", "PLA")).upper() == "PLA" else 0.00120
@@ -831,6 +885,12 @@ def _generate_geometry_stl(payload: dict[str, Any]) -> dict[str, Any]:
         "tool_version": "tpms-geometry-v3",
         **generator_meta,
     }
+    if workspace_receipt is not None:
+        metadata_payload["geometry_request"] = workspace_receipt["request"]
+        metadata_payload["geometry_receipt"] = workspace_receipt
+        for key in (TOKEN, CANDIDATE):
+            if key in payload:
+                metadata_payload[key] = payload[key]
     metadata_path.write_text(json.dumps(metadata_payload, ensure_ascii=True, indent=2), encoding="utf-8")
     generation_log.write_text(
         (
@@ -852,6 +912,10 @@ def _generate_geometry_stl(payload: dict[str, Any]) -> dict[str, Any]:
         "viewer_capture_path": str(viewer_capture_path) if capture_ready else "",
         "capture_image_path": str(viewer_capture_path) if capture_ready else "",
         "geometry_report": metadata_payload,
+        **({"original_stl_path": str(output_dir / "geometry_original.stl")}
+           if workspace_receipt and "original_stl" in workspace_receipt["artifacts"] else {}),
+        **({"geometry_request": workspace_receipt["request"], "geometry_receipt": workspace_receipt}
+           if workspace_receipt is not None else {}),
         "estimated_volume_mm3": round(estimated_volume, 3),
         "estimated_mass_g": round(estimated_mass, 3),
         "bounding_box_mm": size,
@@ -895,7 +959,7 @@ def _check_mesh_quality(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _check_manufacturability(payload: dict[str, Any]) -> dict[str, Any]:
+def _check_manufacturability(payload: dict[str, Any], *, wall_probe=None) -> dict[str, Any]:
     from utils.compute_pool import compute_enabled, compute_sync
     if compute_enabled():
         return compute_sync('geometry.manufacturability', payload)
@@ -906,7 +970,10 @@ def _check_manufacturability(payload: dict[str, Any]) -> dict[str, Any]:
         from mcp_tools.printability import manufacturing_report
         legacy_payload = {key:value for key,value in payload.items() if key != "require_printability"}
         legacy_payload["constraints"] = {**payload.get("constraints", {}), "_geometry_unsliced": True}
-        return manufacturing_report(payload, _check_manufacturability(legacy_payload))
+        from mcp_tools.wall_thickness import preflight_probe
+        probe = preflight_probe()
+        legacy = _check_manufacturability(legacy_payload, wall_probe=probe)
+        return manufacturing_report(payload, legacy, wall_probe=probe)
     constraints = payload.get("constraints", {})
     constraints = constraints if isinstance(constraints, dict) else {}
     mesh_report = payload.get("mesh_report", {})
@@ -928,8 +995,7 @@ def _check_manufacturability(payload: dict[str, Any]) -> dict[str, Any]:
     fdm_min_wall = float(constraints.get("fdm_min_wall_thickness_mm", 0.4) or 0.4)
     fdm_max_bridge = float(constraints.get("fdm_max_bridge_distance_mm", 10.0) or 10.0)
     fdm_max_overhang = float(constraints.get("fdm_max_unsupported_overhang_deg", 45.0) or 45.0)
-    fdm_max_gyroid_wall_cell_ratio = float(constraints.get("fdm_max_gyroid_wall_cell_ratio", 0.28) or 0.28)
-    max_print_time = float(constraints.get("max_print_time_min", 120.0) or 120.0)
+    max_print_time = constraints.get("max_print_time_min")
     max_mass = float(constraints.get("max_mass_g", 50.0) or 50.0)
     expected_print_time = None if constraints.get("_geometry_unsliced") else float(constraints.get("expected_print_time_min", 65.0) or 65.0)
     expected_mass = None if constraints.get("_geometry_unsliced") else float(constraints.get("expected_mass_g", 18.0) or 18.0)
@@ -940,7 +1006,7 @@ def _check_manufacturability(payload: dict[str, Any]) -> dict[str, Any]:
     if geometry_type == "gyroid":
         from mcp_tools.wall_thickness import inspect_wall_thickness
         required_wall = max(min_feature, fdm_min_wall, float(constraints.get("min_wall_thickness_mm", 0.4)))
-        wall_verification = inspect_wall_thickness(payload.get("stl_path") or "", required_wall)
+        wall_verification = (wall_probe or inspect_wall_thickness)(payload.get("stl_path") or "", required_wall)
         if wall_verification["status"] != "pass":
             reject_reasons.append("generated_mesh_minimum_wall_" + wall_verification["status"])
 
@@ -963,7 +1029,7 @@ def _check_manufacturability(payload: dict[str, Any]) -> dict[str, Any]:
             warnings.append("fdm_max_unsupported_overhang_deg is permissive; 45 degrees is safer for FDM")
         if rel_density > 0.60:
             warnings.append("gyroid relative_density is high; print time and heat accumulation may increase")
-    if expected_print_time is not None and expected_print_time > max_print_time:
+    if max_print_time is not None and expected_print_time is not None and expected_print_time > float(max_print_time):
         reject_reasons.append("expected_print_time_min exceeds max_print_time_min")
     if expected_mass is not None and expected_mass > max_mass:
         reject_reasons.append("expected_mass_g exceeds max_mass_g")

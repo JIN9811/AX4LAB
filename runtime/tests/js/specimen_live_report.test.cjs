@@ -5,12 +5,12 @@ const path = require("node:path");
 const vm = require("node:vm");
 const test = require("node:test");
 
-function frontend() {
+function frontend(activeDesign) {
   const sandbox = { window: {} };
   vm.runInNewContext(fs.readFileSync(path.resolve(__dirname, "../../agents/specimen/frontend/live_report.js"), "utf8"), sandbox);
   const render = (value) => String(value ?? "-");
   const row = (rows) => rows.map(([key, value]) => `${key}=${render(value)}`).join(";");
-  const context = { progressPanel: { progress_percent: 42, state: "printing" },
+  const context = { activeDesign, progressPanel: { progress_percent: 42, state: "printing" },
     printerStatus: {}, outcome: {}, packet: {}, monitor: { snapshot: {} } };
   return sandbox.window.AX4LABSpecimenUI.createFrontend({
     latestSpecimenFabricationReport: report => report.fabrication,
@@ -69,6 +69,21 @@ test("Mesh wall evidence replaces unknown values without fabricated success", ()
   assert.match(measured,/Actual mesh wall check=fail/);
   assert.match(measured,/Sampled minimum \(mm\)=0.2968/);
   assert.match(ui.renderReport({fabrication:{}}),/Actual mesh wall check=Not measured/);
+});
+
+test("An existing specimen replaces only print-specific cards with the reference and its plan", () => {
+  const plan = {reference:true, dimensions:"28 × 31 × 42 mm", material:"PETG", cell:"7 mm", wall:"1.2 mm",
+    trial:[["Speed","16 mm/min"],["End displacement","12 mm"],["Load range","500 kgf"]]};
+  const html = frontend(plan).renderDashboard({}, "running", "Specimen", {});
+  assert.equal((html.match(/<article>/g) || []).length, 6);
+  for (const value of ["Reference specimen", "Specimen & test plan",plan.dimensions,plan.material,
+    plan.cell,plan.wall,...plan.trial.flat(), "Agentic Progress","existing camera helper"])
+    assert.ok(html.includes(value), value);
+  assert.doesNotMatch(html, /Now printing|Printing Progress|progress=42/);
+  const live = frontend({...plan,reference:false}).renderDashboard({}, "running", "Specimen", {});
+  assert.match(live, /Now printing/);
+  assert.match(live, /progress=42/);
+  assert.doesNotMatch(live, /Reference specimen|500 kgf/);
 });
 
 test("Print time requires slicer provenance, including archived reports", () => {

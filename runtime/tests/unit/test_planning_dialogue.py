@@ -127,10 +127,10 @@ async def test_new_human_package_conversation_clears_previous_test_policy(monkey
     d.test_policy = {"test_mode_autofill": True, "printer_test_path": "installed_printer"}
     d.test_bo_defaults = {"initial_design_size": 12, "cell_size_bounds_mm": [6, 9]}
     async def classify(*args, **kwargs):
-        return {"intent": "question", "pending_id": None, "reason": "package question"}
+        return {"intent": "planning_question", "pending_id": None, "reason": "package question"}
     async def model(**kwargs):
         return response("invite", "등록된 실험을 계획해 볼까요?"), "ok"
-    monkeypatch.setattr("app.controller.classify_chat_request", classify)
+    monkeypatch.setattr("app.control.dialogue.classify_chat_request", classify)
     monkeypatch.setattr(c, "_complete_live_planning_prompt", model)
     result = await c.planning_message(message="어떤 실험을 할 수 있나요?")
     assert result["ok"]

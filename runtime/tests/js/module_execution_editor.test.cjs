@@ -86,6 +86,7 @@ test('removing every node keeps the empty execution definition editable and inva
 const fs=require('node:fs'),vm=require('node:vm');
 const source=fs.readFileSync(require.resolve('../../web/static/runtime_ide.js'),'utf8');
 function runtimeFunction(name,context) {
+ context.moduleEditDigests ??= new Map();
  const start=source.search(new RegExp(`(?:async )?function ${name}\\(`));
  const tail=source.slice(start),end=tail.slice(1).search(/\n(?:async )?function /)+1;
  vm.runInNewContext(end>0?tail.slice(0,end):tail,context);

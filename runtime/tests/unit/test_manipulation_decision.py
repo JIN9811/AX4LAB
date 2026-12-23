@@ -33,6 +33,29 @@ class Model:
 
 
 @pytest.mark.asyncio
+async def test_transfer_review_separates_pickup_snapshot_from_current_platen_evidence():
+    from agents.manipulation.decision import review_manipulation_result
+    model = Model("return_to_owner")
+    observation = {"observation_id": "frame-0-vision", "summary": "specimen in basket",
+                   "vision_signal": {"signals": [{"signal": "specimen_on_utm_platen", "value": False}]}}
+    capture = {"ok": True, "detected": True, "session_id": "s",
+               "frame_id": "frame-0-vision-placement-new", "status": "confirmed"}
+    execution = {"session_id": "s", "observation": observation, "transfer_task": {
+        "task_id": "transfer_to_utm", "source": "basket", "target": "utm_fixture"}}
+    original = deepcopy(execution)
+    decision = await review_manipulation_result(state(), model, "transfer_to_utm", execution, capture,
+                                              execution_ended=True, vision_accepted=True)
+    view = model.calls[0][1]
+    assert view["task"]["observation"]["summary"] == "specimen in basket"
+    assert view["observation_timeline"] == [
+        {"phase": "before_transfer", "ref": "task.observation", "frame_id": "frame-0-vision"},
+        {"phase": "after_transfer", "ref": "vision", "frame_id": "frame-0-vision-placement-new"},
+    ]
+    assert view["vision"]["detected"] is True
+    assert execution == original and decision["status"] == "review_required"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("tool", ["lerobot.rollout.start", "lerobot.replay.start", "robot.pick_place"])
 async def test_selected_skill_is_exactly_bound_to_payload(tool):
     from agents.manipulation.decision import select_manipulation_tool, allows

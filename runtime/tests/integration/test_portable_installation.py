@@ -46,7 +46,7 @@ def child_environment(**overrides: str) -> dict[str, str]:
         "PATH": "/usr/bin:/bin", "HOME": "/tmp/new-user",
         "PYTHONNOUSERSITE": "1", "PYTHONDONTWRITEBYTECODE": "1",
         "AUTONOMOUS_USE_REAL_LLM_IN_TEST": "0",
-        "AUTONOMOUS_ALLOW_MOCK_FALLBACK": "1", "AUTONOMOUS_BACKEND": "ollama",
+        "AUTONOMOUS_ALLOW_MOCK_FALLBACK": "1", "AUTONOMOUS_BACKEND": "vllm",
         "OLLAMA_BASE_URL": "http://127.0.0.1:9", "NEMOCLAW_AUTO_START_PROXY": "0",
         "OMP_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1", "MKL_NUM_THREADS": "1",
         "ATR_CPU_WORKERS": "1", "MPLBACKEND": "Agg", **overrides,
@@ -72,7 +72,8 @@ def test_bootstrap_creates_fresh_core_without_global_launcher(checkout):
     assert result.returncode == 0, result.stdout + result.stderr
     assert (checkout / ".venv/.atr-prefix").read_text().strip() == str(checkout / ".venv")
     assert (checkout / "installation.manifest.local.json").is_file()
-    assert not (Path.home() / ".local/bin/atr").exists()
+    for command in ("ax4lab", "atr"):
+        assert not (Path.home() / ".local/bin" / command).exists()
     assert not (Path.home() / ".bashrc").exists()
 
 

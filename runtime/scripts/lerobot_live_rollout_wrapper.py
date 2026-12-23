@@ -44,13 +44,8 @@ def _lerobot_record_main():
 
 
 def _rtc_requested(argv: list[str] | None = None) -> bool:
-    args = list(sys.argv[1:] if argv is None else argv)
-    for index, item in enumerate(args):
-        if item.startswith("--rtc.enabled="):
-            return item.split("=", 1)[1].strip().lower() in {"1", "true", "yes", "on"}
-        if item == "--rtc.enabled" and index + 1 < len(args):
-            return args[index + 1].strip().lower() in {"1", "true", "yes", "on"}
-    return False
+    from scripts.lerobot_runtime_compat import rtc_requested
+    return rtc_requested(sys.argv[1:] if argv is None else argv)
 
 
 def _lerobot_rtc_main():

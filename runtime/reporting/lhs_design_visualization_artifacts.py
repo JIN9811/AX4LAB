@@ -14,6 +14,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 from experiments.lhs_design_visualization import validate_lhs_design_visualization
+from reporting.bo_visualization_artifacts import observation_label
 
 
 def _safe(value: Any) -> str:
@@ -53,8 +54,9 @@ def _plot(payload: dict[str, Any]) -> Any:
         axis.axhline(boundary, color="#cbd5e1", linewidth=0.55, alpha=0.72, zorder=0)
     axis.text(1.0, 0.01, "Fixed wall thickness" if fixed_density else "Wall thickness strata", transform=axis.transAxes, ha="right", va="bottom", fontsize=7, color="#64748b")
 
+    observed = [point for point in points if point["status"] == "measured"]
     groups = {
-        "measured": ("Measured design", "#2563eb", "o", 42),
+        "measured": (observation_label(payload, observed, "design"), "#2563eb", "o", 42),
         "designed": ("Design complete", "#10b981", "D", 42),
         "next": ("Next design", "#f97316", "x", 68),
         "planned": ("Planned design", "#94a3b8", "o", 30),
@@ -92,7 +94,7 @@ def _plot(payload: dict[str, Any]) -> Any:
     axis.text(
         1.0,
         1.02,
-        f"{design.get('designed', design['completed'])} designed · {design['completed']} / {target} measured",
+        f"{design.get('designed', design['completed'])} designed · {design['completed']} / {target} observed",
         transform=axis.transAxes,
         ha="right",
         va="bottom",

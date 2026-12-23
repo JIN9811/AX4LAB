@@ -302,7 +302,7 @@ def test_lerobot_section_7_exposes_single_standard_domain_randomization_mimic_ac
     assert 'id="isaac-lab-domain-mimic-pipeline"' in section_7
     assert 'id="isaac-lab-domain-mimic-check"' in section_7
     assert 'id="isaac-lab-domain-mimic-stop"' in section_7
-    assert "Domain randomization + mimic pipeline" in section_7
+    assert "Run full Domain + Mimic pipeline" in section_7
     assert "recommended domain randomization + official Isaac Lab Mimic path" in section_7
     assert 'id="isaac-lab-domain-mimic-rgbd-input" type="checkbox" checked' in section_7
     assert "RGB-D cameras" in section_7
@@ -366,7 +366,8 @@ def test_lerobot_section_7_exposes_single_standard_domain_randomization_mimic_ac
 def test_lerobot_section_7_has_separate_lab_rgbd_render_missing_action() -> None:
     template = Path("web/templates/lerobot.html").read_text(encoding="utf-8")
     script = Path("web/static/lerobot.js").read_text(encoding="utf-8")
-    app_main = Path("app/main.py").read_text(encoding="utf-8")
+    assert "install_lerobot_routes(" in Path("app/main.py").read_text(encoding="utf-8")
+    routes = Path("app/lerobot_routes.py").read_text(encoding="utf-8")
 
     section_start = template.index('id="isaac-augmentation-card"')
     lab_tab_start = template.index('id="isaac-lab-tab"')
@@ -389,7 +390,7 @@ def test_lerobot_section_7_has_separate_lab_rgbd_render_missing_action() -> None
     assert "isaac_lab_visualize_generation: true" in render_missing_fn
     assert "mimic_enable_cameras: true" in render_missing_fn
 
-    assert '@app.post("/api/lerobot/isaac-lab/mimic-rgbd/render-missing")' in app_main
+    assert '@app.post("/api/lerobot/isaac-lab/mimic-rgbd/render-missing")' in routes
     assert "overwrite_latest: domainMimicOverwrite" in script
     assert "renderIsaacLabOutputCheckList" in script
     assert "Isaac Lab output check passed" in script
@@ -616,10 +617,11 @@ def test_lerobot_isaac_rgbd_manual_render_can_override_to_latest_record_session(
 
 def test_lerobot_domain_mimic_launcher_uses_three_by_three_defaults() -> None:
     script = Path("web/static/lerobot.js").read_text(encoding="utf-8")
-    app_main = Path("app/main.py").read_text(encoding="utf-8")
+    assert "install_lerobot_routes(" in Path("app/main.py").read_text(encoding="utf-8")
+    routes = Path("app/lerobot_routes.py").read_text(encoding="utf-8")
 
     assert "function isaacDomainMimicPayload" in script
-    assert '@app.post("/api/lerobot/isaac-lab/domain-mimic/run")' in app_main
+    assert '@app.post("/api/lerobot/isaac-lab/domain-mimic/run")' in routes
     assert "max_source_frames: 0" in script
     assert "attempts_per_source_frame: 3" in script
     assert "mimic_trials: 3" in script

@@ -1,14 +1,11 @@
 # Read-only run replay
 
-![Replay with shared Live layout and point selector](assets/screenshots/2026-09-29/replay.png)
+![Replay with shared Live layout and point selector](assets/screenshots/2026-12-22/replay.png)
 
-*1920 × 1080 capture, 2026-09-29: coral REPLAY indicator, recorded session and
-Contract point selectors, shared agent report and chat. Only retained points can
-be selected; this image does not imply complete replay coverage of all 15 cycles.
-See [GUI structure](../../system/runtime/gui/visual_structure.md) for the full page map.*
+*Replay on 22 December 2026. The [capture record](assets/screenshots/2026-12-22/capture_manifest.json) describes a ten-point illustration rebuilt from BO and Guardian checkpoints in simulated cycles 1, 2, 8, 12 and 20. The selector shows only those points. [Screen guide](../../system/runtime/gui/visual_structure.md)*
 
 Run Control → **replay · read-only review** reveals an **Experiment session**
-dropdown beside Mode. Select a recorded session, then **Start** opens `/replay` in a
+dropdown beside Mode. Select a recorded session, then **Open recording** opens `/replay` in a
 separate window. This action does **not** call `/api/run/start`, resume an
 experiment, or replay a robot trajectory. Existing LeRobot replay APIs are unchanged.
 
@@ -26,6 +23,17 @@ Keyboard navigation works when focus is outside an input or dropdown:
 - Missing cycles are skipped; navigation stops at either end without wrapping.
 
 Run Control opens a screen-sized popup, not a dashboard tab or fullscreen view.
+
+## Cycle results
+
+Open **Cycle results** to inspect the retained results for the selected run. Use the cycle selector when available. Check the test number, specimen ID and mode. The outcome can have been saved **after** the last replay point. Moving the point selector changes what the earlier screen knew, while the results dialog reads the saved result.
+
+- Compare **Peak through … mm** with **Full curve peak** and the displacement at each peak. A target travel warning means the requested interval was incomplete.
+- Check **Specimen mass** and its source. Baseline-corrected absorbed energy at 50% strain, raw work over full travel, specific energy (J/g) and energy density (MJ/m³) represent different quantities.
+- Review clearance, Guardian decision and the optimization phase. A **Design preview · print not scheduled** entry has no completed test to count.
+- If **Measurement unavailable** appears, inspect the original Equipment, CSV and Analysis identities. A recorded plot alone cannot supply a missing measurement.
+
+Use [Virtual Lab](gui.md#virtual-lab) to compare curves. To continue an interrupted experiment, return to Live and inspect [Saved runs](run_resume.md#saved-runs). Replay never dispatches the selected point.
 
 ## Read-only artifacts
 
@@ -123,7 +131,9 @@ export format: free-form user/model text should be treated as potentially privat
 ## Validation
 
 ```bash
-.venv/bin/python -m pytest tests/unit/test_run_review.py tests/unit/test_vision_capture_preview.py -q
+cd runtime
+../.venv/bin/python -m pytest -q tests/unit/test_run_review.py \
+  tests/unit/test_run_review_artifacts.py tests/unit/test_vision_capture_preview.py
 ```
 
 Tests cover current-run exclusion, bounded nonblocking queue behavior, disk errors,

@@ -105,6 +105,58 @@ def is_catalog_input(source):
                  "geometry_candidates", "design_module_id"} & values.keys()) or name not in {"", "gyroid"}
 
 
+class SamplingReview(ValueError):
+    """Public plan feedback derived only from validated numeric geometry fields."""
+
+    def __init__(self, message, geometry, feature, width, required, maximum):
+        super().__init__(message)
+        self.geometry, self.feature, self.width = geometry, feature, float(width)
+        self.required, self.maximum = required, maximum
+
+    def guidance(self, language):
+        if language != "ko":
+            return f"{self.geometry} · {self}"
+        key = {"strut_diameter_mm": "기둥 지름", "wall_thickness_mm": "벽 두께",
+               "cell_size_mm": "셀 크기", "wavelength_mm": "파장"}[self.feature]
+        base = f"{self.geometry}의 {key} {self.width:g} mm를 구현하려면 해상도 {self.required} 이상이 필요합니다."
+        if self.required > self.maximum:
+            return f"{base} 이 설계 모듈의 최대 해상도는 {self.maximum}입니다. 시편 크기 또는 {key}를 검토해 주세요."
+        return f"{base} 지정한 해상도를 검토해 주세요."
+
+
+def _planned_geometry(raw, catalog, *, allow_default=False):
+    """Change only an omitted sampling default, then reapply the complete provider checks."""
+    trial = final_request(raw)
+    while True:
+        try:
+            return normalize_request(trial, catalog)
+        except ValueError as exc:
+            import math
+            import re
+            from .engine import MAX_RESOLUTION
+            match = re.fullmatch(r"resolution requires (\d+) voxels/samples across (.+)", str(exc))
+            if not match or not isinstance(raw, dict):
+                raise
+            feature = {"diameter": "strut_diameter_mm", "target wall": "wall_thickness_mm",
+                       "wall": "wall_thickness_mm", "cell": "cell_size_mm",
+                       "wavelength": "wavelength_mm"}.get(match[2])
+            width = (raw.get("parameters") or {}).get(feature)
+            size = raw.get("specimen_size_mm")
+            if not size or not width or not feature:
+                raise
+            try:
+                required = math.ceil(int(match[1]) * max(map(float, size)) / float(width)) + 1
+            except (TypeError, ValueError, ArithmeticError):
+                raise exc
+            if allow_default and trial["resolution"] < required <= MAX_RESOLUTION:
+                trial = {**trial, "resolution": required}
+                continue
+            detail = (f"minimum resolution {required}" if required <= MAX_RESOLUTION else
+                      f"required resolution {required} exceeds {MAX_RESOLUTION}")
+            raise SamplingReview(f"{exc} ({feature} = {width} mm, {detail}). Review the dimensions or sampling.",
+                                 trial.get("geometry_id"), feature, width, required, MAX_RESOLUTION) from exc
+
+
 def resolve_agent_inputs(source, *, memory_root=None, catalog=None, require_saved_final=False):
     """Return a normalized geometry contract, or None for legacy Gyroid BO.
 
@@ -159,7 +211,8 @@ def resolve_agent_inputs(source, *, memory_root=None, catalog=None, require_save
                 raw[key] = deepcopy(values[key])
         if type(raw.get("orientation_deg")) in (int, float):
             raw["orientation_deg"] = [0, 0, raw["orientation_deg"]]
-    request = normalize_request(final_request(raw), catalog)
+    request = _planned_geometry(raw, catalog, allow_default=isinstance(raw, dict) and
+                                "resolution" not in raw and "design_profile_id" not in values)
     if explicit:
         for key, expected in (("geometry_type", request["geometry_id"]),
                               ("specimen_size_mm", request["specimen_size_mm"]),

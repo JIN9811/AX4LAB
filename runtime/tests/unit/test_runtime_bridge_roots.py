@@ -170,7 +170,8 @@ def test_bootstrap_passes_identical_binding_to_bridge_graph(paths, monkeypatch):
     guide = paths.system_root / "project/Project_guide.txt"
     guide.parent.mkdir(parents=True)
     guide.write_text("Synthetic software-only binding fixture.")
-    config = {"system": {"system": {}}, "models": {}, "devices": {"devices": {}}, "lerobot": {}}
+    models = {role: {"primary": "endpoint:local-main"} for role in ("orchestrator", "worker")}
+    config = {"system": {"system": {}}, "models": {"models": models}, "devices": {"devices": {}}, "lerobot": {}}
     monkeypatch.setattr(bootstrap, "_load_configs", lambda paths: config)
     monkeypatch.setattr(bootstrap, "_build_backend", lambda *a, **kw: MockLLMBackend())
     seen = []
@@ -303,7 +304,10 @@ def test_registered_equipment_writes_simulated_artifacts_and_runtime_records_to_
     runtime = registry.resource("equipment_runtime")
     execution = runtime.begin(sequence_id="one", run_id="fixture", experiment_id="experiment", specimen_id="specimen", profile_id="profile", mode="test", worker={"worker_id": "synthetic"}, execution_ref={"type": "program", "program_id": "fixture"})
     assert (paths.memory_root / "equipment_runtime/executions" / execution["execution_id"] / "state.json").is_file()
-    assert registry.call("equipment.runtime.get", {"execution_id": execution["execution_id"]})["execution"] == execution
+    query = {"execution_id": execution["execution_id"], "equipment_profile_id": "profile"}
+    assert registry.call("equipment.runtime.get", query)["execution"] == execution
+    mismatch = registry.call("equipment.runtime.get", {**query, "equipment_profile_id": "other"})
+    assert mismatch["failure_code"] == "EQUIPMENT_EXECUTION_NOT_FOUND" and "execution" not in mismatch
     assert not paths.repository_root.exists() and not paths.runtime_root.exists()
 
 

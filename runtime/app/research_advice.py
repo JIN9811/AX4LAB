@@ -142,8 +142,8 @@ def report_reference(report):
 
 def previous_report(owner, session):
     # Use the same paged transcript after memory eviction or a refresh.
-    from app.session_context_window import reusable_rows
-    rows = reusable_rows(owner, owner.planning_messages_page(session_id=session, limit=24)["messages"])
+    from app.session_context_window import model_rows
+    rows = model_rows(owner, owner.planning_messages_page(session_id=session, limit=24)["messages"])
     for row in reversed(rows):
         if row.get("research_advice_unavailable"):
             raise Hold("The prior recommendation could not be verified. Review its original record.")

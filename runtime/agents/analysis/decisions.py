@@ -35,6 +35,8 @@ async def decide(ctx, phase: str, evidence: dict, options: dict[str, str | None]
         raise ValueError('Analysis decision requires response options')
     model = transport or OwnerDecision(ctx, "analysis", "analysis_reasoning", active=not virtual,
                                        inputs=lambda: (evidence, options))
+    offered = {key: value for key, value in options.items()
+               if not model.native or key in model.settings.allowed_tools}
     prompt = {
         'schema': 'analysis_decision_request.v1', 'phase': phase,
         'instructions': (
@@ -46,7 +48,10 @@ async def decide(ctx, phase: str, evidence: dict, options: dict[str, str | None]
             'Data validity, objective feasibility and measurement uncertainty are different. '
             'For data_validation, quality_gate.ok_for_metrics and ok_for_bo distinguish blocking '
             'conditions from diagnostic warnings; curve_quality.ok is a warning summary, not the '
-            'metric acceptance gate. A peak_at_curve_boundary warning is not by itself grounds '
+            'metric acceptance gate. When curve_quality.peak_at_planned_end is true, the full '
+            'curve maximum coincides with the verified stop. Treat that coincidence as expected '
+            'and evaluate the fixed-window metrics separately. '
+            'A peak_at_curve_boundary warning is not by itself grounds '
             'to reject a measured maximum over the recorded interval or a fixed-limit energy '
             'integral when the required integration limit is reached. It does not establish an '
             'unobserved ultimate peak beyond that interval. Keep warnings visible. Hold for '
@@ -56,7 +61,7 @@ async def decide(ctx, phase: str, evidence: dict, options: dict[str, str | None]
             'Use the configured objective and observed units; never invent measurements or uncertainty.'
         ),
         'evidence': compact_evidence(evidence),
-        'response_options': [{'option_id': key, 'tool': value} for key, value in options.items()],
+        'response_options': [{'option_id': key, 'tool': value} for key, value in offered.items()],
     }
     reference = build_reference_context(ctx, consumer="analysis_agent", query=str(evidence.get("knowledge_query") or f"Analysis {phase}"))
     prompt = append_reference_only(prompt, reference)
@@ -66,15 +71,15 @@ async def decide(ctx, phase: str, evidence: dict, options: dict[str, str | None]
         kwargs = {'timeout_s': timeout_s}
         reference['delivery'] = mark_reference_delivered(ctx, reference)
         reply = await model.complete(json.dumps(prompt, ensure_ascii=True, allow_nan=False),
-                                     {key: {} for key in options}, options=True, **kwargs)
+                                     {key: {} for key in offered}, options=True, **kwargs)
         text = reply.text.strip()
         if text.startswith('```') and text.endswith('```'):
             text = text.split('\n', 1)[1].rsplit('```', 1)[0].strip()
         raw = json.loads(text)
-    if not isinstance(raw, dict) or set(raw) != {'option_id', 'reason'} or raw.get('option_id') not in options:
+    if not isinstance(raw, dict) or set(raw) != {'option_id', 'reason'} or raw.get('option_id') not in offered:
         raise ValueError('ANALYSIS_DECISION_SCHEMA_INVALID')
     if not isinstance(raw['reason'], str) or not raw['reason'].strip() or len(raw['reason']) > 2000:
         raise ValueError('ANALYSIS_DECISION_REASON_REQUIRED')
     return {'schema': 'analysis_decision.v1', 'phase': phase, **raw,
             'knowledge_delivery': record_reference_use(ctx, reference, raw['reason']),
-            'tool': options[raw['option_id']], 'source': 'virtual_test' if virtual else 'llm'}
+            'tool': offered[raw['option_id']], 'source': 'virtual_test' if virtual else 'llm'}

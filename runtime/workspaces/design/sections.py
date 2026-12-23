@@ -7,8 +7,8 @@ attest_module_source(__file__)
 
 def write_planar_section(stl_path: Path, output_path: Path) -> dict:
     import numpy as np
-    import trimesh
-    mesh = trimesh.load_mesh(stl_path, process=True)
+    from mcp_tools.mesh_quality import _load_stl
+    mesh = _load_stl(stl_path)
     section = mesh.section(plane_origin=[0,0,0], plane_normal=[0,0,1])
     if section is None:
         raise ValueError("Planar section is empty")

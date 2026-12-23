@@ -9,6 +9,7 @@ from agents.equipment import qm100t_cycle as qm
 
 def cycle_for_contact():
     cycle = object.__new__(qm.Cycle)
+    cycle.profile_id = qm.PROFILE
     cycle.approach = 642.4
     cycle.values = {'speed': '50', 'end_disp': '35'}
     cycle.contact_started = qm.time.monotonic()

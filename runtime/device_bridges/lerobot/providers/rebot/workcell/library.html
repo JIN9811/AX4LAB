@@ -1,0 +1,24 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AX4LAB · Models</title>
+<link rel="stylesheet" href="/assets/manipulation_ui.css?v=1">
+<style>*{box-sizing:border-box}body{margin:0;background:var(--ax-bg);color:var(--ax-ink);font:14px Inter, "Segoe UI", system-ui}header{padding:25px 5vw;border-bottom:1px solid var(--ax-line);display:flex;gap:24px;align-items:center}header strong{letter-spacing:.12em;margin-right:auto}a{color:inherit;text-decoration:none}main{max-width:1100px;margin:50px auto;padding:0 28px}h1{font-size:36px;letter-spacing:-.04em;margin:8px 0 12px;font-weight:500}.eyebrow{color:var(--ax-muted);letter-spacing:.15em;font-size:11px}p{color:var(--ax-muted);line-height:1.6}#models{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px;margin:30px 0}.card{border:1px solid var(--ax-line);border-radius:13px;padding:24px;background:var(--ax-panel);transition:background .2s,transform .2s;min-height:164px}.card:hover{background:#fff;transform:translateY(-3px)}.card strong{display:block;font-size:17px;font-weight:500;margin:16px 0 8px}.card small{color:var(--ax-muted)}.shape{font-size:24px;color:var(--ax-action)}.card span:last-child{float:right;color:var(--ax-action)}.links{display:flex;gap:20px;font-size:12px}footer{color:var(--ax-muted);font-size:12px;margin-top:35px}@media(prefers-reduced-motion:reduce){.card{transition:none}}
+
+header[hidden] { display: none; }
+main { margin: 28px auto; }
+h1 { font-size: 26px; font-weight: 650; letter-spacing: -.02em; }
+.eyebrow { font-weight: 600; color: var(--ax-action); }
+.card { border-radius: var(--ax-radius); box-shadow: var(--ax-shadow); min-height: 140px; padding: 20px; }
+.card:hover { border-color: var(--ax-active-line); background: var(--ax-selected); transform: none; }
+.card strong { font-weight: 600; }
+.links { flex-wrap: wrap; gap: 10px 20px; font-size: 13px; color: var(--ax-action); }
+@media(max-width:680px) {
+ main { padding-inline: 12px; }
+ #models { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+ .card { padding: 12px; overflow-wrap: anywhere; }
+}
+
+</style>
+<header><strong>AX4LAB</strong><a href="/">Full scene ↗</a><a href="http://127.0.0.1:7861/static/virtual-lab.html" target="_top">Virtual Lab</a></header><main><div class="eyebrow">ASSET LIBRARY</div><h1>Model library</h1><p>Printers · Robots · Instruments · Furniture</p><div id="models" role="list"></div><div class="links"><a href="/printer/">X2D Head, bed and door ↗</a><a href="http://127.0.0.1:7861/serial/modules/qm_indicator/views/model">UTM · Serial / platens ↗</a></div><footer id="revision"></footer></main><script type="module">
+if(window.self!==window.top){document.querySelector("header").hidden=true;document.querySelector("header").style.display="none";}
+const sceneNames = {bench:'Robot table',left_arm:'Left arm',right_arm:'Right arm',desk:'Desk · 1600',printer_left:'X2D · Left',printer_right:'X2D · Right',scale:'Scale · CAS',foamboard:'Foam board · 5 mm'};
+const data=await fetch('/api/layout').then(r=>r.json());for(const e of data.layout.entities){const a=document.createElement('a');a.className='card';a.setAttribute('role','listitem');a.href='/?model='+encodeURIComponent(e.id);const shape=document.createElement('div');shape.className='shape';shape.textContent=e.asset==='printer'?'▧':e.asset==='scale'?'◉':e.asset.endsWith('arm')?'⌁':'▱';const label=document.createElement('strong');label.textContent=sceneNames[e.id] ?? e.label;const meta=document.createElement('small');meta.textContent=e.id;const arrow=document.createElement('span');arrow.textContent='↗';a.append(shape,label,meta,arrow);document.getElementById('models').append(a);}document.getElementById('revision').textContent='Shared layout · revision '+data.layout.revision;
+</script></html>

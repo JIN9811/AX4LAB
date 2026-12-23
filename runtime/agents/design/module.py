@@ -4,11 +4,12 @@ from pathlib import Path
 
 from agents.design.agent import DesignAgent
 from agents.design.presentation import REPORT_PROFILE, project_design_report
-from agents.module_contract import AgentModule
+from agents.module_contract import AgentModule, OwnerContract
 
 
 DESIGN_MODULE = AgentModule(
     module_id="design",
+    owner=OwnerContract(metadata=("orchestrator_design_contract", "bo_recommended_constraints", "next_design_request")),
     agent_name="design_agent",
     version="1.0.0",
     factory=DesignAgent,

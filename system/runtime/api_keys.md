@@ -8,16 +8,16 @@ ignored by Git.
 
 ## Local `.env`
 
-Create a local `.env` from the example:
+From the repository root, create `.env` only when it is absent. Preserve an existing local configuration.
 
 ```bash
-cp .env.example .env
+if [ ! -e .env ]; then cp .env.example .env; fi
 ```
 
 On Windows PowerShell:
 
 ```powershell
-Copy-Item .env.example .env
+if (-not (Test-Path -LiteralPath .env)) { Copy-Item -LiteralPath .env.example -Destination .env }
 ```
 
 Then set only the keys you actually use:
@@ -35,29 +35,16 @@ AX4LAB_BACKEND=vllm
 OPENAI_API_KEY=<your-key-here>
 ```
 
-The Main GUI API-key state takes precedence over the static fallback order in
-`configs/models.yaml`: loading a saved key makes OpenAI the first route; unloading
-it disables API use and restores local inference. Switching to `openai` alone
-does not re-enable a saved disabled key.
+Choose the backend independently of the key. With `vllm` selected, enabling API access permits fallback if local inference is unavailable. Select `openai` for API inference and check the active credential gate. Changing backend alone leaves a saved disabled key disabled.
 
 ## Main GUI API Key Store
 
-The Main GUI `Current Models` panel includes an `API Key` control. Use it when
-this checkout does not have a local `.env` yet or when a new operator needs to
-save the OpenAI key from the browser. Loading that key makes the API route
-primary, as described below.
+On Main, open **LLM Connections**. Verify the endpoint, address and role assignments before saving an **API Key**. The controller applies the saved gate on startup.
 
-- `API Key` opens a small local input dialog.
-- `Loading` enables the saved key and makes OpenAI API the first inference route.
-- `Unloading` disables runtime API use, restores local inference as the first
-  route, and keeps the saved key for later.
-- Status refreshes only report and silently reapply the stored setting; they do
-  not emit runtime load/unload events.
-- Server startup also silently applies the saved setting before the first
-  browser status request, so first-call inference uses the saved API route when
-  it is loaded.
-- In ordinary, unpinned routing, if the API route fails or returns an empty response, the selected local endpoint
-  is tried next, followed by its explicitly configured fallback endpoint, if any.
+- **Loading** enables API routing for new requests. In local mode, a served local model can still handle the request. Inspect **Current Mode** and the actual task route.
+- **Unloading** disables API routing while retaining the saved key. An explicit API assignment may then be unavailable.
+- Use **Test Connection** to probe the chosen role separately. A probe succeeds or fails for the selected endpoint. It leaves the active routing gate unchanged.
+
 - The key is stored in `memory/api_keys.json`, which is ignored by Git.
 - If `OPENAI_API_KEY` is already present in `.env` or the local root `env`
   file, the first GUI status load imports it into `memory/api_keys.json` and
@@ -68,8 +55,7 @@ primary, as described below.
   `registered` does not mean enabled, authenticated, or sufficient API quota.
 - API-key loading updates only the OpenAI client. Local/custom inference servers
   retain their own credentials and never receive the saved cloud key.
-- Modules inheriting the runtime route follow the same API-first order. Explicit
-  module backend/model overrides remain authoritative.
+- Modules inheriting the runtime route use the selected role and backend. Explicit module overrides take priority. See [route selection](../../runtime/backends/endpoint_routes.py).
 
 Native owner decisions and enabled Design decision sessions pin their first
 registered route, recheck it before sending and reject stale replies. They do
@@ -145,6 +131,4 @@ That file is ignored by Git. Do not commit it.
 - `TAVILY_API_KEY`
 - `SERPER_API_KEY`
 
-Device bridge credentials, PrusaLink credentials, tokens, and passwords should
-also stay in ignored local files such as `.env`, `memory/*.json`, or bridge-local
-configuration files.
+Keep device credentials, including Bambu LAN access codes, endpoint tokens and Windows worker secrets, in ignored local files or bridge-managed private storage. Avoid copying them into screenshots or shared setup instructions. See [LLM Connections](../../docs/gui/gui.md#connect-a-model-server-on-another-machine) for the role and endpoint controls.

@@ -59,6 +59,14 @@ def new_agent_attempt(state: Any, attempt_id: str, *, stage: str | None = None) 
             "candidate_id": spec.get("candidate_id", ""), "task_id": task}
 
 
+def advisory_retry(guardian: dict) -> bool:
+    """Uncertainty and retry counts alone do not invalidate completed work."""
+    pressure = guardian.get("graph_gate_pressure") or {}
+    return (guardian.get("decision") == "continue" and guardian.get("action") == "retry"
+            and (guardian.get("consistency") or {}).get("status") in {"pass", "warning"}
+            and pressure.get("status") in {"pass", "warning"} and not pressure.get("active_gates"))
+
+
 def complete_agent_attempt(gate: dict[str, Any], payload: dict[str, Any]) -> None:
     """Called only after output validation, true AgentResult.success and completion.
 
@@ -72,10 +80,12 @@ def complete_agent_attempt(gate: dict[str, Any], payload: dict[str, Any]) -> Non
             or gate.get("ok_for_next_stage") is not True):
         return
     guardian = payload.get("guardian")
-    if isinstance(guardian, dict) and guardian.get("action") in {"recover", "retry", "safe_stop"}:
+    if (isinstance(guardian, dict) and guardian.get("action") in {"recover", "retry", "safe_stop"}
+            and not advisory_retry(guardian)):
         return
-    history = {"guardian_gate", "guardian_contract", "guardian_decision", "incident_records", "corrective_actions",
-               "audit_log", "history", "attempts", "events", "decisions", "stage_machine", "trace"}
+    from policies.guardian_signals import _AUDIT_KEYS, _is_warning_signal_key
+    history = set(_AUDIT_KEYS) | {"guardian_gate", "guardian_contract", "guardian_decision", "corrective_actions",
+                                 "attempts", "events", "decisions", "stage_machine", "trace"}
     if gate.get("stage") == "bo":
         history.update({"benchmark", "candidate_pool", "candidate_ranking", "visualization", "visualization_steps",
                         "lhs_visualization", "lhs_visualization_steps", "prior_summary"})
@@ -101,11 +111,72 @@ def complete_agent_attempt(gate: dict[str, Any], payload: dict[str, Any]) -> Non
         if (value.get("ok") is False or any(value.get(key) is True for key in (
                 "pending_operator_input", "requires_operator_input", "requires_human_approval", "requires_approval"))):
             return True
-        return any(incomplete(item, depth + 1) for key, item in value.items() if key not in history)
+        return any(incomplete(item, depth + 1) for key, item in value.items()
+                   if key not in history and not _is_warning_signal_key(key))
 
     if incomplete(payload):
         return
     audit["agent_completion"] = {**deepcopy(attempt), "validated": True, "success": True, "status": "completed"}
+
+
+def software_failure(failed):
+    """A retryable failure must qualify for the same validated completion check."""
+    if not isinstance(failed, dict) or failed.get("decision") != "block":
+        return False
+    old = (failed.get("audit_log") or {}).get("agent_attempt") or {}
+    if not old.get("work_id") or not old.get("attempt_id") or failed.get("tool") or failed.get("action"):
+        return False
+    software_codes = {"AGENT_RESULT_FAILED", "VALUEERROR", "TYPEERROR", "KEYERROR",
+                      "INDEXERROR", "RUNTIMEERROR", "NAMEERROR", "CONTRACT_SCHEMA_INVALID",
+                      "TIMEOUTERROR", "CONNECTIONERROR", "JSONDECODEERROR", "CONTEXTBUDGETEXCEEDED"}
+    stage = failed.get("stage")
+    # Owner decisions also publish a blocked downstream handoff. It is the
+    # consequence of the failed decision, not a second failed operation.
+    decision_codes = {
+        "design": {"DESIGN_DECISION_TIMEOUT", "DESIGN_DECISION_INVALID", "DESIGN_DECISION_BUDGET_EXHAUSTED"},
+        "analysis": {"ANALYSIS_DECISION_INVALID"},
+    }.get(stage, set())
+    software_codes.update(decision_codes)
+    alarms = failed.get("alarms")
+    if not isinstance(alarms, list) or not alarms:
+        return False
+    failed_decision = any(isinstance(row, dict) and row.get("reason_code") in decision_codes
+                          and row.get("source_path") in {"payload", "payload.design_decision", "payload.analysis"}
+                          for row in alarms)
+    bo_invalid = (failed.get("stage") == "bo" and bool(old.get("candidate_id"))
+                  and isinstance(alarms, list) and any(
+                      isinstance(alarm, dict) and alarm.get("reason_code") == "BO_CANDIDATE_UNSAFE"
+                      and alarm.get("message") == "BO_DECISION_INVALID"
+                      and alarm.get("source_path") == "payload.bo_result" for alarm in alarms))
+
+    def software_alarm(alarm: Any) -> bool:
+        if not isinstance(alarm, dict):
+            return False
+        code, path = alarm.get("reason_code"), alarm.get("source_path")
+        if alarm.get("severity") in {"warning", "near_miss"} and code not in {
+            "HUMAN_APPROVAL_REQUIRED", "OPERATOR_STOP_REQUESTED", "SYSTEM_SAFE_STOP_RECOMMENDED", "WORKFLOW_BLOCKED"
+        }:
+            return True
+        if failed_decision:
+            if code in decision_codes and path in {"payload", "payload.design_decision", "payload.analysis",
+                                                    "payload.analysis.failure_tags"}:
+                return True
+            reports = {
+                "design": {"payload.design_report", "payload.design_agent_report",
+                           "payload.design_report.handoff_to_specimen", "payload.design_agent_report.handoff_to_specimen"},
+                "analysis": {"payload.analysis.bo_handoff", "payload.analysis.bo_observation"},
+            }
+            if (code == "CONTRACT_SCHEMA_INVALID" and path in reports[stage]
+                    and alarm.get("message") in {"blocked", "failed"}):
+                return True
+        if bo_invalid and path == "payload.bo_result" and code == "BO_CANDIDATE_UNSAFE":
+            return alarm.get("message") == "BO_DECISION_INVALID"
+        if bo_invalid and path == "payload.bo_result.next_design_request" and code == "CONTRACT_SCHEMA_INVALID":
+            return alarm.get("message") == "blocked"
+        return code in software_codes and (path in {"payload", "payload.artifact_execution"}
+            or (code == "CONTRACT_SCHEMA_INVALID" and str(path).startswith("payload.blocking_reasons[")))
+
+    return failed.get("reason_code") in software_codes and all(software_alarm(alarm) for alarm in alarms)
 
 
 def resolve_completed_retries(
@@ -119,8 +190,6 @@ def resolve_completed_retries(
     attempt evidence remain active; no status/owner/timestamp heuristic backfill.
     """
     scope = ("run_id", "experiment_id", "loop_id", "stage", "agent", "tool", "action")
-    software_codes = {"AGENT_RESULT_FAILED", "VALUEERROR", "TYPEERROR", "KEYERROR",
-                      "INDEXERROR", "RUNTIMEERROR", "CONTRACT_SCHEMA_INVALID"}
     for index, failed in enumerate(gates):
         if not isinstance(failed, dict) or failed.get("decision") != "block" or failed.get("phase") not in {"post", "exception"}:
             continue
@@ -132,26 +201,7 @@ def resolve_completed_retries(
                 or failed.get("loop_id") is None or failed.get("tool") or failed.get("action")
                 or audit.get("lifecycle") == "resolved"):
             continue
-        alarms = failed.get("alarms")
-        bo_invalid = (failed.get("stage") == "bo" and bool(old.get("candidate_id"))
-                      and isinstance(alarms, list) and any(
-                          isinstance(alarm, dict) and alarm.get("reason_code") == "BO_CANDIDATE_UNSAFE"
-                          and alarm.get("message") == "BO_DECISION_INVALID"
-                          and alarm.get("source_path") == "payload.bo_result" for alarm in alarms))
-
-        def software_alarm(alarm: Any) -> bool:
-            if not isinstance(alarm, dict):
-                return False
-            code, path = alarm.get("reason_code"), alarm.get("source_path")
-            if bo_invalid and path == "payload.bo_result" and code == "BO_CANDIDATE_UNSAFE":
-                return alarm.get("message") == "BO_DECISION_INVALID"
-            if bo_invalid and path == "payload.bo_result.next_design_request" and code == "CONTRACT_SCHEMA_INVALID":
-                return alarm.get("message") == "blocked"
-            return code in software_codes and (path in {"payload", "payload.artifact_execution"}
-                or (code == "CONTRACT_SCHEMA_INVALID" and str(path).startswith("payload.blocking_reasons[")))
-
-        if (failed.get("reason_code") not in software_codes or not isinstance(alarms, list) or not alarms
-                or not all(software_alarm(alarm) for alarm in alarms)):
+        if not software_failure(failed):
             continue
         for passed in gates[index + 1:]:
             if (not isinstance(passed, dict) or passed.get("phase") != "post"

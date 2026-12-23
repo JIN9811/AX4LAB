@@ -12,9 +12,12 @@ def test_main_gui_exposes_working_plc_device_workspace_entry() -> None:
     workspace = client.get("/plc")
 
     assert dashboard.status_code == 200
-    device_section = dashboard.text.split("<h2>Device Workspaces</h2>", 1)[1].split("</section>", 1)[0]
-    assert 'id="btn-open-plc"' in device_section
-    assert 'href="/plc"' in device_section
-    assert "PLC Safety Bridge" in device_section
+    # The printer tabs are a nested section before the device grid.
+    grid = dashboard.text.split("<h2>Device Workspaces</h2>", 1)[1].split('class="workspace-grid"', 1)[1]
+    links = grid.split("</section>", 1)[0].split("</a>")
+    plc = next(link for link in links if 'id="btn-open-plc"' in link)
+    assert 'href="/plc"' in plc
+    assert "PLC Safety" in plc
+    assert "PLC Safety Bridge" in workspace.text
     assert workspace.status_code == 200
     assert 'id="plc-workspace"' in workspace.text

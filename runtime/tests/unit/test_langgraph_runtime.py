@@ -20,7 +20,7 @@ def _safe_runtime_bootstrap(handoff_no_external, monkeypatch):
     global app_main
     import app.main as application
     app_main = application
-    monkeypatch.setattr(application, "_resolve_nvidia_smi", lambda: None)
+    monkeypatch.setattr("app.routes.resources._resolve_nvidia_smi", lambda: None)
 
 from agents.registry import AgentRegistry
 from agents.base_agent import AgentResult
@@ -1540,7 +1540,7 @@ def test_graph_runtime_api_exposes_handlers_modules_and_compile() -> None:
     bridges = client.get("/api/bridges").json()
     assert bridges["ok"] is True
     bridge_by_id = {item["id"]: item for item in bridges["bridges"]}
-    assert {"prusa_bridge", "lerobot_bridge", "windows_pyautogui_bridge", "camera_utm_bridge"}.issubset(bridge_by_id)
+    assert {"printer_fleet", "lerobot_bridge", "windows_pyautogui_bridge", "camera_utm_bridge"}.issubset(bridge_by_id)
     removed_bridge_id = "fe" + "nicsx_cae_bridge"
     removed_solver_token = "fe" + "nics"
     assert removed_bridge_id not in bridge_by_id
@@ -2503,7 +2503,8 @@ def test_runtime_ide_page_and_main_entry_render() -> None:
     assert "Module Configuration Workspace" in management.text
     assert "module-management-config-nav" in management.text
     assert "data-mm-config-jump" in management.text
-    assert "edit config below, then validate/dry-run before Save Version" in management.text
+    assert "then validate/dry-run/save" in management.text
+    assert 'id="mm-save-config-btn"' in management.text
     assert "/static/module_management.js" in management.text
     assert 'module_management.js?v=' in management.text
 
@@ -2666,7 +2667,7 @@ def test_runtime_ide_page_and_main_entry_render() -> None:
     assert "runtime-event-approval-status" in css
     assert "module-management-list-state" in css
     assert "Select only" in module_js
-    assert "chips refocus a loaded module" in module_js
+    assert 'selectModule(button.getAttribute("data-load-chip")' in module_js
     assert "jumpToConfigSection" in module_js
     assert "module-management-jump-focus" in css
     assert "module-management-config-nav" in css
@@ -2687,7 +2688,7 @@ def test_runtime_ide_page_and_main_entry_render() -> None:
     assert "request !== runContextRequest" in js
     assert "ide-task-panel" in ide.text
     assert "ide-edge-layer" in ide.text
-    assert "if (activeGraph) renderGraph(parseGraphEditor())" in js
+    assert "if (activeGraph) renderGraph(activeGraph)" in js
     assert "eventUpdatesActiveStage" in js
     assert "graph|ide|execution" in js
     assert "Module Step Trace" in js
@@ -2758,9 +2759,9 @@ def test_runtime_ide_page_and_main_entry_render() -> None:
     assert 'moduleSelect.addEventListener("change", () => openModuleGraphTab(moduleSelect.value || activeModuleId)' in js
     assert "graphConfigFingerprint" in js
     assert "activeDraftConfigDiff" in js
-    assert "readableFitMinZoom" in js
+    assert "if (graphAutoFit) graphZoom = graphFitZoom(bounds)" in js
     assert 'view: ${percent}%' in js
-    assert "Fit graph viewport to readable" in js
+    assert 'fitGraphBtn?.addEventListener("click", fitGraphToCanvas)' in js
     assert "runtime-ide-minimap-viewport" in js
     assert "centerCanvasOnWorldPoint" in js
     assert "beginMiniMapPan" in js
@@ -3904,7 +3905,9 @@ async def test_configured_transition_changes_actual_langgraph_runtime(tmp_path) 
     assert state.run_metadata["latest_orchestrator_handoff"]["schema"] == "handoff_packet.v1"
     assert state.run_metadata["latest_orchestrator_followup"]["schema"] == "orchestrator_followup.v1"
     assert state.run_metadata["latest_orchestration_plan"]["schema"] == "orchestration_plan.v1"
-    assert state.run_metadata["latest_orchestration_plan"]["parallelizable_checks"]
+    assert any(p["parallelizable_checks"] for p in state.run_metadata["orchestration_plans"][:-1])
+    assert state.run_metadata["latest_orchestration_plan"]["parallelizable_checks"] == []
+    assert state.run_metadata["latest_orchestration_plan"]["route"] == []
     assert state.run_metadata["latest_orchestrator_parallel_checks"]["schema"] == "orchestrator_parallel_checks.v1"
     assert state.run_metadata["latest_orchestrator_parallel_checks"]["execution_mode"] == "asyncio.gather/read_only"
     assert any(event["event_type"] == "orchestrator.followup" for event in events)
@@ -4178,8 +4181,11 @@ def test_generated_module_adapter_executes_as_stage_handler(tmp_path) -> None:
         "    return AgentResult(success=True, summary='generated design ok', data={'experiment_spec': {'specimen_id': 'generated-module'}})\n",
         encoding="utf-8",
     )
+    from graphs.generated_adapter import review_generated_adapter
+    digest, errors = review_generated_adapter(module_dir / "handler.py")
+    assert digest and not errors
     (module_dir / "module.yaml").write_text(
-        """
+        f"""
 module:
   id: design
   label: Generated Design Module
@@ -4188,6 +4194,7 @@ module:
     pending_handler_registration: false
     generated_adapter_approved: true
     generated_adapter_handler_id: module.generated_adapter
+    generated_adapter_sha256: "{digest}"
     generated_adapter_path: handler.py
   safety:
     live_requires_validation: true

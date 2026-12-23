@@ -20,6 +20,7 @@ class Session:
         self.io = threading.Lock()
         self.transport_closed = False
         self.request_gate = threading.Lock()
+        self.zeroing = False
         self.stop = threading.Event()
         self.poll_stop = threading.Event()
         self.poll_thread = None
@@ -103,7 +104,32 @@ class Session:
         if not self.request_gate.acquire(blocking=False):
             raise SerialError('busy','A measurement request is already pending')
         try:
-            command = self.parser.request()
+            return self._exchange(self.parser.request(), timeout_s)
+        finally:
+            self.request_gate.release()
+
+    def zero_for_transfer(self):
+        if not self.request_gate.acquire(blocking=False):
+            raise SerialError('busy','A measurement request is already pending')
+        try:
+            with self.cv:
+                if self.profile['module_id'] != 'cas_mwii_plus' or self.snapshot()['polling']:
+                    raise ValueError('A non-polling CAS scale is required')
+                self.zeroing = True
+            self._exchange(self.parser.zero_command(), None)
+            # The zero key produces no measurement. Allow the display to settle
+            # before requesting three new frames, without repeating the key.
+            if self.stop.wait(.5):
+                raise SerialError('disconnected','Device request cancelled')
+            return [self._exchange(self.parser.request(),self.profile['settings']['timeout_s'])['sequence']
+                    for _ in range(3)]
+        finally:
+            with self.cv:
+                self.zeroing = False
+            self.request_gate.release()
+
+    def _exchange(self, command, timeout_s):
+        try:
             with self.io:
                 with self.cv:
                     if self.state != 'connected':
@@ -125,6 +151,8 @@ class Session:
                             raise SerialError('write_failed','Incomplete request write')
                         self.tx_bytes += count
                         self._event('tx',{'hex':command.hex()})
+            if timeout_s is None:
+                return
             deadline = time.monotonic()+timeout_s
             with self.cv:
                 while True:
@@ -138,27 +166,30 @@ class Session:
                     self.cv.wait(min(remaining,.1))
         except OSError as exc:
             raise SerialError('write_failed',str(exc)) from exc
-        finally:
-            self.request_gate.release()
 
     def polling(self, enabled, interval_s):
         if enabled:
-            if 'polling' not in self.descriptor.get('capabilities',[]):
-                raise SerialError('unsupported','This module receives without polling')
-            if self.state != 'connected':
-                raise SerialError('disconnected','Connect first')
-            self.poll_interval = interval_s
-            if self.poll_thread and self.poll_thread.is_alive():
-                return
-            self.poll_stop.clear()
-            self.poll_thread = threading.Thread(target=self._poll, name=f'serial-poll-{self.id[:6]}',daemon=True)
-            self.poll_thread.start()
-        else:
-            self.poll_stop.set()
             with self.cv:
-                self.cv.notify_all()
-            if self.poll_thread:
-                self.poll_thread.join(timeout=2)
+                if self.zeroing:
+                    raise SerialError('busy','CAS zero check in progress')
+                return self._start_polling(interval_s)
+        self.poll_stop.set()
+        with self.cv:
+            self.cv.notify_all()
+        if self.poll_thread:
+            self.poll_thread.join(timeout=2)
+
+    def _start_polling(self, interval_s):
+        if 'polling' not in self.descriptor.get('capabilities',[]):
+            raise SerialError('unsupported','This module receives without polling')
+        if self.state != 'connected':
+            raise SerialError('disconnected','Connect first')
+        self.poll_interval = interval_s
+        if self.poll_thread and self.poll_thread.is_alive():
+            return
+        self.poll_stop.clear()
+        self.poll_thread = threading.Thread(target=self._poll, name=f'serial-poll-{self.id[:6]}',daemon=True)
+        self.poll_thread.start()
 
     def _poll(self):
         while not self.poll_stop.is_set() and not self.stop.is_set():

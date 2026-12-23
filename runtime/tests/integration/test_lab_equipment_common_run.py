@@ -1,4 +1,5 @@
 from copy import deepcopy
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -13,6 +14,7 @@ from orchestrator.state import OrchestratorState
 @pytest.mark.parametrize('profile', [PROFILE, 'utm_windows_v1'])
 async def test_common_run_reaches_canonical_agent_and_preserves_device_inputs(monkeypatch, tmp_path, profile):
     from app import main
+    monkeypatch.setattr(main, 'RUNTIME_PATHS', replace(main.RUNTIME_PATHS, memory_root=tmp_path / 'workspace'))
     parent = OrchestratorState(run_id='parent', experiment_id='E-parent')
     captured = []
     async def emit(**kwargs): pass
@@ -25,7 +27,9 @@ async def test_common_run_reaches_canonical_agent_and_preserves_device_inputs(mo
     digest = flow_digest(flow)
     monkeypatch.setattr(main, 'controller', SimpleNamespace(_state=parent,
         _deps=SimpleNamespace(agent_context=None), emit_workspace_result=emit))
-    monkeypatch.setattr(main, '_equipment_profile_registry', lambda: SimpleNamespace(get=lambda _: {}))
+    registered = SimpleNamespace(profile_id=profile, equipment_module=(
+        'qm100t' if profile == PROFILE else 'shimadzu_trapezium'))
+    monkeypatch.setattr(main, '_equipment_profile_registry', lambda: SimpleNamespace(get=lambda _: registered))
     monkeypatch.setattr(main, '_equipment_skill_flow_store', lambda: SimpleNamespace(get=lambda _: flow))
     monkeypatch.setattr(main, '_equipment_skill_flow_payload', lambda _: {
         'flow': flow, 'flow_digest': digest, 'readiness': {'ready': True}})

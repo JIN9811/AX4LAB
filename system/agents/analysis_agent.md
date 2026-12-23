@@ -190,11 +190,11 @@ creating retired service panels or starting computation.
 
 ### GUI Screen Reference
 
-![analysis agent report at 1920 × 1080](../../docs/gui/assets/screenshots/2026-09-29/live-analysis.png)
+![Analysis report with the simulated cycle 20 response and SEA objective](../../docs/gui/assets/screenshots/2026-12-22/live-analysis.png)
 
-Measured-response cards and the SS/FD graph present analysis evidence. Use the report's history controls to inspect retained cycles rather than treating the currently selected curve as every cycle.
-Captured on 2026-09-29 at 1920 × 1080; private values are redacted.
-See the [GUI structure guide](../runtime/gui/visual_structure.md) for shared navigation,
+The selected simulated cycle shows **0.0210672 J/g** for specific energy absorption. Check the selected interval on the force–displacement curve and the mass source before comparing cycles. A peak for the planned strain window can differ from the peak over the full recorded travel. The [measurement walkthrough](../../docs/tutorials/user_manual.en.md#measurement-audit) traces an existing physical specimen separately.
+
+Captured on 22 December 2026 at 1920 × 1080 from a retained simulation. See the [GUI structure guide](../runtime/gui/visual_structure.md) for shared navigation,
 capture conditions and the distinction between report selection and execution.
 
 Use the existing experiment setup for geometry, available mass, objective and

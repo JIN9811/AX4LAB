@@ -1,10 +1,14 @@
 ---
-{"topic_id":"artifacts","owner":"documentation","source_refs":["system/runtime/loop_artifact_archiving.md","system/knowledge/publication.md"],"source_revision":{"system/runtime/loop_artifact_archiving.md":"f4f96ef60c8fc3d825386f7da877cf21a1951d2c5d6d7026dd6dfe0aa59eb5f9","system/knowledge/publication.md":"c06fa892740018071b6ee5bbf800d8cba4ded16f7b12bae22a81710aba929f72"},"verified_at":"2026-09-29T00:00:00+09:00","applicability":"Public AX4LAB reference: artifacts","status":"reviewed"}
+{"topic_id":"artifacts","owner":"documentation","source_refs":["system/runtime/loop_artifact_archiving.md","system/knowledge/publication.md","docs/gui/artifact_preservation.md"],"source_revision":{"system/runtime/loop_artifact_archiving.md":"ab518252acdab7a55856011d633dbe5759947a1acd116540e45f1677dc57003a","system/knowledge/publication.md":"5d40b6a58030721fc0017dbcf787c2ab67ec811544a5786ad9518446f6774aa4","docs/gui/artifact_preservation.md":"099473695c85f457b15d2df3f4ca3740990ff9553052274bc3b3511aa6c6241e"},"verified_at":"2026-12-22T22:33:00+09:00","applicability":"Public AX4LAB reference: artifacts","status":"reviewed"}
 ---
 
 # Artifacts — Run Outputs and Records
 
 Artifacts preserve inputs, outputs, events and files by run, loop, agent and attempt. They are not temporary dashboard illustrations. New loops and retries retain previous invocation records.
+
+## Finding a missing curve
+
+Open **Live → Artifacts → Outputs** for the agent that produced the result. The initial view includes **All cycles** for that agent. Select **Cycle** and **Attempt**, then search by specimen ID or filename. **All files** clears the filters within the selected session and includes older files without an owner. Check the session again after switching runs.
 
 ## Finding a result
 
@@ -13,7 +17,7 @@ Artifacts preserve inputs, outputs, events and files by run, loop, agent and att
 3. Select its report, plot or original file in the folder/file explorer.
 4. Distinguish earlier attempts by identity and status.
 
-Opening from an agent defaults to that agent and the current loop. All files may include other owners and older results. Files with unknown loop ownership are not arbitrarily assigned to the current loop.
+Use **Folders** for the archive tree. **Reset** returns to the current session and agent. Files without a recorded cycle stay unassigned. See [artifact preservation](../../../docs/gui/artifact_preservation.md).
 
 | File type | Contents |
 |---|---|

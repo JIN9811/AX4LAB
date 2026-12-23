@@ -1,0 +1,68 @@
+#live-chat-page #open-saved-runs {
+  display:inline-flex; align-items:center; gap:7px; flex:none; font:inherit; font-size:13px;
+  padding:7px 10px; color:#c9e9fa; background:#142b40; border:1px solid #345772;
+  border-radius:7px; cursor:pointer;
+}
+#saved-runs {
+  position:fixed; inset:0; margin:auto; width:min(540px,94vw); max-width:none; max-height:93dvh;
+  padding:0; border-radius:16px; border:1px solid #36516d; box-shadow:0 20px 72px #0009;
+  color-scheme:dark; background:#101d2d; color:#e4effc; font:14px/1.5 system-ui,sans-serif;
+  overscroll-behavior:contain; overflow:auto; text-align:left;
+}
+#saved-runs::backdrop {background:#030a14bf; backdrop-filter:blur(3px)}
+#saved-runs [hidden] {display:none!important}
+#saved-runs :is(header,footer,.sr-title) {display:flex; align-items:center; gap:10px}
+#saved-runs :is(header,footer) {padding:16px 22px; background:#132338}
+#saved-runs header {border-bottom:1px solid #2b4058}
+#saved-runs footer {justify-content:space-between; border-top:1px solid #2b4058; flex-wrap:wrap}
+#saved-runs :is(h2,h3,p,dl,dd) {margin:0}
+#saved-runs h2 {font-size:20px; font-weight:620; margin-right:auto; color:#f0f7ff}
+#saved-runs h3 {font-size:17px; color:#f0f7ff; font-weight:610; margin-right:auto}
+#saved-runs :is(select,button) {
+  min-width:0; background:#182f47; color:#d3ebff; border:1px solid #3e5973;
+  padding:7px 12px; border-radius:7px; font:inherit; font-size:13px; cursor:pointer;
+}
+#saved-runs button:disabled {cursor:default; opacity:.5}
+#saved-runs button:enabled:hover, #live-chat-page #open-saved-runs:hover {border-color:#73d9f9; filter:brightness(1.12)}
+#saved-runs :focus-visible {outline:2px solid #7de4fd; outline-offset:3px}
+#saved-runs #sr-close {padding:8px; display:flex; background:transparent; border-color:transparent}
+#saved-runs .sr-body {display:grid; gap:16px; padding:20px 22px; min-width:0; grid-template-columns:minmax(0,1fr)}
+#saved-runs p {font:inherit; color:#adc1d9; font-size:13px}
+#saved-runs #sr-list {display:block; width:100%; margin-top:5px; text-overflow:ellipsis}
+#saved-runs article {padding:16px; border-radius:10px; border:1px solid #334b66; background:#0c1726}
+#sr-badge {font-size:12px; padding:3px 10px; border-radius:20px; color:#8de7ff; background:#163746; font-weight:550}
+#sr-id {color:#a2b8cf; font:12.5px/1.5 ui-monospace,monospace; overflow-wrap:anywhere; padding:6px 0 14px}
+#saved-runs dl {display:grid; grid-template-columns:minmax(0,1fr) auto; gap:7px 18px; border-top:1px solid #283c53; padding-top:14px}
+#saved-runs dt {color:#92aac2; font-size:13px}
+#saved-runs dd {text-align:right; font-size:13px; font-variant-numeric:tabular-nums; overflow-wrap:anywhere}
+#sr-next strong {display:block; margin-bottom:4px; font-weight:600}
+#sr-devices {font-size:13px; border-top:1px solid #30465c; padding-top:14px}
+#sr-program-list {display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.25fr); gap:7px 12px; overflow-wrap:anywhere}
+#sr-service-note:not(:empty), #sr-load {margin-top:9px}
+#sr-service-note:empty {display:none}
+@media(max-width:500px){#sr-program-list {grid-template-columns:minmax(0,1fr); gap:5px}}
+#sr-devices span::before {content:""; display:inline-block; width:7px; height:7px; margin:0 7px 1px 0; border-radius:50%; background:currentColor}
+#saved-runs .sr-warn {color:#ffcb84}
+#saved-runs .sr-good {color:#81e5c0}
+
+#saved-runs fieldset {border:1px solid #886443; border-radius:8px; padding:6px 14px 14px; margin:0}
+#saved-runs legend {color:#ffcc8a; font-weight:600; padding:0 6px}
+#saved-runs label {display:flex; align-items:flex-start; gap:9px; font-size:13px}
+#saved-runs label+label {margin-top:10px}
+#saved-runs #sr-selector {display:block}
+#saved-runs input {width:16px; height:16px; margin:2px 0 0; accent-color:#7ee4ff; flex:none}
+#saved-runs #sr-message:empty {display:none}
+#saved-runs #sr-message.sr-error {color:#ffbaba}
+#saved-runs a {color:#85e0f5; text-decoration:none; font-size:13px}
+#saved-runs a:hover {text-decoration:underline}
+#saved-runs #sr-action {font-weight:650; padding:10px 16px; border:0; background:#75d9f3; color:#092134}
+#saved-runs #sr-action.sr-motion {background:#ffbd6b; color:#321e06}
+@media (max-width:760px) {
+  #live-chat-page #open-saved-runs span {display:none}
+  #live-chat-page #open-saved-runs {padding:7px}
+  #saved-runs :is(header,footer,.sr-body) {padding:14px}
+  #saved-runs .sr-body {gap:14px}
+  #saved-runs article {padding:12px}
+  #saved-runs dl {grid-template-columns:72px minmax(0,1fr); gap:6px 8px}
+  #saved-runs h3 {font-size:15px}
+}

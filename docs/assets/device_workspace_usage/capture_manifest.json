@@ -1,0 +1,91 @@
+{
+  "capture_date": "2026-12-22",
+  "captured_at": "2026-12-22",
+  "source_commit": "d6df0507f3864c7381b235cff3c02dd382a7ff31",
+  "purpose": "Documentation of the AX4LAB user interface. No hardware or scientific validation.",
+  "viewport": {
+    "width": 1920,
+    "height": 1080,
+    "device_scale_factor": 1,
+    "full_page": false
+  },
+  "browser": "Chromium 153.0.8010.12 via Playwright 1.63.0, headless, en-US, reduced motion",
+  "capture_method": "Application routes in a network-isolated local browser. These are unedited viewport PNGs. Forms, dialogs and tabs show their UI state at the time of capture.",
+  "safety": {
+    "configuration_saved": false,
+    "experiments_started": false,
+    "robot_motion_started": false,
+    "printer_jobs_started": false,
+    "camera_captures_started": false,
+    "ros_commands_started": false,
+    "production_server_restarted": false,
+    "request_guard": "Only the private test server was reachable. Browser writes, desktop controls and device streams were blocked. The route allowlist included local queries, the experiment rehearsal and design preview.",
+    "privacy": "Credential fields were cleared. Private IP addresses, local paths and serial numbers were masked in the browser where detected. No saved values were edited."
+  },
+  "fixtures": {
+    "workspace": {
+      "description": "Isolated application with packaged workspaces, simulated inference endpoints and no connected hardware. Device status is shown as reported. The Main and LLM Connections examples show the packaged API address with no key registered. The local model names and addresses are test fixtures, not connection instructions."
+    }
+  },
+  "limitations": [
+    "Field values, device status and warnings reflect this test installation. They are examples, not recommended defaults or evidence of operation."
+  ],
+  "images": [
+    {
+      "file": "01_main_device_workspaces.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 285064,
+      "sha256": "da8d854308a56fcc121ae9aa337adc2b10520f077813ef27804364cd2dc49797",
+      "route": "/",
+      "view": "01_main_device_workspaces",
+      "section": "Run Control, planned route and Device Workspaces",
+      "fixture": "workspace",
+      "replaces": "docs/assets/device_workspace_usage/01_main_device_workspaces.png",
+      "captured_at": "2026-12-22T21:24:07+09:00",
+      "replaces_sha256": "ee7bb2124f79b17f2e071a4c497f64c0700beba6160ad1621b83db8d55d16475"
+    },
+    {
+      "file": "02_3dp_console_overview.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 217370,
+      "sha256": "9b0e70a3b8eb3f4d356c74b7ce8ee2733acd93aee0c915bb00bc0bfef6b2cfee",
+      "route": "/printer",
+      "view": "02_3dp_console_overview",
+      "section": "Printer fleet, console, connection status and action gates",
+      "fixture": "workspace",
+      "replaces": "docs/assets/device_workspace_usage/02_3dp_console_overview.png",
+      "captured_at": "2026-12-22T21:09:49+09:00",
+      "replaces_sha256": "53c6a1f014c435f36f8b076b2dbc4d2ae84a30197c581ccaaa758f7c22dbd461"
+    },
+    {
+      "file": "03_3dp_print_defaults_connection.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 128840,
+      "sha256": "2b25c611def61d9d2a91441d70aecaba0db5e281b01e825253ebd63b2c1be831",
+      "route": "/printer",
+      "view": "03_3dp_print_defaults_connection",
+      "section": "Print Defaults, specimen placement, nozzle and layer settings",
+      "fixture": "workspace",
+      "replaces": "docs/assets/device_workspace_usage/03_3dp_print_defaults_connection.png",
+      "captured_at": "2026-12-22T21:09:54+09:00",
+      "replaces_sha256": "13cc853b3adbbba18a11011f3df17885653adb7a7f6bf70e9879bd0b2dbd2e67"
+    },
+    {
+      "file": "04_3dp_autoejection_handoff.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 151363,
+      "sha256": "17f639d6281c779690f315b2c8af3ebff5ad5db77fe0a3ef6111f953d20b5fda",
+      "route": "/printer",
+      "view": "04_3dp_autoejection_handoff",
+      "section": "Auto Ejection selected in Post-print action to reveal settings, without saving",
+      "fixture": "workspace",
+      "replaces": "docs/assets/device_workspace_usage/04_3dp_autoejection_handoff.png",
+      "captured_at": "2026-12-22T21:09:56+09:00",
+      "replaces_sha256": "ef7e425c67eb07886fb28d9d03af27394867c51c1478163964250ac8d5879f87"
+    }
+  ]
+}

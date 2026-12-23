@@ -1,5 +1,5 @@
 """Knowledge graph retirement must not remove ontology or local knowledge APIs."""
-from pathlib import Path
+from dataclasses import replace
 import importlib.util
 
 import pytest
@@ -93,8 +93,7 @@ def test_intake_job_runs_off_request_and_exposes_persistent_status(tmp_path, mon
     from knowledge.markdown_runtime import store_for
     monkeypatch.setattr(main, "_markdown_store", lambda: store_for(project_root=tmp_path))
     monkeypatch.setattr(main, "KNOWLEDGE_MEMORY_ROOT", tmp_path / "memory" / "knowledge")
-    original = main.resolve_path
-    monkeypatch.setattr(main, "resolve_path", lambda value: tmp_path / "runs" if value == "runs" else original(value))
+    monkeypatch.setattr(main, "RUNTIME_PATHS", replace(main.RUNTIME_PATHS, run_root=tmp_path / "runs"))
     client = TestClient(main.app)
     response = client.post("/api/knowledge/markdown/intake", json={"limit": 1})
     assert response.status_code == 200

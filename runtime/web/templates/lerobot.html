@@ -31,7 +31,7 @@ Modification guide:
     {% if trace_run %}<link rel="stylesheet" href="/static/disconnected_run_trace.css">{% endif %}
     <link rel="preload" as="image" href="/static/ax4lab-logo-transparent.png">
     <link rel="stylesheet" href="/static/workspace_boot.css?v=1">
-    <link rel="stylesheet" href="/static/manipulation_bridge.css?v=8">
+    <link rel="stylesheet" href="/static/manipulation_bridge.css?v=11">
   </head>
   <body>
     {% set workspace_title = "Manipulation Workspace" %}
@@ -50,6 +50,7 @@ Modification guide:
         </div>
         <details class="status-card bridge-details">
           <summary>
+            <span id="workspace-summary" hidden></span>
             <span class="status-head">
               <span class="status-title" id="bridge-lerobot-mode">LeRobot</span>
               <i id="lerobot-status-dot" class="status-dot idle"></i>
@@ -58,6 +59,7 @@ Modification guide:
             <span class="gate-state"><i id="lerobot-gate-dot" class="status-dot idle"></i><span id="lerobot-gate-label">Checking gates</span><span class="details-label">Details</span></span>
           </summary>
           <div class="bridge-info">
+            <a id="workspace-evidence" class="hint" hidden></a>
             <p id="lerobot-status-detail">Loading profile…</p>
             <p id="lerobot-gate-detail">Loading paths and live gates…</p>
           </div>
@@ -88,8 +90,33 @@ Modification guide:
             </div></div>
           <div class="button-row" data-manipulation-workspaces></div>
           <p class="hint">Tools open in a new tab. The LeRobot profile applies only to LeRobot workflows.</p>
-          <label>Task console mode <select data-manipulation-mode><option value="planning">Planning</option><option value="simulation">Simulation</option></select></label>
+          <label data-console-options>Next start mode <select data-manipulation-mode><option value="planning">Planning</option><option value="simulation">Simulation</option></select><span class="hint" data-current-console></span></label>
           <div data-manipulation-services></div>
+          <div class="rs-can" data-can-panel hidden>
+            <div class="rs-can-heading">
+              <strong>RS CAN</strong>
+              <span class="service-health" role="status" data-can-status>Checking…</span>
+            </div>
+            <div class="rs-can-controls">
+              <label>Left USB serial
+                <select data-can-left disabled></select>
+                <span class="hint" data-can-left-link></span>
+              </label>
+              <label>Right USB serial
+                <select data-can-right disabled></select>
+                <span class="hint" data-can-right-link></span>
+              </label>
+              <div class="button-row">
+                <button class="btn" type="button" data-can-save disabled>Save pair</button>
+                <button class="btn" type="button" data-can-on disabled>CAN On</button>
+              </div>
+            </div>
+            <details class="binding-preview" data-can-setup hidden>
+              <summary>One-time administrator setup</summary>
+              <p class="hint">Save the pair, then run from the AX4LAB folder. Replace LOGIN and both serials.</p>
+              <code>sudo bash runtime/install/install_rebot_can.sh --install --user LOGIN --left LEFT_SERIAL --right RIGHT_SERIAL</code>
+            </details>
+          </div>
           <p class="hint" data-manipulation-runtime></p>
           <pre class="log-output" data-manipulation-status role="status" hidden></pre>
         </section>
@@ -98,10 +125,10 @@ Modification guide:
             <button class="btn" type="button" data-run-export disabled>Export recent runs · JSONL</button>
           </div>
           <div class="button-row">
-            <label class="task-picker">Saved revision <select data-task-list aria-describedby="task-selection" disabled></select></label>
-            <label>Target <select data-task-target><option value="physical">Local console</option><option value="isaac">Isaac Sim</option></select></label>
-            <a class="btn primary" data-task-open target="_blank" rel="noopener" hidden>Open selected task</a>
-            <button type="button" class="btn" data-task-copy disabled>Copy task binding</button>
+            <label class="task-picker">Latest saved revision <select data-task-list aria-describedby="task-selection" disabled></select></label>
+            <label>Target <select data-task-target><option value="physical">Local console · Checking</option><option value="isaac">Isaac Sim</option></select></label>
+            <a class="btn primary" data-task-open target="_blank" rel="noopener" hidden>Open latest in editor</a>
+            <button type="button" class="btn" data-task-copy disabled>Copy binding</button>
           </div>
           <p id="task-selection" aria-live="polite"></p>
           <p class="hint" data-task-hint role="status">Loading saved tasks…</p>
@@ -112,7 +139,7 @@ Modification guide:
       <section id="profile-execution" class="panel lerobot-config-panel">
         <div class="panel-title-row">
           <h2>1. Profile & Execution</h2>
-          <span id="lerobot-session-pill" class="badge idle">NO SESSION</span>
+          <span id="lerobot-session-pill" class="badge idle" role="status">CHECKING SESSIONS</span>
         </div>
         <div class="control-grid lerobot-control-grid">
           <label>
@@ -146,24 +173,28 @@ Modification guide:
           </label>
         </div>
         <label class="checkbox-line">
-          <input id="lerobot-confirm-live-input" type="checkbox" checked />
-          Confirm live execution when mode=live and profile gates are enabled
+          <input id="lerobot-confirm-live-input" type="checkbox" autocomplete="off" />
+          I confirm live execution for the selected profile and mode
         </label>
         <div class="button-row">
           <button id="btn-lerobot-refresh" class="btn">Refresh</button>
-          <button id="btn-lerobot-save-profile" class="btn primary">Use Profile</button>
+          <button id="btn-lerobot-save-profile" class="btn primary">Save profile</button>
           <button id="btn-lerobot-validate" class="btn">Validate Profile</button>
           <button id="btn-lerobot-find-ports" class="btn">Scan Existing Ports</button>
         </div>
+        <p class="hint" id="section-notice" role="status"></p>
+        <p class="hint" id="profile-evidence" role="status"></p>
         <div id="lerobot-profile-action-status" class="lerobot-action-status idle">Waiting for profile action.</div>
         <div id="lerobot-rebot-settings" class="hidden" hidden>
           <div class="control-grid lerobot-control-grid">
             <label>Rebot Python<input id="lerobot-rebot-python" type="text" placeholder="/path/to/lerobot/bin/python" /></label>
           </div>
+          <details><summary>Advanced native configuration</summary>
           <label>Native robot / leader / camera configuration
             <textarea id="lerobot-rebot-config" rows="12" spellcheck="false" style="width:100%;font-family:monospace"></textarea>
           </label>
-          <div class="lerobot-action-status idle">Teleop / Record · Save with Use Profile · Validate without moving hardware</div>
+          </details>
+          <div class="lerobot-action-status idle">Use Save profile to apply settings. Validate checks the configuration.</div>
         </div>
       </section>
 
@@ -370,16 +401,17 @@ Modification guide:
             </label>
           </div>
           <div class="button-row compact">
-            <button id="btn-teleop-start" class="btn primary">Start Teleop</button>
+            <button id="btn-teleop-start" disabled class="btn primary">Start Teleop</button>
             <button id="btn-teleop-stop" class="btn danger">Stop Teleop</button>
             <button id="btn-teleop-status" class="btn">Status</button>
           </div>
           <div id="lerobot-teleop-action-status" class="lerobot-action-status idle">Waiting for teleoperation action.</div>
-          <section id="lerobot-teleop-handoff-panel" class="lerobot-teleop-handoff-panel hidden" aria-live="polite">
+          <section id="lerobot-teleop-handoff-panel" class="lerobot-teleop-handoff-panel hidden" hidden aria-live="polite">
             <p class="eyebrow">Cycle-bound transfer</p>
             <h3>Teleop Handoff</h3>
             <div id="lerobot-teleop-handoff-context" class="test-mode-derived-flow">Loading handoff context.</div>
             <p class="hint">Complete transfer stops teleoperation and checks that the ports are free before starting UTM Vision.</p>
+            <button id="retry-handoff" class="btn" type="button" hidden>Check handoff again</button>
             <button id="btn-teleop-handoff-complete" class="btn primary" type="button" disabled>Teleop Complete</button>
             <div id="lerobot-teleop-handoff-status" class="lerobot-action-status idle">A matching teleop session has not started.</div>
           </section>
@@ -396,7 +428,7 @@ Modification guide:
               <input id="lerobot-task-input" type="text" value="Pick up the cube and place it" />
             </label>
             <label>
-              Episodes
+              Episode count
               <input id="lerobot-episodes-input" type="number" min="1" value="60" />
             </label>
             <label>
@@ -447,11 +479,11 @@ Modification guide:
             Live controls map to LeRobot recording keys: Save/Next sends Right Arrow, Retry sends Left Arrow, Finish sends Esc. Force Stop performs emergency cleanup of LeRobot live processes if a session or stale subprocess keeps devices open.
           </p>
           <div class="button-row compact">
-            <button id="btn-record-start" class="btn primary">Start Record</button>
-            <button id="btn-record-next" class="btn primary">Save / Next -></button>
-            <button id="btn-record-retry" class="btn warning">Retry Current <-</button>
-            <button id="btn-record-finish" class="btn">Finish Gracefully (Esc)</button>
-            <button id="btn-record-stop" class="btn danger">Force Stop</button>
+            <button id="btn-record-start" disabled class="btn primary">Start Record</button>
+            <button id="btn-record-next" disabled class="btn primary">Save &amp; next →</button>
+            <button id="btn-record-retry" disabled class="btn warning">Retry episode ←</button>
+            <button id="btn-record-finish" disabled class="btn">Finish Gracefully (Esc)</button>
+            <button id="btn-record-stop" class="btn danger">Force stop recording</button>
           </div>
           <div id="lerobot-record-action-status" class="lerobot-action-status idle">Waiting for recording action.</div>
           <div class="button-row compact">
@@ -492,7 +524,7 @@ Modification guide:
             <div class="isaac-lab-launcher-actions">
               <label class="checkbox-line inline-check"><input id="isaac-lab-domain-mimic-rgbd-input" type="checkbox" checked /> RGB-D cameras</label>
               <label class="checkbox-line inline-check"><input id="isaac-lab-visualize-generation-input" type="checkbox" checked /> Render Mimic RGB-D after generation</label>
-              <button id="isaac-lab-domain-mimic-pipeline" class="btn primary" type="button">Domain randomization + mimic pipeline</button>
+              <button id="isaac-lab-domain-mimic-pipeline" class="btn primary" type="button">Run full Domain + Mimic pipeline</button>
               <button id="isaac-lab-domain-mimic-check" class="btn" type="button">Check Lab Outputs</button>
               <button id="isaac-lab-domain-mimic-render-missing-rgbd" class="btn" type="button">Render Missing Mirror RGB-D</button>
               <button id="isaac-lab-domain-mimic-stop" class="btn danger" type="button">Stop</button>
@@ -524,7 +556,7 @@ Modification guide:
           </div>
           <div class="lerobot-form-grid">
             <label>
-              Episodes
+              Episode IDs
               <input id="lerobot-episode-index-input" type="text" value="0" placeholder="0,1,2 · 0-4 · all" />
             </label>
             <label>
@@ -608,7 +640,7 @@ Modification guide:
             <span class="hint">policy checkpoint · GPU job</span>
           </div>
           <div class="lerobot-card-note">
-            Core settings match the practical LeRobot train command. Pi0.5 uses <code>lerobot/pi05_base</code>; X-VLA uses <code>lerobot/xvla-base</code>; SmolVLA uses <code>lerobot/smolvla_base</code>. Sim2Real fidelity weights are applied during loss computation; build or refresh domain-randomized Isaac sidecars in <a href="#isaac-augmentation-card">Augment</a>.
+            Core settings match the practical LeRobot train command. Pi0.5 uses <code>lerobot/pi05_base</code>; X-VLA uses <code>lerobot/xvla-base</code>; SmolVLA uses <code>lerobot/smolvla_base</code>. Sim2Real fidelity weights are applied during loss computation; build or refresh domain-randomized Isaac sidecars in <a href="#augmentation-settings">Augmentation settings</a>.
           </div>
           <div class="lerobot-form-grid train-form-grid train-core-grid">
             <label>
@@ -678,7 +710,7 @@ Modification guide:
               </label>
               <label>
                 Domain Randomization
-                <a class="inline-panel-link" href="#isaac-augmentation-card">Open Augment settings</a>
+                <a class="inline-panel-link" href="#augmentation-settings">Open Augment settings</a>
               </label>
             </div>
             <div class="lerobot-inline-options">
@@ -872,8 +904,14 @@ Modification guide:
             </div>
             <div class="training-progress-track"><span id="lerobot-train-progress-bar"></span></div>
           </div>
+          <div class="table-scroll">
+            <table aria-label="Training sources">
+              <thead><tr><th>Source</th><th>Included</th><th>Mix weight</th><th>Loss weight</th><th>Available</th></tr></thead>
+              <tbody id="training-inputs"></tbody>
+            </table>
+          </div>
           <div class="button-row compact">
-            <button id="btn-train-start" class="btn primary">Start Train</button>
+            <button id="btn-train-start" disabled class="btn primary">Start Train</button>
             <button id="btn-train-cancel" class="btn danger">Cancel Train</button>
             <button id="btn-train-status" class="btn">Status</button>
             <button id="btn-policy-refresh" class="btn">Refresh Policies</button>
@@ -983,7 +1021,7 @@ Modification guide:
           </div>
           <div class="button-row compact">
             <button id="btn-rollout-save" class="btn">Save Rollout Defaults</button>
-            <button id="btn-rollout-start" class="btn primary">Start Rollout</button>
+            <button id="btn-rollout-start" disabled class="btn primary">Start Rollout</button>
             <label class="checkbox-inline" title="Use PLC PB2 to stop rollouts started from this workspace when the PLC fast-stop monitor is online.">
               <input id="lerobot-plc-rollout-stop-input" type="checkbox" disabled />
               PLC Stop
@@ -1173,10 +1211,11 @@ Modification guide:
             </label>
           </div>
           <div class="button-row compact">
-            <button id="btn-manipulation-save" class="btn">Save Task Defaults</button>
-            <button id="btn-manipulation-test" class="btn">Test Agent Bridge</button>
-            <button id="btn-manipulation-preview" class="btn">Preview Agent Payload</button>
-            <button id="btn-manipulation-run" class="btn primary">Run Manipulation Agent</button>
+            <button id="reset-task-instruction" type="button" class="btn">Restore task default</button>
+            <button id="btn-manipulation-save" class="btn">Save task defaults</button>
+            <button id="btn-manipulation-test" class="btn">Test agent · Test mode</button>
+            <button id="btn-manipulation-preview" class="btn">Preview only</button>
+            <button id="btn-manipulation-run" disabled class="btn primary">Run agent</button>
             <button id="btn-manipulation-rollout-stop" class="btn danger">Stop Agent Rollout</button>
             <button id="btn-manipulation-rollout-status" class="btn">Agent Rollout Status</button>
           </div>
@@ -1224,6 +1263,7 @@ Modification guide:
             Overwrite output dataset by moving the existing folder to backup first
           </label>
           <div class="button-row compact">
+            <button id="use-recording-dataset" class="btn" type="button">Use recording dataset</button>
             <button id="btn-dataset-manage-refresh" class="btn">Refresh Datasets</button>
           </div>
           <div id="dataset-manage-status" class="lerobot-action-status idle">Waiting for dataset action.</div>
@@ -1249,7 +1289,7 @@ Modification guide:
               </label>
             </div>
             <div class="button-row compact">
-              <button id="btn-dataset-manage-merge" class="btn primary">Create Merged Dataset</button>
+              <button id="btn-dataset-manage-merge" disabled class="btn primary">Create Merged Dataset</button>
             </div>
           </details>
 
@@ -1262,33 +1302,33 @@ Modification guide:
               </label>
               <label class="planning-message-label train-extra-args">
                 Split Spec
-                <textarea id="dataset-manage-split-spec" rows="4">train=0-47
-val=48-59</textarea>
+                <textarea id="dataset-manage-split-spec" rows="4"></textarea>
               </label>
             </div>
             <div class="button-row compact">
-              <button id="btn-dataset-manage-split" class="btn primary">Create Split Datasets</button>
+              <button id="suggest-dataset-split" class="btn" type="button">Suggest split</button>
+              <button id="btn-dataset-manage-split" disabled class="btn primary">Create Split Datasets</button>
             </div>
           </details>
 
           <details class="lerobot-details">
-            <summary>Delete + Compact</summary>
+            <summary>Create a compacted copy</summary>
             <div class="lerobot-form-grid train-form-grid">
               <label>
                 Source
                 <select id="dataset-manage-delete-source"></select>
               </label>
               <label>
-                Delete Range
+                Episode IDs to exclude
                 <input id="dataset-manage-delete-range" type="text" placeholder="24, 1-3, 0:2" />
               </label>
               <label>
-                Delete Output Repo ID
+                Compacted copy repo ID
                 <input id="dataset-manage-delete-output-repo" type="text" placeholder="auto: source_compact" />
               </label>
             </div>
             <div class="button-row compact">
-              <button id="btn-dataset-manage-delete" class="btn danger">Create Compacted Dataset</button>
+              <button id="btn-dataset-manage-delete" disabled class="btn danger">Create Compacted Dataset</button>
             </div>
           </details>
 
@@ -1308,6 +1348,8 @@ val=48-59</textarea>
           <div class="lerobot-card-note">
             This tab uses the existing Isaac Lab API endpoints and sidecar manifests. Training pipeline and Isaac Sim mirror behavior are not changed by opening or switching this tab.
           </div>
+          <div class="workflow-evidence" id="isaac-job-evidence" tabindex="-1" role="status">No job reported. Choose a source and check Lab outputs.</div>
+          <p class="hint" id="isaac-last-output">No successful output reported in this view.</p>
           <details id="isaac-lab-basic-settings" class="lerobot-details isaac-lab-basic-settings" open>
             <summary>Basic settings</summary>
             <div class="isaac-lab-basic-layout">
@@ -1355,7 +1397,7 @@ val=48-59</textarea>
               <button id="isaac-lab-apply-standard-defaults" class="btn">Apply Standard Defaults</button>
               <button id="isaac-synthetic-status" class="btn">Status</button>
               <button id="isaac-lab-run-e2e" class="btn primary">Run Mimic + IL E2E</button>
-              <button id="isaac-lab-generate-mimic" class="btn">Generate Mimic</button>
+              <button id="isaac-lab-generate-mimic" class="btn">Run Mimic generation</button>
               <button id="isaac-lab-train-il" class="btn">Train IL</button>
               <button id="isaac-lab-eval-il" class="btn">Eval IL</button>
               <button id="isaac-synthetic-mimic-stop" class="btn danger">Stop Mimic Job</button>
@@ -1411,7 +1453,7 @@ val=48-59</textarea>
             <h3 class="lerobot-section-subtitle">Build and export actions</h3>
             <div class="button-row compact">
               <button id="isaac-synthetic-check-digital-twin" class="btn">Check Digital Twin</button>
-              <button id="isaac-synthetic-build" class="btn primary">Build Synthetic Dataset</button>
+              <button id="isaac-synthetic-build" class="btn primary">Run synthetic dataset build</button>
               <button id="isaac-synthetic-run-replicator-worker" class="btn">Run Replicator Worker</button>
               <button id="isaac-synthetic-run-replicator-visual" class="btn">Open Visual Replicator</button>
               <button id="isaac-synthetic-run-replicator-smoke" class="btn">Run Replicator Smoke</button>
@@ -1434,8 +1476,10 @@ val=48-59</textarea>
               <button id="isaac-synthetic-rl-teacher-stop" class="btn">Stop RL Job</button>
             </div>
           </details>
-          <details class="lerobot-details">
+          <details id="augmentation-settings" class="lerobot-details">
             <summary>Domain Randomization / Augmentation</summary>
+            <a class="inline-panel-link" href="#training-card">Return to training</a>
+            <p class="hint" id="camera-mapping"></p>
             <div class="lerobot-card-note">
               Build an immutable sidecar under the selected dataset for synthetic Isaac RGB-D variants, standard_sim2real_v2 common image/depth augmentation, render-domain randomization, and camera pose augmentation when recording metadata is available.
             </div>
@@ -1502,7 +1546,7 @@ val=48-59</textarea>
               <label class="checkbox-line"><input id="lerobot-isaac-augment-exclude-flagged-episodes-input" type="checkbox" checked /> Exclude flagged sim/synthetic data only</label>
             </div>
             <div class="button-row compact">
-              <button id="btn-isaac-augment-run" class="btn primary">Build Isaac Augmentation</button>
+              <button id="btn-isaac-augment-run" class="btn primary">Run augmentation</button>
               <button id="btn-isaac-augment-preview" class="btn">Preview Variants</button>
             </div>
             <div id="lerobot-isaac-augmentation-action-status" class="lerobot-action-status idle">Waiting for Isaac augmentation action.</div>
@@ -1548,18 +1592,22 @@ val=48-59</textarea>
             <span class="hint">shared server state</span>
           </div>
           <h3 class="lerobot-output-subtitle">Recent Sessions</h3>
+          <a class="hint" href="/manipulation/tasks/" target="_blank" rel="noopener">MTC editor · Run history ↗</a>
           <div id="lerobot-session-list" class="list"></div>
         </article>
         <article class="panel">
           <div class="panel-title-row">
-            <h2>Last Result</h2>
+            <h2>Last command</h2>
             <span class="hint">command preview + trace + logs</span>
           </div>
-          <pre id="lerobot-output" class="command-output">Waiting for action.</pre>
+          <p id="command-summary" class="hint" role="status">No command sent.</p>
+          <details><summary>Command details</summary>
+            <pre id="lerobot-output" class="command-output">Waiting for action.</pre>
+          </details>
         </article>
       </section>
     </main>
-    <script src="/static/lerobot.js?v=20261028-rebot-native-1&amp;b601-console=1&amp;ui=20261212-3" defer></script>
-      <script src="/static/manipulation_bridge.js?v=6" defer></script>
+    <script src="/static/lerobot.js?v=20261028-rebot-native-1&amp;b601-console=1&amp;ui=20261216-1" defer></script>
+      <script src="/static/manipulation_bridge.js?v=8" defer></script>
   </body>
 </html>

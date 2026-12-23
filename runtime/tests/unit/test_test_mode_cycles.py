@@ -160,3 +160,54 @@ async def test_initial_design_capture_keeps_bound_cycles(monkeypatch):
     await c._resume_planning_handoff_from_context(context)
     assert c._planning_cycle_limit(seen['first_spec']) == 7
     assert c._state.run_metadata['planning_cycle_contract']['total_cycles'] == 7
+
+
+@pytest.mark.asyncio
+async def test_direct_start_pins_the_saved_count_without_selecting_devices(tmp_path, monkeypatch):
+    """Standalone Test uses the common count. A printer setting grants no device rights."""
+    from orchestrator.cycle_progress import planned_cycles
+    from orchestrator.state import Mode
+    c = load_runtime()
+    c._test_mode_execution_profiles_path = tmp_path / "shared.json"
+    store = Store(c._test_mode_execution_profiles_path)
+    profile = store.snapshot()["profiles"]["physical_print"]
+    store.save_profile("physical_print", profile, expected_revision=0, total_cycles=17)
+    entries = []
+
+    async def observe_start():
+        entries.append(deepcopy(c._state.run_metadata))
+
+    monkeypatch.setattr(c, "_run_live_or_test", observe_start)
+    assert (await c.start(mode=Mode.TEST, goal="maximize SEA"))["ok"]
+    await c._run_task
+    assert planned_cycles(c._state) == 17
+    original = entries[0]["planning_cycle_contract"]
+    assert original["mode"] == "test" and original["total_cycles"] == 17
+    assert entries[0]["safety_budget"]["max_loop_count"] == 17
+    assert not (c._state.current_experiment_spec or {}).get("execution_policy")
+    assert "test_mode_profile" not in entries[0]
+    store.save_profile("physical_print", profile, expected_revision=1, total_cycles=2)
+    assert planned_cycles(c._state) == 17
+    assert (await c.start(mode=Mode.TEST, goal="maximize SEA"))["ok"]
+    await c._run_task
+    assert planned_cycles(c._state) == 2
+    assert original["total_cycles"] == 17
+    assert entries[1]["planning_cycle_contract"]["total_cycles"] == 2
+    assert entries[1]["safety_budget"]["max_loop_count"] == 2
+
+
+@pytest.mark.asyncio
+async def test_direct_test_does_not_substitute_a_count_when_saved_settings_are_unreadable(tmp_path, monkeypatch):
+    from orchestrator.state import Mode
+    c = load_runtime()
+    c._test_mode_execution_profiles_path = tmp_path / "damaged.json"
+    c._test_mode_execution_profiles_path.write_text('{"total_cycles": 2,')
+    calls = []
+
+    async def unexpected():
+        calls.append(True)
+    monkeypatch.setattr(c, "_run_live_or_test", unexpected)
+    result = await c.start(mode=Mode.TEST, goal="maximize SEA")
+    if c._run_task:
+        await c._run_task
+    assert not calls and not result["ok"] and result["failure_code"] == "PROFILE_STORE_INVALID"

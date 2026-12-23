@@ -13,7 +13,9 @@ import re
 from datetime import datetime, timezone
 from typing import Any
 
-from orchestrator.state import Mode, OrchestratorState, Stage
+from orchestrator.state import OrchestratorState, Stage
+from orchestrator.cycle_progress import is_final_review
+from orchestrator.route_projection import experiment, purpose, work_items
 
 
 STAGE_AGENT: dict[str, str] = {
@@ -62,29 +64,6 @@ PARALLELIZABLE_CHECKS: list[str] = [
     "runtime.compare_previous_loop",
 ]
 
-SERIAL_PHYSICAL_ACTIONS: list[str] = [
-    "printer.start_or_virtual_bridge",
-    "vision.verify_print_or_fixture_state",
-    "robot.pick_to_utm",
-    "equipment.utm_start_test",
-    "robot.utm_to_discard",
-    "printer.auto_ejection_if_enabled",
-]
-
-EXPECTED_ARTIFACTS: list[str] = [
-    "design_spec.json",
-    "specimen.stl",
-    "specimen.gcode",
-    "vision_frames_or_signals",
-    "robot_task_result.json",
-    "utm_raw_file",
-    "analysis_bo_handoff.json",
-    "bo_trace.json",
-    "guardian_events.jsonl",
-    "knowledge_memory_record.json",
-]
-
-
 def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -111,22 +90,31 @@ def as_list(value: Any) -> list[Any]:
 
 
 
-def _stage_plan_status(state: OrchestratorState, stage: str) -> str:
-    if stage == stage_value(state.stage):
-        return "active"
-    if stage in {Stage.COMPLETE.value, Stage.ERROR.value}:
-        return "terminal"
-    metadata = state.run_metadata if isinstance(state.run_metadata, dict) else {}
-    if metadata.get(f"{stage}_agent_payload") or metadata.get(f"{stage}_handoff_packet"):
-        return "completed"
-    return "pending"
+def _stage_outputs(state, stage, declared=None, *, task=None, agent=None):
+    task = task or purpose(state, stage)
+    if declared and (agent != STAGE_AGENT.get(stage) or task not in {
+            "removal", "placement_verification", "clearance_verification", "prepare_existing", "final_report", "awaiting_observations", "scheduled_design"}):
+        return list(declared)
+    specific = {
+        "final_report": ["bo_result", "decision", "observation_integrity"],
+        "awaiting_observations": ["bo_result", "decision", "observation_integrity"],
+        "scheduled_design": ["bo_result", "decision", "observation_integrity"],
+        "prepare_existing": ["specimen_result", "handoff_packet", "evidence_refs"],
+        "removal": ["utm_clear_execution", "removal_evidence"],
+        "clearance_verification": ["utm_verification_2", "utm_clear_execution"],
+        "placement_verification": ["vision_manipulation_completion", "utm_completion_artifact_update"],
+    }
+    if stage == "analysis" and experiment(state)["specimen_source"] == "existing":
+        return ["analysis", "bo_handoff", "experiment_evaluation", "knowledge_payload"]
+    return list(specific.get(task, REQUIRED_OUTPUTS.get(stage, [])))
 
 
 def _route_from_current_stage(current_stage: str) -> list[str]:
-    if current_stage not in BASE_ROUTE:
+    if current_stage == Stage.IDLE.value:
         return BASE_ROUTE[:]
-    index = BASE_ROUTE.index(current_stage)
-    return BASE_ROUTE[index:] + BASE_ROUTE[:index]
+    if current_stage not in BASE_ROUTE:
+        return [current_stage]
+    return BASE_ROUTE[BASE_ROUTE.index(current_stage):]
 
 
 def build_mission_contract(
@@ -139,6 +127,7 @@ def build_mission_contract(
     objective = state.current_experiment_objective if isinstance(state.current_experiment_objective, dict) else {}
     metadata = state.run_metadata if isinstance(state.run_metadata, dict) else {}
     safety_budget = metadata.get("safety_budget") if isinstance(metadata.get("safety_budget"), dict) else {}
+    requested_minutes = safety_budget.get("max_print_time_min", safety_budget.get("print_time"))
     planning_cycle = metadata.get("planning_cycle_contract") if isinstance(metadata.get("planning_cycle_contract"), dict) else {}
     contract_seed = {
         "run_id": state.run_id,
@@ -149,6 +138,7 @@ def build_mission_contract(
     return {
         "schema": "experiment_contract.v1",
         "mission_id": stable_id("mission", contract_seed),
+        "experiment": experiment(state),
         "run_id": state.run_id,
         "experiment_id": state.experiment_id,
         "loop_id": state.loop_count,
@@ -166,7 +156,7 @@ def build_mission_contract(
                 "max_loop_count",
                 safety_budget.get("loop_count", planning_cycle.get("total_cycles", 1)),
             ),
-            "max_print_time_min": safety_budget.get("max_print_time_min", safety_budget.get("print_time", 120)),
+            **({"max_print_time_min": requested_minutes} if requested_minutes is not None else {}),
             "max_robot_live_rollouts": safety_budget.get("max_robot_live_rollouts", 2),
             "requires_guardian_gate": True,
         },
@@ -184,7 +174,10 @@ def build_orchestration_plan(
 ) -> dict[str, Any]:
     """Compile the current supervisor view into an executable plan object."""
     current_stage = stage_value(state.stage) or Stage.IDLE.value
-    if isinstance(route_override, list) and route_override:
+    terminal = state.stage in {Stage.COMPLETE, Stage.ERROR}
+    if terminal:
+        route = []
+    elif isinstance(route_override, list):
         route = route_override
     else:
         route = _route_from_current_stage(current_stage)
@@ -193,12 +186,14 @@ def build_orchestration_plan(
         if isinstance(item, dict):
             stage = str(item.get("stage") or "").strip()
             agent = str(item.get("agent") or "").strip() or STAGE_AGENT.get(stage, stage)
-            required_outputs = item.get("required_outputs") if isinstance(item.get("required_outputs"), list) else REQUIRED_OUTPUTS.get(stage, [])
+            task = item.get("purpose") or purpose(state, stage)
+            required_outputs = item.get("required_outputs") if isinstance(item.get("required_outputs"), list) else None
             label = str(item.get("label") or "").strip()
         else:
             stage = str(item or "").strip()
             agent = STAGE_AGENT.get(stage, stage)
-            required_outputs = REQUIRED_OUTPUTS.get(stage, [])
+            task = purpose(state, stage)
+            required_outputs = None
             label = ""
         if not stage:
             continue
@@ -208,26 +203,31 @@ def build_orchestration_plan(
                 "stage": stage,
                 "agent": agent,
                 "label": label or stage,
-                "status": _stage_plan_status(state, stage),
-                "required_outputs": required_outputs,
+                "purpose": task,
+                "status": "active" if index == 1 and stage == current_stage else "pending",
+                "required_outputs": _stage_outputs(state, stage, required_outputs, task=task, agent=agent),
+                **({"declared_outputs": list(required_outputs)} if required_outputs else {}),
                 "guardian_pre_gate": f"guardian.pre_{stage}",
                 "guardian_post_gate": f"guardian.post_{stage}",
             }
         )
-    physical_actions = [
-        action for action in SERIAL_PHYSICAL_ACTIONS
-        if state.mode.value == Mode.LIVE.value or not action.startswith(("printer.start", "robot.", "equipment."))
-    ]
+    physical_actions, artifacts = work_items(state, route_steps)
+    active = {step["stage"] for step in route_steps}
+    checks = [name for name in PARALLELIZABLE_CHECKS
+              if (name.split(".")[0] in active or name.startswith(("artifacts.", "runtime.")))
+              and (not name.startswith("bo.") or not is_final_review(state))] if active else []
+    summary = experiment(state)
     plan_seed = {
         "run_id": state.run_id,
         "loop_id": state.loop_count,
         "stage": current_stage,
         "intent": (operator_intent or {}).get("intent"),
-        "graph_id": graph_id,
+        "graph_id": graph_id, "experiment": summary, "route": route_steps,
     }
     return {
         "schema": "orchestration_plan.v1",
         "plan_id": stable_id("orch-plan", plan_seed),
+        "experiment": summary,
         "run_id": state.run_id,
         "experiment_id": state.experiment_id,
         "loop_id": state.loop_count,
@@ -235,9 +235,9 @@ def build_orchestration_plan(
         "current_stage": current_stage,
         "operator_intent": operator_intent or {},
         "route": route_steps,
-        "parallelizable_checks": PARALLELIZABLE_CHECKS[:],
+        "parallelizable_checks": checks,
         "serial_physical_actions": physical_actions,
-        "expected_artifacts": EXPECTED_ARTIFACTS[:],
+        "expected_artifacts": artifacts,
         "control_planes": {
             "execution": "LangGraph stage execution and handoff packets",
             "safety": "Guardian gates, incidents, approvals, safe-stop authority",
@@ -298,6 +298,14 @@ def _missing_input_items(state: OrchestratorState) -> list[dict[str, Any]]:
     return items
 
 
+def _cycle_progress(state, completed, steps):
+    summary = experiment(state)
+    total, accepted = summary["planned_cycles"], summary["accepted_cycles"]
+    if total and type(accepted) is int and state.stage != Stage.ERROR:
+        return round(max(0, min(accepted / total, 1)), 4)
+    return round(len(completed) / max(1, len(steps)), 4)
+
+
 def _route_state_from_plan(plan: dict[str, Any], state: OrchestratorState) -> dict[str, Any]:
     route = plan.get("route") if isinstance(plan.get("route"), list) else []
     route_steps = [dict(item) for item in route if isinstance(item, dict)]
@@ -314,7 +322,7 @@ def _route_state_from_plan(plan: dict[str, Any], state: OrchestratorState) -> di
         "completed_count": len(completed),
         "blocked_count": len(blocked),
         "active_stage": (active or {}).get("stage", state.stage.value),
-        "progress_ratio": round(len(completed) / max(1, len(route_steps)), 4),
+        "progress_ratio": _cycle_progress(state, completed, route_steps),
         "parallelizable_check_count": len(plan.get("parallelizable_checks") if isinstance(plan.get("parallelizable_checks"), list) else []),
         "serial_physical_action_count": len(plan.get("serial_physical_actions") if isinstance(plan.get("serial_physical_actions"), list) else []),
     }
@@ -338,8 +346,22 @@ def _decision_register_summary(metadata: dict[str, Any]) -> dict[str, Any]:
 
 def _followup_questions_summary(metadata: dict[str, Any], missing_items: list[dict[str, Any]]) -> dict[str, Any]:
     followups = _metadata_records(metadata, "orchestrator_followups")
-    operator_queue = _metadata_records(metadata, "operator_followup_queue")
-    open_followups = [item for item in followups if item.get("requires_response")]
+    operator_queue = [row for row in _metadata_records(metadata, "operator_followup_queue")
+                      if (row.get("status") or "queued") == "queued"]
+    # Only the linked approval can answer its question. The original follow-up
+    # remains in history and the execution layer still checks the current route.
+    answered = {row["guardian_gate_id"] for row in _runtime_approval_records(metadata)
+                if row.get("guardian_gate_id") and row.get("source") == "guardian_gate"
+                and row.get("status") in {"approved", "rejected", "cancelled"}}
+    open_followups = []
+    seen = set()
+    for item in followups:
+        gate_id = item.get("guardian_gate_id")
+        if not item.get("requires_response") or (gate_id and (gate_id in answered or gate_id in seen)):
+            continue
+        open_followups.append(item)
+        if gate_id:
+            seen.add(gate_id)
     synthetic_missing = [
         {
             "schema": "orchestrator_followup_question.v1",
@@ -378,21 +400,30 @@ def _approval_summary(metadata: dict[str, Any]) -> dict[str, Any]:
 
 
 def _risk_register_summary(state: OrchestratorState, metadata: dict[str, Any], approval: dict[str, Any]) -> dict[str, Any]:
-    incidents = _metadata_records(metadata, "incident_records")
+    from policies.guardian_condition import open_blocker
+
+    incidents = [row for row in _metadata_records(metadata, "incident_records")
+                 if str(row.get("status") or "").lower() not in {"resolved", "closed", "dismissed"}]
     latest_gate = metadata.get("latest_guardian_gate") if isinstance(metadata.get("latest_guardian_gate"), dict) else {}
     latest_decision = metadata.get("latest_guardian_gate_decision") if isinstance(metadata.get("latest_guardian_gate_decision"), dict) else metadata.get("latest_guardian_decision") if isinstance(metadata.get("latest_guardian_decision"), dict) else {}
     risk_items: list[dict[str, Any]] = []
-    if latest_gate:
-        risk_items.append(
-            {
-                "source": "guardian_gate",
-                "stage": latest_gate.get("stage", state.stage.value),
-                "decision": latest_gate.get("decision", latest_decision.get("decision", "")),
-                "reason": latest_gate.get("reason_code") or latest_gate.get("reason") or latest_decision.get("reason_code", ""),
-                "risk_score": latest_gate.get("risk_score", latest_decision.get("risk_score", 0.0)),
-                "status": latest_gate.get("status") or latest_gate.get("decision") or "recorded",
-            }
-        )
+    # Passing evaluations are audit entries. A later pass cannot retire a
+    # different open block, even outside the display's recent history.
+    risk_gates = [gate for gate in _metadata_records(metadata, "guardian_gates") if open_blocker(gate)]
+    audit = latest_gate.get("audit_log") or {}
+    if (latest_gate and latest_gate.get("decision") != "allow"
+            and not (audit.get("lifecycle") == "resolved" and audit.get("resolved_by"))
+            and latest_gate not in risk_gates):
+        risk_gates.append(latest_gate)
+    for gate in risk_gates:
+        risk_items.append({
+            "source": "guardian_gate",
+            "stage": gate.get("stage", state.stage.value),
+            "decision": gate.get("decision", latest_decision.get("decision", "")),
+            "reason": gate.get("reason_code") or gate.get("reason") or latest_decision.get("reason_code", ""),
+            "risk_score": gate.get("risk_score", latest_decision.get("risk_score", 0.0)),
+            "status": gate.get("status") or gate.get("decision") or "recorded",
+        })
     for incident in incidents[-10:]:
         risk_items.append(
             {
@@ -447,7 +478,8 @@ def _task_queue_from_route(route_state: dict[str, Any]) -> dict[str, Any]:
         tasks.append(
             {
                 "order": item.get("order", len(tasks) + 1),
-                "task": f"Run {stage or item.get('agent', 'stage')}",
+                "task": f"Run {item.get('purpose') or stage or item.get('agent', 'stage')}",
+                "purpose": item.get("purpose", stage),
                 "stage": stage,
                 "agent": item.get("agent", STAGE_AGENT.get(stage, stage)),
                 "status": status,
@@ -479,7 +511,8 @@ def build_orchestrator_control_plane_snapshot(
     metadata = state.run_metadata if isinstance(state.run_metadata, dict) else {}
     mission = mission_contract if isinstance(mission_contract, dict) else build_mission_contract(state=state)
     plan = orchestration_plan if isinstance(orchestration_plan, dict) else build_orchestration_plan(state=state)
-    missing_items = _missing_input_items(state)
+    terminal = state.stage in {Stage.COMPLETE, Stage.ERROR}
+    missing_items = [] if terminal else _missing_input_items(state)
     missing_count = sum(1 for item in missing_items if item["status"] == "missing")
     route_state = _route_state_from_plan(plan, state)
     decision_register = _decision_register_summary(metadata)
@@ -516,6 +549,10 @@ def build_orchestrator_control_plane_snapshot(
         "risk_register": risk_register,
         "task_queue": task_queue,
         "next_action": {
+            "next_stage": state.stage.value, "next_agent": "", "status": state.stage.value,
+            "summary": "Execution ended." if state.stage == Stage.COMPLETE else "Review the failed step.",
+            "confidence": round(max(0.0, min(1.0, confidence)), 4),
+        } if terminal else {
             "next_stage": next_stage,
             "next_agent": next_agent,
             "summary": next_action or f"Continue from {state.stage.value} to {next_stage}.",
@@ -556,6 +593,19 @@ def evidence_refs_from_payload(payload: dict[str, Any]) -> list[str]:
     walk(payload)
     return refs[:20]
 
+
+
+# Control records repeat earlier outputs and even the results of this lookup.
+# Keep them in the ledger for recovery, but never treat them as owner evidence.
+# Filtering the root also keeps status polling independent of checkpoint depth.
+_CONTROL_RECORDS = frozenset({
+    "orchestrator_checkpoints", "orchestrator_decision_register", "orchestrator_handoff_packets",
+    "orchestrator_parallel_checks", "orchestrator_followups", "orchestrator_review_history",
+    "orchestration_plans", "latest_orchestration_plan", "latest_orchestrator_control_plane",
+    "latest_orchestrator_decision", "latest_orchestrator_followup", "latest_orchestrator_handoff",
+    "latest_orchestrator_parallel_checks", "guardian_contracts", "guardian_gates",
+    "latest_guardian_gate", "loop_reflections", "latest_loop_reflection",
+})
 
 
 def _artifact_count(value: Any) -> int:
@@ -619,8 +669,9 @@ def build_orchestrator_parallel_check(
         status = "ok" if not missing else "warning"
         summary = "BO/design constraint sanity check completed." if not missing else f"Missing optional/required design fields: {', '.join(missing)}"
     elif check_id == "artifacts.lookup_existing_outputs":
-        artifact_refs = evidence_refs_from_payload(metadata)
-        artifact_total = _artifact_count(metadata)
+        outputs = {key: value for key, value in metadata.items() if key not in _CONTROL_RECORDS}
+        artifact_refs = evidence_refs_from_payload(outputs)
+        artifact_total = _artifact_count(outputs)
         evidence_refs.extend(artifact_refs[:10])
         details = {"artifact_ref_count": len(artifact_refs), "artifact_like_value_count": artifact_total}
         status = "ok" if artifact_refs or artifact_total else "missing"
@@ -903,6 +954,48 @@ def _supervisor_policy_concerns(policy: dict[str, Any], payload: dict[str, Any])
     return concerns
 
 
+def _vision_handoff_note(data, gate, next_stage):
+    """Explain non-probability values only for accepted, unambiguous observation handoffs."""
+    from utils.utm_area_score import coverage
+
+    signal = _first_dict(data.get("vision_signal"))
+    observation = _first_dict(data.get("observation"))
+    readiness = _first_dict(observation.get("transfer_readiness"))
+    completion = _first_dict(observation.get("vision_manipulation_completion"))
+    if (gate.get("decision") != "allow" or gate.get("ok_for_next_stage") is not True
+            or data.get("requested_next_stage") != next_stage
+            or "confidence" in data or "confidence" in _first_dict(data.get("metrics"))
+            or any(row.get(key) for row in (data, signal, observation, readiness, completion)
+                   for key in ("warnings", "hardware_alert", "hardware_alerts", "failure_code", "error", "anomaly",
+                               "blocking_reason", "low_confidence", "data_quality_low", "occlusion",
+                               "human_or_obstacle_detected", "requires_response", "requires_human_approval",
+                               "requires_operator_input", "pending_operator_input", "safe_stop_recommended"))):
+        return
+    try:
+        when = datetime.fromisoformat(gate["created_at"]) if gate.get("created_at") else datetime.now(timezone.utc)
+        if datetime.fromisoformat(signal["expires_at"]) <= when:
+            return
+    except (KeyError, ValueError, TypeError):
+        return
+    tool = _first_dict(data.get("vision_tool_decision"))
+    if (next_stage == "manipulation" and tool.get("contract_id") == "embedded_pickup"
+            and tool.get("status") == "accepted" and observation.get("source") == "saved_mtc"
+            and signal.get("status") == readiness.get("status") == "awaiting_task_observation"
+            and signal.get("evidence_kind") == "acquisition_request"
+            and signal.get("capture_performed") is False and signal.get("physical_detection_claimed") is False
+            and readiness.get("physical_observation_performed") is False and readiness.get("ready") is False
+            and "confidence" not in signal and "pose_confidence" not in readiness):
+        return "손목 카메라 촬영을 이송 작업에 요청했습니다.", "픽업 전에 로봇이 시편을 관측합니다."
+    if (next_stage == "equipment" and signal.get("status") == "ready" and signal.get("value") is True
+            and readiness.get("ready") is True and readiness.get("camera_ok") is True
+            and readiness.get("pose_confidence") == signal.get("confidence")
+            and completion.get("detected") is True and completion.get("rollout_stopped") is True
+            and all(d.get("status") == "accepted" and d.get("scope_valid") is True for d in
+                    (_first_dict(data.get("vision_decision")), _first_dict(data.get("manipulation_result_decision"))))
+            and (area := coverage(signal))):
+        return f"UTM 시편 영역이 화면의 {area.split()[0]}를 차지합니다.", "안착 확인 결과를 장비 단계로 전달했습니다."
+
+
 def build_orchestrator_followup(
     *,
     state: OrchestratorState,
@@ -925,6 +1018,7 @@ def build_orchestrator_followup(
     opinion = f"{stage_text} stage 결과를 확인했고 status={status}로 판단했습니다."
     options: list[dict[str, Any]] = []
     supervisor_policy = _supervisor_policy_from_payload(data)
+    note = None
 
     if trigger == "fatal_error":
         status = "error"
@@ -936,8 +1030,6 @@ def build_orchestrator_followup(
         operator_followup = _first_dict(data.get("operator_followup"))
         target_agent = str(operator_followup.get("target_agent") or "orchestrator")
         chat_mode = str(operator_followup.get("chat_mode") or "ask")
-        message = str(operator_followup.get("message") or "").strip()
-        excerpt = message[:120] + ("..." if len(message) > 120 else "")
         opinion = f"Operator follow-up을 {stage_text} stage boundary에서 수신했습니다. target={target_agent}, mode={chat_mode}."
         recommendation = "현재 물리 동작은 중단하지 않고, 이 입력을 다음 agent context와 Guardian/BO 판단 근거에 포함합니다."
         evidence_refs = [*evidence_refs, operator_followup.get("followup_id") or "operator_followup"]
@@ -945,8 +1037,6 @@ def build_orchestrator_followup(
             {"id": "continue_with_context", "label": "현재 loop 유지", "risk": "low"},
             {"id": "pause_if_safety_relevant", "label": "안전 관련이면 pause/safe-stop 검토", "risk": "medium"},
         ]
-        if excerpt:
-            concerns.append(f"operator_note={excerpt}")
     elif supervisor_policy:
         required_outputs = [
             str(item)
@@ -1010,7 +1100,11 @@ def build_orchestrator_followup(
         expires_at = signal.get("expires_at")
         opinion = f"Vision signal confidence={confidence:.2f}로 perception handoff를 평가했습니다."
         recommendation = "signal freshness가 유효하면 Manipulation/Equipment precondition으로 사용합니다."
-        if confidence < 0.75:
+        note = (_vision_handoff_note(data, guardian_context or {}, next_stage_text)
+                if trigger == "post_stage" and not requires_response else None)
+        if note:
+            opinion, recommendation = note
+        elif confidence < 0.75:
             concerns.append("vision_confidence_below_preferred_live_threshold")
             recommendation = "추가 촬영 또는 Guardian pre_manipulation gate를 먼저 권장합니다."
         if not expires_at:
@@ -1038,16 +1132,25 @@ def build_orchestrator_followup(
             concerns.append("analysis_uncertainty_high")
     elif stage_text == Stage.KNOWLEDGE.value:
         knowledge = _first_dict(data.get("knowledge"))
-        opinion = f"Knowledge memory와 improvement evidence pack 갱신 상태를 확인했습니다."
+        opinion = "지식 저장소와 개선 근거의 갱신 상태를 확인했습니다."
         recommendation = "성공/실패/incident 근거를 다음 BO 및 loop reflection에 반영합니다."
-        if not knowledge.get("retrieval_coverage"):
+        if knowledge.get("retrieval_coverage") in (None, ""):
             concerns.append("knowledge_retrieval_coverage_not_reported")
     elif stage_text == Stage.BO.value:
         bo = _first_dict(data.get("bo_result"))
         rec = _first_dict(bo.get("recommendation"))
         opinion = f"BO 후보 {rec.get('candidate_id') or 'next candidate'}의 acquisition/uncertainty trade-off를 확인했습니다."
         recommendation = "Guardian 제약 검토 후 다음 Design cycle 후보로 채택합니다."
-        if rec.get("risk") in {"high", "blocked"}:
+        if bo.get("optimization_phase") == "final_report" and bo.get("ok") is True:
+            opinion = "마지막 회차의 측정 결과를 최종 보고서에 반영했습니다."
+            recommendation = "Guardian에서 실험 결과와 종료 조건을 검토합니다."
+        elif bo.get("optimization_phase") == "scheduled_design" and bo.get("ok") is True:
+            opinion = "계획된 형상에 이번 측정값을 연결했습니다."
+            recommendation = "회수와 Guardian 검토가 끝나면 등록된 시편 일정을 계속합니다."
+        elif bo.get("optimization_phase") == "awaiting_observations" and bo.get("ok") is True:
+            opinion = "이번 시편의 측정 결과를 기록했습니다."
+            recommendation = "이미 배정한 시편을 시험한 뒤 다음 후보를 판단합니다."
+        elif rec.get("risk") in {"high", "blocked"}:
             concerns.append("bo_candidate_risk_high")
             options = [
                 {"id": "accept_with_guardian", "label": "Guardian gate 후 진행", "risk": "medium"},
@@ -1058,12 +1161,43 @@ def build_orchestrator_followup(
         decision = str(guardian.get("decision") or status or "continue")
         opinion = f"Guardian decision={decision}를 workflow 관점에서 해석했습니다."
         recommendation = "block/safe_stop이면 recovery 또는 operator approval로 라우팅하고, continue면 다음 loop로 넘깁니다."
-        if decision in {"stop", "block", "safe_stop", "require_human_approval"}:
+        if (next_stage_text == Stage.COMPLETE.value and
+                (decision == "continue" or guardian.get("termination_kind") == "cycle_budget")):
+            recommendation = "계획한 회차를 마쳤습니다. 추가 설계를 요청하지 않습니다."
+        elif decision in {"stop", "block", "safe_stop", "require_human_approval"}:
             concerns.append(f"guardian_{decision}")
             requires_response = decision == "require_human_approval"
 
+    # A completed handoff retains its original gate for audit, even after
+    # the operator replied. Report a pending recheck separately from consent.
+    if (trigger == "post_stage" and guardian_context and guardian_context.get("gate_id")
+            and guardian_context.get("decision") == "require_human_approval"):
+        from policies.guardian_condition import condition_id, guardian_review_hold
+        for review in (state.run_metadata.get("runtime_approvals") or {}).values():
+            if (isinstance(review, dict) and review.get("source") == "guardian_gate"
+                    and review.get("guardian_gate_id") == guardian_context["gate_id"]
+                    and review.get("status") == "approved" and review.get("stage") == stage_text
+                    and review.get("condition_id") == condition_id(guardian_context)
+                    and (review.get("guardian_gate") or {}).get("gate_id") == guardian_context["gate_id"]
+                    and stage_text in {item.value for item in Stage}
+                    and guardian_context.get("run_id") == state.run_id
+                    and guardian_context.get("loop_id") == state.loop_count):
+                if guardian_review_hold(state, stage=Stage(stage_text)):
+                    concerns.append("guardian_policy_recheck_pending")
+                    recommendation = "승인을 기록했습니다. Guardian의 재평가 결과를 기다립니다."
+                guardian_context = None
+                break
+
     if guardian_context and str(guardian_context.get("decision") or "") in {"block", "safe_stop", "require_human_approval"}:
         concerns.append(f"guardian_gate={guardian_context.get('decision')}")
+        if guardian_context.get("decision") == "block":
+            item = state.run_metadata.get("latest_error_review") or {}
+            if (item.get("evidence") or {}).get("gate_id") == guardian_context.get("gate_id") and item.get("status") == "reviewed":
+                recommendation = str(item["diagnosis"]) + " · " + item["action"]
+            else:
+                recommendation = "실패한 단계의 원인과 실행 결과를 확인할 때까지 다음 단계는 대기합니다."
+        elif guardian_context.get("decision") == "safe_stop":
+            recommendation = "안전 정지가 요청되어 다음 단계로 진행하지 않습니다."
         requires_response = bool(requires_response or guardian_context.get("decision") == "require_human_approval")
 
     followup_seed = {
@@ -1084,7 +1218,7 @@ def build_orchestrator_followup(
         "stage": stage_text,
         "trigger": trigger,
         "opinion": opinion,
-        "confidence": round(confidence, 4),
+        "confidence": None if note else round(confidence, 4),
         "evidence_refs": evidence_refs,
         "concerns": concerns,
         "recommendation": recommendation,
@@ -1095,6 +1229,9 @@ def build_orchestrator_followup(
         "status": "error" if trigger == "fatal_error" else "warning" if concerns else "ok",
         "created_at": now_iso(),
     }
+    if (guardian_context and guardian_context.get("decision") == "require_human_approval"
+            and guardian_context.get("gate_id")):
+        followup["guardian_gate_id"] = guardian_context["gate_id"]
     if trigger == "operator_followup" and isinstance(data.get("operator_followup"), dict):
         followup["operator_followup"] = {
             key: data["operator_followup"].get(key)
@@ -1148,9 +1285,15 @@ def build_orchestrator_handoff_packet(
     result_payload: dict[str, Any] | None = None,
     selected_transition: dict[str, Any] | None = None,
     guardian_context: dict[str, Any] | None = None,
+    target_visit: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     from_text = stage_value(from_stage)
     to_text = stage_value(to_stage)
+    visit = target_visit if target_visit and target_visit.get("stage") == to_text else {}
+    agent = visit.get("agent") or STAGE_AGENT.get(to_text, to_text)
+    task = visit.get("purpose") or purpose(state, to_text)
+    if from_text == "manipulation" and to_text == "vision" and task == "pickup_observation":
+        task = "placement_verification"
     payload = result_payload if isinstance(result_payload, dict) else {}
     source_packet = _first_dict(payload.get("handoff_packet"), payload.get("design_candidate"), payload.get("vision_signal"), payload.get("utm_data_ready"))
     evidence_refs = evidence_refs_from_payload(payload)
@@ -1168,7 +1311,8 @@ def build_orchestrator_handoff_packet(
         "experiment_id": state.experiment_id,
         "loop_id": state.loop_count,
         "producer_agent": "orchestrator_agent",
-        "consumer_agent": STAGE_AGENT.get(to_text, to_text),
+        "consumer_agent": agent,
+        "purpose": task,
         "from_stage": from_text,
         "to_stage": to_text,
         "task": f"{from_text}_to_{to_text}",
@@ -1179,7 +1323,7 @@ def build_orchestrator_handoff_packet(
             "current_specimen_id": state.current_experiment_spec.get("specimen_id") if isinstance(state.current_experiment_spec, dict) else "",
             "selected_transition": selected_transition or {},
         },
-        "required_outputs": REQUIRED_OUTPUTS.get(to_text, []),
+        "required_outputs": _stage_outputs(state, to_text, visit.get("required_outputs"), task=task, agent=agent),
         "guardian_preconditions": [
             "guardian.pre_gate.allow_or_warning",
             "required_evidence_refs.present",

@@ -1,0 +1,10 @@
+**
+!console/
+!console/**
+!src/
+!src/rebot_bt_console/
+!src/rebot_bt_console/**
+console/web/node_modules
+console/web/.vite
+console/**/__pycache__
+console/tests/__pycache__

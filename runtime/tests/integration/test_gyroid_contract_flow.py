@@ -23,7 +23,6 @@ async def test_dialogue_setup_contract_lhs_design_cycle(monkeypatch, tmp_path, t
     from app.bootstrap import load_runtime
     from app.planning_dialogue import ResearchDialogue, missing_inputs
     from agents.design.agent import DesignAgent
-    from tests.unit.test_design_agent import _DeterministicCtxStub
     from orchestrator.state import Mode, Stage
     c = load_runtime()
     c._bind_planning_session(None)
@@ -127,13 +126,19 @@ async def test_valid_mesh_reaches_each_printer_dispatch_without_actuation(mode,t
     from orchestrator.state import OrchestratorState, Mode, Stage
     from tests.unit.test_specimen_agent import _valid_spec, _CtxStub
     from mcp_tools.mock_tools import _printer_prepare
-    spec={**_valid_spec(), "cell_size_mm":10., "wall_thickness_mm":1.2, "tpms_resolution":96,
+    # This 30 mm crop has detached corner pieces. Use the same explicit
+    # boundary policy as the reviewed Gyroid setup, never the legacy writer.
+    spec={**_valid_spec(), "boundary_cleanup":True, "cell_size_mm":10., "wall_thickness_mm":1.2, "tpms_resolution":96,
           "cell_size_bounds_mm":[5.,10.], "wall_thickness_bounds_mm":[.8,1.6],
           "fdm_min_wall_thickness_mm":.4,"constraints":{"minimum_feature_size_mm":.4},
           "top_cap_enabled":False,"bottom_cap_enabled":False,"top_bottom_cap":False,"skin_thickness_mm":0.,
           "printer_profile":"bambulab_x2d_pla_0p4_nozzle"}
     if mode!="live":
         spec.update(printer_test_path=mode,test_mode_llm_generated=True)
+    else:
+        # The live contract needs explicit print intent. The only printer
+        # registered here is the local mock and all external I/O is denied.
+        spec["print"]=dict(start_immediately=True, physical_intent=True, confirm_physical_print=True)
     state=OrchestratorState(run_id="isolated-"+mode,experiment_id="offline",mode=Mode.LIVE,
         stage=Stage.SPECIMEN,current_experiment_spec=spec)
     ctx=_CtxStub();ctx.artifact_run_root=tmp_path
@@ -147,7 +152,14 @@ async def test_valid_mesh_reaches_each_printer_dispatch_without_actuation(mode,t
     ctx.tools.register("printer.prepare",dispatch)
     monkeypatch.setattr(SpecimenMakingAgent,"_artifact_dir",lambda *args,**kwargs:tmp_path/"geometry")
     result=await SpecimenMakingAgent().run(state,ctx)
-    assert result.success and len(received)==1
+    assert result.success and len(received)==1, result.summary
+    record=result.data["specimen_result"]
+    receipt=record["design_workspace_receipt"]
+    cleanup=receipt["provider_metadata"]["boundary_cleanup"]
+    assert cleanup["status"]=="removed" and cleanup["removed_components"]==2
+    assert cleanup["removed_volume_fraction"]<=cleanup["max_removed_volume_fraction"]
+    assert receipt["checks"]["ok"] and receipt["checks"]["disconnected_components"]==1
+    assert Path(record["original_stl_path"]).is_file()
     if mode!="live":
         assert received[0]["test_printer_path"]==mode
         assert received[0]["allow_test_printer_live"] is (mode!="virtual_bridge")
@@ -161,7 +173,9 @@ async def test_rejected_wall_is_reported_without_print_or_parameter_repair(tmp_p
     from agents.specimen.agent import SpecimenMakingAgent
     from orchestrator.state import OrchestratorState, Mode
     from tests.unit.test_specimen_agent import _valid_spec, _CtxStub
-    spec={**_valid_spec(),"cell_size_mm":5.,"wall_thickness_mm":.8,"tpms_resolution":160,
+    # This 30 mm crop has detached corner pieces. Use the same explicit
+    # boundary policy as the reviewed Gyroid setup, never the legacy writer.
+    spec={**_valid_spec(), "boundary_cleanup":True,"cell_size_mm":5.,"wall_thickness_mm":.8,"tpms_resolution":160,
         "top_cap_enabled":False,"bottom_cap_enabled":False,"top_bottom_cap":False,"skin_thickness_mm":0.,
         "constraints":{"minimum_feature_size_mm":2.0},"cell_size_bounds_mm":[5.,10.],"wall_thickness_bounds_mm":[.8,1.6]}
     state=OrchestratorState(run_id="rejected-corner",experiment_id="offline",mode=Mode.LIVE,current_experiment_spec=spec)
@@ -175,3 +189,23 @@ async def test_rejected_wall_is_reported_without_print_or_parameter_repair(tmp_p
     assert gate["evidence"]["wall_thickness_verification"]["minimum_sampled_mm"]<2.0
     assert state.current_experiment_spec["wall_thickness_mm"]==.8
     assert state.current_experiment_spec["cell_size_mm"]==5.
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("handoff_no_external")
+async def test_disconnected_crop_without_review_does_not_silently_change_or_dispatch(tmp_path,monkeypatch):
+    from agents.specimen.agent import SpecimenMakingAgent
+    from orchestrator.state import Mode, OrchestratorState, Stage
+    from tests.unit.test_specimen_agent import _valid_spec, _CtxStub
+
+    spec={**_valid_spec(), "cell_size_mm":10., "wall_thickness_mm":1.2, "tpms_resolution":96,
+          "cell_size_bounds_mm":[5.,10.], "wall_thickness_bounds_mm":[.8,1.6],
+          "top_cap_enabled":False, "bottom_cap_enabled":False, "top_bottom_cap":False, "skin_thickness_mm":0.}
+    state=OrchestratorState(run_id="crop-no-policy",experiment_id="offline",mode=Mode.LIVE,
+        stage=Stage.SPECIMEN,current_experiment_spec=spec)
+    ctx=_CtxStub()
+    ctx.artifact_run_root=tmp_path
+    ctx.tools.register("printer.prepare", lambda p:pytest.fail("Disconnected crop reached printer"))
+    monkeypatch.setattr(SpecimenMakingAgent, "_artifact_dir", lambda *args,**kwargs:tmp_path/"geometry")
+    with pytest.raises(ValueError, match="disconnected_components"):
+        await SpecimenMakingAgent().run(state,ctx)
+    assert not state.current_experiment_spec.get("boundary_cleanup")

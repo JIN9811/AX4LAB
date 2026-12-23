@@ -34,10 +34,53 @@ from utils.manipulation_profile import load_manipulation_agent_profile
 from utils.runtime_paths import RuntimePaths
 
 
+class RolloutSessionError(ValueError):
+    """A status reply or handoff cannot be attributed to the requested rollout."""
+
+    def __init__(self, message: str, *, missing: bool = False):
+        super().__init__(message)
+        self.code = "ROLLOUT_STATUS_SESSION_MISSING" if missing else "ROLLOUT_STATUS_SESSION_MISMATCH"
+
+
 class ManipulationAgent(BaseAgent):
     """Supervises bounded robot manipulation skills without bypassing LeRobot/Guardian gates."""
 
     name = "manipulation_agent"
+
+    @staticmethod
+    def inspect_failure(scope, read):
+        """Report the state of the registered controller independently of task type."""
+        from experiments.device_selection import RS
+        if scope["devices"].get("robot") != RS:
+            return {}
+        facts = read()
+        if not facts["links_ready"]:
+            action = ("reconnect_existing_owner" if facts["owner"] == "registered_controller"
+                      else "prepare_registered_links" if facts["owner"] == "free" else "verify_link_owner")
+        elif facts.get("active") or facts.get("busy") is not False:
+            action = "reconcile_active_task"
+        elif facts.get("fault") and facts.get("mode_observation"):
+            sample = facts["mode_observation"]
+            missing = (facts.get("handoff") or {}).get("missing_targets", [])
+            if any(any(sample[s]["flags"]) for s in ("left", "right")):
+                action = "review_motor_fault_flags"
+            elif any(2 in sample[s]["modes"] for s in missing):
+                action = "reconcile_running_motor_targets"
+            else:
+                action = "verify_controller_feedback"
+        elif facts.get("fault") and (facts.get("handoff") or {}).get("missing_targets"):
+            action = "reconcile_controller_targets"
+        elif facts.get("ready") and not facts.get("fault") and facts.get("joint_samples") == 14:
+            action = "reconcile_task_receipt"
+        else:
+            action = "verify_controller_feedback"
+        review = facts.get("target_review")
+        if (action in {"reconcile_controller_targets", "reconcile_running_motor_targets"}
+                and review and review.get("diagnostic_only") is True):
+            action = {"absent": "missing_controller_record", "ambiguous": "conflicting_controller_records",
+                      "matched": "review_fault_sample", "unreadable": "check_controller_archive"}.get(
+                          review.get("archive"), action)
+        return dict(facts, next_action=action)
 
     # Live orchestration consumes the saved Manipulation Agent task profile.  The
     # experiment spec may contain stale aliases from an earlier run, so every
@@ -133,20 +176,35 @@ class ManipulationAgent(BaseAgent):
             isinstance(state.run_metadata, dict)
             and str(state.run_metadata.get("source") or "") == "lerobot_gui_manipulation_bridge"
         )
-        equipment = state.run_metadata.get("equipment_result") if isinstance(state.run_metadata, dict) else {}
-        equipment_complete = isinstance(equipment, dict) and str(equipment.get("status") or "").lower() in {
-            "complete",
-            "completed",
-            "done",
-            "success",
-        }
-        requested_task_id = (
-            "clear_utm_to_disposal"
-            if equipment_complete and not direct_bridge
-            else self._task_id(state, spec)
-        )
+        prefs = spec.get("experiment_devices") or {}
+        if not direct_bridge and (state.mode == Mode.LIVE or self._physical_printer_tail_requested(state)):
+            from experiments.device_selection import execution_profile, selection
+            prefs = selection(paths.memory_root) if paths else prefs
+            saved = execution_profile(saved, prefs)
+        requested_task_id = self._task_id(state, spec)
+        if not direct_bridge and self._equipment_complete(state):
+            from utils.utm_clear_cycle import current_clear
+            equipment = state.run_metadata["equipment_result"]
+            # A legacy status alone cannot replace an explicit transfer.
+            # With no task selection _task_id keeps the original default.
+            if current_clear(state) or any(equipment.get(k) not in (None, "") for k in
+                                           ("run_id", "experiment_id", "loop_id", "specimen_id")):
+                requested_task_id = "clear_utm_to_disposal"
         task_profiles = saved.get("task_profiles") if isinstance(saved.get("task_profiles"), dict) else {}
         task_profile = task_profiles.get(requested_task_id) if isinstance(task_profiles, dict) else None
+        from orchestrator.settings_setup import MANIPULATION_IDENTITY, run_profile, run_target
+        group = "lerobot.manipulation"
+        if not direct_bridge and run_target(state, group) and saved_task.binding(spec) is not None:
+            raise ValueError("A saved MTC task cannot use reviewed policy inference")
+        reviewed = {} if direct_bridge else run_profile(state, group, requested_task_id, manipulation_profile=saved)
+        if reviewed:
+            if "robot" in prefs and prefs["robot"] != saved["profile_id"]:
+                raise ValueError("The selected robot differs from the reviewed robot")
+            if not task_profile or task_profile.get("manipulation_strategy") == "fixed_kinematic":
+                raise ValueError("The reviewed rollout task is unavailable")
+            if reviewed.get("rollout_inference_type") == "default":
+                reviewed["rollout_inference_type"] = ""
+            task_profile = {**task_profile, **reviewed}
         merged = dict(saved)
         if isinstance(task_profile, dict):
             merged.update(task_profile)
@@ -158,6 +216,16 @@ class ManipulationAgent(BaseAgent):
             or self._physical_printer_tail_requested(state)
         )
         if not saved_profile_authoritative:
+            if reviewed:
+                # Test/replay specs can override the saved executor via aliases.
+                identity = {**saved, **task_profile}
+                for key in MANIPULATION_IDENTITY:
+                    if any(spec.get(k) not in (None, "", identity[key]) for k in (key, *self.AGENT_PROFILE_ALIASES[key])):
+                        raise ValueError("The requested robot or policy differs from the review")
+            for key, value in reviewed.items():
+                merged[key] = value
+                for alias in self.AGENT_PROFILE_ALIASES[key]:
+                    merged[alias] = value
             merged["__explicit_keys"] = set(spec.keys())
             merged["__configuration_source"] = "explicit_test_or_replay_spec"
             return merged
@@ -345,6 +413,21 @@ class ManipulationAgent(BaseAgent):
             return "pi05_lerobot_policy"
         return "fixed_kinematic"
 
+    @staticmethod
+    def _equipment_complete(state: OrchestratorState) -> bool:
+        """A previous specimen's completion cannot select this task's disposal profile."""
+        equipment = state.run_metadata.get("equipment_result")
+        if not isinstance(equipment, dict) or str(equipment.get("status") or "").strip().lower() not in {
+            "complete", "completed", "done", "success",
+        }:
+            return False
+        specimen = state.current_experiment_spec.get("specimen_id") or ManipulationAgent._specimen_result(state).get("specimen_id")
+        scope = {"run_id": state.run_id, "experiment_id": state.experiment_id, "specimen_id": specimen}
+        # Preserve legacy unscoped records. Both loop formats exist in handoff packets.
+        return (all(not value or key not in equipment or equipment[key] == value for key, value in scope.items())
+                and equipment.get("loop_id", state.loop_count) in
+                (state.loop_count, str(state.loop_count), f"loop-{state.loop_count}"))
+
     def _task_id(self, state: OrchestratorState, spec: dict[str, Any]) -> str:
         pinned = saved_task.binding(spec)
         if pinned is not None:
@@ -368,8 +451,7 @@ class ManipulationAgent(BaseAgent):
         raw = aliases.get(raw, raw)
         if raw in self.TASKS:
             return raw
-        equipment = state.run_metadata.get("equipment_result") if isinstance(state.run_metadata, dict) else {}
-        if isinstance(equipment, dict) and str(equipment.get("status") or "").lower() in {"complete", "completed", "done", "success"}:
+        if self._equipment_complete(state):
             return "clear_utm_to_disposal"
         return "transfer_to_utm"
 
@@ -464,8 +546,19 @@ class ManipulationAgent(BaseAgent):
         except (TypeError, ValueError):
             return default
 
+    @staticmethod
+    def _preflight_requested(state: OrchestratorState, spec: dict[str, Any]) -> bool:
+        policy = spec.get("execution_policy")
+        return (isinstance(policy, dict)
+                and str(policy.get("manipulation") or "").strip().lower() == "preflight_only"
+                and not is_resolved_all_virtual_bridge(spec, mode=state.mode))
+
     def _lerobot_payload(self, state: OrchestratorState, protocol_note: str, strategy: str, *, paths: RuntimePaths | None = None) -> dict[str, Any]:
         spec = self._spec(state, paths=paths)
+        from orchestrator.settings_setup import run_target
+        if (strategy in {"saved_mtc", "fixed_kinematic"} and state.run_metadata.get("source") != "lerobot_gui_manipulation_bridge"
+                and run_target(state, "lerobot.manipulation") == self._task_id(state, spec)):
+            raise ValueError("Reviewed policy inference requires a rollout task")
         if strategy == "saved_mtc":
             return saved_task.payload_for(state, saved_task.binding(state.current_experiment_spec),
                                           self._specimen_result(state), self._vision_observation(state))
@@ -524,6 +617,7 @@ class ManipulationAgent(BaseAgent):
             task_instruction = self._canonical_instruction(task_id=task_id, specimen_id=specimen_id, source=source, target=target)
         episode_s = self._safe_float(spec.get("lerobot_rollout_episode_s") or spec.get("rollout_episode_s"), 30.0 if is_pi05 else 5.0)
         runtime_mode = "test" if virtual_printer_tail else "live" if state.mode == Mode.LIVE or physical_printer_tail else state.mode.value
+        preflight_only = self._preflight_requested(state, spec)
         archive = current_execution()
         session_id = str(spec.get("lerobot_session_id") or f"rollout-{state.run_id}-{task_id}")
         if archive is not None:
@@ -586,14 +680,14 @@ class ManipulationAgent(BaseAgent):
                 default=True,
             ),
             "rollout_temporal_ensemble_coeff": self._safe_float(
-                spec.get("lerobot_rollout_temporal_ensemble_coeff") or spec.get("rollout_temporal_ensemble_coeff"),
+                spec.get("lerobot_rollout_temporal_ensemble_coeff", spec.get("rollout_temporal_ensemble_coeff")),
                 0.01,
             ),
             "rollout_inference_type": str(spec.get("lerobot_rollout_inference_type") or spec.get("rollout_inference_type") or ("rtc" if is_pi05 else "")),
             "rollout_rtc_execution_horizon": spec.get("lerobot_rollout_rtc_execution_horizon")
             or spec.get("rollout_rtc_execution_horizon"),
-            "rollout_rtc_max_guidance_weight": spec.get("lerobot_rollout_rtc_max_guidance_weight")
-            or spec.get("rollout_rtc_max_guidance_weight"),
+            "rollout_rtc_max_guidance_weight": spec.get(
+                "lerobot_rollout_rtc_max_guidance_weight", spec.get("rollout_rtc_max_guidance_weight")),
             "rollout_action_queue_size_to_get_new_actions": spec.get("lerobot_rollout_action_queue_size_to_get_new_actions")
             or spec.get("rollout_action_queue_size_to_get_new_actions"),
             "fps": spec.get("fps") if isinstance(spec.get("fps"), int) else None,
@@ -607,7 +701,7 @@ class ManipulationAgent(BaseAgent):
                 spec,
                 "confirm_live_execute",
                 "confirm_manipulation_execute",
-                default=state.mode == Mode.LIVE or physical_printer_tail,
+                default=not preflight_only and (state.mode == Mode.LIVE or physical_printer_tail),
             ),
             "observation": vision_observation,
             "pickup_pose": pickup_pose,
@@ -616,7 +710,7 @@ class ManipulationAgent(BaseAgent):
             "source_location": source,
             "target_location": target,
             "terminal_pose": str(task_def.get("terminal_pose") or "standby_clear_of_utm"),
-            "dry_run": runtime_mode != "live",
+            "dry_run": preflight_only or runtime_mode != "live",
             "physical_printer_tail": physical_printer_tail,
             "virtual_bridge_simulation": virtual_printer_tail,
             "protocol_note": protocol_note,
@@ -634,7 +728,20 @@ class ManipulationAgent(BaseAgent):
                 continue
             signals[name] = item
         readiness = observation.get("transfer_readiness") if isinstance(observation.get("transfer_readiness"), dict) else {}
-        if readiness:
+        delegated = (observation.get("source") == "saved_mtc"
+                     and readiness.get("status") == "awaiting_task_observation"
+                     and readiness.get("physical_observation_performed") is False
+                     and readiness.get("ready") is False and not readiness.get("failure_code"))
+        # No frame was taken for a printer-geometry or device preflight.
+        # Do not manufacture a blocked, zero-confidence perception result.
+        deferred_preflight = (
+            readiness.get("status") == vision_signal.get("status") == "preflight_only"
+            and readiness.get("ready") is False and observation.get("camera") == "not_captured"
+            and readiness.get("physical_observation_performed") is False
+            and readiness.get("blocking_reason") in (None, "", "physical_specimen_not_created")
+            and not readiness.get("failure_code") and "pose_confidence" not in readiness
+        )
+        if readiness and not delegated and not deferred_preflight:
             signals.setdefault(
                 "pickup_ready",
                 {
@@ -753,11 +860,7 @@ class ManipulationAgent(BaseAgent):
         warnings: list[str] = []
         metadata = state.run_metadata if isinstance(state.run_metadata, dict) else {}
         spec = state.current_experiment_spec if isinstance(state.current_experiment_spec, dict) else {}
-        execution_policy = spec.get("execution_policy") if isinstance(spec.get("execution_policy"), dict) else {}
-        preflight_only = (str(execution_policy.get("manipulation") or "").strip().lower() == "preflight_only"
-                          and not is_resolved_all_virtual_bridge(spec, mode=state.mode))
-        if strategy == "saved_mtc":
-            preflight_only = payload["dry_run"]
+        preflight_only = payload["dry_run"] if strategy == "saved_mtc" else self._preflight_requested(state, spec)
         vision_preflight = metadata.get("vision_preflight") if isinstance(metadata.get("vision_preflight"), dict) else {}
         readiness = vision_context.get("transfer_readiness") if isinstance(vision_context.get("transfer_readiness"), dict) else {}
         vision_contract = ""
@@ -800,7 +903,7 @@ class ManipulationAgent(BaseAgent):
                 blocking.append("robot_profile_required")
             if physical_execution and not valid_policy:
                 blocking.append("live_policy_ref_required")
-            if physical_execution and not payload.get("confirm_live_execute"):
+            if physical_execution and not preflight_only and not payload.get("confirm_live_execute"):
                 blocking.append("live_confirmation_required")
             if policy_type == "pi05" and payload.get("rollout_inference_type") != "rtc":
                 warnings.append("pi05_rtc_not_enabled")
@@ -891,6 +994,8 @@ class ManipulationAgent(BaseAgent):
             return merged
 
         status_response = dict(status_response)
+        if str(status_response.get("session_id", status_payload["session_id"])).strip() != status_payload["session_id"]:
+            raise RolloutSessionError("Status belongs to another rollout session")
         merged.update(status_response)
         merged["strategy"] = response.get("strategy", merged.get("strategy", ""))
         merged["transfer_task"] = response.get("transfer_task", merged.get("transfer_task", {}))
@@ -969,35 +1074,56 @@ class ManipulationAgent(BaseAgent):
         robot_task = metadata.get("robot_task_result") if isinstance(metadata.get("robot_task_result"), dict) else {}
         expected_specimen_id = str((payload.get("specimen") or {}).get("specimen_id") or "").strip()
         previous_transfer = previous.get("transfer_task") if isinstance(previous.get("transfer_task"), dict) else {}
-        prior_specimen_ids = {
-            str(value or "").strip()
-            for value in (
-                previous.get("specimen_id"),
-                previous_transfer.get("specimen_id"),
-                robot_task.get("specimen_id"),
-            )
-            if str(value or "").strip()
-        }
-        prior_run_ids = {
-            str(value or "").strip()
-            for value in (previous.get("run_id"), robot_task.get("run_id"))
-            if str(value or "").strip()
-        }
-        if expected_specimen_id and prior_specimen_ids and expected_specimen_id not in prior_specimen_ids:
-            return None
-        if state.run_id and prior_run_ids and str(state.run_id) not in prior_run_ids:
-            return None
-        session_id = str(
-            previous.get("session_id")
-            or robot_task.get("rollout_session_id")
-            or robot_task.get("episode_id")
-            or completion.get("session_id")
-            or ""
-        ).strip()
-        if not session_id:
-            return None
+        expected = {"run_id": state.run_id, "experiment_id": state.experiment_id,
+                    "specimen_id": expected_specimen_id}
+
+        def current(row):
+            loop = row.get("loop_id")
+            return (loop in (None, "", state.loop_count, str(state.loop_count), f"loop-{state.loop_count}")
+                    and all(not value or not str(row.get(key) or "").strip()
+                            or str(row[key]).strip() == value for key, value in expected.items()))
+
+        # Each record owns its own session. A matching handoff cannot validate a
+        # previous run's profile, action count, interlock or completion evidence.
+        prior_id = str(previous.get("session_id") or "").strip()
+        packet_id = str(robot_task.get("rollout_session_id") or robot_task.get("episode_id") or "").strip()
+        prior_ok = (current(previous) and current(previous_transfer)
+                    and previous.get("execution_policy_mode") != "preflight_only")
+        packet_ok = current(robot_task) and robot_task.get("completion_status") != "preflight_complete"
+        # A legacy record can omit every identity field. When the two records
+        # disagree, keep the one explicitly bound to this run and cycle.
+        if prior_id and packet_id and (prior_id != packet_id or prior_ok != packet_ok):
+            prior_bound = bool(prior_ok and previous.get("run_id") and previous.get("loop_id") not in (None, ""))
+            packet_bound = bool(packet_ok and robot_task.get("run_id") and robot_task.get("loop_id") not in (None, ""))
+            if prior_bound or packet_bound:
+                prior_ok, packet_ok = prior_bound, packet_bound
+            elif prior_id == packet_id:
+                # Legacy records can share an ID while only the handoff carries scope.
+                if (prior_ok and (previous.get("run_id") or previous.get("specimen_id"))
+                        or packet_ok and (robot_task.get("run_id") or robot_task.get("specimen_id"))):
+                    raise RolloutSessionError("Conflicting scope for the current rollout session")
+                return None
+        if not prior_ok:
+            previous, prior_id = {}, ""
+        if not packet_ok:
+            robot_task, packet_id = {}, ""
+        if prior_id and packet_id and prior_id != packet_id:
+            # Returning None would attempt a new start. Neither current receipt
+            # establishes which of these distinct sessions is still running.
+            raise RolloutSessionError("Conflicting current rollout sessions")
+        session_id = prior_id or packet_id
+        if not session_id and prior_ok and packet_ok and current(completion):
+            session_id = str(completion.get("session_id") or "").strip()
         previous_status = str(previous.get("status") or "").strip().upper()
-        if not completion_ready and previous_status not in {"ACTIVE", "POLICY_ACTIVE", "RUNNING", "STOPPING"}:
+        pending = {"ACTIVE", "POLICY_ACTIVE", "RUNNING", "STARTING", "STOPPING", "UNKNOWN"}
+        awaiting = (previous_status in pending or str(robot_task.get("status") or "").upper() in pending
+                    or (robot_task.get("rollout_session_id")
+                        and robot_task.get("handoff_status") == "needs_post_place_vision"))
+        if not session_id:
+            if awaiting:
+                raise RolloutSessionError("Missing current rollout session", missing=True)
+            return None
+        if not completion_ready and not awaiting:
             return None
         response = dict(previous)
         response.update(
@@ -1089,6 +1215,9 @@ class ManipulationAgent(BaseAgent):
         return emit_tool_event
 
     def _verification_status(self, task_id: str, vision_context: dict[str, Any], response: dict[str, Any]) -> dict[str, Any]:
+        if response.get("execution_policy_mode") == "preflight_only" and response.get("actuation_performed") is False:
+            return {"verified": False, "status": "not_started", "reason": "task_not_started",
+                    "verification_signal": "vision_manipulation_completion"}
         if response.get("workflow") == "saved_mtc":
             # Pre-execution camera observations cannot verify a subsequent placement.
             if response.get("actuation_performed") is False:
@@ -1167,6 +1296,10 @@ class ManipulationAgent(BaseAgent):
         }
 
     def _stage_machine(self, *, task_id: str, response: dict[str, Any], preflight: dict[str, Any], verification: dict[str, Any]) -> dict[str, Any]:
+        if response.get("execution_policy_mode") == "preflight_only" and response.get("actuation_performed") is False:
+            return {"task_id": task_id, "current_stage": "preflight", "completed_stages": ["preflight"],
+                    "blocked_stage": "", "next_expected_stage": "execution_ready_pending_approval",
+                    "stage_taxonomy": list(self._task_definition(task_id).get("stages") or [])}
         if response.get("strategy") == "saved_mtc":
             nodes = response.get("node_states") or {}
             return {"task_id": task_id, "current_stage": response.get("status", "preflight"),
@@ -1276,6 +1409,16 @@ class ManipulationAgent(BaseAgent):
         decisions: list[dict[str, Any]],
     ) -> dict[str, Any]:
         status = "ready" if decision.get("completion_status") == "verified_complete" else "warning" if response.get("ok") else "blocked"
+        if (decision.get("completion_status") == "preflight_complete" and response.get("ok") is True
+                and response.get("actuation_performed") is False and preflight.get("status") == "pass"):
+            status = "pending"
+        if (status == "warning" and decision.get("completion_status") == "reported_complete"
+                and decision.get("handoff_status") == "needs_post_place_vision"
+                and decision.get("recommended_next_agent") == "vision_agent"
+                and preflight.get("status") == "pass" and not preflight.get("warnings")
+                and not preflight.get("blocking_reasons")
+                and saved_task.pending_placement_check(state, payload, response)):
+            status = "pending"
         requested_next_stage = {
             "vision_agent": "vision",
             "equipment_agent": "equipment",
@@ -1525,7 +1668,20 @@ class ManipulationAgent(BaseAgent):
         taxonomy = list(stage_machine.get("stage_taxonomy") or [])
         completed = set(str(item) for item in (stage_machine.get("completed_stages") or []))
         if response.get("strategy") == "saved_mtc":
-            return saved_task.report(response, robot_task_result, payload)
+            report = saved_task.report(response, robot_task_result, payload)
+            if response.get("actuation_performed") is False:
+                report["actuation_performed"] = False
+            return report
+        if response.get("execution_policy_mode") == "preflight_only" and response.get("actuation_performed") is False:
+            return {
+                "schema": "manipulation_agent_report.v1", "status": response["status"],
+                "execution_brief": {"run_id": state.run_id, "task": task.get("canonical_instruction"),
+                                    "target_object": task.get("specimen_id"), "executor": policy.get("policy_type")},
+                "actuation_performed": False, "handoff_status": robot_task_result["handoff_status"],
+                "preflight": preflight, "stage_machine": stage_machine,
+                "motion_execution": {"attempts": 0, "retries": 0, "checks": [
+                    {"name": "execution", "status": "not_started"}]},
+            }
         duration_s = self._safe_float(runtime.get("duration_s") or payload.get("max_duration_s"), 0.0)
         if duration_s <= 0:
             duration_s = 21.4 if response.get("ok") else 0.0
@@ -1807,11 +1963,14 @@ class ManipulationAgent(BaseAgent):
         from agents.execution_graph import execution_event_emitter, execution_graph_from_context
         from agents.manipulation.execution import default_manipulation_execution_graph, execute_manipulation_graph
 
-        execution = await execute_manipulation_graph(
-            self, state, ctx,
-            graph=execution_graph_from_context(ctx, "manipulation", default_manipulation_execution_graph),
-            emit=execution_event_emitter(ctx),
-        )
+        try:
+            execution = await execute_manipulation_graph(
+                self, state, ctx,
+                graph=execution_graph_from_context(ctx, "manipulation", default_manipulation_execution_graph),
+                emit=execution_event_emitter(ctx),
+            )
+        except RolloutSessionError as exc:
+            return AgentResult(success=False, summary=str(exc), data={"failure_code": exc.code})
         if not isinstance(execution.result, AgentResult):
             raise RuntimeError("Manipulation execution graph completed without AgentResult")
         return execution.result
@@ -1819,15 +1978,32 @@ class ManipulationAgent(BaseAgent):
     async def _run_task(self, state: OrchestratorState, ctx: AgentContext) -> AgentResult:
         paths = getattr(ctx, "paths", None)
         from utils.utm_clear_cycle import current_clear, run_clear_manipulation
-        if current_clear(state):
-            return await run_clear_manipulation(state, ctx, spec=self._spec(state, paths=paths))
+        from experiments.device_selection import role_error
+        clearing = bool(current_clear(state))
+        root = getattr(paths, "memory_root", None)
+        spec = state.current_experiment_spec
+        workspace = state.run_metadata.get("source") == "lerobot_gui_manipulation_bridge"
+        if root is not None and not workspace and state.mode != Mode.REPLAY and not is_resolved_all_virtual_bridge(spec, mode=state.mode):
+            merged = self._spec(state, paths=paths)
+            executor = merged.get("lerobot_profile_id") or merged.get("robot_profile_id") or merged.get("profile_id") or ""
+            from experiments.removal import authorized
+            problem = role_error(spec, root, "robot", clearance=clearing and not authorized(state), executor=executor)
+            if problem:
+                return AgentResult(success=False, summary="Check experiment robot and task binding: " + problem,
+                                   data={"failure_code": problem, "safe_stop_recommended": True})
+        from agents.manipulation.terminal_receipt import active as terminal_status
+        if recovered := terminal_status(state):
+            if clearing:
+                raise ValueError('No removal during terminal receipt review')
+            return await self._terminal_status(state, ctx, recovered)
+        if clearing:
+            return await run_clear_manipulation(state, ctx, spec=self._spec(state, paths=paths), agent=self)
         from agents.manipulation.startup_retry import prepare_retry, admit_vision
         retry_blocked = await prepare_retry(state, ctx)
         if retry_blocked is not None:
             return retry_blocked
-        from agents.manipulation.decision import select_manipulation_tool, review_manipulation_result, allows, claim_skill_execution
+        from agents.manipulation.decision import select_manipulation_tool, allows, claim_skill_execution
         skill_decision = None
-        result_decision = None
         strategy = self._strategy(state, paths=paths)
         spec = self._spec(state, paths=paths)
         task_id = self._task_id(state, spec)
@@ -1838,12 +2014,17 @@ class ManipulationAgent(BaseAgent):
         payload = self._lerobot_payload(state, protocol_note, strategy, paths=paths)
         freshness = self._vision_signal_freshness(state)
         vision_context = self._vision_context(state, freshness)
-        execution_policy = spec.get("execution_policy") if isinstance(spec.get("execution_policy"), dict) else {}
-        preflight_only = (str(execution_policy.get("manipulation") or "").strip().lower() == "preflight_only"
-                          and not is_resolved_all_virtual_bridge(spec, mode=state.mode))
+        preflight_only = payload["dry_run"] if strategy == "saved_mtc" else self._preflight_requested(state, spec)
+        if strategy == "saved_mtc" and (resume := saved_task.pending_run(state, payload)):
+            # Continuing an accepted action only reads the original console receipt.
+            # A new pickup decision here would consume a second start claim.
+            response = await saved_task.execute(self, state, ctx, payload, resume=resume)
+            previous = state.run_metadata.get("manipulation_result") or {}
+            return await self._report_task(state, ctx, response, task_id, payload,
+                {"status": "status_only", "blocking_reasons": [], "warnings": [], "robot_run_id": resume},
+                vision_context, strategy, "Following the existing robot execution.", False,
+                "lerobot.manipulation.status", previous.get("manipulation_decision") if previous.get("robot_run_id") == resume else None)
         existing_completion_response = None
-        if strategy == "saved_mtc":
-            preflight_only = payload["dry_run"]
         if not preflight_only and strategy != "saved_mtc":
             existing_completion_response = self._existing_rollout_response_for_completion(
                 state=state,
@@ -1997,6 +2178,48 @@ class ManipulationAgent(BaseAgent):
             response["grasp_score_source"] = "simulation"
             response["stop_rollout_on_completion"] = False
 
+        return await self._report_task(state,ctx,response,task_id,payload,preflight,vision_context,
+                                       strategy,protocol_note,preflight_only,would_execute_tool,skill_decision)
+
+    async def _terminal_status(self, state, ctx, item):
+        """Finish the existing transfer report. This path can only query an existing task."""
+        from agents.manipulation.terminal_receipt import active, matches
+        from agents.manipulation.decision import _stopped
+        from experiments import transfer_mass
+        m = state.run_metadata
+        record = m['mtc_execution']
+        previous = m['manipulation_result']
+        if (active(state) is not item or item['status'] != 'reserved' or record != item['prior']
+                or _stopped(state) or state.is_paused or item['session'] != previous['session_id']):
+            raise ValueError('Terminal receipt not admitted')
+        item['status'] = 'checking'
+        request = {k:record[k] for k in ('mtc_task','research','robot_run_id')}
+        result = await self._call_tool(ctx,'lerobot.manipulation.status',request)
+        if (result != item['receipt'] or not matches(record['receipt'], result)
+                or state.is_paused or _stopped(state)):
+            raise ValueError('Terminal transfer changed')
+        record.update(status=result['status'], receipt=result)
+        m['transfer_mass'] = item['mass']
+        transfer_mass.require(state,ctx.paths.memory_root)
+        task = record['mtc_task']
+        payload = saved_task.payload_for(state,task,m['specimen_result'],previous['observation'])
+        payload['session_id'] = previous['session_id']
+        if payload['research'] != request['research'] or payload['dry_run']:
+            raise ValueError('Original task binding changed')
+        evidence = dict(required=True,observed=True,robot_run_id=result['id'])
+        response = dict(result,mtc_task=task,research=record['research'],strategy='saved_mtc',
+                        workflow='saved_mtc',tool='lerobot.manipulation.status',session_id=previous['session_id'],
+                        simulated=False,execution_evidence=evidence,terminal_reconciliation=True)
+        item['status'] = 'checked'
+        context = self._vision_context(state, self._vision_signal_freshness(state))
+        return await self._report_task(state,ctx,response,task['task_id'],payload,previous['preflight'],
+                    context,'saved_mtc','Same robot execution, terminal status only.',False,
+                    'lerobot.manipulation.status',None)
+
+    async def _report_task(self,state,ctx,response,task_id,payload,preflight,vision_context,
+                           strategy,protocol_note,preflight_only,would_execute_tool,skill_decision):
+        from agents.manipulation.decision import review_manipulation_result, allows
+        result_decision = None
         if str(response.get("workflow") or "").lower() == "rollout" or str(response.get("tool") or "").startswith("lerobot.rollout."):
             response["post_place_interlock"] = self._post_place_interlock(response)
         verification = self._verification_status(task_id, vision_context, response)
@@ -2075,7 +2298,8 @@ class ManipulationAgent(BaseAgent):
         } if preflight_only else None
         return AgentResult(
             success=bool(response.get("ok")),
-            summary=("Manipulation preflight only" if preflight_only else "Manipulation bounded skill executed" if response.get("ok") else "Manipulation requires review"),
+            summary=("Existing transfer confirmed by terminal receipt" if response.get("terminal_reconciliation") else
+                     "Manipulation preflight only" if preflight_only else "Manipulation bounded skill executed" if response.get("ok") else "Manipulation requires review"),
             data={
                 "manipulation": response,
                 "manipulation_report": report,

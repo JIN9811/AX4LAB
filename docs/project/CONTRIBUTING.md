@@ -62,16 +62,23 @@ integration surface. Before requesting review, run:
 
 ```bash
 git diff --check
-.venv/bin/python scripts/validate_documentation.py
+.venv/bin/python runtime/scripts/validate_documentation.py
 ```
 
-Documentation changes also run:
+Use the development dependencies in the [runtime project](../../runtime/pyproject.toml). Run the documentation tests in a subshell from the outer repository root.
 
 ```bash
-.venv/bin/python -m pytest -q \
+(
+  cd runtime || exit 1
+  ../.venv/bin/python -m pytest -q \
   tests/unit/test_documentation_validation.py \
   tests/unit/test_knowledge_publication.py
+)
 ```
+
+When changing operator surfaces, test the affected routes and controls with isolated data. Capture screens in a dated folder and retain a manifest describing source, viewport, chosen state and any omissions. Verify the rendered image, Markdown paths, heading anchors and captions. Update both language versions when navigation, approval behavior or evidence interpretation changes. Keep private identifiers and current device images out of published examples.
+
+For workflow changes, distinguish an edited draft, a confirmed input, an admitted run and device evidence. Document the last verified effect and recovery boundary. An isolated rehearsal, real slicer output, a first layer and a completed physical test support different claims. See [the evidence examples](../gui/gui.md#physical-and-virtual-evidence).
 
 Figure changes must retain editable `.dot` sources and deterministic `.svg`
 renderings. Runtime changes require subsystem-specific tests; documentation
@@ -90,7 +97,7 @@ the implementation and preserve the scope of recorded evidence. In particular:
 - quantitative results state environment, unit, denominator, uncertainty where
   applicable, and evidence ID;
 - state when results are unavailable rather than inventing values or conclusions;
-- English canonical changes synchronize the Korean root README when thesis,
+- English canonical changes synchronize the [Korean overview](../README.ko.md) when thesis,
   RQs, evaluation, safety, reproduction, citation, or license status changes.
 
 Do not invent authors, affiliations, venue, DOI, benchmark values, live-device

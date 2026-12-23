@@ -28,7 +28,7 @@ def build_agent_performance_records(
     now = utc_now()
     records: list[AgentPerformanceRecord] = []
     for stage in AGENT_STAGES:
-        payload = _stage_payload(stage, metadata, analysis_payload)
+        payload = _stage_payload(stage, metadata, analysis_payload, run_id=run_id)
         observed = bool(payload) or stage == current_stage
         if not observed:
             continue
@@ -69,6 +69,7 @@ def build_agent_performance_records(
                 status=status,
                 score=score,
                 signals={
+                    "output_contract": "agent_performance.v2",
                     "missing_required_fields": missing_fields,
                     "warnings": warnings,
                     "latency_s": _find_latency(payload),
@@ -234,7 +235,65 @@ def rank_evolution_targets(
     return ranked
 
 
-def _stage_payload(stage: str, metadata: dict[str, Any], analysis_payload: dict[str, Any]) -> dict[str, Any]:
+def _mapping(value):
+    return value if isinstance(value, dict) else {}
+
+
+def _verified_placement(metadata, packet, loop):
+    """Recognize the saved-transfer wait flag only after both same-session reviews."""
+    result = _mapping(metadata.get("manipulation_result"))
+    stop = _mapping(packet.get("rollout_stop"))
+    verification = _mapping(_mapping(metadata.get("utm_verifications")).get("verification_1"))
+    evidence = _mapping(verification.get("evidence"))
+    session = result.get("session_id")
+    return bool(
+        packet.get("status") == "warning" and not packet.get("warnings")
+        and not any(packet.get(k) for k in ("failure_code", "blocking_reasons", "risk_flags", "failure_tags"))
+        and result.get("workflow") == "saved_mtc" and result.get("status") == "SUCCEEDED" and result.get("ok") is True
+        and all(row.get("completion_status") == "verified_complete"
+                and row.get("handoff_status") == "ready_for_equipment" for row in (packet, result))
+        and stop.get("ok") is True and stop.get("status") == "STOPPED" and stop.get("source") == "saved_mtc"
+        and stop == result.get("rollout_stop") and stop.get("robot_run_id")
+        and result.get("robot_run_id") == packet.get("robot_run_id") == stop["robot_run_id"]
+        and session and packet.get("episode_id") == stop.get("session_id") == evidence.get("session_id") == session
+        and verification.get("confirmed") is True and verification.get("status") == "confirmed"
+        and all(review.get("status") == "accepted" and review.get("scope_valid") is True
+                and review.get("run_id") == packet["run_id"] and review.get("loop_id") == loop
+                for review in (_mapping(evidence.get("vision_decision")),
+                               _mapping(evidence.get("manipulation_result_decision"))))
+    )
+
+
+def _add_handoff_evidence(stage, metadata, merged, run_id):
+    """Later clearance tasks replace the last payload. Keep named receipts from the same measurement."""
+    equipment = _mapping(metadata.get("equipment_result"))
+    loop = equipment.get("loop_id")
+    if equipment.get("run_id") != run_id or type(loop) is not int or not equipment.get("specimen_id"):
+        return
+    if stage == "guardian":
+        gate = _mapping(merged.get("guardian_gate"))
+        decision = _mapping(gate.get("guardian_decision"))
+        if (gate.get("run_id") == run_id and gate.get("loop_id") == loop and gate.get("phase") == "post"
+                and gate.get("stage") == decision.get("stage") == stage and gate.get("gate_id")
+                and decision.get("schema") == "guardian_decision.v1" and decision.get("decision")
+                and decision.get("decision_id") == gate["gate_id"]):
+            merged.setdefault("guardian_decision", decision)
+        return
+    key = {"design": "design_candidate", "vision": "vision_signal", "manipulation": "robot_task_result"}.get(stage)
+    if not key:
+        return
+    packet = _mapping(metadata.get(key))
+    same_loop = packet.get("loop_index") == loop + 1 if stage == "design" else packet.get("loop_id") == f"loop-{loop}"
+    if (not same_loop or packet.get("schema") != key + ".v1" or packet.get("run_id") != run_id
+            or packet.get("specimen_id") != equipment["specimen_id"]):
+        return
+    merged.setdefault(key, packet)
+    if (stage == "manipulation" and merged[key] == packet and _verified_placement(metadata, packet, loop)):
+        # This is a ledger projection. Never update a device receipt or a routing decision.
+        merged["status"] = "ready"
+
+
+def _stage_payload(stage: str, metadata: dict[str, Any], analysis_payload: dict[str, Any], *, run_id: str) -> dict[str, Any]:
     candidates: list[Any] = [metadata.get(f"{stage}_agent_payload"), metadata.get(f"{stage}_report"), metadata.get(f"{stage}_result")]
     if stage == "analysis":
         candidates.extend([metadata.get("analysis_agent_payload"), analysis_payload, metadata.get("analysis_report")])
@@ -256,6 +315,7 @@ def _stage_payload(stage: str, metadata: dict[str, Any], analysis_payload: dict[
     for candidate in candidates:
         if isinstance(candidate, dict):
             merged.update(candidate)
+    _add_handoff_evidence(stage, metadata, merged, run_id)
     return merged
 
 
@@ -281,6 +341,9 @@ def _find_failure_code(payload: dict[str, Any]) -> str:
 
 
 def _find_missing_fields(stage: str, payload: dict[str, Any]) -> list[str]:
+    if (stage == "bo" and payload.get("optimization_phase") == "final_report"
+            and payload.get("status") == "completed" and payload.get("ok") is True):
+        return []
     required_by_stage = {
         "design": ["design_candidate", "handoff_to_specimen"],
         "specimen": ["specimen_fabricated", "fabrication_report"],
@@ -288,7 +351,7 @@ def _find_missing_fields(stage: str, payload: dict[str, Any]) -> list[str]:
         "manipulation": ["robot_task_result"],
         "equipment": ["utm_data_ready"],
         "analysis": ["bo_observation", "knowledge_payload"],
-        "knowledge": ["knowledge_report", "evolution_evidence_packs"],
+        "knowledge": ["knowledge_report"],
         "bo": ["next_design_request"],
         "guardian": ["guardian_decision"],
     }

@@ -99,13 +99,19 @@ def build_lhs_design_visualization(
             }
         )
 
+    step = int(trace.get("step") or min(completed + 1, target))
+    # An off-grid seed can satisfy BO warm-up without covering an LHS point.
+    # A complete point list gives the chart its own observed count.
+    if len(points) >= target:
+        completed = min(target, sum(point["status"] == "measured" for point in points))
+
     signatures = [(item["parameters"]["cell_size_mm"], item["parameters"]["wall_thickness_mm"]) for item in points]
     normalized = _normalized_points(points, x_axis, bounds)
     discrepancy = float(qmc.discrepancy(normalized, method="CD")) if normalized else 0.0
     payload = {
         "schema": SCHEMA,
         "run_id": str(run_id or ""),
-        "step": int(trace.get("step") or min(completed + 1, target)),
+        "step": step,
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "design_space": {
             "dimension": int(x_axis["kind"] == "continuous" or len(x_axis.get("values", [])) > 1) + int(bounds[0] < bounds[1]),
@@ -167,6 +173,6 @@ def validate_lhs_design_visualization(payload: dict[str, Any]) -> dict[str, Any]
             raise ValueError(f"cell_size_mm={cell} is outside the feasible set")
         if density is None or not bounds[0] <= density <= bounds[1]:
             raise ValueError(f"wall_thickness_mm={density} is outside bounds")
-        if str(item.get("status") or "") not in {"measured", "designed", "next", "planned"}:
-            raise ValueError("LHS point status must be measured, designed, next, or planned")
+        if str(item.get("status") or "") not in {"measured", "designed", "pending", "next", "planned"}:
+            raise ValueError("LHS point status must be measured, designed, pending, next, or planned")
     return payload

@@ -16,6 +16,13 @@ from backends.llm_backend import LLMResponse
 from utils.equipment_skill_runtime import canonical_sha256
 
 
+@pytest.fixture(autouse=True)
+def equipment_workcell(monkeypatch, tmp_path):
+    # A fixture that simulates a lost acknowledgement may leave a valid claim.
+    monkeypatch.setattr(main_module, "RUNTIME_PATHS",
+                        replace(main_module.RUNTIME_PATHS, memory_root=tmp_path / "memory"))
+
+
 def _recording() -> dict:
     return {
         "schema": "atr.equipment_recording.v1",

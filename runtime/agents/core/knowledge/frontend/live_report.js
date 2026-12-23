@@ -71,8 +71,8 @@
       const performance = Array.isArray(knowledgeReport.agent_performance_records) ? knowledgeReport.agent_performance_records : [];
       return `
         ${renderKnowledgeActivityCard()}
-        ${renderDashboardCard("Reference Library", `<div data-live-knowledge-body="wiki">${renderLiveKnowledgeSummary("wiki")}</div>`, {span:4,tone:"knowledge",eyebrow:"accessible inventory"})}
-        ${renderDashboardCard("Agent Knowledge Supply", `<div data-live-knowledge-body="delivery">${renderLiveKnowledgeSummary("delivery")}</div>`, {span:12,tone:"knowledge",eyebrow:"current run · retrieval is not use"})}
+        ${renderDashboardCard("Reference Library", `<div data-live-knowledge-body="wiki">${renderLiveKnowledgeSummary("wiki")}</div>`, {span:4, cardId:"library",tone:"knowledge",eyebrow:"accessible inventory"})}
+        ${renderDashboardCard("Agent Knowledge Supply", `<div data-live-knowledge-body="delivery">${renderLiveKnowledgeSummary("delivery")}</div>`, {span:12, cardId:"supply",tone:"knowledge",eyebrow:"current run · retrieval is not use"})}
         ${renderDashboardCard("Recorded Knowledge Outcomes", renderDashboardRows([
           ["Archived experiment", intake.experiment_record_id || "No record"],
           ["Agent performance records", intake.agent_performance_count ?? (Array.isArray(knowledgeReport.agent_performance_records) ? performance.length : "No record")],
@@ -80,7 +80,7 @@
           ["Success patterns", intake.success_pattern_count ?? (Array.isArray(knowledgeReport.success_patterns) ? successes.length : "No record")],
           ["Artifact coverage", evidenceQuality.artifact_link_coverage ?? "No record"],
           ["Agent report coverage", evidenceQuality.agent_report_coverage ?? "No record"],
-        ]), {span:4,tone:"knowledge",eyebrow:"recorded report"})}
+        ]), {span:4, cardId:"outcomes",tone:"knowledge",eyebrow:"recorded report"})}
         ${renderDashboardCard("Learned Patterns", window.AX4LABKnowledgePanels.patterns(knowledgeReport), { liveSlot:"learned_patterns", span:4,tone:"knowledge",eyebrow:"failure / success"})}
         `;
     }

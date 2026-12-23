@@ -22,9 +22,13 @@ Modification guide:
 
 from __future__ import annotations
 
+from functools import partial
+from pathlib import Path
 from typing import Any
 
 from graphs.registry import HandlerRegistry
+from graphs.generated_adapter import GENERATED_MODULE_HANDLER_ID
+from graphs.review_catalog import generated_stage_errors
 from graphs.schema import GraphConfig
 
 
@@ -42,10 +46,14 @@ from graphs.validator import validate_graph_config
 class ATRLangGraphCompiler:
     """Compile config-driven AX4LAB graph definitions with allowlisted handlers."""
 
-    def __init__(self, config: GraphConfig, handlers: HandlerRegistry, *, module_ids: set[str] | None = None) -> None:
+    def __init__(self, config: GraphConfig, handlers: HandlerRegistry, *, module_ids: set[str] | None = None,
+                 modules: dict[str, dict] | None = None, modules_root: Path | None = None) -> None:
         self.config = config
         self.handlers = handlers
-        self.module_ids = set(module_ids) if module_ids is not None else None
+        self.modules = modules
+        self.modules_root = modules_root
+        installed = modules if modules is not None else module_ids
+        self.module_ids = set(installed) if installed is not None else None
 
     def validate(self) -> list[str]:
         """Return validation errors before compile/run."""
@@ -54,6 +62,19 @@ class ATRLangGraphCompiler:
             registered_handlers=set(self.handlers.names()),
             registered_modules=self.module_ids,
         )
+        for node in self.config.nodes:
+            if _is_non_executable_node(node):
+                continue
+            module = (self.modules or {}).get((node.module_id or "").removeprefix("modules/"), {})
+            if node.stage and node.module_id and "runtime.step_complete" in {node.handler, module.get("handler")}:
+                errors.append(f"node={node.id} step-complete markers cannot execute a stage")
+            if GENERATED_MODULE_HANDLER_ID not in {node.handler, module.get("handler")}:
+                continue
+            if self.modules_root is None:
+                errors.append(f"node={node.id} requires a registered generated module")
+                continue
+            for issue in generated_stage_errors(node, module, self.modules_root):
+                errors.append(f"node={node.id} {issue}")
         handler_errors = self.handlers.validation_errors(self.config.handler_ids)
         for handler_id in sorted(self.config.handler_ids):
             for issue in handler_errors.get(handler_id, []):
@@ -141,7 +162,11 @@ class ATRLangGraphCompiler:
         for node in self.config.nodes:
             if node.id not in executable_node_ids:
                 continue
-            builder.add_node(node.id, self.handlers.get(node.handler))
+            handler = self.handlers.get(node.handler)
+            if node.handler == GENERATED_MODULE_HANDLER_ID:
+                # Several nodes can share this handler; bind the compiled node, not caller metadata.
+                handler = partial(handler, node_id=node.id)
+            builder.add_node(node.id, handler)
 
         builder.set_entry_point(self.config.entry_node)
 

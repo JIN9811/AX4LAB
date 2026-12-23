@@ -215,27 +215,28 @@ DEVICE_BRIDGE_REQUIRED_SECTIONS = (
 DEVICE_BRIDGE_SOURCE_CONTRACTS = {
     "printer_fleet": (
         ("runtime/mcp_tools/printer_tools.py", 'registry.register("printer.prepare"'),
-        ("runtime/app/main.py", '@app.get("/api/printer/fleet")'),
+        ("runtime/app/routes/printer_fleet.py", '@app.get("/api/printer/fleet")'),
     ),
     "bambu_x2d": (
         ("runtime/device_bridges/printer_fleet/bridge.py", "class PrinterDeviceBridgeManager:"),
-        ("runtime/app/main.py", '@app.post("/api/printer/bambu-prestart-check")'),
+        ("runtime/app/routes/printer_slicing.py", '@app.post("/api/printer/bambu-prestart-check")'),
     ),
     "prusa_mk4s": (
         ("runtime/device_bridges/printer_fleet/providers/prusa.py", "class PrinterAgenticWorkflow:"),
-        ("runtime/mcp_tools/printer_tools.py", 'selected_provider(normalized) == "prusa_mk4s"'),
+        ("runtime/device_bridges/printer_fleet/providers/prusa.py", "class PrusaBridge(BaseBridge):"),
     ),
     "lerobot": (
         ("runtime/device_bridges/lerobot/tools.py", 'registry.register("lerobot.rollout.start"'),
-        ("runtime/app/main.py", '@app.post("/api/lerobot/rollout/start")'),
+        ("runtime/app/routes/lerobot.py", '@app.post("/api/lerobot/rollout/start")'),
     ),
     "windows_pyautogui": (
-        ("runtime/device_bridges/windows_pyautogui/tools.py", 'registry.register("equipment.pyautogui.run"'),
-        ("runtime/app/main.py", '@app.post("/api/equipment/windows/run-program")'),
+        ("runtime/device_bridges/windows_pyautogui/tools.py", 'queued_methods = {"run", "capture_locator"}'),
+        ("runtime/device_bridges/windows_pyautogui/tools.py", 'registry.register(f"equipment.pyautogui.{name}", worker_handler(name)'),
+        ("runtime/app/routes/windows_bridge.py", '@app.post("/api/equipment/windows/run-program")'),
     ),
     "utm_vision": (
         ("runtime/device_bridges/camera_vision/utm_runtime_bridge.py", "class UTMRuntimeProcessManager:"),
-        ("runtime/app/main.py", '@app.get("/api/equipment/utm-runtime/status")'),
+        ("runtime/app/routes/utm_camera.py", '@app.get("/api/equipment/utm-runtime/status")'),
     ),
     "base_simulator": (
         ("runtime/device_bridges/base_bridge.py", "class BaseBridge(ABC):"),
@@ -271,16 +272,16 @@ RUNTIME_IDE_REFERENCE_FIGURES = (
     "runtime_ide_03_observability_evidence_flow",
 )
 RUNTIME_IDE_SOURCE_CONTRACTS = (
-    ("runtime/app/main.py", '@app.get("/ide", response_class=HTMLResponse)'),
-    ("runtime/app/main.py", '@app.put("/api/graphs/{graph_id}")'),
-    ("runtime/app/main.py", '@app.post("/api/graphs/{graph_id}/dry-run")'),
-    ("runtime/app/main.py", '@app.post("/api/graphs/{graph_id}/run")'),
+    ("runtime/app/routes/pages.py", '@app.get("/ide", response_class=HTMLResponse)'),
+    ("runtime/app/routes/graph_editing.py", '@app.put("/api/graphs/{graph_id}")'),
+    ("runtime/app/routes/graph_editing.py", '@app.post("/api/graphs/{graph_id}/dry-run")'),
+    ("runtime/app/routes/graph_editing.py", '@app.post("/api/graphs/{graph_id}/run")'),
     (
-        "runtime/app/main.py",
+        "runtime/app/routes/run_records.py",
         '@app.post("/api/runs/{run_id}/approvals/{approval_id}/resolve")',
     ),
     (
-        "runtime/app/main.py",
+        "runtime/app/routes/run_records.py",
         '@app.get("/api/runs/{run_id}/artifact-file/{artifact_path:path}")',
     ),
     ("runtime/web/templates/runtime_ide.html", 'id="ide-run-live-confirm"'),
@@ -447,7 +448,7 @@ def _validate_agent_reference_figures(
 
 
 def _validate_device_bridge_reference(
-    path: Path, body: str, root: Path, label: str
+    path: Path, body: str, root: Path, label: str, *, retired: bool = False
 ) -> list[str]:
     """Validate the common outline and figure contract for one bridge Reference."""
 
@@ -499,7 +500,20 @@ def _validate_device_bridge_reference(
             errors.append(f"{label}: missing device bridge figure link: {link}")
         if caption not in body:
             errors.append(f"{label}: missing device bridge figure caption: {caption}")
-    for source_path, token in DEVICE_BRIDGE_SOURCE_CONTRACTS[bridge_id]:
+    contracts = DEVICE_BRIDGE_SOURCE_CONTRACTS[bridge_id]
+    if bridge_id == "prusa_mk4s" and retired:
+        # The retained reference documents the older adapter and current registry.
+        # A checkout which still has its provider must satisfy both contracts.
+        provider = root / contracts[0][0]
+        registry = "runtime/device_bridges/printer_fleet/instances.py"
+        availability = (
+            (registry, 'LAN = "bambu_lan_v1"'),
+            (registry, 'if protocol != LAN:'),
+            (registry, 'raise ValueError("Unregistered printer protocol")'),
+            (registry, 'return BambuConnectionMemory'),
+        )
+        contracts = availability + (contracts if provider.exists() or provider.is_symlink() else ())
+    for source_path, token in contracts:
         source = root / source_path
         try:
             source_text = source.read_text(encoding="utf-8")
@@ -598,28 +612,32 @@ def validate_document(path: Path, root: Path) -> list[str]:
     inventory_path = root / 'system/maintenance/repository_layout_manifest.json'
     provenance_verified = False
     if inventory_path.is_file():
-        from tools.repository_layout.checks import (ax4lab_naming_records, public_release_records, document_locations,
-                                                  historical_reference_errors, latest_main_records)
+        from tools.repository_layout.checks import (
+            ax4lab_naming_records, document_locations, historical_reference_errors,
+            latest_main_records, public_release_records, source_maintenance_records,
+        )
         from tools.repository_layout.move_files import rewrite_document_references
         inventory = json.loads(inventory_path.read_text())
         locations = document_locations(inventory)
         integration = latest_main_records(inventory)
         release = public_release_records(inventory)
-        naming = {**ax4lab_naming_records(inventory), **release}
+        maintenance = source_maintenance_records(inventory)
+        current = {**ax4lab_naming_records(inventory), **release, **maintenance}
         supersession = next((row for row in integration.values() if row['destination'] == label), None)
-        if label in naming or supersession:
-            expected = (naming[label] if label in naming else supersession)['current_identity']
+        if label in current or supersession:
+            expected = (current[label] if label in current else supersession)['current_identity']
+            phase_label = ('Source maintenance' if label in maintenance else 'Public release' if label in release
+                           else 'AX4LAB naming' if label in current else 'Integrated')
             if expected is None:
-                return [f'{label}: Public release omitted source still exists']
+                return [f'{label}: {phase_label} omitted source still exists']
             data = path.read_bytes()
             if (path.is_symlink() or not path.resolve().is_relative_to(root.resolve())
                     or hashlib.sha256(data).hexdigest() != expected['sha256']
                     or len(data) != expected['size']
                     or ('100755' if path.stat().st_mode & 0o111 else '100644') != expected['mode']):
-                phase_label = 'Public release' if label in release else 'AX4LAB naming' if label in naming else 'Integrated'
                 return [f'{label}: {phase_label} bytes/mode differ from explicit supersession identity']
         historical = next((old for old in inventory.get('historical_documents', {})
-                           if locations.get(old) == label and old not in integration and label not in naming), None)
+                           if locations.get(old) == label and old not in integration and label not in current), None)
         if historical:
             failures = historical_reference_errors(root, historical, label, inventory)
             if failures:
@@ -693,7 +711,9 @@ def validate_document(path: Path, root: Path) -> list[str]:
     errors.extend(_validate_paths(path_metadata, root, label))
     errors.extend(_validate_local_links(path, body, root, label))
     errors.extend(_validate_agent_reference_figures(path, body, root, label))
-    errors.extend(_validate_device_bridge_reference(path, body, root, label))
+    errors.extend(_validate_device_bridge_reference(
+        path, body, root, label, retired=metadata.get("provider_status") == "retired"
+    ))
     errors.extend(_validate_runtime_ide_reference(path, body, root, label))
     return errors
 

@@ -1,0 +1,8 @@
+<library path="rebot_pinocchio_plugin">
+  <class name="rebot_pinocchio_kinematics/ClearanceOMPLPlanner" type="rebot_pinocchio_kinematics::ClearanceOMPLPlanner" base_class_type="planning_interface::PlannerManager"><description>OMPL with request-scoped transit clearance and unchanged endpoint constraints.</description></class>
+  <class name="rebot_pinocchio_kinematics/PinocchioIK" type="rebot_pinocchio_kinematics::PinocchioIK" base_class_type="kinematics::KinematicsBase">
+    <description>Fixed-base six-joint Pinocchio SE3 damped least-squares IK.</description>
+  </class>
+  <class name="rebot_pinocchio_kinematics/MeasuredStartBounds" type="rebot_pinocchio_kinematics::MeasuredStartBounds" base_class_type="planning_interface::PlanningRequestAdapter"><description>Project small measured start overruns without mutating the scene.</description></class>
+  <class name="rebot_pinocchio_kinematics/HomeContactValidation" type="rebot_pinocchio_kinematics::HomeContactValidation" base_class_type="planning_interface::PlanningResponseAdapter"><description>Validate sampled paths against original collisions; only existing sub-0.5mm home overlaps may remain non-deepening.</description></class>
+</library>

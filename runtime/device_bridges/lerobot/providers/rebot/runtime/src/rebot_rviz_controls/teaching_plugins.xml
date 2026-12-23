@@ -1,0 +1,5 @@
+<library path="rebot_teaching_panel">
+  <class name="rebot_rviz_controls/TeachingPanel" type="rebot_rviz_controls::TeachingPanel" base_class_type="rviz_common::Panel">
+    <description>Hand-guided teaching and measured-pose storage through the existing hardware owner.</description>
+  </class>
+</library>

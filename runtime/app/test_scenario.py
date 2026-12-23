@@ -4,6 +4,26 @@ from __future__ import annotations
 import asyncio
 from copy import deepcopy
 import json
+import re
+
+
+def cited_lengths(message, proposed, accepted):
+    """Only auto-fill when the human turn accounts for every stated mm quantity."""
+    number = r"\d+(?:\.\d+)?"
+    lengths = rf"(?<![\d.]){number}(?:\s*(?:mm)?\s*[×x*~–-]\s*{number})*\s*mm(?![a-z/])"
+    for match in re.finditer(lengths, message, re.I):
+        stated = [float(x) for x in re.findall(number, match[0])]
+        for row in proposed:
+            if accepted.get(row["field"]) != row["value"]:
+                continue
+            if not row["field"].endswith("_mm") or match[0].casefold() not in row["source_quote"].casefold():
+                continue
+            values = row["value"] if isinstance(row["value"], list) else [row["value"]]
+            if values == stated or (len(stated) == 1 and values and values == stated * len(values)):
+                break
+        else:
+            return False
+    return True
 
 
 class TestScenarioInput:
@@ -16,6 +36,8 @@ class TestScenarioInput:
         self.task = None
         self._submitting = None
         self.status = "idle"
+        self.operator_inputs = {}
+        self._geometry_options = {}
         self.admission_task = None
         self.admission_run_id = None
 
@@ -34,13 +56,16 @@ class TestScenarioInput:
             self.task.cancel()
         self.status = "stopped"
 
-    def start(self, *, goal, constraints, trigger_message=""):
+    def start(self, *, goal, constraints, trigger_message="", operator_inputs=None, boundary_cleanup=None):
         if self.active:
             return False
         self.goal = goal
         self.trigger_message = trigger_message
-        self._trigger_inputs_delivered = False
+        self.operator_inputs = deepcopy(operator_inputs or {})
+        self._trigger_inputs_delivered = bool(self.operator_inputs)
         self.constraints = deepcopy(constraints)
+        # Only the original human command may set this per-run option.
+        self._geometry_options = {} if boundary_cleanup is None else {"boundary_cleanup": boundary_cleanup}
         self.session_id = self.controller._planning_session_id
         self.admission_task = None
         self.admission_run_id = None
@@ -78,8 +103,9 @@ class TestScenarioInput:
             return {"ok": False}
         self._submitting = asyncio.current_task()
         try:
+            runtime = pending and (c._planning_pending_request() or {}).get("kind") != "conversation"
             return await c.planning_message(message=message,
-                constraints={"live_runtime_followup_queue_only": True} if pending and (c._planning_pending_request() or {}).get("kind") != "conversation" else {},
+                constraints={"live_runtime_followup_queue_only": True} if runtime else dict(self._geometry_options),
                 session_id=self.session_id, expected_pending_id=pending)
         finally:
             self._submitting = None
@@ -101,12 +127,14 @@ class TestScenarioInput:
         dialogue = getattr(c, "_research_dialogue", None)
         selected_bo = getattr(dialogue, "test_bo_defaults", {}) if getattr(dialogue, "session_id", None) == self.session_id else {}
         facts.update(deepcopy(selected_bo))
+        facts.update(deepcopy(self.operator_inputs))
         prompt = json.dumps({"operation": "test_scenario_reply", "pending_request": pending,
             "available_scenario_inputs": facts,
             "conversation": c._planning_memory_context(limit=12, max_chars=900),
             "trigger_message": getattr(self, "trigger_message", ""),
             "instruction": "Act as the researcher in this test conversation, in the language of the trigger message. "
                 "Write a short natural reply to the orchestrator's last question, using only requested facts from available_scenario_inputs. "
+                "Supply only missing conditions. Never replace an agreed operator input with a preset. "
                 "Do not dump the scenario, JSON, field names, internal mode keys, bullets, emoji or status tags. "
                 "For a conversation invitation agree to plan; for condition questions supply only the requested values. "
                 "The research goal is available_scenario_inputs.goal: preserve that scientific objective, "
@@ -154,21 +182,49 @@ class TestScenarioInput:
             self._trigger_inputs_delivered = True
         return bool(result.get("ok"))
 
+    def _settled_status(self):
+        """Read our own handoff result even after the controller cleared its handle."""
+        task = self.admission_task
+        if task is not None and task.cancelled():
+            return "stopped"
+        if self.controller._planning_pending_request():
+            return "waiting"
+        if task is None:
+            return "complete"
+        if not task.done():
+            return "waiting"
+        result = task.result()
+        if not isinstance(result, dict):
+            return "failed"
+        if result.get("pending") or result.get("status") in ("deferred", "blocked", "awaiting_approval"):
+            return "waiting"
+        if result.get("ok") is not True or result.get("decision") == "error":
+            return "failed"
+        if result.get("decision") == "stop":
+            return "complete" if result.get("planned_final_stop") is True else "stopped"
+        # The series returns "continue" only after exhausting its cycle budget.
+        # Legacy handoffs can return just {"ok": True}. Any other explicit
+        # decision still needs review, even when there is no pending chat turn.
+        if "decision" in result and result["decision"] not in ("continue", "complete", "preflight_complete"):
+            return "waiting"
+        return "complete"
+
     async def _run(self):
         c = self.controller
         try:
             while c._planning_request_lock.locked():
                 await asyncio.sleep(0.05)
-            from app.planning_dialogue import plain_message
-            response, _ = await c._complete_live_planning_prompt(prompt=json.dumps({
-                "operation": "test_scenario_opening", "trigger_message": self.trigger_message,
-                "instruction": "Speak as a researcher, not the orchestrator. In the trigger message's language, "
-                    "ask which experiment packages are currently available. One short natural question only. "
-                    "Do not provide research conditions, JSON, mode identifiers, status tags, bullets or emoji. Return plain text only."}, ensure_ascii=False))
-            result = await self._submit(plain_message(response.text), initial=True)
-            if not result.get("ok"):
-                self.status = "waiting"
-                return
+            if not self.operator_inputs:
+                from app.planning_dialogue import plain_message
+                response, _ = await c._complete_live_planning_prompt(prompt=json.dumps({
+                    "operation": "test_scenario_opening", "trigger_message": self.trigger_message,
+                    "instruction": "Speak as a researcher, not the orchestrator. In the trigger message's language, "
+                        "ask which experiment packages are currently available. One short natural question only. "
+                        "Do not provide research conditions, JSON, mode identifiers, status tags, bullets or emoji. Return plain text only."}, ensure_ascii=False))
+                result = await self._submit(plain_message(response.text), initial=True)
+                if not result.get("ok"):
+                    self.status = "waiting"
+                    return
             run_id = c._state.run_id
             answered = set()
             conversation_turns = 0
@@ -191,7 +247,7 @@ class TestScenarioInput:
                             return
                         continue
                 if not c._planning_handoff_active() and not (c._run_task and not c._run_task.done()):
-                    self.status = "waiting" if c._planning_pending_request() else "complete"
+                    self.status = self._settled_status()
                     return
                 await asyncio.sleep(0.25)
             self.status = "stopped"

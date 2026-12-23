@@ -984,3 +984,42 @@ async def test_native_http_preserves_literal_table_alongside_generated_table(tmp
     prompt = posts[0]["messages"][1]["content"]
     assert "WIRE MAP:" in prompt
     assert _equipment_packet(prompt)["diagnostics"] == context["diagnostics"]
+
+
+@pytest.mark.parametrize("phase", ["select", "terminal_review"])
+def test_native_supplied_reference_preview_is_not_a_second_measurement(phase):
+    from agents.equipment.decision import _prompt_context
+
+    identity = dict(run_id="r", specimen_id="s", candidate_id="c")
+    receipt = dict(schema="ax4lab.geometry_receipt.v1", ok=True, identity=identity,
+                   checks={"physical_printability": "unchecked"}, manufacturing_ready=False)
+    render = dict(schema="ax4lab.geometry_render.v1", identity=identity, image_basename="preview.png")
+    folder = "/runs/r/design_geometry/s/final-a/"
+    url = "/api/runs/r/artifact-file/design_geometry/s/final-a/preview.png"
+    geo = dict(ok=True, specimen_id="s", geometry_receipt=deepcopy(receipt),
+               render_receipt=render, stl_path=folder+"geometry.stl", preview_image_path=folder+"preview.png",
+               metadata_path=folder+"geometry_report.json", geometry_report=dict(ok=True, render_receipt=deepcopy(render)))
+    spec = dict(existing_specimen=True, geometry_role="reference_only", specimen_id="s", candidate_id="c",
+                qm100t_trial={"test_no": "t"}, geometry_receipt=receipt, geometry_result=geo,
+                geometry_preview=deepcopy(geo), preview_image_url=url, viewer_capture_url=url, capture_image_url=url)
+    packet = dict(phase=phase, run_id="r", experiment_spec=spec, evidence_refs=["r1"],
+                  diagnostics=[dict(screenshot=url)], execution=dict(status="review", error="keep"),
+                  success=phase=="terminal_review")
+    original = deepcopy(packet)
+    shown = _prompt_context(packet, native=True)
+    assert packet == original
+    new = shown["experiment_spec"]
+    assert "geometry_preview" not in new and "geometry_receipt" not in new["geometry_result"]
+    assert "metadata_path" not in new["geometry_result"] and "preview_image_url" not in new
+    assert new["geometry_receipt"] == receipt and new["geometry_result"]["render_receipt"] == render
+    assert new["geometry_result"]["stl_path"] == geo["stl_path"]
+    for key in ("diagnostics", "execution", "evidence_refs"):
+        assert shown[key] == packet[key]
+    assert _prompt_context(packet)["experiment_spec"] == spec
+    for item, changes in (("experiment_spec", {"existing_specimen": False}),
+                          ("geometry_preview", {"ok": 1}), ("geometry_preview", {"warnings": ["hold"]}),
+                          ("geometry_result", {"specimen_id": "other"}), ("experiment_spec", {"capture_image_url": "other"})):
+        other = deepcopy(packet)
+        target = other["experiment_spec"]
+        (target if item == "experiment_spec" else target[item]).update(changes)
+        assert _prompt_context(other, native=True)["experiment_spec"] == target

@@ -1,5 +1,5 @@
 ---
-{"topic_id":"vision-role","owner":"vision_agent","source_refs":["system/agents/vision_agent.md"],"source_revision":{"system/agents/vision_agent.md":"9d3623a8d9c7b2f394557ddfcdf14ce6c4f321a77192e81bfb157467c2adcbab"},"verified_at":"2026-09-29T00:00:00+09:00","applicability":"Public AX4LAB reference: vision-role","status":"reviewed"}
+{"topic_id":"vision-role","owner":"vision_agent","source_refs":["system/agents/vision_agent.md"],"source_revision":{"system/agents/vision_agent.md":"7964840b7c54eb9ed34570ce84fdb4ca9182c1ddbe71c7e27ce4e032994ba268"},"verified_at":"2026-12-22T22:33:00+09:00","applicability":"Public AX4LAB reference: vision-role","status":"reviewed"}
 ---
 
 # Vision Agent — Observation, Placement and Clearance
@@ -16,9 +16,13 @@ Vision (VIS) combines deterministic detection with bounded LLM review of same-ca
 |---|---|
 | Pickup / ActiveCam | Requested observation and task evidence |
 | Initial placement | Specimen inside the fixed platen ROI shared with Verification 2 |
-| Post-test removal | Residue within the platen ROI after removal and home return |
+| Post-test removal | Fresh evidence of an empty platen inside the fixed ROI after completed removal and measured return. Residual material can block clearance. |
 
 Placement and removal share the fixed platen ROI `[200, 240, 400, 400]` in the 640 × 480 camera view, with the lower boundary just below the green platen markers. Placement does not use the monitor's full-height ROI or accept caller overrides. Removal aggregates small red remnants and does not require green-marker registration. Presence and clearance retain separate success criteria; neither the model nor the caller can widen the ROI. Historical evidence retains its originally recorded ROI.
+
+## Which image supports the handoff?
+
+Match the observation to its requested phase, capture identity and run. A prior image may explain an earlier decision but cannot show that the current transfer succeeded. Robot termination and the accepted visual observation are separate records. A screenshot in a report is a view of that evidence, not a new inspection.
 
 ## Time and provenance
 

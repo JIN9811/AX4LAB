@@ -17,6 +17,7 @@ def test_stop_executes_while_the_device_queue_is_waiting_for_monitor(tmp_path, m
     class Bridge:
         def __init__(self, config): self.config = config
         def pin_computer_use_transport(self, payload): return self
+        def _bridge_url(self): return "http://qm-worker.invalid:8080"
         def qm100t_measurement(self, payload): return {'ok': True, 'source': 'windows_native'}
         def run(self, payload):
             calls.append(payload['program_id'])
@@ -33,7 +34,10 @@ def test_stop_executes_while_the_device_queue_is_waiting_for_monitor(tmp_path, m
         pending = pool.submit(registry.call, 'equipment.pyautogui.run',
                               {'equipment_profile_id':profile, 'program_id':'monitor'})
         try:
-            assert entered.wait(1)
+            if not entered.wait(1):
+                if pending.done():
+                    pytest.fail(f"monitor ended before entering the bridge: {pending.result()}")
+                pytest.fail("monitor never entered the queued bridge")
             result = pool.submit(registry.call, 'equipment.pyautogui.qm100t_stop', {
                 'equipment_profile_id':profile, 'program_id':stop_program,
                 'runtime_mode':'live', 'confirm_execute':True}).result(timeout=.5)

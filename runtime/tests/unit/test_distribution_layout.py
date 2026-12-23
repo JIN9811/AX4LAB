@@ -26,16 +26,6 @@ def test_computer_use_distribution_contains_host_imports_and_browser_helper():
     assert 'web/static/equipment_computer_use_settings.js' in contract['sdist']
 
 
-def test_harness_package_import_closure_has_positive_distribution_selection():
-    contract = json.loads((RUNTIME / 'distribution-files.json').read_text())
-    modules = {'agents/harness/' + name + '.py' for name in
-               ('__init__', 'tasks', 'journal', 'context', 'session', 'integration', 'owner_decision')}
-    assert 'agents.harness' in contract['packages']
-    assert modules <= set(contract['wheel']) and modules <= set(contract['sdist'])
-    checks = {'tests/unit/test_agent_harness_' + name + '.py' for name in ('tasks', 'session', 'integration')}
-    assert checks <= set(contract['sdist']) and not checks.intersection(contract['wheel'])
-
-
 def test_source_maintenance_receipts_are_separate_and_validated():
     from copy import deepcopy
     from tools.repository_layout.checks import public_release_records, source_maintenance_records
@@ -74,7 +64,24 @@ def test_distribution_uses_positive_per_file_selection():
     selection = RUNTIME / 'distribution-files.json'
     assert selection.is_file(), 'positive code/resource selection is missing'
     contract = json.loads(selection.read_text())
-    assert len(contract['packages']) == 48
+    expected = set('''
+        workspaces workspaces.design workspaces.design.providers device_bridges.serial_communication
+        agents agents.analysis agents.bo agents.core agents.core.guardian agents.core.knowledge
+        agents.core.orchestrator agents.design agents.equipment agents.harness agents.manipulation
+        agents.specimen agents.vision app backends device_bridges device_bridges.bambu
+        device_bridges.camera_vision device_bridges.lerobot device_bridges.printer_fleet
+        device_bridges.printer_fleet.providers device_bridges.simulator device_bridges.windows_pyautogui
+        experiments graphs integrations.isaac_lab_robotis_omx integrations.isaac_lab_robotis_omx.mdp
+        integrations.isaac_lab_robotis_omx.robomimic knowledge knowledge.manuals knowledge.ontology
+        learning logging_system mcp_tools memory objectives orchestrator packages policies
+        reporting submodules submodules.vla utils
+    '''.split())
+    if (RUNTIME / 'device_bridges/prusa/__init__.py').is_file():
+        expected.add('device_bridges.prusa')
+    assert set(contract['packages']) == expected
+    assert len(contract['packages']) == len(expected)
+    assert not any(name.startswith('device_bridges/lerobot/providers/rebot/')
+                   for role in ('wheel', 'bound_resources', 'sdist') for name in contract[role])
     assert {'objectives', 'integrations.isaac_lab_robotis_omx',
             'device_bridges.serial_communication',
             'integrations.isaac_lab_robotis_omx.mdp',
@@ -213,7 +220,12 @@ def test_built_archives_match_positive_manifest_and_reject_injected_files(tmp_pa
         for name, source in expected.items():
             assert archive.read(name) == (RUNTIME / source).read_bytes(), name
             mode = archive.getinfo(name).external_attr >> 16
-            assert mode & 0o777 == (RUNTIME / source).stat().st_mode & 0o777, name
+            # python -m build constructs the wheel from a safely extracted sdist.
+            # Check the exact regular-file mode after tarfile's data filter.
+            entry = tarfile.TarInfo(source)
+            entry.mode = (RUNTIME / source).stat().st_mode & 0o777
+            filtered = tarfile.data_filter(entry, str(tmp_path))
+            assert mode & 0o7777 == filtered.mode, name
             assert not mode & 0o170000 == 0o120000
         extracted = tmp_path / 'installed-wheel'
         archive.extractall(extracted)

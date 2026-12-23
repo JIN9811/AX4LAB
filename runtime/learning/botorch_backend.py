@@ -177,6 +177,7 @@ def _best_nonduplicate_candidate(
     fixed_features: Sequence[Mapping[int, float]],
     random_seed: int,
     raw_samples: int,
+    pending: Any = None,
 ) -> tuple[Any, Any]:
     """Rescore a deterministic mixed-space pool after an optimizer duplicate.
 
@@ -200,6 +201,13 @@ def _best_nonduplicate_candidate(
             candidates[:, int(index)] = float(value)
         rows.append(candidates)
     pool = torch.cat(rows, dim=0)
+    return _rank_candidate_pool(acquisition_function, pool, observed, pending)
+
+
+def _rank_candidate_pool(acquisition_function: Any, pool: Any, observed: Any, pending: Any) -> tuple[Any, Any]:
+    """Exclude occupied coordinates and rank the remaining finite choices in one batch."""
+    import torch
+
     distances = torch.cdist(pool, observed.to(dtype=torch.double))
     available = pool[torch.all(distances > 1e-7, dim=1)]
     if available.numel() == 0:
@@ -217,7 +225,12 @@ def _best_nonduplicate_candidate(
             failure_code="BOTORCH_ACQUISITION_NONFINITE",
         )
     finite_indexes = torch.nonzero(finite, as_tuple=False).reshape(-1)
-    best_index = finite_indexes[torch.argmax(acquisition_values[finite])]
+    merit = acquisition_values[finite]
+    if pending is not None:
+        d = torch.cdist(available[finite], pending).amin(dim=1)
+        span = (merit.max() - merit.min()).clamp_min(torch.finfo(merit.dtype).eps)
+        merit = merit - span * torch.exp(-0.5 * (d / .08).square())
+    best_index = finite_indexes[torch.argmax(merit)]
     return available[best_index].reshape(1, -1), acquisition_values[best_index].reshape(1)
 
 
@@ -490,6 +503,7 @@ def propose_next(
     fit_max_iter: int = 50,
     projection_candidate: Mapping[str, Any] | None = None,
     report_only: bool = False,
+    pending: Sequence[Mapping[str, Any]] = (),
 ) -> BoTorchProposal:
     """Fit a SingleTaskGP and directly optimize one next mixed-space candidate."""
     from utils.compute_pool import compute_enabled, compute_sync
@@ -502,7 +516,7 @@ def propose_next(
             'objective_direction': objective_direction, 'random_seed': random_seed,
             'kappa': kappa, 'num_restarts': num_restarts, 'raw_samples': raw_samples,
             'optimizer_timeout_s': optimizer_timeout_s, 'fit_max_iter': fit_max_iter,
-            'projection_candidate': projection_candidate})
+            'projection_candidate': projection_candidate, 'pending': list(pending)})
         return BoTorchProposal(**result)
     if not is_available():
         raise BoTorchBackendError(
@@ -592,7 +606,19 @@ def propose_next(
                 torch.ones(parameter_space.active_dimension_count, dtype=torch.double),
             ]
         )
-        fixed_features = parameter_space.mixed_fixed_features()
+        # Penalize nearby open jobs in the normalized search space without
+        # conditioning the GP on unobserved outcomes or changing its report.
+        excluded = train_x
+        if pending:
+            busy = train_x.new_tensor([parameter_space.encode(p) for p in pending])
+            excluded = torch.cat([train_x, busy])
+            model_info["pending_count"] = len(pending)
+        # There is no continuous parameter to optimize on a single discrete
+        # axis. Score all actual levels once instead of launching one optimizer
+        # per level with every dimension fixed.
+        discrete_only = (parameter_space.active_dimension_count == 1
+                         and parameter_space.active_dimensions[0].kind == "discrete")
+        fixed_features = [] if discrete_only else parameter_space.mixed_fixed_features()
         optimizer_name = "optimize_acqf_mixed" if fixed_features else "optimize_acqf"
         optimizer_kwargs = {
             "acq_function": acq_function,
@@ -602,18 +628,26 @@ def propose_next(
             "raw_samples": max(8, int(raw_samples)),
             "timeout_sec": optimizer_timeout_s,
         }
-        if fixed_features:
+        if discrete_only:
+            optimizer_name = "enumerate_discrete"
+            dimension = parameter_space.active_dimensions[0]
+            levels = torch.linspace(0., 1., len(dimension.values), dtype=train_x.dtype).reshape(-1, 1)
+            candidate_tensor, acquisition_value = _rank_candidate_pool(
+                acq_function, levels, excluded, busy if pending else None)
+        elif fixed_features:
             candidate_tensor, acquisition_value = optimize_acqf_mixed(
                 **optimizer_kwargs,
                 fixed_features_list=fixed_features,
             )
         else:
             candidate_tensor, acquisition_value = optimize_acqf(**optimizer_kwargs)
-        duplicate_replaced = _matches_observed_vector(candidate_tensor, train_x)
-        if duplicate_replaced:
+        duplicate_replaced = _matches_observed_vector(candidate_tensor, excluded)
+        near_pending = not discrete_only and pending and _matches_observed_vector(candidate_tensor, busy, tolerance=.08)
+        if duplicate_replaced or near_pending:
             candidate_tensor, acquisition_value = _best_nonduplicate_candidate(
                 acquisition_function=acq_function,
-                observed=train_x,
+                observed=excluded,
+                pending=busy if pending else None,
                 dimension_count=parameter_space.active_dimension_count,
                 fixed_features=fixed_features,
                 random_seed=random_seed,
@@ -653,6 +687,7 @@ def propose_next(
                 "raw_samples": max(8, int(raw_samples)),
                 "timeout_s": optimizer_timeout_s,
                 "mixed_combination_count": len(fixed_features),
+                **({"evaluated_levels": len(dimension.values)} if discrete_only else {}),
                 "duplicate_replaced": duplicate_replaced,
                 "duplicate_avoidance": "sobol_acquisition_rescore",
             },

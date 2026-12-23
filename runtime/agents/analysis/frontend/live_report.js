@@ -3,7 +3,8 @@
   'use strict';
   const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const num = v => v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Number(v);
-  const fmt = v => num(v) === null ? '—' : Number(v).toLocaleString('en-US',{maximumFractionDigits:4});
+  const fmt = v => num(v) === null ? '—' : Number(v).toLocaleString('en-US',
+    Math.abs(Number(v))<1 ? {maximumSignificantDigits:6} : {maximumFractionDigits:4});
   function createHistory(refresh) {
     let run = '', rows = [], selected = null, indexRequest = null, fetchedAt = 0, disposed = false;
     const cache = new Map(), pending = new Map(), errors = new Map();
@@ -146,7 +147,7 @@
       const interval=strain===null?'Evaluation interval not recorded':`0–${fmt(strain*100)}% strain`;
       const quality=a.quality_gate||a.data_quality_gate||{}, allowed=h.ok_for_bo??a.ok_for_bo??quality.ok_for_bo;
       const gate=allowed===true?'Ready for BO':allowed===false?'Blocked':'Awaiting data';
-      const card=(title,body,eyebrow)=>s.renderDashboardCard(title,body,{liveSlot:title==='Measured Response'?'measured_response':null,span:12,tone:'analysis',eyebrow, action:title==='Measured Response'?history.action():''});
+      const card=(cardId,title,body,eyebrow)=>s.renderDashboardCard(title,body,{cardId,liveSlot:cardId==='measured_response'?'measured_response':null,span:12,tone:'analysis',eyebrow, action:cardId==='measured_response'?history.action():''});
       const objective=`<div class="anl-objective"><div><span class="anl-kicker">${esc(o.direction||'Configured objective')}</span><h3>${esc(metricLabel)}</h3><p>${esc(formula)}${formula?' · ':''}${esc(interval)}</p></div><div class="anl-objective-value"><strong>${fmt(score)}</strong><span>${esc(o.unit||evaluation.unit||'')}</span></div></div>`;
       const ssAvailable = !s.hasStressStrain || s.hasStressStrain(a);
       const selected = ssAvailable ? mode : 'fd';
@@ -157,12 +158,23 @@
         ${ssAvailable ? '<div class="anl-ss">'+s.renderAnalysisCurveOverlay(a,'ss')+'</div>' : ''}
         <div class="anl-fd">${s.renderAnalysisCurveOverlay(a,'fd')}</div>
       </div>`;
-      const energy=num(m.energy_absorption_50pct_mJ);
-      const metrics=`<div class="anl-metrics ar-report-metrics">${[
-        ['Peak load',m.peak_force_N,'N'],['Peak stress',m.compressive_strength_MPa,'MPa'],
-        ['Absorbed energy',energy===null?null:energy/1000,num(m.energy_absorption_limit_strain)===null?'J · recorded interval':`J · 0–${fmt(Number(m.energy_absorption_limit_strain)*100)}% strain`],
-        ['Measured travel',m.measured_displacement_max_mm,'mm'],
-      ].map(([k,v,u])=>s.renderDashboardMetric(k,fmt(v),u,'info')).join('')}</div>`;
+      const shortPeak=m.peak_force_limit_reached===false;
+      const shortEnergy=m.energy_absorption_limit_reached===false;
+      const peakWindow=num(m.peak_force_limit_mm)===null ? "recorded interval"
+        : "0–"+fmt(m.peak_force_limit_mm)+" mm"+(shortPeak?" · not reached":"");
+      const energyWindow=shortEnergy ? "target not reached" : "50% strain · baseline corrected";
+      const measured=[
+        ["Peak load",shortPeak?null:m.peak_force_N,"N · "+peakWindow],
+        ["Full peak",m.full_curve_peak_force_N,"N · full travel"],
+        ["Peak stress",shortPeak?null:m.compressive_strength_MPa,"MPa · "+peakWindow],
+        ["Measured travel",m.measured_displacement_max_mm,"mm"],
+        ["Absorbed energy",shortEnergy?null:m.energy_absorption_50pct_mJ,"mJ · "+energyWindow],
+        ["Specific energy",shortEnergy?null:m.specific_energy_absorption_J_per_g,"J/g · "+energyWindow],
+        ["Energy density",shortEnergy||m.energy_density_limit_reached===false?null:m.energy_density_50pct_MJ_per_m3,"MJ/m³ · "+energyWindow],
+        ["Raw work",m.energy_absorption_mJ,"mJ · full travel"],
+      ];
+      const metrics=`<div class="anl-metrics ar-report-metrics">${measured.map(
+        ([k,v,u])=>s.renderDashboardMetric(k,fmt(v),u,"info")).join("")}</div>`;
       const decisions=Array.isArray(a.decisions)?a.decisions:[];
       const decision=phase=>{const d=decisions.find(x=>x.phase===phase);return !d?'Not recorded':d.ok===false||/hold|block|reject/i.test(d.action||d.option_id||'')?'Held':'Recorded';};
       const progress=`<div class="ar-spm-progress-steps"><div class="ar-spm-progress-node-rail" role="list" aria-label="Analysis processing stages">${[
@@ -178,7 +190,7 @@
         ['Canonical curve',a.analysis_artifacts?.canonical_curve||'Not recorded'],['Decision evidence',decisions],['Quality evidence',quality],
       ])}</details>`;
       const summary=`<div class="ar-design-handoff-layout"><div class="ar-design-handoff-main"><span class="tone-${allowed===true?'success':'warning'}">${esc(gate)}</span><strong>${esc(h.candidate_id||a.candidate_id||'Candidate not recorded')}</strong><em>${esc(h.specimen_id||a.specimen_id||'Specimen not recorded')}</em></div><div class="ar-design-metric-strip"><span><b>Next</b>${esc(h.next_agent||'BO')}</span><span><b>Data</b>${quality.ok_for_metrics===false?'Blocked':Object.keys(m).length?'Processed':'Awaiting data'}</span><span><b>Objective</b>${fmt(score)} ${esc(o.unit||evaluation.unit||'')}</span><span><b>Warnings</b>${Array.isArray(warnings)?warnings.length:0}</span></div>${Array.isArray(warnings)&&warnings.length?`<div class="ar-design-note-list">${warnings.map(w=>`<span>${esc(w)}</span>`).join('')}</div>`:''}</div>${details}`;
-      return card('Objective',objective,'experiment objective')+card('Measured Response',a.history_message?`<p>${esc(a.history_message)}</p>`:curve,'experimental data')+card('Key Metrics',metrics,'measured values')+card('Agentic Progress',progress,'analysis workflow')+s.renderDashboardCard('Data Quality & BO Handoff',summary,{span:12,tone:allowed===true?'success':'warning',eyebrow:'anl → bo',className:'ar-design-reference-card ar-design-handoff-card'});
+      return card('objective','Objective',objective,'experiment objective')+card('measured_response','Measured Response',a.history_message?`<p>${esc(a.history_message)}</p>`:curve,'experimental data')+card('metrics','Key Metrics',metrics,'measured values')+card('stages','Agentic Progress',progress,'analysis workflow')+s.renderDashboardCard('Data Quality & BO Handoff',summary,{span:12,cardId:'handoff',tone:allowed===true?'success':'warning',eyebrow:'anl → bo',className:'ar-design-reference-card ar-design-handoff-card'});
     }
     function dispose(){disposed=true;history.dispose();global.document?.removeEventListener('change',change);global.document?.removeEventListener('toggle',toggle,true);}
     return Object.freeze({renderReport:renderDashboard,renderDashboard,moveHistory:history.move,dispose});

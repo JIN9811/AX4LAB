@@ -8,12 +8,18 @@ scope: [gui_structure, page_navigation, screenshot_reference]
 summary: Screenshot-backed map of the Main GUI, Live GUI, device workspaces, Runtime IDE, Knowledge and Replay.
 source_of_truth:
   - runtime/app/main.py
+  - runtime/app/routes/dashboard.py
+  - runtime/app/routes/pages.py
   - runtime/app/run_review_routes.py
   - runtime/web/templates
   - runtime/web/static
   - runtime/agents
-last_verified: 2026-09-29
-verified_against: a787f2b
+  - runtime/app/research_setups.py
+  - runtime/web/static/tool_evidence.js
+  - runtime/web/static/virtual_lab_progress.js
+  - runtime/web/static/run_review_picker.js
+last_verified: 2026-12-22
+verified_against: d6df050 and the isolated captures described in capture_manifest.json
 related_docs:
   - docs/gui/gui.md
   - docs/gui/run_replay.md
@@ -28,109 +34,99 @@ supersedes: []
 
 ## Summary
 
-AX4LAB's pages share one experimental runtime. Main GUI selects its context;
-Live GUI shows agent reports and conversation. Device workspaces handle setup,
-Runtime IDE defines execution structure, Knowledge stores context, and Replay
-shows recorded sessions.
+Start at **Main** to select the model, experimental package and execution mode. Use **Live** for conversation, review and the current run. Device workspaces own equipment settings. **Runtime IDE** edits the graph. **Virtual Lab → Progress** follows a specimen across stations. **Replay** opens recorded checkpoints.
 
-All screenshots below are **1920 × 1080 browser-content captures at 100% scale**,
-taken on 29 September 2026. Open an image to inspect its original resolution.
-Screenshots use the existing application, not redesigned mockups. Values belong
-to the captured installation and are **not recommended defaults**. Private
-addresses, credentials and local paths are redacted where present.
+[First virtual run](../../../docs/tutorials/first_autonomous_run.en.md) · [한국어 실습](../../../docs/tutorials/first_autonomous_run.ko.md) · [ORC and setup versions](../../../docs/tutorials/user_manual.en.md#setup-versions) · [Recovery](../../../docs/gui/run_resume.md#saved-runs)
 
 ## Scope
 
-This document explains where to find controls, how views relate and which
-reference to read next. The screenshots show a session after its fifteenth cycle;
-some reports contain missing or historical information. They are not new
-operating procedures, hardware tests or proof of fresh status. No experiment
-was started for these figures.
+The 22 December 2026 figures show the application in an isolated browser at 1920 × 1080 and 100% scale. Select a figure to inspect its original resolution. The examples use several sessions, including a saved planning draft and retained TEST checkpoints. Device names, addresses, model names and measurement values belong to those examples. Use the active run and your own device readbacks for operating decisions.
 
 ## Source of Truth
 
-Page routes are defined in `app/main.py` and `app/run_review_routes.py`. Templates
-live in `web/templates/`, shared browser behavior in `web/static/`, and installed
-agent report renderers in `agents/<agent>/frontend/`. Runtime APIs and recorded
-artifacts supply the values. A screenshot records a presentation, not a second
-source of runtime truth.
+Under `runtime/`, page routes are defined in `app/routes/dashboard.py`, `app/routes/pages.py`, `app/routes/plc.py` and `app/run_review_routes.py`. The Design, Serial and task pages have their own routers. See `web/templates/`, `web/static/` and `agents/<agent>/frontend/` for browser behavior. The current controller, owner records and retained artifacts supply the values. [Capture conditions](#verification) identify the sources used for these figures.
 
 ## 1. Page Map
 
-| Surface | Route | Read here | Configure or act here |
-|---|---|---|---|
-| Main dashboard | `/` | Backend/model availability, run summary, workspace entry points | Backend/model and run controls |
-| Live GUI | `/live` | Agent Report, Backend, Graph, Artifacts, Timeline and conversation | Operator messages, approvals and guarded run controls |
-| Printer | `/printer` | Printer evidence, telemetry, preparation and ejection status | Selected fleet profile, print defaults and guarded preparation/start |
-| Manipulation | `/lerobot` | Policy/session information and robot setup | Teleoperation, recording, training, rollout and agent-bridge settings |
-| Vision | `/device-bridge/vision-utm` | Camera/ROS connection and observation panels | Camera/bridge configuration and explicit capture controls |
-| Windows automation | `/equipment/windows` | Worker, connection, Skills and evidence | Bridge setup and explicitly requested desktop actions |
-| Equipment Agent Manager | `/equipment/agent-manager` | Profile-bound Skill sequence and Vision slots | Equipment Flow composition and save |
-| BO workspace | `/bo` | Optimization configuration, objective and available figures | BO configuration; not a substitute for measured observations |
-| PLC | `/plc` | PLC transport and latch state | PLC configuration and guarded reset/resume controls |
-| Test-mode profiles | `/test-mode-settings` | Installed execution-profile differences | Persistent profile edits for subsequent admission |
-| Runtime IDE | `/ide` | Graph, module internals, contracts and execution evidence | Draft edit, validate, compile, dry-run, version and activate |
-| Module Management | `/module-management` | Module library, ownership and configuration | Management load, module drafts/configuration and registration |
-| Knowledge | `/knowledge` | Wiki, memory, source provenance and delivery evidence | Authorized memory/source operations |
-| Replay | `/replay?run_id=…` | Recorded run/cycle/event and retained artifacts | Selection only; no experiment/device execution |
+| Surface | Route | Inspect or configure |
+|---|---|---|
+| Main dashboard | `/` | Model status, Run Control, experimental package, device roles and workspace launchers |
+| LLM Connections | `/llm-connections` | Local and API endpoints, role assignments, optional fallbacks and connection tests |
+| Test Mode Settings | `/test-mode-settings` | Cycle count and physical boundaries on subsequent test admissions |
+| Live | `/live` | Chat, ORC, System, Experimental Setup, workcell review, run controls and agent evidence |
+| Virtual Lab | `/static/virtual-lab.html#progress` | Specimen timeline, tool records, curve intervals and comparison |
+| Design | `/design` | Geometry, generation checks, saved profiles and pinned revisions |
+| Printer | `/printer` | Fleet, route, material, print defaults, slicing, post-print action and guarded start |
+| Manipulation | `/lerobot` | RS task selection and services, LeRobot policies, recording, training, rollout and agent settings |
+| MTC tasks | `/manipulation/tasks/` | Task editor, targets, versions and run history |
+| Serial Communication | `/serial` | CAS scale profiles and passive QM100T telemetry |
+| Vision | `/device-bridge/vision-utm` | Camera profile, ROS runtime, preview, pose diagnostics and calibration |
+| Lab Equipment | `/equipment/windows` | Test system, Windows worker, Skills, automation and evidence |
+| Equipment Agent Manager | `/equipment/agent-manager` | Profile-bound Skill sequence, branches and Vision slots |
+| Expert Teaching | `/equipment/teaching` | Demonstrations, source evidence and proposed automation |
+| BO workspace | `/bo` | Optimization configuration, metric registry, objective and available figures |
+| PLC | `/plc` | Transport, decoded inputs, latched safety state and guarded recovery |
+| Runtime IDE | `/ide` | Graph, contracts, validation, dry run, experiment version and activation |
+| Live Canvas | `/ide/live-canvas` | Report layouts, data contracts and preview sizes |
+| Module Management | `/module-management` | Library, workbench, draft configuration and registration |
+| Knowledge | `/knowledge` | Wiki, Memory, Source Library and Agent Delivery |
+| Replay | `/replay?run_id=…` | Archived run, cycle, point and retained files |
 
-The usual reading path is **Main → Live → selected agent → report or evidence**.
-Open a device workspace for its configuration, not to replace that agent's
-run-bound completion checks. Use Runtime IDE for execution structure and Replay
-for historical inspection.
+Read measurements in **Live → ANL** or the retained run's results. The former CAE workspace is retired. Use [the rehearsal](../../../docs/tutorials/experiment_recipes.en.md) to check a calculation without hardware.
 
 ## 2. Main GUI: Entry and Runtime Control
 
-![Main dashboard: LLM control and run control](../../../docs/gui/assets/screenshots/2026-09-29/main-dashboard.png)
+![Main dashboard with model status and Run Control](../../../docs/gui/assets/screenshots/2026-12-22/main-dashboard.png)
 
-**Figure GUI-1.** The upper dashboard separates model/backend availability from
-Run Control. Model readiness does not mean an experiment is running. Mode,
-inference backend and run controls are distinct from device settings.
+**Figure GUI-1.** **LLM Control → Connection Settings ↗** opens [LLM Connections](../../../docs/gui/assets/screenshots/2026-12-22/llm-connections.png). Verify the exact served model and role at each endpoint. Choose the inference backend in **Run Control**. A saved endpoint may still need to be brought online.
 
-![Main dashboard: device workspaces and timeline](../../../docs/gui/assets/screenshots/2026-09-29/main-workspaces.png)
+![Run Control and Device Workspaces](../../../docs/gui/assets/screenshots/2026-12-22/main-workspaces.png)
 
-**Figure GUI-2.** The next viewport contains workspace launchers and downstream
-status panels. These are links to specialized surfaces, not sequential steps in
-the experiment. The dashboard continues below the first viewport.
+**Figure GUI-2.** Choose the **Experimental Package**, read **Setup & requirements** and inspect the planned route. **Plan in Chat / ORC** opens planning for the selected package. Under **Device Workspaces**, [Experiment devices](../../../docs/gui/assets/screenshots/2026-12-22/main-experiment-devices.png) shows robot, test-system and printer selections. Verify robot and UTM roles there. Change printer assignment in **3D Printer**.
 
-Test execution profiles have their own editor. The profile name is not enough
-to infer whether hardware will be used; inspect the per-agent routes.
+| Main selection | What the primary control does |
+|---|---|
+| **live → Open Live** | Opens the conversation and runtime interface |
+| **test → Start test** | Submits a test request. Review saved paths first |
+| **fault-injection → Start fault test** | Submits a fault test using the selected fault and stage. Check the device scope before use |
+| **replay → Open recording** | Opens a read-only archive for the chosen **Experiment session** |
 
-![Persistent test-mode execution profile editor](../../../docs/gui/assets/screenshots/2026-09-29/test-mode-settings.png)
+![Test Mode Settings showing the selected virtual path and four agent boundaries](../../../docs/gui/assets/screenshots/2026-12-22/test-mode-settings.png)
 
-**Figure GUI-3.** Test-mode configuration, photographed without changing or saving
-any values. See [Test Mode](../test_mode.md) for the distinction between
-virtual bridges, Installed Printer validation and Physical Print.
+**Figure GUI-3.** **Total Cycles** is shared across the test profiles. For a disconnected first exercise, select **Virtual Bridge · Virtual Lab** and check **Preflight only** for specimen making, vision, manipulation and lab equipment. Reload the stored profile. [Test Mode](../test_mode.md) explains how an installed printer or physical print can use real hardware.
 
 ## 3. Live GUI: Persistent Shell and Selected Agent
 
-![Live GUI with agent binder, report, chat and event dock](../../../docs/gui/assets/screenshots/2026-09-29/live-overview.png)
+![Live with the ORC report and Runtime Chat at cycle 20](../../../docs/gui/assets/screenshots/2026-12-22/live-overview.png)
 
-**Figure GUI-4.** The unchanged Live shell, displaying a completed session. The
-selected report is Orchestrator while the header identifies the run's last active
-agent. Selecting a report does not execute that agent or change the run stage.
+**Figure GUI-4.** This illustration uses the twentieth cycle of a simulated run. The retained checkpoint is at Guardian. ORC is selected for inspection. Selecting a report changes the view and leaves the active stage unchanged.
 
-| Region | Purpose | How to read it |
-|---|---|---|
-| Top status strip | Contract/cycle, run, active agent, sync, compute and emergency controls | Run context, not the currently selected report |
-| Left agent binder | ORC, DSN, SPC, VIS, MAN, EQP, ANL, KNW, BO, GRD and attention | Single-click selects a report; double-click opens its Backend view |
-| Center toolbar | Report / Backend / Graph / Artifacts / Timeline | Different projections of the selected context |
-| Context strip | Agent, view, target, run, stage, reference and section | Check this before interpreting a card or trace |
-| Report body | Agent-specific cards and plots | Scroll inside this region for lower cards |
-| Right chat | Conversation, questions, responses and loop summaries | Can be shown or hidden without changing execution |
-| Bottom dock | Current/Next, events and device-bridge evidence | An execution/navigation aid, not another workflow engine |
+| Region | How to read it |
+|---|---|
+| Top strip | Check run ID, cycle, active agent, sync and current controls. **Experiment details** groups session and recovery information |
+| Left agent list | Select ORC, DSN, SPC, VIS, MAN, EQP, ANL, KNW, BO or GRD to inspect that owner |
+| Toolbar | Switch between **Report**, **Backend**, **Graph**, **Artifacts** and **Timeline** |
+| Report body | Scroll inside the report to see lower cards. Check the run, stage and evidence scope before interpreting a value |
+| Chat | Choose the full-page conversation or open Runtime Chat next to a report. **Hide** returns space to the report and setup |
+| Bottom dock | Inspect events and device evidence independently of report scrolling |
 
-Report cards and the event dock have independent scroll areas. Hiding chat gives
-the report more horizontal space. Agent status badges, selected-tab highlights
-and unread counts have different meanings; an illuminated selected tab does not
-prove that an agent is running. See [Live behavior](../../../docs/gui/gui.md) for event-driven
-attention, telemetry and chat details.
+### Chat, ORC and Experimental Setup
+
+![Chat with the three conversation modes](../../../docs/gui/assets/screenshots/2026-12-22/live-chat.png)
+
+Use **Chat** for questions, evidence and supported setting changes. **Research brief** lets you draft the question and conditions. **Create draft** sends the brief to ORC. **ORC** on the conversation toolbar opens the [runtime conversation](../../../docs/gui/assets/screenshots/2026-12-22/live-chat-orc.png) for the chosen route. **System** supports bounded source questions and change review. Read the [ORC example](../../../docs/gui/gui.md#orc-chat-route) before sending an execution request.
+
+![Experiment setups library with a saved Gyroid experiment and a new name entered](../../../docs/gui/assets/screenshots/2026-12-22/live-setup-library.png)
+
+Open **Setups** locally to compare the current research inputs with a saved experiment. The example shows eight specimens, four initial LHS points and four BO points, with two printers. The graph has 19 nodes and 73 edges. Expand **All inputs** to check the graph SHA-256 and revision. The comparison name in the figure has yet to be saved.
+
+![Research objective in an editable draft restored from a saved setup](../../../docs/gui/assets/screenshots/2026-12-22/live-setup-restored.png)
+
+**Load as draft** reopens research inputs for review. Check **Research objective**, [Design range and BO search space](../../../docs/gui/assets/screenshots/2026-12-22/live-setup-domain.png), acquisition and any missing settings. Confirm or discard proposals individually. Review the workcell and run approval separately. **Saved runs** is the place to restore an eligible original checkpoint. See [saving and reloading](../../../docs/gui/gui.md#save-and-load-an-experiment-setup).
 
 ### Agent Reports
 
-Each agent's reference embeds its own full-resolution screenshot alongside its
-GUI explanation. This table links those pages rather than duplicating ten large
-images here.
+Open each linked reference for the full-resolution report and the evidence behind its cards.
 
 | Agent | Main information in its report | Illustrated reference |
 |---|---|---|
@@ -147,211 +143,153 @@ images here.
 
 ### Trace and Evidence Views
 
-![Live Backend view](../../../docs/gui/assets/screenshots/2026-09-29/live-backend.png)
+![Guardian Backend with a recorded gate event selected](../../../docs/gui/assets/screenshots/2026-12-22/live-backend.png)
 
-**Figure GUI-5.** Backend is the inspection view for the selected agent's execution
-context and trace. It is not the Main GUI's inference-backend selector.
+**Figure GUI-5.** **Backend** shows execution details for the selected agent. In this example the Events dock selects `guardian.gate`. For model evidence, check the owner, cycle and scope of **도구 기록**. Separate a native response, a runtime tool request, a status poll and the device result. See [Live cards and tool evidence](../../../docs/gui/gui.md#live-cards-and-tool-evidence).
 
-![Live Graph view](../../../docs/gui/assets/screenshots/2026-09-29/live-graph.png)
+![Live Graph with Design selected, gates and stage transitions](../../../docs/gui/assets/screenshots/2026-12-22/live-graph.png)
 
-**Figure GUI-6.** Graph exposes runtime graph context and gate controls. This
-completed-session capture reports “Graph not loaded”; no nodes were invented.
-The populated Runtime IDE graph is shown in Figure GUI-20.
+**Figure GUI-6.** **Graph** shows the selected Design node and stage transitions. Compare the graph used for the run with the graph revision in Runtime IDE before editing a workflow.
 
-![Live Artifacts view](../../../docs/gui/assets/screenshots/2026-09-29/live-artifacts.png)
+![Artifacts filtered by posterior with an opened BO result](../../../docs/gui/assets/screenshots/2026-12-22/live-artifacts.png)
 
-**Figure GUI-7.** Artifacts groups retained files by available run/agent/loop
-context. Here All files and Charts / Images expose linked figures across folders.
-File existence and physical completion are different claims. See
-[Artifact Preservation](../../../docs/gui/artifact_preservation.md).
+**Figure GUI-7.** **Artifacts** can search across agents and cycles. Narrow by **Cycle** and **Attempt** before attributing a recovered file to a specific action. **Folders** retains path context and **All files** clears filters. See [Artifact preservation](../../../docs/gui/artifact_preservation.md).
 
-![Live Timeline view](../../../docs/gui/assets/screenshots/2026-09-29/live-timeline.png)
+![Timeline with retained events through Guardian](../../../docs/gui/assets/screenshots/2026-12-22/live-timeline.png)
 
-**Figure GUI-8.** Timeline exposes event order and selection context. An event
-entry is evidence to inspect, not authorization to repeat a device command.
+**Figure GUI-8.** **Timeline** orders events and helps identify the attempt that reached a hold. Verify the matched job or test before choosing a continuation.
+
+### Follow a specimen in Virtual Lab
+
+![Virtual Lab Progress with simulated cycle 17, events, curve and final review](../../../docs/gui/assets/screenshots/2026-12-22/virtual-lab.png)
+
+Open **Virtual Lab → Progress** or **Experiment details → Virtual Lab**. Select **실험** and **시편**, then choose a station or event. This example shows cycle 17 of the longer simulation. **작업 이력** follows an event to its recorded result. Compare **계획 구간** with **전체** before reporting a peak. Use **비교 실험** only after checking source, dimensions and units. A retained next design may have no print or measurement. See [Virtual Lab](../../../docs/gui/gui.md#virtual-lab).
 
 ## 4. Device Workspaces: Setup Is Separate from Reporting
 
+### Design
+
+![Airless Tire Designer with a Primitive TPMS cell and generated STL](../../../docs/gui/assets/screenshots/2026-12-22/design-airless-primitive.png)
+
+In **Design**, compare the input profile, orientation and selected revision with the final STL. This example uses the CPU-generated Primitive TPMS tire at resolution 128. The preview and final mesh use the same input. The image establishes neither mechanical performance nor physical printability. For a compression study, check specimen dimensions and use [Plan with saved revision](../../../docs/gui/design_workspace.md) for a supported profile.
+
 ### Printer
 
-![3D Printer workspace with telemetry and preparation controls](../../../docs/gui/assets/screenshots/2026-09-29/printer.png)
+![Printer fleet with connection status and action gates](../../../docs/gui/assets/screenshots/2026-12-22/printer.png)
 
-**Figure GUI-9.** The top of `/printer` combines selected-printer identity,
-telemetry, camera and guarded preparation/start controls. The camera was not
-started for this capture; unavailable telemetry is left visible.
+**Figure GUI-9.** Match the active printer ID, serial, pickup station and camera before changing the fleet. [AMS / Material Slots](../../../docs/gui/assets/screenshots/2026-12-22/printer-materials.png) orders compatible trays within a printer. **Assignment** selects an eligible printer. The [Speed / Queue panel](../../../docs/gui/assets/screenshots/2026-12-22/printer-queue.png) has no active printer report in this example. Use **Specimen queue** in Live to follow scheduled work.
 
-![Printer early-layer, prime and XYZ speed options](../../../docs/gui/assets/screenshots/2026-09-29/printer-print-options.png)
+![Early-layer settings and the shared Save Print Defaults button](../../../docs/gui/assets/screenshots/2026-12-22/printer-print-options.png)
 
-**Figure GUI-10.** A separate scroll position shows Print Start & Early Layers:
-XYZ speed scale, start-point prime, independent early-layer/Z caps, bed leveling
-and calibration. These are saved installation values, not universal defaults.
-Changing a profile requires saving and re-slicing; it does not rewrite an
-already-generated file. See the [3D Printer guide](../../../docs/tutorials/device_workspace_3dp_usage.ko.md)
-and [Bambu bridge](../../device_bridges/bambu_x2d_bridge.md).
+**Figure GUI-10.** Check **Print Start & Early Layers** and scroll to **Test Specimen Defaults → Save Print Defaults**. Re-slice the original model for changed placement or speed. **Post-print action** separates slicer shutdown, Lower Bed with the specimen retained and Auto Ejection. See the [printer walkthrough](../../../docs/tutorials/device_workspace_3dp_usage.en.md), [한국어 실습](../../../docs/tutorials/device_workspace_3dp_usage.ko.md) and [Bambu bridge](../../device_bridges/bambu_x2d_bridge.md).
 
 ### Manipulation
 
-![LeRobot workspace navigation and setup](../../../docs/gui/assets/screenshots/2026-09-29/lerobot.png)
+![Manipulation Bridge with LeRobot profile and execution gates](../../../docs/gui/assets/screenshots/2026-12-22/lerobot.png)
 
-**Figure GUI-11.** `/lerobot` groups profile/device setup, teleoperation, recording,
-training, rollout and the Manipulation Agent bridge. The top tabs also separate
-dataset management and Isaac Lab surfaces; opening the page does not validate
-those optional installations.
+**Figure GUI-11.** Choose the installed robot. For Rebot B601-RS, compare the saved MTC task, physical or simulation target, station, camera and revision in **Tasks · Vision · Workcell**. The **LeRobot** tab groups ports, teleoperation, recording, training and rollout. This installation had no physical robot backend.
 
-![LeRobot inference controls](../../../docs/gui/assets/screenshots/2026-09-29/lerobot-inference.png)
+![Standalone Inference and Rollout configuration](../../../docs/gui/assets/screenshots/2026-12-22/lerobot-inference.png)
 
-**Figure GUI-12.** Standalone Inference / Rollout configuration. The interpolation
-checkbox and output-rate setting belong to output delivery, not a new VLA policy.
+**Figure GUI-12.** **Save Rollout Defaults** stores standalone rollout settings. Check the policy rate, interpolation output and RTC selection. No rollout was started for the figure.
 
-![Manipulation Agent bridge controls](../../../docs/gui/assets/screenshots/2026-09-29/lerobot-agent-bridge.png)
+![Manipulation Agent Bridge task and evidence controls](../../../docs/gui/assets/screenshots/2026-12-22/lerobot-agent-bridge.png)
 
-**Figure GUI-13.** The agent bridge has its own saved task/profile controls for
-the existing loop route. Do not assume that inspecting a standalone rollout form
-changes the agent's selected profile. See [LeRobot bridge](../../device_bridges/lerobot_bridge.md).
+**Figure GUI-13.** In **Manipulation Agent Bridge**, inspect the selected task and use **Save task defaults** for the loop. Confirm the session or task receipt in Live before reporting a successful transfer. See the [LeRobot bridge](../../device_bridges/lerobot_bridge.md).
 
 ### Vision, Equipment and PLC
 
-![Vision camera and ROS bridge workspace](../../../docs/gui/assets/screenshots/2026-09-29/device-bridge-vision-utm.png)
+![Vision Workspace with Runtime Bridge and Camera Profile](../../../docs/gui/assets/screenshots/2026-12-22/device-bridge-vision-utm.png)
 
-**Figure GUI-14.** Vision Workspace owns camera/bridge setup. The Live VIS report
-instead presents task-scoped images and verdicts. Receiving a frame is not the
-same as passing placement or clearance verification.
+**Figure GUI-14.** The [Vision workspace](../../../docs/tutorials/device_workspace_vision_camera_bridge_usage.en.md) owns the UTM camera profile and ROS checks. A preview can precede the actual decision. In Live VIS, match the pickup observation, **Verification 1** for placement and **Verification 2** for clearance to the specimen and attempt.
 
-![Windows equipment bridge workspace](../../../docs/gui/assets/screenshots/2026-09-29/equipment-windows.png)
+![Lab Equipment Workspace showing a selected profile and automation progress](../../../docs/gui/assets/screenshots/2026-12-22/equipment-windows.png)
 
-**Figure GUI-15.** Windows Automation exposes bridge connectivity and desktop
-automation setup. Private endpoints are redacted; no screen click or remote
-command was issued for this figure.
+**Figure GUI-15.** **Lab Equipment** binds the selected test system to its worker. Verify the exact profile, method and RAW collection for the intended station. [Expert Teaching](../../../docs/gui/assets/screenshots/2026-12-22/equipment-teaching.png) shows the demonstration workflow before any session is selected.
 
-![Equipment Agent Manager with deployed Skill and Vision slots](../../../docs/gui/assets/screenshots/2026-09-29/equipment-agent-manager.png)
+![Equipment Agent Manager displaying a UTM Skill flow](../../../docs/gui/assets/screenshots/2026-12-22/equipment-agent-manager.png)
 
-**Figure GUI-16.** Agent Manager composes a profile-bound Flow from exact deployed
-Skill versions, completion/failure routes and optional Vision slots. This authoring
-view differs from Live EQP's execution-progress cards. See [Equipment](../../agents/equipment_agent.md)
-and [Windows bridge](../../device_bridges/windows_pyautogui_bridge.md).
+**Figure GUI-16.** Agent Manager shows the selected Flow, deployed Skill versions, branches and Vision slots. Check **Live → EQP** for the actual execution ID, step, test number and collected file. See [Equipment](../../agents/equipment_agent.md) and the [Windows bridge](../../device_bridges/windows_pyautogui_bridge.md).
 
-![PLC safety workspace](../../../docs/gui/assets/screenshots/2026-09-29/plc.png)
+![Serial Communication with a disconnected Qmesys QM100T profile](../../../docs/gui/assets/screenshots/2026-12-22/serial.png)
 
-**Figure GUI-17.** PLC has a dedicated status/configuration surface. A GUI reset
-button is not proof of a physical reset; use the [PLC contract](../../device_bridges/plc_safety_bridge.md).
+Use [Serial Communication](../../../docs/gui/serial_communication.md) to identify a CAS scale or inspect passive QM100T telemetry. The QM100T is disconnected in this figure. For a transfer, check the actual CAS zero, loaded readings and specimen binding. Keep the approved RS transfer's scale session free of background polling.
+
+![PLC Safety Bridge offline with monitoring stopped](../../../docs/gui/assets/screenshots/2026-12-22/plc.png)
+
+**Figure GUI-17.** Monitoring is stopped in this illustration. Verify fresh transport, decoded inputs, active latches and the actual workcell before any recovery. See the [PLC contract](../../device_bridges/plc_safety_bridge.md).
 
 ### BO Workspace
 
-![BO workspace](../../../docs/gui/assets/screenshots/2026-09-29/bo.png)
+![Bayesian Optimization workspace with the objective compiler and metric registry](../../../docs/gui/assets/screenshots/2026-12-22/bo.png)
 
-**Figure GUI-18.** `/bo` is the dedicated optimization workspace. Live BO is a
-run-scoped report, not this configuration form. Missing posterior evidence is not
-filled with synthetic points for documentation. See [BO](../../agents/bo_agent.md).
+**Figure GUI-18.** Use `/bo` to inspect the objective, metric and search space. In **Live → BO** compare the admitted objective and accepted observations with the initial Latin hypercube sampling (LHS) points and later model-based proposals. A fitted posterior requires supporting data. See [BO](../../agents/bo_agent.md).
 
 ## 5. Runtime IDE and Module Management
 
-![Runtime IDE toolbar and runtime summary](../../../docs/gui/assets/screenshots/2026-09-29/ide.png)
+![Runtime IDE with the fitted closed-loop graph and inspector](../../../docs/gui/assets/screenshots/2026-12-22/ide.png)
 
-**Figure GUI-19.** Runtime IDE separates the run summary, graph/version controls,
-activation checklist and run launcher. Validate, Compile, Dry Run and Save Version
-are distinct operations; none was executed while taking this screenshot.
+**Figure GUI-19.** Under **Graph**, use **Validate**, **Compile** and **Dry Run**, then inspect **View → Dry-run Trace** and **Activation Checklist**. **File → Save as experiment…** creates an experiment version. **Graph → Save & Apply** activates configuration for future runs. Keep the current experiment's graph ID and digest for comparison.
 
-![Runtime IDE graph canvas and explorer](../../../docs/gui/assets/screenshots/2026-09-29/ide-graph.png)
+![Runtime IDE execution links with the Design Agent node selected](../../../docs/gui/assets/screenshots/2026-12-22/ide-graph.png)
 
-**Figure GUI-20.** Scrolling to Graph Canvas exposes the graph and explorer. Node
-selection opens inspection; the editable graph and module internals describe
-execution contracts. A drawn edge or source-reference box is not by itself proof
-of a scheduled action. Detailed areas and activation rules are in
-[Runtime IDE](../runtime_ide.md).
+**Figure GUI-20.** Open **View → Graph Explorer** and **Node Inspector**. Check the actual owner and handler behind the selected Design node. Review data and transition contracts on each link. See [Runtime IDE](../runtime_ide.md).
 
-![Module Management library and workbench](../../../docs/gui/assets/screenshots/2026-09-29/module-management.png)
+![Module Management with Analysis selected](../../../docs/gui/assets/screenshots/2026-12-22/module-management.png)
 
-**Figure GUI-21.** Module Management has a library, selected-module workbench,
-designer and configuration editor. Management Load, graph attachment, package
-membership and runtime activation are separate states. See
-[Modularity](../../modularity.md); selecting a module does not start it.
+**Figure GUI-21.** **Modules → Module Management** opens the library and workbench. Loading a descriptor, attaching a module, adding it to a package and activating a graph have separate effects. See [Modularity](../../modularity.md).
+
+![Live Canvas with the Orchestrator layout, card library and inspector](../../../docs/gui/assets/screenshots/2026-12-22/ide-live-canvas.png)
+
+For report layout, open **Modules → Live Canvas**. Check the card's data contract and preview sizes. Layout history is independent of experiment graph versions and device permissions.
 
 ## 6. Knowledge: Reference, Memory and Delivery
 
-![Knowledge Workspace Wiki article](../../../docs/gui/assets/screenshots/2026-09-29/knowledge-wiki.png)
+![AX4LAB Wiki platform overview](../../../docs/gui/assets/screenshots/2026-12-22/knowledge-wiki.png)
 
-**Figure GUI-22.** AX4LAB Wiki provides searchable, source-linked explanations.
-The list and article panel share the page with freshness and access-scope status.
+**Figure GUI-22.** A Wiki article provides background. Check its references, freshness and scope before citing it.
 
-![Knowledge Source Library](../../../docs/gui/assets/screenshots/2026-09-29/knowledge-sources.png)
+![Source Library and source evidence search](../../../docs/gui/assets/screenshots/2026-12-22/knowledge-sources.png)
 
-**Figure GUI-23.** Source Library separates originals, curation and retrieval from
-the Wiki. This installation had no published Source Library items; the existing
-empty state is shown rather than invented citations.
-
-Memory and Agent Delivery are identity-scoped, not public copies of the entire
-run archive. This capture context had Wiki-only access. Their
-[Memory](../../../docs/gui/assets/screenshots/2026-09-29/knowledge-memory.png) and
-[Delivery](../../../docs/gui/assets/screenshots/2026-09-29/knowledge-delivery.png) screens therefore
-show the actual access boundary. A delivery receipt, retrieval result and cited
-use are separate evidence. See [Knowledge contracts](../../knowledge/wiki_memory.md).
+**Figure GUI-23.** Use Source Library to trace the original record and retrieval evidence. The [Memory](../../../docs/gui/assets/screenshots/2026-12-22/knowledge-memory.png) and [Agent Delivery](../../../docs/gui/assets/screenshots/2026-12-22/knowledge-delivery.png) examples show the private identity requirement. Keep a source match, delivery receipt and citation separate. See [Knowledge contracts](../../knowledge/wiki_memory.md).
 
 ## 7. Replay: The Same Layout, Recorded Data
 
-![Read-only Replay with run and point selectors](../../../docs/gui/assets/screenshots/2026-09-29/replay.png)
+![Read-only Replay with the report, Chat and point selector](../../../docs/gui/assets/screenshots/2026-12-22/replay.png)
 
-**Figure GUI-24.** Replay reuses the Live template, agent reports and tabs. The
-pastel-red REPLAY label, archived-run selector and Contract replay-point selector
-identify historical viewing. This screenshot shows a retained point, not the
-live fifteenth-cycle state.
+**Figure GUI-24.** From Main select **replay · read-only review → Experiment session → Open recording**. Look for **REPLAY** and choose the run and **Replay point**. This illustration is point `000010` of an archive assembled from BO and Guardian checkpoints in simulation cycles 1, 2, 8, 12 and 20.
 
-Choose the run first, then a recorded point. Left/Right moves between recorded
-events; Up/Down moves between available cycles when not editing an input.
-Read-only artifacts may include files produced later in the selected session;
-the point view is not a claim that every session file existed at that instant.
-See [Replay](../../../docs/gui/run_replay.md) for coverage, image mapping and missing-data behavior.
+Left/Right moves between recorded points and Up/Down between available cycles while focus is outside an input. Use **Cycle results** to check test number, planned and full-curve peaks, removal and Guardian outcome. A retained file may have arrived after the point shown. Inspect capture and creation times. See [Replay](../../../docs/gui/run_replay.md) for missing frames and archive coverage.
 
 ## 8. Choosing the Right Surface
 
 | Question | Start here | Follow through |
 |---|---|---|
-| Which model/backend is available? | Main → LLM Control | Do not infer availability from a previous chat |
-| What is this cycle doing? | Live → top strip and event dock | Select the agent Report, then Backend/Timeline |
-| Which specimen and constraints were selected? | Live → DSN | Candidate identity and retained artifacts |
-| Which print settings will be used? | Printer → Print Defaults | Saved profile and newly sliced artifact |
-| Why did image verification wait? | Live → VIS | Scoped image/verdict, then Vision bridge status |
-| What did the robot execute? | Live → MAN | Policy tracking and session artifacts; LeRobot for configuration |
-| What is the UTM sequence? | Live → EQP | Agent Manager Flow and exact deployed Skills |
-| Which curves and objective were computed? | Live → ANL | Cycle selector, SS/FD view and original CSV/metrics |
-| Which knowledge reached an agent? | Knowledge → Agent Delivery | Receipt and citation, not merely library size |
-| How are modules connected? | Runtime IDE | Module Management and package/graph contracts |
-| What was visible earlier? | Replay | Recorded point plus available archived artifacts |
+| Which endpoint serves this role? | Main → LLM Control | Test the assigned connection and check the served model |
+| How do I reuse a plan? | Live → Chat → Setups | Load as draft, compare graph and inputs, then review |
+| Where is the current specimen? | Live → Specimen queue | Compare station, assigned job and actual test order |
+| Did a tool call move equipment? | Live → Response Evidence | Inspect the matching request, bridge result and terminal job evidence |
+| Why is Vision waiting? | Live → VIS | Match capture and verdict to the correct slot and attempt |
+| What did the robot execute? | Live → MAN | Check saved RS task revision or LeRobot session and completion evidence |
+| What did the test measure? | Live → EQP, then ANL | Compare original CSV, specimen, mass, axes, units and analysis interval |
+| Was the observation used by BO? | Live → BO | Compare accepted points with any next-design suggestion |
+| Which knowledge reached the owner? | Knowledge → Agent Delivery | Match the delivery record and any citation |
+| How are modules connected? | Runtime IDE | Inspect Module Management and the package and graph contracts |
+| Can I resume? | Live → Saved runs | Inspect the eligible checkpoint and outstanding physical checks |
+| What happened earlier? | Replay or Virtual Lab → Progress | Check point, attempt, archived artifacts and provenance |
 
 ## Limitations and Known Gaps
 
-- These are single-viewport captures, not full-page images squeezed into 1080
-  pixels. Lower cards require scrolling; important configuration sections have
-  their own screenshots.
-- The source session is complete. Idle, stale, unavailable, unassessed and
-  pending labels are preserved. Different cards can have different evidence
-  scopes; these images are not a synchronized historical reconstruction.
-- Some completed-session projections are incomplete: Guardian details, the Live
-  Graph view and live MAN/VIS telemetry are not fully populated. The BO screenshot
-  was taken after its recorded posterior and LHS figures finished loading.
-  These views are not evidence of a successful fresh execution.
-- Knowledge private reads returned the expected access refusal without a trusted
-  private identity. The capture did not change authentication or access policy.
-- Existing mixed Korean/English UI text is retained; the explanatory document is
-  English. Browser chrome, operating-system decorations and mobile layouts are
-  outside this 1920 × 1080 content-viewport collection.
+- Each image shows a single browser viewport. Scroll within a page or report to inspect lower cards.
+- The short TEST example is paused at entry to the third Guardian step. The header counts two completed cycles while reports can already show the third specimen. The longer example is at entry to the twentieth Guardian step. These are different retained sessions.
+- Measurements, transfer and equipment events in those simulations are synthetic. The camera, PLC and printer examples cannot establish hardware readiness. The LeRobot installation lacked a physical backend. Private knowledge tabs require an authorized identity.
+- The original short archive contains incomplete snapshots. Illustrations use recovered previews where available. See [physical and virtual evidence](../../../docs/gui/gui.md#physical-and-virtual-evidence) before interpreting a numerical result.
 
 ## Verification
 
-The screenshot collection used Chromium/Playwright with device scale factor 1,
-fresh browser contexts and the current application's templates/assets. The
-dedicated Browser plugin was not available. The browser blocked write/control
-requests; only inspected Knowledge read/query POST routes were permitted.
-Fullscreen activation, LeRobot dataset-list/Mimic-status POST requests and video
-stream startup were not used to produce the documentation. The Live HTML was
-rendered directly from the checked-in `planning.html` template to avoid the
-page route's session-preparation callback; its report data came from existing
-read APIs. Other pages used their actual application routes.
+The [22 December capture inventory](../../../docs/gui/assets/screenshots/2026-12-22/capture_manifest.json) lists each route, fixture, viewport and image digest. The companion [tutorial inventory](../../../docs/tutorials/assets/screenshots/2026-12-22/capture_manifest.json) describes the rehearsal and device forms. The base revision was `d6df050`. The Virtual Lab figure uses the specimen-transition correction identified by digest in the GUI inventory.
 
-No product code, saved device profile, run record or raw artifact was edited.
-No model, print, robot motion, camera load, recovery or server restart was started.
-The [capture inventory](../../../docs/gui/assets/screenshots/2026-09-29/capture_manifest.json)
-records routes, dimensions and image hashes. Screenshots and local links are
-checked independently of hardware or scientific validation.
+Chromium and Playwright used an isolated application server with device scale factor 1. Browser access was restricted to that server. The capture process allowed bounded local queries, numerical rehearsal and design preview. Credential fields were cleared and private addresses, paths and serials were masked where detected. No experiments, robot motions, printer jobs, camera captures, ROS commands or production server restarts were initiated for the figures.
 
 ## Related Documents
 

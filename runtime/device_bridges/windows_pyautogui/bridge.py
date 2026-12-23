@@ -440,6 +440,21 @@ class WindowsPyAutoGUIBridgeConfig:
         )
 
 
+_TRANSPORT_SECRETS = frozenset({
+    "token", "bridge_token", "x_bridge_token", "lease_token", "authorization", "internal_key", "pairing_code",
+})
+
+
+def _public_audit(value: Any) -> Any:
+    """Older workers may include free-form commands and nested credentials."""
+    if isinstance(value, list):
+        return [_public_audit(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _public_audit(item) for key, item in value.items()
+                if str(key).lower().replace("-", "_") not in _TRANSPORT_SECRETS and key != "command_preview"}
+    return value
+
+
 class WindowsPyAutoGUIBridge(BaseBridge):
     """Simulator/live client for Windows PyAutoGUI bridge commands."""
 
@@ -491,6 +506,10 @@ class WindowsPyAutoGUIBridge(BaseBridge):
         pinned._computer_use_url = pinned._bridge_url(payload)
         pinned._computer_use_token = pinned._token(payload)
         return pinned
+
+    def _request_transport(self, payload: dict[str, Any] | None):
+        # Leases and queued calls already hold a private connection snapshot.
+        return self if hasattr(self, "_computer_use_url") else self.pin_computer_use_transport(payload or {})
 
     def computer_use(self, operation: str, payload: dict[str, Any]) -> dict[str, Any]:
         """Use the authenticated leased protocol; never fall back to /execute."""
@@ -1057,7 +1076,7 @@ class WindowsPyAutoGUIBridge(BaseBridge):
             "last_execute_context": {
                 key: value
                 for key, value in last_context.items()
-                if key in {"at", "status", "audit_kind", "sequence_id", "run_id", "specimen_id", "program_id", "payload_sha256", "result_ok", "result_status", "failure_code"}
+                if key in {"path", "auth_ok", "at", "status", "audit_kind", "sequence_id", "run_id", "specimen_id", "program_id", "request_id", "execution_id", "payload_sha256", "result_ok", "result_status", "failure_code"}
             },
         }
 
@@ -1074,9 +1093,9 @@ class WindowsPyAutoGUIBridge(BaseBridge):
                     try:
                         item = json.loads(line)
                     except json.JSONDecodeError:
-                        item = {"raw": line}
+                        continue
                     if isinstance(item, dict):
-                        events.append(item)
+                        events.append(_public_audit(item))
             recent_paths = [str(event.get("path") or "") for event in events if isinstance(event, dict) and str(event.get("path") or "").strip()]
             execute_summary = self._request_log_execute_summary(events)
             last_execute_at = ""
@@ -1103,7 +1122,7 @@ class WindowsPyAutoGUIBridge(BaseBridge):
             return precheck
         sequence_id = str(payload.get("sequence_id") or "")
         path = "/request-log" + ("?sequence_id=" + quote(sequence_id, safe="") if sequence_id else "")
-        return self._live_get("equipment.pyautogui.request_log", path, payload)
+        return _public_audit(self._live_get("equipment.pyautogui.request_log", path, payload))
 
     def screenshot(self, payload: dict[str, Any] | None = None) -> dict[str, Any]:
         """Capture a Windows bridge screenshot for UTM UI calibration."""
@@ -1309,7 +1328,7 @@ class WindowsPyAutoGUIBridge(BaseBridge):
                 status="invalid",
                 failure_code=str(url_error[0]),
                 message=str(url_error[1]),
-                step_trace=[{"step": "VALIDATE_BRIDGE_URL", "status": "blocked", "detail": bridge_url}],
+                step_trace=[{"step": "VALIDATE_BRIDGE_URL", "status": "blocked", "detail": url_error[0]}],
             )
         bridge_url = validated_url
         try:
@@ -1391,7 +1410,7 @@ class WindowsPyAutoGUIBridge(BaseBridge):
         existing = self.load_connection_memory()
         candidates = self._candidate_map(existing)
         previous = candidates.get(alias) if isinstance(candidates.get(alias), dict) else {}
-        if not internal_key and previous:
+        if not internal_key and previous.get("bridge_url") == raw_url:
             internal_key = str(previous.get("internal_key") or previous.get("token") or "").strip()
         if not internal_key:
             return self._failure(
@@ -1469,6 +1488,16 @@ class WindowsPyAutoGUIBridge(BaseBridge):
         self._write_connection_memory(memory)
         return self.connection_status()
 
+    def existing_dispatch(self, payload):
+        """Look up only the identical live operation, without a transport callback."""
+        if self.dispatch_store is None or payload.get("program_id") != "utm_compression_start_v1":
+            return None
+        from device_bridges.windows_pyautogui.dispatch import send_once
+        command = self._public_payload(self._runtime_program_payload(dict(payload)))
+        result = send_once(self.dispatch_store, "live", self.config.equipment_profile_id,
+                           self._request_transport(payload)._bridge_url(payload), command, None)
+        return result if result and result.get("dispatch_replayed") is True else None
+
     def run(self, payload: dict[str, Any] | None = None) -> dict[str, Any]:
         """Execute an allowlisted sequence or registered program."""
         payload = dict(payload or {})
@@ -1517,7 +1546,8 @@ class WindowsPyAutoGUIBridge(BaseBridge):
                 if key in result}}
             return result
 
-        precheck = self._live_precheck(require_execute=True, payload=payload)
+        transport = self._request_transport(payload)
+        precheck = transport._live_precheck(require_execute=True, payload=payload)
         if precheck:
             precheck["tool"] = "equipment.pyautogui.run"
             return precheck
@@ -1526,12 +1556,12 @@ class WindowsPyAutoGUIBridge(BaseBridge):
             return validation
         command = self._public_payload(runtime_payload)
         def send():
-            return self._live_post("equipment.pyautogui.run", "/execute", command, payload)
+            return transport._live_post("equipment.pyautogui.run", "/execute", command, payload)
 
         if self.dispatch_store is not None and command.get("program_id") == "utm_compression_start_v1":
             from device_bridges.windows_pyautogui.dispatch import send_once
             result = send_once(self.dispatch_store, "live", self.config.equipment_profile_id,
-                               self._bridge_url(payload), command, send)
+                               transport._bridge_url(payload), command, send)
         else:
             result = send()
         return self._attach_control_profile(result, runtime_payload)
@@ -1588,7 +1618,9 @@ class WindowsPyAutoGUIBridge(BaseBridge):
                 failure_code="PYAUTOGUI_CANDIDATE_NOT_FOUND",
                 message="The requested Windows Equipment worker is not registered.",
             )
-        profile_allows_execute = bool(selected.get("allow_live_execute", False))
+        bridge_url = self._bridge_url(payload)
+        selected_url = str(selected.get("bridge_url") or "").strip().rstrip("/")
+        profile_allows_execute = bridge_url == selected_url and bool(selected.get("allow_live_execute", False))
         if require_execute and not self.config.allow_live_execute and not setup_gui_execute and not profile_allows_execute:
             return self._failure(
                 tool="equipment.pyautogui.run",
@@ -1598,7 +1630,7 @@ class WindowsPyAutoGUIBridge(BaseBridge):
                 message="Live Windows PyAutoGUI execution is disabled by config.",
                 step_trace=[{"step": "PRECHECK", "status": "blocked", "detail": "allow_live_execute=false"}],
             )
-        if not self._bridge_url(payload):
+        if not bridge_url:
             return self._failure(
                 tool="equipment.pyautogui",
                 mode="live",
@@ -1608,14 +1640,15 @@ class WindowsPyAutoGUIBridge(BaseBridge):
                 message=f"Set {self.config.bridge_url_env}=http://<windows-private-ip>:8765.",
                 step_trace=[{"step": "PRECHECK", "status": "blocked", "detail": "missing bridge URL"}],
             )
-        if self.config.token_env and not self._token(payload):
+        if (self.config.token_env or requested_alias) and not self._token(payload):
             return self._failure(
                 tool="equipment.pyautogui",
                 mode="live",
                 status="connection_info_required",
                 failure_code="PYAUTOGUI_TOKEN_REQUIRED",
                 requires_connection_info=True,
-                message=f"Set {self.config.token_env} before live Windows bridge calls.",
+                message=("Pair the selected Windows worker before live calls." if requested_alias
+                         else f"Set {self.config.token_env} before live Windows bridge calls."),
                 step_trace=[{"step": "PRECHECK", "status": "blocked", "detail": "missing bridge token"}],
             )
         return None
@@ -1683,7 +1716,9 @@ class WindowsPyAutoGUIBridge(BaseBridge):
                     "failure_code": None,
                 }
             program_type = str(programs[program_id].get("program_type") or "")
-            if program_type.startswith("utm_") or program_id.startswith("utm_"):
+            # Published Skill segments may carry the instrument prefix even when they only position a jig.
+            registered_macro = programs[program_id].get("schema") == "atr.pyautogui_program.v1" and program_type == "macro"
+            if program_type.startswith("utm_") or (program_id.startswith("utm_") and not registered_macro):
                 return self._run_simulated_utm_protocol(
                     payload=payload,
                     sequence_id=sequence_id,
@@ -2116,10 +2151,11 @@ class WindowsPyAutoGUIBridge(BaseBridge):
         *, timeout_sec: float | None = None
     ) -> dict[str, Any]:
         started = time.perf_counter()
+        transport = self._request_transport(connection_payload)
         try:
             with httpx.Client(timeout=self.config.request_timeout_sec if timeout_sec is None else timeout_sec) as client:
                 response = client.get(
-                    self._url(path, connection_payload), headers=self._headers(connection_payload)
+                    transport._url(path), headers=transport._headers()
                 )
                 response.raise_for_status()
                 data = response.json()
@@ -2142,7 +2178,7 @@ class WindowsPyAutoGUIBridge(BaseBridge):
                 message=f"Windows PyAutoGUI bridge unreachable: {exc.__class__.__name__}",
                 step_trace=[{"step": "CONNECT", "status": "failed", "detail": exc.__class__.__name__}],
             )
-        return self._normalize_live_response(
+        return transport._normalize_live_response(
             tool,
             data,
             latency_ms=(time.perf_counter() - started) * 1000.0,
@@ -2157,11 +2193,14 @@ class WindowsPyAutoGUIBridge(BaseBridge):
         connection_payload: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         started = time.perf_counter()
+        # The execute receipt and its artifact IDs belong to this exact connection,
+        # even if an operator edits a saved alias before the POST returns.
+        transport = self._request_transport(connection_payload)
         try:
             with httpx.Client(timeout=self._live_post_timeout(path, payload)) as client:
                 response = client.post(
-                    self._url(path, connection_payload),
-                    headers=self._headers(connection_payload),
+                    transport._url(path),
+                    headers=transport._headers(),
                     json=payload,
                 )
                 response.raise_for_status()
@@ -2222,14 +2261,14 @@ class WindowsPyAutoGUIBridge(BaseBridge):
                 message=f"Windows PyAutoGUI bridge unreachable: {exc.__class__.__name__}",
                 step_trace=[{"step": "CONNECT", "status": "failed", "detail": exc.__class__.__name__}],
             )
-        normalized = self._normalize_live_response(
+        normalized = transport._normalize_live_response(
             tool,
             data,
             latency_ms=(time.perf_counter() - started) * 1000.0,
             connection_payload=connection_payload,
         )
         if normalized.get("output_artifacts"):
-            normalized = self._pull_live_artifacts(normalized)
+            normalized = transport._pull_live_artifacts(normalized)
         return normalized
 
     def _live_post_timeout(self, path: str, payload: dict[str, Any]) -> float | httpx.Timeout:
@@ -2273,6 +2312,7 @@ class WindowsPyAutoGUIBridge(BaseBridge):
         if not artifacts:
             return response
         run_id = str(response.get("run_id") or response.get("sequence_id") or "live")
+        worker_dir = hashlib.sha256(self._bridge_url().encode()).hexdigest()[:20]
         pulled: list[dict[str, Any]] = []
         ledger: dict[str, Any] = {
             "status": "pending",
@@ -2346,6 +2386,7 @@ class WindowsPyAutoGUIBridge(BaseBridge):
                 local_dir = self.config.artifact_dir / run_id / "locators"
             else:
                 local_dir = self.config.artifact_dir / run_id / "artifacts"
+            local_dir = local_dir / worker_dir
             local_dir.mkdir(parents=True, exist_ok=True)
             local_path = local_dir / safe_name
             local_path.write_bytes(content_bytes)
@@ -2462,8 +2503,8 @@ class WindowsPyAutoGUIBridge(BaseBridge):
         response.setdefault("step_trace", [])
         response.setdefault("failure_code", None if response.get("ok") else "PYAUTOGUI_BRIDGE_ERROR")
         bridge_url = self._bridge_url(connection_payload)
-        response.setdefault("bridge_url", bridge_url)
-        response.setdefault("bridge_host", self._bridge_host(bridge_url))
+        response["bridge_url"] = bridge_url
+        response["bridge_host"] = self._bridge_host(bridge_url)
         if latency_ms is not None:
             response.setdefault("client_latency_ms", round(float(latency_ms), 2))
         return response
@@ -2572,17 +2613,12 @@ class WindowsPyAutoGUIBridge(BaseBridge):
         memory = self.load_connection_memory()
         requested = self._requested_candidate_id(payload)
         _, selected = self._candidate_for_payload(memory, payload)
-        paired_key = str(
-            selected.get("internal_key")
-            or selected.get("token")
-            or memory.get("internal_key")
-            or memory.get("token")
-            or ""
-        ).strip()
-        if paired_key:
-            return paired_key
+        paired_key = str(selected.get("internal_key") or selected.get("token") or "").strip()
         if requested:
-            return ""
+            return paired_key
+        env_url = os.getenv(self.config.bridge_url_env, "").strip().rstrip("/")
+        if paired_key and (not env_url or env_url == str(selected.get("bridge_url") or "").strip().rstrip("/")):
+            return paired_key
         return os.getenv(self.config.token_env, "").strip() if self.config.token_env else ""
 
     @staticmethod
@@ -2812,7 +2848,8 @@ class WindowsPyAutoGUIBridge(BaseBridge):
         return str(program_id or "").startswith("utm_")
 
     def _public_payload(self, payload: dict[str, Any]) -> dict[str, Any]:
-        return {key: value for key, value in payload.items() if not key.startswith("_")}
+        return {key: value for key, value in payload.items()
+                if not key.startswith("_") and key.lower().replace("-", "_") not in _TRANSPORT_SECRETS}
 
     def _simulated_screen(self) -> dict[str, int]:
         return {

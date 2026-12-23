@@ -14,8 +14,8 @@ summary: Offline validation of loop-scoped evidence preservation and known unrel
 evidence_date: 2026-09-06
 method: Pytest with temporary artifact roots and non-actuating fixtures, Node rendering tests, source review, and documentation validation.
 related_docs:
-  - docs/runtime/loop_artifact_archiving.md
-  - docs/standards/documentation_standard.md
+  - system/runtime/loop_artifact_archiving.md
+  - system/standards/documentation_standard.md
 supersedes: []
 ---
 

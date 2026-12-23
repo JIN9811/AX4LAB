@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import hashlib
 import importlib.util
+import json
 from pathlib import Path
 from textwrap import dedent
 
+import pytest
 import yaml
 
 
@@ -220,27 +223,28 @@ TEST_DEVICE_BRIDGE_SECTIONS = (
 TEST_DEVICE_BRIDGE_SOURCE_CONTRACTS = {
     "printer_fleet": (
         ("runtime/mcp_tools/printer_tools.py", 'registry.register("printer.prepare"'),
-        ("runtime/app/main.py", '@app.get("/api/printer/fleet")'),
+        ("runtime/app/routes/printer_fleet.py", '@app.get("/api/printer/fleet")'),
     ),
     "bambu_x2d": (
         ("runtime/device_bridges/printer_fleet/bridge.py", "class PrinterDeviceBridgeManager:"),
-        ("runtime/app/main.py", '@app.post("/api/printer/bambu-prestart-check")'),
+        ("runtime/app/routes/printer_slicing.py", '@app.post("/api/printer/bambu-prestart-check")'),
     ),
     "prusa_mk4s": (
         ("runtime/device_bridges/printer_fleet/providers/prusa.py", "class PrinterAgenticWorkflow:"),
-        ("runtime/mcp_tools/printer_tools.py", 'selected_provider(normalized) == "prusa_mk4s"'),
+        ("runtime/device_bridges/printer_fleet/providers/prusa.py", "class PrusaBridge(BaseBridge):"),
     ),
     "lerobot": (
         ("runtime/device_bridges/lerobot/tools.py", 'registry.register("lerobot.rollout.start"'),
-        ("runtime/app/main.py", '@app.post("/api/lerobot/rollout/start")'),
+        ("runtime/app/routes/lerobot.py", '@app.post("/api/lerobot/rollout/start")'),
     ),
     "windows_pyautogui": (
-        ("runtime/device_bridges/windows_pyautogui/tools.py", 'registry.register("equipment.pyautogui.run"'),
-        ("runtime/app/main.py", '@app.post("/api/equipment/windows/run-program")'),
+        ("runtime/device_bridges/windows_pyautogui/tools.py", 'queued_methods = {"run", "capture_locator"}'),
+        ("runtime/device_bridges/windows_pyautogui/tools.py", 'registry.register(f"equipment.pyautogui.{name}", worker_handler(name)'),
+        ("runtime/app/routes/windows_bridge.py", '@app.post("/api/equipment/windows/run-program")'),
     ),
     "utm_vision": (
         ("runtime/device_bridges/camera_vision/utm_runtime_bridge.py", "class UTMRuntimeProcessManager:"),
-        ("runtime/app/main.py", '@app.get("/api/equipment/utm-runtime/status")'),
+        ("runtime/app/routes/utm_camera.py", '@app.get("/api/equipment/utm-runtime/status")'),
     ),
     "base_simulator": (
         ("runtime/device_bridges/base_bridge.py", "class BaseBridge(ABC):"),
@@ -252,10 +256,13 @@ TEST_DEVICE_BRIDGE_SOURCE_CONTRACTS = {
 def test_windows_pyautogui_source_contract_tracks_canonical_module() -> None:
     module = _load_validator()
 
-    assert module.DEVICE_BRIDGE_SOURCE_CONTRACTS["windows_pyautogui"][0] == (
-        "runtime/device_bridges/windows_pyautogui/tools.py",
-        'registry.register("equipment.pyautogui.run"',
-    )
+    path = "runtime/device_bridges/windows_pyautogui/tools.py"
+    contracts = module.DEVICE_BRIDGE_SOURCE_CONTRACTS["windows_pyautogui"]
+    assert contracts == TEST_DEVICE_BRIDGE_SOURCE_CONTRACTS["windows_pyautogui"]
+    assert contracts[0][0] == path
+    root = Path(__file__).resolve().parents[3]
+    for source, token in contracts:
+        assert token in (root / source).read_text(encoding="utf-8"), (source, token)
 
 TEST_RUNTIME_IDE_SECTIONS = (
     "Summary",
@@ -287,16 +294,16 @@ TEST_RUNTIME_IDE_FIGURES = (
 )
 
 TEST_RUNTIME_IDE_SOURCE_CONTRACTS = (
-    ("runtime/app/main.py", '@app.get("/ide", response_class=HTMLResponse)'),
-    ("runtime/app/main.py", '@app.put("/api/graphs/{graph_id}")'),
-    ("runtime/app/main.py", '@app.post("/api/graphs/{graph_id}/dry-run")'),
-    ("runtime/app/main.py", '@app.post("/api/graphs/{graph_id}/run")'),
+    ("runtime/app/routes/pages.py", '@app.get("/ide", response_class=HTMLResponse)'),
+    ("runtime/app/routes/graph_editing.py", '@app.put("/api/graphs/{graph_id}")'),
+    ("runtime/app/routes/graph_editing.py", '@app.post("/api/graphs/{graph_id}/dry-run")'),
+    ("runtime/app/routes/graph_editing.py", '@app.post("/api/graphs/{graph_id}/run")'),
     (
-        "runtime/app/main.py",
+        "runtime/app/routes/run_records.py",
         '@app.post("/api/runs/{run_id}/approvals/{approval_id}/resolve")',
     ),
     (
-        "runtime/app/main.py",
+        "runtime/app/routes/run_records.py",
         '@app.get("/api/runs/{run_id}/artifact-file/{artifact_path:path}")',
     ),
     ("runtime/web/templates/runtime_ide.html", 'id="ide-run-live-confirm"'),
@@ -367,6 +374,8 @@ def _write_agent_reference(
 
 
 def _write_device_bridge_reference(root: Path, bridge_id: str) -> Path:
+    if not (root / "runtime/app/main.py").exists():
+        _write(root, "runtime/app/main.py", "# Application entry point\n")
     for source_path, token in TEST_DEVICE_BRIDGE_SOURCE_CONTRACTS[bridge_id]:
         path = root / source_path
         existing = path.read_text(encoding="utf-8") if path.is_file() else ""
@@ -390,6 +399,8 @@ def _write_device_bridge_reference(root: Path, bridge_id: str) -> Path:
 
 
 def _write_runtime_ide_reference(root: Path) -> Path:
+    if not (root / "runtime/app/main.py").exists():
+        _write(root, "runtime/app/main.py", "# Application entry point\n")
     for source_path, token in TEST_RUNTIME_IDE_SOURCE_CONTRACTS:
         path = root / source_path
         existing = path.read_text(encoding="utf-8") if path.is_file() else ""
@@ -423,6 +434,127 @@ def _load_validator():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def _receipt_identity(content: str) -> dict[str, str | int]:
+    data = content.encode("utf-8")
+    return {"sha256": hashlib.sha256(data).hexdigest(), "size": len(data), "mode": "100644"}
+
+
+def _write_layout_inventory(root: Path, inventory: dict) -> Path:
+    return _write(root, "system/maintenance/repository_layout_manifest.json", json.dumps(inventory))
+
+
+@pytest.mark.parametrize("earlier_phase", [
+    "public_release", "ax4lab_naming", "latest_main_integration", "historical_documents",
+])
+def test_source_maintenance_receipt_supersedes_earlier_document_receipts(
+    tmp_path: Path, earlier_phase: str,
+) -> None:
+    module = _load_validator()
+    path = "docs/current.md"
+    earlier = _receipt_identity(VALID_INDEX + "\nFrozen content.\n")
+    current = VALID_INDEX + "\nEdited content.\n"
+    document = _write(tmp_path, path, current)
+    inventory = {
+        "entries": {path: {"destination": path, "disposition": "keep"}},
+        "source_maintenance": {
+            "base_revision": "b" * 40,
+            "files": {path: {"previous_identity": earlier, "current_identity": _receipt_identity(current)}},
+        },
+    }
+    old_receipt = {"previous_identity": _receipt_identity(VALID_INDEX), "current_identity": earlier}
+    if earlier_phase == "latest_main_integration":
+        inventory[earlier_phase] = {
+            "source_base": "1" * 40, "source_revision": "2" * 40, "destination_base": "3" * 40,
+            "records": [dict(old_receipt, old_path=path, new_path=path,
+                             previous_destination=path, destination=path, status="M")],
+        }
+    elif earlier_phase == "historical_documents":
+        inventory["move_revision"] = "a" * 40
+        inventory[earlier_phase] = {path: {
+            "original_path": path, "revision": "a" * 40, "sha256": earlier["sha256"],
+            "reason": "Retain reviewed evidence bytes", "references": [],
+        }}
+    else:
+        inventory[earlier_phase] = {"base_revision": "a" * 40, "files": {path: old_receipt}}
+    proof = _write_layout_inventory(tmp_path, inventory)
+    original_proof = proof.read_bytes()
+
+    assert module.validate_document(document, tmp_path) == []
+    assert proof.read_bytes() == original_proof
+    assert document.read_text(encoding="utf-8") == current
+
+
+@pytest.mark.parametrize("omitted", [False, True], ids=["stale-bytes", "omitted-source"])
+def test_source_maintenance_receipt_rejects_older_document_on_disk(
+    tmp_path: Path, omitted: bool,
+) -> None:
+    module = _load_validator()
+    path = "docs/current.md"
+    previous = VALID_INDEX + "\nFrozen content.\n"
+    earlier = _receipt_identity(previous)
+    document = _write(tmp_path, path, previous)
+    _write_layout_inventory(tmp_path, {
+        "entries": {path: {"destination": path, "disposition": "keep"}},
+        "public_release": {
+            "base_revision": "a" * 40,
+            "files": {path: {"previous_identity": None, "current_identity": earlier}},
+        },
+        "source_maintenance": {
+            "base_revision": "b" * 40,
+            "files": {path: {"previous_identity": earlier, "current_identity": (
+                None if omitted else _receipt_identity(VALID_INDEX + "\nEdited content.\n")
+            )}},
+        },
+    })
+
+    errors = module.validate_document(document, tmp_path)
+
+    assert len(errors) == 1
+    expected = "omitted source still exists" if omitted else "bytes/mode differ"
+    assert errors[0].startswith(f"{path}: Source maintenance")
+    assert expected in errors[0]
+
+
+def test_unrelated_source_maintenance_preserves_historical_evidence_checks(tmp_path: Path) -> None:
+    module = _load_validator()
+    original = "old/report.md"
+    path = "docs/archive/report.md"
+    content = VALID_INDEX + "\n[Reviewed source](source.md)\n"
+    document = _write(tmp_path, path, content)
+    _write(tmp_path, "docs/source.md", VALID_INDEX)
+    _write(tmp_path, "docs/current.md", VALID_INDEX)
+    identity = _receipt_identity(content)
+    proof = _write_layout_inventory(tmp_path, {
+        "entries": {
+            original: {"destination": path, "disposition": "move", "sha256": identity["sha256"]},
+            "old/source.md": {"destination": "docs/source.md", "disposition": "move"},
+        },
+        "move_revision": "a" * 40,
+        "historical_documents": {original: {
+            "original_path": original,
+            "revision": "a" * 40,
+            "reason": "Retain reviewed evidence bytes",
+            "sha256": identity["sha256"],
+            "references": [{"reference": "source.md", "base": "document",
+                            "original_target": "old/source.md", "current_target": "docs/source.md"}],
+        }},
+        "source_maintenance": {
+            "base_revision": "b" * 40,
+            "files": {"docs/current.md": {"previous_identity": None, "current_identity": _receipt_identity(VALID_INDEX)}},
+        },
+    })
+    original_proof = proof.read_bytes()
+
+    assert module.validate_document(document, tmp_path) == []
+    assert document.read_text(encoding="utf-8") == content
+
+    document.write_text(content + "\nUnreviewed edit.\n", encoding="utf-8")
+
+    errors = module.validate_document(document, tmp_path)
+    assert any("Historical bytes/provenance" in error for error in errors)
+    assert proof.read_bytes() == original_proof
 
 
 def test_split_front_matter_returns_metadata_and_body() -> None:
@@ -634,6 +766,26 @@ def test_manifest_accepts_root_readme_links_for_all_canonical_agents(
     manifest = _write_manifest(tmp_path, documents)
 
     assert module.validate_manifest(tmp_path, manifest) == []
+
+
+def test_retired_printer_reference_still_requires_current_registration_evidence(tmp_path: Path) -> None:
+    module = _load_validator()
+    doc = _write_device_bridge_reference(tmp_path, "prusa_mk4s")
+    source = tmp_path / TEST_DEVICE_BRIDGE_SOURCE_CONTRACTS["prusa_mk4s"][0][0]
+    source.unlink()
+    assert any("providers/prusa.py" in e for e in module.validate_document(doc, tmp_path))
+    doc.write_text(doc.read_text().replace("status: active", "status: active\nprovider_status: retired"))
+    assert any("instances.py" in e for e in module.validate_document(doc, tmp_path))
+    registry = _write(tmp_path, "runtime/device_bridges/printer_fleet/instances.py",
+                      'LAN = "bambu_lan_v1"\ndef adapter_for(protocol: str) -> type:\n'
+                      '    if protocol != LAN:\n        raise ValueError("Unregistered printer protocol")\n'
+                      '    return BambuConnectionMemory\n')
+    assert module.validate_document(doc, tmp_path) == []
+    source.write_text("# present but broken")
+    assert any("providers/prusa.py" in e for e in module.validate_document(doc, tmp_path))
+    source.unlink()
+    registry.write_text("def adapter_for(protocol): return None")
+    assert any("instances.py" in e for e in module.validate_document(doc, tmp_path))
 
 
 def test_device_bridge_reference_requires_all_sections_in_order(tmp_path: Path) -> None:
@@ -853,8 +1005,9 @@ def test_runtime_ide_reference_detects_high_consequence_source_drift(
 ) -> None:
     module = _load_validator()
     document = _write_runtime_ide_reference(tmp_path)
-    source = tmp_path / "runtime/app/main.py"
-    source.write_text("# graph run and gate routes removed\n", encoding="utf-8")
+    for module_name in ("graph_editing", "run_records"):
+        source = tmp_path / f"runtime/app/routes/{module_name}.py"
+        source.write_text("# graph run and gate routes removed\n", encoding="utf-8")
 
     errors = module.validate_document(document, tmp_path)
 

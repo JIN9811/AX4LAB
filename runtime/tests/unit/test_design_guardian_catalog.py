@@ -27,6 +27,12 @@ def bcc(tmp_path_factory):
             "geometry_receipt": result["geometry_receipt"], "geometry_result": result}
 
 
+def test_default_guardian_does_not_reject_or_warn_on_print_duration(bcc):
+    for estimate in (115, 242, 430):
+        result = GuardianAgent()._validate_design_spec(dict(bcc, expected_print_time_min=estimate), [])
+        assert result["status"] == "pass", result
+
+
 def test_final_bcc_needs_no_flat_wall_or_cell(bcc):
     assert "wall_thickness_mm" not in bcc and "cell_size_mm" not in bcc
     validation = GuardianAgent()._validate_design_spec(bcc, [])

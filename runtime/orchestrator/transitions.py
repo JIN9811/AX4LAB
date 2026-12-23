@@ -75,7 +75,7 @@ ordered_stages: list[Stage] = _ordered_stages_from_config(_graph_config())
 
 def default_next_stage(
     current: Stage,
-    guardian_decision: str = "continue",
+    guardian_decision: str | None = None,
     *,
     graph_config_path: str | Path | None = None,
 ) -> Stage:

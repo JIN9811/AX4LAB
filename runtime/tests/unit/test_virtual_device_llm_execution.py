@@ -157,10 +157,10 @@ def test_virtual_screenshot_invalidates_success_before_early_validation_failure(
 def test_csv_analysis_without_optional_fem_contour_does_not_fail_publication(tmp_path, contour):
     from app.controller import MainController
     from types import SimpleNamespace
-    from pathlib import Path
+    import json
     controller = MainController.__new__(MainController)
-    controller._state = SimpleNamespace(run_id="virtual-csv")
-    controller._deps = SimpleNamespace(run_root=tmp_path)
+    controller._logger_bundle = SimpleNamespace(run_dir=tmp_path / "runs/virtual-csv")
+    controller._deps = SimpleNamespace(paths=SimpleNamespace(repository_root=tmp_path))
     artifacts = {}
     if contour == "valid":
         source = tmp_path / "source.svg"
@@ -168,12 +168,18 @@ def test_csv_analysis_without_optional_fem_contour_does_not_fail_publication(tmp
         artifacts["contour_svg_path"] = str(source)
     elif contour is not None:
         artifacts["contour_svg_path"] = contour
-    result = controller._write_planning_fem_artifacts({"specimen_id": "s1"}, {"analysis": {"cae_result": {"artifacts": artifacts}}})
+    result = {"analysis": {"cae_result": {"artifacts": artifacts}}}
+    records = controller._register_workspace_artifacts(workspace="analysis", tool="utm.analysis", result=result)
+    assert not any(record.get("error") for record in records)
+    root = controller._logger_bundle.run_dir
+    assert records[0]["key"] == "workspace.result"
+    assert json.loads((root / records[0]["path"]).read_text()) == result
     if contour == "valid":
-        assert Path(result["contour_svg_path"]).read_text() == source.read_text()
-        assert result["report_path"] == ""
+        assert len(records) == 2 and records[1]["copied"] is True
+        assert records[1]["key"] == "result.analysis.cae_result.artifacts.contour_svg_path"
+        assert (root / records[1]["path"]).read_text() == source.read_text()
     else:
-        assert result == {}
+        assert len(records) == 1
 
 
 @pytest.mark.asyncio
@@ -243,8 +249,10 @@ async def test_virtual_vision_reviews_existing_synthetic_capture_pair(tmp_path, 
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("valid_dataset", [True, False])
-async def test_resolved_virtual_clearance_runs_replay_and_visual_decisions_or_blocks(tmp_path, valid_dataset):
+@pytest.mark.parametrize("scenario", [
+    "valid", "missing", "changed", "zero_frames", "actuated", "changed_on_capture", "changed_on_review",
+])
+async def test_resolved_virtual_clearance_runs_replay_and_visual_decisions_or_blocks(tmp_path, monkeypatch, scenario):
     import json
     from types import SimpleNamespace
     from tests.unit.test_utm_clear_cycle import state_with_placement, equipment_data
@@ -257,7 +265,8 @@ async def test_resolved_virtual_clearance_runs_replay_and_visual_decisions_or_bl
     state.mode = Mode.TEST
     virtualize(state, tmp_path)
     state.current_experiment_spec.update(lerobot_dataset_root=str(tmp_path), lerobot_profile_id="robotis_omx_ai")
-    if valid_dataset: dataset_at(tmp_path / "jin/utm_clear")
+    if scenario != "missing":
+        dataset_at(tmp_path / "jin/utm_clear")
     tools = _tools(tmp_path)
     register_camera_tools(tools)
     calls = []
@@ -265,6 +274,8 @@ async def test_resolved_virtual_clearance_runs_replay_and_visual_decisions_or_bl
         context = json.loads(prompt.split("\nCONTEXT:\n")[1])
         calls.append((task_type, bool(kw.get("images"))))
         if task_type == "vision_observation":
+            if scenario == "changed_on_review":
+                state.current_experiment_spec["test_printer_transport"] = "real"
             tool, arguments = "accept_visual_evidence", {"contract_id": context["contract_id"]}
         else:
             tool = "accept_task_result" if kw.get("images") else "lerobot.replay.start"
@@ -277,14 +288,51 @@ async def test_resolved_virtual_clearance_runs_replay_and_visual_decisions_or_bl
     cycle.merge_utm_clear_cycle(state, Stage.EQUIPMENT, equipment_data(state))
     result = await cycle.run_clear_manipulation(state, ctx, spec=state.current_experiment_spec)
     assert calls
-    if not valid_dataset:
+    if scenario == "missing":
         assert not result.success
         assert cycle.current_clear(state)["state"] == "error"
         assert not cycle.current_clear(state).get("visual_clearance_confirmed")
         return
     assert result.success, result.data
+    record = cycle.current_clear(state)
+    assert record["runtime_mode"] == "test" and record["virtual_replay"] is True
+    assert record["simulated"] is True and record["actuation_performed"] is False
+    bridge = tools.resource("lerobot.bridge")
+    session = bridge._sessions[record["session_id"]]
+    assert session["status"] == "COMPLETED"
+    if scenario == "changed":
+        state.current_experiment_spec["test_printer_transport"] = "real"
+    elif scenario == "zero_frames":
+        session["simulated_replay"]["frames_replayed"] = 0
+    elif scenario == "actuated":
+        session["simulated_replay"]["actuation_performed"] = True
+    seen = []
+    original = tools.call
+    def checked(name, payload):
+        seen.append(name)
+        assert payload["runtime_mode"] == "test"
+        if name == "vision.utm_specimen_presence.capture":
+            assert payload["virtual_bridge_simulation"] and not payload["auto_start_runtime"]
+            if scenario == "changed_on_capture":
+                state.current_experiment_spec["test_printer_transport"] = "real"
+        return original(name, payload)
+    monkeypatch.setattr(tools, "call", checked)
     result = await cycle.run_clear_vision(state, ctx, artifact_dir=tmp_path / "clear")
+    if scenario != "valid":
+        assert not result.success and record["state"] == "error"
+        if scenario.startswith("changed_on_"):
+            assert record["failure_code"] == "UTM_CLEAR_SIMULATION_SCOPE_CHANGED"
+        else:
+            assert "vision.utm_specimen_presence.capture" not in seen
+        assert not record.get("visual_clearance_confirmed")
+        return
     assert result.success and cycle.current_clear(state)["success"] is True, result.data
+    assert record["replay_evidence"]["frames_replayed"] > 0
+    cycle.merge_utm_clear_cycle(state, Stage.VISION, result.data)
+    assert not cycle.motion_verified(state, record)
+    assert "simulated" in result.summary.lower()
+    assert "simulated" in state.agent_status["manipulation_agent"].last_result.lower()
+    assert seen == ["lerobot.replay.status", "vision.utm_specimen_presence.capture"]
     assert ("vision_observation", True) in calls
     assert result.data["utm_verification_2"]["record"]["evidence"]["virtualized"]
 

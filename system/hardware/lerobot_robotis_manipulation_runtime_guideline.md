@@ -501,7 +501,7 @@ At the proposal baseline, tool event handling accepted only:
 - `printer.prepare`
 - `equipment.pyautogui.run`
 
-The proposed `lerobot.*` support is now implemented in `app/controller.py`, which
+The proposed `lerobot.*` support is implemented in `app/control/events.py`, which
 maps these events to `manipulation_ai` and `planning_lerobot_step`.
 
 Recommended role/message mapping:

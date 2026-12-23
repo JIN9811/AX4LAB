@@ -36,28 +36,32 @@ def begin_intervention(
     capture: dict[str, Any],
     now: datetime,
     automatic_recovery: bool = False,
-    timeout_seconds: int = 300,
+    timeout_seconds: int | None = 300,
     rollout_session_id: str = "",
 ) -> dict[str, Any]:
     checkpoint = _validate_checkpoint(checkpoint)
     previous = _stored_record(metadata)
+    if (previous.get("run_id") not in (None, "", run_id)
+            or previous.get("checkpoint") != checkpoint
+            or (rollout_session_id and previous.get("rollout_session_id") not in (None, "", rollout_session_id))):
+        previous = {}
     same_utm_recovery = bool(
         automatic_recovery
         and checkpoint == "utm_post_place"
         and previous.get("checkpoint") == checkpoint
         and previous.get("status") == "retrying"
         and previous.get("retry_started_at")
-        and previous.get("retry_deadline_at")
+        and (timeout_seconds is None or previous.get("retry_deadline_at"))
     )
     if same_utm_recovery:
         retry_started_at = str(previous["retry_started_at"])
-        retry_deadline_at = str(previous["retry_deadline_at"])
+        retry_deadline_at = "" if timeout_seconds is None else str(previous["retry_deadline_at"])
         retry_count = int(previous.get("retry_count") or 0) + 1
     else:
         retry_started_at = now.isoformat() if automatic_recovery else ""
         retry_deadline_at = (
             (now + timedelta(seconds=max(1, int(timeout_seconds)))).isoformat()
-            if automatic_recovery
+            if automatic_recovery and timeout_seconds is not None
             else ""
         )
         retry_count = 0
@@ -190,8 +194,10 @@ def intervention_deadline_expired(record: dict[str, Any], *, now: datetime) -> b
     return now >= deadline
 
 
-def active_intervention(metadata: dict[str, Any]) -> dict[str, Any]:
+def active_intervention(metadata: dict[str, Any], *, run_id: str = "") -> dict[str, Any]:
     record = _stored_record(metadata)
+    if run_id and record.get("run_id") not in (None, "", run_id):
+        return {}
     if record.get("status") not in ACTIVE_STATUSES:
         return {}
     return deepcopy(record)

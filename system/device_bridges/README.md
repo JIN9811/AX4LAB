@@ -88,18 +88,20 @@ tasks; simulators return labeled test responses. API success alone is not task c
 
 ## Bridge Catalog
 
-The seven core references describe operational capabilities, not seven Python
-classes or seven identical entries in `/api/bridges`.
+The six core references describe operational capabilities, not six Python
+classes or six identical entries in `/api/bridges`.
 
 | Reference | Capability | Owning consumer | Connection / execution |
 |---|---|---|---|
 | [Printer Fleet](printer_fleet_bridge.md) | Provider selection and preparation | Specimen | Shared tool → selected printer provider |
 | [Bambu X2D](bambu_x2d_bridge.md) | Slicing, printer control and ejection artifacts | Specimen through Printer Fleet | Slicer process, MQTT TLS, FTPS and video |
-| [Prusa MK4S](prusa_mk4s_bridge.md) | Printer preparation and provider execution | Specimen through Printer Fleet | PrusaSlicer and PrusaLink HTTP |
-| [LeRobot](lerobot_bridge.md) | Policy rollout, replay, teleoperation and ActiveCam | Manipulation / Vision | Managed processes, serial, camera and optional sidecars |
+| [Manipulation Bridge](lerobot_bridge.md) | RS saved tasks and MTC routes, LeRobot rollout, replay, teleoperation and ActiveCam | Manipulation / Vision | Review the task and target or the policy and session, then inspect the execution receipt |
+| [Serial Communication](../../docs/gui/serial_communication.md) | CAS weighing and passive QM100T readings | Serial bridge and the requesting task | One identified port and profile, timestamped frames and specimen-bound weighing evidence |
 | [Windows PyAutoGUI](windows_pyautogui_bridge.md) | Stored desktop workflows and data acquisition | Equipment | Token-gated HTTP to the selected Windows or Local worker |
 | [UTM Vision](utm_vision_bridge.md) | Test-area observation and verification evidence | Vision | Camera/ROS streams, calibration and pose services |
 | [Base and Simulators](base_simulator_bridges.md) | Deterministic substitutes for non-hardware checks | Test harness / configured agents | In-process simulated responses |
+
+For a new study, [register the equipment](../../docs/gui/gui.md#register-devices) and check **Main → Experiment devices**. Verify the saved task, printer station, ActiveCam and worker against the selected workcell. [Virtual Lab](../../docs/gui/gui.md#virtual-lab) lets you inspect recorded station and measurement evidence without resubmitting a job.
 
 The [PLC operator guide](plc_safety_bridge.md) covers a separate Controller-owned
 supervisory transport. It is graph/workspace-visible but is not an additional
@@ -138,10 +140,7 @@ Current paths worth distinguishing:
 The current modularized fabrication slice declares a
 [Specimen Agent Package](../../runtime/packages/agents/specimen/package.yaml) referencing
 one [Printer Fleet module](../../runtime/device_bridges/printer_fleet/README.md).
-Its canonical Bambu and Prusa providers and separate requirements live under
-`device_bridges/printer_fleet/providers/`. The [Bambu](../../runtime/device_bridges/bambu/README.md)
-and [Prusa](../../runtime/device_bridges/prusa/README.md) directories document compatibility
-aliases, not separate installed bridge packages. Bridge source stays under
+The [Bambu](../../runtime/device_bridges/bambu/README.md) directory provides aliases for the LAN adapter in `device_bridges/printer_fleet/providers/`. Bridge source stays under
 `device_bridges/`, not inside the agent package; flat imports remain adapters.
 
 `GET /api/packages` describes installed ownership without hardware probes.
@@ -197,8 +196,7 @@ does not imply plug-and-play compatibility.
 | `test_only` | deterministic substitute; does not establish live compatibility |
 
 `camera_utm_bridge` is a shared visual/equipment evidence projection, not a
-separate implementation of all tools it lists. `prusa_bridge` is a legacy
-graph entry while Bambu is the checked-in default provider. PLC is a
+separate implementation of all tools it lists. PLC is a
 separate Controller service. Graph labels are not a current model/provider roster.
 
 </details>
@@ -215,13 +213,20 @@ overview is conceptual; owning references and source code provide detail.
 |---|---|
 | Printer Fleet | [Flow](assets/figures/printer_fleet_01_system_handoffs.svg) · [Execution](assets/figures/printer_fleet_02_execution_effect_boundary.svg) · [Connections](assets/figures/printer_fleet_03_api_connection_architecture.svg) |
 | Bambu Lab X2D | [Flow](assets/figures/bambu_x2d_01_system_handoffs.svg) · [Execution](assets/figures/bambu_x2d_02_execution_effect_boundary.svg) · [Connections](assets/figures/bambu_x2d_03_api_connection_architecture.svg) |
-| Prusa MK4S | [Flow](assets/figures/prusa_mk4s_01_system_handoffs.svg) · [Execution](assets/figures/prusa_mk4s_02_execution_effect_boundary.svg) · [Connections](assets/figures/prusa_mk4s_03_api_connection_architecture.svg) |
 | LeRobot | [Flow](assets/figures/lerobot_01_system_handoffs.svg) · [Execution](assets/figures/lerobot_02_execution_effect_boundary.svg) · [Connections](assets/figures/lerobot_03_api_connection_architecture.svg) |
 | Windows PyAutoGUI | [Flow](assets/figures/windows_pyautogui_01_system_handoffs.svg) · [Execution](assets/figures/windows_pyautogui_02_execution_effect_boundary.svg) · [Connections](assets/figures/windows_pyautogui_03_api_connection_architecture.svg) |
 | UTM Vision | [Flow](assets/figures/utm_vision_01_system_handoffs.svg) · [Execution](assets/figures/utm_vision_02_execution_effect_boundary.svg) · [Connections](assets/figures/utm_vision_03_api_connection_architecture.svg) |
 | Base and Simulators | [Flow](assets/figures/base_simulator_01_system_handoffs.svg) · [Execution](assets/figures/base_simulator_02_execution_effect_boundary.svg) · [Connections](assets/figures/base_simulator_03_api_connection_architecture.svg) |
 
 </details>
+
+### Legacy printer records
+
+Use the [Prusa MK4S reference](prusa_mk4s_bridge.md) to interpret archived jobs.
+The current lab uses Printer Fleet. A legacy diagram does not establish that
+a provider is installed. Check the registered providers in the target checkout.
+
+[Handoffs](assets/figures/prusa_mk4s_01_system_handoffs.svg) · [Execution](assets/figures/prusa_mk4s_02_execution_effect_boundary.svg) · [Connections](assets/figures/prusa_mk4s_03_api_connection_architecture.svg)
 
 ## Recommended Reading Paths
 
@@ -254,7 +259,6 @@ or scientific results. If code and a reference disagree, correct the reference.
 | Existing Guide | Canonical Reference | Continued use |
 |---|---|---|
 | [Bambu operation](../hardware/bambulab_x2d_device_bridge_runtime_guideline.md) | [Bambu X2D](bambu_x2d_bridge.md) | Setup, artifacts and supervised validation |
-| [Prusa workflow](../hardware/printer_agent_prusabridge_phase1_runtime_guideline.txt) | [Prusa MK4S](prusa_mk4s_bridge.md) | Phase-one workflow context |
 | [LeRobot operation](../hardware/lerobot_robotis_manipulation_runtime_guideline.md) | [LeRobot](lerobot_bridge.md) | ROBOTIS/LeRobot operating detail |
 | [Equipment operation](../hardware/windows_pyautogui_equipment_agent_guideline.md) | [Windows PyAutoGUI](windows_pyautogui_bridge.md) | Console, evidence and live operation |
 | [Windows setup](../hardware/windows_pyautogui_bridge_windows_setup.md) | [Windows PyAutoGUI](windows_pyautogui_bridge.md) | Installation procedure |
@@ -266,7 +270,7 @@ or scientific results. If code and a reference disagree, correct the reference.
 - graph classification: `graphs/configs/atr_closed_loop.yaml`;
 - tool/resource registration: `app/bootstrap.py` and `mcp_tools/*_tools.py`;
 - runtime behavior: owning `device_bridges/*.py` implementations;
-- API families: route declarations in `app/main.py`; deployed `/openapi.json` owns the instance schema;
+- API families: routing in `app/main.py`, domain handlers in `app/routes/`; deployed `/openapi.json` owns the instance schema;
 - configuration: `configs/devices.yaml` and `configs/lerobot.yaml`;
 - operator behavior: linked Guides and focused bridge/API tests.
 

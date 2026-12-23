@@ -1,0 +1,305 @@
+{
+  "capture_date": "2026-12-22",
+  "captured_at": "2026-12-22",
+  "source_commit": "d6df0507f3864c7381b235cff3c02dd382a7ff31",
+  "purpose": "Documentation of the AX4LAB user interface. No hardware or scientific validation.",
+  "viewport": {
+    "width": 1920,
+    "height": 1080,
+    "device_scale_factor": 1,
+    "full_page": false
+  },
+  "browser": "Chromium 153.0.8010.12 via Playwright 1.63.0, headless, en-US, reduced motion",
+  "capture_method": "Application routes in a network-isolated local browser. These are unedited viewport PNGs. Forms, dialogs and tabs show their UI state at the time of capture.",
+  "safety": {
+    "configuration_saved": false,
+    "experiments_started": false,
+    "robot_motion_started": false,
+    "printer_jobs_started": false,
+    "camera_captures_started": false,
+    "ros_commands_started": false,
+    "production_server_restarted": false,
+    "request_guard": "Only the private test server was reachable. Browser writes, desktop controls and device streams were blocked. The route allowlist included local queries, the experiment rehearsal and design preview.",
+    "privacy": "Credential fields were cleared. Private IP addresses, local paths and serial numbers were masked in the browser where detected. No saved values were edited."
+  },
+  "fixtures": {
+    "rehearsal": {
+      "description": "Before transfer, Peak force, height 20 mm, axis z. The local experiment rehearsal API returned six steps and 200 N on its provided synthetic curve."
+    },
+    "replay": {
+      "description": "A private RunReviewRecorder archive was reconstructed for this illustration from BO and Guardian input checkpoints in cycles 1, 2, 8, 12 and 20 of the retained simulation. It contains ten points. This is a read-only inspection, with no playback of equipment commands.",
+      "run_id": "20261222_180049_KST_planning_55d4daea",
+      "retained_points": [
+        {
+          "point": "000001",
+          "path": "runtime/loops/loop-000001/bo_agent/attempt-000001/input.json",
+          "sha256": "65c9a9f31cc48bc61c98f19e8e1b7ce6144c5623798442078c34ec59bbc1fee7",
+          "started_at": "2026-12-22T09:01:10.349177+00:00"
+        },
+        {
+          "point": "000002",
+          "path": "runtime/loops/loop-000001/guardian_agent/attempt-000001/input.json",
+          "sha256": "4540674341b76e28658bc140434d096246c1eaf7c6773bf84ad0a446effe561f",
+          "started_at": "2026-12-22T09:01:11.602006+00:00"
+        },
+        {
+          "point": "000003",
+          "path": "runtime/loops/loop-000002/bo_agent/attempt-000001/input.json",
+          "sha256": "34723e735b73789ae49e8406c5bbe2678d576ce505dddf113ff352ab2f8909a3",
+          "started_at": "2026-12-22T09:03:18.944581+00:00"
+        },
+        {
+          "point": "000004",
+          "path": "runtime/loops/loop-000002/guardian_agent/attempt-000001/input.json",
+          "sha256": "6a7e2c892b43e297fb19c6010ffb9387fc7a965ee670fcd466a7cbac3956bedd",
+          "started_at": "2026-12-22T09:03:19.682617+00:00"
+        },
+        {
+          "point": "000005",
+          "path": "runtime/loops/loop-000008/bo_agent/attempt-000001/input.json",
+          "sha256": "9631b58a340493ac9b1e4129496fe18ff6c9d974e6579961192296ee33c16ea4",
+          "started_at": "2026-12-22T09:08:16.709485+00:00"
+        },
+        {
+          "point": "000006",
+          "path": "runtime/loops/loop-000008/guardian_agent/attempt-000001/input.json",
+          "sha256": "1568ce49750cc23ed6bceedf5bc32c02526ad3f22064e40692f6f7734248c897",
+          "started_at": "2026-12-22T09:08:22.559385+00:00"
+        },
+        {
+          "point": "000007",
+          "path": "runtime/loops/loop-000012/bo_agent/attempt-000001/input.json",
+          "sha256": "bd89c516d3d0e4e274aa45227ecea57b200efd28cbdb699ea2a3d07e37a9a5e4",
+          "started_at": "2026-12-22T09:12:37.361940+00:00"
+        },
+        {
+          "point": "000008",
+          "path": "runtime/loops/loop-000012/guardian_agent/attempt-000001/input.json",
+          "sha256": "7bc7fc1d64afd7ffe22909a9220f468cfe10ae42a08d66d0a3dad8268ba1bdb3",
+          "started_at": "2026-12-22T09:12:41.650553+00:00"
+        },
+        {
+          "point": "000009",
+          "path": "runtime/loops/loop-000020/bo_agent/attempt-000001/input.json",
+          "sha256": "fc4362dbc5324e57c30949948fcf7be46935384762cde57d9ce2f3e45a0ec68d",
+          "started_at": "2026-12-22T09:28:39.211536+00:00"
+        },
+        {
+          "point": "000010",
+          "path": "runtime/loops/loop-000020/guardian_agent/attempt-000001/input.json",
+          "sha256": "2083cfd676b7b638b93fde163b57ef8d7d3b6852dbe430c98558fb4110a99709",
+          "started_at": "2026-12-22T09:28:46.630671+00:00"
+        }
+      ]
+    },
+    "workspace": {
+      "description": "Isolated application with packaged workspaces, simulated inference endpoints and no connected hardware. Device status is shown as reported. The Main and LLM Connections examples show the packaged API address with no key registered. The local model names and addresses are test fixtures, not connection instructions."
+    }
+  },
+  "reused_images": "../../../../gui/assets/screenshots/2026-12-22/capture_manifest.json",
+  "limitations": [
+    "Field values, device status and warnings reflect this test installation. They are examples, not recommended defaults or evidence of operation.",
+    "LeRobot had no physical backend. Grasp target status was unavailable and the optional dataset and mimic queries were blocked."
+  ],
+  "images": [
+    {
+      "file": "main-replay.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 261386,
+      "sha256": "d5bfa07519078cbb742d9a2405d9f0ed72e241cc52b294da16946c3a05ee2220",
+      "route": "/",
+      "view": "main-replay",
+      "section": "Main, Mode set to replay, session selected and Open recording available",
+      "fixture": "replay",
+      "replaces": "docs/tutorials/assets/screenshots/2026-09-29/main-replay.png",
+      "captured_at": "2026-12-22T21:12:52+09:00",
+      "replaces_sha256": "684cdac48a51428b3be312a96c59c4fa02273d5c292b04d901a855b4744f4579"
+    },
+    {
+      "file": "printer-connection.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 145634,
+      "sha256": "57dacbe5c2a7dce2acbe2ef19c1e645ca816c157d25ab1e1afae907f23a82533",
+      "route": "/printer",
+      "view": "printer-connection",
+      "section": "LAN connection and confirmation checks for the selected printer",
+      "fixture": "workspace",
+      "replaces": "docs/tutorials/assets/screenshots/2026-09-29/printer-connection.png",
+      "captured_at": "2026-12-22T21:09:54+09:00",
+      "replaces_sha256": "e1b514aaed3f687e359c58d6a4713549bd0fb62ae8fca81a93d0730274da1dea"
+    },
+    {
+      "file": "printer-defaults.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 128840,
+      "sha256": "2b25c611def61d9d2a91441d70aecaba0db5e281b01e825253ebd63b2c1be831",
+      "route": "/printer",
+      "view": "printer-defaults",
+      "section": "Print Defaults, specimen placement, nozzle and layer settings",
+      "fixture": "workspace",
+      "replaces": "docs/tutorials/assets/screenshots/2026-09-29/printer-defaults.png",
+      "captured_at": "2026-12-22T21:09:54+09:00",
+      "replaces_sha256": "f36f4dc8413fb81085a39087e706a6787baf6e6ff491bd30181015f1500e0574"
+    },
+    {
+      "file": "printer-ejection.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 151363,
+      "sha256": "17f639d6281c779690f315b2c8af3ebff5ad5db77fe0a3ef6111f953d20b5fda",
+      "route": "/printer",
+      "view": "printer-ejection",
+      "section": "Auto Ejection selected in Post-print action to reveal settings, without saving",
+      "fixture": "workspace",
+      "replaces": "docs/tutorials/assets/screenshots/2026-09-29/printer-ejection.png",
+      "captured_at": "2026-12-22T21:09:56+09:00",
+      "replaces_sha256": "11879177cfbe27a8202a7142ce5466a30c011774dde07057d96cede388187164"
+    },
+    {
+      "file": "printer-proof.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 163237,
+      "sha256": "6f2b423453aafda90feb0781241ac83e866b4cf0dd3cdb763259ea3aad26f038",
+      "route": "/printer",
+      "view": "printer-proof",
+      "section": "Physical Proof Package and completion audit controls, with no audit run",
+      "fixture": "workspace",
+      "replaces": "docs/tutorials/assets/screenshots/2026-09-29/printer-proof.png",
+      "captured_at": "2026-12-22T21:09:57+09:00",
+      "replaces_sha256": "dd2cb7c358f2e2aa4f286b8e82dc5f3e79fe802f358f539b5f81caf982180c90"
+    },
+    {
+      "file": "printer-start-options.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 146951,
+      "sha256": "b53ec44c0a5f4c7a35ac4878f28ef2abe3481d847f9cc9d0086b9855cedfb68a",
+      "route": "/printer",
+      "view": "printer-start-options",
+      "section": "Print Start & Early Layers followed by Test Specimen Defaults and Save Print Defaults",
+      "fixture": "workspace",
+      "replaces": "docs/tutorials/assets/screenshots/2026-09-29/printer-start-options.png",
+      "captured_at": "2026-12-22T21:09:55+09:00",
+      "replaces_sha256": "4822666e38226b671cd1a71ba9891623bdb9912bdcf19a7de9dd326456dcb0db"
+    },
+    {
+      "file": "profile-installed.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 281977,
+      "sha256": "6bdbe4a6864b896e9c35b1600d66150972f3f7377f74acc8ef78fe7a56e28df6",
+      "route": "/test-mode-settings",
+      "view": "profile-installed",
+      "section": "Installed Printer selected for inspection, with no profile saved",
+      "fixture": "workspace",
+      "replaces": "docs/tutorials/assets/screenshots/2026-09-29/profile-installed.png",
+      "captured_at": "2026-12-22T21:10:01+09:00",
+      "replaces_sha256": "e0822581c9acea0b4b47dd02340adf2583a6491d5b6f8f602e1a9b49e394b9d9"
+    },
+    {
+      "file": "profile-physical.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 277561,
+      "sha256": "849f5def52a27d3d0140dd77cb905fce38b872d96466a5e8ab16cd2158b95ab1",
+      "route": "/test-mode-settings",
+      "view": "profile-physical",
+      "section": "Physical Print selected for inspection, with no profile saved",
+      "fixture": "workspace",
+      "replaces": "docs/tutorials/assets/screenshots/2026-09-29/profile-physical.png",
+      "captured_at": "2026-12-22T21:10:02+09:00",
+      "replaces_sha256": "827a3642f1ce80f6a73a92d3dcc0dcc0d0da22fd4f79699a714cbbbedb7d7797"
+    },
+    {
+      "file": "rehearsal-1920.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 381474,
+      "sha256": "2d3f05ef66f88b53dd96eae45861ad69551893959d9e46aa5e7a7808eab8e63f",
+      "route": "/live?auto=0",
+      "view": "rehearsal-1920",
+      "section": "Experiment rehearsal with six simulated steps and a calculated 200 N peak force",
+      "fixture": "rehearsal",
+      "replaces": "docs/tutorials/assets/screenshots/2026-12-14/rehearsal-1920.png",
+      "captured_at": "2026-12-22T21:07:24+09:00",
+      "replaces_sha256": "b36fe0493dfe07cd00d1d2cafd77083d00f8fd3d9e8dd55ba979a37ee45d51b1",
+      "blocked_requests": [
+        "POST /api/ui/live-fullscreen"
+      ]
+    },
+    {
+      "file": "robot-devices.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 192628,
+      "sha256": "983314184ff05ea5b2233f1090038ef387f714139a7c49eec43981951a40c8ff",
+      "route": "/lerobot",
+      "view": "robot-devices",
+      "section": "Device Port Setup expanded with follower, leader and camera fields",
+      "fixture": "workspace",
+      "replaces": "docs/tutorials/assets/screenshots/2026-09-29/robot-devices.png",
+      "captured_at": "2026-12-22T21:10:13+09:00",
+      "replaces_sha256": "e75c0c5dd6856bd1a949e5fccb209e55d383c82dd069272f5cc22f02dc9795eb",
+      "blocked_requests": [
+        "POST /api/lerobot/dataset-manage/list",
+        "POST /api/lerobot/isaac-lab/mimic/status"
+      ],
+      "unavailable_requests": [
+        "503 /api/lerobot/b601/grasp-target"
+      ]
+    },
+    {
+      "file": "robot-recording.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 219565,
+      "sha256": "49b04192b9fe80e3693647c8d30084ca9bb6092ccc13fb2aa30d3b676a181763",
+      "route": "/lerobot",
+      "view": "robot-recording",
+      "section": "Recording settings with no episode started",
+      "fixture": "workspace",
+      "replaces": "docs/tutorials/assets/screenshots/2026-09-29/robot-recording.png",
+      "captured_at": "2026-12-22T21:10:15+09:00",
+      "replaces_sha256": "638ed140da10d4a03478feb20fa0627a5286b7c9a5ab64227dcf9ac49421fe5a",
+      "blocked_requests": [
+        "POST /api/lerobot/dataset-manage/list",
+        "POST /api/lerobot/isaac-lab/mimic/status"
+      ],
+      "unavailable_requests": [
+        "503 /api/lerobot/b601/grasp-target"
+      ]
+    },
+    {
+      "file": "vision-frame.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 138534,
+      "sha256": "f269ffdf0907bbcdc302215cb7316c3ac3093e212f581d262dc6537b9ff9d420",
+      "route": "/device-bridge/vision-utm",
+      "view": "vision-frame",
+      "section": "Camera Profile, Live Frame Evidence and ROS graph area, with no frame requested",
+      "fixture": "workspace",
+      "replaces": "docs/tutorials/assets/screenshots/2026-09-29/vision-frame.png",
+      "captured_at": "2026-12-22T21:10:06+09:00",
+      "replaces_sha256": "8367b76b26f1e0ac7911fccb46792134ef65039e65d9512dd0c89cf65428185d"
+    },
+    {
+      "file": "vision-pose.png",
+      "width": 1920,
+      "height": 1080,
+      "bytes": 299269,
+      "sha256": "1ee54ed43bdc7f6b2f5227e3b5951911a75806f9ec8705aa99c5922d4015c7df",
+      "route": "/device-bridge/vision-utm",
+      "view": "vision-pose",
+      "section": "Specimen Pose Test status and input form with no snapshot or test requested",
+      "fixture": "workspace",
+      "replaces": "docs/tutorials/assets/screenshots/2026-09-29/vision-pose.png",
+      "captured_at": "2026-12-22T21:10:08+09:00",
+      "replaces_sha256": "d4c4b44bf80681338e1a79e0e48cc7b881f54fbfee85eb9f356e7567833c826b"
+    }
+  ]
+}

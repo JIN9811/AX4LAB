@@ -131,9 +131,115 @@
       dashboardList,
     } = host;
 
+    function catalogCurve(result, observed, point) {
+      const search = result.catalog_search;
+      const [low, high] = search?.bounds || [];
+      const valid = x => Number.isFinite(x) && x >= low && x <= high;
+      if (!Number.isFinite(low) || !Number.isFinite(high) || high <= low || !observed.length
+        || !observed.every(row => valid(row.value) && Number.isFinite(row.score))) return "";
+      const fit = result.projection;
+      const showFit = Boolean(point && fit && fit.parameter === search.parameter &&
+        Array.isArray(fit.x) && fit.x.length > 1 && fit.x.length <= 128 &&
+        fit.x.every((v,i) => valid(v) && (!i || v > fit.x[i-1])) &&
+        [fit.mean, fit.lower_95, fit.upper_95].every(a =>
+          Array.isArray(a) && a.length === fit.x.length && a.every(Number.isFinite)) &&
+        fit.mean.every((v,i) => fit.lower_95[i] <= v && v <= fit.upper_95[i]));
+      const scores = observed.map(row => row.score);
+      if (showFit) scores.push(...fit.lower_95, ...fit.upper_95);
+      const min = Math.min(...scores), max = Math.max(...scores);
+      const pad = min === max ? (Math.abs(max) || 1) * .05 : (max-min) * .08;
+      const y0 = min - pad, y1 = max + pad;
+      if (!Number.isFinite(y1 - y0) || y1 <= y0) return "";
+      const x = value => (74 + 418 * (value-low)/(high-low)).toFixed(2);
+      const y = score => (184 - 148 * (score-y0)/(y1-y0)).toFixed(2);
+      const number = v => Number(v.toPrecision(5));
+      const ticks = [y0, (y0+y1)/2, y1].map(score => `
+        <path d="M74 ${y(score)}H492" stroke="currentColor" opacity=".18"/>
+        <text x="66" y="${y(score)}" text-anchor="end" dy=".35em">${number(score)}</text>`).join("");
+      let curve = "";
+      if (showFit) {
+        const coords = values => values.map((v,i) => x(fit.x[i])+","+y(v));
+        curve = `<g data-catalog-fit><polygon fill="#4d8fe8" opacity=".17" points="${coords(fit.upper_95).concat(coords(fit.lower_95).reverse()).join(" ")}"/>
+          <polyline fill="none" stroke="#518fe0" stroke-width="2" points="${coords(fit.mean).join(" ")}"/></g>`;
+      }
+      const marks = observed.map(item => `<circle data-catalog-point cx="${x(item.value)}" cy="${y(item.score)}" r="4.6"
+        stroke="currentColor" stroke-width=".8" fill="#139682"><title>#${escape(item.ordinal)} · ${number(item.value)} ${escape(search.unit)} · ${number(item.score)} ${escape(item.unit)}</title></circle>`).join("");
+      const marker = point && valid(point.value) ? `<g data-catalog-candidate stroke="#ce842e" stroke-width="2">
+        <path d="M${x(point.value)} 33V184" stroke-dasharray="5 4"/><path fill="#ce842e" d="M${x(point.value)} 35l-5 -7h10Z"/></g>` : "";
+      const axis = escape(search.parameter.replace(/_mm$/, "").replaceAll("_"," "));
+      return `<figure style="margin:8px 0 14px">
+        <svg viewBox="0 0 520 222" style="display:block;width:100%;fill:currentColor;font:13px system-ui" role="img"
+          aria-label="Observation scores by ${axis}. Details in the rows below.">
+          <text x="74" y="17">${escape(observed[0].unit)}</text>${ticks}${curve}${marker}${marks}
+          <text x="74" y="208">${number(low)}</text><text x="492" y="208" text-anchor="end">${number(high)}</text>
+          <text x="283" y="208" text-anchor="middle">${axis}${search.unit ? " ("+escape(search.unit)+")" : ""}</text>
+        </svg><figcaption><small>● Observations${showFit ? " · Model mean and 95% interval" : ""}${marker ? " · ▼ Next candidate" : ""}</small></figcaption></figure>`;
+    }
+
+    function measuredOutcome(result) {
+      const phase = result.optimization_phase;
+      const title = {
+        awaiting_observations: "Awaiting measurements",
+        scheduled_design: "Scheduled designs",
+        final_report: "Final assessment",
+        propose_design: result.catalog_search ? "Next catalog design" : null,
+      }[phase];
+      if (!title || result.ok !== true) return null;
+      const decision = result.decision || {};
+      const evidence = result.observation_integrity || {};
+      const pending = Array.isArray(decision.pending_specimens) ? decision.pending_specimens : [];
+      const best = result.best_observation || {};
+      let chart = "";
+      const rows = [["Observations", evidence.accepted_count ?? result.prior_summary?.measured_count ?? "—"]];
+      if (pending.length && phase !== "final_report") rows.push(["In progress", pending.join(" · ")]);
+      if (decision.assessment === "measurement_only") rows.push(["Training", "Excluded from training"]);
+      if (decision.assessment === "catalog_measurements") {
+        const observed = result.observations || decision.observations || [];
+        const source = item => item?.synthetic === true || item?.fidelity === "synthetic" ? "synthetic"
+          : item?.fidelity === "virtual" ? "virtual"
+          : item?.fidelity === "simulation" ? "simulated"
+          : item?.fidelity === "cae_mid" ? "CAE"
+          : ["measured", "utm_high"].includes(item?.fidelity) ? "measured" : "";
+        const kinds = new Set(observed.map(source));
+        if (kinds.size === 1 && source(observed[0])) {
+          rows[0][0] = {
+            synthetic: "Synthetic results", virtual: "Virtual results", simulated: "Simulated results",
+            CAE: "CAE results", measured: "Measured observations",
+          }[source(observed[0])];
+        }
+        const search = result.catalog_search;
+        const display = v => [Number(v.toPrecision(6)), search.unit].filter(Boolean).join(" ");
+        const label = item => `#${item.ordinal} · ${item.geometry_type}` +
+          (search && Number.isFinite(item.value) ? " · " + display(item.value) : "");
+        if (search && typeof search.parameter === "string") {
+          const point = phase === "propose_design" ? result.next_design_request : null;
+          chart = catalogCurve(result, observed, point);
+          rows.push(["Variable", search.parameter.replace(/_mm$/, "").replaceAll("_"," ")], ["Initial LHS", search.initial_design_size]);
+          if (Number.isFinite(point?.value)) rows.push(["Candidate #" + point.index, display(point.value)]);
+        }
+        if (best.ordinal != null) rows.push([`Best ${source(best) || "observed"}`, label(best)]);
+        for (const item of observed) rows.push([label(item), `${item.score} ${item.unit}`]);
+      } else if (best.score != null) {
+        rows.push([best.metric_name || "Score", [best.score, best.unit].filter(v => v != null).join(" ")]);
+      }
+      if (decision.design_only) {
+        const preview = decision.design_only;
+        rows.push(["CAD preview", "Design only"], ["Seed", preview.seed ?? "—"]);
+        if (preview.cell_size_mm != null) rows.push(["Cell", preview.cell_size_mm + " mm"]);
+        if (preview.wall_thickness_mm != null) rows.push(["Wall", preview.wall_thickness_mm + " mm"]);
+      }
+      if (decision.reason) rows.push(["Decision", decision.reason]);
+      return {title, rows, chart};
+    }
+
     function renderReport(report) {
       const boResult = latestReportBoResult(report) || {};
       if (!boResult || typeof boResult !== "object" || !Object.keys(boResult).length) return "";
+      const assessment = measuredOutcome(boResult);
+      if (assessment) {
+        return `<div class="runtime-section"><h5>${assessment.title}</h5>${assessment.chart}${runtimeRows(assessment.rows)}
+          <h5>Artifacts</h5>${runtimeRows(Object.entries(boResult.artifacts || {}))}</div>`;
+      }
       const reasoning = boResult.reasoning || {};
       const strategy = reasoning.strategy_recommendation || {};
       const recommendation = boResult.recommendation || {};
@@ -169,7 +275,7 @@
             ${renderReportList([
               "Candidate ranking is disabled during the LHS initial design.",
               "LLM review does not alter the selected LHS point.",
-              `GP posterior and the configured acquisition activate after ${initial.target} measured designs.`,
+              `GP posterior and the configured acquisition activate after ${initial.target} observed designs.`,
             ], "No initial-design contract recorded.", 6)}
             <h5>Artifacts</h5>
             ${renderReportList(artifactRows, "No BO artifact paths recorded.", 8)}
@@ -182,7 +288,7 @@
           ${runtimeRows([
             ["run_id", boResult.run_id || "-"],
             ["prior_count", prior.prior_count ?? "-"],
-            ["measured_count", prior.measured_count ?? "-"],
+            ["Observations", prior.measured_count ?? "-"],
             ["failed_count", prior.failed_count ?? "-"],
             ["best_score", prior.best_score ?? "-"],
             ["knowledge_context", boResult.knowledge_context || {}],
@@ -269,11 +375,26 @@
         : hasVisualization
         ? renderer.renderPlot(visualization, {preferArtifact: true, mode: "parameter_slice", parameter: visualization.view?.selected_parameter || ""})
         : '<div class="bo-viz-empty">Waiting for a completed BO step.</div>';
-      const visualizationCards = `
-        ${renderDashboardCard("Objective Equation", `<div data-live-bo-equation>${equationBody}</div>`, {span: 12, tone: "bo", eyebrow: "optimization objective", className: "bo-objective-summary-card"})}
-        ${renderDashboardCard(seriesOnly ? "Observed coordinates" : "Live Posterior", `<div data-live-bo-posterior data-history-pinned="${!history.status('posterior').latest}">${history.status('posterior').latest && (seriesOnly || global.BOPosteriorSurface?.valid(visualization)) ? posteriorBody : historyBody('posterior', posteriorBody, visualization?.step, visualization?.artifacts?.png_url)}</div>`, {liveSlot:"posterior", span: 6, tone: "bo", eyebrow: seriesOnly ? "recorded observations" : "uncertainty + acquisition", className: "bo-posterior-card", action: historyAction('posterior')})}
-        ${renderDashboardCard("Initial Design / LHS", historyBody('lhs', seriesOnly ? view.series(layout, initialPoints || (sameRun(boResult) && boResult.initial_design?.points) || []) : renderBoInitialDesignBoard(report), lhsVisualization?.step, lhsVisualization?.artifacts?.png_url), { liveSlot:"initial_design", data:{"history-pinned":!history.status("lhs").latest}, span: 6, tone: "bo", eyebrow: "experimental design space", className: "ar-bo-lhs-card", action: historyAction('lhs')})}
-      `;
+      const posteriorPanel = () => renderDashboardCard(seriesOnly ? "Observed coordinates" : "Live Posterior", `<div data-live-bo-posterior data-history-pinned="${!history.status('posterior').latest}">${history.status('posterior').latest && (seriesOnly || global.BOPosteriorSurface?.valid(visualization)) ? posteriorBody : historyBody('posterior', posteriorBody, visualization?.step, visualization?.artifacts?.png_url)}</div>`, {liveSlot:"posterior", span: 6, tone: "bo", eyebrow: seriesOnly ? "recorded observations" : "uncertainty + acquisition", className: "bo-posterior-card", action: historyAction('posterior')});
+      const lhsPanel = () => renderDashboardCard("Initial Design / LHS", historyBody('lhs', seriesOnly ? view.series(layout, initialPoints || (sameRun(boResult) && boResult.initial_design?.points) || []) : renderBoInitialDesignBoard(report), lhsVisualization?.step, lhsVisualization?.artifacts?.png_url), { liveSlot:"initial_design", data:{"history-pinned":!history.status("lhs").latest}, span: 6, tone: "bo", eyebrow: "experimental design space", className: "ar-bo-lhs-card", action: historyAction('lhs')});
+      const assessment = measuredOutcome(boResult);
+      if (assessment) {
+        const cards = [
+          renderDashboardCard(assessment.title, assessment.chart + renderDashboardRows(assessment.rows),
+            {span:6, cardId:"next", tone:"bo", eyebrow:"experiment results"}),
+          renderDashboardCard("Objective Equation", `<div data-live-bo-equation>${equationBody}</div>`,
+            {span:6, cardId:"objective", tone:"bo", eyebrow:"optimization objective", className:"bo-objective-summary-card"}),
+        ];
+        // Finish and pending snapshots can omit a model. Preserve the operator's
+        // own selections in the same run's independent LHS and posterior histories.
+        if (seriesOnly || hasVisualization || history.current("posterior")) cards.push(posteriorPanel());
+        if (initialPoints?.length || history.current("lhs")) cards.push(lhsPanel());
+        return cards.join("");
+      }
+      const visualizationCards = [
+        renderDashboardCard("Objective Equation", `<div data-live-bo-equation>${equationBody}</div>`, {span: 12, cardId:"objective", tone: "bo", eyebrow: "optimization objective", className: "bo-objective-summary-card"}),
+        posteriorPanel(), lhsPanel(),
+      ].join("");
       const recommendation = boResult.recommendation || boResult.selected || {};
       const reasoning = boResult.reasoning || {};
       const prior = boResult.prior_summary || {};
@@ -290,7 +411,7 @@
       const validCall = item => item.status === "valid" || item.result?.status === "completed";
       const terminalReview = ["accepted", "returned", "failed"].includes(decision.status);
       const stages = [
-        {label:"Input Check", status: quality.ok_for_bo === false ? "blocked" : (trace.length || prior.measured_count !== undefined ? "done" : "waiting"), rows:[["Measured observations", prior.measured_count ?? "—"], ["Quality gate", quality.ok_for_bo ?? "Not recorded"]]},
+        {label:"Input Check", status: quality.ok_for_bo === false ? "blocked" : (trace.length || prior.measured_count !== undefined ? "done" : "waiting"), rows:[["Observations", prior.measured_count ?? "—"], ["Quality gate", quality.ok_for_bo ?? "Not recorded"]]},
         {label:"Strategy Decision", status: optimizerCalls.length && decision.llm_used ? "done" : "waiting", rows:[["Strategy", boResult.strategy || "—"], ["LLM used", decision.llm_used ?? "Not recorded"], ["Source", decision.provenance || reasoning.source || "—"]]},
         {label:"LHS / BoTorch", status: optimizerCalls.some(validCall) || recommendation.candidate_id ? "done" : "waiting", rows:[["Phase", boResult.optimization_phase || "—"], ["Backend", boResult.backend_active || "—"], ["Candidate", recommendation.candidate_id || "—"]]},
         {label:"Result Review", status: decision.status === "accepted" ? "done" : (terminalReview ? "blocked" : "waiting"), rows:[["Decision", decision.status || "Not recorded"], ["Reason", decision.reason || decision.failure_code || "—"]]},
@@ -317,19 +438,19 @@
             ["Schema", next.schema || "—"], ["Candidate", next.candidate_id || "—"],
             ["Priority", next.priority || "—"], ["Source", recommendation.source_strategy || "—"],
           ]))}
-        `, {span:4, tone:"bo", eyebrow:"selected design"})}
+        `, {span:4, cardId:"next", tone:"bo", eyebrow:"selected design"})}
         ${renderDashboardCard("Optimization Status", renderDashboardRows([
           ["Phase", boResult.optimization_phase || "Waiting"],
           ["Strategy", boResult.strategy || "—"],
           ["Acquisition", boResult.acquisition || "—"],
-          ["Measured", prior.measured_count ?? "—"],
+          ["Observations", prior.measured_count ?? "—"],
           ["Failed", prior.failed_count ?? "—"],
           ["Ready for BO", quality.ok_for_bo ?? "—"],
         ]) + details("Input details", renderDashboardRows([
           ["Budget", boResult.budget ?? "—"], ["Benchmark", boResult.benchmark_strategy || "—"],
           ["Constraints", boResult.constraints || "—"], ["Quality warnings", quality.warnings || []],
           ["Failure penalty", boResult.failure_penalty ?? "—"],
-        ])), {span:4,tone:"bo",eyebrow:"inputs + optimizer"})}
+        ])), {span:4, cardId:"optimization",tone:"bo",eyebrow:"inputs + optimizer"})}
         ${renderDashboardCard("Selection Evidence", `
           ${renderDashboardRows([
             ["Decision", decision.status || "Not recorded"], ["Candidates", ranking.length],
@@ -341,11 +462,11 @@
             ["Combined score", recommendation.combined_score ?? "—"],
             ["Constraint count", prior.constraint_count ?? "—"],
           ]))}
-        `, {span:4,tone:"bo",eyebrow:"ranking + reasoning"})}
+        `, {span:4, cardId:"selection",tone:"bo",eyebrow:"ranking + reasoning"})}
         ${renderDashboardCard("Agentic Progress", progress +
           (decision.schema === "bo_decision.v1" && renderer?.renderDecision
             ? details("Tool call details", renderer.renderDecision(decision)) : ""),
-          {span:12,tone:"bo",eyebrow:"workflow stages · click for details",className:"bo-agentic-progress-card"})}
+          {span:12, cardId:"stages",tone:"bo",eyebrow:"workflow stages · click for details",className:"bo-agentic-progress-card"})}
       `;
     }
 

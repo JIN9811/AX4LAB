@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import copy
+from dataclasses import replace
+from html.parser import HTMLParser
 import json
 import subprocess
 import threading
@@ -16,10 +18,39 @@ from fastapi.testclient import TestClient
 from agents.base_agent import AgentResult
 from agents.equipment.agent import LabEquipmentAgent
 from app.main import app, controller, _package_runtime_event
-from tests.integration.test_orchestrator_setup_loop import actual_controller
+from tests.integration.test_orchestrator_setup_loop import actual_controller as actual_controller
 
 
 TINY_PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"atr-test-screen-evidence"
+
+
+class _Elements(HTMLParser):
+    def __init__(self, html):
+        super().__init__()
+        self.by_id = {}
+        self.icons = []
+        self.scripts = []
+        self.styles = []
+        self.feed(html)
+
+    def handle_starttag(self, tag, attrs):
+        item = dict(attrs)
+        if "id" in item:
+            self.by_id[item["id"]] = item
+        if tag == "link" and item.get("rel") == "icon":
+            self.icons.append(item)
+        if tag == "script" and "src" in item:
+            self.scripts.append(item["src"])
+        if tag == "link" and item.get("rel") == "stylesheet":
+            self.styles.append(item["href"])
+
+
+@pytest.fixture
+def independent_workspace(tmp_path, monkeypatch):
+    """Use a new real lease DB per standalone request, including uncertain outcomes."""
+    from app import main
+    monkeypatch.setattr(main, "RUNTIME_PATHS", replace(main.RUNTIME_PATHS, memory_root=tmp_path))
+    return tmp_path
 
 
 def _equipment_frontend_source(client: TestClient) -> str:
@@ -225,7 +256,11 @@ def test_windows_equipment_exposes_hot_loaded_live_agentic_progress_action() -> 
     script = client.get("/static/windows_equipment.js").text
 
     assert 'id="btn-equipment-agentic-run"' in page
-    assert 'id="btn-equipment-agentic-run" class="btn mini primary"' in page
+    controls = _Elements(page).by_id
+    run = controls["btn-equipment-agentic-run"]
+    assert {"btn", "mini", "primary"} <= set(run["class"].split())
+    assert "disabled" in run and run["aria-describedby"] == "equipment-flow-readiness"
+    assert run["aria-describedby"] in controls
     assert 'id="btn-equipment-agentic-stop" class="btn mini danger"' in page
     assert 'id="equipment-agentic-run-status"' in page
     assert page.index("Equipment execution projection") < page.index('id="btn-equipment-agentic-run"')
@@ -233,7 +268,8 @@ def test_windows_equipment_exposes_hot_loaded_live_agentic_progress_action() -> 
     assert "window.confirm" in script
     assert "실제 Windows Worker" in script
     assert "/agentic-run" in script
-    assert "backend update pending" in script
+    assert 'setAgenticLiveRunStatus("blocked", "backend unavailable")' in script
+    assert "equipmentRunnerAvailable = capability.available === true" in script
     assert "refreshAgenticRunCapability" in script
     assert "stopAgenticProgress" in script
     assert "/agentic-run/cancel" in script
@@ -257,6 +293,7 @@ def test_windows_equipment_exposes_hot_loaded_live_agentic_progress_action() -> 
     assert "현재 바인딩된 8개" not in script
 
 
+@pytest.mark.usefixtures("independent_workspace")
 def test_equipment_agentic_stop_cancels_active_run_and_resets_progress_state(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -316,6 +353,8 @@ def test_equipment_agentic_stop_cancels_active_run_and_resets_progress_state(
                 or "specimen-stop"
             ),
             "program_id": "utm_stop_or_abort_v1",
+            "bridge_id": "",
+            "confirm_execute": True,
             "command": "Stop active Agentic UTM run",
             "require_screen_assertions": False,
             "simulate_utm_protocol": False,
@@ -339,6 +378,7 @@ def test_equipment_agentic_stop_button_restores_its_label_after_busy_state() -> 
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("independent_workspace")
 async def test_equipment_agentic_stop_clears_progress_rewritten_by_finishing_skill(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -391,7 +431,11 @@ async def test_equipment_agentic_stop_clears_progress_rewritten_by_finishing_ski
             main_module.EquipmentAgenticRunRequest(runtime_mode="live", confirm_execute=True),
         )
     )
-    await started.wait()
+    start_signal = asyncio.create_task(started.wait())
+    done, _ = await asyncio.wait({run_task, start_signal}, return_when=asyncio.FIRST_COMPLETED)
+    if run_task in done:
+        start_signal.cancel()
+        pytest.fail(f"Agentic run finished before entering the skill: {run_task.result()}")
     stop_result = await main_module.post_equipment_profile_agentic_run_cancel("utm_windows_v1")
     await run_task
 
@@ -400,6 +444,7 @@ async def test_equipment_agentic_stop_clears_progress_rewritten_by_finishing_ski
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("independent_workspace")
 async def test_equipment_agentic_run_resets_progress_state_when_standalone_run_finishes(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -439,6 +484,7 @@ async def test_equipment_agentic_run_resets_progress_state_when_standalone_run_f
     assert len(archived) == 1
 
 
+@pytest.mark.usefixtures("independent_workspace")
 def test_equipment_agentic_run_uses_server_authoritative_registered_flow(monkeypatch) -> None:
     captured: dict[str, object] = {}
     source_state = copy.deepcopy(controller._state)
@@ -904,8 +950,8 @@ def test_windows_equipment_page_uses_general_lab_equipment_bridge_structure() ->
     assert "/stop" in script
     assert "btnImportRecording.disabled = !selectedRecordingId || Boolean(activeSkillAuthoringJobId);" in script
     assert "runEquipmentSkillAction" not in script
-    assert "COMPILING" in Path("app/main.py").read_text(encoding="utf-8")
-    assert "VALIDATING" in Path("app/main.py").read_text(encoding="utf-8")
+    deployment = Path("app/routes/skill_deployment.py").read_text(encoding="utf-8")
+    assert deployment.index('progress_callback("COMPILING"') < deployment.index('progress_callback("VALIDATING"')
     assert "refreshEquipmentSkills()" in script.split("Promise.all", 1)[-1]
 
 
@@ -916,7 +962,8 @@ def test_windows_equipment_opens_the_saved_windows_bridge_console_in_a_separate_
 
     assert response.status_code == 200
     assert 'id="btn-equipment-open-bridge-gui"' in response.text
-    assert response.text.count("Open Windows GUI") == 1
+    assert response.text.count('id="btn-equipment-open-bridge-gui"') == 1
+    assert ">Remote GUI</button>" in response.text
     assert 'data-equipment-proxy="btn-equipment-open-bridge-gui"' not in response.text
     assert 'id="equipment-saved-candidates" class="equipment-candidates equipment-saved-candidates-scroll"' in response.text
     assert 'id="equipment-bridge-console-frame"' not in response.text
@@ -1012,15 +1059,17 @@ def test_windows_equipment_bridge_ui_proxy_keeps_token_server_side(monkeypatch) 
 
 
 def test_windows_equipment_bridge_ui_proxy_offloads_bridge_request(monkeypatch) -> None:
-    offloaded: list[str] = []
+    event_loop_threads = []
+    proxy_threads = []
     original_to_thread = asyncio.to_thread
 
     async def tracked_to_thread(func, /, *args, **kwargs):
-        offloaded.append(getattr(func, "__name__", "callable"))
+        event_loop_threads.append(threading.get_ident())
         return await original_to_thread(func, *args, **kwargs)
 
     class FakeBridge:
         def proxy_ui_request(self, **kwargs):
+            proxy_threads.append(threading.get_ident())
             return {
                 "ok": True,
                 "status_code": 200,
@@ -1035,7 +1084,9 @@ def test_windows_equipment_bridge_ui_proxy_offloads_bridge_request(monkeypatch) 
     response = client.get("/equipment/windows/bridge-ui/skills")
 
     assert response.status_code == 200
-    assert offloaded == ["proxy_ui_request"]
+    assert response.json() == {"ok": True}
+    assert event_loop_threads and len(proxy_threads) == 1
+    assert proxy_threads[0] not in event_loop_threads
 
 
 def test_windows_equipment_bridge_ui_proxy_forwards_delete(monkeypatch) -> None:
@@ -1144,6 +1195,7 @@ def test_equipment_profile_vision_link_selection_persists_per_profile(tmp_path: 
     }
 
 
+@pytest.mark.usefixtures("independent_workspace")
 def test_equipment_profile_preflight_uses_persisted_vision_link_selection(tmp_path: Path, monkeypatch) -> None:
     settings_path = tmp_path / "equipment_workspace_settings.json"
     settings_path.write_text(
@@ -1155,7 +1207,6 @@ def test_equipment_profile_preflight_uses_persisted_vision_link_selection(tmp_pa
         ),
         encoding="utf-8",
     )
-    monkeypatch.setattr("app.main.EQUIPMENT_WORKSPACE_SETTINGS_PATH", settings_path)
     client = TestClient(app)
 
     response = client.post("/api/equipment/profiles/utm_windows_v1/preflight", json={})
@@ -1208,7 +1259,9 @@ def test_live_gui_runtime_shell_contains_operational_panels() -> None:
         "live-sync-chip",
         "live-fault-chip",
         "live-approval-panel",
-        "live-quick-actions",
+        "live-research-review-open",
+        "live-research-review",
+        "live-review-content",
         "live-hover-tooltip",
         "live-shortcut-overlay",
         "btn-live-shortcuts-close",
@@ -1225,14 +1278,20 @@ def test_live_gui_runtime_shell_contains_operational_panels() -> None:
     for element_id in required_ids:
         assert f'id="{element_id}"' in html
     assert "planning-live-body" in html
-    assert "/static/styles.css?v=20260527-live-focus" in html
-    assert "/static/planning.js?v=20260613-clean-stl-render-1" in html
+    elements = _Elements(html)
+    assert elements.by_id["live-research-review-open"]["aria-controls"] == "live-research-review"
+    assert 'id="live-quick-actions"' not in html  # replay-only shortcuts
+    for urls, prefix in [(elements.styles, "/static/styles.css?v="), (elements.scripts, "/static/planning.js?v=")]:
+        assets = [url for url in urls if url.startswith(prefix) and url != prefix]
+        assert len(assets) == 1 and client.get(assets[0]).status_code == 200
     assert 'href="/static/styles.css?v=' in html
     assert 'src="/static/planning.js?v=' in html
     assert "Runtime Chat" in html
     assert "Safe Stop" in html
-    assert "Pause Run" in html
-    assert "Resume Run" in html
+    controls_script = client.get("/static/planning.js").text
+    assert 'p: "pause_run", o: "resume_run"' in controls_script
+    for action in ("pause", "resume"):
+        assert f'/api/runs/${{encodeURIComponent(state.run_id)}}/{action}' in controls_script
     assert "Handoff" in html
     assert "Graph" in html
     script_text = client.get("/static/planning.js").text
@@ -1334,7 +1393,14 @@ def test_gui_favicon_is_available_to_all_runtime_pages() -> None:
     for route in ["/", "/live", "/ide", "/module-management"]:
         page = client.get(route)
         assert page.status_code == 200
-        assert 'rel="icon" type="image/svg+xml" href="/static/favicon.svg"' in page.text
+        icons = _Elements(page.text).icons
+        assert icons, route
+        for icon in icons:
+            assert icon["href"].startswith("/static/")
+            resource = client.get(icon["href"])
+            assert resource.status_code == 200 and resource.headers["content-type"].startswith(icon["type"])
+            assert (icon["type"] == "image/svg+xml" and b"<svg" in resource.content) or (
+                icon["type"] == "image/png" and resource.content.startswith(b"\x89PNG"))
 
 
 def test_live_gui_static_script_exposes_runtime_ide_adapters() -> None:
@@ -1629,7 +1695,7 @@ def test_live_gui_analysis_and_runtime_shell_expose_current_evidence_contracts()
     assert "async function refreshLivePrinterMonitorStatus(session = liveLastSession, options = {})" in script
     assert "function liveSpecimenAgentWorking(" in script
     assert "if (!options.force && !liveSpecimenAgentWorking(session)) return null;" not in script
-    assert 'fetchJsonOrThrowWithTimeout("/api/printer/status?mode=live&emit=1", {}, 15000)' in script
+    assert 'fetchJsonOrThrowWithTimeout("/api/printer/status?mode=live&emit=1" + query, {}, 15000)' in script
     assert "workspace_monitor_snapshot" in script
     assert "function renderSpecimenPrintControlPanel(" in script
     assert "function renderSpecimenAgenticProgress(" in script
@@ -1646,9 +1712,9 @@ def test_live_gui_analysis_and_runtime_shell_expose_current_evidence_contracts()
     assert "renderDashboardCard(\"Printer Status\"" in script
     assert "renderDashboardCard(\"Print Connection\"" in script
     assert "renderDashboardCard(\"Agentic Progress\"" in script
-    assert 'renderDashboardCard("Print Monitoring", renderSpecimenPrintMonitoringBody(ctx), { span: 4' in script
-    assert 'renderDashboardCard("Printer Status", renderSpecimenPrinterStatusBody(ctx), { span: 4' in script
-    assert 'renderDashboardCard("Print Connection", renderSpecimenPrintConnectionBody(ctx), { span: 4' in script
+    assert 'renderDashboardCard("Print Monitoring", renderSpecimenPrintMonitoringBody(ctx), { liveSlot:"print_monitor", span: 4' in script
+    assert 'renderDashboardCard("Printer Status", renderSpecimenPrinterStatusBody(ctx), { liveSlot:"printer_status", span: 4' in script
+    assert 'renderDashboardCard("Print Connection", renderSpecimenPrintConnectionBody(ctx), { liveSlot:"print_connection", span: 4' in script
     assert 'renderDashboardCard("Agentic Progress", renderSpecimenAgenticProgressBody(ctx), { span: 12' in script
     assert 'data: { "spm-progress-step": "print_connection" }' in script
     assert "print_connection: \"Print Connection\"" in script
@@ -1686,22 +1752,35 @@ def test_live_gui_analysis_and_runtime_shell_expose_current_evidence_contracts()
     assert "function specimenVideoPreviewUrl(" in script
     assert "function specimenVideoStreamUrl(" in script
     assert "function specimenVideoUrlWithCacheBuster(" in script
-    assert 'fetchJsonOrThrowWithTimeout("/api/printer/video-status", {}, 15000)' in script
+    assert 'fetchJsonOrThrowWithTimeout("/api/printer/video-status?assigned=1" + query, {}, 15000)' in script
     assert "function printerVideoCameraPanel(" in script
     assert "const cameraPanel = printerVideoCameraPanel(screen.camera_panel || screen.camera || {});" in script
     assert "function applyPrinterVideoStatusResult(" in script
     assert "livePrinterVideoOverride = {" in script
     assert "mergePrinterMonitorVideoStatusResult(" not in script
     assert "livePrinterMonitorOverride = event" in script
-    monitor = script[script.index("function latestPrinterMonitorEvent()"):script.index("function printerMonitorBridgeStatus(")]
-    assert "livePrinterMonitorOverride" in monitor
-    assert "if (!eventMatchesCurrentRun(event, runId)) return false;" in monitor
+    monitor = script[script.index("function latestPrinterMonitorEvent("):script.index("function printerMonitorBridgeStatus(")]
+    _run_javascript(monitor + """
+        const assert = require('node:assert/strict');
+        const liveCurrentRunId = () => 'active';
+        const eventMatchesCurrentRun = (event, runId) => event.run === runId;
+        const eventPayload = event => event;
+        const eventTimestampMs = event => event.at;
+        const sample = (profile_id, at, run='active') => ({at, run, tool:'printer.status',
+               monitor_snapshot:{selected_printer:{profile_id}}});
+        const timelineSourceEvents = () => [sample('left', 1), sample('right', 9)];
+        const livePrinterMonitorOverride = sample('left', 4);
+        const livePrinterMonitorEvent = sample('left', 10, 'old');
+        assert.equal(latestPrinterMonitorEvent('left'), livePrinterMonitorOverride);
+        assert.equal(latestPrinterMonitorEvent('right').at, 9);
+        assert.equal(latestPrinterMonitorEvent('unassigned'), null);
+    """)
     assert "const frameSrc = active ? specimenVideoUrlWithCacheBuster(frameUrl) : frameUrl;" in script
     assert 'const loadingAttr = active ? "" : " loading=\\"lazy\\"";' in script
     assert 'data-spm-video-action="stop" aria-label="Stop 3DP video" title="Stop 3DP video"><span aria-hidden="true">■</span></button>' in script
     assert "const requestSeq = liveSpecimenVideoStartSeq + 1;" in script
     assert "if (!liveSpecimenVideoPlaying || requestSeq !== liveSpecimenVideoStartSeq) return;" in script
-    assert "const statusResult = await refreshLivePrinterMonitorStatus(liveLastSession, { force: true });" in script
+    assert "const statusResult = await refreshLivePrinterMonitorStatus(liveLastSession, { force: true, connectionTest: true });" in script
     assert "applyPrinterMonitorSnapshotResult(statusResult);" in script
     assert "refreshLivePrinterVideoStatus().then((videoResult) =>" in script
     assert "applyPrinterVideoStatusResult(videoResult);" in script
@@ -1730,8 +1809,8 @@ def test_live_gui_analysis_and_runtime_shell_expose_current_evidence_contracts()
     assert "isAgentNotificationEvent(event)" in script
     assert "eventMatchesCurrentRun(event)" in script
     assert "markLiveAgentRead(liveSelectedAgent, liveLastSession);" in script
-    assert '<option value="current_agent">Current Agent</option>' in script
-    assert '<option value="selected_agent">Selected Agent</option>' in script
+    assert '<option value="current_agent">Current · ${escapeHtml(liveAgentShort(currentRuntimeAgent()))}</option>' in script
+    assert '<option value="selected_agent">Selected · ${escapeHtml(liveAgentShort(selectedRuntimeContextAgent()))}</option>' in script
     assert '<optgroup label="Specific Agent">' in script
     assert 'updateLiveTokenChip(session);' in script
     assert 'token_usage: collectLiveTokenUsage(liveLastSession)' in script
@@ -1743,7 +1822,7 @@ def test_live_gui_analysis_and_runtime_shell_expose_current_evidence_contracts()
     assert 'if (editable && !safetyShortcut) return false;' in script
     assert "persistPlanningSessionId(liveLastSession.planning_session_id)" in script
     assert "/api/events/recent" in script
-    app_source = Path("app/main.py").read_text(encoding="utf-8")
+    app_source = Path("app/routes/live_events.py").read_text(encoding="utf-8")
     assert "stream.connected" in app_source
     assert "stream.heartbeat" in app_source
     assert "asyncio.wait_for(queue.get(), timeout=15.0)" in app_source
@@ -1848,11 +1927,15 @@ def test_live_gui_analysis_and_runtime_shell_expose_current_evidence_contracts()
     assert "live-stream-chip" in live_html
     assert "live-sync-chip" in live_html
     assert "live-fault-chip" in live_html
-    assert "SSE ..." in live_html
-    assert "Sync -" in live_html
+    assert 'id="live-stream-chip">Connecting</dd>' in live_html
+    assert 'id="live-sync-chip">Waiting</dd>' in live_html
+    live = _Elements(live_html).by_id
+    assert live["live-connection"]["role"] == "status"
+    assert live["live-virtual-lab-link"]["href"] == "/static/virtual-lab.html#progress"
     assert "btn-live-bottom-collapse" in live_html
     assert "aria-keyshortcuts" in live_html
-    assert 'aria-keyshortcuts="Alt+Shift+X"' in live_html
+    assert live["btn-live-safe-stop"]["aria-label"] == "Emergency Stop"
+    assert 'x: "safe_stop"' in script
     assert 'aria-keyshortcuts="Control+Enter"' in live_html
     assert 'live-timeline-filter-label' in live_html
     assert 'data-timeline-filter="warning" title="Warning and approval events"' in live_html
@@ -1866,7 +1949,8 @@ def test_live_gui_analysis_and_runtime_shell_expose_current_evidence_contracts()
         "dry_run",
     ]
     for action in required_quick_actions:
-        assert f'data-quick-action="{action}"' in live_html
+        assert f'data-quick-action="{action}"' not in live_html  # replay-only toolbar
+        assert f'action === "{action}"' in script
     removed_debug_quick_actions = [
         "explain_current_node",
         "rewrite_report_section",
@@ -1878,7 +1962,10 @@ def test_live_gui_analysis_and_runtime_shell_expose_current_evidence_contracts()
     for action in removed_debug_quick_actions:
         assert f'data-quick-action="{action}"' not in live_html
     assert 'data-decision="cancelled">Revise' in script
-    assert 'resolveLiveApproval(state.run_id, pending.approval_id, "cancelled")' in script
+    assert 'resolveLiveApproval(approvalButton.dataset.runId, approvalButton.dataset.approvalId,' in script
+    assert 'approvalButton.dataset.decision)' in script
+    assert 'resolveLiveApproval(state.run_id, pending.approval_id, "approved")' in script
+    assert 'resolveLiveApproval(state.run_id, pending.approval_id, "rejected")' in script
     assert 'data-report-action="evolve"' not in script
     live_css = client.get("/static/styles.css").text
     assert "live-bottom-collapsed" in live_css
@@ -2239,6 +2326,18 @@ def test_live_gui_operator_reply_is_recorded_as_runtime_trace_event(operator_rep
     assert event["payload"]["selected_event_key"] == "evt-question-contract"
 
 
+def test_live_gui_stale_operator_reply_is_not_queued(operator_reply_controller):
+    isolated = operator_reply_controller
+    cursor = len(isolated.recent_events())
+    response = TestClient(app).post("/api/planning/message", json={
+        "message": "Continue the held review.",
+        "constraints": {"live_run_id": "outdated-run", "live_runtime_followup_queue_only": True},
+    })
+    assert response.status_code == 200 and response.json()["ok"] is False
+    assert "run or specimen changed" in response.json()["message"]
+    assert not any(event.get("event_type") == "user_reply" for event in isolated.recent_events()[cursor:])
+
+
 def test_live_gui_operator_reply_separates_target_agent_from_selected_context(operator_reply_controller) -> None:
     controller = operator_reply_controller
     client = TestClient(app)
@@ -2263,8 +2362,8 @@ def test_live_gui_operator_reply_separates_target_agent_from_selected_context(op
                 "live_selected_event_type": "agent_question",
                 "live_selected_report_section": "Specimen Bridge Prompt",
                 "live_selected_report_section_text": "Specimen bridge mode required. Options: virtual bridge, installed printer, or actual print.",
-                "live_run_id": "run-context-contract",
-                "live_mode": "live",
+                "live_run_id": controller._state.run_id,
+                "live_mode": controller._state.mode.value,
                 "live_stage": "specimen",
                 "live_is_running": True,
                 "live_active_goal": "Verify run-state preservation",
@@ -2295,14 +2394,14 @@ def test_live_gui_operator_reply_separates_target_agent_from_selected_context(op
     assert payload["selected_report_section_text"] == "Specimen bridge mode required. Options: virtual bridge, installed printer, or actual print."
     assert payload["selected_report_section_text_excerpt"] == "Specimen bridge mode required. Options: virtual bridge, installed printer, or actual print."
     assert payload["run_context"] == {
-        "run_id": "run-context-contract",
-        "mode": "live",
+        "run_id": controller._state.run_id,
+        "mode": controller._state.mode.value,
         "stage": "specimen",
         "is_running": True,
         "active_goal": "Verify run-state preservation",
     }
-    assert payload["live_run_id"] == "run-context-contract"
-    assert payload["live_mode"] == "live"
+    assert payload["live_run_id"] == controller._state.run_id
+    assert payload["live_mode"] == controller._state.mode.value
     assert payload["live_stage"] == "specimen"
     assert payload["live_is_running"] is True
     assert payload["live_active_goal"] == "Verify run-state preservation"
@@ -2693,7 +2792,7 @@ def test_live_gui_equipment_dashboard_uses_operational_card_layout() -> None:
     assert 'class="ar-vis-agentic-step-heading"' in script
     assert 'class="ar-vis-agentic-port ar-vis-agentic-port-in"' in script
     assert 'class="ar-vis-agentic-port ar-vis-agentic-port-out"' in script
-    assert 'renderEquipmentExecutionEvidence(ctx), { span: 8' in script
+    assert 'renderEquipmentExecutionEvidence(ctx), { liveSlot:"execution_evidence", span: 8' in script
     assert "body.planning-live-body .ar-equipment-agentic-card" in css
     assert "order: -1;" in css
     assert "grid-template-columns: repeat(4, minmax(0, 1fr));" in css
@@ -3011,7 +3110,7 @@ def test_windows_equipment_workspace_uses_four_digit_pairing_instead_of_token_en
     root = Path(__file__).resolve().parents[2]
     template = (root / "web" / "templates" / "windows_equipment.html").read_text(encoding="utf-8")
     script = (root / "web" / "static" / "windows_equipment.js").read_text(encoding="utf-8")
-    app_source = (root / "app" / "main.py").read_text(encoding="utf-8")
+    registered = {(route.path, method) for route in app.routes for method in getattr(route, "methods", ())}
 
     discover_section = template[template.index("<h3>Discover Worker</h3>"):template.index("<h3>Candidates</h3>")]
     assert "Pairing Code" not in discover_section
@@ -3021,44 +3120,52 @@ def test_windows_equipment_workspace_uses_four_digit_pairing_instead_of_token_en
     assert 'id="equipment-token-input"' not in template
     assert "/api/equipment/windows/pair" in script
     assert "pairing_code" in script
-    assert '@app.post("/api/equipment/windows/pair")' in app_source
+    assert ("/api/equipment/windows/pair", "POST") in registered
 
 
-def test_live_gui_skill_authoring_progress_uses_runtime_metadata_not_lifecycle_aliases() -> None:
-    client = TestClient(app)
-    script = _equipment_frontend_source(client)
-
+def _exercise_equipment_steps(body):
+    script = _equipment_frontend_source(TestClient(app))
     start = script.index("function equipmentCanonicalProgressSteps")
     end = script.index("function equipmentBridgeState", start)
-    progress_source = script[start:end]
-
-    assert "agentic_progress" in progress_source
-    for state in (
-        "RECORDING",
-        "TRANSFERRING",
-        "ANNOTATING",
-        "BUILDING_SKILL",
-        "VALIDATING",
-        "AWAITING_APPROVAL",
-        "DEPLOYING",
-        "READY",
-        "FAILED",
-    ):
-        assert state in progress_source
+    _run_javascript("const assert = require('node:assert/strict');" + script[start:end] + body)
 
 
-def test_live_gui_equipment_runtime_progress_uses_backend_lifecycle_contract() -> None:
-    client = TestClient(app)
-    script = _equipment_frontend_source(client)
-    start = script.index("function equipmentCanonicalProgressSteps")
-    end = script.index("function equipmentBridgeState", start)
-    progress_source = script[start:end]
+def test_live_gui_authoring_and_bridge_states_do_not_complete_experiment_steps():
+    _exercise_equipment_steps("""
+        const reference = equipmentCanonicalProgressSteps({});
+        assert.equal(reference.length, 8);
+        assert.ok(reference.every(step => step.status === 'waiting'));
+        for (const state of ['RECORDING','TRANSFERRING','ANNOTATING','BUILDING_SKILL',
+                             'VALIDATING','AWAITING_APPROVAL','DEPLOYING','READY','FAILED']) {
+          const ctx = {execution:{metadata:{agentic_progress:state}, lifecycle_contract:{[state]:[]}},
+                       bridge:{connection_status:'connected'}};
+          assert.deepEqual(equipmentCanonicalProgressSteps(ctx), reference);
+        }
+    """)
 
-    assert "execution.lifecycle_contract" in progress_source
-    assert 'label: "Resolve"' not in progress_source
-    assert 'label: "Preflight"' not in progress_source
-    assert 'label: "Execute"' not in progress_source
-    assert 'label: "Verify"' not in progress_source
+
+def test_live_gui_equipment_runtime_progress_tracks_configured_skill_and_vision_nodes():
+    _exercise_equipment_steps("""
+        const ctx = {
+          skillFlow:{blocks:[
+            {id:'clamp',label:'Clamp'},
+            {id:'apply',agentic:{task:'Apply load'},vision:{enabled:true,task_id:'check'}},
+            {id:'clear',label:'Return'}]},
+          skillFlowExecution:{active_node:'apply.skill',transitions:[
+            {node_id:'clamp.skill',success:true,outcome:'completed'}]}
+        };
+        const current = equipmentCanonicalProgressSteps(ctx);
+        assert.deepEqual(current.map(step => step.label), ['Clamp','Apply load','Return']);
+        assert.deepEqual(current.map(step => step.status), ['complete','active','waiting']);
+        assert.equal(current[1].vision.status, 'waiting');
+        ctx.skillFlowExecution.transitions.push(
+          {node_id:'apply.skill',success:true,outcome:'completed'},
+          {node_id:'apply.vision',outcome:'verified'},
+          {node_id:'clear.skill',success:false,target:'__blocked__'});
+        const end = equipmentCanonicalProgressSteps(ctx);
+        assert.equal(end[1].vision.status, 'success');
+        assert.equal(end[2].status, 'blocked');
+    """)
 
 
 def test_windows_equipment_gui_exposes_utm_calibration_controls() -> None:
@@ -3068,9 +3175,8 @@ def test_windows_equipment_gui_exposes_utm_calibration_controls() -> None:
     assert response.status_code == 200
     html = response.text
     for element_id in [
-        "equipment-action-dot",
-        "equipment-action-label",
-        "equipment-action-detail",
+        "equipment-agentic-run-status",
+        "equipment-flow-readiness",
         "equipment-command-banner",
         "equipment-command-title",
         "equipment-command-detail",
@@ -3339,6 +3445,7 @@ def test_windows_equipment_vision_proof_draft_api_contract() -> None:
         controller._state.latest_observations.update(original_observations)
 
 
+@pytest.mark.usefixtures("independent_workspace")
 def test_windows_equipment_evidence_audit_api_contract(tmp_path: Path) -> None:
     client = TestClient(app)
     original_metadata = dict(controller._state.run_metadata)
@@ -3486,6 +3593,17 @@ def test_windows_equipment_evidence_audit_api_contract(tmp_path: Path) -> None:
         assert "program_id" in mismatched_identity_package["manifest"]["physical_execution"]["mismatched_identity_fields"]
 
         controller._state.run_metadata["last_windows_utm_physical_validation"] = physical_validation_packet
+        # Lists of IDs alone do not establish that all four belonged to one request.
+        request_log = controller._state.run_metadata["equipment_report"]["live_evidence_audit"]["request_audit_log"]
+        assert "UTM_REQUEST_LOG_EXECUTE_IDENTITY_REQUIRED" in client.get(
+            "/api/equipment/windows/evidence-audit").json()["blockers"]
+        request_log["last_execute_context"] = {
+            "path": "/execute", "audit_kind": "execute_payload", "auth_ok": False,
+            **{key: physical_validation_packet[key] for key in ("run_id", "sequence_id", "specimen_id", "program_id")},
+        }
+        assert "UTM_REQUEST_LOG_EXECUTE_IDENTITY_REQUIRED" in client.get(
+            "/api/equipment/windows/evidence-audit").json()["blockers"]
+        request_log["last_execute_context"]["auth_ok"] = True
         ready = client.get("/api/equipment/windows/evidence-audit")
         assert ready.status_code == 200
         payload = ready.json()
@@ -3744,6 +3862,7 @@ def test_windows_equipment_evidence_audit_api_contract(tmp_path: Path) -> None:
         controller._state.run_metadata.update(original_metadata)
 
 
+@pytest.mark.usefixtures("independent_workspace")
 def test_windows_equipment_run_program_updates_raw_utm_evidence_audit(monkeypatch, tmp_path: Path) -> None:
     import app.main as app_main
 
@@ -3785,6 +3904,7 @@ def test_windows_equipment_run_program_updates_raw_utm_evidence_audit(monkeypatc
                 "execute_specimen_ids": ["specimen-test"],
                 "execute_program_ids": ["utm_compression_start_v1"],
                 "last_execute_context": {
+                    "path": "/execute", "auth_ok": True,
                     "audit_kind": "execute_payload",
                     "run_id": controller._state.run_id,
                     "sequence_id": "setup-utm_compression_start_v1",
@@ -3818,7 +3938,9 @@ def test_windows_equipment_run_program_updates_raw_utm_evidence_audit(monkeypatc
                 "status": "verified_complete",
                 "bridge": "windows_pyautogui",
                 "program_id": "utm_compression_start_v1",
-                "sequence_id": "setup-utm_compression_start_v1",
+                "sequence_id": payload["sequence_id"],
+                "run_id": payload["run_id"],
+                "specimen_id": payload["specimen_id"],
                 "result_file": str(csv_path),
                 "utm_csv_path": str(csv_path),
                 "screen_checks": [
@@ -3892,6 +4014,7 @@ def test_windows_equipment_run_program_updates_raw_utm_evidence_audit(monkeypatc
         controller._state.run_metadata.update(original_metadata)
 
 
+@pytest.mark.usefixtures("independent_workspace")
 def test_windows_equipment_run_program_passes_utm_export_controls(monkeypatch) -> None:
     import app.main as app_main
 
@@ -3991,6 +4114,7 @@ def test_windows_equipment_run_program_passes_utm_export_controls(monkeypatch) -
     assert response.json()["pre_execution_preflight"]["ready_for_autonomous_profile"] is True
 
 
+@pytest.mark.usefixtures("independent_workspace")
 def test_windows_equipment_utm_abort_bypasses_readiness_and_preflight(monkeypatch) -> None:
     import app.main as app_main
 
@@ -4051,6 +4175,7 @@ def test_windows_equipment_utm_abort_bypasses_readiness_and_preflight(monkeypatc
     assert calls == {"run": 1, "health": 0, "list_programs": 0, "list_locators": 0}
 
 
+@pytest.mark.usefixtures("independent_workspace")
 def test_windows_equipment_run_program_blocks_utm_when_live_preflight_fails(monkeypatch) -> None:
     import app.main as app_main
 
@@ -4119,6 +4244,7 @@ def test_windows_equipment_run_program_blocks_utm_when_live_preflight_fails(monk
     assert called["run"] is False
 
 
+@pytest.mark.usefixtures("independent_workspace")
 def test_windows_equipment_run_program_blocks_utm_when_readiness_incomplete(monkeypatch) -> None:
     import app.main as app_main
 
@@ -4508,8 +4634,20 @@ def test_windows_equipment_live_validation_api_contract(monkeypatch) -> None:
     assert any(item["name"] == "execution_not_sent" and item["required"] is False for item in data["gates"])
 
 
-def test_windows_equipment_physical_live_validation_api_contract(monkeypatch, tmp_path: Path) -> None:
+@pytest.mark.usefixtures("independent_workspace")
+@pytest.mark.parametrize("scope", ["experiment", "standalone", "unassigned", "other_specimen"])
+def test_windows_equipment_physical_live_validation_api_contract(monkeypatch, tmp_path: Path, scope: str) -> None:
     import app.main as app_main
+
+    trial = "unit-physical-validation"
+    parent = "separate-run" if scope == "standalone" else trial
+    standalone = scope != "experiment"
+    monkeypatch.setattr(controller._state, "run_id", parent)
+    # A matching run alone cannot authorize Analysis for an unassigned or
+    # different specimen. Bind the real target explicitly for the positive case.
+    specimen = "another-unit" if scope == "other_specimen" else "specimen-unit"
+    monkeypatch.setattr(controller._state, "current_experiment_spec",
+                        {} if scope == "unassigned" else {"specimen_id": specimen})
 
     csv_path = tmp_path / "utm_live.csv"
     csv_path.write_text("time_s,displacement_mm,force_N\n0,0,0\n1,0.2,320\n", encoding="utf-8")
@@ -4601,6 +4739,7 @@ def test_windows_equipment_physical_live_validation_api_contract(monkeypatch, tm
                 execute_event = {
                     "path": "/execute",
                     "audit_kind": "execute_payload",
+                    "auth_ok": True,
                     "run_id": "unit-physical-validation",
                     "sequence_id": "unit-physical-validation",
                     "specimen_id": "specimen-unit",
@@ -4706,21 +4845,50 @@ def test_windows_equipment_physical_live_validation_api_contract(monkeypatch, tm
         gate_names = {item["name"] for item in data["gates"]}
         assert {"pre_execution_readiness", "pre_execution_live_preflight", "physical_setup_confirmation", "vision_physical_cross_check", "utm_csv_parse_probe"} <= gate_names
 
-        audit = client.get("/api/equipment/windows/evidence-audit").json()
+        evidence_id = data["runtime_promotion"]["evidence_id"]
+        params = {"run_id": evidence_id} if standalone else {}
+        assert evidence_id == (data["validation_id"] if standalone else trial)
+        if scope == "standalone":
+            # Existing tools can still ask for the latest named run explicitly.
+            named = client.get("/api/equipment/windows/evidence-audit", params={"run_id": trial})
+            assert named.status_code == 200 and named.json()["proof_ready"]
+        if standalone:
+            assert evidence_id != parent
+            assert "equipment_result" not in controller._state.run_metadata
+            assert "utm_data_ready" not in controller._state.run_metadata
+            assert not client.get("/api/equipment/windows/evidence-audit").json()["proof_ready"]
+            assert client.get("/api/equipment/windows/evidence-audit?run_id=unrelated").status_code == 404
+        audit = client.get("/api/equipment/windows/evidence-audit", params=params).json()
         assert audit["status"] == "ready_for_analysis"
         assert audit["source_live_validation_report"]["execute_sent"] is True
         assert audit["gates"]["vision_evidence_complete"] is True
         assert audit["proof_ready"] is True
 
-        proof_package = client.get("/api/equipment/windows/proof-package").json()
+        proof_package = client.get("/api/equipment/windows/proof-package", params=params).json()
+        assert proof_package["run_id"] == trial
+        assert controller._state.run_id == parent
         assert proof_package["status"] == "ready_for_analysis"
         assert proof_package["ready_for_analysis"] is True
         assert proof_package["last_windows_utm_physical_validation"]["execute_sent"] is True
         assert proof_package["source_packets"]["last_windows_utm_physical_validation"]["execute_sent"] is True
+        if standalone:
+            assert proof_package["validation_id"] == data["validation_id"]
+        if scope == "standalone":
+            # Pre-update standalone receipts were addressed only by their run.
+            record = controller._state.run_metadata["last_windows_utm_standalone"]["metadata"]
+            validation = record["last_windows_utm_physical_validation"]
+            with monkeypatch.context() as legacy:
+                legacy.delitem(validation, "validation_id")
+                previous = client.get("/api/equipment/windows/proof-package", params=params)
+                assert previous.status_code == 200
+                assert previous.json()["run_id"] == trial and not previous.json().get("validation_id")
 
         assert data["runtime_promotion"]["verified"] is True
         assert data["runtime_promotion"]["analysis_handoff_status"] == "ready_for_analysis"
         metadata = controller._state.run_metadata
+        if standalone:
+            assert "last_windows_utm_proof_package" not in metadata
+            metadata = metadata["last_windows_utm_standalone"]["metadata"]
         assert metadata["equipment_result"]["result_file"] == str(csv_path)
         assert metadata["equipment_result"]["utm_csv_path"] == str(csv_path)
         assert metadata["equipment_result"]["equipment_report"]["live_evidence_audit"]["required_for_handoff"] is True
@@ -5379,8 +5547,7 @@ def test_grasp_outcomes_api_exposes_current_session_artifact(tmp_path, monkeypat
     }
     monkeypatch.setattr(main_module, "_joint_telemetry_session_context", lambda: context)
     monkeypatch.setattr(
-        main_module,
-        "finalize_grasp_outcome_artifact",
+        "app.routes.robot_monitor.finalize_grasp_outcome_artifact",
         lambda path, session: {
             "ok": True,
             "schema": "atr.grasp_outcomes.v1",
@@ -5388,7 +5555,6 @@ def test_grasp_outcomes_api_exposes_current_session_artifact(tmp_path, monkeypat
             "summary": aggregate,
             "artifact_path": str(artifact_path),
         },
-        raising=False,
     )
     client = TestClient(app)
 
@@ -5647,3 +5813,28 @@ def test_live_gui_loads_shared_bo_visualization_before_planning_runtime() -> Non
     html = TestClient(app).get("/live").text
 
     assert html.index('<script src="/static/bo_visualization.js') < html.index('<script src="/static/planning.js')
+
+
+def test_windows_validation_controls_keep_standalone_evidence_separate():
+    script = Path("web/static/windows_equipment.js").read_text(encoding="utf-8")
+    view = script[script.index("function renderUtmLiveValidation("):script.index("function renderProofPackageVerification(")]
+    query = script[script.index("function validationEvidenceQuery("):script.index("async function checkEvidenceAudit(")]
+    _run_javascript("""
+        const assert = require('node:assert/strict');
+        const utmLiveValidationStatus = {}, utmLiveValidationCard = null, utmLiveValidationGates = null;
+        const utmLiveValidationDetail = {append: (space, link) => {utmLiveValidationDetail.link = link;}};
+        const document = {createElement: () => ({})};
+        let latestUtmLiveValidation = {};
+    """ + view + query + """
+        const url = "/api/equipment/windows/live-validation/utm-validation-fake?profile_id=utm_windows_v1";
+        const promotion = {evidence_scope: "standalone", evidence_id: "separate trial"};
+        renderUtmLiveValidation({execute_sent:true, ok:true, runtime_promotion:promotion, report_artifact:{url}});
+        assert.equal(utmLiveValidationDetail.link.href, url);
+        assert.match(utmLiveValidationDetail.textContent, /Standalone validation/);
+        assert.doesNotMatch(utmLiveValidationDetail.textContent, /not sent/);
+        assert.equal(validationEvidenceQuery(), "?run_id=separate%20trial");
+        promotion.evidence_id = "";
+        assert.throws(validationEvidenceQuery, /saved validation report/);
+        renderUtmLiveValidation({runtime_promotion:{evidence_scope:"experiment"}});
+        assert.equal(validationEvidenceQuery(), "");
+    """)

@@ -8,12 +8,13 @@ def test_bridge_projection_uses_shared_canvas_and_safe_common_inspector():
     root = Path(__file__).resolve().parents[2]
     source = (root / "web/static/runtime_ide.js").read_text()
     functions = "\n".join(("async " if f"async function {name}(" in source else "") + _extract_function(source, name) for name in (
-        "renderDeviceBridges", "renderBridgeNodeInspector", "beginNodeDrag", "beginPortConnect",
+        "isAuthoredReviewTab", "renderDeviceBridges", "renderBridgeNodeInspector", "beginNodeDrag", "beginPortConnect",
         "removeGraphNodeFromDraft", "applyTransitionEdit", "deleteSelectedEdge",
         "validateGraph", "compileGraph", "dryRunGraph", "saveGraph", "saveBridgeCustomActionDescriptor",
         "addCatalogModuleToCanvas", "addCatalogModuleAsGraphNode",
     ))
     script = r'''
+let agentReviewWatch = null;
 const assert=require('node:assert/strict');
 const AX4LABExperimentalPackages=require('./web/static/experimental_packages.js');
 const packageCatalogPayload={schema:'ax4lab.package_catalog.v1',ok:true,

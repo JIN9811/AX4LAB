@@ -68,6 +68,9 @@ Usage:
   ax4lab live
   ax4lab docs
   ax4lab doctor [--core-only] [--hardware] [--json]
+  ax4lab rebot vr|planning|tasks|grasp|objects|reorient [args...]
+  ax4lab rebot can status|on
+  ax4lab rebot can register --left SERIAL --right SERIAL
   ax4lab status
   ax4lab events
   ax4lab backend [vllm|openai]
@@ -102,6 +105,7 @@ Commands:
   live        Open the Live GUI URL with auto bootstrap.
   docs        Open FastAPI docs.
   doctor      Run non-actuating fresh-install diagnostics for Python deps, CLI binding, ignored secrets, slicers, LeRobot, RealSense, and model config.
+  rebot       Use the active RS runtime or manage its CAN adapters locally.
   status      Print /api/state.
   events      Print recent structured events.
   backend     Show current state, or select the vllm/local or openai/API endpoint branch.
@@ -402,7 +406,7 @@ if [[ "\${1:-}" == "-h" || "\${1:-}" == "--help" || "\${1:-}" == "help" ]]; then
 fi
 
 case "\${1:-}" in
-  up|down|restart|doctor) ;;
+  up|down|restart|doctor|rebot) ;;
   *) load_client_settings ;;
 esac
 
@@ -442,6 +446,11 @@ case "\${1:-}" in
     shift 1
     cd "\${RUNTIME_DIR}"
     exec "\${py}" scripts/doctor.py "\$@"
+    ;;
+  rebot)
+    py="\$(require_python)"
+    shift
+    PYTHONPATH="\${RUNTIME_DIR}" exec "\${py}" -P -m device_bridges.lerobot.providers.rebot.cli "\$@"
     ;;
   status)
     api_get "/api/state"

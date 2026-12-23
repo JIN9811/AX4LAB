@@ -1,5 +1,4 @@
 """Priority persistence is independent of the Print Defaults form."""
-from types import SimpleNamespace
 from fastapi.testclient import TestClient
 from datetime import datetime, timezone
 import hashlib
@@ -14,7 +13,7 @@ def printer(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "RUNTIME_PATHS", replace(main.RUNTIME_PATHS,
         repository_root=tmp_path, memory_root=tmp_path / "memory", artifact_root=tmp_path / "artifacts"))
     from device_bridges.bambu_bridge import PrinterDeviceBridgeManager, BambuConnectionMemory
-    from utils.bambu_material_priority import save_priority, priority_path
+    from utils.bambu_material_priority import save_priority
     manager = PrinterDeviceBridgeManager.from_devices_config({"devices": {"printer": {
         "default_profile_id": "fixture", "profiles": {"fixture": {"provider": "bambulab_x2d",
             "connection_memory_path": str(tmp_path / "connection.json")}},
@@ -27,13 +26,14 @@ def printer(tmp_path, monkeypatch):
     monkeypatch.setattr(manager.live_probe, "probe_tls_port", lambda *args: {"ok": True})
     monkeypatch.setattr(manager.mqtt_client, "read_snapshot", lambda **kwargs: {
         "ok": True, "report": raw, "received_at": datetime.now(timezone.utc).isoformat()})
+    monkeypatch.setattr(manager.mqtt_client, "read_monitor_snapshot", manager.mqtt_client.read_snapshot)
     monkeypatch.setattr(manager.ftps_client, "probe_storage", lambda **kwargs: {"ok": True, "storage": "ftps"})
     def upload(**kwargs):
         uploads.append(kwargs)
         return {"ok": True, "remote_path": "part.gcode.3mf", "sha256": hashlib.sha256(path.read_bytes()).hexdigest(), "size_bytes": path.stat().st_size}
     monkeypatch.setattr(manager.ftps_client, "upload_file", upload)
     monkeypatch.setattr(manager.mqtt_client, "publish_project_file_command", lambda **kwargs: pytest.fail("No publish allowed"))
-    save_priority({"enabled": True, "slots": ["0:2", "0:1"]}, path=priority_path(tmp_path))
+    save_priority({"enabled": True, "slots": ["0:2", "0:1"]}, path=manager.profile_root() / "bambu_material_priority.json")
     path = tmp_path / "artifacts/bambu_http_exports/fixture123/part.gcode.3mf"
     path.parent.mkdir(parents=True)
     with zipfile.ZipFile(path, "w") as archive:
@@ -100,7 +100,8 @@ def test_changed_slot_between_gui_draft_and_prepare_blocks_start():
 
 def test_priority_api_saves_order_and_rejects_duplicates_without_touching_profile(tmp_path, monkeypatch):
     from app import main
-    manager = SimpleNamespace(repo_root=tmp_path, fleet_selection=lambda: (SimpleNamespace(provider="bambulab_x2d"), "fixture"))
+    from device_bridges.printer_fleet.bridge import PrinterDeviceBridgeManager
+    manager = PrinterDeviceBridgeManager.from_devices_config({}, repo_root=tmp_path)
     monkeypatch.setattr(main, "_printer_bridge_manager", lambda: manager)
     client = TestClient(main.app)
     value = {"enabled": True, "slots": ["0:2", "0:1"]}
@@ -110,4 +111,4 @@ def test_priority_api_saves_order_and_rejects_duplicates_without_touching_profil
     assert client.get("/api/printer/material-priority").json()["priority"] == value
     assert client.post("/api/printer/material-priority", json={"enabled": True, "slots": ["0:1", "0:1"]}).status_code == 422
     assert client.get("/api/printer/material-priority").json()["priority"] == value
-    assert not (tmp_path / "memory/prusa_print_profile.json").exists()
+    assert not (manager.profile_root() / "printer_profile.json").exists()

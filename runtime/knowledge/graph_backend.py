@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Protocol
 from utils.runtime_paths import RuntimePaths
+from knowledge.graph_storage import serialized, write_json_atomic
 
 
 GRAPH_SCHEMA_VERSION = "atr_knowledge_graph_v1"
@@ -60,7 +61,10 @@ class JsonGraphBackend:
         self.path.parent.mkdir(parents=True, exist_ok=True)
 
     def health(self) -> dict[str, Any]:
-        graph = self._read_graph()
+        try:
+            graph = self._read_graph()
+        except (OSError, ValueError) as exc:
+            return {"ok": False, "enabled": True, "backend": "json", "error": str(exc)}
         return {
             "ok": True,
             "enabled": True,
@@ -71,6 +75,7 @@ class JsonGraphBackend:
             "updated_at": graph.get("updated_at", ""),
         }
 
+    @serialized(lambda self: self.path.with_name(self.path.name + ".lock"))
     def upsert_nodes(self, nodes: list[dict[str, Any]]) -> dict[str, Any]:
         graph = self._read_graph()
         existing = {str(item.get("id")): item for item in graph.get("nodes", []) if item.get("id")}
@@ -88,6 +93,7 @@ class JsonGraphBackend:
         self._write_graph(graph)
         return {"ok": True, "backend": "json", "nodes_written": written, "node_count": len(graph["nodes"])}
 
+    @serialized(lambda self: self.path.with_name(self.path.name + ".lock"))
     def upsert_edges(self, edges: list[dict[str, Any]]) -> dict[str, Any]:
         graph = self._read_graph()
         existing = {str(item.get("id")): item for item in graph.get("edges", []) if item.get("id")}
@@ -201,23 +207,23 @@ class JsonGraphBackend:
         return None
 
     def _read_graph(self) -> dict[str, Any]:
-        if not self.path.exists():
-            return {"schema_version": GRAPH_SCHEMA_VERSION, "created_at": _now(), "updated_at": "", "nodes": [], "edges": []}
         try:
             payload = json.loads(self.path.read_text(encoding="utf-8"))
-        except Exception:
+        except FileNotFoundError:
             return {"schema_version": GRAPH_SCHEMA_VERSION, "created_at": _now(), "updated_at": "", "nodes": [], "edges": []}
-        if not isinstance(payload, dict):
-            payload = {}
+        if not isinstance(payload, dict) or payload.get("schema_version", GRAPH_SCHEMA_VERSION) != GRAPH_SCHEMA_VERSION:
+            raise ValueError("Invalid knowledge graph schema")
+        for key in ("nodes", "edges"):
+            records = payload.get(key)
+            if not isinstance(records, list) or not all(isinstance(r, dict) and r.get("id") for r in records):
+                raise ValueError(f"Invalid knowledge graph {key}")
         payload.setdefault("schema_version", GRAPH_SCHEMA_VERSION)
         payload.setdefault("created_at", _now())
         payload.setdefault("updated_at", "")
-        payload.setdefault("nodes", [])
-        payload.setdefault("edges", [])
         return payload
 
     def _write_graph(self, graph: dict[str, Any]) -> None:
-        self.path.write_text(json.dumps(graph, ensure_ascii=False, indent=2, default=str) + "\n", encoding="utf-8")
+        write_json_atomic(self.path, graph, pretty=True)
 
 
 class Neo4jGraphBackend:

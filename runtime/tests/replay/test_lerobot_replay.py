@@ -20,4 +20,10 @@ def test_lerobot_action_is_replayable_from_recent_events() -> None:
     lerobot_events = [event for event in events if event.get("event_type") == "lerobot_step"]
 
     assert lerobot_events
-    assert lerobot_events[-1]["payload"]["result"]["tool"] == "lerobot.rollout.start"
+    # Polling uses the compact event projection. Full tool output stays in
+    # the action response and the durable record.
+    payload = lerobot_events[-1]["payload"]
+    assert payload["tool"] == result["tool"] == "lerobot.rollout.start"
+    assert payload["workspace"] == "lerobot"
+    assert payload["status"] == result["status"]
+    assert "result" not in payload

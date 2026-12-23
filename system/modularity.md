@@ -23,6 +23,9 @@ source_of_truth:
   - runtime/graphs/module_store.py
   - runtime/packages
   - runtime/app/main.py
+  - runtime/app/routes/runtime_modules.py
+  - runtime/app/routes/graph_editing.py
+  - runtime/app/control/contracts.py
   - runtime/orchestrator/langgraph_runtime.py
   - runtime/web/static/runtime_ide.js
   - runtime/web/static/experimental_packages.js
@@ -127,14 +130,39 @@ import remains browser-memory draft state until an existing save/apply route is
 used; credentials, local connection values, executable/file payloads, and live
 runtime snapshots are outside the portable contract.
 
+### Live card and layout contract
+
+- Use the shared `renderDashboardCard` host. Give a native report card an
+  owner-local `cardId`; a validated `liveSlot` is already an ID. Never use a
+  translated label, list index or CSS selector as a persistence key.
+- Declare built-in title, kind, width and protection in
+  `runtime/app/live_card_registry.py`. An installed `ui.live` slot must pass
+  `validate_live` and be registered in `app/live_slot_registry.py`. Slots
+  without a specialized card definition appear as custom cards. A profile
+  cannot add renderers, change inputs, create subscriptions or grant actions.
+  Keep Guardian, recovery, approval and mandatory controls fixed.
+- Use `live_cards.js` and `live_cards.css` for shell and layout. The desktop
+  grid has 12 columns, 10 px gap, 10 px surface corners, 6 px control corners,
+  1 px outlines, 12 px body inset (8 compact), 14 px title, 13 px values and
+  11–12 px supporting labels. Keep plot, camera and chat internals native.
+  Preserve selected sections, focus, scroll and mounted evidence on refresh.
+- `GET /api/live-canvas` returns capabilities and profiles. POST a candidate to
+  `/api/live-canvas/validate`; PUT it to `/api/live-canvas` to activate for the
+  next run (revision conflict: 409). An ordered page contains editable rows
+  only: `id`, `span`, `label`, `density` and `hidden`. Storage is server-local
+  in the memory root, limited to 12 profiles and 12 previous revisions.
+  After graph and Setup filtering, the optional canvas is part of the frozen
+  presentation digest. An old run without a canvas retains its native report.
+
 ## IDE, Package, and Owner-Plan Lifecycle
 
-![Module Management library and designer](../docs/gui/assets/screenshots/2026-09-29/module-management.png)
+![Module Management with Analysis selected](../docs/gui/assets/screenshots/2026-12-22/module-management.png)
 
-*The existing module library, management-load controls and five-area designer,
-captured at 1920 × 1080 on 2026-09-29. This is the editing surface; loading a
-descriptor is not activation of a new experiment route. See the
-[GUI structure guide](runtime/gui/visual_structure.md) for the adjoining Runtime IDE.*
+The 22 December 2026 workspace shows the selected Analysis module. Open **Runtime IDE → Modules → Module Management** to inspect its descriptor, steps, evidence and configuration. Loading a module here leaves the active experiment unchanged. Compare graph attachment, package membership and activation separately.
+
+![Live Canvas with card library and Orchestrator layout](../docs/gui/assets/screenshots/2026-12-22/ide-live-canvas.png)
+
+Use **Modules → Live Canvas** for report layouts. To version the workflow, use **File → Save as experiment…** on the IDE's main graph tab. Review the saved package in Run Control, then save research inputs separately in Live. See the [GUI structure guide](runtime/gui/visual_structure.md) and [versioned setup walkthrough](../docs/tutorials/user_manual.en.md#setup-versions).
 
 ![Owner plan lifecycle from detached draft through validation and explicit apply to a pinned future run](../docs/assets/modularity/lifecycle.svg)
 

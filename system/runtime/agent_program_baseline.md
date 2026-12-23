@@ -6,9 +6,9 @@ Use it when replacing mock logic with production device/program logic in each ag
 ## Scope
 
 - Runtime: `FastAPI + LangGraphRunLoop + config-driven LangGraph stage transitions`
-- Control plane: GUI and API endpoints in `app/main.py`
+- Control plane: `app/main.py` mounts the GUI and API handlers in `app/routes/`
 - Agent contract: `BaseAgent.run(state, ctx) -> AgentResult`
-- Model hierarchy: `orchestrator (31B primary, E4B fallback) + e4b subordinate`
+- Model hierarchy: `orchestrator` and `worker` roles with registered endpoints
 - Tool contract: `ToolRegistry.call(name, payload)`
 
 ## Canonical Runtime Topology
@@ -97,12 +97,13 @@ When replacing internals with real programs, keep these output keys stable.
 | Stage | Runtime-required keys | Current output keys | Real program integration target |
 |---|---|---|---|
 | `design` | `experiment_spec` | `experiment_spec`, `rationale` | protocol/candidate generation service |
-| `specimen` | none | `specimen_result`, `protocol_note` | geometry handoff + provider-neutral printer bridge; Bambu Lab X2D is the default provider and PrusaLink is an explicit profile |
+| `specimen` | none | `specimen_result`, `protocol_note` | geometry handoff + provider-neutral printer bridge; Bambu Lab X2D is the default provider |
 | `vision` | `observation` | `observation`, `protocol_note` | 3DP output pickup observation via `camera.capture` |
 | `manipulation` | none | `manipulation`, `manipulation_report`, `robot_task_result`, `handoff_packet`, `protocol_note` | bounded robot skills through `robot.pick_place` or Pi0.5/LeRobot rollout |
 | `equipment` | `equipment_result`, `protocol_note` | `equipment_result`, `protocol_note`, `equipment_handoff` | Windows PyAutoGUI bridge macro runner or legacy UTM runner |
 | `analysis` | `analysis` | `analysis` | Experimental curve processing, metric extraction and configured objective evaluation |
 | `knowledge` | none | `knowledge` | local+web RAG and memory writer |
+| `bo` | See the selected module contract | `bo_result`, `experiment_objective`, `experiment_spec_update`, `next_design_request` on a successful selection | Initial design or BO recommendation with candidate and evidence references |
 | `guardian` | `guardian` | `guardian` | safety/policy engine |
 
 Notes:
@@ -128,21 +129,13 @@ Notes:
   The current Module Management typed form exposes the main supervisor-policy
   descriptor fields. Module Management can hand graph-unattached modules to
   Runtime IDE attach mode via `/ide?module=<id>&action=attach`, but the graph
-  edit itself still uses Runtime IDE drag/drop plus validate/dry-run/Save
-  Version gates. Remaining custom-stage report authoring and deeper activation
-  authoring are tracked under
-  `docs/oldversion/개선안/12_free_modularization_gap_analysis.md`.
+  edit itself requires validation, dry run and **Graph → Save & Apply** for activation. The [retained gap analysis](../retained-history/개선안/12_free_modularization_gap_analysis.md) records the earlier authoring scope.
 
 ## Model Hierarchy Baseline
 
-Configured defaults (`configs/models.yaml`):
+[The shipped configuration](../../runtime/configs/models.yaml) routes `orchestrator_plan`, `orchestrator_supervisor` and `module_designer` to `orchestrator`. Stage reasoning, vision, equipment, manipulation, knowledge, BO and tool formatting use `worker`. The default vLLM assignments reference `endpoint:local-main`. OpenAI assignments reference `endpoint:api-main`. Installed role assignments, fallback endpoints and explicit module pins determine the actual requests.
 
-- `orchestrator`: `gemma4:31b` (fallback `gemma4:e4b-it-nvfp4`)
-- `e4b`: `gemma4:e4b-it-nvfp4` (fallback `gemma4:31b`)
-- `e4b subordinate`: `gemma4:e4b-it-nvfp4` (fallback `gemma4:31b`)
-- Backend fallback: `openai`, using `gpt-5.5` by default when the active local
-  backend and its model fallback both fail. Set `AX4LAB_BACKEND=openai` only
-  when intentionally skipping local inference.
+**Deployment example.** The aliases and GPU settings below describe one managed host. For a registered external server use its served model ID and capabilities. Check [LLM Connections](../../docs/gui/gui.md#connect-a-model-server-on-another-machine) before assuming that any particular weights are available.
 
 NemoClaw/vLLM deployment repos:
 
@@ -179,26 +172,16 @@ NemoClaw/vLLM GPU residency profile:
 
 - `gemma4:31b`: `--gpu-memory-utilization 0.55`, `--max-model-len 32768`, as declared in [the managed deployment](../../runtime/deploy/nemoclaw-vllm.yaml). These are configured limits, not measured current residency.
 - `gemma4:e4b-it-nvfp4`: `--gpu-memory-utilization 0.14` with `VLLM_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS=0`
-- The current managed model list is intentionally limited to two deployments: 31B and E4B. E2B is not part of the active `/api/runtime/models` surface.
+- This managed example uses 31B and E4B. Check the installation’s actual endpoint and model inventory through `/api/runtime/models`.
 - E4B retains the low-residency `0.14` configuration. Its CUDA-graph profiler override is specific to this GB10/NVFP4 deployment; it is not a general vLLM requirement.
 - Historical probe evidence for the earlier **31B `0.37` / E4B `0.14`** profile reported both completion probes returning `OK`, E4B reserving about 15.7 GiB, and about 99 GiB total system memory used. That observation does not verify simultaneous residency or available headroom for the current `0.55` / 32768 profile. Inspect current deployment/resource evidence before changing residency settings.
 
-Live GUI startup policy:
+**Verify inference before admission**
 
-- No automatic NemoClaw/vLLM model loading is performed by server startup, Live GUI open, backend switching, run start, or planning bootstrap.
-- Operators manually load the required model through the main dashboard per-model Loading buttons or `ax4lab model load <e4b|31b>`.
-- Model-backed requests assume the target vLLM deployment is already loaded. If it is not loaded, the request should fail visibly instead of issuing hidden Kubernetes scale-up commands.
-- The main dashboard exposes per-model Loading/Unloading controls and deployment status dots for the managed NemoClaw/vLLM models.
-- OpenAI API-key loading is managed separately through `/api/runtime/api-key`. When enabled, OpenAI becomes the first inference route while preserving the saved key in local `memory/api_keys.json`; raw key text is never returned by API responses.
-
-Task routing baseline:
-
-- `orchestrator_plan -> orchestrator`
-- `design_reasoning -> e4b`
-- `analysis_reasoning -> e4b`
-- `knowledge_query -> e4b`
-- `guardian_reasoning -> e4b`
-- `tool_formatting -> e4b`
+1. Open **LLM Connections** and inspect the current backend, Orchestrator and Worker / vision endpoints. Check any module override for the task.
+2. Verify that the selected server reports the configured model and supports the requested input. Use **Test Connection** for each role. A successful text probe only confirms that request.
+3. Use **Loading** for a configured management target. A server managed elsewhere has its own startup and shutdown controls. Inspect its owner’s status if a request fails.
+4. With vLLM selected, **API Key → Loading** enables an authorized fallback when the local model is unavailable. **Unloading** disables API routing. Inspect the endpoint used for the request before attributing a result to a model. A decision pinned to an endpoint can fail without retrying another server. See [API key setup](api_keys.md).
 
 ## Live GUI Runtime Event Baseline
 
@@ -216,7 +199,7 @@ Current tool-level event producer:
 - Equipment validation requires `equipment_result` and `protocol_note`. If `equipment_result.ok` is false, the loop retries or errors instead of continuing to Analysis.
 - Analysis Agent reads UTM data from `run_metadata.equipment_result.utm_data`/`utm_curve`/`curve` or from `result_file`/`result_path`/CSV/JSON paths.
 - Test mode may synthesize a deterministic UTM curve when no data is available; live mode must not fabricate UTM metrics and returns `UTM_DATA_REQUIRED` when no readable data is present.
-- Typical steps: `PRECHECK`, `RESOLVE_STL`, `PRUSALINK_STORAGE`, `VALIDATE_MESH`, `SLICE`, `VALIDATE_GCODE`, `UPLOAD`, `START_PRINT`, `MONITOR_PRINT`, `COOLDOWN`, `AUTO_EJECT`, `VERIFY_EJECTED`, `DONE`.
+- Typical steps: `PRECHECK`, `RESOLVE_STL`, `CHECK_TRANSFER`, `VALIDATE_MESH`, `SLICE`, `VALIDATE_GCODE`, `UPLOAD`, `START_PRINT`, `MONITOR_PRINT`, `COOLDOWN`, `AUTO_EJECT`, `VERIFY_EJECTED`, `DONE`.
 - Runtime events are best-effort UI/logging signals and must not alter hardware safety gates.
 
 ## Tool Contract Baseline (MCP-style)
@@ -266,7 +249,7 @@ Payload baseline (CAE/CalculiX rows are historical contracts, not available curr
 
 | Tool | Minimal payload keys | Typical response keys |
 |---|---|---|
-| `printer.prepare` | `specimen_id`, optional `stl_path` | `ok`, `tool`, `specimen_id`, `status`, `printer_path`, `printer_mode`, `sliced_path`, `slicer_settings`, `slicer_result`, `gcode_validation`, `printer`, `prusalink`, `print_result`, `ejection_result`, `step_trace` |
+| `printer.prepare` | `specimen_id`, optional `stl_path` | `ok`, `tool`, `specimen_id`, `status`, `printer_path`, `printer_mode`, `sliced_path`, `slicer_settings`, `slicer_result`, `gcode_validation`, `printer`, `printer_transport`, `print_result`, `ejection_result`, `step_trace` |
 | `camera.capture` | `frame_id`, optional `camera_key`, `purpose`, `specimen_id` | `ok`, `tool`, `frame_id`, `camera_key`, `source`, `anomaly` |
 | `robot.pick_place` | `task` | `ok`, `tool`, `grasp_score`, `task` |
 | `utm.run_protocol` | `profile`, `runtime_mode`, optional `run_id`, `specimen_id`, `result_file`, `direct_backend_configured` | test: parseable `result_file`/`utm_csv_path`, `data_acquisition`, `cross_checks`; live without explicit direct backend: `ok=false`, `failure_code=UTM_DIRECT_BACKEND_NOT_CONFIGURED` |
@@ -302,7 +285,7 @@ Printer-specific integration rule:
 - Specimen Making Agent owns active slicer settings, G-code/3MF output path, selected-printer endpoint/gate status, and runtime step trace.
 - Do not render the STL viewer again from Specimen Making Agent messages.
 - Keep final design values consistent across `experiment_spec`, `printer.prepare.slicer_settings`, text chat, and Live GUI runtime cards.
-- For Bambu X2D live use, `printer.prepare` must expose MQTT/FTPS/video evidence and keep upload/start blocked until the selected Bambu gates pass. For Prusa MK4S live use, it must expose storage readiness and map unavailable USB storage to `PRINTER_STORAGE_UNAVAILABLE` before upload/start.
+- For Bambu X2D live use, `printer.prepare` must expose MQTT/FTPS/video evidence and keep upload/start blocked until the selected Bambu gates pass.
 - `layer_height_mm` and `nozzle_diameter_mm` must be copied as numeric top-level `experiment_spec` fields and must override any value inferred from `slicer_profile_hint` or `printer_profile`.
 - Canonical quality profile hints use decimal notation, for example `0.2mm_quality`; parsers may accept legacy `0p2mm_quality` but must not display it as `2.0 mm`.
 - Runtime cards should show final `cell_size_mm`, `wall_thickness_mm`, derived `relative_density`, and `expected_mass_g` from the selected candidate, not from an intermediate LLM suggestion.
@@ -383,7 +366,7 @@ Frequently written by run loop merge:
   1. stops active run if needed
   2. scales down managed vLLM deployments, including persistent ones
   3. calls Ollama `/api/ps` and unloads its resident models via `/api/generate` with `keep_alive=0`
-- The response records vLLM and Ollama outcomes separately; a successful vLLM scale-down does not imply a successful Ollama query. This is a mutating model/run control, not a read-only resource refresh. See `MainController.clear_gpu` in [the controller](../../runtime/app/controller.py).
+- The response records vLLM and Ollama outcomes separately; a successful vLLM scale-down does not imply a successful Ollama query. This is a mutating model/run control, not a read-only resource refresh. See `MainController.clear_gpu` in [model lifecycle](../../runtime/app/control/models.py).
 - Designed to free resident GPU model memory without killing the whole process tree.
 
 ## CLI Control Baseline
@@ -422,7 +405,7 @@ Frequently written by run loop merge:
   - `nozzle_diameter_mm=0.4`
   - `layer_height_mm=0.2`
   - `storage=internal`
-- In normal Live GUI mode, the Korean command alias `실험 수행` (Run Experiment) builds `experiment_spec.print` with `start_immediately=true` and `confirm_physical_print=true`, so Specimen Making Agent proceeds through the active printer bridge. The default bridge is Bambu Lab X2D; PrusaLink upload/start is used only when Prusa MK4S is explicitly selected.
+- In normal Live GUI mode, the Korean command alias `실험 수행` (Run Experiment) builds `experiment_spec.print` with `start_immediately=true` and `confirm_physical_print=true`, so Specimen Making Agent proceeds through the active printer bridge. The default bridge is Bambu Lab X2D.
 - In Live GUI Test Mode (Korean command alias: `테스트 모드`) and Main GUI `test`, the 3D Printer workspace's saved `test_unit_cell_size_mm` supplies a compatibility fallback (`cell_size_mm=10.0` when missing), not a fixed generated candidate. Explicit experimental inputs take precedence; LHS/BO candidates use the experimental contract's cell-size and wall-thickness bounds (test defaults: 5–10 mm and 0.6–1.2 mm).
 - In Live GUI Test Mode (Korean command alias: `테스트 모드`) and Main GUI `test`, `print.start_immediately` remains false until a printer path is selected. Installed Printer (Korean command alias: `설치 프린터`) promotes the printer step to the selected-printer ejection-only project-file path derived from the actual sliced artifact. Physical Print (Korean command alias: `실제 출력`) promotes the printer step to the full physical upload/start/print path.
 - Live GUI one-shot Korean command aliases `테스트 모드, 가상 브릿지` (Test Mode, Virtual Bridge), `테스트 모드, 설치 프린터` and `테스트 모드, 실제 프린터` (Test Mode, Installed Printer), and `테스트 모드, 실제 출력` (Test Mode, Physical Print) select `printer_test_path` before DesignAgent handoff, so Specimen Making Agent proceeds without a separate printer-path prompt. These commands enter the shared automatic scenario dialogue and admission path; they do not bypass plan review or directly dispatch an agent.
@@ -451,8 +434,8 @@ Frequently written by run loop merge:
 
 ## Useful Reference Files
 
-- `docs/project/Project_guide.txt`
-- `docs/process/codex_workflow.md`
+- [Project guide](../project/Project_guide.txt)
+- [Developer workflow](../process/codex_workflow.md)
 - `orchestrator/run_loop.py`
 - `orchestrator/state.py`
 - `graphs/configs/*.yaml` is the runtime transition source of truth. `orchestrator/transitions.py` is compatibility-only and delegates to graph config.

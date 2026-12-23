@@ -12,8 +12,14 @@ source_of_truth:
   - runtime/install/run_local.sh
   - runtime/utils/launcher_settings.py
   - runtime/app/main.py
-last_verified: 2026-12-12
-verified_against: c0eaebc + Manipulation Bridge integration working tree
+  - runtime/app/routes/dashboard.py
+  - runtime/app/routes/pages.py
+  - runtime/app/setup_inputs.py
+  - runtime/app/saved_runs.py
+  - runtime/web/static/research_setups.js
+  - runtime/web/static/live_cards.js
+last_verified: 2026-12-22
+verified_against: d6df050
 related_docs:
   - runtime/install/README.md
   - docs/tutorials/first_autonomous_run.en.md
@@ -67,7 +73,11 @@ Default address: **http://127.0.0.1:7861**. Replace the host and port below if c
 |---|---|
 | Main GUI | `ax4lab gui` → `/` |
 | Live GUI with orchestrator auto-bootstrap | `ax4lab live` → `/live?auto=1` |
-| Read-only session replay | `/replay` |
+| Read-only session replay | `/replay` → **Cycle results** |
+| Test profiles / read-only progress | `/test-mode-settings` / `/static/virtual-lab.html#progress` |
+| Model endpoints / Live card layout | `/llm-connections` / `/ide/live-canvas` |
+| Design / serial / PLC | `/design` / `/serial` / `/plc` |
+| Equipment Agent Manager / Expert Teaching | `/equipment/agent-manager` / `/equipment/teaching` |
 | Runtime IDE / module management | `/ide` / `/module-management` |
 | Printer / robot / UTM workspace | `/printer` / `/lerobot` / `/equipment/windows` |
 | Vision / knowledge / BO workspace | `/device-bridge/vision-utm` / `/knowledge` / `/bo` |
@@ -75,8 +85,22 @@ Default address: **http://127.0.0.1:7861**. Replace the host and port below if c
 | Current run state | `ax4lab status` |
 | Recent events | `ax4lab events` |
 | Installed core dependencies and paths | `ax4lab doctor --core-only` |
-| Configured integration diagnostics | `ax4lab doctor` |
+| Check source and configured paths | `ax4lab doctor` |
+| Inspect selected integrations only | `ax4lab doctor --integration bambu --integration utm` |
 | Machine-readable diagnostics | `ax4lab doctor --json` |
+
+### Plan or recover
+
+| Task | Action | What changes |
+|---|---|---|
+| Plan a series | **Main → Plan in Chat / ORC** | Give total count, initial LHS, material, dimensions, bounds, printers and test settings. Check **Review setup and route** before execution. |
+| Save or load a plan | **Live → Chat → Setups** | The named plan stores inputs and its exact graph version. **Load as draft** requires fresh review. |
+| Keep an active run in view | **Live → experiment title** | Check ID, cycle, active stage and stream. **Alt+Shift+U** refreshes state. Ask ORC for status or a note at the next review. |
+| Investigate a pause | **Show Dock → Events → Warning / Error** | Check the last physical effect and current Guardian reason. Match task, station, specimen and test number. |
+| Restore a checkpoint | **Saved runs → Restore paused** | Restores a held run. Check optional support programs and the step-specific response. Resume may operate equipment. |
+| Inspect a curve | **Virtual Lab → Progress** | Compare planned interval and full travel, source labels and recorded mass. Use Replay for archived results. |
+
+In a Live browser composer, use `/setup save Gyroid 8` and `/setup load Gyroid 8`, or `/셋업 저장 자이로이드` and `/셋업 불러오기 자이로이드`. Type the exact name. See [Setup versions](gui/gui.md#save-and-load-an-experiment-setup) and [Saved runs](gui/run_resume.md#saved-runs).
 
 ### Inspect a saved manipulation task
 
@@ -146,11 +170,13 @@ setup and approval. These commands change the current workflow, not just the dis
 | Stop the workflow | `ax4lab run stop` |
 | Request the runtime safe-stop path | `ax4lab run safe-stop` |
 
-Modes: `test`, `live`, `replay`, `fault-injection`. **Test mode can use real
+Modes include `test`, `live`, `replay`, `fault-injection`. **Test mode can use real
 equipment**, depending on the selected profile. Check the admitted contract and
 device state before starting or resuming. Software pause/stop is not a physical
 emergency stop. Opening `/replay` for read-only review is distinct from starting
 a workflow with mode `replay`.
+
+For a complete simulated exercise, check **Test Mode Settings → Virtual Bridge** and verify that all device rows show **Preflight only**. A legacy physical preflight without a virtual measurement source ends at `preflight_complete` when no UTM CSV exists. See [test boundaries](gui/gui.md#test-mode-settings-run-length).
 
 ## Inspect modules and graphs
 
@@ -178,7 +204,8 @@ values override `.env`; explicit `AX4LAB_URL` changes the CLI target, not the se
 | Setting | Purpose |
 |---|---|
 | `AX4LAB_PORT=7861` | Server port and default CLI target port |
-| `AX4LAB_HOST=127.0.0.1` | Bind locally; use a LAN-accessible bind only when needed |
+| `AX4LAB_HOST=127.0.0.1` | Default. Keep the control server on loopback unless remote access is required. |
+| `AX4LAB_REMOTE_TOKEN` | Server secret required for non-local and forwarded HTTP/WebSocket requests. Use a trusted HTTPS proxy that authenticates users and sets the bearer header. |
 | `AX4LAB_BACKEND=openai` | Startup/default request backend; alternatives above |
 | `AX4LAB_URL=http://127.0.0.1:7861` | Optional explicit CLI target, including a remote server |
 
@@ -194,9 +221,7 @@ ports do not isolate shared devices: do not run two sessions controlling the sam
 
 ## Verification and further reading
 
-Checked against the local AX4LAB working tree on 24 October 2026, including its
-uncommitted naming changes. Command syntax comes from the launcher and bootstrap
-scripts listed in the metadata; this reference does not certify hardware readiness.
+Reviewed on 22 December 2026 against `d6df050`. Command names come from the [launcher](../runtime/install/install_cli.sh), route labels from the web templates. Hardware readiness depends on the selected installation and current evidence.
 
 [Installation](../runtime/install/README.md) ·
 [Operator walkthroughs](tutorials/user_manual.en.md) ·

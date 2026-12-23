@@ -63,3 +63,40 @@ async def test_incompatible_handoff_is_traced_and_blocks_optimization(tmp_path):
     rejection, = integrity["rejected"]
     assert rejection["observation_id"] == "measured-at-6"
     assert "cell_size_mm" in rejection["detail"]
+
+
+@pytest.mark.asyncio
+async def test_measurement_counts_exclude_the_current_design_and_successful_printer_setup(tmp_path):
+    handoff = {"observation_id": "measured-at-8", "candidate_id": "sample-8", "metric_name": METRIC,
+               "observed_metrics": {METRIC: 0.42}, "ok_for_bo": True, "parameters": POINT,
+               "failure_tags": ["peak_at_curve_boundary"]}
+    state = OrchestratorState(run_id="bo-counts", experiment_id="e", mode=Mode.TEST, stage=Stage.BO,
+        current_experiment_spec={**POINT, "candidate_id": "sample-8"},
+        latest_analysis={"bo_handoff": handoff}, experiment_evaluations=[{
+            "evaluation_id": "printer-setup", "tool": "experiment.evaluate", "bridge": "printer",
+            "ok": True, "status": "VIRTUAL_BAMBU_READY", "objective_score": .99, "parameters": {"cell_size_mm": 8.},
+        }])
+    ctx = SimpleNamespace(tools=ToolRegistry(), force_real_llm_in_test=False, artifact_run_root=tmp_path)
+    register_experiment_tools(ctx.tools)
+    result = await BOAgent().run_with_settings(state, ctx, {"parameter_space": SPACE, "budget": 8})
+    assert result.success
+    data = result.data["bo_result"]
+    integrity = data["observation_integrity"]
+    assert integrity["accepted_count"] == 1
+    assert integrity["accepted_observation_ids"] == ["measured-at-8"]
+    assert integrity["rejected"] == []
+    assert data["decision"]["diagnostics"]["observation_count"] == 1
+    assert data["prior_summary"]["measured_count"] == data["prior_summary"]["prior_count"] == 1
+    assert data["prior_summary"]["failed_count"] == 0
+    assert data["prior_summary"]["flagged_measurement_count"] == 1
+    assert data["metadata"]["analysis_prior_count"] == 1
+    assert state.experiment_evaluations[0]["evaluation_id"] == "printer-setup"
+
+
+def test_unmeasurable_or_failed_fabrication_is_still_available_as_failure_evidence():
+    state = OrchestratorState(run_id="bo-fail", experiment_id="e", mode=Mode.TEST, stage=Stage.BO,
+        experiment_evaluations=[{"evaluation_id": "failed", "tool": "experiment.evaluate", "bridge": "printer",
+            "ok": False, "status": "error", "failure_tags": ["bad_mesh"], "parameters": POINT}])
+    record, = BOAgent._prior_evaluations_from_state(state)
+    assert record["ok_for_bo"] is False and "bad_mesh" in record["failure_tags"]
+    assert "score" not in record

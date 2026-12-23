@@ -21,8 +21,10 @@ Modification guide:
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import os
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +37,21 @@ class ModuleConfigStore:
 
     module_root: Path
     version_root: Path
+
+    @contextmanager
+    def locked(self, *, editing: bool = False):
+        """Coordinate IDE readers and writers across workers, including atomic renames."""
+        import fcntl
+
+        # Lock the stable directory, not the module.yaml inode being replaced.
+        if editing:
+            self.module_root.mkdir(parents=True, exist_ok=True)
+        fd = os.open(self.module_root, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX if editing else fcntl.LOCK_SH)
+            yield
+        finally:
+            os.close(fd)
 
     @staticmethod
     def safe_module_id(module_id: str) -> str:

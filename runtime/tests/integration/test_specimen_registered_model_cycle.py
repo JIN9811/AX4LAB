@@ -1,16 +1,17 @@
 """Opt-in current-graph cycle: real registered models, no device actuation.
 
-Run with AX4LAB_VERIFY_REGISTERED_MODEL_CYCLE=1. Credentials are read only;
-all controller state is isolated by the existing guarded cycle fixture.
+Run with AX4LAB_VERIFY_REGISTERED_MODEL_CYCLE=1 in a disposable workspace.
+Default mode reads the saved API route. For an already running local server set
+AX4LAB_VERIFY_MODEL_BACKEND=vllm, AX4LAB_VERIFY_VLLM_URL and AX4LAB_VERIFY_VLLM_MODEL.
+The local route uses no saved credentials and never loads or unloads a model.
 """
 import json
 import os
 import time
-from pathlib import Path
 
 import pytest
 
-from test_orchestrator_setup_loop import actual_controller  # noqa: F401
+from test_orchestrator_setup_loop import actual_controller as actual_controller
 from test_orchestrator_setup_loop import (
     test_confirmed_setup_enters_original_initial_lhs_and_real_design as run_existing_cycle,
 )
@@ -26,26 +27,35 @@ async def test_current_cycle_uses_registered_models_without_actuation(actual_con
     ctx = controller._deps.agent_context
     ctx.force_real_llm_in_test = True
     ctx.allow_mock_fallback = False
-    # Exercise the existing configurable wait budget, not a replacement decision.
-    # Image API latency can exceed the 45-second default. Freshness admission is
-    # unchanged and may still reject evidence that expires during a completion.
-    from agents.vision.agent import VisionAgent
-    original_vision_run = VisionAgent.run
+    selected = os.getenv("AX4LAB_VERIFY_MODEL_BACKEND", "openai")
+    # Local inference must pass with the same Vision timeout as the application.
+    # Retain the pre-existing allowance only for the optional remote image API.
+    if selected == "openai":
+        from agents.vision.agent import VisionAgent
+        original_vision_run = VisionAgent.run
 
-    async def configured_vision_run(self, state, context):
-        state.run_metadata["vision_decision_settings"] = {"timeout_s": 90.0}
-        return await original_vision_run(self, state, context)
+        async def configured_vision_run(self, state, context):
+            state.run_metadata["vision_decision_settings"] = {"timeout_s": 90.0}
+            return await original_vision_run(self, state, context)
 
-    monkeypatch.setattr(VisionAgent, "run", configured_vision_run)
-    from utils.runtime_paths import current_paths
-    assert os.getenv("ATR_PATH_BINDINGS"), "Explicit isolated credential bindings required"
-    credentials = json.loads((current_paths().memory_root / "api_keys.json").read_text())
-    assert credentials.get("enabled") and credentials.get("api_key"), "Saved API route is unavailable"
-    # apply_openai_api_key is the production saved-route mechanism. Restore its
-    # process-local environment effect; never change the saved key or live server.
-    monkeypatch.setenv("OPENAI_API_KEY", os.getenv("OPENAI_API_KEY", ""))
-    await controller.apply_openai_api_key(credentials["api_key"], enabled=True, emit_event=False)
-    guard.allow_endpoint(ctx.primary_backends["openai"]._base_url)
+        monkeypatch.setattr(VisionAgent, "run", configured_vision_run)
+    if selected == "vllm":
+        assert ctx.active_backend == selected
+        provider = ctx.primary_backends[selected]
+        local = provider._endpoint_routes["local-main"]
+        assert local["model"] == os.environ["AX4LAB_VERIFY_VLLM_MODEL"]
+        assert local["base_url"] == os.environ["AX4LAB_VERIFY_VLLM_URL"]
+        guard.allow_endpoint(local["base_url"])
+    else:
+        assert selected == "openai"
+        from utils.runtime_paths import current_paths
+        assert os.getenv("ATR_PATH_BINDINGS"), "Explicit isolated credential bindings required"
+        credentials = json.loads((current_paths().memory_root / "api_keys.json").read_text())
+        assert credentials.get("enabled") and credentials.get("api_key"), "Saved API route is unavailable"
+        # Restore the production saved route in this isolated test process only.
+        monkeypatch.setenv("OPENAI_API_KEY", os.getenv("OPENAI_API_KEY", ""))
+        await controller.apply_openai_api_key(credentials["api_key"], enabled=True, emit_event=False)
+        guard.allow_endpoint(ctx.primary_backends["openai"]._base_url)
     attempts = []
     seen = set()
     for backend_name, provider in ctx.primary_backends.items():
@@ -66,7 +76,8 @@ async def test_current_cycle_uses_registered_models_without_actuation(actual_con
                 response = await _original(*args, **kwargs)
                 raw = response.raw if isinstance(response.raw, dict) else {}
                 entry.update(status="completed", served_model=raw.get("model") or response.model,
-                             usage=raw.get("usage"))
+                             usage=raw.get("usage"),
+                             native_tool_names=[call.name for call in response.tool_calls])
                 return response
             except BaseException as exc:
                 entry.update(status="failed", error_type=type(exc).__name__)
@@ -86,6 +97,9 @@ async def test_current_cycle_uses_registered_models_without_actuation(actual_con
         completed = True
         assert attempts and all(a["status"] == "completed" for a in attempts), attempts
         assert all(a.get("served_model") and a["backend"] != "mock" for a in attempts)
+        if selected == "vllm":
+            assert {a["backend"] for a in attempts} == {"vllm"}
+            assert {a["served_model"] for a in attempts} == {local["model"]}
         required_model_owners = {"orchestrator", "design", "specimen", "vision", "manipulation",
                                  "equipment", "analysis", "knowledge", "bo", "guardian"}
         assert required_model_owners <= {a.get("module_id") for a in attempts}, (
@@ -96,7 +110,8 @@ async def test_current_cycle_uses_registered_models_without_actuation(actual_con
             "completed_current_cycle": completed, "elapsed_s": round(time.perf_counter() - started, 3),
             "model_attempts": attempts, "physical_call_count": guard.physical_call_count,
             "denied_effects": guard.denied,
-            "test_configuration": {"vision_decision_timeout_s": 90.0,
+            "test_configuration": {"vision_decision_timeout_s": 90.0 if selected == "openai" else None,
+                                   "vision_uses_default": selected != "openai",
                                    "production_default_modified": False,
                                    "evidence_freshness_modified": False},
             "completed_nodes": [e.get("node_id") for e in controller.recent_events()

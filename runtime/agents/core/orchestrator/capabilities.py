@@ -37,6 +37,8 @@ class OwnerCatalog:
         self.graph_config = graph_config
         self.graph_root = Path(graph_root if graph_root is not None else current_paths().runtime_root / "graphs").resolve()
         self._pinned_bindings = None
+        self._stage_definitions = None
+        self._setup_adapter = None
 
     def _module(self, node):
         if not node.module_id:
@@ -55,12 +57,19 @@ class OwnerCatalog:
     def _bindings(self):
         if self._pinned_bindings is not None:
             return deepcopy(self._pinned_bindings)
+        return self.resolve_with_modules()[0]
+
+    def resolve_with_modules(self, *, module_configs=None):
+        """Read a fresh set of bindings and their source declarations in one pass."""
+        if self._pinned_bindings is not None:
+            raise ValueError("A pinned run cannot resolve new module declarations")
         # Multiple graph nodes may reference one module (e.g. Vision entry and
         # verification). Read it once per resolution, never across resolutions.
         module_values, modules = {}, {}
         for node in self.graph_config.nodes:
             if node.module_id not in module_values:
-                module_values[node.module_id] = self._module(node)
+                module_values[node.module_id] = (self._module(node) if module_configs is None
+                    else module_configs.get((node.module_id or "").removeprefix("modules/"), {}))
             modules[node.id] = module_values[node.module_id]
         contracts = {}
         for node in self.graph_config.nodes:
@@ -92,16 +101,36 @@ class OwnerCatalog:
                     if isinstance(step, dict) and step.get("enabled", True):
                         handler = str(step.get("handler") or "").strip()
                         append(node, handler, "pre_execution", contracts.get(handler), step.get("id"))
-        return rows
+        return rows, modules
 
-    def snapshot(self):
+    def snapshot(self, *, module_configs=None):
         frozen = OwnerCatalog(self.registry, deepcopy(self.graph_config), graph_root=self.graph_root)
-        frozen._pinned_bindings = deepcopy(self._bindings())
+        if self._pinned_bindings is not None and module_configs is None:
+            frozen._pinned_bindings = deepcopy(self._pinned_bindings)
+            frozen._stage_definitions = deepcopy(self._stage_definitions)
+        else:
+            from orchestrator.route_projection import stage_definitions
+            rows, modules = self.resolve_with_modules(module_configs=module_configs)
+            frozen._pinned_bindings = deepcopy(rows)
+            frozen._stage_definitions = stage_definitions(self.graph_config, modules)
         return frozen
+
+    def plan_inputs(self, state, *, start=None):
+        """Share graph dispatch and module outputs with every plan projection."""
+        if self._stage_definitions is None:
+            return self.snapshot().plan_inputs(state, start=start)
+        from orchestrator.route_projection import remaining_visits
+        route = remaining_visits(state, self.graph_config, self._stage_definitions, start=start)
+        return {"graph_id": self.graph_config.id, "route_override": route}
 
     def bindings(self):
         """Share the same owner membership with execution and presentation."""
         return deepcopy(self._bindings())
+
+    def extend_setup(self, adapter):
+        """Compose setup support on this catalog only, never on the registered agent."""
+        self._setup_adapter = adapter
+        return self
 
     def _owner(self, owner):
         if owner not in {row["owner"] for row in self._bindings()}:
@@ -139,10 +168,7 @@ class OwnerCatalog:
             owner = row["owner"]
             if owner not in descriptors:
                 try:
-                    agent = self._owner(owner)
-                    writable = all(callable(getattr(agent, method, None)) for method in
-                                   ("setup_descriptor", "validate_setup", "apply_setup", "read_setup"))
-                    descriptors[owner] = agent.setup_descriptor() if writable else {"write_enabled": False, "fields": []}
+                    descriptors[owner] = self._setup_owner(owner).setup_descriptor()
                 except ValueError:
                     descriptors[owner] = {"write_enabled": False, "fields": []}
             row["setup"] = deepcopy(descriptors[owner])
@@ -168,8 +194,13 @@ class OwnerCatalog:
 
     def _setup_owner(self, owner):
         agent = self._owner(owner)
-        if not all(callable(getattr(agent, method, None)) for method in
-                   ("setup_descriptor", "validate_setup", "apply_setup", "read_setup")):
+        native = all(callable(getattr(agent, method, None)) for method in
+                     ("setup_descriptor", "validate_setup", "apply_setup", "read_setup"))
+        if self._setup_adapter is not None:
+            agent = self._setup_adapter(owner, agent, native)
+        elif not native:
+            agent = None
+        if agent is None:
             raise ValueError(f"Owner has no setup write support: {owner}")
         return agent
 

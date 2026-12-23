@@ -24,6 +24,7 @@ source_of_truth:
   - runtime/mcp_tools/utm_tools.py
   - runtime/configs/devices.yaml
   - runtime/app/main.py
+  - runtime/app/routes/utm_camera.py
 last_verified: 2026-09-29
 verified_against: dd0d772
 related_docs:
@@ -232,13 +233,13 @@ handoff; it is not converted to a negative physical observation.
 
 ### GUI Screen Reference
 
-![Vision Workspace: runtime bridge, camera profile and operator controls](../../docs/gui/assets/screenshots/2026-09-29/device-bridge-vision-utm.png)
+![Vision Workspace showing Runtime Bridge and Camera Profile](../../docs/gui/assets/screenshots/2026-12-22/device-bridge-vision-utm.png)
 
-*Vision Workspace: runtime bridge, camera profile and operator controls.*
+**Apply Camera** saves settings for the next runtime launch. **Pre Start Check** can acquire a direct frame while ROS is stopped. Verify publication separately with the expected source, topic, timestamp and dimensions after an authorized launch. **Preview FPS** controls browser delivery.
 
-The runtime and camera controls are separate from the Live VIS report's run-bound image verdicts. Discovery, ROS loading and calibration were not invoked for this screenshot; loading/unknown fields are retained.
-Captured on 2026-09-29 at 1920 × 1080; private values are redacted.
-See the [GUI structure guide](../runtime/gui/visual_structure.md) for navigation and capture conditions.
+Use **Live → VIS** to match Active Cam, UTM placement and UTM clearance decisions to a particular run, specimen and attempt. A workspace snapshot cannot satisfy a missing run observation. See the [camera walkthrough](../../docs/tutorials/device_workspace_vision_camera_bridge_usage.en.md) for pose diagnostics and [Vision recovery](../../docs/gui/vision_review_recovery.md) for eligible same-run retries.
+
+Captured on 22 December 2026 at 1920 × 1080 in an isolated workspace. See the [GUI structure guide](../runtime/gui/visual_structure.md) for navigation and capture conditions.
 
 
 The Vision/UTM workspace exposes runtime graph/status, frames, stream, camera

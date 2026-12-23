@@ -70,6 +70,56 @@ def _payload() -> dict[str, object]:
     }
 
 
+def test_workspace_counts_do_not_imply_physical_measurements() -> None:
+    result = _node_eval(
+        f"""
+const fs = require("node:fs"), vm = require("node:vm");
+const source = fs.readFileSync({json.dumps(str(RENDERER.with_name("bo.js")))}, "utf8");
+const context = vm.createContext({{
+  window: {{LHSDesignVisualization: {{}}}}, lhsDesignStatus: {{}}, priorSummaryPanel: {{}},
+  lhsDesignPlot: null, lhsDesignArtifacts: null, numberText: String, escapeHtml: String,
+  currentLhsVisualization: {{initial_design: {{completed: 2, target: 6, designed: 3}}}},
+}});
+for (const name of ["renderPriorSummary", "renderLhsVisualization"]) {{
+  const start = source.indexOf("function " + name + "(");
+  vm.runInContext(source.slice(start, source.indexOf(String.fromCharCode(10) + "}}", start) + 2), context);
+}}
+context.renderPriorSummary({{measured_count: 2, prior_count: 3}});
+context.renderLhsVisualization();
+console.log(JSON.stringify({{
+  summary: context.priorSummaryPanel.innerHTML,
+  progress: context.lhsDesignStatus.textContent,
+}}));
+"""
+    )
+    assert "<span>Observations</span><strong>2</strong>" in result["summary"]
+    assert result["progress"] == "3 designed · 2 / 6 observed"
+
+
+def test_observation_labels_require_explicit_provenance() -> None:
+    result = _node_eval(
+        f"""
+const renderer = require({json.dumps(str(RENDERER))});
+const payload = {json.dumps(_payload())};
+const point = payload.observations[0];
+const measured = {{...point, fidelity: "measured"}};
+const synthetic = {{...point, synthetic: true}};
+const draw = (rows, flags = {{}}) => renderer.renderPlot({{...payload, ...flags, observations: rows}});
+console.log(JSON.stringify({{
+  verified: draw([measured]).includes(">Measured observations</text>"),
+  synthetic: draw([synthetic]).includes(">Synthetic observations</text>"),
+  simulation: draw([{{...point, fidelity: "simulation"}}]).includes(">Simulated observations</text>"),
+  cae: draw([{{...point, fidelity: "cae_mid"}}]).includes(">CAE observations</text>"),
+  preview: draw([measured], {{synthetic_only: true}}).includes(">Synthetic observations</text>"),
+  virtual: draw([point], {{execution: {{mode: "virtual"}}}}).includes(">Virtual observations</text>"),
+  mixed: draw([measured, synthetic]).includes(">Observations</text>"),
+  unknown: draw([{{...point, status: "measured"}}]).includes(">Observations</text>"),
+}}));
+"""
+    )
+    assert all(result.values()), result
+
+
 def test_shared_renderer_outputs_equation_confidence_and_point_semantics() -> None:
     result = _node_eval(
         f"""
@@ -81,7 +131,7 @@ console.log(JSON.stringify({{
   hasEquation: equation.includes("specific_energy_absorption / mass_g"),
   hasVersion: equation.includes("v2"),
   hasConfidenceBand: plot.includes("bo-viz-confidence-band"),
-  hasMeasuredLegend: plot.includes("Measured observations"),
+  hasObservationLegend: plot.includes(">Observations</text>") && !plot.includes("Measured observations"),
   hasNextPoint: plot.includes("Next point"),
       hasEiSelectedPoint: plot.includes("EI-selected Next point"),
   svgCount: (plot.match(/<svg/g) || []).length,
@@ -93,7 +143,7 @@ console.log(JSON.stringify({{
         "hasEquation": True,
         "hasVersion": True,
         "hasConfidenceBand": True,
-        "hasMeasuredLegend": True,
+        "hasObservationLegend": True,
         "hasNextPoint": True,
         "hasEiSelectedPoint": True,
         "svgCount": 1,
@@ -288,7 +338,7 @@ console.log(JSON.stringify({{
   oneSvg: (plot.match(/<svg/g) || []).length === 1,
   objectiveFunction: plot.includes("Score"),
   objectiveScale: plot.includes("GP mean"),
-  observations: plot.includes("Measured"),
+  observations: plot.includes(">Observed</text>") && !plot.includes(">Measured</text>"),
   nextPoint: plot.includes("EI-selected next query"),
   noGroupedCellCurves: !plot.includes("Cell size 5 mm") && !plot.includes("Cell size 10 mm"),
   inputVariablesHidden: !plot.includes("cell_size_mm") && !plot.includes("relative_density"),
@@ -487,7 +537,7 @@ const legendY = Number((plot.match(/class="bo-viz-legend"[^>]*translate\([^ ]+ (
 console.log(JSON.stringify({{
   legendBelowSubtitle: legendY > subtitleY,
   noLogEiPanel: !plot.includes("Log Expected Improvement"),
-  marginalContext: plot.includes("marginal over 5 measured designs"),
+  marginalContext: plot.includes("marginal over 5 observed designs"),
 }}));
 """
     )

@@ -5,7 +5,10 @@ module:
     tool_protocol: native
     context_window_tokens: 32768
     image_reserve_tokens: 4096
-    allowed_tools: [execute_stacked_workflow, accept_workflow_result, request_operator, observe_workflow, recover_wait, recover_focus, recover_dismiss, resume_failed_block]
+    allowed_tools: [execute_stacked_workflow, execute_configured_program, accept_workflow_result, request_operator,
+                    observe_workflow, recover_wait, recover_focus, recover_dismiss, resume_failed_block,
+                    skill_recover_wait, skill_recover_focus_window, skill_recover_screenshot, skill_recover_press,
+                    gui_act, gui_wait, gui_complete, gui_needs_operator]
   orchestration_contract:
     version: orchestration_contract.v1
     admission:
@@ -28,6 +31,7 @@ module:
   - equipment.pyautogui.health
   - equipment.pyautogui.list_programs
   - equipment.pyautogui.run
+  - equipment.pyautogui.collect_qm_raw_csv
   - equipment.pyautogui.screenshot
   - equipment.pyautogui.request_log
   - vision.equipment_cross_check
@@ -65,6 +69,25 @@ module:
     - {source: task, target: deliver, 'on': next, kind: evidence}
     terminals: [deliver]
   io_contract:
+    # _real_manipulation_preflight_ready and the disconnected saved-flow preflight
+    # accept different evidence. A preflight record never establishes that a transfer happened.
+    phase_contracts:
+      compression_after_transfer:
+        operation: utm_compression_cycle
+        purpose: acquire_specimen_compression_curve
+        requires: [experiment_spec, verified_specimen_utm_handoff, vision_manipulation_completion]
+        produces: [utm_data_ready.v1, utm_csv_path]
+      disconnected_preflight:
+        operation: bounded_equipment_workflow
+        purpose: inspect_saved_flow_without_actuation
+        requires: [manipulation_preflight.v1, experiment_spec]
+        produces: [equipment_preflight.v1]
+    # The compression task's entry gate verifies the specimen handoff. A scoped
+    # clearance signal may be published by merge_utm_clear_cycle after acquisition.
+    planning:
+      reads: [verified_specimen_utm_handoff, experiment_spec]
+      writes: [utm_data_ready.v1, result_file, utm_csv_path]
+      signals: {utm_clear_next_stage: stage}
     input: OrchestratorState
     output: AgentResult.data merged into OrchestratorState
   notes: >-

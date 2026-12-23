@@ -1,7 +1,7 @@
 """Compile an agent-authored edit program into an unactivated native Runtime IDE graph."""
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from graphs.compiler import ATRLangGraphCompiler
 from graphs.review_catalog import review_handlers
@@ -27,7 +27,23 @@ class Connect(EditAction):
     source: Identifier
     target: Identifier
     reason: Description
-    when: Literal["requested"] | None = None
+    when: Annotated[str, StringConstraints(max_length=160,
+                  pattern=r"^(requested|[a-z][a-z0-9_.-]{0,63}:[a-z][a-z0-9_.-]{0,95})$")] | None = None
+    default_route: bool | None = None
+
+    @property
+    def is_default(self) -> bool:
+        return self.default_route if self.default_route is not None else self.when is None
+
+    @property
+    def has_typed_selector(self) -> bool:
+        return self.when not in (None, "requested") or self.default_route is not None
+
+    @model_validator(mode="after")
+    def valid_selector(self):
+        if (self.when is None and not self.is_default) or (self.when == "requested" and self.is_default):
+            raise ValueError("A conditional route needs a predicate; a legacy requested branch cannot be a default.")
+        return self
 
 
 class GraphEditProgram(EditAction):
@@ -132,6 +148,8 @@ def materialize(config: GraphConfig, program, *, agent_names, module_ids, catalo
     fixed = config.stage_dispatch.keys() - available.keys()
     additions, defaults, alternatives = {}, {}, {}
     for action in program.actions:
+        if isinstance(action, Connect) and action.has_typed_selector:
+            raise ValueError("Typed predicates are available for agent-authored review only.")
         if isinstance(action, AddNode):
             if action.stage not in available or action.stage in additions:
                 raise ValueError("Node is outside the editing palette or is already present.")

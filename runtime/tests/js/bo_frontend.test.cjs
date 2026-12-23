@@ -207,6 +207,14 @@ test("BO header arrows browse real artifact entries independently without changi
   assert.match(html, /objective equation/);
   assert.equal(frontend.movePlotHistory('lhs', -1), true);
   assert.match(frontend.renderDashboard(report), /src="\/lhs-2.png"/);
+  for (const phase of ["awaiting_observations", "final_report"]) {
+    const summary = frontend.renderDashboard({state:report.state,
+      bo_result:{ok:true,run_id:"run-a",optimization_phase:phase}});
+    assert.match(summary, /src="\/bo-2.png"/);
+    assert.match(summary, /src="\/lhs-2.png"/);
+    assert.match(summary, /data-history-pinned="true"/);
+    assert.doesNotMatch(summary, /Next Experiment/);
+  }
   frontend.dispose();
 });
 
@@ -377,4 +385,113 @@ test("BO owner report hydration keeps same-run evidence and rejects stale identi
   context.stale = stale;
   await vm.runInContext("hydrateLiveSelectedAgentReport(stale)", context);
   assert.equal(Object.hasOwn(stale, "ownerReport"), false);
+});
+
+test("BO reports pending observations and final evidence without offering a phantom handoff", () => {
+  const context = sandbox();
+  vm.runInContext(fs.readFileSync(asset, "utf8"), context);
+  const ui = context.window.AX4LABBOUI.createFrontend(services());
+  const bo_result = {
+    run_id:"q", ok:true, optimization_phase:"awaiting_observations", budget:3,
+    decision:{status:"completed", pending_specimens:["piece-1"]},
+    observation_integrity:{accepted_count:1}, recommendation:{}
+  };
+  for (const render of [ui.renderReport, ui.renderDashboard]) {
+    const pending = render({state:{run_id:"q"}, bo_result});
+    assert.match(pending, /Awaiting measurements/);
+    assert.match(pending, /piece-1/);
+    assert.doesNotMatch(pending, /Next Experiment|Not selected|select_next_design_candidate/);
+    const final = render({state:{run_id:"q"}, bo_result:{
+      ...bo_result, optimization_phase:"final_report",
+      decision:{status:"completed", assessment:"measurement_only", design_only:{seed:19, used_as_training_point:false}}
+    }});
+    assert.match(final, /Final assessment/);
+    assert.match(final, /CAD preview/);
+    assert.match(final, /Excluded from training/);
+    assert.doesNotMatch(final, /Next Experiment|Not selected|select_next_design_candidate|piece-1/);
+  }
+});
+
+test("workcell queue separates machine, print job, geometry and observed test order", () => {
+  const {workcell} = require("../../web/static/live_cards.js");
+  const specimen_pipeline = {limit:3, completed:1, remaining:2, unassigned:1, width:2, items:[
+    {ordinal:1, station:"printer_left", printer:"425", geometry_type:"gyroid", status:"printing", print_job_id:"job-31"},
+    {ordinal:2, station:"printer_right", printer:"450", geometry_type:"simple_cubic", status:"accepted", accepted_order:1, print_job_id:"job-32"}
+  ]};
+  const body = workcell({specimen_pipeline},"bo",(_title, content) => content);
+  for (const token of ["1 / 3","job-31","job-32","gyroid","simple cubic","Test 1","1 unassigned"]) assert.ok(body.includes(token), token);
+  specimen_pipeline.items[1].geometry_type = "<invalid>";
+  assert.doesNotMatch(workcell({specimen_pipeline},"bo",(_, content)=>content), /<invalid>/);
+});
+
+test("catalog results distinguish publication order from measured rank on both BO cards", () => {
+  const context = sandbox();
+  vm.runInContext(fs.readFileSync(asset, "utf8"), context);
+  const ui = context.window.AX4LABBOUI.createFrontend(services());
+  const observations = [
+    {ordinal:2,geometry_type:"schwarz_p",score:2,unit:"J/g"},
+    {ordinal:1,geometry_type:"simple_cubic",score:1.3,unit:"J/g"}
+  ];
+  for (const render of [ui.renderReport, ui.renderDashboard]) {
+    const text = render({state:{run_id:"q"},bo_result:{run_id:"q",ok:true,optimization_phase:"scheduled_design",
+      decision:{assessment:"catalog_measurements"},budget:3,observations,best_observation:observations[0],
+      catalog_observation:observations[1],observation_integrity:{accepted_count:2}}});
+    assert.match(text, /Scheduled designs/);
+    assert.match(text, /Best observed/);
+    assert.doesNotMatch(text, /Best measured|Measured observations/);
+    assert.match(text, /#2 · schwarz_p/);
+    assert.match(text, /#1 · simple_cubic/);
+    assert.match(text, /1\.3 J\/g/);
+    assert.doesNotMatch(text, /Next Experiment|Not selected|select_next_design_candidate/);
+  }
+});
+
+test("adaptive results show the real axis, confidence band, measured order and separate pending point",()=>{
+  const context=sandbox();
+  vm.runInContext(fs.readFileSync(asset,"utf8"),context);
+  const host=services();
+  // Use the host's text escaping contract for the rows as well as the SVG.
+  const planning=fs.readFileSync(require.resolve("../../web/static/planning.js"), "utf8");
+  Object.assign(context,{escapeHtml:s=>String(s).replaceAll("<","&lt;").replaceAll(">","&gt;"),
+    renderRuntimeValue:String,renderDashboardValue:String});
+  for(const name of ["runtimeRows","renderDashboardRows"]){
+    const start=planning.indexOf("function "+name+"(");
+    vm.runInContext(planning.slice(start,planning.indexOf("\n}",start)+2),context);
+    host[name]=context[name];
+  }
+  const ui=context.window.AX4LABBOUI.createFrontend(host);
+  const domain={parameter:"strut_diameter_mm",bounds:[1.6,2.2],unit:"mm",initial_design_size:2};
+  const observations=[
+    {ordinal:2,geometry_type:"simple_cubic",value:1.865,score:20,unit:"J/g",fidelity:"synthetic"},
+    {ordinal:1,geometry_type:"simple_cubic",value:1.998,score:17.5,unit:"J/g",fidelity:"synthetic"}
+  ];
+  const report={run_id:"q",ok:true,optimization_phase:"propose_design",catalog_search:domain,
+      decision:{assessment:"catalog_measurements"},budget:4,observations,best_observation:observations[0],
+      observation_integrity:{accepted_count:2},backend_active:"botorch",
+      next_design_request:{value:1.68,index:3},recommendation:{parameters:{strut_diameter_mm:1.68}},
+      projection:{parameter:"strut_diameter_mm",x:[1.6,1.9,2.2],mean:[18,19,17],upper_95:[22,21,20],lower_95:[14,17,14]}};
+  for(const render of [ui.renderDashboard,ui.renderReport]){
+    const draw=changes=>render({state:{run_id:"q"},bo_result:{...report,...changes}});
+    const text=draw({});
+    assert.match(text,/strut diameter/);
+    assert.match(text,/1\.865 mm/);
+    assert.match(text,/20 J\/g/);
+    assert.match(text,/Synthetic/i);
+    const mixed = draw({observations:[observations[0], {...observations[1], fidelity:"measured"}]});
+    assert.doesNotMatch(mixed,/Synthetic results|Measured observations/);
+    const physical = observations.map(o => ({...o, fidelity:"utm_high"}));
+    assert.match(draw({observations:physical, best_observation:physical[0]}),/Best measured/);
+    assert.match(text,/1\.68 mm/);
+    assert.match(text,/Candidate #3/);
+    assert.match(text,/95%/);
+    assert.match(text,/data-catalog-fit/);
+    assert.equal((text.match(/data-catalog-point/g)||[]).length,2);
+    assert.equal((text.match(/data-catalog-candidate/g)||[]).length,1);
+    assert.doesNotMatch(text,/NaN|Infinity|wall_thickness/);
+    const closed=draw({optimization_phase:"final_report",projection:{}});
+    assert.doesNotMatch(closed,/Candidate #3|data-catalog-candidate|data-catalog-fit|95%/);
+    const invalid=draw({projection:{...report.projection,mean:[1,null,3]},
+      catalog_search:{...domain,unit:'<img src=x>'}});
+    assert.doesNotMatch(invalid,/<img src=x>|data-catalog-fit|NaN|Infinity/);
+  }
 });

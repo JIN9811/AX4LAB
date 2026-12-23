@@ -10,6 +10,11 @@ from typing import Any
 
 _TOKEN = re.compile(r"[^\W_]+", re.UNICODE)
 _ALIASES = {"플랫폼": "platform", "에이전트": "agent", "역할": "role", "사용법": "usage", "지식": "knowledge",
+            "ax4lab": "ax4lab", "설계": "design", "시편": "specimen", "제작": "specimen", "로봇": "manipulation",
+            "메모리": "memory", "기억": "memory", "실험": "experimental", "설정": "setup", "위키": "wiki",
+            "복구": "recovery", "최적화": "bo", "분석기": "analysis", "오케스트레이션": "orchestrator",
+            "orc": "orchestrator", "vis": "vision", "eqp": "equipment", "man": "manipulation", "grd": "guardian",
+            "dsn": "design", "spc": "specimen", "anl": "analysis", "knw": "knowledge",
             "디자인": "design", "매니퓰레이션": "manipulation", "놀리지": "knowledge", "오케스트레이터": "orchestrator",
             "스페시먼": "specimen", "비전": "vision", "가디언": "guardian", "분석": "analysis", "장비": "equipment"}
 _KOREAN_ALIAS_PARTICLES = ("으로부터", "에게서", "에서는", "으로", "까지", "부터", "보다", "처럼", "에게", "에서",
@@ -165,6 +170,10 @@ class WikiCatalog:
         role_name = document["topic_id"].removesuffix("-role")
         if document["topic_id"].endswith("-role") and role_name in query_terms:
             score += 25
+        if document["topic_id"] == "platform-overview" and "ax4lab" in query_terms:
+            score += 20
+        if document["topic_id"] == "knowledge-agent" and "memory" in query_terms:
+            score += 35
         explicit_topics = {"플랫폼": "platform", "매니퓰레이션": "manipulation", "놀리지": "knowledge"}
         for phrase, topic in explicit_topics.items():
             if phrase in query and topic in topic_terms:

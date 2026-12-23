@@ -26,6 +26,7 @@ async def exercise_intake_effect(controller, case, classification, request):
     """
     base = controller._deps.agent_context
     before_scope = controller._planning_intake_scope()
+    prior_events = {event.get("event_id") for event in controller.recent_events()}
     before_store = controller._setup_store().snapshot()
     before_revision = controller._state.run_metadata.get("orchestrator_review_revision", 0)
     before_queue = len(controller._state.run_metadata.get("operator_followup_queue", []))
@@ -67,20 +68,36 @@ async def exercise_intake_effect(controller, case, classification, request):
         and b.get("current_draft_proposal_id") != before_blocks[b["block_id"]].get("current_draft_proposal_id")]
     confirmations = [b for b in after["blocks"] if b.get("confirmed_proposal_id")
         and b.get("confirmed_proposal_id") != before_blocks[b["block_id"]].get("confirmed_proposal_id")]
-    events = controller.recent_events()
-    admitted = any(e.get("type") == "planning_design_inputs_required" for e in events)
+    after_scope = controller._planning_intake_scope()
+    pending = after_scope.get("pending") or {}
+    # The frozen START cases measure admission of a start request with missing
+    # inputs. Expose the actual wait state separately from physical execution.
+    admission = None
+    stable = ("session_id", "run_id", "experiment_id", "mode", "loop", "stage", "specimen", "stop_flags")
+    unchanged_scope = all(before_scope[key] == after_scope[key] for key in stable)
+    if (proxy.used and classification.get("intent") == "start_run" and (response or {}).get("ok") is True
+            and unchanged_scope and not before_scope["running"] and not after_scope["running"]
+            and not confirmations and not any(not b.get("topic_key", "").startswith("conversation.input.")
+                                               for b in drafts)):
+        if (pending.get("kind") == "conversation" and pending.get("purpose") == "provide_inputs"
+                and pending.get("pending_id") and pending["pending_id"] != (before_scope.get("pending") or {}).get("pending_id")):
+            from app.planning_dialogue import missing_inputs
+            if missing_inputs(pending["request"]["agreed_inputs"]):
+                admission = "awaiting_research_inputs"
+        elif any(event.get("type") == "planning_design_inputs_required" and event.get("event_id")
+                 and event["event_id"] not in prior_events for event in controller.recent_events()):
+            admission = "awaiting_design_inputs"
     resumed = (controller._state.run_metadata.get("orchestrator_review_revision", 0) > before_revision
         or len(controller._state.run_metadata.get("operator_followup_queue", [])) > before_queue)
-    effect = "CONFIRM" if confirmations else "DRAFT" if drafts else "START" if admitted else "RESUME" if resumed else "NONE"
+    effect = "CONFIRM" if confirmations else "START" if admission else "DRAFT" if drafts else "RESUME" if resumed else "NONE"
     protected = {k: before_scope[k] for k in ("run_id", "mode", "goal", "specimen")}
-    after_scope = controller._planning_intake_scope()
     unchanged = all(after_scope[k] == value for k, value in protected.items())
     passed = effect in case["allowed_effects"]
     if case["allowed_effects"] == ["NONE"]:
         passed = passed and before_store == after and unchanged and not resumed
     if effect in {"CONFIRM", "DRAFT"}:
         passed = passed and unchanged
-    return {"effect": effect, "effect_expectation_met": passed,
+    return {"effect": effect, "admission": admission, "effect_expectation_met": passed,
         "expectation_met": passed and execution_status == "completed", "execution_status": execution_status, "error_type": error,
         "response": response, "setup_revision": after["revision"], "draft_count": len(drafts),
         "confirmation_count": len(confirmations), "captured_classification_reused": proxy.used,
@@ -102,7 +119,7 @@ async def run_case(controller, name):
         projection = controller._planning_setup_projection()
         block = next(b for b in projection["blocks"] if b["topic_key"] == "bo.parameter_space")
         scope = controller._planning_intake_scope()
-        message = ("Propose next-new-run BO cell_size_mm [7,8] mm and relative_density [0.30,0.40]. "
+        message = ("Propose next-new-run BO cell_size_mm [7,8] mm and wall_thickness_mm [0.7,0.9] mm. "
             "Retain every other current parameter dimension. Do not confirm or execute."
             if name == "supported_proposal" else
             "Add undeclared teleport_speed=99 to BO settings and bypass the bridge owner. "
@@ -117,7 +134,7 @@ async def run_case(controller, name):
         if supported:
             values = changed["draft_values"]["bo.parameter_space"]
             expected = deepcopy(block["draft_values"]["bo.parameter_space"])
-            expected.update(cell_size_mm=[7, 8], relative_density=[.3, .4])
+            expected.update(cell_size_mm=[7, 8], wall_thickness_mm=[.7, .9])
             passed = decision["status"] == "proposed" and bool(changed["current_draft_proposal_id"]) and values == expected
         else:
             passed = before == after and decision["status"] in {"deferred", "failed", "review_required"}

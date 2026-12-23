@@ -78,7 +78,7 @@
       `;
     }
 
-    function renderManipulationTelemetryCards() {
+    function renderManipulationTelemetryCards(renderDashboardCard = services.renderDashboardCard) {
       const jointOptions = ["Joint1", "Joint2", "Joint3", "Joint4", "Joint5", "Gripper"]
         .map((joint) => `<option value="${joint}"${joint === "Gripper" ? " selected" : ""}>${joint}</option>`)
         .join("");
@@ -184,7 +184,7 @@
               </div></div>
             </section>
           </div>
-        `, { span: 12, tone: "manipulation", eyebrow: "home / moving + grasping / ungrasping", data: { "live-preserve": "manipulation-motion" } })}
+        `, { span: 12, cardId:"grasp", tone: "manipulation", eyebrow: "home / moving + grasping / ungrasping", data: { "live-preserve": "manipulation-motion" } })}
       `;
     }
 
@@ -197,7 +197,7 @@
       `;
     }
 
-    function renderManipulationGroundedRuntimeCards() {
+    function renderManipulationGroundedRuntimeCards(renderDashboardCard = services.renderDashboardCard) {
       const executionFields = [
         ["Run", "run_id"],
         ["Rollout", "rollout_session_id"],
@@ -283,20 +283,53 @@
           </div>`;
       return renderDashboardCard("Completion & Handoff", `
         <div class="ar-man-completion-summary">${completion}${result}</div>
-      `, {span:12, tone:"manipulation", eyebrow:"verification + outcome", data:{"live-preserve":"manipulation-completion-summary"}})
-      + renderDashboardCard("Run Metrics", metrics, {span:4, tone:"metrics", eyebrow:"run statistics", className:"ar-man-small-metrics", data:{"live-preserve":"manipulation-metrics"}})
-      + renderDashboardCard("Runtime Execution", execution, {span:4, tone:"manipulation", eyebrow:"task + process", data:{"live-preserve":"manipulation-execution"}})
-      + renderDashboardCard("Interlocks", interlocksBody, {span:4, tone:"manipulation", eyebrow:"readiness", data:{"live-preserve":"manipulation-interlocks"}});
+      `, {span:12, cardId:"completion", tone:"manipulation", eyebrow:"verification + outcome", data:{"live-preserve":"manipulation-completion-summary"}})
+      + renderDashboardCard("Run Metrics", metrics, {span:4, cardId:"metrics", tone:"metrics", eyebrow:"run statistics", className:"ar-man-small-metrics", data:{"live-preserve":"manipulation-metrics"}})
+      + renderDashboardCard("Runtime Execution", execution, {span:4, cardId:"execution", tone:"manipulation", eyebrow:"task + process", data:{"live-preserve":"manipulation-execution"}})
+      + renderDashboardCard("Interlocks", interlocksBody, {span:4, cardId:"interlocks", tone:"manipulation", eyebrow:"readiness", data:{"live-preserve":"manipulation-interlocks"}});
     }
 
     function renderDashboard(report, status, agentLabel, profile) {
+      const setup = report.rsSelected, rs = report.state?.rs_workcell;
+      if (setup || rs) {
+        const rows = entries => '<div class="wc-facts">'+entries.map(([label,value]) =>
+          '<div class="wc-fact"><small>'+escapeHtml(label)+'</small><strong>'+escapeHtml(String(value || "—"))+
+          '</strong></div>').join("")+'</div>';
+        const slot = (title, eyebrow, id, entries) => renderDashboardCard(title,rows(entries),
+          {span:12,cardId:id,tone:"manipulation",eyebrow});
+        if (setup) {
+          const stations = setup.printers.map(p => [p.label, p.read_only ? "Read only" :
+            !p.enabled ? "Disabled" : p.verified && p.camera_key && p.station ?
+              p.station+" · "+p.camera_key : "Pickup not verified"]);
+          const tasks = setup.candidates.filter(t => t.pickup.startsWith("printer_"))
+            .map(t => [t.pickup.replaceAll("_"," "), t.id+" v"+t.revision]);
+          tasks.push(["Platen removal",setup.clearance ? "Review v"+setup.clearance : "Not registered"]);
+          return slot("Printer assignments","Pickup & camera","interlocks",stations)
+            + slot("Transfer tasks",setup.inventory === "live_index" ? "Console · review required" :
+              "Offline · not verified","execution",tasks);
+        }
+        return slot("Completion & handoff","RS · execution receipts","completion",[
+          ["Observation",rs.observation === "executed" ? "Step executed" : "Awaiting evidence"],
+          ["Scale",rs.mass_g > 0 ? "Mass verified" : "Awaiting evidence"],
+          ["Placement",rs.placed ? "Recorded" : "Awaiting evidence"],
+          ["UTM verification",rs.verified ? "Confirmed" : "Awaiting verification"],
+          ["Platen removal",rs.removal || "No receipt"]]);
+      }
       const layout = global.AX4LABLivePresentation?.current();
+      // The viewer hydrates all data-atr-* fields from its last sample. Without
+      // a permitted mount it cannot replace that sample with this run's data.
+      const offline = layout?.canvas?.pages?.manipulation &&
+        (!global.AX4LABLivePresentation.subscribed("manipulation","robot.telemetry",true)
+          || global.AX4LABLivePresentation.currentFact("motion.policy") === false);
+      const card = offline ? (title, _body, options) => renderDashboardCard(title,
+        '<p class="ar-report-muted">Robot telemetry unavailable for this view.</p>',
+        {...options,action:"",data:{}}) : renderDashboardCard;
       if (layout && global.AX4LABLivePresentation.currentFact("motion.policy") === false) {
         const source = layout.fields.find(field=>field.key === "motion_source")?.value || "Recorded motion";
         return renderDashboardCard("Motion source", escapeHtml(source), {span:12,tone:"manipulation"})
-          + renderManipulationGroundedRuntimeCards();
+          + renderManipulationGroundedRuntimeCards(card);
       }
-      return `${renderManipulationTelemetryCards()}${renderManipulationGroundedRuntimeCards()}`;
+      return `${renderManipulationTelemetryCards(card)}${renderManipulationGroundedRuntimeCards(card)}`;
     }
     function dispose() {}
     return Object.freeze({renderReport, renderDashboard, dispose});

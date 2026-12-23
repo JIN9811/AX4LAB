@@ -45,22 +45,15 @@ def harness_request_budget(budget: ContextBudget) -> Iterator[None]:
         _REQUEST_BUDGET.reset(token)
 
 
-def prepare_harness_request(
+def request_usage(
+    budget: ContextBudget,
     system_prompt: str,
     user_prompt: str,
     *,
     images: list | None,
-    metadata: dict | None,
-    tool_request: NativeToolRequest | None = None,
-) -> dict | None:
-    """Check full text, reserve output, and return bounded request metadata.
-
-    UTF-8 bytes plus configured overhead are a conservative accounting proxy,
-    not a tokenizer measurement or provider-side context guarantee.
-    """
-    budget = _REQUEST_BUDGET.get()
-    if budget is None:
-        return metadata
+    tool_request: NativeToolRequest | None,
+) -> tuple[int, int, int]:
+    """Count the same exact text, schema, labels and image reservations at plan and send time."""
     image_tokens = label_bytes = 0
     if images:
         from backends.llm_backend import LLMImageInput, MAX_LLM_IMAGE_BYTES
@@ -80,6 +73,28 @@ def prepare_harness_request(
         budget.context_window_tokens - budget.overhead_tokens - budget.reserved_output_tokens
     )
     text_bytes += label_bytes
+    return text_bytes, image_tokens, input_capacity
+
+
+def prepare_harness_request(
+    system_prompt: str,
+    user_prompt: str,
+    *,
+    images: list | None,
+    metadata: dict | None,
+    tool_request: NativeToolRequest | None = None,
+) -> dict | None:
+    """Check full text, reserve output, and return bounded request metadata.
+
+    UTF-8 bytes plus configured overhead are a conservative accounting proxy,
+    not a tokenizer measurement or provider-side context guarantee.
+    """
+    budget = _REQUEST_BUDGET.get()
+    if budget is None:
+        return metadata
+    text_bytes, image_tokens, input_capacity = request_usage(
+        budget, system_prompt, user_prompt, images=images, tool_request=tool_request,
+    )
     if text_bytes + image_tokens > input_capacity:
         raise ContextBudgetExceeded("Rendered prompts exceed the harness input budget")
 

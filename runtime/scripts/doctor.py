@@ -17,6 +17,7 @@ from pathlib import Path, PureWindowsPath
 import re
 import shlex
 import shutil
+import stat
 import sys
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
@@ -34,7 +35,8 @@ CORE_IMPORTS = [
 ]
 DISTRIBUTIONS = {"yaml": "PyYAML", "dotenv": "python-dotenv", "PIL": "Pillow",
                  "skimage": "scikit-image", "paho": "paho-mqtt", "json_repair": "json-repair"}
-INTEGRATIONS = ("utm", "realsense", "lerobot", "bambu", "prusa", "slicer", "isaac", "desktop")
+INTEGRATIONS = ("utm", "realsense", "lerobot", "rebot_can", "bambu", "slicer", "isaac", "desktop")
+RS_CAN_SOCKET = Path("/run/ax4lab-rs-can.sock")
 _SECRET_KEY = re.compile(r"password|passwd|secret|token|api.?key|access.?code", re.I)
 # Path normalization can collapse :// to :/ before an invalid resource is
 # reported. Sanitize that form too, not just well-formed endpoint URLs.
@@ -77,7 +79,7 @@ class Doctor:
             raise ValueError("--core-only cannot be combined with --integration or --hardware")
         if "slicer" in self.integrations:
             self.integrations.remove("slicer")
-            self.integrations.update(("bambu", "prusa"))
+            self.integrations.add("bambu")
         self.results: list[dict[str, str]] = []
         self.category = "core"
         self.config: dict[str, Any] = {}
@@ -303,22 +305,60 @@ class Doctor:
         else:
             self.warn("LeRobot environment", f"selected={raw['conda_env_name']}; existence/dependencies unverified; conda not executed")
 
+    def check_rebot_can(self) -> None:
+        """Offline metadata only. Never connect to a socket-activated service."""
+        if sys.platform != "linux":
+            self.fail("RS CAN host", "Requires Linux with systemd and SocketCAN.")
+            return
+        from install.rebot_can_service import allowlist
+
+        hint = ("Have an administrator review runtime/install/install_rebot_can.sh "
+                "--user USER --left SERIAL --right SERIAL --dry-run and explicitly install it.")
+        self.resource("systemd", "/run/systemd/system", "directory")
+        for tool in ("/usr/bin/systemctl", "/usr/bin/python3", "/usr/sbin/ip"):
+            self.resource("RS CAN prerequisite", tool, "executable")
+        helper = "/usr/local/libexec/ax4lab-rs-can.py"
+        for file in (helper, "/etc/systemd/system/ax4lab-rs-can.socket",
+                     "/etc/systemd/system/ax4lab-rs-can@.service"):
+            try:
+                info = Path(file).lstat()
+                if not stat.S_ISREG(info.st_mode) or info.st_uid or info.st_mode & 0o022:
+                    raise ValueError
+                if file == helper and not info.st_mode & stat.S_IROTH:
+                    self.fail("RS CAN host file", f"{file}: not readable by the service DynamicUser", hint)
+                    continue
+                self.ok("RS CAN host file", f"{file}: protected root-owned file")
+            except (OSError, ValueError):
+                self.fail("RS CAN host file", f"{file}: missing or unsafe", hint)
+        try:
+            allowlist()
+            self.ok("RS CAN allowlist", "Protected administrator pair is structurally valid.")
+        except (OSError, ValueError, RecursionError):
+            self.fail("RS CAN allowlist", "/etc/ax4lab/rs-can.json missing, unsafe or invalid", hint)
+        try:
+            info = RS_CAN_SOCKET.lstat()
+            if (not stat.S_ISSOCK(info.st_mode) or info.st_uid != os.getuid()
+                    or stat.S_IMODE(info.st_mode) != 0o600):
+                raise ValueError
+            self.ok("RS CAN socket", f"{RS_CAN_SOCKET}: current operator, mode 0600")
+        except (OSError, ValueError):
+            self.fail("RS CAN socket", f"{RS_CAN_SOCKET}: missing, wrong owner or mode", hint)
+        self.add("warn", "RS CAN readiness",
+                 "No service requests or hardware probes. Pair match and link state unverified.",
+                 status="unverified")
+
     def check_slicer(self, kind: str) -> None:
-        bambu = kind == "bambu"
-        label = "Bambu Studio" if bambu else "PrusaSlicer"
-        wrapper = self.paths.runtime_root / ("install/bambustudio/bambu-studio-wrapper" if bambu else "install/prusaslicer/prusa-slicer-docker")
+        label = "Bambu Studio"
+        wrapper = self.paths.runtime_root / ("install/bambustudio/bambu-studio-wrapper")
         (self.ok if wrapper.is_file() and os.access(wrapper, os.X_OK) else self.warn)(
-            "Bambu wrapper" if bambu else "PrusaSlicer wrapper", f"{wrapper}; wrapper availability is not application readiness")
-        raw = self.get("devices.devices.printer." + ("bambu.slicer" if bambu else "slicer"), {})
-        env_name = str(raw.get("executable_env") or ("BAMBU_STUDIO_EXECUTABLE" if bambu else "PRUSA_SLICER_EXECUTABLE"))
+            "Bambu wrapper", f"{wrapper}; wrapper availability is not application readiness")
+        raw = self.get("devices.devices.printer." + ("bambu.slicer"), {})
+        env_name = str(raw.get("executable_env") or ("BAMBU_STUDIO_EXECUTABLE"))
         env_value = os.environ.get(env_name, "").strip()
         selected = env_value or raw.get("executable_path")
         self.ok(label + " selection", "env:" + env_name if env_value else "resolved configuration")
-        # Legacy slicer configuration is repository-relative in both consumers;
-        # profile values already arrive absolute. Only Prusa's env override is
-        # passed as a bare executable command directly to subprocess by runtime.
         path = self.resource(label + " executable", selected, "executable",
-                             command=bool(env_value) and not bambu,
+                             command=False,
                              base=self.paths.repository_root)
         if path and path == wrapper.resolve():
             self.fail(label + " executable", "selected wrapper only; underlying application/container image is unverified",
@@ -411,7 +451,7 @@ class Doctor:
                 self.add("info", integration, "not selected; not configured for this diagnostic run; resources not inspected", status="not_selected")
             elif loaded:
                 try:
-                    if integration in ("bambu", "prusa"):
+                    if integration == "bambu":
                         self.check_slicer(integration)
                     else:
                         getattr(self, "check_" + integration)()

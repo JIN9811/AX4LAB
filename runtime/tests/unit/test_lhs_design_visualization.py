@@ -70,3 +70,47 @@ def test_validate_lhs_design_visualization_rejects_invalid_points() -> None:
 
     with pytest.raises(ValueError, match="wall_thickness_mm"):
         validate_lhs_design_visualization(payload)
+
+
+@pytest.mark.parametrize(
+    ("step", "statuses", "expected"),
+    [
+        (2, ["next", "planned", "planned"], 0),
+        (3, ["measured", "next", "planned"], 1),
+        (3, ["measured", "measured", "planned"], 2),
+        (9, ["measured", "measured", "pending"], 2),
+        (9, ["designed", "measured", "measured"], 2),
+        (9, ["measured", "measured", "measured"], 3),
+    ],
+)
+def test_lhs_coverage_counts_observed_grid_points_only(step, statuses, expected) -> None:
+    """An off-grid seed counts toward BO warm-up but does not fill a sampled coordinate."""
+    from copy import deepcopy
+
+    from experiments.lhs_progress import project_design_progress
+
+    trace = {
+        "step": step,
+        "initial_design": {
+            "target": 3,
+            "completed": min(3, expected + 1),
+            "points": [
+                {"status": status, "parameters": {"cell_size_mm": cell, "wall_thickness_mm": wall}}
+                for status, cell, wall in zip(statuses, (5.1, 7.2, 9.3), (.65, .85, 1.05), strict=True)
+            ],
+        },
+    }
+    original = deepcopy(trace)
+    plot = build_lhs_design_visualization(
+        run_id="seed-and-grid",
+        parameter_space={"cell_size_mm": [5.0, 10.0], "wall_thickness_mm": [.6, 1.2]},
+        trace=trace,
+    )
+
+    assert trace == original
+    assert plot["step"] == step
+    assert [point["status"] for point in plot["initial_design"]["points"]] == statuses
+    assert plot["initial_design"]["completed"] == expected
+    assert plot["diagnostics"]["coverage_fraction"] == pytest.approx(expected / 3)
+    assert plot["status"] == ("complete" if expected == 3 else "active")
+    assert project_design_progress(plot, {})["initial_design"]["completed"] == expected

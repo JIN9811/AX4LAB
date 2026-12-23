@@ -23,8 +23,7 @@ def report_snapshot(controller, definition, installed):
         if keys is None:
             return controller.snapshot()
     # Preserve the existing baseline refresh behavior; never cache live state.
-    controller._ensure_orchestrator_supervisor_baseline()
-    state = controller._state
+    state = controller._ensure_orchestrator_supervisor_baseline() or controller._state
     include = {key: True for key in (
         'run_id', 'experiment_id', 'mode', 'stage', 'active_goal',
         'current_experiment_spec', 'loop_count', *fields,

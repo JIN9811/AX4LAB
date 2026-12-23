@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import hashlib
 import html
+import io
 import json
 import re
+import uuid
 import zipfile
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -20,6 +22,10 @@ from typing import Any
 
 SCHEMA_MARKER = "atr.bambu.autoejection.v1"
 X2D_COOLDOWN_MARKER = "; atr.x2d.pre_eject_nozzle_cooldown.v1"
+PARK_MARKER = "; ax4lab.x2d.lower_bed.v1"
+PARK_MOVE = "G1 Z256 F600"
+EJECTION_END = "; atr.bambu.autoejection.end"
+BED_WAITS = {40: "M190 R40", 100: "M190 S100"}
 DEFAULT_BUILD_ENVELOPE_MM = (256.0, 256.0, 260.0)
 _END_COMMAND_RE = re.compile(r"^\s*(M84|M104\s+S0|M140\s+S0|M107)\b", re.IGNORECASE)
 _MOTION_RE = re.compile(r"^\s*G(?:0|1)\b", re.IGNORECASE)
@@ -30,8 +36,6 @@ _FEEDRATE_RE = re.compile(rf"\bF\s*({_GCODE_NUMBER})", re.IGNORECASE)
 _OBJECT_COUNT_RE = re.compile(r"^\s*;\s*total\s+object\s+count\s*:\s*(\d+)\s*$", re.IGNORECASE)
 _OBJECT_MARKER_RE = re.compile(r"^\s*;\s*(?:object|start\s+printing\s+object)\s*:", re.IGNORECASE)
 _RESIDUE_RE = re.compile(r"^\s*;\s*(?:FEATURE|TYPE)\s*:\s*(?:skirt|brim|raft)\b", re.IGNORECASE)
-_COOLDOWN_WAIT_RE = re.compile(r"^\s*M190\b.*\b[RS]\s*-?\d+", re.IGNORECASE)
-_COOLDOWN_POLICY_RE = re.compile(r"^\s*;\s*atr_(?:cooldown_wait_policy|bed_cooldown_c)\s*=", re.IGNORECASE)
 _COMMENT_JSON_RE = re.compile(r"^\s*;\s*([a-zA-Z0-9_]+)\s*=\s*(.+?)\s*$")
 
 
@@ -84,6 +88,9 @@ def _x2d_end_anchor(gcode_text: str) -> tuple[list[str], int]:
             raise ValueError('Unsafe X2D end boundary')
     if depth != 0:
         raise ValueError('X2D unload is conditionally executed')
+    thermal = [cmd.upper() for _, cmd in commands if re.search(r"M(?:104|109|140|190)(?!\d)", cmd, re.I)]
+    if thermal != ["M140 S0", "M104 S0 T0", "M104 S0 T1"]:
+        raise ValueError("Unexpected native heater commands")
     return lines, commands[n][0]
 
 
@@ -104,6 +111,86 @@ def prepare_x2d_nozzle_cooldown(gcode_text: str) -> str:
 
 def _extract_axis_positions(line: str) -> dict[str, float]:
     return {axis.upper(): float(value) for axis, value in _AXIS_RE.findall(line)}
+
+
+def _commands(lines: list[str]) -> list[str]:
+    return [cmd for line in lines if (cmd := line.partition(";")[0].strip())]
+
+
+def _check_park_approach(body: list[str], before: list[str]) -> None:
+    """Require an absolute, nondecreasing approach from the actual last print height."""
+    last = _last_extrusion_line_index(body)
+    if last is None:
+        raise ValueError("Missing extrusion")
+    # Do not trust a bounding box from metadata. Resolve actual Z, including
+    # relative travel, and reject unknown coordinates following the last layer.
+    z = None
+    absolute = True
+    for index, line in enumerate(body):
+        cmd = line.partition(";")[0].strip().upper()
+        if cmd in {"G90", "G91"}:
+            absolute = cmd == "G90"
+        elif cmd.startswith("G28"):
+            z = None
+        elif cmd.startswith("G") and "Z" in cmd:
+            value = _extract_axis_positions(cmd).get("Z")
+            if value is None or cmd.split()[0] not in {"G0", "G1", "G2", "G3"}:
+                z = None
+            else:
+                z = value if absolute else (z + value if z is not None else None)
+        if index >= last and (z is None or not 0 <= z <= 256):
+            raise ValueError("Unknown or out-of-range Z")
+    approached = False
+    absolute = False
+    for cmd in before:
+        if cmd == "G90":
+            absolute = True
+        elif cmd.startswith(("G0 ", "G1 ")):
+            move = re.fullmatch(r"G1 Z(\d+(?:\.\d+)?) F900", cmd)
+            if not absolute or not move or not z <= float(move[1]) <= 256:
+                raise ValueError("Unsafe approach to park")
+            z, approached = float(move[1]), True
+        elif cmd.upper().startswith("G") and cmd not in {"G92 E0", "G150.1 F8000", "G150.3"}:
+            raise ValueError("Unknown native motion")
+    if not approached:
+        raise ValueError("Missing Z approach")
+
+
+def _x2d_park(gcode: str, *, verify: bool = False) -> str:
+    """Replace only the native Z moves; accept no extra movement during shutdown."""
+    if SCHEMA_MARKER in gcode or gcode.count(PARK_MARKER) != int(verify):
+        raise ValueError("Conflicting finish")
+    if verify:
+        if gcode.count(X2D_COOLDOWN_MARKER) != 1:
+            raise ValueError("Nozzle cooldown missing")
+        prefix, rest = gcode.split(X2D_COOLDOWN_MARKER)
+        commands = _commands(rest.splitlines())
+        if commands[:3] != ["M400", "M109 S140 A", "M104 S0 T0"]:
+            raise ValueError("Unexpected cooldown")
+        gcode = prefix + rest[rest.index("M104 S0 T0"):]
+    lines, off = _x2d_end_anchor(gcode)
+    start = next(i for i, line in enumerate(lines) if line.strip() == ";======== X2D end gcode ==========")
+    before = _commands(lines[start:off])
+    _check_park_approach(lines[:start], before)
+    indexed = [(i, cmd) for i, line in enumerate(lines[off:], off) if (cmd := line.partition(";")[0].strip())]
+    restore = next((i for i, (_, cmd) in enumerate(indexed) if cmd == "M17 R"), -1)
+    if restore < 6 or any(cmd.upper().startswith("G") for _, cmd in indexed[restore:]):
+        raise ValueError("Unknown shutdown block")
+    block = [cmd for _, cmd in indexed[5:restore]]
+    if verify:
+        if block != [PARK_MOVE, "M400 P100"] or lines[indexed[5][0]-1].strip() != PARK_MARKER:
+            raise ValueError("Modified park")
+        return gcode
+    if block[-1] == "M400 P100":
+        block.pop()
+    if not 1 <= len(block) <= 2:
+        raise ValueError("Unknown parking sequence")
+    for index, cmd in enumerate(block):
+        match = re.fullmatch(r"G1 Z(\d+(?:\.\d+)?)" + ("" if index else " F600"), cmd)
+        if not match or float(match[1]) > 256:
+            raise ValueError("Unknown native parking move")
+    lines[indexed[5][0]:indexed[restore][0]] = [PARK_MARKER, PARK_MOVE, "M400 P100"]
+    return prepare_x2d_nozzle_cooldown("\n".join(lines))
 
 
 def _last_extrusion_line_index(lines: list[str]) -> int | None:
@@ -357,8 +444,20 @@ class BambuGcodeAutoejectionValidator:
     max_object_height_mm: float = 200.0
     max_xy_ejection_feedrate_mm_min: float = 12000.0
 
-    def validate(self, gcode_text: str, *, source_plate_path: str = "plain_gcode") -> dict[str, Any]:
+    def validate(self, gcode_text: str, *, source_plate_path: str = "plain_gcode",
+                 post_print_action: str = "auto_eject", bed_cooldown_c: int = 40,
+                 allow_no_wait: bool = False) -> dict[str, Any]:
         blockers: list[str] = []
+        if post_print_action == "lower_bed":
+            try:
+                _x2d_park(gcode_text, verify=True)
+                if self.build_envelope_mm[2] < 256:
+                    raise ValueError("Outside envelope")
+            except ValueError:
+                blockers.append("BAMBU_X2D_BED_PARK_INVALID")
+            return dict(ok=not blockers, blockers=blockers, post_print_action="lower_bed",
+                        park_z_mm=256, ejection_bed_c=None, source_plate_path=source_plate_path,
+                        schema="x2d_bed_park_validation.v1", cooldown_wait_present=False)
         marker_count = gcode_text.count(SCHEMA_MARKER)
         lines = str(gcode_text or "").splitlines()
         marker_line_index = next((index for index, line in enumerate(lines) if SCHEMA_MARKER in line), None)
@@ -375,8 +474,26 @@ class BambuGcodeAutoejectionValidator:
             blockers.append("BAMBU_AUTOEJECTION_TAIL_DUPLICATED")
         if marker_count > 0 and not tail_after_last_extrusion:
             blockers.append("BAMBU_AUTOEJECTION_TAIL_BEFORE_LAST_EXTRUSION")
-        if marker_count > 0 and not self._has_cooldown_wait(gcode_text):
+        x2d = _has_x2d_end_block(gcode_text)
+        if (post_print_action != "auto_eject" or PARK_MARKER in gcode_text
+                or bed_cooldown_c not in BED_WAITS
+                or (bed_cooldown_c == 100 and (not x2d or last_extrusion_line_index is None or allow_no_wait))):
+            blockers.append("BAMBU_POST_PRINT_ACTION_MISMATCH")
+        wait = BED_WAITS.get(bed_cooldown_c)
+        commands = _commands(gcode_text.partition(SCHEMA_MARKER)[2].partition(EJECTION_END)[0].splitlines())
+        if marker_count and not allow_no_wait and wait not in commands:
             blockers.append("BAMBU_AUTOEJECTION_COOLDOWN_WAIT_MISSING")
+        if marker_count:
+            prefix = ["M400", "G90"] if allow_no_wait else ["M400", wait, "G90"]
+            heat = [c for c in commands if re.search(r"M(?:104|109|140|190)(?!\d)", c, re.I)]
+            expected = [] if allow_no_wait else [wait]
+            if x2d:
+                expected.append("M140 S0")
+                if (commands[-5:-3] != ["M400", "M140 S0"] or commands[-2:] != ["G150.3", "M400"]
+                        or not commands[-3].startswith("G0 Z") or not any(c.startswith("G0 Y") for c in commands)):
+                    blockers.append("BAMBU_X2D_HEATER_SHUTDOWN_INVALID")
+            if (commands[:len(prefix)] != prefix or heat != expected or gcode_text.count(EJECTION_END) != 1):
+                blockers.append("BAMBU_AUTOEJECTION_TEMPERATURE_SEQUENCE_INVALID")
         if _has_x2d_end_block(gcode_text):
             # Old already-patched files must not silently retain eject-before-unload.
             try:
@@ -390,8 +507,13 @@ class BambuGcodeAutoejectionValidator:
                 low_current = gcode_text.index('M17 Z0.4', marker)
                 if not marker < off0 < off1 < tail < end < low_current:
                     raise ValueError('Unsafe X2D cleanup order')
-                if 'M109 S140 A' not in gcode_text[marker:off0]:
+                if _commands(gcode_text[marker:off0].splitlines()) != ["M400", "M109 S140 A"]:
                     raise ValueError('Nozzle cooling wait missing')
+                if _commands(gcode_text[off0:tail].splitlines()) != ["M104 S0 T0", "M104 S0 T1"]:
+                    raise ValueError("Unexpected hotend shutdown")
+                if not all(re.fullmatch(r"G0 (?:[XYZ]\d+(?:\.\d+)? )+F\d+", c)
+                           for c in commands[len(prefix):-5]):
+                    raise ValueError("Unexpected sweep command")
                 native = gcode_text[:marker] + gcode_text[off0:tail] + gcode_text[end:].split('\n', 1)[1]
                 _x2d_end_anchor(native)
             except (ValueError, IndexError):
@@ -424,7 +546,10 @@ class BambuGcodeAutoejectionValidator:
             "min_object_height_mm": self.min_object_height_mm,
             "max_object_height_mm": self.max_object_height_mm,
             "max_xy_ejection_feedrate_mm_min": self.max_xy_ejection_feedrate_mm_min,
-            "cooldown_wait_present": self._has_cooldown_wait(gcode_text),
+            "cooldown_wait_present": wait in commands,
+            "post_print_action": post_print_action,
+            "ejection_bed_c": None if allow_no_wait else bed_cooldown_c,
+            "park_z_mm": None,
             "validated_at": _utc_now(),
         }
 
@@ -437,17 +562,6 @@ class BambuGcodeAutoejectionValidator:
             if SCHEMA_MARKER in line:
                 marker_seen = True
             if marker_seen and _HOME_RE.search(line):
-                return True
-        return False
-
-    def _has_cooldown_wait(self, gcode_text: str) -> bool:
-        marker_seen = False
-        for line in str(gcode_text or "").splitlines():
-            if SCHEMA_MARKER in line:
-                marker_seen = True
-            if not marker_seen:
-                continue
-            if _COOLDOWN_WAIT_RE.search(line) or _COOLDOWN_POLICY_RE.search(line):
                 return True
         return False
 
@@ -532,6 +646,17 @@ class BambuGcodeAutoejectionPatcher:
     sweep_z_mm: float = 1.0
     full_bed_sweep_feedrate_mm_min: int = 6000
     z_feedrate_mm_min: int = 3000
+    post_print_action: str = "auto_eject"
+
+    def _validate_finish(self, text: str, plate: str, *, allow_no_wait: bool = False) -> dict[str, Any]:
+        return self.validator.validate(text, source_plate_path=plate, post_print_action=self.post_print_action,
+                                       bed_cooldown_c=self.bed_cooldown_c, allow_no_wait=allow_no_wait)
+
+    @property
+    def _file_tag(self) -> str:
+        if self.post_print_action == "lower_bed":
+            return "lower-bed"
+        return "autoeject-hot" if self.bed_cooldown_c == 100 else "autoeject"
 
     def patch_artifact(
         self,
@@ -606,8 +731,9 @@ class BambuGcodeAutoejectionPatcher:
             plate_id=plate_id if source_plate_path.startswith("Metadata/plate_") else None,
             loop_index=loop_index,
         )
-        validation = self.validator.validate(patched, source_plate_path=source_plate_path)
+        validation = self._validate_finish(patched, source_plate_path)
         return {
+            **{key: validation[key] for key in ("post_print_action", "ejection_bed_c", "park_z_mm")},
             "ok": bool(validation.get("ok")),
             "tool": "printer.bambu.autoejection_validate",
             "schema": "bambu_autoejection_validate.v1",
@@ -640,6 +766,8 @@ class BambuGcodeAutoejectionPatcher:
         object_bounds_mm: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Generate a validation-only Bambu ejection G-code job with no print body."""
+        if self.bed_cooldown_c != 40 or self.post_print_action != "auto_eject":
+            return self._blocked("BAMBU_EJECTION_TEST_POLICY_MISMATCH")
         self.output_dir.mkdir(parents=True, exist_ok=True)
         safe_id = "".join(ch if ch.isalnum() or ch in {"-", "_", "."} else "_" for ch in str(specimen_id or "").strip())
         safe_id = safe_id.strip("._-") or "standalone-ejection-test"
@@ -719,15 +847,70 @@ class BambuGcodeAutoejectionPatcher:
         result["manifest_path"] = str(self._write_manifest(out_path, result))
         return result
 
+    def _write_empty_plate(self, *, specimen_id: str, home_before_lower: bool) -> dict[str, Any]:
+        """Package the installed-printer no-body program without importing untrusted slice members."""
+        if self.post_print_action != "lower_bed" or self.bed_cooldown_c != 40 or self.enable_full_bed_sweep:
+            return self._blocked("BAMBU_X2D_PARK_POLICY_MISMATCH")
+        plate = "Metadata/plate_1.gcode"
+        startup = "G21\nG90\n" + ("G28\n" if home_before_lower else "")
+        program = self._insert_tail(
+            self._ejection_only_startup_gcode(startup, {"max_z": 256}, empty_bed=True),
+            source_sha256=_sha256_bytes(startup.encode("ascii")), specimen_id=specimen_id,
+            position="", source_plate_path=plate, plate_id=1, loop_index=1,
+            include_cooldown_wait=False, empty_bed=True,
+        )
+        commands = [cmd for line in program.splitlines() if (cmd := line.partition(";")[0].strip())]
+        expected = ["G21", "G90", *(["G28", "M400"] if home_before_lower else []),
+                    "G1 Z256 F600", "M400 P100", "M73 P100 R0"]
+        if commands != expected or program.count(PARK_MARKER) != 1:
+            return self._blocked("BAMBU_X2D_PARK_ARTIFACT_INVALID")
+        body = program.encode("ascii")
+        entries = {
+            plate: body,
+            plate + ".md5": hashlib.md5(body).hexdigest().encode("ascii"),
+            "Metadata/slice_info.config": self._ejection_only_slice_info_config(
+                {"max_z": 256}, source_name="empty-bed").encode("utf-8"),
+            "3D/3dmodel.model": b"<model />",
+        }
+        self.output_dir.mkdir(parents=True, exist_ok=True)
+        path = self.output_dir / f"{uuid.uuid4().hex}.lower-bed.gcode.3mf"
+        with zipfile.ZipFile(path, "x", compression=zipfile.ZIP_DEFLATED) as archive:
+            for name, data in entries.items():
+                archive.writestr(name, data)
+        # Hash the same snapshot we actually validate. No second plate, duplicate
+        # ZIP member, replacement metadata, or arbitrary startup/end commands.
+        written = path.read_bytes()
+        try:
+            with zipfile.ZipFile(io.BytesIO(written)) as archive:
+                valid = archive.namelist() == list(entries) and all(
+                    archive.read(name) == data for name, data in entries.items())
+        except (zipfile.BadZipFile, KeyError, RuntimeError):
+            valid = False
+        if not valid:
+            return self._blocked("BAMBU_X2D_PARK_ARTIFACT_INVALID")
+        result = {
+            "ok": True, "schema": "bambu_lower_bed_only_project_file.v1", "status": "lower_bed_only_validated",
+            "specimen_id": specimen_id, "existing_specimen": True, "print_body_skipped": True,
+            "post_print_action": "lower_bed", "park_z_mm": 256, "ejection_bed_c": None,
+            "patched_artifact_path": str(path), "patched_sha256": _sha256_bytes(written),
+            "plate_id": 1, "source_plate_path": plate, "size_bytes": len(written),
+            "home_before_lower": home_before_lower,
+            "validation": {"ok": True, "reopened": True, "md5_matches": True, "requires_homed_axes": not home_before_lower},
+            "will_publish": False, "start_enabled": False,
+        }
+        result["manifest_path"] = str(self._write_manifest(path, result))
+        return result
+
     def build_ejection_only_from_sliced_artifact(
         self,
-        source_path: str | Path,
+        source_path: str | Path | None,
         *,
         specimen_id: str = "",
         position: str = "center",
         plate_id: int = 1,
         loop_index: int = 1,
         include_cooldown_wait: bool = False,
+        home_before_lower: bool | None = None,
     ) -> dict[str, Any]:
         """Build a project-file ejection test derived from the real sliced artifact.
 
@@ -735,6 +918,13 @@ class BambuGcodeAutoejectionPatcher:
         body/extrusion path. The ejection tail is still generated from object
         bounds extracted from the original extrusion moves.
         """
+        # A supplied specimen has no sliced plate or extrusion bounds. The only
+        # permitted source in that case is the fixed, cold machine startup above.
+        if source_path is None or home_before_lower is not None:
+            if (source_path is not None or type(home_before_lower) is not bool or plate_id != 1
+                    or loop_index != 1 or include_cooldown_wait):
+                return self._blocked("BAMBU_X2D_PARK_POLICY_MISMATCH")
+            return self._write_empty_plate(specimen_id=specimen_id, home_before_lower=home_before_lower)
         source = Path(source_path).expanduser().resolve()
         self.output_dir.mkdir(parents=True, exist_ok=True)
         if not source.exists() or not source.is_file():
@@ -762,6 +952,8 @@ class BambuGcodeAutoejectionPatcher:
                 source_plate_path=source_plate_path,
                 object_bounds_mm=source_bounds,
             )
+        if self.bed_cooldown_c != 40 or self.post_print_action != "auto_eject":
+            return self._blocked("BAMBU_EJECTION_TEST_POLICY_MISMATCH")
         ejection_only_body = self._ejection_only_startup_gcode(original, source_bounds)
         patched = self._insert_tail(
             ejection_only_body,
@@ -809,6 +1001,7 @@ class BambuGcodeAutoejectionPatcher:
         post_write_validation = self._validate_written_artifact(
             out_path,
             source_plate_path=source_plate_path,
+            allow_no_wait=not include_cooldown_wait,
         )
         validation = post_write_validation.get("tail_validation", {})
         post_write_ok = bool(post_write_validation.get("ok"))
@@ -856,6 +1049,8 @@ class BambuGcodeAutoejectionPatcher:
                 "M84",
             ]
         )
+        if self.bed_cooldown_c != 40 or self.post_print_action != "auto_eject":
+            return self._blocked("BAMBU_EJECTION_TEST_POLICY_MISMATCH")
         original_full_bed_sweep = self.enable_full_bed_sweep
         self.enable_full_bed_sweep = True
         try:
@@ -898,7 +1093,7 @@ class BambuGcodeAutoejectionPatcher:
     def _patch_plain_gcode(self, source: Path, *, specimen_id: str, position: str, loop_index: int) -> dict[str, Any]:
         source_bytes = source.read_bytes()
         original = source_bytes.decode("utf-8")
-        if SCHEMA_MARKER in original:
+        if SCHEMA_MARKER in original or PARK_MARKER in original:
             return self._result(
                 source_path=source,
                 patched_path=source,
@@ -919,7 +1114,9 @@ class BambuGcodeAutoejectionPatcher:
             plate_id=None,
             loop_index=loop_index,
         )
-        out_path = self.output_dir / f"{_safe_stem_for_autoeject(source)}.autoeject.gcode"
+        if self.post_print_action == "lower_bed" and PARK_MARKER not in patched:
+            return self._blocked("BAMBU_X2D_BED_PARK_INVALID")
+        out_path = self.output_dir / f"{_safe_stem_for_autoeject(source)}.{self._file_tag}.gcode"
         out_path.write_text(patched, encoding="utf-8")
         return self._result(
             source_path=source,
@@ -933,7 +1130,7 @@ class BambuGcodeAutoejectionPatcher:
             position=position,
         )
 
-    def _ejection_only_startup_gcode(self, original_gcode: str, source_bounds: dict[str, Any]) -> str:
+    def _ejection_only_startup_gcode(self, original_gcode: str, source_bounds: dict[str, Any], *, empty_bed=False) -> str:
         lines = str(original_gcode or "").splitlines()
         kept: list[str] = []
         in_executable = False
@@ -951,6 +1148,8 @@ class BambuGcodeAutoejectionPatcher:
 
         if not has_executable_block:
             insert_header_once()
+            if empty_bed:
+                kept.extend(["; EXECUTABLE_BLOCK_START", "; atr_print_body_omitted=true"])
             for line in lines:
                 lower = line.strip().lower()
                 if lower.startswith("; header_block_start"):
@@ -964,6 +1163,10 @@ class BambuGcodeAutoejectionPatcher:
                     break
                 if self._keep_ejection_only_start_line(line):
                     kept.append(line)
+            if empty_bed:
+                if "G28" in kept:
+                    kept.append("M400")
+                return "\n".join([*kept, "M73 P100 R0", "; EXECUTABLE_BLOCK_END", ""])
             return self._finish_ejection_only_startup_gcode(kept, source_bounds)
         for line in lines:
             stripped = line.strip()
@@ -1107,7 +1310,7 @@ class BambuGcodeAutoejectionPatcher:
             original, plate_path, _source_bytes = self._read_gcode_3mf_plate(source, plate_id=plate_id)
         except KeyError:
             return self._blocked("BAMBU_3MF_PLATE_GCODE_NOT_FOUND", source_path=str(source), plate_id=plate_id)
-        if SCHEMA_MARKER in original:
+        if SCHEMA_MARKER in original or PARK_MARKER in original:
             return self._result(
                 source_path=source,
                 patched_path=source,
@@ -1119,7 +1322,7 @@ class BambuGcodeAutoejectionPatcher:
                 specimen_id=specimen_id,
                 position=position,
             )
-        out_path = self.output_dir / f"{_safe_stem_for_autoeject(source)}.autoeject.gcode.3mf"
+        out_path = self.output_dir / f"{_safe_stem_for_autoeject(source)}.{self._file_tag}.gcode.3mf"
         with zipfile.ZipFile(source) as src_zip:
             patched = self._insert_tail(
                 original,
@@ -1130,6 +1333,8 @@ class BambuGcodeAutoejectionPatcher:
                 plate_id=plate_id,
                 loop_index=loop_index,
             )
+            if self.post_print_action == "lower_bed" and PARK_MARKER not in patched:
+                return self._blocked("BAMBU_X2D_BED_PARK_INVALID")
             patched_md5 = hashlib.md5(patched.encode("utf-8")).hexdigest()
             md5_path = f"{plate_path}.md5"
             wrote_md5 = False
@@ -1161,7 +1366,7 @@ class BambuGcodeAutoejectionPatcher:
         plate_path = f"Metadata/plate_{int(plate_id)}.gcode"
         with zipfile.ZipFile(source) as src_zip:
             names = src_zip.namelist()
-            if plate_path not in names:
+            if names.count(plate_path) != 1:
                 raise KeyError(plate_path)
             return src_zip.read(plate_path).decode("utf-8"), plate_path, source_bytes
 
@@ -1176,8 +1381,22 @@ class BambuGcodeAutoejectionPatcher:
         plate_id: int | None,
         loop_index: int,
         include_cooldown_wait: bool = True,
+        empty_bed: bool = False,
     ) -> str:
-        if SCHEMA_MARKER in gcode_text:
+        if SCHEMA_MARKER in gcode_text or PARK_MARKER in gcode_text:
+            return gcode_text
+        if self.post_print_action == "lower_bed":
+            if empty_bed:
+                return self._insert_before_end_commands(gcode_text, "\n".join([PARK_MARKER, PARK_MOVE, "M400 P100"]),
+                                                        empty_bed=True)
+            try:
+                return _x2d_park(gcode_text)
+            except ValueError:
+                return gcode_text
+        if (self.post_print_action != "auto_eject" or self.bed_cooldown_c not in BED_WAITS
+                or (self.bed_cooldown_c == 100 and (
+                    not _has_x2d_end_block(gcode_text) or not include_cooldown_wait
+                    or _last_extrusion_line_index(gcode_text.splitlines()) is None))):
             return gcode_text
         object_bounds = extract_object_bounds_mm(gcode_text)
         object_height = object_bounds.get("max_z")
@@ -1193,7 +1412,7 @@ class BambuGcodeAutoejectionPatcher:
             if include_cooldown_wait
             else ["; atr_cooldown_wait_policy=not_required_no_print_body"]
         )
-        cooldown_command_lines = [f"M190 R{int(self.bed_cooldown_c)}"] if include_cooldown_wait else []
+        cooldown_command_lines = [BED_WAITS[self.bed_cooldown_c]] if include_cooldown_wait else []
         tail_lines = [
             f"; {SCHEMA_MARKER}",
             f"; atr_source_sha256={source_sha256}",
@@ -1262,7 +1481,7 @@ class BambuGcodeAutoejectionPatcher:
                 return gcode_text + '\n; atr_x2d_cleanup_blocked=unrecognized_native_end\n'
         return self._insert_before_end_commands(gcode_text, tail)
 
-    def _insert_before_end_commands(self, gcode_text: str, tail: str) -> str:
+    def _insert_before_end_commands(self, gcode_text: str, tail: str, *, empty_bed=False) -> str:
         lines = gcode_text.splitlines()
         insert_at = len(lines)
         last_extrusion = _last_extrusion_line_index(lines)
@@ -1273,7 +1492,7 @@ class BambuGcodeAutoejectionPatcher:
                 break
         else:
             for index, line in enumerate(lines[search_start:], start=search_start):
-                if _END_COMMAND_RE.search(line):
+                if _END_COMMAND_RE.search(line) or (empty_bed and line.strip() == "M73 P100 R0"):
                     insert_at = index
                     break
         patched_lines = [*lines[:insert_at], tail, *lines[insert_at:]]
@@ -1388,6 +1607,7 @@ class BambuGcodeAutoejectionPatcher:
         validation = post_write_validation.get("tail_validation", {})
         post_write_ok = bool(post_write_validation.get("ok"))
         result = {
+            **{key: validation.get(key) for key in ("post_print_action", "ejection_bed_c", "park_z_mm")},
             "ok": bool(validation.get("ok") and post_write_ok),
             "tool": "printer.bambu.autoejection_patch",
             "schema": "bambu_autoejection_patch.v1",
@@ -1416,7 +1636,8 @@ class BambuGcodeAutoejectionPatcher:
         result["manifest_path"] = str(self._write_manifest(patched_path, result))
         return result
 
-    def _validate_written_artifact(self, artifact_path: Path, *, source_plate_path: str) -> dict[str, Any]:
+    def _validate_written_artifact(self, artifact_path: Path, *, source_plate_path: str,
+                                   allow_no_wait: bool = False) -> dict[str, Any]:
         base: dict[str, Any] = {
             "schema": "bambu_autoejection_post_write_validation.v1",
             "artifact_path": str(artifact_path),
@@ -1452,7 +1673,7 @@ class BambuGcodeAutoejectionPatcher:
                 written_gcode = artifact_bytes.decode("utf-8")
                 md5_matches = None
                 plate_path_matches = True
-            tail_validation = self.validator.validate(written_gcode, source_plate_path=source_plate_path)
+            tail_validation = self._validate_finish(written_gcode, source_plate_path, allow_no_wait=allow_no_wait)
             md5_ok = md5_matches is not False
             ok = bool(plate_path_matches and md5_ok and tail_validation.get("ok"))
             return {

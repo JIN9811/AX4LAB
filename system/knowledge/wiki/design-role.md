@@ -1,5 +1,5 @@
 ---
-{"topic_id":"design-role","owner":"design_agent","source_refs":["system/agents/design_agent.md","system/runtime/three_level_control_model.md"],"source_revision":{"system/agents/design_agent.md":"20e395d8bef88cf30c454f7f41429a82355750fc4330885d642ab5baa5b95647","system/runtime/three_level_control_model.md":"bfe3509e7f6e6bfcf8173085fd7e5482bd43b190cf371a3a1a5c1dd5595b7292"},"verified_at":"2026-09-29T00:00:00+09:00","applicability":"Public AX4LAB reference: design-role","status":"reviewed"}
+{"topic_id":"design-role","owner":"design_agent","source_refs":["system/agents/design_agent.md","system/runtime/three_level_control_model.md","docs/gui/design_workspace.md"],"source_revision":{"system/agents/design_agent.md":"f9e7c1fbb95dcc09faeafa79ae365a10976e6a9ac340d0115cbf63b38864d14b","system/runtime/three_level_control_model.md":"4bd05dcc64417d56dc9f9d0a9e414a71774e96912720cd8a1777984116a7331d","docs/gui/design_workspace.md":"0d0a05359788470863d8b2ccc7c8cfb7cddb60eb1223352276a65e69c6a02b9e"},"verified_at":"2026-12-22T22:33:00+09:00","applicability":"Public AX4LAB reference: design-role","status":"reviewed"}
 ---
 
 # Design Agent — Specifications and Candidate Review
@@ -11,6 +11,12 @@ Design reviews the supplied candidate and manufacturing evidence. The current va
 ## Overview
 
 Design (DSN) turns experiment requests and BO coordinates into a checked specimen specification. Code prepares candidates, checks and geometry; the LLM chooses further checks, acceptance or owner review from supplied evidence. Acceptance is neither fabrication success nor validated performance prediction.
+
+## Reproducing a workspace design
+
+**Plan with saved revision** uses the stored profile. Check the saved revision if the editor has changed. See [Design Workspace](../../../docs/gui/design_workspace.md).
+
+A selected workspace geometry carries its normalized request, representation, seed and source fingerprint. The final mesh receipt and the preview rendered from that STL are separate artifacts. When comparing two specimens, check those identifiers before comparing images. A workspace preview alone does not authorize fabrication.
 
 ## Inputs and outputs
 

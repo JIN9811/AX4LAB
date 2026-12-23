@@ -14,10 +14,15 @@ import re
 from threading import RLock
 from typing import Any
 from uuid import uuid4
+from utils.equipment_profiles import is_qm_profile
 
 
 EXECUTION_SCHEMA = "atr.equipment_execution.v1"
 PROJECTION_SCHEMA = "atr.equipment_execution_projection.v1"
+QM_PREPARATION_PROGRAMS = {
+    f"0.5.{revision}": f"qm100t_prepare_specimen_0_5_{revision}_segment_001"
+    for revision in range(9)
+}
 _IDENTITY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:@/+\-]{0,191}$")
 _EXECUTION_ID = re.compile(r"^equipment-[0-9a-f]{32}$")
 _LIFECYCLE_NAME = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
@@ -213,7 +218,7 @@ class EquipmentRuntimeService:
             finally:
                 fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
 
-    def claim_dispatch(self, *, run_id, specimen_id, sequence_id, profile_id, mode, command):
+    def claim_dispatch(self, *, run_id, specimen_id, sequence_id, profile_id, mode, command, lookup_only=False):
         """Claim one transport operation. A lost reply leaves a non-repeatable claim."""
         identity = {key: _safe_identity(value, key) for key, value in (
             ("run_id", run_id), ("experiment_id", run_id), ("specimen_id", specimen_id),
@@ -231,6 +236,8 @@ class EquipmentRuntimeService:
                 if existing.get("command_digest") != command_digest:
                     raise EquipmentDispatchConflict(execution_id)
                 return existing, False
+            if lookup_only:
+                return None, False
             state = _new_execution(execution_id, identity, profile_id, mode,
                                    {"worker_id": "windows_pyautogui"},
                                    {"type": "program", "program_id": command.get("program_id")},
@@ -251,7 +258,12 @@ class EquipmentRuntimeService:
         return self._reclaim_qm_preparation(execution_id, expected_updated_at=expected_updated_at,
             command_digest=command_digest, receipt=receipt, form_open=True)
 
-    def _reclaim_qm_preparation(self, execution_id, *, expected_updated_at, command_digest, receipt, form_open=False):
+    def reclaim_pointer_rejection(self, execution_id, *, expected_updated_at, command_digest, receipt):
+        """Only the reviewed Live graph may reclaim a pointer failure before the first click."""
+        return self._reclaim_qm_preparation(execution_id, expected_updated_at=expected_updated_at,
+            command_digest=command_digest, receipt=receipt, pointer=True)
+
+    def _reclaim_qm_preparation(self, execution_id, *, expected_updated_at, command_digest, receipt, form_open=False, pointer=False):
         """Consume one explicit retry backed by the worker's exact no-action receipt.
 
         Normal EFFECT_UNKNOWN transitions stay closed. This narrow exception is
@@ -266,21 +278,28 @@ class EquipmentRuntimeService:
             if (current['lifecycle'] != 'EFFECT_UNKNOWN' or not prior_ok
                     or current['updated_at'] != expected_updated_at
                     or current.get('command_digest') != command_digest
-                    or current['profile_id'] != 'utm_6db4e847e56c439a'
+                    or not is_qm_profile(current['profile_id'], self.root.parent)
                     or current['execution_ref'] != {'type': 'program', 'program_id': 'qm100t_prepare_specimen'}):
                 raise EquipmentRuntimeContractError('Dispatch is not the unchanged rejected first QM step')
             if not isinstance(receipt, dict) or set(receipt) != {'skill_execution_id', 'worker_id', 'events'}:
                 raise EquipmentRuntimeContractError('A pinned worker rejection receipt is required')
             inner = self.get(receipt['skill_execution_id'])
+            version = inner['execution_ref'].get('version')
             skill = inner.get('metadata', {}).get('skill_execution', {})
             exception = skill.get('exception', {})
             identity = current['identity']
             checkpoint = 'SEQ_3_WAIT_UNTIL_IMAGE' if form_open else 'HEALTH'
             failure = 'UI_LOCATOR_NOT_FOUND' if form_open else 'QM100T_TRIAL_SCOPE_INVALID'
+            if pointer:
+                from agents.equipment.qm_pointer import permits
+                if form_open or version!='0.5.8' or not permits(current,receipt):
+                    raise EquipmentRuntimeContractError('No matching scoped pointer review')
+                checkpoint, failure = 'SEQ_3_CLICK', 'PYAUTOGUI_POINTER_DELIVERY_FAILED'
             if (inner['profile_id'] != current['profile_id'] or inner['mode'] != current['mode']
                     or inner['lifecycle'] != 'BLOCKED'
                     or inner['worker'].get('worker_id') != receipt['worker_id']
-                    or inner['execution_ref'] != {'type': 'skill', 'skill_id': 'qm100t_prepare_specimen', 'version': '0.5.0'}
+                    or version not in QM_PREPARATION_PROGRAMS
+                    or inner['execution_ref'] != {'type': 'skill', 'skill_id': 'qm100t_prepare_specimen', 'version': version}
                     or any(inner['identity'].get(k) != identity[k] for k in ('run_id', 'specimen_id'))
                     or not current['created_at'] <= inner['created_at'] <= inner['updated_at'] <= current['updated_at']
                     or skill.get('state') != 'EXCEPTION' or skill.get('completed_segments')
@@ -299,7 +318,7 @@ class EquipmentRuntimeService:
             request, result = requests[0], results[0]
             expected = {'method': 'POST', 'path': '/execute',
                 'sequence_id': inner['execution_id'] + '-segment-001',
-                'program_id': 'qm100t_prepare_specimen_0_5_0_segment_001',
+                'program_id': QM_PREPARATION_PROGRAMS[version],
                 'run_id': identity['run_id'], 'specimen_id': identity['specimen_id']}
             if (any(e.get(k) != v for e in events for k, v in expected.items())
                     or request.get('auth_ok') is not True
@@ -314,6 +333,8 @@ class EquipmentRuntimeService:
                 current['recovery_history'] = [deepcopy(previous)]
             kind = ('operator_retry_after_verified_form_open_failure' if form_open
                     else 'operator_retry_after_verified_no_action')
+            if pointer:
+                kind = 'operator_retry_after_verified_unclicked_open_form'
             current['recovery'] = {'kind': kind,
                 'previous_updated_at': expected_updated_at, 'receipt': deepcopy(receipt), 'at': now}
             current.update(lifecycle='EXECUTING', status='effect_unknown', updated_at=now,

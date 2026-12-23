@@ -2,11 +2,13 @@
 import json
 from pathlib import Path
 
-from agents.module_contract import AgentModule
+from agents.module_contract import AgentModule, OwnerContract
 from agents.manipulation.agent import ManipulationAgent
 from agents.manipulation.presentation import REPORT_PROFILE, project_manipulation_report
 
 MANIPULATION_MODULE = AgentModule(
+    owner=OwnerContract(metadata=("specimen_result", "vision_result"),
+                        state_fields=("latest_observations",)),
     module_id="manipulation", agent_name="manipulation_agent", version="1.0.0", factory=ManipulationAgent,
     project_report=project_manipulation_report, frontend_root=Path(__file__).parent / "frontend",
     descriptor_json=json.dumps({
@@ -27,6 +29,7 @@ MANIPULATION_MODULE = AgentModule(
             "new_settings_store": False, "shared_archive": "utils.agent_artifact_archive"},
         "dependencies": {"services": ["AgentContext.complete"],
             "tools": ["lerobot.manipulation.start", "lerobot.manipulation.status", "lerobot.manipulation.cancel",
+                      "lerobot.manipulation.services", "lerobot.manipulation.prepare_service",
                 "lerobot.rollout.start", "lerobot.rollout.status", "lerobot.rollout.stop",
                 "lerobot.replay.start", "lerobot.replay.status", "lerobot.replay.stop", "robot.pick_place"],
             "bridge_modules": ["lerobot"],

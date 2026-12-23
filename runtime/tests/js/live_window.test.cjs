@@ -11,10 +11,13 @@ test('Runtime IDE uses the shared separate-window launcher', () => {
   assert.match(source, /"btn-open-knowledge", "btn-open-runtime-ide"/);
 });
 
-test('all seven workspace cells share generated icons with their documentation', () => {
+test('all nine workspaces have icons and the seven published images match their documentation', () => {
   const html = fs.readFileSync('web/templates/index.html', 'utf8');
   const mappings = {printer:'device_bridges/printer_fleet_bridge',windows:'device_bridges/windows_pyautogui_bridge',lerobot:'device_bridges/lerobot_bridge',bo:'agents/bo_agent',plc:'device_bridges/plc_safety_bridge',camera:'device_bridges/utm_vision_bridge',knowledge:'agents/knowledge_agent'};
-  assert.equal((html.match(/class="workspace-launch"/g)||[]).length, 7);
+  const links = [...html.matchAll(/class="workspace-launch"[^>]*><img src="\/static\/workspace_icons\/([^"]+)"/g)].map(m=>m[1]);
+  assert.equal((html.match(/class="workspace-launch"/g)||[]).length, 9);
+  assert.deepEqual(links.sort(), [...Object.keys(mappings).map(id=>id+'.webp'), 'design.svg', 'serial.svg'].sort());
+  for (const name of links) assert.ok(fs.existsSync('web/static/workspace_icons/'+name), name);
   for (const [icon,doc] of Object.entries(mappings)) {
     const path = `web/static/workspace_icons/${icon}.webp`;
     assert.ok(fs.existsSync(path));
@@ -27,20 +30,20 @@ test('workspace popups never replace the main page when blocked', () => {
   const start = source.indexOf('function openWorkspaceWindow(');
   assert.notEqual(start, -1);
   const helper = source.slice(start, source.indexOf('function openLerobotWindow()', start));
-  const paths = ['/printer','/equipment/windows','/lerobot','/bo','/plc','/device-bridge/vision-utm','/knowledge'];
+  const paths = ['/printer','/equipment/windows','/lerobot','/bo','/plc','/device-bridge/vision-utm','/knowledge','/serial','/design'];
   const opened = [];
   const context = { URL, window: {location:{origin:'http://localhost:7860',href:'http://localhost:7860/'},
     open:(...args)=>{opened.push(args);return null;},alert:()=>{}}};
   vm.runInNewContext(helper, context);
   paths.forEach(path => context.openWorkspaceWindow(path));
-  assert.equal(opened.length, 7);
+  assert.equal(opened.length, 9);
   assert.ok(opened.every(args=>args[1]==='_blank' && args[2].includes('popup=yes')));
   assert.equal(context.window.location.href, 'http://localhost:7860/');
 });
 
 test('Live GUI opens to available screen area without fullscreen', () => {
   let opened;
-  const context = { URL, backendSelect: null, goalInput: null,
+  const context = { URL, backendSelect: null, goalInput: null, experimentLibrary:null,
     window: { location: {origin:'http://localhost:7860'},
       screen: {availWidth:1920,availHeight:1040,availLeft:1920,availTop:0},
       open: (...args) => { opened=args; } } };
@@ -49,4 +52,9 @@ test('Live GUI opens to available screen area without fullscreen', () => {
   assert.match(opened[2], /width=1920,height=1040/);
   assert.match(opened[2], /left=1920,top=0/);
   assert.ok(!opened[2].includes('fullscreen'));
+  context.experimentLibrary = {selection:{id:'fixture / 1', revision:12}};
+  context.openLiveGuiWindow();
+  const params = new URL(opened[0]).searchParams;
+  assert.equal(params.get('experiment'),'fixture / 1');
+  assert.equal(params.get('revision'),'12');
 });

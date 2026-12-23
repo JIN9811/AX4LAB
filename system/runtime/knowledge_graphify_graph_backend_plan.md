@@ -111,7 +111,7 @@ Project graph nodes:
 | `DocFile` | `path` | docs, README, package instructions |
 | `Module` | `module_id` | `graphs/modules/<agent>/module.yaml` |
 | `Agent` | `agent_id` | design, specimen, vision, manipulation, equipment, analysis, knowledge, bo, guardian, orchestrator |
-| `RuntimeAPI` | `route` | FastAPI route from `app/main.py` |
+| `RuntimeAPI` | `route` | FastAPI route mounted by `app/main.py`, including domain installers in `app/routes/` |
 | `Tool` | `tool_id` | MCP/device bridge/tool function |
 | `Concept` | `concept_id` | Graphify semantic concept/community |
 | `DecisionRationale` | `rationale_id` | extracted design intent or doc rationale |

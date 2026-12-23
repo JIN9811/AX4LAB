@@ -1,13 +1,11 @@
 """Build a non-dispatching review from compiled metrics and host-owned evidence offers."""
 
-from experiments.disconnected_lab import verification_kit_enabled
-import os
+from experiments.disconnected_lab import require_disconnected_review
 
 from agents.analysis.research_protocols import PROTOCOLS
 from agents.core.orchestrator.capabilities import OwnerCatalog
 from app.research_measurements import PRODUCERS
 from orchestrator.approval_binding import fingerprint
-from tools.repository_layout.sandbox import require_boundary
 
 
 def measurement_plan(controller, graph, effective):
@@ -50,13 +48,10 @@ def measurement_plan(controller, graph, effective):
         issues.append("Select one supported protocol for every objective and constraint metric")
         selectors = {}
     # Recorded offers may describe reviewable acquisition only inside the disconnected test environment.
-    if not verification_kit_enabled():
-        issues.append("Recorded evidence offers require disconnected test mode")
-    else:
-        try:
-            require_boundary()
-        except (RuntimeError, OSError, ValueError):
-            issues.append("Disconnected test boundary is unverified")
+    try:
+        require_disconnected_review()
+    except (RuntimeError, OSError, ValueError):
+        issues.append("Disconnected test boundary is unverified")
     required_owners = set()
     for metric in metrics:
         registered = PROTOCOLS.get(metric)

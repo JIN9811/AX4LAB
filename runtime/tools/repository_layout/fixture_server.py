@@ -80,10 +80,14 @@ def fixture_application(lifespan_mode: str, *, isolated_authoring: bool = False)
                        compute_close=0, recorder_start=0, recorder_stop=0,
                        ingestion_start=0, ingestion_stop=0)
         class FixtureBackend(MockLLMBackend):
+            # The connection settings route reads the configured primary endpoint.
+            # The fixture never dispatches a model request.
+            _base_url = "http://127.0.0.1:9/v1"
+
             async def complete(self, **kwargs):
                 effects['model_calls'] += 1
                 return await super().complete(**kwargs)
-        synthetic = {"system": {"system": {"inference_backend": "ollama",
+        synthetic = {"system": {"system": {"inference_backend": "vllm",
                      "force_real_llm_in_test": False, "allow_mock_fallback": True}},
                      "models": {"models": {"e4b": {"primary": "fixture-only"},
                                              "orchestrator": {"primary": "fixture-only"}}},

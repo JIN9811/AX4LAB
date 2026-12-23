@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 import ipaddress
+from typing import Any, NamedTuple
 from urllib.parse import urlsplit
 
 
@@ -58,6 +59,83 @@ def role_endpoint_references(router):
             for task in ('orchestrator_plan', 'design_reasoning')
             for selection in (router.select(task),)
             for reference in (selection.primary, selection.fallback) if reference]
+
+
+async def refresh_inference_routes(ctx) -> None:
+    """Refresh shared evidence for the two local roles, independently of UI polling."""
+    local = getattr(ctx, "primary_backends", {}).get("vllm")
+    router = getattr(ctx, "model_routers", {}).get("vllm")
+    if not router or not getattr(local, "_endpoint_routes", None) or not hasattr(local, "refresh_serving"):
+        return
+    references = set()
+    for task in ("orchestrator_plan", "design_reasoning"):
+        try:
+            references.add(router.select(task).primary)
+        except ValueError:
+            continue
+    if references:
+        await local.refresh_serving(references)
+
+
+class InferenceRoute(NamedTuple):
+    provider: str
+    backend: Any
+    reference: str
+    role: str
+
+
+def inference_routes(ctx, task, *, active=None, llm=None) -> list[InferenceRoute]:
+    """Decide the provider once, before dispatch. No I/O or model startup here."""
+    llm = llm or {}
+    active = str(llm.get("backend") or active or ctx.active_backend).strip()
+    if active != ctx.active_backend and active not in ctx.primary_backends:
+        raise ValueError("Pinned backend is not registered.")
+    router = ctx.model_routers.get(active) or ctx.model_router
+    backend = ctx.primary_backends.get(active) or ctx.primary_backend
+    choice = router.select(task)
+    primary = llm.get("model") or llm.get("primary") or choice.primary
+    secondary = llm.get("fallback") or (None if llm.get("model") or llm.get("primary") else choice.fallback)
+    routes = [InferenceRoute(active, backend, primary, choice.role)]
+    if secondary and secondary != primary:
+        routes.append(InferenceRoute(active, backend, secondary, choice.role + ":model_fallback"))
+    other = getattr(ctx, "backend_fallbacks", {}).get(active)
+    alternate = (getattr(ctx, "fallback_backends", {}).get(active)
+                 or ctx.primary_backends.get(other) or getattr(ctx, "fallback_backend", None))
+    pinned = any(llm.get(k) for k in ("backend", "primary", "model", "fallback"))
+    registered = getattr(backend, "_endpoint_routes", None) is not None
+    if pinned and registered:
+        return routes
+    if not other or other == active or alternate is None:
+        if not other and alternate is not None and alternate is not backend and not registered:
+            routes.append(InferenceRoute(active, alternate, secondary or primary, choice.role + ":fallback"))
+        return routes
+
+    ready = getattr(backend, "is_serving", None)
+    api = other == "openai" and active == "vllm"
+    if api and not pinned and ready and ready(primary):
+        return routes
+    remote = ctx.model_routers.get(other, router).select(task)
+    fallback = [InferenceRoute(other, alternate, remote.primary, remote.role + ":backend_fallback")]
+    if remote.fallback and remote.fallback != remote.primary:
+        fallback.append(InferenceRoute(other, alternate, remote.fallback,
+                                       remote.role + ":backend_fallback_model_fallback"))
+    if not api or pinned:
+        return routes + fallback
+    if not getattr(alternate, "_api_routing_enabled", True):
+        return routes
+    if getattr(alternate, "_endpoint_routes", None) is not None:
+        def usable(route):
+            try:
+                row = resolve_endpoint(alternate, route.reference)
+                return bool(endpoint_token(alternate, row) and row.get("capabilities", {}).get("text", True))
+            except (ValueError, KeyError, AttributeError):
+                return False
+        fallback = [route for route in fallback if usable(route)]
+        if not fallback:
+            return routes
+    # Registered providers never receive another provider's failed request.
+    # Preserve legacy retry order for standalone, unregistered adapters.
+    return fallback if registered else fallback + routes
 
 
 def selected_uses_global_credential(backend, references, base_url) -> bool:

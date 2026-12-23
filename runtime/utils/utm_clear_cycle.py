@@ -40,6 +40,21 @@ def clearance_missing(state) -> bool:
     return bool((execution or matches(state, requirement)) and not (execution.get("success") is True and second.get("confirmed") is True))
 
 
+def request_removal(state, *, ready, contradictory=False):
+    """Arm the one clearance session for a returned specimen."""
+    if current_clear(state):
+        return
+    metadata = state.run_metadata
+    metadata["utm_clear_requirement"] = {**scope(state), "required": True, "task_id": TASK_ID}
+    token = hashlib.sha256(repr(tuple(scope(state).values())).encode()).hexdigest()[:20]
+    metadata["utm_clear_execution"] = {**scope(state), "session_id": f"utm-clear-{token}",
+        "task_id": TASK_ID, "state": "requested" if ready else "error", "success": None if ready else False}
+    if not ready:
+        metadata["utm_clear_execution"]["failure_code"] = (
+            "UTM_CLEAR_HANDOFF_IDENTITY_MISMATCH" if contradictory else "UTM_CLEAR_HANDOFF_PREREQUISITES_MISSING")
+    metadata["initial_manipulation_execution"] = deepcopy(metadata.get("manipulation_execution", {}))
+
+
 def merge_utm_clear_cycle(state, stage: Stage, data: dict[str, Any]) -> None:
     """Consume only this invocation's payload; never rearm a scoped terminal task."""
     metadata = state.run_metadata
@@ -91,17 +106,15 @@ def merge_utm_clear_cycle(state, stage: Stage, data: dict[str, Any]) -> None:
         required = (result.get("status") == "verified_complete" or handoff.get("status") == "ready_for_analysis"
                     or handoff.get("ready_for_analysis") is True or packet.get("status") == "ready")
         existing = current_clear(state)
+        if ready and existing and existing.get("failure_code") == "UTM_CLEAR_HANDOFF_PREREQUISITES_MISSING":
+            from agents.equipment.qm_result_review import release_unissued_handoff
+            if release_unissued_handoff(state, data):
+                existing.update(state="requested", success=None)
+                existing.pop("failure_code")
         if existing and required and contradictory:
             existing.update(state="error", success=False, failure_code="UTM_CLEAR_HANDOFF_IDENTITY_MISMATCH")
         if (ready or required) and not existing:
-            metadata["utm_clear_requirement"] = {**scope(state), "required": True, "task_id": TASK_ID}
-            token = hashlib.sha256(repr(tuple(scope(state).values())).encode()).hexdigest()[:20]
-            metadata["utm_clear_execution"] = {**scope(state), "session_id": f"utm-clear-{token}",
-                "task_id": TASK_ID, "state": "requested" if ready else "error", "success": None if ready else False}
-            if not ready:
-                metadata["utm_clear_execution"]["failure_code"] = (
-                    "UTM_CLEAR_HANDOFF_IDENTITY_MISMATCH" if contradictory else "UTM_CLEAR_HANDOFF_PREREQUISITES_MISSING")
-            metadata["initial_manipulation_execution"] = deepcopy(metadata.get("manipulation_execution", {}))
+            request_removal(state, ready=ready, contradictory=contradictory)
     update = data.get("utm_clear_execution")
     execution = current_clear(state)
     if execution and matches(state, update) and update.get("session_id") == execution.get("session_id"):
@@ -125,7 +138,15 @@ def sync_clear_status(state, *, failed=False):
     status = state.agent_status.setdefault("manipulation_agent", AgentRuntimeStatus(mode=state.mode.value))
     status.state = {"requested": "waiting", "starting": "running"}.get(execution["state"], execution["state"])
     status.success = execution.get("success")
-    status.last_result = "UTM disposal and empty fixture verified" if execution.get("success") else "UTM disposal / clearance verification pending"
+    if execution.get("simulated"):
+        kind = "Simulated UTM replay" if execution.get("virtual_replay") else "UTM clearance preview"
+        outcome = "complete" if status.success else "failed" if status.state == "error" else "pending"
+        status.last_result = f"{kind} {outcome} (no physical actuation)"
+    elif status.state == "error":
+        status.last_result = execution.get("failure_code") or "UTM clearance verification failed"
+    else:
+        status.last_result = ("UTM disposal and empty fixture verified" if status.success
+                              else "UTM disposal / clearance verification pending")
 
 
 def _result(execution, *, capture=None, summary="UTM clear verification pending"):
@@ -144,6 +165,12 @@ def _result(execution, *, capture=None, summary="UTM clear verification pending"
                        "artifact": artifact, "evidence": deepcopy(capture)}}
     if execution.get("state") == "error":
         data["failure_code"] = execution.get("failure_code") or "UTM_CLEARANCE_REQUIRED"
+        if failure := execution.get("task_failure"):
+            data["task_failure"] = deepcopy(failure)
+            first = failure.get("first_failure") or {}
+            summary = first.get("detail") or failure.get("error") or failure.get("message") or failure.get("failure_code") or data["failure_code"]
+        elif summary == "UTM clear verification pending":
+            summary = data["failure_code"]
     return AgentResult(success=execution.get("state") != "error", summary=summary, data=data,
                        next_hint=data["requested_next_stage"])
 
@@ -201,7 +228,7 @@ async def stop_pending_clear(state, ctx, *, reason):
     if execution.get("state") == "done" and execution.get("success") is True:
         return
     active = execution.get("state") in {"starting", "running", "waiting"} and not execution.get("simulated")
-    if active and not execution.get("replay_execution_verified") and not execution.get("stop_attempted"):
+    if active and execution.get("executor") != "saved_mtc" and not execution.get("replay_execution_verified") and not execution.get("stop_attempted"):
         execution["stop_attempted"] = True
         payload = {**scope(state), "session_id": execution["session_id"],
                    "mode": state.mode.value, "runtime_mode": execution.get("runtime_mode", state.mode.value)}
@@ -213,17 +240,49 @@ async def stop_pending_clear(state, ctx, *, reason):
     sync_clear_status(state)
 
 
-async def run_clear_manipulation(state, ctx, *, spec):
+def _simulation_scope_changed(state, execution):
+    """Keep virtual evidence in its original domain across asynchronous reviews."""
+    if execution.get("virtual_replay"):
+        changed = (execution.get("runtime_mode") != "test" or not execution.get("simulated")
+                   or not is_resolved_all_virtual_bridge(state.current_experiment_spec, mode=state.mode))
+    else:
+        changed = bool(execution.get("simulated")) != _explicit_virtual(state)
+    if changed:
+        execution.update(state="error", success=False, failure_code="UTM_CLEAR_SIMULATION_SCOPE_CHANGED")
+    return changed
+
+
+def motion_verified(state, execution):
+    from experiments.removal import verified
+    if (execution.get("simulated") or execution.get("virtual_replay")
+            or (execution.get("replay_evidence") or {}).get("simulated")):
+        return False
+    if execution.get("executor") == "saved_mtc" or state.current_experiment_spec.get("removal_review"):
+        return verified(state, execution)
+    return execution.get("replay_execution_verified") is True
+
+
+async def run_clear_manipulation(state, ctx, *, spec, agent=None):
     execution = current_clear(state)
     if execution.get("state") == "done" and execution.get("success") is True:
         return _result(execution)
     if any(getattr(state, flag, False) for flag in ("stop_requested", "safe_stop_requested", "emergency_stop_requested")):
         execution.update(state="error", success=False, failure_code="UTM_CLEAR_OPERATOR_STOPPED")
         return _result(execution)
+    if (execution.get("state") == "starting" and execution.get("executor") == "saved_mtc"
+            and state.current_experiment_spec.get("removal_review")):
+        from agents.manipulation.saved_task import clear_fixture
+        await clear_fixture(agent, state, ctx, execution)
+        return _result(execution)
     if execution.get("state") != "requested":
         return _result(execution)
-    policy = state.current_experiment_spec.get("execution_policy") or {}
-    if _explicit_virtual(state):
+    virtual = is_resolved_all_virtual_bridge(state.current_experiment_spec, mode=state.mode)
+    # A selected local episode uses the registered TEST replay and synthetic
+    # camera, including dataset validation and the corresponding visual review.
+    # A virtual plan without an episode stays in the hardware-free preview.
+    virtual_replay = bool(virtual and (spec.get("lerobot_dataset_root") or spec.get("dataset_root"))
+                          and not state.current_experiment_spec.get("removal_review"))
+    if _explicit_virtual(state) and not virtual_replay:
         from agents.manipulation.decision import select_manipulation_tool, allows
         execution["state"] = "deciding"
         try:
@@ -238,15 +297,22 @@ async def run_clear_manipulation(state, ctx, *, spec):
             execution.update(state="error", success=False, failure_code="MANIPULATION_REVIEW_REQUIRED")
             return _result(execution)
         execution["manipulation_decision"] = decision
-        execution.update(state="waiting", simulated=True, success=None, replay_completed_at=time.time(),
-                         replay_execution_verified=True, replay_evidence={"simulated": True, "actuation_performed": False})
-        return _result(execution, summary="Explicitly simulated clearance; no replay actuation")
+        execution.update(state="waiting", simulated=True, success=None, actuation_performed=False,
+                         replay_execution_verified=False, replay_evidence={"simulated": True, "actuation_performed": False})
+        if _simulation_scope_changed(state, execution):
+            return _result(execution)
+        return _result(execution, summary="Simulated UTM clearance preview")
     if not _execution_allowed(state, "manipulation") or not _execution_allowed(state, "lab_equipment"):
         execution.update(state="error", success=False, failure_code="UTM_CLEAR_MANUAL_CLEARANCE_REQUIRED")
         return _result(execution)
+    if state.current_experiment_spec.get("removal_review"):
+        from agents.manipulation.saved_task import clear_fixture
+        await clear_fixture(agent, state, ctx, execution)
+        return _result(execution)
     root = Path(str(spec.get("lerobot_dataset_root") or spec.get("dataset_root")
                     or os.environ.get("HF_LEROBOT_HOME") or Path.home() / ".cache/huggingface/lerobot")).expanduser()
-    virtual = is_resolved_all_virtual_bridge(state.current_experiment_spec, mode=state.mode)
+    if virtual_replay:
+        execution.update(virtual_replay=True, simulated=True, actuation_performed=False)
     runtime_mode = "test" if virtual else "live" if _physical_execution(state) else state.mode.value
     confirmation = spec.get("confirm_live_execute", spec.get("confirm_manipulation_execute", runtime_mode == "live"))
     payload = {**scope(state), "session_id": execution["session_id"], "dataset_repo_id": "jin/utm_clear",
@@ -270,6 +336,8 @@ async def run_clear_manipulation(state, ctx, *, spec):
     execution["manipulation_decision"] = decision
     if not allows(decision):
         execution.update(state="error", success=False, failure_code="MANIPULATION_REVIEW_REQUIRED")
+        return _result(execution)
+    if _simulation_scope_changed(state, execution):
         return _result(execution)
     # Persist attempted ownership before crossing the effectful boundary, including exceptions.
     execution.update(state="starting", success=None, started_at=datetime.now(timezone.utc).isoformat(), pending_started_at=time.time())
@@ -305,10 +373,9 @@ async def run_clear_vision(state, ctx, *, artifact_dir):
         if time.time() >= execution["pending_deadline_at"]:
             await stop_pending_clear(state, ctx, reason="UTM_CLEAR_PENDING_TIMEOUT")
             return _result(execution)
-    if execution.get("simulated") is True:
-        if not _explicit_virtual(state):
-            execution.update(state="error", success=False, failure_code="UTM_CLEAR_SIMULATION_SCOPE_CHANGED")
-            return _result(execution)
+    if _simulation_scope_changed(state, execution):
+        return _result(execution)
+    if execution.get("simulated") is True and not execution.get("virtual_replay"):
         from agents.attention import request_attention
         await request_attention(state, ctx, "vision", "replay_complete")
         capture = {"ok": True, "status": "clear", "detected": False, "clear_confirmed": True,
@@ -316,34 +383,48 @@ async def run_clear_vision(state, ctx, *, artifact_dir):
         from agents.manipulation.decision import review_manipulation_result, allows
         decision = await review_manipulation_result(state, ctx, "clear_utm_to_disposal", execution, capture,
             execution_ended=True, vision_accepted=True)
-        if not allows(decision):
+        if _simulation_scope_changed(state, execution):
+            return _result(execution)
+        if not allows(decision) or current_clear(state) is not execution or execution.get("state") != "waiting":
             execution.update(state="error", success=False, failure_code="MANIPULATION_REVIEW_REQUIRED")
             return _result(execution, capture=capture)
         execution["manipulation_result_decision"] = decision
         execution.update(state="done", success=True)
         return _result(execution, capture=capture, summary="Simulated empty fixture verified (not physical evidence)")
-    policy = state.current_experiment_spec.get("execution_policy") or {}
     if not _execution_allowed(state, "vision"):
         execution.update(state="error", success=False, failure_code="UTM_CLEAR_PHYSICAL_VISION_REQUIRED")
         return _result(execution)
     identity = {**scope(state), "session_id": execution["session_id"], "mode": state.mode.value,
                 "runtime_mode": execution.get("runtime_mode", "live" if _physical_execution(state) else state.mode.value)}
-    try:
-        replay = await asyncio.to_thread(ctx.tools.call, "lerobot.replay.status", identity)
-    except Exception as exc:
-        replay = {"ok": False, "message": str(exc)}
-    valid = matches(state, replay) and replay.get("session_id") == execution["session_id"]
-    if valid:
-        _bind_pending_deadline(execution, replay)
-    status = str(replay.get("status") or "").upper()
-    if not replay.get("ok") or not valid or status in {"STOPPED", "FAILED", "ERROR"}:
-        execution.update(state="error", success=False, failure_code="UTM_CLEAR_REPLAY_FAILED_OR_STOPPED")
-        return _result(execution)
-    if status != "COMPLETED":
-        return _result(execution)
-    if replay.get("exit_code") != 0 or replay.get("replay_execution_verified") is not True or not replay.get("replay_evidence"):
-        execution.update(state="error", success=False, failure_code="UTM_CLEAR_REPLAY_EVIDENCE_REQUIRED")
-        return _result(execution)
+    if execution.get("executor") == "saved_mtc":
+        if not motion_verified(state, execution):
+            execution.update(state="error", success=False, failure_code="RS_REMOVAL_EVIDENCE_REQUIRED")
+            return _result(execution)
+        replay = state.run_metadata["mtc_clear_execution"]["receipt"]
+    else:
+        try:
+            replay = await asyncio.to_thread(ctx.tools.call, "lerobot.replay.status", identity)
+        except Exception as exc:
+            replay = {"ok": False, "message": str(exc)}
+        valid = matches(state, replay) and replay.get("session_id") == execution["session_id"]
+        if valid:
+            _bind_pending_deadline(execution, replay)
+        status = str(replay.get("status") or "").upper()
+        if not replay.get("ok") or not valid or status in {"STOPPED", "FAILED", "ERROR"}:
+            execution.update(state="error", success=False, failure_code="UTM_CLEAR_REPLAY_FAILED_OR_STOPPED")
+            return _result(execution)
+        if status != "COMPLETED":
+            return _result(execution)
+        if replay.get("exit_code") != 0 or replay.get("replay_execution_verified") is not True or not replay.get("replay_evidence"):
+            execution.update(state="error", success=False, failure_code="UTM_CLEAR_REPLAY_EVIDENCE_REQUIRED")
+            return _result(execution)
+    if execution.get("virtual_replay"):
+        evidence = replay.get("replay_evidence") or {}
+        if (replay.get("simulated") is not True or evidence.get("simulated") is not True
+                or evidence.get("actuation_performed") is not False
+                or type(evidence.get("frames_replayed")) is not int or evidence["frames_replayed"] <= 0):
+            execution.update(state="error", success=False, failure_code="UTM_CLEAR_REPLAY_EVIDENCE_REQUIRED")
+            return _result(execution)
     execution.setdefault("replay_completed_at", time.time())
     # Camera availability has its own budget, independent of replay duration.
     # Each capture remains bounded so stop controls and scope changes stay live.
@@ -351,7 +432,8 @@ async def run_clear_vision(state, ctx, *, artifact_dir):
         execution["frame_wait_deadline_at"] = time.time() + 600.0
         execution["pending_deadline_at"] = max(
             execution.get("pending_deadline_at", 0), execution["frame_wait_deadline_at"] + 180.0)
-    execution.update(state="waiting", replay_execution_verified=True, replay_evidence=deepcopy(replay["replay_evidence"]))
+    if execution.get("executor") != "saved_mtc":
+        execution.update(state="waiting", replay_execution_verified=True, replay_evidence=deepcopy(replay["replay_evidence"]))
     from agents.attention import request_attention
     first = state.run_metadata["utm_verifications"].get("verification_1", {})
     evidence = first.get("evidence") or {}
@@ -359,7 +441,9 @@ async def run_clear_vision(state, ctx, *, artifact_dir):
     red = first.get("confirmed") is True and (
         evidence.get("detector") == "high_chroma_red_hsv_largest_component"
         or artifact.get("detector") == "high_chroma_red_hsv_largest_component")
-    virtual = is_resolved_all_virtual_bridge(state.current_experiment_spec, mode=state.mode)
+    if _simulation_scope_changed(state, execution):
+        return _result(execution)
+    virtual = bool(execution.get("virtual_replay"))
     payload = {**identity, "runtime_mode": "test" if virtual else "live", "purpose": "utm_clear_verification", "auto_start_runtime": False,
         "allow_virtual_bridge_in_test": virtual, "prefer_virtual_bridge_in_test": virtual,
         "virtual_bridge_simulation": virtual, "material": "high_chroma_red" if red else "unknown",
@@ -370,6 +454,8 @@ async def run_clear_vision(state, ctx, *, artifact_dir):
         capture = {"ok": False, "status": "unknown", "clear_confirmed": False, "message": str(exc)}
     if current_clear(state) is not execution or any(getattr(state, flag, False) for flag in
             ("stop_requested", "safe_stop_requested", "emergency_stop_requested")):
+        return _result(execution)
+    if _simulation_scope_changed(state, execution):
         return _result(execution)
     if capture.get("failure_code") in {"ROS_IMAGE_FRAME_UNAVAILABLE", "ROS_IMAGE_TIMEOUT", "UTM_RUNTIME_NOT_RUNNING"}:
         if time.time() < execution["frame_wait_deadline_at"]:
@@ -386,11 +472,14 @@ async def run_clear_vision(state, ctx, *, artifact_dir):
     except (TypeError, ValueError):
         fresh = False
     from utils.utm_specimen_presence import UTM_CLEAR_CAMERA_TOPICS, UTM_CLEAR_ROI_XYXY
+    # Never clear a run using a different crop from its placement observation.
+    placement_roi = artifact.get("roi_xyxy") or evidence.get("roi_xyxy") or list(UTM_CLEAR_ROI_XYXY)
     confirmed = bool(red and fresh and matches(state, capture) and capture.get("session_id") == execution["session_id"]
         and capture.get("ok") is True and capture.get("clear_confirmed") is True and capture.get("detected") is False
         and capture.get("status") == "clear" and capture.get("roi_valid") is True
         and capture.get("inspection_method") == "fixed_platen_roi"
-        and capture.get("roi_xyxy") == list(UTM_CLEAR_ROI_XYXY)
+        and capture.get("roi_xyxy") == placement_roi
+        and capture.get("roi_xyxy") == (capture.get("platen_roi_xyxy") or list(UTM_CLEAR_ROI_XYXY))
         and ((virtual and capture.get("virtualized") is True and capture.get("topic") == "virtual://utm-clear")
              or (not virtual and capture.get("topic") in UTM_CLEAR_CAMERA_TOPICS
                  and capture.get("camera_profile_id") == "camera_utm_primary" and not capture.get("virtualized"))))
@@ -400,9 +489,23 @@ async def run_clear_vision(state, ctx, *, artifact_dir):
     from agents.vision.decision import review_visual_evidence, decision_allows_existing_gate, blocked_decision_result
     review_deadline = execution.get("pending_deadline_at")
     from utils.vision_capture_preview import publish_capture_preview
+    # VisionAgent supplies the registered run directory, which need not be cwd/runs.
+    # Publish the same run-file URL during review and after the final decision.
+    path = capture.get("annotated_frame_path") or capture.get("raw_frame_path")
+    if path:
+        try:
+            directory = Path(artifact_dir).resolve()
+            if directory.parts[-3:] == (state.run_id, "vision", f"clear-{state.loop_count}"):
+                frame = Path(path).resolve().relative_to(directory)
+                relative = (Path("vision") / directory.name / frame).as_posix()
+                capture["artifact_url"] = f"/api/runs/{quote(state.run_id, safe='')}/artifact-file/{quote(relative, safe='/')}"
+        except (ValueError, OSError, TypeError, RuntimeError):
+            pass  # A missing display URL must not change the verification outcome.
     if publish_capture_preview(state, capture, "verification_2"):
         await request_attention(state, ctx, "vision", "replay_complete")
     decision = await review_visual_evidence(state, ctx, capture, "clearance")
+    if _simulation_scope_changed(state, execution):
+        return _result(execution)
     capture["vision_decision"] = decision
     if decision.get("scope_valid") is False:
         return blocked_decision_result(decision, "Clearance evidence belongs to a changed scope")
@@ -419,13 +522,15 @@ async def run_clear_vision(state, ctx, *, artifact_dir):
         return result
     if confirmed:
         from agents.manipulation.decision import review_manipulation_result, allows
-        execution["visual_clearance_confirmed"] = True
         task_decision = await review_manipulation_result(state, ctx, "clear_utm_to_disposal", replay, capture,
             execution_ended=True, vision_accepted=True)
+        if _simulation_scope_changed(state, execution):
+            return _result(execution)
         if task_decision.get("scope_valid") is False or current_clear(state) is not execution or execution.get("state") != "waiting":
             from agents.base_agent import AgentResult
             return AgentResult(success=False, summary="Clearance task scope changed", data={
                 "failure_code": "MANIPULATION_DECISION_SCOPE_CHANGED", "manipulation_result_decision": task_decision})
+        execution["visual_clearance_confirmed"] = True
         execution["manipulation_result_decision"] = task_decision
         if not allows(task_decision) or (execution.get("pending_deadline_at") is not None and time.time() >= execution["pending_deadline_at"]):
             execution.update(state="error", success=False, failure_code="MANIPULATION_REVIEW_REQUIRED")
@@ -433,13 +538,7 @@ async def run_clear_vision(state, ctx, *, artifact_dir):
             result.data.update(manipulation_result_decision=task_decision, safe_stop_recommended=True)
             return result
     execution.update(state="done" if confirmed else "waiting", success=True if confirmed else None)
-    path = capture.get("annotated_frame_path") or capture.get("raw_frame_path")
-    if path:
-        try:
-            relative = Path(path).resolve().relative_to(Path("runs", state.run_id).resolve()).as_posix()
-            capture["artifact_url"] = f"/api/runs/{quote(state.run_id, safe='')}/artifact-file/{quote(relative, safe='/')}"
-        except ValueError:
-            pass
-    result = _result(execution, capture=capture, summary="UTM clearance verified" if confirmed else "UTM clearance remains unverified")
+    summary = "UTM clearance verified" if confirmed else "UTM clearance remains unverified"
+    result = _result(execution, capture=capture, summary=f"Simulated {summary}" if virtual else summary)
     result.data["vision_decision"] = decision
     return result

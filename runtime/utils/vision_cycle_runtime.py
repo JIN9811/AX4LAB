@@ -5,6 +5,7 @@ import os
 from threading import Event
 
 from device_bridges.camera_vision.tools import _reload_vision_cycle
+from device_bridges.camera_vision.utm_runtime_bridge import camera_run_scope
 from orchestrator.experimental_setup import atomic_write_json
 from utils.test_mode_execution_profiles import is_resolved_all_virtual_bridge
 
@@ -38,7 +39,11 @@ def plan_cycle_vision_runtime(state, ctx, cycle_index):
     describe = getattr(ctx.tools, "resource", lambda name: None)("vision.utm_runtime.target_digest")
     if not callable(describe):
         raise VisionPreparationHold("Registered vision tools lack a reviewable target.")
-    target = describe()
+    try:
+        with camera_run_scope(state):
+            target = describe()
+    except ValueError as exc:
+        raise VisionPreparationHold("The reviewed UTM camera changed.") from exc
     if target is None:
         return None
     if not isinstance(target, str) or len(target) != 64:
@@ -132,7 +137,8 @@ async def prepare_cycle_vision_runtime(state, ctx, cycle_index, *, run_dir=None,
             command = {**payload, "managed_only": True, "expected_target": request["target_digest"]}
             if op == "stop":
                 command["expected_pid"] = previous_pid
-            result = ctx.tools.call("vision.utm_runtime." + op, command)
+            with camera_run_scope(state):
+                result = ctx.tools.call("vision.utm_runtime." + op, command)
             if op == "status":
                 previous_pid = result.get("pid")
             return result

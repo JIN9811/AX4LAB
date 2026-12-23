@@ -640,8 +640,8 @@
       "review": "Existing public validation document: only 3DP to 3D display terminology changed; measurements and outcomes unchanged. Owner-requested documentation publication: current-contract annotations and text-only audit reviewed 2026-10-01; no new raw experiment records, credentials, device actions, or physical verification claims."
     },
     "system/maintenance/repository_cleanup.md": {
-      "sha256": "6bdb2cffe801ace13605c56ae0a95c2a22505420b5a93368871a6ad791e72fa7",
-      "review": "Reviewed cleanup audit or existing public evidence with archive-path updates and personal-home placeholder redaction only. Scientific measurements and historical test outcomes unchanged; no private output files added."
+      "sha256": "be52726e181d301901f2fee33d969f0e4749ba853060fccbe4bf5181e54bfdb3",
+      "review": "Reviewed 2026-12-16 against the public 8744675 audit: only the two related-document paths and the retained-history and Live GUI links changed. No additional evidence, credentials, user paths, changes to measurements or new validation claims."
     },
     "system/retained-history/livegui_package/autonomous_researcher_live_gui_uiux_package_v2/00_references/component_crops_from_design_system/00_header_brand_principles.png": {
       "sha256": "d4743675f0ec31969b44098cc342e1ea574a127db68543232b0f1be97b37a92d",

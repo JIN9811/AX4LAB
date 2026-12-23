@@ -18,7 +18,10 @@ PAYLOAD = {'task_id': TASK['id'], 'revision': 8, 'mode': 'planning'}
 
 
 @pytest.fixture
-def bridge(monkeypatch):
+def bridge(monkeypatch, tmp_path):
+    from dataclasses import replace
+    from app import main
+    monkeypatch.setattr(main, 'RUNTIME_PATHS', replace(main.RUNTIME_PATHS, memory_root=tmp_path / 'memory'))
     requests = []
     responses = {
         ('GET', '/api/connector'): (200, {'api_version': 1, 'mode': 'planning'}),
@@ -64,6 +67,7 @@ def test_lists_and_reads_original_task_revisions(bridge):
     assert send('GET', '/tasks/bad%20id').status_code == 422
     assert send('GET', '/connector').json()['api_version'] == 1
     assert send('GET', '/status').json()['active_run'] == RUN
+    assert requests[-1].headers['X-AX4LAB-Target'] == 'physical'
     assert send('GET', '/grasp-target').json() == {'name': 'gyroid.stl'}
     assert all(request.method == 'GET' for request in requests)
 
@@ -111,4 +115,16 @@ def test_retains_conflict_and_does_not_retry_uncertain_dispatch(bridge):
     reply = send('POST', '/runs', json=PAYLOAD)
     assert reply.status_code == 504
     assert 'Check run status' in reply.json()['detail']
+    # An ambiguous timeout stays reserved within this workcell.
+    blocked = send('POST', '/runs', json=PAYLOAD)
+    assert blocked.status_code == 409 and blocked.json()['detail'] == 'WORKCELL_OCCUPIED'
     assert [request.method for request in requests] == ['GET', 'POST', 'GET', 'POST']
+
+
+def test_physical_status_preserves_single_console_scope(bridge):
+    send, requests, responses = bridge
+    responses[('GET', '/api/status')] = (200, {'targets': {'isaac': {}},
+        'backend': {'mode':'planning','environment':'physical'}, 'active_run':None})
+    response = send('GET','/status')
+    assert response.json() == {'backend': {'mode':'planning','environment':'physical'}, 'active_run':None}
+    assert requests[-1].headers['X-AX4LAB-Target'] == 'physical'

@@ -45,6 +45,44 @@ def evaluated_at(gate):
         return None
 
 
+def belongs_to_run(state, row):
+    """Exclude records belonging to other runs, retaining legacy unscoped records."""
+    return isinstance(row, dict) and all(
+        not row.get(key) or row[key] == getattr(state, key, None)
+        for key in ("run_id", "experiment_id")
+    )
+
+
+def guardian_review_hold(state, binding_for_stage=None, *, stage=None):
+    """Return an unresolved interrupt, including consent without a fresh policy pass."""
+    metadata = getattr(state, "run_metadata", None) or {}
+    stage = stage or getattr(state, "stage", None)
+    for item in (metadata.get("runtime_approvals") or {}).values():
+        if not isinstance(item, dict) or item.get("source") != "guardian_gate":
+            continue
+        gate = item.get("guardian_gate") or {}
+        if not belongs_to_run(state, gate) or not belongs_to_run(state, item):
+            continue
+        if gate.get("loop_id", item.get("loop_id", state.loop_count)) != state.loop_count:
+            continue
+        if item.get("status") != "approved":
+            return item
+        if item.get("stage") != stage.value:
+            continue
+        binding = item.get("binding")
+        if not binding or (binding_for_stage and binding != binding_for_stage(stage)):
+            return item
+        resolved = evaluated_at({"created_at": item.get("resolved_at")})
+        candidates = (row for row in metadata.get("guardian_gates") or [] if isinstance(row, dict)
+                      and condition_id(row) == item.get("condition_id") and evaluated_at(row))
+        current = max(candidates, key=evaluated_at, default=None)
+        if (not resolved or not current or evaluated_at(current) <= resolved
+                or (current.get("audit_log") or {}).get("reviewed_route_digest") != fingerprint(binding)
+                or current.get("decision") != "allow" or current.get("ok_for_next_stage") is not True):
+            return item
+    return None
+
+
 def open_blocker(gate):
     audit = gate.get("audit_log") or {}
     return (gate.get("decision") in {"block", "safe_stop"}

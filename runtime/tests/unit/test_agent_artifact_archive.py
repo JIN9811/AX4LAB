@@ -16,6 +16,38 @@ def state(loop=0):
                              current_experiment_spec={"specimen_id": "same-specimen"})
 
 
+@pytest.mark.asyncio
+async def test_module_archive_reuses_only_its_base_context_across_calls(tmp_path):
+    from agents.base_agent import AgentContext
+    from orchestrator.module_context import ModuleRuntimeContext
+    from orchestrator.state import Stage
+
+    class Sample:
+        name = "design_agent"
+
+        @archive_agent_run
+        async def run(self, state, ctx):
+            return AgentResult(True, "done")
+
+    owner = AgentContext(*(None,) * 7, artifact_run_root=str(tmp_path / "runs"))
+    original = state()
+    row = {"status": "consumed", "step": 1, "api_key": "private"}
+    original.run_metadata["orchestrator_checkpoints"] = {"sample": row}
+    keys = []
+    for step in (1, 1, 2):
+        row["step"] = step
+        context = ModuleRuntimeContext(owner, {}, Stage.DESIGN)
+        result = await Sample().run(original, context)
+        ref = result.data["artifact_execution"]
+        target = tmp_path / "runs" / original.run_id / ref["manifest_path"]
+        saved = json.loads(target.with_name("input.json").read_bytes())["state"]
+        assert saved["run_metadata"]["orchestrator_checkpoints"]["sample"] == dict(row, api_key="[REDACTED]")
+        key, = owner._archive_checkpoints["rows"]
+        keys.append(key)
+    assert keys[0] == keys[1] != keys[2]
+    assert not AgentContext(*(None,) * 7)._archive_checkpoints
+
+
 class Producer:
     name = "analysis_agent"
 

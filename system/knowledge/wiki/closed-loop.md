@@ -1,10 +1,16 @@
 ---
-{"topic_id":"closed-loop","owner":"documentation","source_refs":["system/agents/agent_api_connection_matrix.md","system/agents/equipment_agent.md","system/agents/bo_agent.md","system/agents/orchestrator_agent.md"],"source_revision":{"system/agents/agent_api_connection_matrix.md":"e4d50b413a009f3f05a23f308fc9ce36477e2d96744ba43c3b0bbeda7f575643","system/agents/equipment_agent.md":"fe5de4b2313a048aa757c479b3b51fa69469c4ac9cabef097d361bd2c44cf69d","system/agents/bo_agent.md":"7a84280d0d317523f6ffe442981c199ec0b1d1539465e8d79a7f405f7a9bf8b2","system/agents/orchestrator_agent.md":"2888451d18c8742c9f88f9f976f2fc3439507d1527cc73519fe74804b92c7964"},"verified_at":"2026-09-29T00:00:00+09:00","applicability":"Public AX4LAB reference: closed-loop","status":"reviewed"}
+{"topic_id":"closed-loop","owner":"documentation","source_refs":["system/agents/agent_api_connection_matrix.md","system/agents/equipment_agent.md","system/agents/bo_agent.md","system/agents/orchestrator_agent.md","docs/gui/gui.md"],"source_revision":{"system/agents/agent_api_connection_matrix.md":"29e848c111077ff78a7de5ba5e437821e17d1843265ab1c1c1ae217437537c39","system/agents/equipment_agent.md":"f10c462d7895eff1157739cc567d1eefa289082ca9e18f93071aabcf764e6886","system/agents/bo_agent.md":"1342e802dcbe10d2e719716dc86ecac61fc63b3606949b785511a36b4bef521a","system/agents/orchestrator_agent.md":"2b95b3b81bb817c09b4d77bdeed4048752d442a922417f71a8a51d6073c98f1a","docs/gui/gui.md":"57704da36802c3397df2e668ef6a5c9d467fdcb209849586416a412ff6943955"},"verified_at":"2026-12-22T23:17:41+09:00","applicability":"Public AX4LAB reference: closed-loop","status":"reviewed"}
 ---
 
 # Closed Loop — From Specimen to Next Design
 
 The experiment cycle turns agreed conditions into a specimen and measurements, then feeds the results into the next design. Actual graph transitions and owner gates govern execution, not a simplified sequence diagram.
+
+## Why a cycle count can differ from an observation count
+
+One cycle can contain a recovery attempt, several owner calls and many artifacts. Only measurements accepted against the objective enter the eligible observation set. On the last approved cycle, BO assesses that set without scheduling an extra specimen; Guardian and run completion still have their own outcomes.
+
+For a fixed comparison, check each specimen's saved geometry and planned order. Optimization applies only if the approved route requests it. With parallel printers, **Specimen queue** can show a different test order from the original print order. Match each job, pickup station, specimen ID and measurement export before interpreting the next design.
 
 ## One cycle
 

@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Run progress · AX4LAB</title>
+  <link rel="stylesheet" href="/static/manipulation_ui.css?v=1">
+  <link rel="stylesheet" href="/static/virtual_lab_progress.css?v=3">
+  <link rel="stylesheet" href="/static/tool_evidence.css?v=1">
+  <script defer src="/static/tool_evidence.js?v=20261223-ui-en"></script>
+  <script defer src="/static/virtual_lab_progress.js?v=20261223-ui-en"></script>
+</head>
+<body>
+  <main>
+    <div class="head">
+      <div><h1>Run progress</h1><div class="sub" id="connection" role="status">Loading run history…</div></div>
+      <a class="btn" target="_blank" rel="noopener" href="/live">Open Live ↗</a>
+    </div>
+    <div class="filters">
+      <label>Run<select id="run"><option value="">Follow latest run</option></select></label>
+      <label>Specimen<select id="cycle"></select></label>
+      <label>Compare with<select id="compare"><option value="">No comparison</option></select></label>
+      <button class="btn" id="reload">Refresh</button>
+    </div>
+    <div id="alert" hidden role="status"></div>
+    <p id="empty">Loading run history…</p>
+    <section id="trace" hidden>
+      <div class="workcell">
+        <div class="line"><div class="identity"><span id="source"></span><h2 id="specimen"></h2></div><span id="run-stamp"></span></div>
+        <div class="line design-line"><div id="design"></div><button id="linked-design" hidden></button></div>
+        <div id="bo-note" hidden></div>
+        <div id="stations" role="group" aria-label="Jump to the latest event at each station"></div>
+        <div class="now"><strong id="checkpoint"></strong><span id="context"></span></div>
+        <div class="seek">
+          <button id="previous" aria-label="Previous event">‹</button>
+          <button id="play">Play</button>
+          <button id="next" aria-label="Next event">›</button>
+          <input id="cursor" type="range" min="0" step="1" aria-label="Event position">
+          <output id="position" for="cursor"></output>
+          <button id="latest">Latest</button>
+        </div>
+      </div>
+      <div class="lower">
+        <section class="plot">
+          <div class="line">
+            <h2 id="plot-title">Force–displacement</h2>
+            <button type="button" id="plot-mode" hidden>Show design</button>
+            <div class="windows" id="range-options"><button id="planned" aria-pressed="true">Planned range</button><button id="all" aria-pressed="false">Full curve</button></div>
+          </div>
+          <div id="cad" hidden></div>
+          <div id="plot-data">
+          <div id="measures"></div>
+          <div id="legend"></div>
+          <div id="chart"></div>
+          <div id="chart-note" class="sub"></div>
+          <dl id="energy" aria-label="Energy by range" hidden></dl>
+          <div id="comparison" class="sub" role="status"></div>
+          </div>
+        </section>
+        <section class="events">
+          <div class="line"><h2>Job history</h2><span class="sub">KST</span></div>
+          <div id="list" aria-label="Job history"></div>
+        </section>
+      </div>
+      <div id="call-evidence"></div>
+      <footer>Replay and comparison are read-only. The diagram shows the sequence of operations. It does not track the robot’s position.</footer>
+    </section>
+  </main>
+</body>
+</html>

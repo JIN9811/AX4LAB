@@ -1,0 +1,77 @@
+--- a/behaviortree_ros2/include/behaviortree_ros2/tree_execution_server.hpp
++++ b/behaviortree_ros2/include/behaviortree_ros2/tree_execution_server.hpp
+@@ -150,6 +150,12 @@
+   }
+ 
+ protected:
++  // Derived owners call before destroying members used by execution callbacks.
++  void joinExecutionThread();
++
++  // Preserve upstream default; restricted deployments may disable the monitor.
++  virtual bool enableGroot2() const { return true; }
++
+   /**
+    * @brief Method to register the trees and BT custom nodes.
+    * It will call registerNodesIntoFactory().
+--- a/behaviortree_ros2/src/tree_execution_server.cpp
++++ b/behaviortree_ros2/src/tree_execution_server.cpp
+@@ -105,7 +105,17 @@
+ }
+ 
+ TreeExecutionServer::~TreeExecutionServer()
+-{}
++{
++  joinExecutionThread();
++}
++
++void TreeExecutionServer::joinExecutionThread()
++{
++  if(p_->action_thread.joinable())
++  {
++    p_->action_thread.join();
++  }
++}
+ 
+ void TreeExecutionServer::executeRegistration()
+ {
+@@ -199,8 +209,11 @@
+     // call user defined function after the tree has been created
+     onTreeCreated(p_->tree);
+     p_->groot_publisher.reset();
+-    p_->groot_publisher =
+-        std::make_shared<BT::Groot2Publisher>(p_->tree, p_->params.groot2_port);
++    if(enableGroot2())
++    {
++      p_->groot_publisher =
++          std::make_shared<BT::Groot2Publisher>(p_->tree, p_->params.groot2_port);
++    }
+ 
+     // Loop until the tree is done or a cancel is requested
+     const auto period =
+@@ -262,12 +275,26 @@
+   }
+   catch(const std::exception& ex)
+   {
++    p_->tree.haltTree();
++    status = BT::NodeStatus::FAILURE;
++    action_result->node_status = ConvertNodeStatus(status);
+     action_result->return_message = std::string("Behavior Tree exception:") + ex.what();
++    if(auto msg = onTreeExecutionCompleted(BT::NodeStatus::FAILURE, false))
++    {
++      action_result->return_message = msg.value() + std::string("; ") + action_result->return_message;
++    }
+     RCLCPP_ERROR(kLogger, action_result->return_message.c_str());
+     goal_handle->abort(action_result);
+     return;
+   }
+ 
++  // Shutdown also halts active children before reporting any terminal result.
++  if(status == BT::NodeStatus::RUNNING)
++  {
++    p_->tree.haltTree();
++    status = BT::NodeStatus::FAILURE;
++  }
++
+   // Call user defined onTreeExecutionCompleted function.
+   // Override the message value if the user defined function returns it
+   if(auto msg = onTreeExecutionCompleted(status, false))

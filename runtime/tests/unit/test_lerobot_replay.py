@@ -59,8 +59,12 @@ def boundary(tmp_path, monkeypatch):
         process = FakeProcess()
         launched.append((argv, process))
         return process
-    monkeypatch.setattr("device_bridges.lerobot_bridge.subprocess.Popen", popen)
-    monkeypatch.setattr("device_bridges.lerobot_bridge.time.sleep", lambda _: None)
+    # Patch only the bridge. A cold controller import may query fontconfig
+    # and must not be mistaken for a replay launch or inherit a fake clock.
+    import time
+    from device_bridges.lerobot import bridge as implementation
+    monkeypatch.setattr(implementation, "subprocess", SimpleNamespace(**{**vars(subprocess), "Popen": popen}))
+    monkeypatch.setattr(implementation, "time", SimpleNamespace(**{**vars(time), "sleep": lambda _: None}))
     monkeypatch.setattr(bridge, "_device_port_available", lambda _: True)
     monkeypatch.setattr(bridge, "_device_port_occupants", lambda _: [])
     monkeypatch.setattr(bridge, "_project_lerobot_pids", lambda _: [])
@@ -359,6 +363,7 @@ def test_controller_stop_paths_stop_managed_replay(boundary, stop_kind):
     registry.register("lerobot.rollout.stop", lambda _: {"ok": True})
     controller = MainController.__new__(MainController)
     controller._deps = SimpleNamespace(agent_context=SimpleNamespace(tools=registry))
+    controller._emergency_stops_in_progress = 0
     controller._state = OrchestratorState(run_id="run-1", experiment_id="exp", mode=Mode.TEST)
     controller._run_task = controller._planning_handoff_task = None
     controller._test_scenario = SimpleNamespace(cancel=lambda: None)

@@ -9,6 +9,10 @@ class Protocol:
         self.date = None
         self.errors = 0
 
+    def zero_command(self):
+        # CAS MWII PLUS serial commands, manual p. 23. T is container tare.
+        return b'Z'
+
     def request(self):
         return b'P'
 

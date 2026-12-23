@@ -137,7 +137,9 @@ async def test_knowledge_agent_uses_context_stores_and_local_ontology(paths, mon
 def test_bootstrap_lazy_library_reads_selected_ontology(paths, monkeypatch):
     from app import bootstrap
     from backends.mock_llm import MockLLMBackend
-    monkeypatch.setattr(bootstrap, '_load_configs', lambda paths: {'system': {'system': {}}, 'models': {}, 'devices': {}, 'lerobot': {}})
+    monkeypatch.setattr(bootstrap, '_load_configs', lambda paths: {'system': {'system': {}}, 'models': {
+        'models': {role: {"primary": "endpoint:local-main"} for role in ("orchestrator", "worker")}
+    }, 'devices': {}, 'lerobot': {}})
     monkeypatch.setattr(bootstrap, '_build_backend', lambda *args, **kwargs: MockLLMBackend())
     guide = paths.system_root / 'project/Project_guide.txt'
     guide.parent.mkdir(parents=True)

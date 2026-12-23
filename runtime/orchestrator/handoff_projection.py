@@ -202,7 +202,12 @@ def project_handoff_prompt(packet, *, user_byte_limit=None):
         public["trace"].append(item)
     public["presentation"] = {"schema": "handoff_prompt_projection.v1", "complete_current_contract_summary": True,
         "raw_records": "Retained server-side; hashes are references, not approvals. Owner admission remains authoritative."}
-    limit = MAX_PROMPT_BYTES if user_byte_limit is None else min(user_byte_limit, MAX_PROMPT_BYTES)
+    limit = MAX_PROMPT_BYTES if user_byte_limit is None else user_byte_limit
+    # Repeated inspections duplicate the same evidence in the trace. Preserve
+    # the most recent inspection and the entire current contract on overflow.
+    if len(public["trace"]) > 1 and len(json.dumps(public, ensure_ascii=False).encode("utf-8")) > limit:
+        public["presentation"]["earlier_inspections"] = reference(packet["trace"][:-1])
+        public["trace"] = public["trace"][-1:]
     _fit_optional_reference_only(public, limit)
     if len(json.dumps(public, ensure_ascii=False).encode("utf-8")) > limit:
         raise ValueError("Handoff current-contract prompt exceeds presentation budget; owner review required")

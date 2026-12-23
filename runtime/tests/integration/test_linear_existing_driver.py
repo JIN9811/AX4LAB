@@ -46,8 +46,11 @@ def test_existing_omx_connect_observe_clamp_send_disconnect_without_worker(monke
             self.is_connected = True
         def disconnect(self):
             self.is_connected = False
-        def async_read(self):
+        def read_latest(self):
             return self.image
+
+        # Older OMX drivers call the previous name for the same nonblocking read.
+        async_read = read_latest
 
     def no_worker(*args, **kwargs):
         raise AssertionError('linear path must not create an IPC/motor worker')

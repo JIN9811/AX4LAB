@@ -41,7 +41,12 @@ adapter, even if its `/dev/ttyUSBn` number changes. Retries use bounded backoff
 after a server restart. Changing saved settings requires an explicit reconnect;
 recovery does not silently apply a different settings revision.
 
-CAS sends a measurement only in response to **Read once** or explicit polling.
+CAS sends a measurement in response to a print request. Ordinary reads and polling
+use only `P`. The physical printer-to-scale-to-UTM transfer uses its bound CAS
+session with polling off. Before dispatching a new left or right pickup, it sends
+one `Z` on the empty pan, waits 0.5 seconds, and verifies three new `P` readings.
+Any non-zero reading blocks the pickup. Loaded weighing, terminal review and
+analysis never issue the zero command.
 An idle or stale CAS sample does not close a healthy connection. Reconnection
 itself sends no print, zero, tare or setup command and does not restart polling
 or recording. A fresh read is still required to obtain a current weight.
@@ -105,7 +110,7 @@ at port 8878, preserving the selected profile. See
 | Module | Defaults | Receive/request contract |
 |---|---|---|
 | Qmesys QM100T | 115200, 8N1, no flow control | Passive only. Manual 42-byte encoder and 52-byte encoder/POT formats; separately selected observed 60-byte format. Length, framing and checksum are verified. |
-| CAS MWII Plus | 9600, 8N1, no flow control | Send exactly uppercase `P` (`0x50`), parse timestamped `W:` text and optional date. No zero, tare, setup or mode commands. |
+| CAS MWII Plus | 9600, 8N1, no flow control | Send exactly uppercase `P` (`0x50`), parse timestamped `W:` text and optional date. Empty-pan transfer only uses uppercase `Z` (`0x5A`) before these reads. |
 
 For this installation's `observed60` format, byte 48 (one-based) is the load-range
 selection code. Passive observation found transitions through 0–3; the operator's
@@ -117,9 +122,10 @@ codes retain the rest of the measurement and emit a null capacity. Manual 42/52
 formats expose their documented range code without assuming this site's capacity
 table. Revalidate the table if the instrument's range configuration changes.
 
-Sources: [Qmesys Indicator Manual](../../../docs/knowledge/manuals/sources/Indicator%20Manual.pdf),
-communication section pp. 43–46; CAS MWII Plus user manual, revision 241219,
-print/communication section pp. 17–24. CAS 8N1 and the Qm 60-byte variant are based
+For the communication formats, consult the Qmesys Indicator Manual, pp. 43–46,
+and the CAS MWII Plus user manual, revision 241219, pp. 17–24. The
+[public release excludes the original Qmesys PDF](../../../system/knowledge/publication.md#new-public-release-boundary).
+CAS 8N1 and the Qm 60-byte variant are based
 on captured device responses, not a claim that the manuals define them.
 Qm decoded channels are provisional until checked against the configured
 indicator; `disp1`, `disp2`, and `pot` are **not** certified absolute platen height.

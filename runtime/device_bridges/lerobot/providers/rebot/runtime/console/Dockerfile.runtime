@@ -1,0 +1,11 @@
+FROM rebot-tasks-deps:jazzy
+USER root
+SHELL ["/bin/bash", "-c"]
+ARG BT_ROS2_REV=6c6aa078ee7bc52fec98984bed4964556abf5beb
+RUN mkdir -p /opt/rebot-bt/src && git clone https://github.com/BehaviorTree/BehaviorTree.ROS2.git /opt/rebot-bt/src/BehaviorTree.ROS2 && cd /opt/rebot-bt/src/BehaviorTree.ROS2 && git checkout "$BT_ROS2_REV"
+COPY console/runtime/btros2-lifecycle.patch /tmp/btros2-lifecycle.patch
+RUN cd /opt/rebot-bt/src/BehaviorTree.ROS2 && git apply /tmp/btros2-lifecycle.patch
+COPY src/rebot_bt_console /opt/rebot-bt/src/rebot_bt_console
+RUN rm -rf /opt/rebot-bt/build/rebot_bt_console /opt/rebot-bt/install/rebot_bt_console && source /opt/ros/jazzy/setup.bash && cd /opt/rebot-bt && colcon build --packages-up-to rebot_bt_console --executor sequential --cmake-args -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+COPY console /opt/rebot-tasks/console
+ENTRYPOINT ["/opt/rebot-tasks/console/entrypoint.sh"]

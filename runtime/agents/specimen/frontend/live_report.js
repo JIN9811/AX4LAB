@@ -135,7 +135,7 @@
           ${Array.isArray(runtime.step_trace) && runtime.step_trace.length ? renderStepTrace(runtime.step_trace) : ""}
           <h5>Monitoring / Feedback</h5>
           ${runtimeRows([
-            ["observe_printer_bridge_status", monitoring.observe_printer_bridge_status === undefined ? monitoring.observe_prusalink_status : monitoring.observe_printer_bridge_status],
+            ["observe_printer_bridge_status", monitoring.observe_printer_bridge_status === undefined ? monitoring.observe_printer_transport_status : monitoring.observe_printer_bridge_status],
             ["observe_transfer_idle", monitoring.observe_transfer_idle],
             ["observe_camera_after_print", monitoring.observe_camera_after_print],
             ["layerwise_monitoring_available", monitoring.layerwise_monitoring_available],
@@ -154,22 +154,29 @@
 
     function renderDashboard(report, status, agentLabel, profile) {
       const ctx = specimenRuntimeContext(report);
+      const reference = ctx.activeDesign?.reference ? ctx.activeDesign : null;
+      const progressOptions = { span: 9, cardId:"progress", tone: "specimen", className: "ar-spm-panel-card ar-spm-progress-card" };
       const progressPanel = ctx.progressPanel || {};
       const progress = specimenProgressPercent(progressPanel.progress_percent, ctx.printerStatus.progress_percent, ctx.outcome.progress_percent, ctx.packet.progress_percent);
       return `
-        ${renderDashboardCard("Now printing", renderSpecimenNowPrintingBody(ctx, report), { span: 3, tone: "specimen", eyebrow: "DSN STL preview", className: "ar-spm-panel-card ar-spm-now-printing-card" })}
-        ${renderDashboardCard("Printing Progress", `
+        ${renderDashboardCard(reference ? "Reference specimen" : "Now printing", renderSpecimenNowPrintingBody(ctx, report), { span: 3, cardId:"printing", tone: "specimen", eyebrow: "DSN STL preview", className: "ar-spm-panel-card ar-spm-now-printing-card" })}
+        ${reference ? renderDashboardCard("Specimen & test plan", `
+          <div class="ar-report-metrics">
+            ${[["Dimensions",reference.dimensions],["Material",reference.material],["Cell",reference.cell],["Wall",reference.wall],...reference.trial]
+              .filter(([,value]) => value).map(([label,value]) => renderDashboardMetric(label,value,"planned","info")).join("")}
+          </div>
+        `, { ...progressOptions, eyebrow:"Existing specimen · No print" }) : renderDashboardCard("Printing Progress", `
           ${renderSpecimenProgressBar(progress, "live job monitor")}
           <div class="ar-report-metrics">
             ${renderDashboardMetric("State", specimenFirstValue(progressPanel.state, ctx.monitor.snapshot.status, status, "-"), "job", specimenStatusTone(specimenFirstValue(progressPanel.state, ctx.monitor.snapshot.status, status)))}
             ${renderDashboardMetric("Layer", `${renderRuntimeValue(specimenFirstValue(progressPanel.current_layer, "-"))} / ${renderRuntimeValue(specimenFirstValue(progressPanel.total_layers, "-"))}`, "current / total", "info")}
             ${renderDashboardMetric("Remain", specimenFirstValue(progressPanel.remaining_min, ctx.printerStatus.remaining_time_min, "-"), "min", "metrics")}
           </div>
-        `, { span: 9, tone: "specimen", eyebrow: "live job monitor", className: "ar-spm-panel-card ar-spm-progress-card" })}
+        `, { ...progressOptions, eyebrow:"live job monitor" })}
         ${renderDashboardCard("Print Monitoring", renderSpecimenPrintMonitoringBody(ctx), { liveSlot:"print_monitor", span: 4, tone: "activity", eyebrow: "3DP video", className: "ar-spm-panel-card ar-spm-monitoring-card", action: renderSpecimenVideoHeaderControls(ctx) })}
         ${renderDashboardCard("Printer Status", renderSpecimenPrinterStatusBody(ctx), { liveSlot:"printer_status", span: 4, tone: "metrics", eyebrow: "thermal + material", className: "ar-spm-panel-card ar-spm-status-card" })}
         ${renderDashboardCard("Print Connection", renderSpecimenPrintConnectionBody(ctx), { liveSlot:"print_connection", span: 4, tone: "info", eyebrow: "bridge state", className: "ar-spm-panel-card ar-spm-connection-card", action: renderSpecimenConnectionTestHeaderAction(ctx), data: { "spm-progress-step": "print_connection" } })}
-        ${renderDashboardCard("Agentic Progress", renderSpecimenAgenticProgressBody(ctx), { span: 12, tone: "specimen", eyebrow: "click for details", className: "ar-spm-panel-card ar-spm-agentic-card" })}
+        ${renderDashboardCard("Agentic Progress", renderSpecimenAgenticProgressBody(ctx), { span: 12, cardId:"stages", tone: "specimen", eyebrow: "click for details", className: "ar-spm-panel-card ar-spm-agentic-card" })}
       `;
     }
 

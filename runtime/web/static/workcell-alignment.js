@@ -15,8 +15,8 @@ let refreshVersion = 0;
 async function request(options) {
   const response = await fetch(url, options);
   const value = await response.json();
-  if (!response.ok) {
-    throw Error(typeof value.detail === 'string' ? value.detail : 'Could not process alignment request.');
+  if (!response.ok || value.ok === false) {
+    throw Error('Alignment status unconfirmed. Check the latest measurement before retrying.');
   }
   return value;
 }
@@ -43,10 +43,28 @@ function format(value, unit) {
 // Older scene owners and stored alignments can return Korean diagnostics.
 function alignmentText(value) {
   if (!value) return value;
-  return value.replaceAll('프린터 RGB-D 정합 후보가 하단 본체와 일치하지 않습니다', 'RGB-D alignment does not match the lower printer housing')
+  const text = String(value).replaceAll('프린터 RGB-D 정합 후보가 하단 본체와 일치하지 않습니다', 'RGB-D alignment does not match the lower printer housing')
     .replaceAll('책상 높이 갱신', 'Desk height updated').replaceAll('베드 높이', 'Bed height')
     .replaceAll('위치', 'Position').replaceAll('베드', 'Bed');
+  return /[가-힣]|traceback|[<>]|token|password/i.test(text) ? 'Review measurement details' : text.slice(0,180);
 }
+
+function timestamp(value) {
+  if (!value) return "Time not reported";
+  const date = new Date(typeof value === "number" ? value*1000 : value);
+  return Number.isFinite(date.getTime()) ? date.toLocaleString("en-GB",{hour12:false}) : "Time not reported";
+}
+let focusedDevice = "";
+function focusDevice() {
+  const id = location.hash.slice(1);
+  if (!Object.hasOwn(names,id) || id === focusedDevice) return;
+  const row = document.getElementById(id);
+  if (row) {
+    row.focus();
+    focusedDevice = id;
+  }
+}
+window.addEventListener("hashchange",focusDevice);
 
 function render(value) {
   const {job, devices, environments} = value;
@@ -57,12 +75,15 @@ function render(value) {
     return `${label} ${applied}`;
   });
   revision.textContent = [`Layout r${value.revision}`, `Bed b${value.bed_revision}`, ...sceneStatus].join(' · ');
+  const capture = job?.captured_utc || Object.values(job?.results || {}).find(f => f.bed?.captured_utc)?.bed.captured_utc;
   measurement.textContent = job
-    ? [job.revision ? `Last measurement r${job.revision}` : '',
-      Number.isInteger(job.bed_revision) ? `Bed b${job.bed_revision}` : '', alignmentText(job.message)].filter(Boolean).join(' · ')
-    : 'No saved measurements.';
-  results.replaceChildren(...Object.entries(names).map(([id, label]) => {
-    const row = document.createElement('tr');
+    ? ["Measurement", job.status, timestamp(capture), job.revision != null ? "layout r" + job.revision : "",
+      job.bed_revision != null ? "bed b" + job.bed_revision : "",alignmentText(job.message)].filter(Boolean).join(" · ")
+    : "No saved measurements.";
+  for (const [id,label] of Object.entries(names)) {
+    const row = document.getElementById(id) || document.createElement("tr");
+    row.id = id;
+    row.tabIndex = -1;
     const entity = devices[id];
     const transform = entity?.world_transform;
     const fit = job?.results?.[id];
@@ -72,7 +93,8 @@ function render(value) {
     let position = '—';
     if (fit) {
       const accepted = fit.pose_accepted ?? fit.accepted;
-      position = accepted ? 'Accepted' : 'Previous position retained';
+      position = accepted === true ? "Accepted" : accepted === false ? "Previous position retained" : "No decision";
+      if (accepted === true && Array.isArray(job.applied) && !job.applied.includes(id)) position = "Fit accepted · Not applied";
       if (accepted && Number.isFinite(fit.fit?.rmse_mm)) {
         position += ` · RMSE ${format(fit.fit.rmse_mm, 'mm')}`;
       } else if (!accepted && (fit.reason || fit.fit?.issues?.length)) {
@@ -80,20 +102,26 @@ function render(value) {
       }
     }
     const tracking = entity?.bed_tracking;
-    const bed = id === 'scale' ? '—' : tracking?.state === 'tracking'
-      ? `Tracking · ${format(tracking.observed_down_mm, 'mm down')}`
-      : 'Last bed height retained';
+    const measured = fit?.bed;
+    const bed = id === "scale" ? "—" : [
+      tracking?.state === "tracking" ? "Live · " + format(tracking.observed_down_mm,"mm down") : "Last bed height retained",
+      measured ? (measured.accepted ? "Last fit accepted" : "Last fit held") + " · " + timestamp(measured.captured_utc) : "No bed measurement",
+      alignmentText(measured?.issues?.[0] || tracking?.reason || "")
+    ].filter(Boolean).join(" · ");
+    if (fit) position += " · " + timestamp(fit.captured_utc || capture);
     for (const [index, text] of [label, saved, format(entity?.bed_down_mm, 'mm down'), position, bed].entries()) {
-      const cell = document.createElement(index === 0 ? 'th' : 'td');
+      const cell = row.cells[index] || document.createElement(index === 0 ? 'th' : 'td');
+      delete cell.dataset.result;
       if (index === 0) cell.scope = 'row';
       else cell.dataset.label = columns[index];
       if (index === 3 && fit) cell.dataset.result = (fit.pose_accepted ?? fit.accepted) ? 'accepted' : 'held';
       if (index === 4 && id !== 'scale') cell.dataset.result = tracking?.state === 'tracking' ? 'accepted' : 'held';
-      cell.textContent = text;
-      row.append(cell);
+      if (cell.textContent !== text) cell.textContent = text;
+      if (!cell.parentNode) row.append(cell);
     }
-    return row;
-  }));
+    if (!row.parentNode) results.append(row);
+  }
+  focusDevice();
 }
 
 async function refresh() {
@@ -106,7 +134,7 @@ async function refresh() {
   } catch (failure) {
     if (version !== refreshVersion) return;
     status = null;
-    revision.textContent = failure.message;
+    revision.textContent = "Alignment unavailable · Showing the last known values. Retrying status.";
   } finally {
     updateButton();
   }

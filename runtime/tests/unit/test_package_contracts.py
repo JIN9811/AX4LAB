@@ -82,7 +82,12 @@ def test_catalog_resolves_bridge_free_design_and_shared_installed_fleet():
     assert packages["specimen"]["bridge_modules"] == [{"id": "printer_fleet", "version": "1.0.0"}]
     fleet = catalog["bridge_modules"][0]
     assert fleet["package_owners"] == [{"id": "specimen", "version": "1.0.0"}]
-    assert {item["id"] for item in fleet["providers"]} == {"bambu", "prusa"}
+    assert [item["id"] for item in fleet["providers"]] == ["bambu"]
+    assert fleet["providers"][0]["component"] == "device_bridges.printer_fleet.providers.bambu"
+    # Optional source files do not opt a device into the active fleet.
+    from device_bridges.printer_fleet.instances import adapter_for
+    with pytest.raises(ValueError, match="Unregistered printer protocol"):
+        adapter_for("prusa")
     second = deepcopy(packages["specimen"])
     second["id"] = "specimen_copy"
     shared = service(agent_packages=[packages["specimen"], second]).catalog()
@@ -337,6 +342,13 @@ def test_bambu_autoejection_flat_import_preserves_grouped_module_identity():
 
 @pytest.mark.parametrize("provider", ["bambu", "prusa"])
 def test_relocated_provider_keeps_flat_import_identity_and_repository_root(provider, monkeypatch):
+    if provider == "prusa" and not (Path(__file__).resolve().parents[2] /
+                                    "device_bridges/printer_fleet/providers/prusa.py").is_file():
+        for name in ("device_bridges.prusa_bridge", "device_bridges.printer_fleet.providers.prusa"):
+            with pytest.raises(ModuleNotFoundError) as missing:
+                importlib.import_module(name)
+            assert missing.value.name == name
+        return
     flat = importlib.import_module(f"device_bridges.{provider}_bridge")
     nested = importlib.import_module(f"device_bridges.{provider}.bridge")
     assert flat is nested

@@ -1,5 +1,6 @@
 """A closed, deterministic responder at the final vLLM HTTP send (no egress)."""
 from collections import Counter
+import csv
 import hashlib
 import json
 import re
@@ -18,14 +19,15 @@ EXPECTED_CALLBACKS = {"vision.utm_runtime.start": 2, "lerobot.active_robot_cam.c
     "equipment.pyautogui.screenshot": 1, "device.health": 1}
 
 
-def configure(configs):
+def configure(configs, *, base_url=BASE, model=MODEL):
+    """Bind the test controller to one endpoint without enabling model management."""
     system = configs["system"]
     system["system"].pop("run_root", None)
     system["vllm"]["nemoclaw_k8s"]["enabled"] = False
     system["llm_connections"]["endpoints"] = {
-        ident: dict(id=ident, provider=provider, base_url=url, model=MODEL,
+        ident: dict(id=ident, provider=provider, base_url=url, model=model,
                     capabilities={"text": True, "vision": True})
-        for ident, provider, url in (("local-main", "vllm", BASE), ("api-main", "openai", "https://unused.invalid/v1"))
+        for ident, provider, url in (("local-main", "vllm", base_url), ("api-main", "openai", "https://unused.invalid/v1"))
     }
     configs["models"]["backend"]["fallback"] = "vllm"
 
@@ -238,7 +240,15 @@ async def verify_cycle(controller, guard, printer, equipment, monkeypatch):
     assert all(c["run_id"] == run for c in equipment["calls"])
     assert Counter(c["program_id"] for c in equipment["calls"]) == Counter(equipment["programs"].keys())
     analysis = controller._state.latest_analysis
-    assert analysis["ok"] and analysis["utm_metrics"]["full_curve_peak_force_N"] == 520
+    # The virtual instrument generates a geometry-specific curve. Compare
+    # with its original export, independent of the analysis and plot code.
+    with Path(saved["path"]).open(newline="", encoding="utf-8-sig") as stream:
+        samples = list(csv.DictReader(stream))
+    assert len(samples) == saved["row_count"] > 1
+    peak = max(samples, key=lambda row: float(row["force_N"]))
+    assert analysis["ok"]
+    assert analysis["utm_metrics"]["full_curve_peak_force_N"] == float(peak["force_N"]) > 0
+    assert analysis["utm_metrics"]["full_curve_displacement_at_peak_mm"] == float(peak["displacement_mm"])
     journal = load_task_snapshots(run_dir / "harness", run_id=run)
     monkeypatch.setattr(bootstrap, "load_runtime", lambda: controller)
     from app import main

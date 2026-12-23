@@ -21,19 +21,27 @@ Modification guide:
 
 from __future__ import annotations
 
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
+
+if TYPE_CHECKING:
+    from agents.core.orchestrator.experiment_route import InverseRouteResponseSchema
 import logging
 import asyncio
 import json
+import math
+import os
 from copy import deepcopy
+from time import monotonic
 
 import httpx
 
+from backends.chat_cards import is_chat_request
 from backends.llm_backend import BaseLLMBackend, LLMImageInput, LLMResponse, NativeToolRequest, openai_user_content
 from backends.nemoclaw_vllm_runtime import NemoClawVLLMRuntime
 from backends.endpoint_routes import is_loopback_url, resolve_endpoint, endpoint_token, endpoint_ref
 
 LOG = logging.getLogger(__name__)
+DEFAULT_HTTP_TIMEOUT_S = 300.0
 
 
 DEFAULT_MAX_TOKENS_BY_TASK = {
@@ -41,7 +49,7 @@ DEFAULT_MAX_TOKENS_BY_TASK = {
     "design_reasoning": 256,
     "specimen_reasoning": 256,
     "analysis_reasoning": 192,
-    "knowledge_query": 1536,
+    "knowledge_query": 4096,  # Complete source-curation JSON, including block provenance.
     "bo_policy": 768,
     "guardian_reasoning": 256,
     "manipulation_plan": 768,
@@ -55,6 +63,62 @@ DEFAULT_MAX_TOKENS_BY_TASK = {
 }
 
 
+def _reports_serving(payload, expected: str) -> bool:
+    rows = payload.get("data") if isinstance(payload, dict) else None
+    return isinstance(rows, list) and any(
+        isinstance(row, dict) and row.get("id") == expected and row.get("ready", True) is True
+        and str(row.get("status", "ready")).lower() in {"ready", "serving", "running", "loaded", "available"}
+        for row in rows
+    )
+
+
+async def _read_route_stream(response, on_prefix):
+    """Reassemble one OpenAI-compatible choice; partial content is never a receipt."""
+    if 'text/event-stream' not in response.headers.get('content-type', '').lower():
+        # Some compatible servers ignore stream=true. Do not replay their reply.
+        await response.aread()
+        return response.json()
+    identity, text, finish, usage = {}, '', None, None
+    async for line in response.aiter_lines():
+        if not line or line.startswith(':'):
+            continue
+        if not line.startswith('data:'):
+            raise ValueError('Malformed route event')
+        data = line[5:].strip()
+        if data == '[DONE]':
+            break
+        event = json.loads(data)
+        if not isinstance(event, dict) or event.get('error') or event.get('mock'):
+            raise ValueError('Invalid route event')
+        for key in ('model', 'id'):
+            value = event.get(key)
+            if value and identity.setdefault(key, value) != value:
+                raise ValueError('Route event identity changed')
+        if isinstance(event.get('usage'), dict):
+            usage = event['usage']
+        choices = event.get('choices')
+        if choices == [] and usage is not None:
+            continue
+        if not isinstance(choices, list) or len(choices) != 1 or not isinstance(choices[0], dict):
+            raise ValueError('Expected one route choice')
+        choice = choices[0]
+        delta = choice.get('delta') or {}
+        if (finish is not None or choice.get('index', 0) != 0 or not isinstance(delta, dict)
+                or delta.get('refusal') or delta.get('tool_calls') or delta.get('function_call')):
+            raise ValueError('Invalid route delta')
+        part = delta.get('content') or ''
+        if not isinstance(part, str) or len(text) + len(part) > 24000:
+            raise ValueError('Invalid route content')
+        text += part
+        if '}' in part:
+            await on_prefix(text)
+        finish = choice.get('finish_reason')
+    else:
+        raise ValueError('Route stream ended before DONE')
+    return {**identity, 'usage': usage, 'choices': [
+        {'message': {'role': 'assistant', 'content': text}, 'finish_reason': finish}]}
+
+
 class VLLMBackend(BaseLLMBackend):
     """LLM backend backed by a vLLM OpenAI-compatible server."""
 
@@ -64,7 +128,7 @@ class VLLMBackend(BaseLLMBackend):
         self,
         *,
         base_url: str = "http://127.0.0.1:8000/v1",
-        timeout_s: float = 300.0,
+        timeout_s: float = DEFAULT_HTTP_TIMEOUT_S,
         api_key: str | None = None,
         model_base_urls: dict[str, str] | None = None,
         nemoclaw_runtime: NemoClawVLLMRuntime | None = None,
@@ -79,6 +143,123 @@ class VLLMBackend(BaseLLMBackend):
             if str(model).strip() and str(url).strip()
         }
         self._nemoclaw_runtime = nemoclaw_runtime
+        self._serving: dict[str, tuple[dict, float]] = {}
+        self._probe_epoch = 0
+
+    def is_serving(self, reference: str) -> bool:
+        """Only a recent /models observation of this exact registration counts."""
+        try:
+            row = resolve_endpoint(self, reference)
+        except ValueError:
+            return False
+        if not row or not row.get("id"):
+            return False
+        saved, expires = self._serving.get(row["id"], (None, 0))
+        return monotonic() < expires and saved == row
+
+    async def _probe_serving(self, client, ref, row, current: Callable[[], bool]):
+        """Observe the exact registration, without preparing a model or following redirects."""
+        async with asyncio.timeout(2):
+            url = await self._base_url_for_model(ref)
+            if resolve_endpoint(self, ref) != row or not current():
+                return None
+            token = endpoint_token(self, row)
+            headers = {"Authorization": f"Bearer {token}"} if token else {}
+            response = await client.get(f"{url}/models", headers=headers)
+            response.raise_for_status()
+            return _reports_serving(response.json(), row["model"])
+
+    async def recheck_expired_serving(self, ref: str, still_bound: Callable[[], bool]) -> None:
+        """One fresh observation for an in-flight reply. Never renew from stale evidence."""
+        epoch = self._probe_epoch
+        try:
+            row = deepcopy(resolve_endpoint(self, ref))
+            if not row or not row.get("id") or row.get("provider") != "vllm":
+                return
+            previous = self._serving.get(row["id"])
+            if not previous or previous[0] != row or monotonic() < previous[1]:
+                return
+
+            def current():
+                return (epoch == self._probe_epoch and self._serving.get(row["id"]) is previous
+                        and resolve_endpoint(self, ref) == row and still_bound())
+
+            async with httpx.AsyncClient(follow_redirects=False, trust_env=False) as client:
+                ready = await self._probe_serving(client, ref, row, current)
+            if ready is not None and current():
+                if ready:
+                    self._serving[row["id"]] = (row, monotonic() + 12)
+                else:
+                    self._serving.pop(row["id"], None)
+        except (httpx.HTTPError, ValueError, TimeoutError, RuntimeError, OSError):
+            # Failed observation never authorizes a reply. The original pin check still runs.
+            return
+
+    async def refresh_serving(self, references) -> None:
+        """Observe configured local roles, never prepare or launch a model."""
+        self._probe_epoch += 1
+        epoch = self._probe_epoch
+
+        async def probe(client, ref):
+            try:
+                row = deepcopy(resolve_endpoint(self, ref))
+            except ValueError:
+                return
+            if not row or not row.get("id") or row.get("provider") != "vllm":
+                return
+            ok = False
+            try:
+                ok = await self._probe_serving(client, ref, row, lambda: epoch == self._probe_epoch)
+                if ok is None:
+                    return
+            except (httpx.TimeoutException, TimeoutError):
+                # A timeout immediately disables routing, like any failure. Preserve only
+                # the fact that this registration previously reported ready.
+                if epoch == self._probe_epoch and self._serving.get(row["id"], (None,))[0] == row:
+                    self._serving[row["id"]] = (row, float("-inf"))
+                    return
+            except (httpx.HTTPError, ValueError, TimeoutError, RuntimeError, OSError):
+                pass
+            if epoch == self._probe_epoch:
+                if ok:
+                    self._serving[row["id"]] = (row, monotonic() + 12)
+                else:
+                    self._serving.pop(row["id"], None)
+
+        async with httpx.AsyncClient(follow_redirects=False, trust_env=False) as client:
+            await asyncio.gather(*(probe(client, ref) for ref in set(references)))
+
+    def route_author_timeout_s(self, model: str) -> float | None:
+        """Read the local operator's opt-in wall-clock budget for this registered model."""
+        raw = os.getenv("AX4LAB_VLLM_ROUTE_AUTHOR_TIMEOUTS")
+        if not raw:
+            return None
+        endpoint = resolve_endpoint(self, model)
+        if not endpoint or not is_loopback_url(endpoint["base_url"]):
+            return None
+        if len(raw) > 4096:
+            raise ValueError("Local route-author timeout profile is too large.")
+        profile = json.loads(raw)
+        if not isinstance(profile, dict) or len(profile) > 16:
+            raise ValueError("Expected at most 16 model-specific route-author timeouts.")
+        model_name = endpoint["model"]
+        if model_name not in profile:
+            return None
+        seconds = profile[model_name]
+        if type(seconds) not in (float, int) or not 1 <= seconds <= 1800:
+            raise ValueError("Local route-author timeout must be between 1 and 1800 seconds.")
+        if self._timeout_s != DEFAULT_HTTP_TIMEOUT_S:
+            if not math.isfinite(self._timeout_s) or self._timeout_s <= 0:
+                raise ValueError("Configured vLLM timeout must be finite and positive.")
+            seconds = min(seconds, self._timeout_s)
+        for key in ("VLLM_TIMEOUT_S", "AUTONOMOUS_PLANNING_PRIMARY_TIMEOUT_S"):
+            configured = os.getenv(key)
+            if configured is not None:
+                limit = float(configured)
+                if not math.isfinite(limit) or limit <= 0:
+                    raise ValueError(f"{key} must be finite and positive.")
+                seconds = min(seconds, limit)
+        return float(seconds)
 
     @staticmethod
     def _max_tokens_for_metadata(metadata: dict[str, Any] | None) -> int | None:
@@ -183,6 +364,9 @@ class VLLMBackend(BaseLLMBackend):
         # A restarted Kubernetes API can return persisted availability from
         # before shutdown. Confirm the actual configured serving route too.
         await self._wait_for_loaded_endpoint(model, endpoint)
+        if endpoint is not None:
+            self._probe_epoch += 1
+            self._serving[endpoint["id"]] = (deepcopy(endpoint), monotonic() + 12)
         return result
 
     async def _wait_for_loaded_endpoint(self, model: str, endpoint: dict[str, Any] | None) -> None:
@@ -202,9 +386,7 @@ class VLLMBackend(BaseLLMBackend):
                     async with asyncio.timeout(remaining):
                         response = await client.get(f'{url}/models', headers=headers, timeout=min(10.0, remaining))
                     response.raise_for_status()
-                    payload = response.json()
-                    rows = payload.get('data', []) if isinstance(payload, dict) else []
-                    if isinstance(rows, list) and any(isinstance(row, dict) and row.get('id') == expected for row in rows):
+                    if _reports_serving(response.json(), expected):
                         return
                 except (httpx.HTTPError, ValueError, TimeoutError):
                     pass
@@ -217,7 +399,10 @@ class VLLMBackend(BaseLLMBackend):
         if endpoint is not None:
             if not endpoint.get('management_id') or self._nemoclaw_runtime is None:
                 raise ValueError('This endpoint has no startup/shutdown management target.')
-            return await self._nemoclaw_runtime.unload_model(endpoint['management_id'])
+            result = await self._nemoclaw_runtime.unload_model(endpoint['management_id'])
+            self._probe_epoch += 1
+            self._serving.pop(endpoint["id"], None)
+            return result
         if self._nemoclaw_runtime is None:
             return {"enabled": False, "model": model, "unloaded": False}
         return await self._nemoclaw_runtime.unload_model(model)
@@ -247,19 +432,38 @@ class VLLMBackend(BaseLLMBackend):
         reference_check: Callable[[], Any] | None = None,
         harness_pre_send: Callable[[], None] | None = None,
         tool_request: NativeToolRequest | None = None,
+        response_timeout_s: float | None = None,
+        inverse_route_schema: InverseRouteResponseSchema | None = None,
     ) -> LLMResponse:
+        response_format = self._response_format_for_metadata(metadata)
+        on_prefix = None
+        if inverse_route_schema is not None:
+            from agents.core.orchestrator.experiment_route import InverseRouteResponseSchema, route_observer
+            if (not isinstance(inverse_route_schema, InverseRouteResponseSchema) or not metadata
+                    or metadata.get("task_type") != "orchestrator_plan" or images or reference_check is not None):
+                raise ValueError("Invalid inverse-route schema binding.")
+            if 'graph_edit' in inverse_route_schema.schema.get('properties', {}):
+                on_prefix = route_observer.get()
+            # The owner supplies this session's registered vocabulary separately from the operator's text.
+            response_format = {"type": "json_schema", "json_schema": {
+                "name": "ax4lab_inverse_route", "strict": True, "schema": inverse_route_schema.schema}}
         endpoint = resolve_endpoint(self, model)
         if images and endpoint is not None and not endpoint.get('capabilities', {}).get('vision', False):
             raise ValueError('This endpoint is not configured for image input.')
         base_url = await self._base_url_for_model(model)
-        if reference_check is not None and (
-            not endpoint or base_url.rstrip("/") != endpoint["base_url"].rstrip("/")
-        ):
-            raise ValueError("Managed attachment destination differs from the registered endpoint.")
+        if reference_check is not None:
+            if not endpoint:
+                raise ValueError("Missing registered destination.")
+            if base_url.rstrip("/") != endpoint["base_url"].rstrip("/"):
+                target = endpoint.get("management_id")
+                if not (target and is_loopback_url(endpoint["base_url"])
+                        and isinstance(self._nemoclaw_runtime, NemoClawVLLMRuntime)
+                        and await self._nemoclaw_runtime.verifies_local_url(target, base_url)):
+                    raise ValueError("Managed attachment destination differs from the registered endpoint.")
 
         payload: dict[str, Any] = {
             "model": endpoint['model'] if endpoint is not None else model,
-            "stream": False,
+            "stream": on_prefix is not None,
             "temperature": 0.2,
             "messages": [
                 {"role": "system", "content": system_prompt},
@@ -269,11 +473,11 @@ class VLLMBackend(BaseLLMBackend):
         max_tokens = self._max_tokens_for_metadata(metadata)
         if max_tokens is not None:
             payload["max_tokens"] = max_tokens
-        response_format = self._response_format_for_metadata(metadata)
         if response_format is not None:
             payload["response_format"] = response_format
         if tool_request is not None:
-            if response_format is not None or reference_check is not None:
+            if response_format is not None or (reference_check is not None and (
+                    not is_chat_request(tool_request) or images or (metadata or {}).get("task_type") != "orchestrator_plan")):
                 raise ValueError("Native calls cannot replace a fixed response contract")
             tool_request.apply(payload)
         if metadata:
@@ -287,19 +491,32 @@ class VLLMBackend(BaseLLMBackend):
             headers["Authorization"] = f"Bearer {token}"
 
         # A consent-bound loopback request must not acquire an external proxy from the host environment.
-        local_transport = {"trust_env": False} if reference_check is not None and is_loopback_url(base_url) else {}
-        async with httpx.AsyncClient(timeout=self._timeout_s, follow_redirects=False, **local_transport) as client:
+        local_transport = {"trust_env": False} if reference_check is not None and is_loopback_url(endpoint["base_url"]) else {}
+        timeout = (httpx.Timeout(self._timeout_s, read=response_timeout_s)
+                   if response_timeout_s is not None else self._timeout_s)
+        async with httpx.AsyncClient(timeout=timeout, follow_redirects=False, **local_transport) as client:
             if reference_check is not None:
                 reference_check()
             if harness_pre_send is not None:
                 harness_pre_send()
-            response = await client.post(
-                f"{base_url}/chat/completions",
-                json=payload,
-                headers=headers,
-            )
-            response.raise_for_status()
-            data = tool_request.decode_http_body(response, model=model) if tool_request is not None else response.json()
+            url = f"{base_url}/chat/completions"
+            if on_prefix is not None:
+                async with client.stream("POST", url, json=payload, headers=headers) as response:
+                    response.raise_for_status()
+                    data = await _read_route_stream(response, on_prefix)
+            else:
+                response = await client.post(url, json=payload, headers=headers)
+                # An 8k endpoint may reject the normal 4k curation allocation
+                # before generation. Preserve all evidence and the 4k default
+                # elsewhere. Never repeat a tool, pinned call or explicit limit.
+                if (response.status_code == 400 and tool_request is None and not images
+                        and reference_check is None and harness_pre_send is None
+                        and (metadata or {}).get("task_type") == "knowledge_query"
+                        and "max_tokens" not in metadata and max_tokens == 4096
+                        and "maximum context length" in response.text.lower()):
+                    response = await client.post(url, json={**payload, "max_tokens": 2048}, headers=headers)
+                response.raise_for_status()
+                data = tool_request.decode_http_body(response, model=model) if tool_request is not None else response.json()
 
         usage = data.get("usage") or {}
         if tool_request is not None and not isinstance(usage, dict):

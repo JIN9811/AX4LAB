@@ -32,7 +32,12 @@ _OPTIONAL = {
 
 
 def _field(tool, key, hint):
-    if key in _STRINGS:
+    if tool == "propose_workcell_schedule" and key in {"parallel_printers", "first_station"}:
+        kind = int if key == "parallel_printers" else str
+        if not isinstance(hint, list) or not hint or any(type(item) is not kind for item in hint):
+            raise ValueError("Invalid reviewed workcell choices")
+        schema = {"type": "integer" if kind is int else "string", "enum": list(hint)}
+    elif key in _STRINGS:
         schema = {"type": "string"}
         if isinstance(hint, list):
             schema["enum"] = list(hint)
@@ -83,6 +88,12 @@ class OwnerDecision:
         settings = getattr(ctx, "owner_decision_settings", None)
         self.settings = settings(owner) if active and callable(settings) else None
         self.native = bool(self.settings and self.settings.enabled and self.settings.tool_protocol == "native")
+        self.contract = None
+        if self.native:
+            from agents.module_discovery import installed_contracts
+            self.contract = installed_contracts().get(owner)
+            if self.contract is None:
+                raise ValueError("Unknown native decision owner")
         if state is None and self.native and callable(getattr(ctx, "owner_decision_state", None)):
             state = ctx.owner_decision_state()
         self.state, self.identity, self.valid = state, _state_identity(state), valid
@@ -117,22 +128,49 @@ class OwnerDecision:
                                  {"role": "tool", "tool_call_id": call.id, "content": json.dumps(
                                      result, ensure_ascii=False, allow_nan=False, separators=(",", ":"))}])
 
+    def _bindings(self, offered):
+        allowed = offered.keys() & set(self.settings.allowed_tools)
+        bindings = {_ALIASES.get(tool, tool): tool for tool in sorted(allowed)}
+        if len(bindings) != len(allowed):
+            raise ValueError("Conflicting native tool alias")
+        return bindings
+
+    def prompt_tools(self, offered):
+        """Present only callable names. Keep internal executor IDs in the owner contract."""
+        if not self.native:
+            return offered
+        return {name: offered[tool] for name, tool in self._bindings(offered).items()}
+
     def _native_request(self, offered, refs, exact, options):
-        allowed = set(self.settings.allowed_tools)
-        defs, logical = [], {}
-        for tool in sorted(offered.keys() & allowed):
-            name = _ALIASES.get(tool, tool)
-            logical[name] = tool
+        defs, logical = [], self._bindings(offered)
+        for name, tool in logical.items():
             types = {str: "string", int: "integer", float: "number", bool: "boolean",
                      dict: "object", list: "array", type(None): "null"}
-            fields = {k: ({"type": types[type(v)], "enum": [v]} if exact else _field(tool, k, v))
-                      for k, v in offered[tool].items()}
-            required = set(fields) - _OPTIONAL.get(tool, set())
+            model = dict(self.contract.native_inputs).get(tool)
+            if model and not exact:
+                schema = model.model_json_schema()
+                fields = schema["properties"]
+                if fields.keys() != offered[tool].keys() or "$defs" in schema:
+                    raise ValueError("Offered arguments differ from installed flat schema")
+                required = set(schema.get("required", ()))
+            else:
+                fields = {k: ({"type": types[type(v)], "enum": [v]} if exact else _field(tool, k, v))
+                          for k, v in offered[tool].items()}
+                required = set(fields) - _OPTIONAL.get(tool, set())
+            if tool == "search_knowledge" and "markdown" not in fields.get("corpus", {}).get("enum", ("markdown",)):
+                # Omitting the corpus implies markdown, which is not always in scope.
+                required.add("corpus")
             if refs is not None or options:
                 fields["reason"] = {"type": "string", "minLength": 1, "maxLength": 2000}
                 required.add("reason")
             if refs is not None:
                 fields["evidence_refs"] = {"type": "array", "minItems": 1, "items": {"type": "string", "enum": sorted(refs)}}
+                if self.owner == "equipment" and exact and tool != "request_operator":
+                    # Equipment's validator requires every offered reference once.
+                    # Present the complete array on the wire, not an arbitrary subset.
+                    fields["evidence_refs"].update(
+                        enum=[list(refs)], minItems=len(refs), maxItems=len(refs),
+                    )
                 required.add("evidence_refs")
             defs.append({"type": "function", "function": {"name": name,
                 "description": f"Propose the current {self.owner} owner action: {tool}.",
@@ -142,13 +180,16 @@ class OwnerDecision:
             raise ValueError("No configured native tool is available for this owner checkpoint")
         return NativeToolRequest(defs, self.history, parallel_tool_calls=False), logical
 
-    def user_prompt_budget(self, offered, *, refs):
-        """Available UTF-8 user bytes after exact native schemas, system and module guidance."""
-        request, _ = self._native_request(offered, refs, False, False)
+    def user_prompt_budget(self, offered, *, refs, exact=False, options=False, images=None):
+        """Remaining UTF-8 user bytes after the full request frame and image reservations."""
+        from agents.harness.context import request_usage
+
+        request, _ = self._native_request(offered, refs, exact, options)
         system, prefix = self.ctx.owner_native_prompt_frame(self.task_type, "")
-        budget = self.settings.budget()
-        return (budget.context_window_tokens - budget.overhead_tokens - budget.reserved_output_tokens
-                - request.size_bytes() - len(system.encode("utf-8")) - len(prefix.encode("utf-8")))
+        text, reserved, capacity = request_usage(
+            self.settings.budget(), system, prefix, images=images, tool_request=request,
+        )
+        return capacity - text - reserved
 
     async def complete(self, prompt, offered, *, refs=None, exact=False, options=False, on_send=None, **kwargs):
         if not self.native:
@@ -159,6 +200,8 @@ class OwnerDecision:
         sending = before_harness_send(on_send) if on_send is not None else nullcontext()
         with self.pin.inference(self.settings.budget()), sending:
             reply = await self.ctx.complete(self.task_type, prompt, tool_request=request, **kwargs)
+            if self.owner == "orchestrator":
+                await self.pin.recheck_local_provider(self.ctx, self.task_type)
         if reply.raw.get("mock") or len(reply.tool_calls) != 1:
             raise ValueError("A native owner decision requires exactly one real tool call")
         call, = request.validate_calls([c.wire() for c in reply.tool_calls])
@@ -173,11 +216,14 @@ class OwnerDecision:
             envelope["reason"] = fields.pop("reason", None)
         if refs is not None:
             envelope["evidence_refs"] = fields.pop("evidence_refs", None)
-        if fields.keys() - offered[tool].keys() or (offered[tool].keys() - fields.keys()) - _OPTIONAL.get(tool, set()):
+        if tool in dict(self.contract.native_inputs):
+            self.contract.check_arguments(tool, fields)
+            if exact and json.dumps(fields, sort_keys=True) != json.dumps(offered[tool], sort_keys=True):
+                raise ValueError("Changed frozen owner arguments")
+        elif fields.keys() - offered[tool].keys() or (offered[tool].keys() - fields.keys()) - _OPTIONAL.get(tool, set()):
             raise ValueError("Invalid native owner arguments")
         if options:
             envelope["option_id"] = tool
         else:
             envelope.update(tool=tool, arguments=fields)
         return replace(reply, text=json.dumps(envelope, allow_nan=False, ensure_ascii=False))
-

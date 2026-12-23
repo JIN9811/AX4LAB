@@ -26,7 +26,8 @@ def planning_spec(controller, base, constraints):
             if request["parameters"].get(key) != value:
                 raise ValueError("Cannot change generated/locked geometry parameter: " + key)
     result = deepcopy(base)
-    defaults = controller._validated_printer_defaults(paths=controller._paths)
+    from app import planning_printer
+    defaults = planning_printer.defaults(controller, constraints)
     test_handoff = bool(constraints.get("test_mode_autofill") or constraints.get("test_mode_llm_generated"))
     print_options = constraints.get("print", {})
     if not isinstance(print_options, dict):
@@ -46,7 +47,7 @@ def planning_spec(controller, base, constraints):
         ejection.get("allow_ejection", live_print or defaults.get("allow_ejection", False))))}
     # Execution settings stay on the existing path; no generated family fields,
     # evidence, mass estimates, IDs or fingerprints are adapted here.
-    for key in ("specimen_placement", "printer_profile", "slicer_profile_hint", "storage",
+    for key in ("printer_selection", "printer_profile_id", "specimen_placement", "printer_profile", "slicer_profile_hint", "storage",
                 "first_layer_height_mm", "slow_first_layer_enabled", "first_layer_speed_mm_s",
                 "bed_temperature_c", "first_layer_bed_temperature_c", "skirt_enabled"):
         if key in constraints:

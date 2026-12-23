@@ -9,7 +9,7 @@ from functools import partial
 import pytest
 import trimesh
 
-from utils.printer_profile import save_prusa_print_profile, load_prusa_print_profile
+from utils.printer_profile import save_print_profile, load_print_profile
 from device_bridges.bambu_bridge import BambuSlicerConfig, BambuStudioSlicerRunner
 
 
@@ -42,9 +42,9 @@ def test_placement_result_serializes_at_experiment_boundary(tmp_path, monkeypatc
 def test_saved_placement_survives_reload_and_legacy_defaults(tmp_path):
     path = tmp_path / "profile.json"
     placement = {"mode": "custom", "center_x_mm": 110.0, "center_y_mm": 145.0}
-    save_prusa_print_profile({"specimen_placement": placement}, path=path)
-    assert load_prusa_print_profile(path)["specimen_placement"] == placement
-    assert load_prusa_print_profile(tmp_path / "absent.json")["specimen_placement"]["mode"] == "auto"
+    save_print_profile({"specimen_placement": placement}, path=path)
+    assert load_print_profile(path)["specimen_placement"] == placement
+    assert load_print_profile(tmp_path / "absent.json")["specimen_placement"]["mode"] == "auto"
 
 
 @pytest.mark.parametrize("placement", [
@@ -53,7 +53,7 @@ def test_saved_placement_survives_reload_and_legacy_defaults(tmp_path):
 ])
 def test_invalid_saved_coordinates_do_not_silently_fall_back(tmp_path, placement):
     with pytest.raises(ValueError):
-        save_prusa_print_profile({"specimen_placement": placement}, path=tmp_path / "profile.json")
+        save_print_profile({"specimen_placement": placement}, path=tmp_path / "profile.json")
     assert not (tmp_path / "profile.json").exists()
 
 
@@ -164,8 +164,8 @@ def test_mismatched_presliced_package_blocks_before_device_prepare(tmp_path, mon
     from device_bridges.bambu_bridge import PrinterDeviceBridgeManager
     runner, source, _ = runner_fixture(tmp_path, monkeypatch)
     artifact = runner.slice(source)["sliced_artifact_path"]
-    manager = object.__new__(PrinterDeviceBridgeManager)
-    manager._select_profile = lambda payload: (SimpleNamespace(provider="bambulab_x2d"), "fixture")
+    manager = PrinterDeviceBridgeManager.from_devices_config(
+        {"printer": {"provider": "bambulab_x2d"}}, repo_root=tmp_path)
     manager._prepare_bambu = lambda *args, **kwargs: pytest.fail("No device preparation allowed for mismatched placement")
     result = manager.prepare({"print": {"bambu_artifact_path": artifact}, "specimen_placement": {"mode": "bed_center"}})
     assert result["failure_code"] == "SPECIMEN_PLACEMENT_MISMATCH"
@@ -174,7 +174,7 @@ def test_mismatched_presliced_package_blocks_before_device_prepare(tmp_path, mon
 
 def test_existing_sliced_artifact_validation_uses_same_position_as_ejection(tmp_path):
     from utils import specimen_placement
-    from device_bridges.bambu_autoejection import extract_object_bounds_mm
+    from device_bridges.printer_fleet.providers.bambu_autoejection import extract_object_bounds_mm
     path = tmp_path / "existing.3mf"
     gcode = "G90\nM83\nG1 Z0.2\nG1 X95 Y130\nG1 X125 Y130 E1\nG1 X125 Y160 E1\nG1 X95 Y160 E1\n"
     with zipfile.ZipFile(path, "w") as archive:

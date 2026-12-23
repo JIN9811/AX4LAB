@@ -15,6 +15,8 @@ source_of_truth:
   - runtime/agents/vision/frontend/live_report.js
   - runtime/agents/base_agent.py
   - runtime/orchestrator/langgraph_runtime.py
+  - runtime/app/routes/utm_camera.py
+  - runtime/app/control/interventions.py
   - runtime/backends/llm_backend.py
   - runtime/graphs/modules/vision/module.yaml
   - runtime/device_bridges/camera_vision/utm_runtime_bridge.py
@@ -424,11 +426,11 @@ retry policy.
 
 ### GUI Screen Reference
 
-![vision agent report at 1920 × 1080](../../docs/gui/assets/screenshots/2026-09-29/live-vision.png)
+![Simulated pickup observation and UTM placement verification](../../docs/gui/assets/screenshots/2026-12-22/live-vision.png)
 
-ActiveCam, placement verification and clearance evidence are separate observation slots. The retained image is historical; missing slots do not mean that a fresh check passed.
-Captured on 2026-09-29 at 1920 × 1080; private values are redacted.
-See the [GUI structure guide](../runtime/gui/visual_structure.md) for shared navigation,
+The example shows simulated Active Cam and UTM placement evidence. Check the run, specimen and capture time on each slot. **Verification 1** concerns placement and **Verification 2** concerns clearance after removal. A preview can arrive before its verdict. Keep a failed attempt and its original image when checking [Vision review recovery](../../docs/gui/vision_review_recovery.md).
+
+Captured on 22 December 2026 at 1920 × 1080 from a retained simulation. See the [GUI structure guide](../runtime/gui/visual_structure.md) for shared navigation,
 capture conditions and the distinction between report selection and execution.
 
 Existing Vision, LeRobot, UTM, agent-report, event, and artifact surfaces remain

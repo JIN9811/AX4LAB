@@ -49,6 +49,7 @@ def test_write_lhs_artifacts_creates_separate_publication_bundle(tmp_path: Path)
     assert "Cell size (mm)" in svg
     assert "Wall thickness (mm)" in svg
     assert "Wall thickness strata" in svg
+    assert "Observed design" in svg and "Measured design" not in svg
 
     pixels = mpimg.imread(next(path for path in paths if path.suffix == ".png"))
     assert tuple(float(value) for value in pixels[0, 0, :3]) == pytest.approx((1.0, 1.0, 1.0))

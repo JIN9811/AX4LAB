@@ -96,15 +96,11 @@ The public API is intentionally uniform:
 |---|---|---|
 | `test` | `virtual` | No hardware write. Deterministic objective calculation. |
 | `test` | `printer` | Slice/upload/start boundary can be checked through configured test path. |
-| `live` | `printer` | Uses the explicitly selected Printer Fleet provider (Bambu or Prusa), its connection memory, live gates and physical-start flags. |
+| `live` | `printer` | Uses the assigned Bambu LAN instance, current profile revision, connection memory, reviewed route and physical-start gates. |
 | `virtual` | `virtual` | Pure evaluator path for benchmark and BO comparison. |
 | `replay` | `analysis` | Reserved for replaying existing records without hardware writes. |
 
-Safety rule:
-
-The unified API does not bypass bridge-specific gates. Physical actions are
-still enforced inside each device bridge, especially PrusaLink start/ejection
-and LeRobot live execution gates.
+Device bridges still enforce their own gates, including the printer's start and finish requirements and the selected robot task's execution checks. See [Printer Fleet](../device_bridges/printer_fleet_bridge.md) for supported assignments and [Test Mode](test_mode.md) for the device boundaries of a test run.
 
 ## Device Job Queue
 

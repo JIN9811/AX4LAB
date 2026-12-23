@@ -33,7 +33,13 @@ fi
 PORT="$(cat "$PORT_FILE")"
 URL="http://127.0.0.1:$PORT/lerobot"
 
-npx playwright screenshot \
+# Respect a provisioned Playwright installation, including offline NODE_PATH.
+if playwright_cli="$(node -p 'require("path").join(require("path").dirname(require.resolve("playwright/package.json")), "cli.js")' 2>/dev/null)"; then
+  browser_cli=(node "$playwright_cli")
+else
+  browser_cli=(npx playwright)
+fi
+"${browser_cli[@]}" screenshot \
   --browser chromium \
   --timeout 60000 \
   --wait-for-selector '#synthetic-browser-smoke[data-status="passed"]' \

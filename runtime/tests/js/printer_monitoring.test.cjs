@@ -90,3 +90,27 @@ test('video-play snapshot cannot pin an older printer state over new telemetry',
   vm.runInContext(source.slice(start, source.indexOf('\n}', start) + 2), ctx);
   assert.equal(ctx.latestPrinterMonitorEvent(), fresh);
 });
+
+test('reassignment within a run polls the new printer even while the first is pending',async()=>{
+  const ctx=context();
+  ctx.window.AXPrinterFleet={primary:s=>s.id,secondary:()=>false};
+  const session=ctx.liveLastSession={state:{id:'left'}};
+  const first=ctx.refreshLivePrinterMonitorStatus(session), left=ctx.reply;
+  session.state.id='right';
+  const second=ctx.refreshLivePrinterMonitorStatus(session), right=ctx.reply;
+  assert.equal(ctx.calls,2);
+  left({ok:true,selected_printer:{profile_id:'left'}});
+  await first;
+  assert.equal(ctx.applied.length,0);
+  const third=ctx.refreshLivePrinterMonitorStatus(session);
+  assert.equal(ctx.calls,2);
+  right({ok:true,selected_printer:{profile_id:'right'}});
+  await Promise.all([second,third]);
+  assert.equal(ctx.applied[0].status.selected_printer.profile_id,'right');
+  session.state.id='left';
+  const last=ctx.refreshLivePrinterMonitorStatus(session);
+  assert.equal(ctx.calls,3);
+  ctx.reply({ok:true,selected_printer:{profile_id:'left'}});
+  await last;
+  assert.equal(ctx.applied.length,2);
+});

@@ -17,6 +17,19 @@ import uuid
 
 
 DEFAULT_UTM_PROFILE_ID = "utm_windows_v1"
+LEGACY_QM_PROFILE_ID = "utm_6db4e847e56c439a"
+
+
+def is_qm_profile(profile_id: str, memory_root: Path | None = None) -> bool:
+    """Adapter selection only. A device/skill must still match the exact profile."""
+    if profile_id == LEGACY_QM_PROFILE_ID:
+        return True
+    if not profile_id.startswith("utm_") or profile_id == DEFAULT_UTM_PROFILE_ID:
+        return False
+    registry = EquipmentProfileRegistry.default(memory_root=memory_root)
+    return any(p.profile_id == profile_id and p.equipment_module == "qm100t" for p in registry.list())
+
+
 _PROFILE_SCOPE: ContextVar[str] = ContextVar("equipment_profile", default="")
 
 
@@ -73,17 +86,31 @@ class EquipmentProfileStore:
                 if os.path.exists(name):
                     os.unlink(name)
 
-    def create(self, label: str) -> "EquipmentProfile":
+    def create(self, label: str, *, manufacturer: str = "", model: str = "",
+               equipment_module: str = "") -> "EquipmentProfile":
+        if equipment_module not in ("", "qm100t"):
+            raise ValueError("Unknown equipment module")
         clean = str(label).strip()
         if not clean or len(clean) > 80 or any(ord(c) < 32 for c in clean):
             raise ValueError("Profile name must contain 1–80 printable characters")
+        identity = {"equipment_module": equipment_module} if equipment_module else {}
+        for key, value in (("manufacturer", manufacturer), ("model", model)):
+            value = value.strip()
+            if len(value) > 80 or (value and not value.isprintable()):
+                raise ValueError(f"Invalid equipment {key}")
+            if value:
+                identity[key] = value
         with self._edit() as data:
             names = {"utm", "windows desktop macro", *(str(p["label"]).casefold() for p in data["profiles"])}
             if clean.casefold() in names:
                 raise ValueError("A profile with this name already exists")
             profile_id = "utm_" + uuid.uuid4().hex[:16]
-            data["profiles"].append({"profile_id": profile_id, "label": clean})
+            data["profiles"].append({"profile_id": profile_id, "label": clean, **identity})
         return EquipmentProfileRegistry.default(memory_root=self.root).get(profile_id)
+
+    def edit_selection(self):
+        """Serialize experiment choices alongside workspace Apply and deletion."""
+        return self._edit()
 
     def apply(self, profile_id: str) -> None:
         with self._edit() as data:
@@ -120,6 +147,14 @@ class EquipmentProfile:
     vision_link: dict[str, Any] = field(default_factory=lambda: {"enabled": False, "required_modes": []})
     completion_policy: dict[str, Any] = field(default_factory=lambda: {"interpreter": "program_result_v1"})
     manual_knowledge_scope: str = ""
+    manufacturer: str = ""
+    model: str = ""
+    equipment_module: str = ""
+
+    def selection_metadata(self) -> dict[str, str | None]:
+        """Describe a registered instrument without asserting its presence or calibration."""
+        return {"profile_id": self.profile_id, "label": self.label, "bridge_provider": self.bridge_provider,
+                "manufacturer": self.manufacturer or None, "model": self.model or None}
 
     def to_safe_dict(self) -> dict[str, object]:
         return {
@@ -134,6 +169,9 @@ class EquipmentProfile:
             "vision_link": deepcopy(self.vision_link),
             "completion_policy": deepcopy(self.completion_policy),
             "manual_knowledge_scope": self.manual_knowledge_scope,
+            **({"manufacturer": self.manufacturer} if self.manufacturer else {}),
+            **({"model": self.model} if self.model else {}),
+            **({"equipment_module": self.equipment_module} if self.equipment_module else {}),
         }
 
 
@@ -172,10 +210,14 @@ class EquipmentExecutionContract:
 class EquipmentProfileRegistry:
     """Immutable registry with an explicit extension boundary for equipment types."""
 
-    def __init__(self, profiles: tuple[EquipmentProfile, ...], selected_id: str = DEFAULT_UTM_PROFILE_ID) -> None:
+    def __init__(self, profiles: tuple[EquipmentProfile, ...], selected_id: str = DEFAULT_UTM_PROFILE_ID, *,
+                 selection_revision: int = 0, selection_applied: bool = False, experiment_utm_off: bool = False) -> None:
         self._profiles = profiles
         self._by_id = {profile.profile_id: profile for profile in profiles}
         self.selected_id = selected_id
+        self.selection_revision = selection_revision
+        self.selection_applied = selection_applied
+        self.experiment_utm_off = experiment_utm_off
 
     @classmethod
     def default(cls, *, memory_root: Path | None = None) -> "EquipmentProfileRegistry":
@@ -230,8 +272,18 @@ class EquipmentProfileRegistry:
             profile_id = str(item.get("profile_id") or "")
             if not profile_id.startswith("utm_") or not profile_id[4:].isalnum() or profile_id in registry._by_id:
                 raise ValueError("Invalid custom equipment profile identity")
-            custom.append(replace(template, profile_id=profile_id, label=str(item["label"])))
-        return cls((*registry.list(), *custom), str(stored.get("selected_profile_id") or DEFAULT_UTM_PROFILE_ID))
+            module = item.get("equipment_module", "qm100t" if profile_id == LEGACY_QM_PROFILE_ID else "")
+            if (module not in ("", "qm100t") or (profile_id == LEGACY_QM_PROFILE_ID and module != "qm100t")
+                    or any(p.profile_id == profile_id for p in custom)):
+                raise ValueError("Invalid or duplicate equipment module binding")
+            custom.append(replace(template, profile_id=profile_id, label=str(item["label"]), equipment_module=module,
+                                  manufacturer=str(item.get("manufacturer") or ""), model=str(item.get("model") or "")))
+        # Selection and version must describe a single catalogue read, including
+        # an explicit Off state chosen in Live's experiment device picker.
+        return cls((*registry.list(), *custom), str(stored.get("selected_profile_id") or DEFAULT_UTM_PROFILE_ID),
+                   selection_revision=stored.get("experiment_revision", 0),
+                   selection_applied=bool(stored.get("selection_applied")),
+                   experiment_utm_off=bool(stored.get("experiment_utm_off")))
 
     def list(self) -> tuple[EquipmentProfile, ...]:
         return self._profiles

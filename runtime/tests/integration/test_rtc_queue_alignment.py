@@ -39,6 +39,10 @@ def test_rtc_wrapper_does_not_skip_unexecuted_actions(monkeypatch, consumed, est
         assert queue.get().item() == 100 + expected
         assert queue.get_left_over()[0].item() == expected + 1
 
+    # Exercise the legacy script entry point even when a native CLI is installed.
+    from scripts import lerobot_runtime_compat
+    monkeypatch.setattr(lerobot_runtime_compat, "modern_runtime", lambda: False)
+    monkeypatch.setenv("ATR_LEROBOT_RTC_SCRIPT", "/tmp/test-only-rtc.py")
     monkeypatch.setattr(wrapper.runpy, 'run_path', run_script)
     monkeypatch.setattr(sys, 'argv', ['rollout', '--rtc.enabled=true'])
     wrapper._lerobot_rtc_main()()
@@ -132,3 +136,27 @@ def test_rtc_prefix_and_index_are_one_snapshot_even_if_actor_advances(monkeypatc
     assert queue.get().item() == 3.
     queue.merge(next_prefix, next_prefix, 2, next_index)
     assert queue.get().item() == 4.
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_instruction_follows_its_own_action_chunk(enabled):
+    import torch
+    from lerobot.policies.rtc.action_queue import ActionQueue
+    from lerobot.policies.rtc.configuration_rtc import RTCConfig
+    from scripts.lerobot_rtc_queue_alignment import install_rtc_queue_alignment
+    if not hasattr(ActionQueue, "get_with_task"):
+        pytest.skip("Installed LeRobot queue predates task labels")
+    install_rtc_queue_alignment()
+    queue = ActionQueue(RTCConfig(enabled=enabled))
+    first = torch.tensor([[1.], [2.]])
+    queue.merge(first, first, 10, 0, task="first")
+    index = queue.get_action_index()
+    action, task = queue.get_with_task()
+    assert action.item() == 1 and task == "first"
+    following = torch.tensor([[3.], [4.]])
+    queue.merge(following, following + 10, 7, index, task="second")
+    received = []
+    while (pair := queue.get_with_task()) is not None:
+        received.append((pair[0].item(), pair[1]))
+    assert received == ([(14, "second")] if enabled else
+                        [(2, "first"), (13, "second"), (14, "second")])

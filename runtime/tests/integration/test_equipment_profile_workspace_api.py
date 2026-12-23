@@ -1,6 +1,5 @@
 """Profile browsing is separate from the configuration used by the run."""
 from dataclasses import replace
-import json
 
 import pytest
 from fastapi.testclient import TestClient
@@ -20,7 +19,17 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "EQUIPMENT_SKILL_ROOT", tmp_path / "skills")
     monkeypatch.setattr(main, "EQUIPMENT_SKILL_FLOW_PATH", tmp_path / "flows.json")
     monkeypatch.setattr(main, "EQUIPMENT_SKILL_FLOW_RUNTIME_ROOT", tmp_path / "flows")
-    return TestClient(main.app)
+    return local_client()
+
+
+def local_client():
+    return TestClient(main.app, base_url="http://localhost", client=("127.0.0.1", 32100),
+                      headers={"Origin": "http://localhost"})
+
+
+def selection(client, worker="new-worker"):
+    catalog = client.get("/api/equipment/profiles").json()
+    return {"worker_id": worker, "revision": catalog["selection_revision"], "confirmed": True}
 
 
 def create(client, name="Other UTM"):
@@ -34,7 +43,7 @@ def test_created_profile_is_saved_and_reopens_as_its_own_workspace(client):
     from utils.equipment_profiles import EquipmentProfileStore
     stored = EquipmentProfileStore(main.RUNTIME_PATHS.memory_root).read()
     assert {"profile_id": profile_id, "label": "Second UTM"} in stored["profiles"]
-    fresh_client = TestClient(main.app)
+    fresh_client = local_client()
     assert any(item["profile_id"] == profile_id for item in fresh_client.get("/api/equipment/profiles").json()["profiles"])
     page = fresh_client.get(f"/equipment/windows?profile_id={profile_id}")
     assert page.status_code == 200
@@ -45,14 +54,57 @@ def test_new_profile_and_apply_use_its_own_worker(client):
     profile = create(client)
     assert client.get("/api/equipment/profiles").json()["selected_profile_id"] == "utm_windows_v1"
     assert client.post(f"/api/equipment/profiles/{profile}/apply", json={}).status_code == 409
-    bridge = main._equipment_bridge(profile_id=profile)
-    bridge.save_connection({"candidate_alias": "new-worker", "bridge_url": "http://192.168.0.24:8765", "token": "private-value"})
-    response = client.post(f"/api/equipment/profiles/{profile}/apply", json={})
+    apply = f"/api/equipment/profiles/{profile}/apply?profile_id={profile}"
+    payload = selection(client)
+    assert client.post(apply, json=payload).status_code == 409
+    saved = client.post(f"/api/equipment/windows/connect?profile_id={profile}", json={
+        "candidate_alias": "new-worker", "bridge_url": "http://192.168.0.24:8765", "token": "private-value",
+    })
+    assert saved.status_code == 200 and saved.json()["ok"] and "private-value" not in saved.text
+    assert client.post(apply, json={**payload, "confirmed": False}).status_code == 422
+    assert TestClient(main.app).post(apply, json=payload).status_code == 403
+    response = client.post(apply, json=payload)
     assert response.status_code == 200, response.text
     assert response.json()["worker_id"] == "new-worker"
+    assert response.json()["non_actuating"] is True
+    assert local_client().post(apply, json=payload).status_code == 409
+    assert selection(local_client())["revision"] == payload["revision"] + 1
     assert "private-value" not in response.text
     assert client.get("/api/equipment/profiles").json()["selected_profile_id"] == profile
     assert client.get("/api/equipment/windows/config?profile_id=utm_windows_v1").json()["connection"]["selected_candidate"] == ""
+
+
+@pytest.mark.parametrize("disabled", [False, True])
+def test_registered_qm100t_is_reviewed_by_the_experiment_without_ignoring_explicit_off(client, disabled):
+    from experiments.device_selection import bind_spec, selection as preferences
+    from utils.equipment_profiles import EquipmentProfileStore, is_qm_profile
+    root = main.RUNTIME_PATHS.memory_root
+    if disabled:
+        with EquipmentProfileStore(root).edit_selection() as data:
+            data["experiment_utm_off"] = True
+    info = {"label": "Second press", "manufacturer": "Qmesys", "model": "QM100T", "equipment_module": "qm100t"}
+    response = client.post("/api/equipment/profiles", json=info)
+    assert response.status_code == 200
+    profile = response.json()["profile"]["profile_id"]
+    assert is_qm_profile(profile, root)
+    assert client.post(f"/api/equipment/windows/connect?profile_id={profile}", json={
+        "candidate_alias": "new-worker", "bridge_url": "http://192.168.0.24:8765", "token": "private-value",
+    }).json()["ok"]
+    assert preferences(root).get("utm") is None
+    reviewed = selection(client)
+    reply = client.post(f"/api/equipment/profiles/{profile}/apply?profile_id={profile}", json=reviewed)
+    assert reply.status_code == 200
+    data = client.get("/api/equipment/profiles").json()
+    expected = None if disabled else profile
+    assert data["experiment_utm_off"] is disabled
+    assert data["selection_revision"] == reviewed["revision"] + 1 == reply.json()["selection_revision"]
+    assert data["selected_profile_id"] == profile and data["selection_applied"]
+    assert preferences(root)["utm"] == expected
+    assert bind_spec({}, root).get("equipment_profile_id") == expected
+    assert "private-value" not in str(data)
+    if not disabled:
+        with pytest.raises(ValueError, match="selection changed"):
+            bind_spec({"experiment_devices": {"utm": "utm_windows_v1"}}, root)
 
 
 def test_browsing_other_profile_never_reuses_previous_setup_or_evidence(client):
@@ -73,7 +125,8 @@ def test_browsing_other_profile_never_reuses_previous_setup_or_evidence(client):
 def test_apply_busy_never_changes_selected_device(client, monkeypatch):
     profile = create(client)
     monkeypatch.setattr(main.controller, "snapshot", lambda: {"is_running": True})
-    assert client.post(f"/api/equipment/profiles/{profile}/apply", json={}).status_code == 409
+    result = client.post(f"/api/equipment/profiles/{profile}/apply", json=selection(client))
+    assert result.status_code == 409 and "active or paused" in result.json()["detail"]
     assert client.get("/api/equipment/profiles").json()["selected_profile_id"] == "utm_windows_v1"
 
 
@@ -196,7 +249,9 @@ def test_profile_selection_filters_skills_and_rejects_conflicting_path(client, m
         def list(self):
             return [{"skill_id": "old", "target_profile": "utm_windows_v1"}, {"skill_id": "new", "target_profile": profile}]
     monkeypatch.setattr(main, "_equipment_skill_registry", Registry)
-    assert client.get(f"/api/equipment/skills?profile_id={profile}").json()["skills"] == [{"skill_id": "new", "target_profile": profile}]
+    skills = client.get(f"/api/equipment/skills?profile_id={profile}").json()["skills"]
+    assert [(item["skill_id"], item["target_profile"]) for item in skills] == [("new", profile)]
+    assert skills[0]["equipment"]["profile_id"] == profile
     assert client.get(f"/api/equipment/profiles/{profile}/state?profile_id=utm_windows_v1").status_code == 422
 
 
@@ -492,3 +547,69 @@ def test_computer_use_readiness_rejects_invalid_policy_without_model_or_action(c
     assert codes == ["execution_mode_required", "endpoint_vision_required", "skill_not_deployed", "postconditions_invalid"]
     assert payload["skill"]["policy_valid"] is False
     assert payload["skill"]["postconditions_valid"] is False
+
+
+def test_reapplying_same_profile_and_worker_keeps_revision(client, monkeypatch, handoff_no_external):
+    from types import SimpleNamespace
+    profile = create(client)
+    route = f"/api/equipment/profiles/{profile}/apply?profile_id={profile}"
+    workers = ["first", "second"]
+    selected = []
+    def status():
+        return {"selected_candidate": selected[-1] if selected else "",
+                "candidates": [{"candidate_alias": worker, "token_configured": True} for worker in workers]}
+    def select(payload):
+        selected.append(payload["candidate_alias"])
+        return {"ok": True}
+    bridge = SimpleNamespace(connection_status=status, select_candidate=select)
+    monkeypatch.setattr(main, "_equipment_bridge", lambda **kwargs: bridge)
+    first = client.post(route, json=selection(client, "first")).json()
+    repeated = client.post(route, json=selection(client, "first")).json()
+    assert repeated == first and selected == ["first"]
+    assert first["selection_revision"] == 1
+    second = client.post(route, json=selection(client, "second")).json()
+    assert second["selection_revision"] == 2 and selected == workers
+
+
+@pytest.mark.parametrize("change", ["select", "address", "legacy"])
+def test_apply_distinguishes_saved_worker_from_last_application(client, handoff_no_external, change):
+    from utils.equipment_profiles import EquipmentProfileStore
+
+    profile = create(client)
+    apply = f"/api/equipment/profiles/{profile}/apply?profile_id={profile}"
+
+    def save(worker, host):
+        response = client.post(f"/api/equipment/windows/connect?profile_id={profile}", json={
+            "candidate_alias": worker, "bridge_url": f"http://{host}:8765", "token": "fixture-only"})
+        assert response.json()["selected_candidate"] == worker
+
+    def choose(worker):
+        response = client.post(f"/api/equipment/windows/select?profile_id={profile}",
+                               json={"candidate_alias": worker})
+        assert response.json()["selected_candidate"] == worker
+
+    def confirm(worker):
+        response = client.post(apply, json=selection(client, worker))
+        assert response.is_success, response.text
+        assert response.json()["worker_id"] == worker
+        return response.json()["selection_revision"]
+
+    save("second", "192.0.2.2")
+    save("first", "192.0.2.1")
+    assert confirm("first") == 1
+    choose("first")
+    assert confirm("first") == 1
+    worker = "first"
+    if change == "select":
+        worker = "second"
+        choose(worker)
+    elif change == "address":
+        save(worker, "192.0.2.3")
+    else:
+        with EquipmentProfileStore(main.RUNTIME_PATHS.memory_root).edit_selection() as data:
+            data.pop("applied_worker_binding", None)
+    assert confirm(worker) == 2
+    assert confirm(worker) == 2
+    catalog = str(EquipmentProfileStore(main.RUNTIME_PATHS.memory_root).read())
+    assert "fixture-only" not in catalog
+    assert "192.0.2." not in catalog

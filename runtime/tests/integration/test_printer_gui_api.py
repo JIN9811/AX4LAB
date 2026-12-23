@@ -1,3 +1,4 @@
+from datetime import UTC, datetime
 import json
 import hashlib
 import zipfile
@@ -22,11 +23,12 @@ def _write_minimal_bambu_gcode_3mf(path: Path, *, plate_id: int = 1, gcode: str 
 def _isolated_operator_print_settings(tmp_path, monkeypatch):
     from dataclasses import replace
     from utils import printer_profile
-    profile_path = tmp_path / "memory/prusa_print_profile.json"
+    profile_path = tmp_path / "memory/printer_profile.json"
     monkeypatch.setattr(app_main, "RUNTIME_PATHS", replace(app_main.RUNTIME_PATHS,
-                                                        memory_root=tmp_path / "memory"))
-    monkeypatch.setattr(printer_profile, "PRUSA_PRINT_PROFILE_PATH", profile_path)
-    monkeypatch.setattr(app_main, "PRUSA_PRINT_PROFILE_PATH", profile_path)
+                                                        memory_root=tmp_path / "memory",
+                                                        artifact_root=tmp_path / "artifacts"))
+    monkeypatch.setattr(printer_profile, "PRINT_PROFILE_PATH", profile_path)
+    monkeypatch.setattr(app_main, "PRINT_PROFILE_PATH", profile_path)
 
 
 def _save_ready_manipulation_consumer(tmp_path: Path, monkeypatch) -> Path:
@@ -146,7 +148,8 @@ def test_printer_gui_route_loads() -> None:
     assert "btn-printer-start-publish" in response.text
     assert "/static/printer.js" in response.text
     assert "fallback이 아니라" not in response.text
-    assert "자동 대체가 아니라" in response.text
+    assert '<option value="fixed">Fixed</option>' in response.text
+    assert '<option value="auto">Auto · approved printers</option>' in response.text
     assert "Save Autoejection Gate" not in response.text
 
 
@@ -281,7 +284,7 @@ def test_printer_gui_does_not_treat_profile_ejection_checkbox_as_bambu_ejection_
     assert "function startPrinterLiveMonitor()" not in script
     assert "function runPrinterMonitorTick()" not in script
     assert 'params.set("emit", "1")' in script
-    assert 'event_type != "workspace_monitor_snapshot"' in Path("app/controller.py").read_text(encoding="utf-8")
+    assert 'event_type != "workspace_monitor_snapshot"' in Path("app/control/artifacts.py").read_text(encoding="utf-8")
     assert "renderConfig(data);\n  renderDeviceScreen(data);" in script
     sweep_body = script.split("async function runBambuSweepTestArtifact()", 1)[1].split("async function refreshAutoejectionStatus()", 1)[0]
     assert sweep_body.index('await refreshStatus("live");') < sweep_body.rindex("renderAutoejectionStatus(data);")
@@ -418,30 +421,12 @@ def test_printer_bambu_physical_proof_template_api_writes_fail_closed_template(t
 
 
 def test_printer_bambu_physical_proof_apis_are_blocked_for_non_bambu_profile(tmp_path, monkeypatch) -> None:
-    manager = PrinterDeviceBridgeManager.from_devices_config(
-        {
-            "devices": {
-                "printer": {
-                    "mode": "test",
-                    "default_profile_id": "prusa_mk4s_lab_01",
-                    "connection_memory_path": str(tmp_path / "printer_fleet.json"),
-                    "profiles": {
-                        "prusa_mk4s_lab_01": {
-                            "provider": "prusa_mk4s",
-                            "connection_memory_path": str(tmp_path / "prusa_connection.json"),
-                            "enabled": True,
-                        },
-                        "bambulab_x2d_lab_01": {
-                            "provider": "bambulab_x2d",
-                            "connection_memory_path": str(tmp_path / "bambu_connection.json"),
-                            "enabled": True,
-                        },
-                    },
-                }
-            }
-        },
-        repo_root=tmp_path,
-    )
+    # The registry rejects unsupported protocols at configuration time.
+    # Use a foreign adapter at this boundary to exercise both route guards.
+    manager = PrinterDeviceBridgeManager.from_devices_config({}, repo_root=tmp_path)
+    profile = manager.config.default_profile
+    profile.protocol = "foreign"
+    profile.provider = "prusa_mk4s"
     monkeypatch.setattr(app_main, "_printer_bridge_manager", lambda: manager)
     proof_path = tmp_path / "must_not_be_written.json"
     client = TestClient(app)
@@ -563,8 +548,9 @@ def test_printer_bed_clear_uses_latest_camera_snapshot_evidence() -> None:
 
     assert "let lastCameraSnapshotPath" in script
     assert "lastCameraSnapshotPath = snapshotUrl || proxyUrl || lastCameraSnapshotPath;" in render_camera_body
-    assert "applyStartPublishBedClearGate(Boolean(blockingCode));" in render_bed_clear_body
-    assert "function applyStartPublishBedClearGate(blocked)" in script
+    assert "btnStartPublish" not in render_bed_clear_body
+    assert "bedClearBlocked" not in script and "applyStartPublishBedClearGate" not in script
+    assert "void refreshBedClearStatus();" in script
     assert "camera_snapshot_path: lastCameraSnapshotPath" in mark_bed_clear_body
 
 
@@ -577,7 +563,7 @@ def test_printer_status_api_redacts_connection_and_reports_gates() -> None:
     payload = response.json()
     assert payload["provider"] == "bambulab_x2d"
     assert payload["selected_printer"]["profile_id"] == "bambulab_x2d_lab_01"
-    assert any(item["provider"] == "prusa_mk4s" for item in payload["available_printers"])
+    assert any(item["profile_id"] == payload["selected_printer"]["profile_id"] for item in payload["available_printers"])
     assert payload["automatic_fallback"] is False
     assert payload["device_screen"]["schema"] == "printer_device_screen.v1"
     assert payload["device_screen"]["job"]["progress_percent"] is None
@@ -602,9 +588,9 @@ def test_printer_fleet_api_saves_explicit_active_profile_without_fallback(tmp_pa
                             "connection_memory_path": str(tmp_path / "bambu_connection.json"),
                             "enabled": True,
                         },
-                        "prusa_mk4s_lab_01": {
-                            "provider": "prusa_mk4s",
-                            "connection_memory_path": str(tmp_path / "prusa_connection.json"),
+                        "second_x2d": {
+                            "provider": "bambulab_x2d",
+                            "connection_memory_path": str(tmp_path / "second_connection.json"),
                             "enabled": True,
                         },
                     },
@@ -616,18 +602,18 @@ def test_printer_fleet_api_saves_explicit_active_profile_without_fallback(tmp_pa
     monkeypatch.setattr(app_main, "_printer_bridge_manager", lambda: manager)
     client = TestClient(app)
 
-    save_response = client.post("/api/printer/fleet", json={"profile_id": "prusa_mk4s_lab_01"})
+    save_response = client.post("/api/printer/fleet", json={"profile_id": "second_x2d"})
     assert save_response.status_code == 200
     saved = save_response.json()
     assert saved["ok"] is True
-    assert saved["active_profile_id"] == "prusa_mk4s_lab_01"
+    assert saved["active_profile_id"] == "second_x2d"
     assert saved["automatic_fallback"] is False
 
     status_response = client.get("/api/printer/status?mode=test")
     assert status_response.status_code == 200
     payload = status_response.json()
-    assert payload["provider"] == "prusa_mk4s"
-    assert payload["selected_printer"]["profile_id"] == "prusa_mk4s_lab_01"
+    assert payload["provider"] == "bambulab_x2d"
+    assert payload["selected_printer"]["profile_id"] == "second_x2d"
     assert payload["selected_printer"]["selection_reason"] == "fleet_memory_profile_id"
     assert payload["automatic_fallback"] is False
 
@@ -942,6 +928,8 @@ def test_printer_upload_path_probe_api_returns_redacted_candidate_results(tmp_pa
                     "profiles": {
                         "bambulab_x2d_lab_01": {
                             "provider": "bambulab_x2d",
+                            "verified": True,
+                            "station": "printer_left",
                             "connection_memory_path": str(tmp_path / "bambu_connection.json"),
                             "enabled": True,
                         }
@@ -977,6 +965,7 @@ def test_printer_upload_path_probe_api_returns_redacted_candidate_results(tmp_pa
         }
 
     manager.ftps_client.probe_upload_paths = fake_probe_upload_paths  # type: ignore[method-assign]
+    _ready_manual_printer(manager)
     monkeypatch.setattr(app_main, "_printer_bridge_manager", lambda: manager)
     client = TestClient(app)
 
@@ -1375,6 +1364,58 @@ def test_printer_start_publish_blocks_autoeject_without_camera_frame(tmp_path, m
     assert payload["camera_status"]["failure_code"] == "BAMBU_VIDEO_PORT_UNREACHABLE"
 
 
+def _publish_ack(kwargs):
+    command = kwargs["payload"]["print"]
+    return {
+        "ok": True, "status": "published", "tool": "printer.bambu.mqtt_publish",
+        "topic": kwargs["topic"], "will_publish": True, "published": True,
+        "published_at": datetime.now(UTC).isoformat(),
+        **{key: command[key] for key in ("command", "sequence_id", "url")},
+    }
+
+
+def _ready_manual_printer(manager):
+    def idle_report(**kwargs):
+        assert kwargs["force_refresh"]
+        return {"ok": True, "state_age_sec": 0,
+                "received_at": datetime.now(UTC).isoformat(),
+                "report": {"print": {"gcode_state": "IDLE", "print_error": 0}}}
+    manager.mqtt_client.read_monitor_snapshot = idle_report
+    manager.live_probe.probe_tls_port = lambda *args: {"ok": True}
+
+
+def _manual_printer_reports(manager, fake_prepare):
+    """Preserve the real reservation while supplying authenticated fixture data."""
+    def read(payload):
+        result = fake_prepare(payload)
+        screen = result["device_screen"]
+        if payload.get("post_publish_observation"):
+            assert payload["health_only"] and payload["force_mqtt_refresh"]
+            panel = screen["progress_panel"]
+            name = panel["subtask_name"]
+            state = panel["gcode_state"]
+            task = "new" if state == "RUNNING" else ""
+            screen["job"] = {"state": state, "name": name, "task_id": task}
+            result.update(
+                observation_only=True, observed_job_id=task, observed_job_state=state,
+                observed_job_file_name=name, device_error="0",
+                selected_printer={"profile_id": manager.config.default_profile.profile_id},
+                mqtt_snapshot={"ok": True, "state_age_sec": 0,
+                               "received_at": datetime.now(UTC).isoformat()},
+            )
+        else:
+            screen["job"] = {"state": "IDLE", "task_id": "", "name": ""}
+        return result
+
+    def read_monitor_snapshot(**kwargs):
+        assert kwargs["force_refresh"]
+        return {"ok": True, "state_age_sec": 0, "received_at": datetime.now(UTC).isoformat(),
+                "report": {"print": {"gcode_state": "IDLE", "print_error": 0}}}
+
+    manager.prepare = read
+    manager.mqtt_client.read_monitor_snapshot = read_monitor_snapshot
+
+
 def test_printer_start_publish_allows_autoeject_without_manual_operator_checklist(tmp_path, monkeypatch) -> None:
     manager = PrinterDeviceBridgeManager.from_devices_config(
         {
@@ -1386,6 +1427,8 @@ def test_printer_start_publish_allows_autoeject_without_manual_operator_checklis
                     "profiles": {
                         "bambulab_x2d_lab_01": {
                             "provider": "bambulab_x2d",
+                            "verified": True,
+                            "station": "printer_left",
                             "connection_memory_path": str(tmp_path / "bambu_connection.json"),
                             "enabled": True,
                         }
@@ -1412,7 +1455,7 @@ def test_printer_start_publish_allows_autoeject_without_manual_operator_checklis
                 "device_screen": {
                     "actions": {"can_start_print": False, "can_prepare_start_command": False},
                     "connection": {"mqtt": "connected", "transfer": "connected"},
-                    "progress_panel": {"gcode_state": "RUNNING"},
+                    "progress_panel": {"gcode_state": "RUNNING", "subtask_name": "specimen-autoeject"},
                 },
                 "preprint_gate": {"state": "running", "blockers": [], "checks": {}},
                 "operator_actions": [],
@@ -1452,18 +1495,11 @@ def test_printer_start_publish_allows_autoeject_without_manual_operator_checklis
 
     class FakeMqttClient:
         def publish_project_file_command(self, **kwargs) -> dict:
-            return {
-                "ok": True,
-                "status": "published",
-                "topic": kwargs.get("topic", ""),
-                "sequence_id": "seq-no-manual-checklist",
-                "published": True,
-                "will_publish": True,
-            }
+            return _publish_ack(kwargs)
 
-    manager.prepare = fake_prepare  # type: ignore[method-assign]
     manager.video_client.probe_live_view = fake_probe_live_view  # type: ignore[method-assign]
     manager.mqtt_client = FakeMqttClient()
+    _manual_printer_reports(manager, fake_prepare)
     monkeypatch.setattr(app_main, "_printer_bridge_manager", lambda: manager)
     client = TestClient(app)
 
@@ -1500,6 +1536,8 @@ def test_printer_start_publish_api_publishes_after_ready_gate_and_explicit_appro
                     "profiles": {
                         "bambulab_x2d_lab_01": {
                             "provider": "bambulab_x2d",
+                            "verified": True,
+                            "station": "printer_left",
                             "connection_memory_path": str(tmp_path / "bambu_connection.json"),
                             "enabled": True,
                         }
@@ -1566,17 +1604,10 @@ def test_printer_start_publish_api_publishes_after_ready_gate_and_explicit_appro
     class FakeMqttClient:
         def publish_project_file_command(self, **kwargs) -> dict:
             published.update(kwargs)
-            return {
-                "ok": True,
-                "status": "published",
-                "tool": "printer.bambu.mqtt_publish",
-                "topic": kwargs["topic"],
-                "will_publish": True,
-                "published": True,
-            }
+            return _publish_ack(kwargs)
 
-    manager.prepare = fake_prepare  # type: ignore[method-assign]
     manager.mqtt_client = FakeMqttClient()
+    _manual_printer_reports(manager, fake_prepare)
     monkeypatch.setattr(app_main, "_printer_bridge_manager", lambda: manager)
     client = TestClient(app)
 
@@ -1624,6 +1655,8 @@ def test_printer_start_publish_distinguishes_publish_ack_from_not_started_state(
                     "profiles": {
                         "bambulab_x2d_lab_01": {
                             "provider": "bambulab_x2d",
+                            "verified": True,
+                            "station": "printer_left",
                             "connection_memory_path": str(tmp_path / "bambu_connection.json"),
                             "enabled": True,
                         }
@@ -1682,18 +1715,12 @@ def test_printer_start_publish_distinguishes_publish_ack_from_not_started_state(
 
     class FakeMqttClient:
         def publish_project_file_command(self, **kwargs) -> dict:
-            return {
-                "ok": True,
-                "status": "published",
-                "tool": "printer.bambu.mqtt_publish",
-                "topic": kwargs["topic"],
-                "will_publish": True,
-                "published": True,
-            }
+            return _publish_ack(kwargs)
 
-    manager.prepare = fake_prepare  # type: ignore[method-assign]
     manager.mqtt_client = FakeMqttClient()
+    _manual_printer_reports(manager, fake_prepare)
     monkeypatch.setattr(app_main, "_printer_bridge_manager", lambda: manager)
+    monkeypatch.setattr("device_bridges.printer_fleet.job_receipt.time.sleep", lambda seconds: None)
     client = TestClient(app)
 
     response = client.post(
@@ -1727,6 +1754,8 @@ def test_printer_start_publish_locks_bed_clear_after_autoeject_publish_even_if_s
                     "profiles": {
                         "bambulab_x2d_lab_01": {
                             "provider": "bambulab_x2d",
+                            "verified": True,
+                            "station": "printer_left",
                             "connection_memory_path": str(tmp_path / "bambu_connection.json"),
                             "enabled": True,
                         }
@@ -1786,17 +1815,10 @@ def test_printer_start_publish_locks_bed_clear_after_autoeject_publish_even_if_s
 
     class FakeMqttClient:
         def publish_project_file_command(self, **kwargs) -> dict:
-            return {
-                "ok": True,
-                "status": "published",
-                "tool": "printer.bambu.mqtt_publish",
-                "topic": kwargs["topic"],
-                "will_publish": True,
-                "published": True,
-            }
+            return _publish_ack(kwargs)
 
-    manager.prepare = fake_prepare  # type: ignore[method-assign]
     manager.mqtt_client = FakeMqttClient()
+    _manual_printer_reports(manager, fake_prepare)
     monkeypatch.setattr(app_main, "_printer_bridge_manager", lambda: manager)
     monkeypatch.setattr(
         app_main,
@@ -1808,6 +1830,7 @@ def test_printer_start_publish_locks_bed_clear_after_autoeject_publish_even_if_s
             "blockers": [],
         },
     )
+    monkeypatch.setattr("device_bridges.printer_fleet.job_receipt.time.sleep", lambda seconds: None)
     client = TestClient(app)
 
     response = client.post(
@@ -1915,6 +1938,7 @@ def test_printer_spc_readiness_api_aggregates_real_bambu_gates_without_publishin
         {
             "runtime_mode": "live",
             "health_only": False,
+            "read_only_probe": True,
             "bambu_artifact_url": "http://192.168.50.10:18080/printer-artifacts/bambu/token/specimen.gcode.3mf",
             "subtask_name": "spc-readiness",
             "plate_id": 1,
@@ -2575,7 +2599,7 @@ def test_printer_profile_api_reports_saved_print_defaults() -> None:
     assert payload["profile"]["storage"] == "ftps"
     assert payload["profile"]["start_immediately_live"] is False
     assert isinstance(payload["profile"]["allow_ejection"], bool)
-    assert payload["profile_path"].endswith("memory/prusa_print_profile.json")
+    assert payload["profile_path"].endswith("memory/printer_profile.json")
     assert payload["connection_memory_path"].endswith("memory/bambu_connection.json")
     assert payload["slicer"]["executable_env"] == "BAMBU_STUDIO_EXECUTABLE"
     assert payload["slicer"]["executable_path"].endswith("install/bambustudio/bambu-studio-wrapper")
@@ -2608,7 +2632,7 @@ def test_printer_profile_api_uses_bambu_autoejection_config_not_profile_checkbox
     monkeypatch.setattr(app_main, "_printer_bridge_manager", lambda: manager)
     monkeypatch.setattr(
         app_main,
-        "load_prusa_print_profile",
+        "load_print_profile",
         lambda **kwargs: {
             "printer_model": "Bambu Lab X2D",
             "printer_profile": "bambulab_x2d_pla_0p4_nozzle",
@@ -3369,7 +3393,7 @@ def test_configured_bambu_autoejection_test_creates_provider_handoff_without_pru
         raise AssertionError("Bambu autoejection must not route to the Prusa bed-sweep workflow")
 
     monkeypatch.setattr(app_main, "_printer_bridge_manager", lambda: manager)
-    monkeypatch.setattr(app_main, "_printer_workflow", fail_if_prusa_workflow_is_used)
+    monkeypatch.setattr(app_main, "_printer_workflow", fail_if_prusa_workflow_is_used, raising=False)
     _save_ready_manipulation_consumer(tmp_path, monkeypatch)
     client = TestClient(app)
 
@@ -3459,6 +3483,8 @@ def test_live_native_bambu_standalone_autoejection_publishes_project_file_when_e
                     "profiles": {
                         "bambulab_x2d_lab_01": {
                             "provider": "bambulab_x2d",
+                            "verified": True,
+                            "station": "printer_left",
                             "connection_memory_path": str(tmp_path / "bambu_connection.json"),
                             "enabled": True,
                         }
@@ -3543,6 +3569,7 @@ def test_live_native_bambu_standalone_autoejection_publishes_project_file_when_e
 
     manager.prepare = fake_prepare  # type: ignore[method-assign]
     manager.video_status = fake_video_status  # type: ignore[method-assign]
+    _ready_manual_printer(manager)
     monkeypatch.setattr(app_main, "_printer_bridge_manager", lambda: manager)
     monkeypatch.setattr(app_main, "_probe_bambu_http_artifact_fetch", fake_fetch_probe)
     client = TestClient(app)
@@ -3601,6 +3628,8 @@ def test_live_native_bambu_standalone_autoejection_uses_project_file_artifact_wi
                     "profiles": {
                         "bambulab_x2d_lab_01": {
                             "provider": "bambulab_x2d",
+                            "verified": True,
+                            "station": "printer_left",
                             "connection_memory_path": str(tmp_path / "bambu_connection.json"),
                             "enabled": True,
                         }
@@ -3680,6 +3709,7 @@ def test_live_native_bambu_standalone_autoejection_uses_project_file_artifact_wi
 
     manager.prepare = fake_prepare  # type: ignore[method-assign]
     manager.video_status = fake_video_status  # type: ignore[method-assign]
+    _ready_manual_printer(manager)
     monkeypatch.setattr(app_main, "_printer_bridge_manager", lambda: manager)
     client = TestClient(app)
 
@@ -3833,7 +3863,7 @@ def test_printer_bambu_bed_clear_evidence_api_persists_operator_gate(tmp_path, m
     assert loaded["bed_clear"]["patched_artifact_sha256"] == "patched-sha"
 
 
-def test_printer_spc_readiness_blocks_when_bambu_bed_clear_is_required(tmp_path, monkeypatch) -> None:
+def test_printer_spc_readiness_keeps_unverified_bed_evidence_informational(tmp_path, monkeypatch) -> None:
     manager = PrinterDeviceBridgeManager.from_devices_config(
         {
             "devices": {
@@ -3911,13 +3941,14 @@ def test_printer_spc_readiness_blocks_when_bambu_bed_clear_is_required(tmp_path,
 
     assert response.status_code == 200
     payload = response.json()
-    assert payload["ready_for_live_print"] is False
-    assert payload["technical_ready_for_start"] is False
-    assert "BAMBU_POST_EJECT_BED_NOT_CLEAR" in payload["blockers"]
-    assert payload["bed_clear"]["blocking_code"] == "BAMBU_POST_EJECT_BED_NOT_CLEAR"
+    assert payload["ready_for_live_print"] is True
+    assert payload["technical_ready_for_start"] is True
+    assert payload["blockers"] == []
+    assert payload["bed_clear"]["bed_clear_verified"] is False
+    assert payload["bed_clear"]["required_for_start"] is False
     bed_clear_level = next(item for item in payload["readiness_levels"] if item["id"] == "bed_clear")
-    assert bed_clear_level["status"] == "blocked"
-    assert "BAMBU_POST_EJECT_BED_NOT_CLEAR" in bed_clear_level["blocking_codes"]
+    assert bed_clear_level["status"] == "info"
+    assert bed_clear_level["blocking_codes"] == []
 
 
 def test_printer_start_publish_locks_bed_clear_after_autoeject_artifact_success(tmp_path, monkeypatch) -> None:
@@ -3931,6 +3962,8 @@ def test_printer_start_publish_locks_bed_clear_after_autoeject_artifact_success(
                     "profiles": {
                         "bambulab_x2d_lab_01": {
                             "provider": "bambulab_x2d",
+                            "verified": True,
+                            "station": "printer_left",
                             "connection_memory_path": str(tmp_path / "bambu_connection.json"),
                             "enabled": True,
                         }
@@ -4001,7 +4034,7 @@ def test_printer_start_publish_locks_bed_clear_after_autoeject_artifact_success(
 
     class FakeMqttClient:
         def publish_project_file_command(self, **kwargs):
-            return {"ok": True, "sequence_id": "seq-test", "published": True, "topic": kwargs.get("topic")}
+            return _publish_ack(kwargs)
 
     def fake_probe_live_view(**_kwargs) -> dict:
         return {
@@ -4015,9 +4048,9 @@ def test_printer_start_publish_locks_bed_clear_after_autoeject_artifact_success(
             "blockers": [],
         }
 
-    manager.prepare = fake_prepare  # type: ignore[method-assign]
     manager.video_client.probe_live_view = fake_probe_live_view  # type: ignore[method-assign]
     manager.mqtt_client = FakeMqttClient()  # type: ignore[assignment]
+    _manual_printer_reports(manager, fake_prepare)
     export_root = tmp_path / "exports"
     monkeypatch.setattr(app_main, "BAMBU_HTTP_EXPORT_ROOT", export_root)
     export_path = export_root / "testtoken01" / "specimen.autoeject.gcode.3mf"
@@ -4072,7 +4105,7 @@ def test_printer_start_publish_locks_bed_clear_after_autoeject_artifact_success(
     assert payload["bed_clear"]["patched_artifact_path"] == str(export_path)
     assert payload["bed_clear"]["patched_artifact_sha256"] == patched_sha
     assert payload["bed_clear"]["manifest_path"] == str(manifest_path)
-    assert payload["bed_clear"]["publish_sequence_id"] == "seq-test"
+    assert payload["bed_clear"]["publish_sequence_id"] == payload["draft"]["payload"]["print"]["sequence_id"]
     assert payload["bed_clear"]["publish_topic"]
     assert payload["bed_clear"]["post_publish_status"] == "running"
     assert payload["bed_clear"]["camera_snapshot_path"].endswith(".jpg")
@@ -4085,7 +4118,7 @@ def test_printer_start_publish_locks_bed_clear_after_autoeject_artifact_success(
     assert loaded["bed_clear"]["patched_artifact_sha256"] == patched_sha
 
 
-def test_printer_start_gate_blocks_when_previous_bambu_bed_clear_is_unverified(tmp_path, monkeypatch) -> None:
+def test_printer_start_gate_allows_unverified_previous_bed_without_faking_clearance(tmp_path, monkeypatch) -> None:
     manager = PrinterDeviceBridgeManager.from_devices_config(
         {
             "devices": {
@@ -4161,6 +4194,7 @@ def test_printer_start_gate_blocks_when_previous_bambu_bed_clear_is_unverified(t
 
     assert response.status_code == 200
     payload = response.json()
-    assert payload["ready_to_publish"] is False
-    assert payload["bed_clear"]["blocking_code"] == "BAMBU_POST_EJECT_BED_NOT_CLEAR"
-    assert "BAMBU_POST_EJECT_BED_NOT_CLEAR" in payload["blockers"]
+    assert payload["ready_to_publish"] is True
+    assert payload["bed_clear"]["bed_clear_verified"] is False
+    assert payload["bed_clear"]["blocking_code"] == ""
+    assert payload["blockers"] == []

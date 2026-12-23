@@ -3,11 +3,18 @@
 from __future__ import annotations
 
 import json
+import re
 
 from fastapi.testclient import TestClient
 
 from app import main as app_main
 from app.main import app
+
+
+def _script_order(html):
+    # Ignore cache keys, count actual script imports only.
+    paths=re.findall(r'<script\b[^>]*\bsrc="([^"]+)"',html)
+    return [src.split("?",1)[0] for src in paths]
 
 
 def test_bo_surface_artifacts_do_not_replace_legacy_posterior_url(monkeypatch):
@@ -100,7 +107,9 @@ def test_bo_workspace_contains_manual_visual_and_json_authoring() -> None:
         "btn-objective-load-preset",
     ):
         assert f'id="{element_id}"' in html
-    assert html.index('<script src="/static/objective_builder.js"') < html.index('<script src="/static/bo.js"')
+    scripts = _script_order(html)
+    assert scripts.count("/static/bo.js")==1
+    assert scripts.index("/static/objective_builder.js") < scripts.index("/static/bo.js")
     assert "objective-function-body" not in html
 
     script = TestClient(app).get("/static/bo.js").text
@@ -132,8 +141,9 @@ def test_bo_workspace_contains_shared_live_visualization_cards() -> None:
     ):
         assert f'id="{element_id}"' in html
     assert html.index('/static/lhs_design_visualization.js') < html.index('/static/bo_visualization.js')
-    assert html.index('/static/bo_visualization.js') < html.rindex('<script src="/static/bo.js"')
-    assert '/static/bo_visualization.js?v=20260917-surface-1' in html
+    scripts = _script_order(html)
+    assert scripts.index("/static/bo_visualization.js") < scripts.index("/static/bo.js")
+    assert '/static/bo_visualization.js?v=20261222-observations' in html
     assert html.index('/static/bo_posterior_surface.js') < html.index('/static/bo_visualization.js')
     assert '/static/styles.css?v=' in html
 
@@ -449,3 +459,68 @@ def test_bo_run_endpoint_returns_recommendation() -> None:
         and event.get("payload", {}).get("artifact", {}).get("path") in artifact_paths
         for event in app_main.controller.recent_events()
     )
+
+
+def test_bo_workspace_leaves_prior_mode_and_approved_plan_intact(monkeypatch):
+    """The GUI defaults to TEST even when the previous plan was Live."""
+    from types import SimpleNamespace
+    from orchestrator.state import Mode, Stage
+
+    owner = app_main.controller
+    s = owner._state.model_copy(deep=True)
+    s.stage, s.mode = Stage.IDLE, Mode.LIVE
+    s.run_metadata = {"next_design_request": {"source": "previous"}, "bo_settings": {"budget": 21}}
+    monkeypatch.setattr(owner, "_state", s)
+    seen = []
+
+    async def propose(state, ctx, settings):
+        seen.append((state.mode, owner._state.mode, owner._planning_request_lock.locked()))
+        state.run_metadata["next_design_request"]["source"] = "preview"
+        state.run_metadata["bo_settings"]["budget"] = 8
+        return SimpleNamespace(success=True, summary="Standalone", data={})
+
+    async def events(**kw):
+        seen.append(kw["workspace"])
+
+    monkeypatch.setattr(owner._deps.agent_registry.get("bo_agent"), "run_with_settings", propose)
+    monkeypatch.setattr(owner, "emit_workspace_result", events)
+    reply = TestClient(app).post("/api/bo/run", json={"mode": "test"})
+    assert reply.status_code == 200 and reply.json()["ok"]
+    assert seen == [(Mode.TEST, Mode.LIVE, True), "bo"]
+    assert not owner._planning_request_lock.locked()
+    assert owner._state is s and s.mode == Mode.LIVE
+    assert s.run_metadata["next_design_request"]["source"] == "previous"
+    assert s.run_metadata["bo_settings"]["budget"] == 21
+
+
+def test_bo_workspace_cannot_apply_over_an_experiment(monkeypatch):
+    from types import SimpleNamespace
+    from orchestrator.state import Mode, Stage
+
+    owner = app_main.controller
+    s = owner._state.model_copy(deep=True)
+    s.stage, s.mode = Stage.DESIGN, Mode.LIVE
+    monkeypatch.setattr(owner, "_state", s)
+    calls = []
+
+    async def observe(*args, **kwargs):
+        calls.append("proposal")
+        return SimpleNamespace(success=True, summary="Standalone", data={})
+
+    monkeypatch.setattr(owner._deps.agent_registry.get("bo_agent"), "run_with_settings", observe)
+    monkeypatch.setattr(owner, "emit_workspace_result", observe)
+    client = TestClient(app)
+    before = s.model_dump()
+    for slot in ("_run_task", "_planning_handoff_task", "is_paused", "_admitting_execution"):
+        with monkeypatch.context() as patch:
+            if slot == "is_paused":
+                patch.setattr(s, slot, True)
+            elif slot == "_admitting_execution":
+                patch.setattr(owner, slot, True)
+            else:
+                patch.setattr(owner, slot, SimpleNamespace(done=lambda: False))
+            for route in ("run", "benchmark"):
+                response = client.post("/api/bo/" + route, json={"mode": "test"})
+                assert response.status_code == 409, (slot, route)
+    assert not calls and s.model_dump() == before
+    assert not owner._planning_request_lock.locked()

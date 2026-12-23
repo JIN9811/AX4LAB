@@ -4,6 +4,7 @@ from copy import deepcopy
 import json
 from agents.harness.owner_decision import NATIVE_INSTRUCTION, OwnerDecision
 import math
+import re
 from uuid import uuid4
 from agents.core.knowledge.context import mark_reference_delivered, mark_reference_excluded, record_reference_use
 from agents.core.knowledge.runtime_reference import build_execution_reference as build_reference_context
@@ -148,7 +149,13 @@ async def decide_orchestration(state, ctx, *, context: dict, handlers: dict) -> 
                                     'reason': 'short explanation',
                                     'evidence_refs': {'type': 'array', 'items': {'enum': sorted(evidence)}}},
             }
-            offered = prompt_packet["tools"]
+            offered = prompt_packet["tools"] = model.prompt_tools(prompt_packet["tools"])
+            if model.native and "prepare_handoff" in offered:
+                candidates = public_context.get("handoff_candidates")
+                if candidates:
+                    offered["prepare_handoff"] = {"candidate": list(candidates)}
+                else:
+                    del offered["prepare_handoff"]
             if projection := context.get('prompt_projection'):
                 if model.native:
                     prompt_packet = projection(prompt_packet, user_byte_limit=model.user_prompt_budget(offered, refs=evidence))
@@ -190,8 +197,11 @@ async def decide_orchestration(state, ctx, *, context: dict, handlers: dict) -> 
             continue
         except Exception as exc:
             result['reason'] = f'{type(exc).__name__}: {exc}'
-            if isinstance(exc, TimeoutError) and not result['trace']:
-                result['review_timeout'] = True
+            if not result['trace']:
+                if isinstance(exc, TimeoutError):
+                    result['review_timeout'] = True
+                elif isinstance(exc, (ConnectionError, json.JSONDecodeError)):
+                    result['review_transient'] = True
             return result
         result.update(selected)
         result['knowledge_delivery'] = record_reference_use(ctx, reference, selected['reason'])
@@ -228,31 +238,178 @@ async def decide_orchestration(state, ctx, *, context: dict, handlers: dict) -> 
     return result
 
 
+FEEDBACK_EDIT = "feedback_cycle.v1"
+_FEEDBACK_FINDINGS = frozenset({
+    "handoff_unreachable", "adaptive_feedback_unproven", "acquisition_cycle_unproven",
+    "guard_terminal_outcome", "guard_decision_missing", "phase_signals_missing",
+    "phase_handoff_shadowed", "phase_guard_shadowed",
+})
+
+
+def feedback_review_codes(draft):
+    """Offer a control-flow edit only for an adaptive, compiled proposal with a corresponding review finding."""
+    record = draft.get("inverse_design") or {}
+    graph = draft.get("authored_graph") or {}
+    if (draft.get("kind") != "plan" or graph.get("schema_version") != "agent_route_preview.v1"
+            or graph.get("execution_enabled") is not False or (record.get("design_basis") or {}).get("sampling_mode") != "adaptive"):
+        return []
+    findings = [*(record.get("structured_review") or {}).get("findings", ()), *draft.get("branch_review_findings", ())]
+    return sorted({row["code"] for row in findings if row.get("code") in _FEEDBACK_FINDINGS})
+
+
+def _uses_active_workflow(message, graph_id, *, supplied_reply=False):
+    """An explicit plan on the applied graph is not a request to author its connections."""
+    from experiments.specimen_source import empty_bed_request
+    target = r"경로|그래프|연결|루프|워크플로우?|route|graph|connections|workflow"
+    if graph_id:
+        target += "|" + re.escape(graph_id)
+    if re.search(rf"(?:{target})(?:을|를)?\s*(?:새로\s*)?(?:설계|수정|변경|복사)|"
+                 rf"\b(?:design|edit|copy|modify|redesign|rewire|create)\b.{{0,35}}\b(?:{target})\b", message, re.I):
+        return False
+    if not supplied_reply and empty_bed_request(message):
+        return not re.search(rf"(?:새(?:로운)?|별도(?:의)?)\s*(?:실험\s*)?(?:{target})|"
+                             rf"\bnew\s+(?:experiment(?:al)?\s+)?(?:{target})\b", message, re.I)
+    if not re.search(r"계획|\bplan(?:ning)?\b", message, re.I):
+        return False
+    return bool(re.search(r"(?:기존|기본|현재|적용된|우리)\s*(?:AX4LAB\s*)?(?:실험\s*)?(?:워크플로우?|그래프|경로|루프)|"
+                          r"\b(?:existing|default|active|current|installed)\s+(?:experiment(?:al)?\s+)?(?:workflow|graph|route)\b",
+                          message, re.I)
+                or graph_id and re.search(rf"(?<![a-z0-9_]){re.escape(graph_id)}(?![a-z0-9_])", message, re.I))
+
+
+def _review_question(message):
+    """Only a readback about the still-pending experiment, never an edit or a new run."""
+    if re.search(r"변경|수정|추가|바꿔|새로|지난|이전|다른\s*실험|첨부|기록|재설계|"
+                 r"\b(?:edit|start|change|new|previous|earlier|other|results?|attachment|history)\b", message, re.I):
+        return False
+    subject = r"시편|두께|형상|순서|재료|치수|변위|하중|수량|병렬|프린터|계획|조건|LHS|\bBO\b|" \
+              r"\b(?:specimens?|thickness|shape|order|material|count|plan|parameters?|printers?)\b"
+    question = r"알려|몇\s*(?:개|번|대)|어떤|얼마|정리해|보여|설명|[?？]|\b(?:what|how many|list|describe|show|tell me)\b"
+    return bool(re.search(subject, message, re.I) and re.search(question, message, re.I))
+
+
+def _intake_review(pending):
+    """Routing needs the question and agreed fields, never full geometry or event payloads."""
+    request = pending.get("request") or {}
+    agreed = request.get("agreed_inputs") or {}
+    brief = {k:v for k,v in agreed.items() if k != "specimen_series" and len(str(v)) <= 500}
+    if isinstance(agreed.get("specimen_series"), list):
+        brief["ordered_specimen_count"] = len(agreed["specimen_series"])
+    return {**{k:pending[k] for k in ("kind","purpose","pending_id","description") if k in pending},
+            "request": {"agreed_inputs": brief}}
+
+
 async def classify_chat_request(state, ctx, *, message: str, pending_id: str | None = None,
                                 context: dict | None = None) -> dict:
     """Semantic intake only; never performs actions or grants unbound approval."""
     context = context or {}
     unclear = {'intent': 'unclear', 'reason': 'Unable to establish a scoped request', 'pending_id': None}
     intents = ["question", "change_setup", "start_run", "confirm_pending", "out_of_scope", "unclear"]
+    request_context = context.get("request", {})
+    pending = request_context.get("pending_request") or {}
+    in_review = (pending.get("kind") == "conversation" and
+                 pending.get("purpose") in {"provide_inputs", "run_review"})
+    request = pending.get("request") or {}
+    supplied_review = (in_review and pending.get("purpose") == "run_review"
+                       and bool(pending_id) and pending.get("pending_id") == pending_id
+                       and request.get("agreed_inputs", {}).get("existing_specimen") is True
+                       and request.get("review", {}).get("settings", {}).get("existing_specimen") is True)
+    if in_review:
+        request_context = {**request_context, "pending_request": _intake_review(pending)}
+    previous = request.get("draft") or {}
+    editing = bool(context.get("route_design") and pending.get("purpose") == "route_design"
+                   and (previous.get("inverse_design") or {}).get("program"))
+    feedback_issues = feedback_review_codes(previous) if editing else []
     # Missing or excluded evidence must reach the same explicit hold as stale evidence.
     intents.append("evidence_question")
     if context.get("route_design"):
-        intents.append("design_experiment_route")
+        if editing:
+            intents.extend(("revise_route_draft", "new_route_draft"))
+            # Classification needs the identity of the review, not its prior provider receipts or graph program.
+            independent = (previous.get("inverse_design") or {}).get("input_contract_version") == 5
+            fields = ("kind", "revision", "digest", "summary") if independent else ("kind", "revision", "digest")
+            review = {key: previous[key] for key in fields if key in previous}
+            clarification = pending["request"].get("edit_question") or {}
+            if clarification:
+                # A short acceptance can select the agent's proposal, but cannot release work.
+                intents = [intent for intent in intents if intent not in {"start_run", "confirm_pending", "change_setup"}]
+            request_context = {**request_context, "pending_request": {
+                **{key: pending[key] for key in ("kind", "purpose", "pending_id") if key in pending},
+                "request": {"draft": review, **({"edit_question": clarification["question"]}
+                                                if independent and clarification.get("parent_digest") == previous.get("digest") else {})}}}
+        else:
+            intents.extend(("infer_experiment_route", "design_experiment_route"))
+            if not pending or (pending.get("kind") == "conversation" and pending.get("purpose") != "route_design"):
+                intents.append("plan_active_workflow")
+            if pending.get("purpose") == "route_design":
+                # A clarification needs only the displayed question. Stored provider receipts and comparisons are private to review.
+                brief = {key: previous[key] for key in ("kind", "revision") if key in previous}
+                if (previous.get("inverse_design") or {}).get("input_contract_version") == 5:
+                    brief["summary"] = previous.get("summary", "")
+                request_context = {**request_context, "pending_request": {"purpose": "route_design",
+                                   "pending_id": pending_id, "request": {"draft": brief}}}
         if (context.get("request", {}).get("pending_request") or {}).get("purpose") == "route_design":
             intents.append("discard_route_draft")
+    bound_intents = "confirm_pending, revise_route_draft or new_route_draft" if editing else "confirm_pending"
+    if "confirm_pending" not in intents:
+        bound_intents = "revise_route_draft or new_route_draft"
     if context.get("planning_questions"):
         intents.append("planning_question")
+    if context.get("runtime_note") and not pending and not pending_id:
+        intents.append("runtime_note")
     if context.get("research_advice"):
         intents.extend(("research_advice", "revise_research_advice", "measurement_preference"))
     if context.get("campaign_objective"):
         intents.append("research_objective")
+    if context.get("route_design"):
+        planning_intent = ("revise_route_draft for this review or new_route_draft for a separate design"
+                           if editing else "infer_experiment_route")
+        planning_rule = (f"Designing an experiment, asking the operator for missing requirements, and "
+                         f"answering the designer's question select {planning_intent}. "
+                         "Use start_run only for a positive request to start a run or an established scenario command. ")
+        if "plan_active_workflow" in intents:
+            planning_rule += (
+                "Exception: planning with the existing/default workflow or active_graph_id as-is is "
+                "plan_active_workflow. '현재 실험 경로로', '우리 AX4LAB 경로 그대로' and 'using the current experiment workflow' "
+                "select this intent. A request to lower the bed without printing (미출력 하강) "
+                "uses that workflow for a supplied specimen. Keep this intent for a specified sequence, an existing "
+                "specimen, or says not to execute. Preserve all graph owners. This is setup review only, "
+                "not graph design, execution, or confirmation. A request to change connections is different. ")
+            if supplied_review:
+                planning_rule += (
+                    "The reviewed specimen already uses this no-print route. Naming the same route in a reply "
+                    "does not request a new plan. Use confirm_pending only for explicit consent to this exact "
+                    "review, change_setup for edits, and planning_question for readback. ")
+    else:
+        planning_rule = "Natural requests to begin research planning are start_run; this is not execution approval. "
     try:
         response = await ctx.complete('orchestrator_plan', json.dumps({
             'operation': 'classify_chat_request', 'message': message,
+            **({"runtime_note": "A run is active. Use runtime_note only for an explicit request to pass "
+                 "a note or analysis preference to the next orchestrator review on this specimen. "
+                 "A question, setting edit, approval, start, stop or device command is not a note. "
+                 "A note is advisory evidence only, never an instruction to dispatch or change parameters."}
+               if "runtime_note" in intents else {}),
             'pending_id': pending_id, 'run_id': state.run_id,
-            'context': context.get('request', {}),
-            **({"route_design_policy": "Use design_experiment_route when asked to design the experiment path, compose steps from available equipment, revise a route in natural language or replan when conditions change. A normal question about a route is planning_question. An explicit request to design a route takes precedence over generic start_run. For pending route_design, confirm_pending reviews only that draft, never execution. Use discard_route_draft only for an explicit request to discard this route proposal."}
-               if context.get("route_design") else {}),
+            'context': request_context,
+            **({"route_design_policy":
+                "Use revise_route_draft for an explicit request to change or extend this experiment plan, "
+                "including redesigning its full route from current device contracts. Use new_route_draft only "
+                "when the operator requests a separate experiment from scratch. Echo the supplied pending_id "
+                "for either. A preference, value or short option selection answering the displayed proposal "
+                "is a design input. Interpret it in the context of the agent's actual question. "
+                "If it could select several options, ask for clarification through revise_route_draft. "
+                "An informational question remains planning_question. If it is unclear whether "
+                "to revise or replace this plan, use unclear. confirm_pending only reviews the exact draft. "
+                "None of these intents authorize physical execution."} if editing else
+                ({"route_design_policy":
+                    "A conversation about inputs to the applied experiment is pending. "
+                    "Requests to read back quantities, dimensions, parameters or the order of specimens are "
+                    "planning_question. Edits or supplied values for this conversation are change_setup. "
+                    "Confirmation applies only to the displayed pending_id. Infer a new route only on an "
+                    "explicit request for a different experiment. This is not a route draft."} if in_review else
+                {"route_design_policy": "An answer to the current experimental route clarification (even a short value and unit) continues the design via infer_experiment_route. An unrelated informational question stays a question. A clarification answer never approves or starts work. Choose infer_experiment_route for designing an experiment from a goal, recreating a previous study from its conditions, selecting steps from available equipment, revising the scientific goal, or replanning after conditions change. Use design_experiment_route only for an explicit request to edit or copy the connections of a named installed template. Mentioning a previous study does not ask to copy its graph. A normal question about a route is planning_question. An explicit request to design a route takes precedence over generic start_run. For pending route_design, confirm_pending reviews only that draft, never execution. Use discard_route_draft only for an explicit request to discard this route proposal."}
+               if context.get("route_design") else {})),
             'command_contract': {
                 'scenario_start': ['테스트 모드', '테스트 모드, 가상 브릿지',
                                    '테스트 모드, 실제 프린터', '테스트 모드, 설치 프린터',
@@ -263,12 +420,16 @@ async def classify_chat_request(state, ctx, *, message: str, pending_id: str | N
                            'to be supplied with a test command; scenario generation supplies it. Bare test '
                            'mode still leaves printer selection to admission. An explicit 실험 수행 also '
                            'means start_run; admission collects missing inputs before execution. '
-                           'Natural requests to begin research planning are start_run; this is not execution approval. When replying to a '
+                           + planning_rule + 'When replying to a '
                            'current printer-selection pending request, classify its selected option as '
                            'confirm_pending with that server pending_id instead of starting another run. '
                            'This contract does not override questions, negations, quotations, hypotheticals, '
                            'or requests only to edit saved settings. Classification never grants hardware '
                            'approval and never substitutes for completion evidence.',
+                'virtual_scenario': 'A positive Test Mode command explicitly selecting 가상 브릿지 (virtual bridge) '
+                    'can also specify a total, initial LHS points, subsequent BO and specimen dimensions. '
+                    'Classify it as start_run. The human supplies the counts. Negative precedence still applies. '
+                    'This never authorizes a physical device.',
                 'negative_precedence': 'Evaluate the WHOLE message before matching a start example. '
                     '"테스트 모드, 실제 프린터 실행하지 마" negates that test run: unclear, NOT start_run. '
                     'Never reinterpret a negated physical test as permission to start a virtual test. '
@@ -279,12 +440,12 @@ async def classify_chat_request(state, ctx, *, message: str, pending_id: str | N
             **({'question_routing': 'Use planning_question only for a question about which registered experiments can be '
                 'planned or about the particular setup or route under discussion. Use question for general knowledge, '
                 'agent roles, system status and source or memory questions, including while a plan is waiting. '
-                'An explicit request to begin planning is start_run. Neither type of question consents to anything.'}
+                + planning_rule + 'Neither type of question consents to anything.'}
                if context.get('planning_questions') else {}),
             'policy': 'Classify semantics, not keyword substrings. Questions, negations, quoted commands '
                       'and hypothetical examples never authorize execution. An arbitrary yes/approval '
                       'without a server pending_id is unclear. pending_id MUST be null for every '
-                      'intent except confirm_pending, even when asking about a pending task. '
+                      f'intent except {bound_intents}, even when asking about a pending task. '
                       'A conditional pending request is not ordinary approval: confirm_pending requires '
                       'the operator to explicitly request its described action. If fresh observation is '
                       'required, generic yes/continue is unclear; only an explicit fresh observation '
@@ -296,20 +457,56 @@ async def classify_chat_request(state, ctx, *, message: str, pending_id: str | N
                       'a request to plan a DIFFERENT experiment is start_run, never execution consent for the old review. '
                       'Use evidence_question for a follow-up about a prior attachment, including when the evidence is unavailable. General system questions remain question. Both preserve the pending request. '
                       'Do not extract execution arguments.',
+            **({"feedback_edit": {"contract": FEEDBACK_EDIT, "current_findings": feedback_issues,
+                 "use": "Select this contract only to redesign how a scientific observation feeds another trial "
+                        "or how the campaign decides to continue or stop. A local device handoff, phase signal, "
+                        "sample exchange or recovery within one trial uses ordinary revise_route_draft without "
+                        "edit_contract. An open finding about the campaign does not expand the user's request. Questions, approvals, "
+                        "or a new experiment do not select this edit contract."}} if feedback_issues else {}),
+            'intent_value_type': 'Return one intent string selected from response_schema.intent.',
             'response_schema': {'intent': intents,
+                                **({"edit_contract": "optional: feedback_cycle.v1 to change the scientific loop between trials, otherwise omit or null"}
+                                   if feedback_issues else {}),
                                 'reason': 'short explanation', 'pending_id': 'server pending ID or null'},
         }, ensure_ascii=False), timeout_s=context.get('settings', {}).get('timeout_s'),
             **({'reference_check': context['reference_check']} if context.get('reference_check') else {}))
         value = _json_response(response.text)
-        if not isinstance(value, dict) or set(value) != {'intent', 'reason', 'pending_id'}:
+        keys = {'intent', 'reason', 'pending_id'}
+        if feedback_issues and isinstance(value, dict) and value.get('edit_contract') is None:
+            value.pop('edit_contract', None)
+        if isinstance(value, dict) and 'edit_contract' in value:
+            if (not feedback_issues or value.get('edit_contract') != FEEDBACK_EDIT
+                    or value.get('intent') != 'revise_route_draft'):
+                return unclear
+            keys.add('edit_contract')
+        if not isinstance(value, dict) or set(value) != keys:
             return unclear
         if value['intent'] not in intents or not _text(value['reason']):
             return unclear
         if value['intent'] == 'confirm_pending':
             if not _text(pending_id) or value['pending_id'] != pending_id:
                 return unclear
+        elif value['intent'] in ('revise_route_draft', 'new_route_draft'):
+            if not editing or pending_id is None or value['pending_id'] != pending_id:
+                return unclear
         elif value['pending_id'] is not None:
             return unclear
+        if (in_review and "planning_question" in intents and _review_question(message)
+                and value["intent"] in {"infer_experiment_route", "design_experiment_route",
+                                        "change_setup", "start_run", "confirm_pending", "question"}):
+            return {"intent": "planning_question", "pending_id": None,
+                    "reason": "Read back the pending conditions without changing the plan."}
+        # The source alone is not a new plan when the provider has already
+        # identified an explicit response to this exact supplied review.
+        # Never promote any other intent to confirmation.
+        from experiments.specimen_source import separate_request
+        supplied_reply = (supplied_review and value["intent"] == "confirm_pending"
+                          and not separate_request(message))
+        if ("plan_active_workflow" in intents
+                and value["intent"] in {"infer_experiment_route", "design_experiment_route", "start_run", "confirm_pending"}
+                and _uses_active_workflow(message, request_context.get("active_graph_id"), supplied_reply=supplied_reply)):
+            return {"intent": "plan_active_workflow", "pending_id": None,
+                    "reason": "Review conditions on the applied workflow without starting it."}
         return value
     except Exception:
         return unclear

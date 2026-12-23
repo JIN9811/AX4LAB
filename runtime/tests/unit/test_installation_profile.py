@@ -66,6 +66,19 @@ def test_profile_slicer_executable_retains_alias(tmp_path, field):
     assert getattr(profile.resources.slicer, field) == str(alias)
 
 
+def test_two_slicer_profiles_do_not_override_each_other_or_reselect_the_printer(tmp_path):
+    selected = _write_profile(tmp_path / "profile.json", {"slicer": {
+        "prusa_slicer_executable": "profiles/prusa", "bambu_studio_executable": "profiles/bambu"}})
+    profile = load_installation_profile(_paths(tmp_path), environ={"ATR_INSTALL_PROFILE": str(selected)})
+    current = {"devices": {"devices": {"printer": {"provider": "bambu_x2d"}}}}
+    bundle = apply_installation_profile(current, profile)
+    printer = bundle["devices"]["devices"]["printer"]
+    assert printer["provider"] == "bambu_x2d"
+    assert printer["slicer"]["executable_path"] == str(tmp_path / "profiles/prusa")
+    assert printer["bambu"]["slicer"]["executable_path"] == str(tmp_path / "profiles/bambu")
+    assert current["devices"]["devices"]["printer"] == {"provider": "bambu_x2d"}
+
+
 def test_missing_explicit_profile_is_an_error(tmp_path: Path) -> None:
     paths = _paths(tmp_path)
     missing = tmp_path / "missing profile.json"

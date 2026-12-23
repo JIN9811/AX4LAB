@@ -79,11 +79,20 @@ def test_installed_discovery_and_vision_package_membership():
     assert bridges["camera_vision"]["root"] == "device_bridges/camera_vision"
 
 
-def test_camera_vision_default_utm_checkout_uses_current_home():
-    from device_bridges.camera_vision.utm_runtime_bridge import DEFAULT_UTM_REPO
+def test_camera_vision_uses_configured_installation_not_home(tmp_path: Path):
+    from device_bridges.camera_vision.utm_runtime_bridge import DEFAULT_UTM_REPO, UTMRuntimeConfig
     from device_bridges.camera_vision.specimen_pose_tracker import SpecimenPoseTrackerConfig
 
-    assert DEFAULT_UTM_REPO == Path.home() / "external_repos" / "UTM"
-    expected_rsusb = str(Path.home() / "librealsense-rsusb" / "build-rsusb-system" / "Release")
-    assert SpecimenPoseTrackerConfig().rsusb_pythonpath == expected_rsusb
-    assert SpecimenPoseTrackerConfig().rsusb_library_path == expected_rsusb
+    assert DEFAULT_UTM_REPO is None
+    assert SpecimenPoseTrackerConfig().rsusb_pythonpath == ""
+    assert SpecimenPoseTrackerConfig().rsusb_library_path == ""
+    devices = {
+        "utm_vision_runtime": {"workspace_root": "external/utm"},
+        "specimen_pose_tracker": {"rsusb_pythonpath": "rsusb/python", "rsusb_library_path": "rsusb/lib"},
+    }
+    vision = UTMRuntimeConfig.from_devices_config(devices, repo_root=tmp_path)
+    tracker = SpecimenPoseTrackerConfig.from_devices_config(devices, repo_root=tmp_path)
+    assert vision.workspace_root == tmp_path / "external/utm"
+    assert vision.script_path == tmp_path / "external/utm/scripts/start_utm_vision_stack.sh"
+    assert tracker.rsusb_pythonpath == str(tmp_path / "rsusb/python")
+    assert tracker.rsusb_library_path == str(tmp_path / "rsusb/lib")

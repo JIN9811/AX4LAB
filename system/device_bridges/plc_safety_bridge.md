@@ -18,6 +18,8 @@ source_of_truth:
   - runtime/utils/plc_safety_state.py
   - runtime/utils/plc_bridge_service.py
   - runtime/app/controller.py
+  - runtime/app/routes/plc.py
+  - runtime/app/control/safety.py
   - runtime/app/main.py
   - runtime/web/templates/plc.html
   - runtime/web/static/plc.js
@@ -168,13 +170,11 @@ without another physical write.
 
 ### GUI Screen Reference
 
-![PLC Safety Bridge: connection, registers, safety state and transport health](../../docs/gui/assets/screenshots/2026-09-29/plc.png)
+![PLC Safety Bridge offline with monitoring stopped](../../docs/gui/assets/screenshots/2026-12-22/plc.png)
 
-*PLC Safety Bridge: connection, registers, safety state and transport health.*
+The example is **offline** with monitoring stopped. It cannot establish transport health or current safety input values. For a real run, check the transport timestamp, decoded inputs, active latches and actual workcell together. Follow the [hardware alert procedure](../../docs/gui/hardware_alert_lifecycle.md) when an owner reports a fault. Keep an unresolved physical action under review even after communication returns.
 
-Read the transport freshness together with decoded register state. The captured ONLINE state is time-specific, not blanket authorization to operate equipment.
-Captured on 2026-09-29 at 1920 × 1080; private values are redacted.
-See the [GUI structure guide](../runtime/gui/visual_structure.md) for navigation and capture conditions.
+Captured on 22 December 2026 at 1920 × 1080 in an isolated workspace. See the [GUI structure guide](../runtime/gui/visual_structure.md) for navigation and capture conditions.
 
 
 | Method | Route | Operator purpose |

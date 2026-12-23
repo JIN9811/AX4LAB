@@ -190,3 +190,95 @@ test('dock tabs switch panel visibility and ARIA selection without invoking runt
   assert.equal(panels[0].hidden, false);
   assert.equal(panels[1].hidden, true);
 });
+
+function progressHarness() {
+  const ctx = harness();
+  ctx.AX4LABLiveCards = require('../../web/static/live_cards.js');
+  ctx.liveHumanizeStatus = value => value;
+  for (const name of ['liveRunTopbarLabel','eventStatusForAgent','specimenExecutionDisplayState','manipulationExecutionDisplayState']) {
+    const start = source.indexOf('function '+name+'(');
+    vm.runInContext(source.slice(start, source.indexOf('\n}',start)+2),ctx);
+  }
+  return ctx;
+}
+
+test('Design and independent RS preparation paint concurrently without assuming a transfer or a run task', () => {
+  const ctx=progressHarness();
+  const state={run_id:'r',loop_count:0,stage:'design',mode:'live',agent_status:{
+    design_agent:{run_id:'r',loop_id:0,state:'running'}},rs_workcell:{task_id:'left',phase:'checking',specimen:null}};
+  const session={is_running:false,is_planning_busy:true,state};
+  for (const phase of ['checking','reviewing','starting_planning','synchronizing','ready','blocked']) {
+    state.rs_workcell.phase=phase;
+    const before=JSON.stringify(session);
+    const info=ctx.AX4LABLiveCards.activity(session);
+    assert.equal(info.runningAgent,'design');
+    assert.equal(ctx.liveDockSummary(session).current,'Design · RS '+phase.replaceAll('_',' '));
+    assert.equal(ctx.liveDockSummary(session).phase,'Running');
+    assert.equal(ctx.liveRunTopbarLabel('r','Live',false,info.phase),'Live running');
+    assert.equal(ctx.eventStatusForAgent('design',state,info.runningAgent==='design'),'running');
+    assert.equal(ctx.eventStatusForAgent('manipulation',state,false),'idle');
+    assert.equal(JSON.stringify(session),before);
+  }
+  state.agent_status.design_agent.loop_id=4;
+  assert.equal(ctx.AX4LABLiveCards.activity(session).runningAgent,'');
+  state.stage='specimen';
+  assert.equal(ctx.AX4LABLiveCards.activity(session).prep,'');
+  state.current_experiment_spec={specimen_id:'s'};
+  state.rs_workcell.specimen='s';
+  state.rs_workcell.phase='starting_planning';
+  assert.equal(ctx.liveDockSummary(session).phase,'Preparing');
+  state.rs_workcell.phase='ready';
+  assert.equal(ctx.liveDockSummary(session).phase,'Handoff');
+  session.is_planning_busy=false;
+  assert.equal(ctx.liveDockSummary(session).phase,'Idle');
+  state.stage='complete';
+  assert.equal(ctx.AX4LABLiveCards.activity(session),null);
+  assert.equal(ctx.AX4LABLiveCards.activity({is_planning_busy:true,state:{run_id:'draft',stage:'idle'}}),null);
+});
+
+test('the scoped lowered-bed wait and a requested task observation are distinct from Vision inspection',()=>{
+  const ctx=progressHarness();
+  Object.assign(ctx,{window:{},liveSelectedAgent:'orchestrator',liveVisionSpecimenRetryCheckpoints:new Set(),
+    renderDashboardCard:(title,body)=>title+body,renderAgentSpecializedDashboardSections:()=>''});
+  for (const name of ['renderLiveDashboardReportSections','renderVisionSpecimenIntervention']) {
+    const start = source.indexOf('function '+name+'(');
+    vm.runInContext(source.slice(start,source.indexOf('\n}',start)+2),ctx);
+  }
+  const record={schema:'vision_operator_intervention.v1',checkpoint:'existing_specimen',reason:'manual_placement_required',
+    status:'waiting_for_specimen',placement_id:'p',run_id:'r',experiment_id:'e',loop_id:0,specimen_id:'s',
+    task_id:'printer-scale-utm-left',revision:13,station:'printer_left',printer_profile_id:'425',camera_key:'wrist'};
+  const state={mode:'live',stage:'vision',run_id:'r',experiment_id:'e',loop_count:0,is_paused:true,
+    current_experiment_spec:{specimen_id:'s'},run_metadata:{vision_operator_intervention:record},
+    rs_workcell:{specimen:'s',task_id:record.task_id,revision:13,station:record.station,printer:'425',camera:'wrist',phase:'ready'}};
+  const session={is_running:false,is_planning_busy:false,state};
+  const cards=()=>ctx.renderLiveDashboardReportSections(session,{state});
+  const button=/data-vision-specimen-retry="existing_specimen"/;
+  assert.match(cards(),button);
+  const before=JSON.stringify(session);
+  assert.equal(ctx.liveContractStageLabel(state),'Awaiting placement');
+  assert.equal(ctx.liveDockSummary(session).current,'Awaiting placement');
+  assert.equal(ctx.AX4LABLiveCards.activity(session).label,'Awaiting placement');
+  assert.equal(JSON.stringify(session),before);
+  for(const stale of [{run_id:'other'},{experiment_id:'other'},{loop_id:1},{specimen_id:'other'},{revision:14},
+      {task_id:'right'},{station:'printer_right'},{printer_profile_id:'450'},{camera_key:'other'},{reason:'unknown'},
+      {placement_id:''},{status:'resolved'},{checkpoint:'utm_post_place'}]){
+    state.run_metadata.vision_operator_intervention={...record,...stale};
+    assert.equal(ctx.liveContractStageLabel(state),'vision');
+    assert.doesNotMatch(cards(),button,JSON.stringify(stale));
+  }
+  state.run_metadata.vision_operator_intervention=record;
+  const scoped=state.rs_workcell;
+  delete state.rs_workcell;
+  assert.match(cards(),button,'an issued legacy wait remains available before the workcell projection loads');
+  state.rs_workcell=scoped;
+  state.run_metadata.vision_operator_intervention={...record,status:'resolved'};
+  state.is_paused=false;
+  state.rs_workcell.observation='requested';
+  assert.equal(ctx.liveContractStageLabel(state),'Awaiting task observation');
+  assert.equal(ctx.liveDockSummary(session).current,'Awaiting task observation');
+  assert.doesNotMatch(cards(),button);
+  delete state.run_metadata.vision_operator_intervention;
+  assert.doesNotMatch(cards(),/Hands clear|Confirm specimen placement|Awaiting placement|data-vision-specimen-retry/);
+  state.rs_workcell.observation='executed';
+  assert.equal(ctx.liveContractStageLabel(state),'vision');
+});

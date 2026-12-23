@@ -183,8 +183,11 @@ def test_review_reuses_live_template_with_archive_transport_and_csp():
     assert '/static/planning.js' in html
     assert 'if (!window.AX4LABReplay) setInterval' in Path('web/static/planning.js').read_text()
     main = Path("web/static/app.js").read_text()
-    replay = main[main.index('if (selectedMode === "replay")'):]
-    assert replay.index("return;") < replay.index('postJson("/api/run/start"')
+    start = main[main.index('btnStart.addEventListener("click"'):]
+    assert start.index('if (mode === "replay") return window.AX4LABRunReviewPicker.open()') < start.index('runCommand(btnStart, "/api/run/start"')
+    picker = Path("web/static/run_review_picker.js").read_text()
+    assert 'window.open(`/replay?run_id=' in picker and "/api/run/" not in picker
+    assert 'id="replay-results"' in html and 'run_outcomes.js' in html
 
 
 def test_broken_sink_preserves_existing_broadcast():
@@ -197,3 +200,16 @@ def test_broken_sink_preserves_existing_broadcast():
     original = {"event_type":"example", "payload":{}}
     asyncio.run(MainController._broadcast_event(controller, original))
     assert delivered == [original]
+
+
+def test_finished_run_includes_clearance_identity_for_the_last_loop(recorder):
+    item = event(cycle=1)
+    identity = {"run_id": "new-run", "loop_id": 0, "specimen_id": "cube"}
+    item["state"].update(stage="complete", run_metadata={
+        "utm_clear_execution": dict(identity, state="done", success=True),
+        "utm_verifications": dict(identity, verification_2={"status": "clear", "confirmed": True}),
+    })
+    recorder.record(item)
+    metadata = read_point(recorder)["state"]["run_metadata"]
+    assert metadata["utm_clear_execution"]["loop_id"] == 0
+    assert metadata["utm_verifications"]["verification_2"]["status"] == "clear"

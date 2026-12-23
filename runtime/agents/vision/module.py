@@ -2,11 +2,13 @@
 import json
 from pathlib import Path
 
-from agents.module_contract import AgentModule
+from agents.module_contract import AgentModule, OwnerContract
 from agents.vision.agent import VisionAgent
 from agents.vision.presentation import REPORT_PROFILE, project_vision_report
 
 VISION_MODULE = AgentModule(
+    owner=OwnerContract(metadata=("specimen_result", "vision_operator_intervention"),
+                        state_fields=("latest_observations",)),
     module_id="vision", agent_name="vision_agent", version="1.0.0", factory=VisionAgent,
     project_report=project_vision_report, frontend_root=Path(__file__).parent / "frontend",
     descriptor_json=json.dumps({

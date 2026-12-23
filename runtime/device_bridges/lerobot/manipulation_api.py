@@ -3,7 +3,8 @@ import asyncio
 import re
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from . import task_console, saved_runs
 from .console_transport import ConsoleTransport
 from .workcell_alignment import router as alignment_router
@@ -44,16 +45,74 @@ async def services():
     return await asyncio.to_thread(_provider().service_status)
 
 
+class CANOn(BaseModel):
+    # No remote command, interface name, bitrate or privilege options.
+    model_config = ConfigDict(extra='forbid', strict=True)
+
+
+class CANPair(CANOn):
+    left: str = Field(pattern=r'^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$')
+    right: str = Field(pattern=r'^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$')
+
+    @model_validator(mode='after')
+    def distinct(self):
+        if self.left == self.right:
+            raise ValueError('Select two different USB adapters')
+        return self
+
+
+def _can_change(action, operation, *args):
+    # Hold the workcell ticket through completion, including client disconnect.
+    # Standalone bridge distributions predate the optional workcell scheduler.
+    reserve = getattr(task_console, '_reserve', None)
+    cell, entry = reserve(action) if reserve else (None, None)
+    try:
+        result = operation(*args)
+    except (ValueError, RuntimeError, OSError) as exc:
+        # Lost replies and failed postchecks can follow a link or pair change.
+        # Only the provider can confirm refusal before dispatch.
+        if entry and getattr(exc, 'not_dispatched', False) is True:
+            cell.record_manual(entry, {'not_dispatched': True}, synchronous=True)
+        raise HTTPException(409, str(exc)) from exc
+    if entry:
+        cell.record_manual(entry, {'success': True}, synchronous=True)
+    return result
+
+
+@router.get('/can', dependencies=[Depends(task_console._local_operator)])
+def can_status():
+    try:
+        return _provider().can_status()
+    except (ValueError, RuntimeError, OSError) as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@router.put('/can', dependencies=[Depends(task_console._local_operator)])
+def save_can(pair: CANPair):
+    return _can_change('rs.can.save', _provider().can_save, pair.model_dump())
+
+
+@router.post('/can/on', dependencies=[Depends(task_console._local_operator)])
+def can_on(options: CANOn):
+    return _can_change('rs.can.on', _provider().can_on)
+
+
 @router.post('/services/{service_id}/{action}')
 async def service_action(service_id: str, action: str, request: Request):
     task_console._local_operator(request)
     payload = await request.json()
     if not isinstance(payload, dict):
         raise HTTPException(422, 'Expected an object')
+    cell, entry = task_console._reserve("rs.service.start") if action == "start" else (None, None)
     try:
-        return await asyncio.to_thread(_provider().service_action, service_id, action, payload)
+        result = await asyncio.to_thread(_provider().service_action, service_id, action, payload)
     except ValueError as exc:
+        if entry:
+            cell.record_manual(entry, {"not_dispatched": True})
         raise HTTPException(422, str(exc)) from exc
+    if entry:
+        cell.record_manual(entry, result, synchronous=True)
+    return result
 
 
 # Reuse the original handlers and their contracts; no second layout writer.
@@ -89,7 +148,14 @@ async def relay(path: str, request: Request):
     timeout = 320.0 if path.startswith(('grasp/models/', 'grasp/stls', 'target/')) else 60.0 if path == 'mtc/recover' else 20.0 if path == 'mtc/reconnect' else 10.0
     if path == 'grasp/stls' and request.method == 'POST' and int(request.headers.get('content-length', 0)) > 64 * 1024 * 1024:
         raise HTTPException(413, 'STL upload exceeds 64 MiB.')
-    result = await ConsoleTransport(_client).request(request.method, '/' + path + query, target=target,
+    result = await task_console.manual_request(ConsoleTransport(_client), request.method, '/' + path + query, target=target,
         raw_body=await request.body() if request.method != 'GET' else None,
         content_type=request.headers.get('content-type'), timeout_s=timeout)
+    if request.method == 'GET' and path == 'mtc/recovery' and result.status_code == 200:
+        status = task_console._response(result.as_httpx())
+        action = status.get('recovery_api')
+        if isinstance(action, dict) and action.get('path') == '/api/mtc/recover':
+            action['path'] = request.url.path.removesuffix('/recovery') + '/recover'
+            action['headers'] = {'X-AX4LAB-Target': target}
+        return JSONResponse(status, headers={'Cache-Control':'no-store'})
     return Response(result.body, status_code=result.status_code, headers={'Content-Type': result.content_type, 'Cache-Control':'no-store'})

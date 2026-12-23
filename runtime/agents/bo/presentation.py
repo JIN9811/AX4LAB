@@ -84,7 +84,15 @@ def project_bo_report(metadata: dict, agent_payload: dict) -> dict:
     )
     next_design = _dict(bo_result.get("next_design_request")) or _dict(metadata.get("next_design_request"))
     decision_register = []
-    if bo_result:
+    phase = bo_result.get("optimization_phase")
+    integrity = _dict(bo_result.get("observation_integrity"))
+    if phase in {"awaiting_observations", "scheduled_design", "final_report"}:
+        decision = _dict(bo_result.get("decision"))
+        next_design = {}
+        recommendation = {}
+        decision_register = [{"decision": phase, "rationale": decision.get("reason", ""),
+                              "pending_specimens": decision.get("pending_specimens") or []}]
+    elif bo_result:
         decision_register = [{
             "decision": "select_next_design_candidate",
             "candidate_id": recommendation.get("candidate_id", ""),
@@ -126,6 +134,7 @@ def project_bo_report(metadata: dict, agent_payload: dict) -> dict:
             "best_so_far_count": len(bo_result.get("best_so_far", [])) if isinstance(bo_result.get("best_so_far"), list) else 0,
             "candidate_count": len(candidate_pool) if candidate_pool else len(ranking),
             "recommended_score": recommendation.get("objective_score"),
+            **({"measured_count": integrity["accepted_count"]} if "accepted_count" in integrity else {}),
         } if bo_result else {},
         "bo_result": bo_result or None,
         "next_design_request": next_design or None,

@@ -53,6 +53,8 @@ def validate_constraints(constraints):
     for key in ("nozzle_diameter_mm", "layer_height_mm", "max_print_time_min", "max_mass_g",
                 "minimum_feature_size_mm", "fdm_min_wall_thickness_mm", "min_wall_thickness_mm",
                 "fdm_max_bridge_distance_mm", "fdm_max_unsupported_overhang_deg"):
+        if key == "max_print_time_min" and key not in constraints:
+            continue
         value = constraints.get(key)
         minimum = .4 if key in {"minimum_feature_size_mm", "fdm_min_wall_thickness_mm", "min_wall_thickness_mm"} else 0
         if (type(value) not in (int, float) or not math.isfinite(value)
@@ -78,6 +80,12 @@ def prepare(agent, state, ctx, contract=None):
     if not isinstance(agreed, dict):
         raise ValueError("manufacturing_constraints must be an object")
     constraints.update({key: deepcopy(value) for key, value in agreed.items() if key in constraints})
+    source = state.current_experiment_spec or {}
+    for key in ("printer_profile_id", "printer_selection", "printer_profile"):
+        if source.get(key) or agreed.get(key):
+            constraints[key] = deepcopy(source.get(key) or agreed[key])
+    if constraints.get("max_print_time_min") is None:
+        constraints.pop("max_print_time_min", None)
     validate_constraints(constraints)
     objective = agent._objective_contract(state, constraints)
     pool, rejected, descriptors = {}, [], {}
@@ -142,6 +150,15 @@ def evaluate(state, prepared, candidate):
             "value": None, "source": None, "reason": "No measured candidate-matched mechanical evidence."},
         "cost": {key: {"value": None, "unit": unit, "status": "unassessed"}
                  for key, unit in (("mass", "g"), ("volume", "mm3"), ("duration", "min"))}}
+
+
+def instance_id(state, candidate):
+    """The design fingerprint is shared, but each physical replica owns a separate artifact."""
+    base = "specimen-" + candidate["candidate_fingerprint"][:16]
+    contract = state.run_metadata.get("orchestrator_design_contract") or {}
+    series = state.run_metadata.get("specimen_pipeline") or (
+        contract.get("phase") == "catalog_request" and (contract.get("total_cycles") or 0) > 1)
+    return f"{base}-s{state.loop_count + 1:03d}" if series and state.loop_count else base
 
 
 def identity(state, spec):
@@ -215,6 +232,17 @@ def verified_preview(result):
         raise ValueError("Missing or invalid final preview render") from exc
 
 
+def manufacturing_handoff(selected):
+    """The next module must validate every design. This is not itself a design defect."""
+    missing = [key for key in REQUIRED_FIELDS if selected.get(key) is None]
+    return {
+        "required_fields_present": not missing, "required_fields": list(REQUIRED_FIELDS),
+        "missing_required_fields": missing, "known_risks": [],
+        "manufacturing_checks_required": True,
+        "manufacturing_note": "Specimen must verify manufacturability before fabrication.",
+    }
+
+
 def finalize_steps(agent, state, ctx, prepared, candidate, decision):
     from utils.compute_pool import compute_enabled
     if not compute_enabled():
@@ -228,7 +256,10 @@ def finalize_steps(agent, state, ctx, prepared, candidate, decision):
     if record["source_fingerprint"] != selected["source_fingerprint"]:
         raise ValueError("Geometry source changed after candidate admission")
     constraints = prepared["constraints"]
-    selected.update(specimen_id="specimen-" + selected["candidate_fingerprint"][:16],
+    for key in ("printer_profile_id", "printer_selection"):
+        if key in constraints:
+            selected[key] = deepcopy(constraints[key])
+    selected.update(specimen_id=instance_id(state, selected),
         material=constraints["material"], printer_profile=agent._printer_profile(constraints),
         slicer_profile_hint=agent._slicer_profile_hint(constraints),
         layer_height_mm=constraints["layer_height_mm"], nozzle_diameter_mm=constraints["nozzle_diameter_mm"],
@@ -249,7 +280,7 @@ def finalize_steps(agent, state, ctx, prepared, candidate, decision):
     ledger = [deepcopy(selected if c["candidate_id"] == selected["candidate_id"] else c) for c in prepared["ranked"]]
     for item in ledger:
         is_selected = item["candidate_id"] == selected["candidate_id"]
-        item["specimen_id"] = "specimen-" + item["candidate_fingerprint"][:16]
+        item["specimen_id"] = instance_id(state, item)
         try:
             if is_selected:
                 preview = generated
@@ -309,9 +340,7 @@ def finalize_steps(agent, state, ctx, prepared, candidate, decision):
             "expected_mass_g": None, "expected_print_time_min": None},
         "decision_register": [{"decision": "selected_explicit_geometry", "candidate_id": selected["candidate_id"],
             "rationale": decision["reason"] if decision else "Deterministic test selection by stable candidate ID."}],
-        "handoff_to_specimen": {"required_fields_present": all(selected.get(k) is not None for k in REQUIRED_FIELDS),
-            "required_fields": list(REQUIRED_FIELDS), "missing_required_fields": [],
-            "known_risks": ["Final geometry is not printability evidence; Specimen manufacturing checks remain required."]}}
+        "handoff_to_specimen": manufacturing_handoff(selected)}
     if decision is not None:
         report["design_decision"] = deepcopy(decision)
     packet = agent._design_handoff_packet(state=state, selected=selected, design_report=report)

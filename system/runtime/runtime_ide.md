@@ -18,6 +18,11 @@ scope:
 summary: Current Runtime IDE operator surface, APIs, configuration lifecycle, execution gates, evidence flows, and recovery boundaries.
 source_of_truth:
   - runtime/app/main.py
+  - runtime/app/routes/pages.py
+  - runtime/app/routes/runtime_catalog.py
+  - runtime/app/routes/runtime_modules.py
+  - runtime/app/routes/graph_editing.py
+  - runtime/app/routes/run_records.py
   - runtime/web/templates/runtime_ide.html
   - runtime/web/static/runtime_ide.js
   - runtime/web/static/runtime_ide.css
@@ -75,7 +80,7 @@ supersedes: []
 | Purpose | Configure and inspect orchestration graphs and agent modules |
 | Workspace | `/ide` |
 | Coverage | Editing, validation, versioning, Package/core-owner configuration, run control and evidence inspection |
-| Implementation | [Runtime APIs](../../runtime/app/main.py) · [IDE client](../../runtime/web/static/runtime_ide.js) |
+| Implementation | [Graph APIs](../../runtime/app/routes/graph_editing.py) · [Module APIs](../../runtime/app/routes/runtime_modules.py) · [IDE client](../../runtime/web/static/runtime_ide.js) |
 | Verification | Source inspection and bounded software tests; not equipment certification · [Verification scope](#verification) |
 
 ## Applied Module Membership
@@ -231,7 +236,7 @@ Operators can:
 - start an allowed run mode, resolve approvals, and inspect events and artifacts.
 
 The IDE controls existing components through bounded interfaces; it is not an
-independent workflow engine. `app/main.py` owns its APIs, `graphs/*` owns validation and persistence, and
+independent workflow engine. `app/main.py` mounts the handlers in `app/routes/`, `graphs/*` owns validation and persistence, and
 `orchestrator/langgraph_runtime.py` owns executable stage progression. Device
 workspaces and bridge implementations own device-specific effects.
 
@@ -262,7 +267,7 @@ It does not replace:
 
 | Concern | Current implementation source |
 |---|---|
-| Page route and REST APIs | `app/main.py` |
+| Page route and REST APIs | `app/routes/pages.py`, `app/routes/runtime_catalog.py`, `app/routes/graph_editing.py`, `app/routes/runtime_modules.py` |
 | Visible operator surface | `web/templates/runtime_ide.html` |
 | Client state, editing, API calls, and rendering | `web/static/runtime_ide.js` |
 | Layout, status, and effect styling | `web/static/runtime_ide.css` |
@@ -279,7 +284,7 @@ It does not replace:
 | BO executable/source catalog and Live composition | `agents/bo/module.py`, `agents/bo/structure.py`, `agents/bo/frontend/live_report.js` |
 | Interaction and runtime regression evidence | `tests/ui/runtime_ide_browser_audit.py`, `tests/unit/test_langgraph_runtime.py` |
 
-Historical Codex packages under `docs/oldversion/ATR_*_Package/` describe implementation
+Historical Codex packages under [retained history](../retained-history/README.md) (`ATR_*_Package/`) describe implementation
 inputs and visual intent. They are not the current runtime or interface source
 of truth.
 
@@ -312,38 +317,47 @@ Important boundaries:
 
 ## Operator Surface Map
 
+- Use **Explorer** to find nodes and inspect infrastructure. **Modules** filters
+  the library by name, ID, handler or category without changing graph membership.
+- Expand **Config** groups as needed. The side panel and bottom event panel
+  resize independently. Returning from Package Manager or Device Bridges restores
+  the previous editor panel.
+- In **Module Management**, use **Summary**, **Steps**, **Evidence** or **Raw JSON**
+  to jump within the active draft. Opening a section does not apply or save edits.
+
 ### GUI Screen Reference
 
-![Runtime IDE entry controls](../../docs/gui/assets/screenshots/2026-09-29/ide.png)
+![Runtime IDE with fitted graph and inspector](../../docs/gui/assets/screenshots/2026-12-22/ide.png)
 
-*Runtime IDE entry controls.*
+**View → Graph Explorer** lists nodes. Use **Node Inspector** and **Graph JSON Draft** to check the owner, handler, inputs and transitions. Under **Graph**, run **Validate**, **Compile** and **Dry Run**. Inspect **View → Dry-run Trace** and **Activation Checklist**.
 
-![Runtime IDE graph canvas and explorer](../../docs/gui/assets/screenshots/2026-09-29/ide-graph.png)
+![Design Agent selected with its execution links](../../docs/gui/assets/screenshots/2026-12-22/ide-graph.png)
 
-*Runtime IDE graph canvas and explorer.*
+Use **File → Save as experiment…** on the main graph tab for a named version. Resolve pending module edits first. Keeping a saved experiment's name creates its next version. A different name starts a separate experiment. Save sealed proposals from ORC. Reload **Experimental Package** in Run Control, choose the version and open **Plan in Chat / ORC**. **Graph → Save & Apply** changes the active configuration for future runs. In Live, **Setups → Save setup** associates research inputs with a saved graph version. **Load as draft** reopens them for review. [Saved runs](../../docs/gui/run_resume.md#saved-runs) handles continuation of a specific run. See the [version and digest exercise](../../docs/tutorials/user_manual.en.md#setup-versions).
 
-![Module Management library and designer](../../docs/gui/assets/screenshots/2026-09-29/module-management.png)
+![Module Management with Analysis selected](../../docs/gui/assets/screenshots/2026-12-22/module-management.png)
 
-*Module Management library and designer.*
+**Modules → Module Management** opens the workbench for module drafts and configuration. Loading a descriptor, attaching a module, activating a graph and starting a run have separate effects.
 
-Runtime IDE is the composition/editor surface, not the Live report. Graph drafts,
-validation/dry-run gates and activation remain distinct; opening either page does
-not activate a draft.
-Captured on 2026-09-29 at 1920 × 1080; private values are redacted.
-See the [GUI structure guide](gui/visual_structure.md) for navigation and capture conditions.
+![Live Canvas with Orchestrator layout and card inspector](../../docs/gui/assets/screenshots/2026-12-22/ide-live-canvas.png)
+
+**Modules → Live Canvas** opens the card library and layout inspector. Review the data contract, Desktop and Mobile previews and layout history. Layout edits leave graph behavior and device permissions unchanged.
+
+Captured on 22 December 2026 at 1920 × 1080 in an isolated workspace. See the [GUI structure guide](gui/visual_structure.md) for capture conditions and [GUI reference](../../docs/gui/gui.md) for current navigation.
 
 
 | Surface | Operator purpose | Primary API/state | Persisted change | Highest possible effect |
 |---|---|---|---|---|
-| Header and top bar | Identify run, stage, agent, elapsed time, health; pause/resume/stop | `/api/state`, `/api/runs/{run_id}`, run-control endpoints | Runtime events/state; no config write | Active run control |
+| Header and Runtime tab | Identify controller run, stage, agent, elapsed time, health; pause/resume/stop independently of the graph document | `/api/state`, `/api/runs/{run_id}`, run-control endpoints | Runtime events/state; no config write | Active run control |
 | Main System tab and graph canvas | Inspect and edit node positions, logical transitions, routes, and module attachment in a draft | `/api/graphs`, `/api/graphs/{graph_id}` | None until Save & Apply | Draft configuration only |
+| File → Save as experiment… | Check the source graph and module revisions before saving a named version | `POST /api/experiments` | New library entry with its own version | Available for selection in Run Control |
 | Validate / Compile | Check schema, registry, handler signature, route, dispatch, and safety consistency | `POST /api/graphs/{graph_id}/validate-draft` (current Validate and Compile buttons), dedicated `/validate` and `/compile` APIs also exist | `graph.compiled` or `graph.validation_failed` event | No stage/device execution |
 | Dry Run | Simulate transition sequence and expose effective graph/module handlers | `POST /api/graphs/{graph_id}/dry-run` | Draft evidence only for supplied drafts; in-memory gate record for active config | Non-device simulation |
 | Save & Apply / Versions | Create immutable graph version and activate current IDE graph | `PUT /api/graphs/{graph_id}` with `activate=true`; version list/read APIs | `memory/graph_versions/<graph_id>/*.yaml`; active `graphs/configs/*.yaml` | Changes next run target; no run by itself |
 | Activation checklist and run launcher | Show validation/compile/dry-run/save readiness and select mode/backend/fault inputs | dry-run gate, graph run, runtime model/backend APIs | Run record and runtime events | Test or explicitly gated live run |
 | Module editor | Edit module step order, handlers, prompts, tools, LLM hints, retry/timeout, and safety config | `/api/modules/{module_id}/*` | `memory/module_versions/`; active `module.yaml` when activated | Alters module behavior on an attached future run |
 | Infra and bridge descriptor editor | Inspect normalized bridge contracts and add a custom action descriptor | `GET /api/bridges`, `POST /api/bridges/{bridge_id}/actions` | Versioned graph metadata | Descriptor/workspace handoff only |
-| Bottom dock inspector | Inspect node, agent, device, metrics, readiness, approvals, timeline, artifacts, replay, and logs | run/state/event/artifact/approval APIs and SSE | Approval/event records; no config unless a separate edit is applied | Observation plus bounded run/approval control |
+| Inspector and independent evidence dock | Inspect node, agent, device, metrics, readiness, approvals, timeline, artifacts, replay, and logs | run/state/event/artifact/approval APIs and SSE | Approval/event records; no config unless a separate edit is applied | Observation plus bounded run/approval control |
 | Import / Export YAML | Exchange a graph draft | export/import APIs | Import stays a checked draft until Save & Apply | No activation on import |
 
 The visible graph selector and `Load Graph` button are intentionally hidden.
@@ -710,7 +724,7 @@ caches without writing active files. See the
 
 The plane shows **uses** links from package contracts to actual bridge modules.
 Providers are not plane nodes: open Printer Fleet to see its manager and
-**contains** links to Bambu and Prusa. Declared legacy runtime IDs resolve to the
+**contains** links to Bambu LAN. Declared legacy runtime IDs resolve to the
 same installed bridge; other runtime bridges remain visible without fabricated
 package owners. Their Inspector identifies contracts that are not yet packaged.
 Both levels reuse the existing graph renderer, canvas background, zoom, ports,
@@ -868,11 +882,14 @@ The module canvas still derives node status and its scoped node event list from
 `ax4lab.execution_trace.v1` graph traces for the current revision and invocation.
 The ten installed graph owners emit `execution.task.*` for bound invocations;
 an admitted Design decision child also carries a receipt in the Design report.
-After refresh, Runtime Panels → Harness tasks uses
+After refresh, the Tasks tab uses
 `GET /api/runs/{run_id}?tasks_only=true` for redacted `task_snapshots`.
 The IDE shows up to 200 recent attempts, grouped in the summary by status.
 The expanded list identifies the cycle, owner, node, task and parent.
 Selecting a timeline entry changes the inspection target, not the live stage.
+Markers use offsets from the earliest timestamp in the current event window.
+Rows without valid times remain in the event list. Only an explicit replay
+action can request a dry run from the inspected stage.
 Live metadata takes precedence over durable rows. After restart an unfinished
 durable row is reported as interrupted; inspection schedules no work. This
 run read is not a task control, durable SSE cursor or equipment-stop indicator.

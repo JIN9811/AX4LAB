@@ -13,6 +13,7 @@ source_of_truth:
   - runtime/knowledge/delivery.py
   - runtime/agents/core/knowledge/context.py
   - runtime/app/controller.py
+  - runtime/app/control/transcript.py
   - runtime/web/static/knowledge_workspace.js
   - runtime/web/static/knowledge_live.js
   - runtime/web/static/planning.js
@@ -49,7 +50,7 @@ tool call, approve an experiment, or replace fresh owner evidence.
 
 | Corpus | Purpose | Persistence |
 |---|---|---|
-| AX4LAB Wiki | Shared platform concepts, agent roles and handoff contracts | Reviewed public Markdown under `docs/knowledge/wiki/` |
+| AX4LAB Wiki | Shared platform concepts, agent roles and handoff contracts | Reviewed public Markdown under `system/knowledge/wiki/` |
 | Private memory | Confirmed preferences, research context, decisions and temporary instructions | Ignored `memory/knowledge/private/` |
 | Execution knowledge | Source-backed observations from individual runs and loops | Existing execution Markdown and operational stores |
 | Source Library | Curated reference material with original evidence | Existing source records and ingestion workflow |
@@ -111,6 +112,21 @@ consent is separate for local and remote providers.
 
 ### Chat memory commands
 
+Live **Chat** has a separate browser-scoped Memory switch. It starts off.
+Only an explicit local opt-in establishes a private browser profile; the
+server issues a random capability, not an identity inferred from the IP.
+Saved preferences require confirmation. Switching off drops the Chat prompt
+history and stops private reads and saves; forgetting removes an individual
+entry. A registered HTTPS or loopback API can request a separate opt-in.
+Each API profile is bound to the endpoint revision and browser; it never
+inherits local preferences. Only confirmed preferences for that destination
+are sent with text Chat while enabled. Changing endpoint resets the conversation.
+ORC, System, attachments, other browsers and operational agent requests do
+not inherit this profile. Anyone using the same browser profile
+can access its saved preferences. Do not store credentials.
+
+The commands below apply to the **ORC** transcript and its own principal.
+
 Memory management uses a bounded command grammar, not unrestricted natural-language
 editing. With a trusted server principal, `Show memories` lists accessible
 records; `Read memory <record ID>` reads one. `Confirm memory <record ID> revision
@@ -149,25 +165,21 @@ expand tool authority. Absence of a citation is not a deliberate exclusion.
 
 ### GUI Screen Reference
 
-![Knowledge Workspace: shared Wiki article](../../docs/gui/assets/screenshots/2026-09-29/knowledge-wiki.png)
+![AX4LAB Wiki showing the platform overview article](../../docs/gui/assets/screenshots/2026-12-22/knowledge-wiki.png)
 
-*Knowledge Workspace: shared Wiki article.*
+Use a Wiki article to check terminology and source links. For the actual execution, match the run ID and retained evidence to the operator question.
 
-![Source Library and provenance controls](../../docs/gui/assets/screenshots/2026-09-29/knowledge-sources.png)
+![Source Library with source evidence search](../../docs/gui/assets/screenshots/2026-12-22/knowledge-sources.png)
 
-*Source Library and provenance controls.*
+Use Source Library to follow a result to its source. A search hit, delivery receipt and citation are different records.
 
-![Private Memory with access boundary](../../docs/gui/assets/screenshots/2026-09-29/knowledge-memory.png)
+![Memory tab requiring a private identity](../../docs/gui/assets/screenshots/2026-12-22/knowledge-memory.png)
 
-*Private Memory with access boundary.*
+![Agent Delivery tab requiring a private identity](../../docs/gui/assets/screenshots/2026-12-22/knowledge-delivery.png)
 
-![Agent Delivery with access boundary](../../docs/gui/assets/screenshots/2026-09-29/knowledge-delivery.png)
+The example browser had no trusted private identity. These two tabs show the access requirement. They cannot establish that private records are empty. In an authorized session, match delivery to the correct agent, run and cycle before attributing its decision to a reference.
 
-*Agent Delivery with access boundary.*
-
-Wiki, sources, private memory and delivery receipts answer different questions. The capture browser had Wiki-only access; the private tabs correctly refused reads without a trusted identity. No private records were fabricated or permissions changed.
-Captured on 2026-09-29 at 1920 × 1080; private values are redacted.
-See the [GUI structure guide](../runtime/gui/visual_structure.md) for navigation and capture conditions.
+Captured on 22 December 2026 at 1920 × 1080 in an isolated workspace. See the [GUI structure guide](../runtime/gui/visual_structure.md) for navigation and capture conditions.
 
 
 The existing `/knowledge` page provides Wiki, Memory, Source Library, Agent
@@ -233,6 +245,4 @@ passed 71 tests with the original handoff budget and execution gates. These are
 non-actuating tests, not a physical run. Live/Workspace DOM-boundary tests passed
 38 cases, including reverse-order navigation and same-revision tab resync.
 That implementation check did not verify browser rendering or physical equipment
-operation. The later 2026-09-29 screenshots above document bounded visual
-inspection with Wiki-only access; they do not expand private-access, model-use
-or physical-validation claims.
+operation. The 2026-09-29 screenshots documented bounded visual inspection with Wiki-only access. The replacement examples above were captured on 22 December. Neither capture expanded private access or verified physical operation.

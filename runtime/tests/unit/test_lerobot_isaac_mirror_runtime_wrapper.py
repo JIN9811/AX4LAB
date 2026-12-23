@@ -29,6 +29,10 @@ from scripts.lerobot_isaac_mirror_runtime_wrapper import (
 
 @pytest.fixture(autouse=True)
 def _isolate_default_pending_pose_path(tmp_path: Path, monkeypatch) -> None:
+    # These fixtures install the legacy lerobot.record module in sys.modules.
+    # The version selector must use that API even without a local distribution.
+    from scripts import lerobot_runtime_compat
+    monkeypatch.setattr(lerobot_runtime_compat, "modern_runtime", lambda: False)
     monkeypatch.setenv("ATR_SPECIMEN_POSE_PENDING_PATH", str(tmp_path / "pending" / "latest_specimen_pose_payload.json"))
 
 

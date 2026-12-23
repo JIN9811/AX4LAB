@@ -62,6 +62,28 @@ def _visualization() -> dict[str, object]:
     )
 
 
+@pytest.mark.parametrize(("flags", "rows", "expected"), [
+    ({}, [{"status": "measured"}], "Observations"),
+    ({}, [{"fidelity": "measured"}, {"fidelity": "utm_high"}], "Measured observations"),
+    ({}, [{"synthetic": True}, {"fidelity": "synthetic"}], "Synthetic observations"),
+    ({"execution": {"mode": "virtual"}}, [{}], "Virtual observations"),
+    ({}, [{"fidelity": "simulation"}], "Simulated observations"),
+    ({}, [{"fidelity": "cae_mid"}], "CAE observations"),
+    ({"synthetic_only": True}, [{"fidelity": "measured"}], "Synthetic observations"),
+    ({}, [{"fidelity": "measured"}, {"synthetic": True}], "Observations"),
+    ({}, [{"fidelity": "measured"}, {}], "Observations"),
+])
+def test_observation_legend_requires_explicit_provenance(flags, rows, expected):
+    payload = _visualization()
+    payload.update(flags)
+    payload["observations"] = [dict(row, x=0.2, score=0.7) for row in rows]
+    figure = _plot_posterior(payload)
+    try:
+        assert expected in figure.axes[0].get_legend_handles_labels()[1]
+    finally:
+        plt.close(figure)
+
+
 def test_write_bo_visualization_artifacts_creates_png_svg_and_csv(tmp_path: Path) -> None:
     records = write_bo_visualization_artifacts(_visualization(), tmp_path)
 
@@ -197,7 +219,8 @@ def test_two_variable_gp_artifact_renders_objective_response_surface(tmp_path: P
     assert "Normalized BO search coordinate" in svg
     assert "Expected Improvement" in svg
     assert "Improvement threshold (best + ξ)" in svg
-    assert "Measured observations" in svg
+    assert "Observations" in svg
+    assert "Measured observations" not in svg
     assert "EI-selected next input" in svg
     assert "Cell Size Mm 5 mm" not in svg
     assert "cell_size_mm" not in svg

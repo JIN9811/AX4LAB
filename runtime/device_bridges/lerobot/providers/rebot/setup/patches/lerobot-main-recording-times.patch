@@ -1,0 +1,356 @@
+diff --git a/src/lerobot/cameras/opencv/camera_opencv.py b/src/lerobot/cameras/opencv/camera_opencv.py
+--- a/src/lerobot/cameras/opencv/camera_opencv.py
++++ b/src/lerobot/cameras/opencv/camera_opencv.py
+@@ -598,6 +598,15 @@
+             RuntimeError: If the camera is connected but has not captured any frames yet.
+         """
+ 
++        return self._latest_with_time(max_age_ms)[0]
++
++    @check_if_not_connected
++    def read_recording_frames(self, max_age_ms: int = 500) -> tuple[dict[str, NDArray[Any]], float]:
++        """Return the very same buffered RGB frame and host timestamp."""
++        frame, stamp = self._latest_with_time(max_age_ms)
++        return {"": frame}, stamp
++
++    def _latest_with_time(self, max_age_ms: int) -> tuple[NDArray[Any], float]:
+         if self.thread is None or not self.thread.is_alive():
+             raise RuntimeError(f"{self} read thread is not running.")
+ 
+@@ -614,7 +623,7 @@
+                 f"{self} latest frame is too old: {age_ms:.1f} ms (max allowed: {max_age_ms} ms)."
+             )
+ 
+-        return frame
++        return frame, timestamp
+ 
+     def disconnect(self) -> None:
+         """
+diff --git a/src/lerobot/cameras/realsense/camera_realsense.py b/src/lerobot/cameras/realsense/camera_realsense.py
+--- a/src/lerobot/cameras/realsense/camera_realsense.py
++++ b/src/lerobot/cameras/realsense/camera_realsense.py
+@@ -859,6 +859,24 @@
+ 
+         return self._async_read(timeout_ms=timeout_ms)
+ 
++    @check_if_not_connected
++    def read_recording_frames(self, max_age_ms: int = 500) -> tuple[dict[str, NDArray[Any]], float]:
++        """Return enabled streams and the host receipt time of the same buffered frameset."""
++        if self.thread is None or not self.thread.is_alive():
++            raise RuntimeError(f"{self} read thread is not running.")
++        with self.frame_lock:
++            frames = {}
++            if self.use_rgb:
++                frames[""] = self.latest_color_frame
++            if self.use_depth:
++                frames["_depth"] = self.latest_depth_frame
++            stamp = self.latest_timestamp
++        if stamp is None or any(value is None for value in frames.values()):
++            raise RuntimeError(f"{self} has not captured all configured streams yet.")
++        if not 0 <= time.perf_counter() - stamp <= max_age_ms / 1000:
++            raise TimeoutError(f"{self} latest frameset is stale.")
++        return frames, stamp
++
+     def _read_latest(self, max_age_ms: int, read_depth: bool = False) -> NDArray[Any]:
+         """Shared helper for :meth:`read_latest`/:meth:`read_latest_depth`: peek the latest buffered frame."""
+         if self.thread is None or not self.thread.is_alive():
+diff --git a/src/lerobot/robots/bi_rebot_b601_follower/bi_rebot_b601_follower.py b/src/lerobot/robots/bi_rebot_b601_follower/bi_rebot_b601_follower.py
+--- a/src/lerobot/robots/bi_rebot_b601_follower/bi_rebot_b601_follower.py
++++ b/src/lerobot/robots/bi_rebot_b601_follower/bi_rebot_b601_follower.py
+@@ -122,14 +122,41 @@
+     def action_features(self) -> dict[str, type]:
+         return self._motors_ft
+ 
++    @property
++    def recording_time_names(self) -> list[str]:
++        names = []
++        for side, arm in (("left", self.left_arm), ("right", self.right_arm)):
++            names.append(f"state.{side}")
++            for key, camera in arm.cameras.items():
++                kind = "camera" if callable(getattr(camera, "read_recording_frames", None)) else "read"
++                name = key if key in self._top_level_cam_keys else f"{side}_{key}"
++                names.append(f"{kind}.{name}")
++        return names
++
++    def _observation(self, timed: bool) -> tuple[RobotObservation, dict[str, float]]:
++        obs: RobotObservation = {}
++        times: dict[str, float] = {}
++        for side, arm in (("left", self.left_arm), ("right", self.right_arm)):
++            arm_times: dict[str, float] = {}
++            values = arm.get_observation(source_times=arm_times) if timed else arm.get_observation()
++            for key, value in values.items():
++                name = key if key in self._top_level_cam_keys else f"{side}_{key}"
++                obs[name] = value
++            if timed:
++                times[f"state.{side}"] = arm_times.pop("state")
++                for source, stamp in arm_times.items():
++                    kind, key = source.split(".", 1)
++                    name = key if key in self._top_level_cam_keys else f"{side}_{key}"
++                    times[f"{kind}.{name}"] = stamp
++        return obs, times
++
++    @check_if_not_connected
++    def get_observation_with_times(self) -> tuple[RobotObservation, dict[str, float]]:
++        return self._observation(timed=True)
++
+     @check_if_not_connected
+     def get_observation(self) -> RobotObservation:
+-        obs_dict: RobotObservation = {}
+-        for k, v in self.left_arm.get_observation().items():
+-            obs_dict[k if k in self._top_level_cam_keys else f"left_{k}"] = v
+-        for k, v in self.right_arm.get_observation().items():
+-            obs_dict[f"right_{k}"] = v
+-        return obs_dict
++        return self._observation(timed=False)[0]
+ 
+     @check_if_not_connected
+     def send_action(self, action: RobotAction) -> RobotAction:
+diff --git a/src/lerobot/robots/rebot_b601_follower/rebot_b601_follower.py b/src/lerobot/robots/rebot_b601_follower/rebot_b601_follower.py
+--- a/src/lerobot/robots/rebot_b601_follower/rebot_b601_follower.py
++++ b/src/lerobot/robots/rebot_b601_follower/rebot_b601_follower.py
+@@ -288,13 +288,21 @@
+         }
+ 
+     @check_if_not_connected
+-    def get_observation(self) -> RobotObservation:
++    def get_observation(self, *, source_times: dict[str, float] | None = None) -> RobotObservation:
+         start = time.perf_counter()
+         obs_dict: RobotObservation = {f"{motor}.pos": pos for motor, pos in self._present_pos().items()}
+-        dt_ms = (time.perf_counter() - start) * 1e3
++        feedback_read = time.perf_counter()
++        if source_times is not None:
++            source_times["state"] = feedback_read
++        dt_ms = (feedback_read - start) * 1e3
+         logger.debug(f"{self} read state: {dt_ms:.1f}ms")
+ 
+         for cam_key, cam in self.cameras.items():
++            if source_times is not None and callable(getattr(cam, "read_recording_frames", None)):
++                packet, stamp = cam.read_recording_frames()
++                obs_dict.update({cam_key + suffix: value for suffix, value in packet.items()})
++                source_times[f"camera.{cam_key}"] = stamp
++                continue
+             if getattr(cam, "use_rgb", True):
+                 start = time.perf_counter()
+                 obs_dict[cam_key] = cam.read_latest()
+@@ -306,6 +314,9 @@
+                 obs_dict[f"{cam_key}_depth"] = cam.read_latest_depth()
+                 dt_ms = (time.perf_counter() - start) * 1e3
+                 logger.debug(f"{self} read {cam_key} depth: {dt_ms:.1f}ms")
++
++            if source_times is not None:
++                source_times[f"read.{cam_key}"] = time.perf_counter()
+ 
+         return obs_dict
+ 
+diff --git a/src/lerobot/scripts/lerobot_record.py b/src/lerobot/scripts/lerobot_record.py
+--- a/src/lerobot/scripts/lerobot_record.py
++++ b/src/lerobot/scripts/lerobot_record.py
+@@ -94,6 +94,8 @@
+ import time
+ from dataclasses import asdict, dataclass
+ from pprint import pformat
++
++import numpy as np
+ 
+ from lerobot.cameras import CameraConfig  # noqa: F401
+ from lerobot.cameras.opencv import OpenCVCameraConfig  # noqa: F401
+@@ -292,6 +294,7 @@
+     if timer is None:
+         timer = CycleTimer(fps, records_data=dataset is not None)
+ 
++    timed = "recording.source_time" in getattr(dataset, "features", {})
+     controls = getattr(teleop, "recording_controls", None)
+     phase = "recording" if dataset is not None else "reset"
+     with controls(phase) if callable(controls) else nullcontext(None) as poll_recording_control:
+@@ -313,7 +316,10 @@
+ 
+             with timer.section("observe"):
+                 # Get robot observation
+-                obs = robot.get_observation()
++                if timed:
++                    obs, source_times = robot.get_observation_with_times()
++                else:
++                    obs = robot.get_observation()
+ 
+             with timer.section("process_obs"):
+                 # Applies a pipeline to the raw robot observation, default is IdentityProcessor
+@@ -367,13 +373,27 @@
+                 # Action can eventually be clipped using `max_relative_target`,
+                 # so action actually sent is saved in the dataset. action = postprocessor.process(action)
+                 # TODO(steven, pepijn, adil): we should use a pipeline step to clip the action, so the sent action is the action that we input to the robot.
+-                _sent_action = robot.send_action(robot_action_to_send)
++                sent_action = robot.send_action(robot_action_to_send)
++                if timed:
++                    source_times["send_return"] = time.perf_counter()
+ 
+             # Write to dataset
+             if dataset is not None:
+                 with timer.section("record"):
+-                    action_frame = build_dataset_frame(dataset.features, action_values, prefix=ACTION)
++                    # B601 timed datasets label actions in the follower's public coordinates.
++                    action_frame = build_dataset_frame(
++                        dataset.features, sent_action if timed else action_values, prefix=ACTION
++                    )
+                     frame = {**observation_frame, **action_frame, "task": single_task}
++                    if timed:
++                        frame["recording.source_time"] = np.asarray(
++                            [source_times[key] for key in dataset.features["recording.source_time"]["names"]],
++                            dtype=np.float64,
++                        )
++                        frame["recording.requested_action"] = np.asarray(
++                            [robot_action_to_send[key] for key in dataset.features[ACTION]["names"]],
++                            dtype=np.float32,
++                        )
+                     dataset.add_frame(frame)
+ 
+             if display_data:
+@@ -438,6 +458,16 @@
+         ),
+     )
+ 
++    time_names = getattr(robot, "recording_time_names", ())
++    timing_features = {}
++    if time_names:
++        timing_features = {
++            "recording.source_time": {
++                "dtype": "float64", "shape": (len(time_names) + 1,), "names": [*time_names, "send_return"]
++            },
++            "recording.requested_action": dict(dataset_features[ACTION]),
++        }
++
+     dataset = None
+     listener = None
+     # One timer for the whole session, so its statistics describe the recording rather
+@@ -463,6 +493,9 @@
+                 if num_cameras > 0
+                 else 0,
+             )
++            # Keep old episodes and their action semantics consistent on resume.
++            if "recording.source_time" in dataset.features:
++                dataset_features.update(timing_features)
+             sanity_check_dataset_robot_compatibility(dataset, robot, cfg.dataset.fps, dataset_features)
+         else:
+             # Reject eval_ prefix — for policy evaluation use lerobot-rollout
+@@ -472,6 +505,7 @@
+                     "Dataset names starting with 'eval_' are reserved for policy evaluation. "
+                     "lerobot-record is for data collection only. Use lerobot-rollout for policy deployment."
+                 )
++            dataset_features.update(timing_features)
+             cfg.dataset.stamp_repo_id()
+             num_cameras = len(robot.cameras)  # type: ignore[attr-defined]
+             dataset = LeRobotDataset.create(
+diff --git a/tests/scripts/test_b601_recording_times.py b/tests/scripts/test_b601_recording_times.py
+new file mode 100644
+--- /dev/null
++++ b/tests/scripts/test_b601_recording_times.py
+@@ -0,0 +1,110 @@
++"""Validate B601 acquisition clocks and clipped action labels without any devices."""
++
++import time
++from types import SimpleNamespace
++
++import numpy as np
++import pyarrow.parquet as pq
++import pytest
++
++from lerobot.cameras.opencv.camera_opencv import OpenCVCamera
++from lerobot.cameras.realsense.camera_realsense import RealSenseCamera
++from lerobot.configs.dataset import DatasetRecordConfig
++from lerobot.robots.bi_rebot_b601_follower.bi_rebot_b601_follower import BiRebotB601Follower
++from lerobot.robots.rebot_b601_follower.rebot_b601_follower import RebotB601Follower
++from lerobot.scripts import lerobot_record as record_cli
++from tests.mocks.mock_robot import MockRobot, MockRobotConfig
++from tests.mocks.mock_teleop import MockTeleopConfig
++
++
++def test_two_wrists_are_distinct_and_rgbd_has_one_frameset_time():
++    import threading
++
++    def camera(value):
++        stamp = time.perf_counter()
++        packet = SimpleNamespace(
++            is_connected=True,
++            frame_lock=threading.Lock(),
++            thread=SimpleNamespace(is_alive=lambda: True),
++            latest_timestamp=stamp,
++            use_rgb=True,
++            use_depth=True,
++            latest_color_frame=np.full((2, 3, 3), value),
++            latest_depth_frame=np.full((2, 3, 1), value / 10),
++        )
++        packet.read_recording_frames = lambda: RealSenseCamera.read_recording_frames(packet)
++        return packet
++
++    def arm(cameras):
++        device = SimpleNamespace(is_connected=True, cameras=cameras, _present_pos=lambda: {"joint.pos": 2.0})
++        device.get_observation = lambda **kw: RebotB601Follower.get_observation(device, **kw)
++        return device
++
++    robot = SimpleNamespace(
++        is_connected=True,
++        _top_level_cam_keys={"front", "aux"},
++        left_arm=arm({"front": camera(1), "wrist": camera(2), "aux": camera(4)}),
++        right_arm=arm({"wrist": camera(3)}),
++    )
++    aux = robot.left_arm.cameras["aux"]
++    aux.latest_frame = aux.latest_color_frame
++    aux._latest_with_time = lambda age: OpenCVCamera._latest_with_time(aux, age)
++    aux.read_recording_frames = lambda: OpenCVCamera.read_recording_frames(aux)
++    robot._observation = lambda timed: BiRebotB601Follower._observation(robot, timed)
++    obs, stamps = BiRebotB601Follower.get_observation_with_times(robot)
++    assert set(stamps) == set(BiRebotB601Follower.recording_time_names.fget(robot))
++    assert np.all(obs["left_wrist_depth"] == 0.2) and np.all(obs["right_wrist_depth"] == 0.3)
++    assert np.all(obs["aux"] == 4) and "left_aux_depth" not in obs
++    assert stamps["camera.aux"] == aux.latest_timestamp
++    assert stamps["camera.left_wrist"] == robot.left_arm.cameras["wrist"].latest_timestamp
++    assert stamps["camera.right_wrist"] == robot.right_arm.cameras["wrist"].latest_timestamp
++    robot.left_arm.cameras["front"].latest_timestamp -= 1
++    with pytest.raises(TimeoutError, match="stale"):
++        BiRebotB601Follower.get_observation_with_times(robot)
++
++
++@pytest.mark.parametrize("legacy", [False, True])
++def test_record_and_resume_has_consistent_action_semantics(tmp_path, monkeypatch, legacy):
++    config = MockRobotConfig(n_motors=3, random_values=False, static_values=[1, 2, 3])
++    robot = MockRobot(config)
++    robot.recording_time_names = [] if legacy else ["state"]
++    robot.get_observation_with_times = lambda: (robot.get_observation(), {"state": time.perf_counter()})
++    robot.send_action = lambda action: {key: min(6.0, val) for key, val in action.items()}
++    monkeypatch.setattr(record_cli, "make_robot_from_config", lambda cfg: robot)
++    monkeypatch.setattr(
++        record_cli,
++        "init_keyboard_listener",
++        lambda: (None, dict(exit_early=False, stop_recording=False, rerecord_episode=False)),
++    )
++    cfg = record_cli.RecordConfig(
++        robot=config,
++        teleop=MockTeleopConfig(n_motors=3, random_values=False, static_values=[9, 8, 7]),
++        dataset=DatasetRecordConfig(
++            repo_id="local/test",
++            no_stamp=True,
++            root=tmp_path / "ds",
++            single_task="mock timed recording",
++            num_episodes=1,
++            episode_time_s=0.12,
++            reset_time_s=0,
++            push_to_hub=False,
++        ),
++        play_sounds=False,
++    )
++
++    record_cli.record(cfg)
++    robot.recording_time_names = ["state"]
++    cfg.resume = True
++    record_cli.record(cfg)
++    rows = pq.read_table(cfg.dataset.root / "data")
++    assert set(rows["episode_index"].to_pylist()) == {0, 1}
++    if legacy:
++        assert "recording.source_time" not in rows.column_names
++        np.testing.assert_array_equal(np.unique(rows["action"].to_pylist(), axis=0), [[9, 8, 7]])
++    else:
++        np.testing.assert_array_equal(np.unique(rows["action"].to_pylist(), axis=0), [[6, 6, 6]])
++        np.testing.assert_array_equal(
++            np.unique(rows["recording.requested_action"].to_pylist(), axis=0), [[9, 8, 7]]
++        )
++        times = np.asarray(rows["recording.source_time"].to_pylist())
++        assert np.all(times[:, 0] <= times[:, 1]) and np.all(np.diff(times[:, 1]) > 0)

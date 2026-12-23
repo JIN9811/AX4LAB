@@ -243,11 +243,11 @@ async def verify(args):
             "code_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
             "prompt_sha256": hashlib.sha256((ROOT / "backends/prompt_registry.py").read_bytes()).hexdigest(),
             "source_sha256": {str(path.relative_to(ROOT)): hashlib.sha256(path.read_bytes()).hexdigest()
-                for path in [ROOT / name for name in ("app/controller.py", "app/planning_setup.py", "agents/equipment/agent.py", "agents/core/orchestrator/decision.py",
+                for path in [*sorted((ROOT / "app/control").glob("*.py")), *(ROOT / name for name in ("app/controller.py", "app/planning_setup.py", "agents/equipment/agent.py", "agents/core/orchestrator/decision.py",
                     "agents/core/orchestrator/capabilities.py", "scripts/orchestrator_decision_fixtures.py",
                     "scripts/orchestrator_verification_guard.py", "orchestrator/handoff_boundary.py",
                     "orchestrator/handoff_projection.py", "graphs/modules/equipment/module.yaml",
-                    "orchestrator/setup_application.py", "orchestrator/experimental_setup.py", "agents/bo/agent.py")]},
+                    "orchestrator/setup_application.py", "orchestrator/experimental_setup.py", "agents/bo/agent.py"))]},
             "limitations": ["Intake effects replay the just-captured real classification through the same-scope controller.",
                 "Decision owner evidence is explicitly supplied; completed-result retention is not a measured owner cycle.",
                 "No physical execution or live readiness discovery is claimed."]}

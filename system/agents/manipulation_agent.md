@@ -20,6 +20,8 @@ source_of_truth:
   - runtime/device_bridges/lerobot/bridge.py
   - runtime/packages/agents/manipulation/package.yaml
   - runtime/app/main.py
+  - runtime/app/routes/manipulation.py
+  - runtime/app/routes/robot_access.py
   - runtime/utils/utm_clear_cycle.py
 last_verified: 2026-12-12
 verified_against: c0eaebc + Manipulation Bridge integration working tree
@@ -548,11 +550,11 @@ is prohibited.
 
 ### GUI Screen Reference
 
-![manipulation agent report at 1920 × 1080](../../docs/gui/assets/screenshots/2026-09-29/live-manipulation.png)
+![Manipulation motion, policy and handoff panels without live telemetry](../../docs/gui/assets/screenshots/2026-12-22/live-manipulation.png)
 
-Live robot pose, joint selector and policy tracking share a report. The model is rendered, but telemetry is disconnected and the tracking chart is idle in this capture.
-Captured on 2026-09-29 at 1920 × 1080; private values are redacted.
-See the [GUI structure guide](../runtime/gui/visual_structure.md) for shared navigation,
+This TEST checkpoint has no live robot telemetry. A displayed policy or rendered pose does not establish pickup. On a physical RS task, match the station, task revision, target, observation, scale receipt and transfer outcome. **Task camera → Requested** and **Step executed** describe the observation step. Check completion and placement separately. See [device registration](../../docs/gui/gui.md#register-devices).
+
+Captured on 22 December 2026 at 1920 × 1080 from a retained simulation. See the [GUI structure guide](../runtime/gui/visual_structure.md) for shared navigation,
 capture conditions and the distinction between report selection and execution.
 
 An agent call returning is distinct from its asynchronous transfer finishing.

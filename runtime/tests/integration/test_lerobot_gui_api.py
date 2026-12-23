@@ -44,7 +44,9 @@ def test_lerobot_gui_and_test_mode_api_workflow(tmp_path: Path, monkeypatch: Any
 
     page = client.get("/lerobot")
     assert page.status_code == 200
-    assert "LeRobot / ROBOTIS Workspace" in page.text
+    assert "<h1>Manipulation Bridge</h1>" in page.text
+    assert 'id="lerobot-main-tab-button"' in page.text
+    assert 'id="lerobot-confirm-live-input" type="checkbox" autocomplete="off" />' in page.text
     assert "Device Port Setup" in page.text
     assert "+ Camera" in page.text
     assert "RealSense SDK" in page.text
@@ -75,8 +77,8 @@ def test_lerobot_gui_and_test_mode_api_workflow(tmp_path: Path, monkeypatch: Any
     assert 'id="lerobot-rollout-rtc-enabled-input"' in page.text
     assert 'id="lerobot-manipulation-rtc-enabled-input"' in page.text
     assert "Manipulation Agent Runtime Report" in page.text
-    assert "Save Task Defaults" in page.text
-    assert "Test Agent Bridge" in page.text
+    assert "Save task defaults" in page.text
+    assert "Test agent · Test mode" in page.text
     assert "3. Isaac Sim Link" in page.text
     assert "Mirror during Teleop / Recording" in page.text
     assert "Active Robot-Cam specimen tracking" in page.text
@@ -103,7 +105,7 @@ def test_lerobot_gui_and_test_mode_api_workflow(tmp_path: Path, monkeypatch: Any
     assert "7. Isaac Lab Synthetic Intelligence" in page.text
     assert "Isaac Lab Synthetic Intelligence" in page.text
     assert "isaac-synthetic-pipeline-mode" in page.text
-    assert "Build Synthetic Dataset" in page.text
+    assert "Run synthetic dataset build" in page.text
     assert "Check Digital Twin" in page.text
     assert "Augmentation Profile" in page.text
     assert "standard_sim2real_v2" in page.text
@@ -616,7 +618,10 @@ def test_lerobot_wandb_local_api_key_is_saved_locally_without_echoing_secret(tmp
     assert "masked_key" not in status
 
 
-def test_lerobot_rollout_api_hardware_alert_is_guardian_ready(monkeypatch: Any) -> None:
+def test_lerobot_rollout_api_hardware_alert_is_guardian_ready(monkeypatch: Any, tmp_path: Path) -> None:
+    from dataclasses import replace
+    monkeypatch.setattr(main_module, "RUNTIME_PATHS", replace(main_module.RUNTIME_PATHS, memory_root=tmp_path / "memory"))
+
     def fake_call(name: str, payload: dict[str, object]) -> dict[str, object]:
         return {
             "ok": False,

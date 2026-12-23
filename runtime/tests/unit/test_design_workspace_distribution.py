@@ -36,6 +36,7 @@ from fastapi import FastAPI
 app = FastAPI()
 RUNTIME_PATHS = SimpleNamespace(memory_root=Path('memory'), artifact_root=Path('artifacts'))
 templates = None
+DISCONNECTED_LAB_ENABLED = False
 """ + ast.unparse(ast.Module(body=nodes, type_ignores=[])) + """
 assert str(app.url_path_for('workspace')) == '/design'
 assert not Path('memory').exists()
@@ -113,3 +114,70 @@ with TestClient(app, base_url='http://localhost', client=('127.0.0.1',1)) as c:
     result = subprocess.run([sys.executable, '-I', '-c', script, str(target), json.dumps(expected_geometries)], cwd=tmp_path,
         env={k:v for k,v in os.environ.items() if k != 'PYTHONPATH'}, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
+
+    # Use explicit private roots outside the wheel. Never depend on the checkout
+    # or start service lifespans, camera sessions, workers or live hardware.
+    resources = target / '_autonomous_researcher_resources'
+    layout = json.loads((resources / 'configs/repository_layout.json').read_text())
+    layout.update(repository_root=str(tmp_path / 'private'), runtime_root=str(resources),
+                  workspace_root=str(tmp_path / 'private/workspace'),
+                  system_root=str(tmp_path / 'private/system'), candidates={})
+    guide = Path(layout['system_root']) / 'project/Project_guide.txt'
+    guide.parent.mkdir(parents=True)
+    guide.write_text('AX4LAB installed application test workspace.', encoding='utf-8')
+    config = tmp_path / 'layout.json'
+    config.write_text(json.dumps(layout))
+    env = {k: v for k, v in os.environ.items() if k not in {'PYTHONPATH', 'ATR_PATH_BINDINGS'}}
+    env['ATR_LAYOUT_CONFIG'] = str(config)
+    live = '''
+import importlib
+import re
+import sys
+from pathlib import Path
+root = Path(sys.argv[1]).resolve()
+sys.path.insert(0, str(root))
+from fastapi.testclient import TestClient
+from app.main import app, RUNTIME_PATHS
+assert RUNTIME_PATHS.runtime_root == root / '_autonomous_researcher_resources'
+for name in ('app.main', 'app.saved_runs', 'app.tool_evidence', 'app.virtual_lab_progress',
+             'utils.run_outcomes', 'app.planning_schedule', 'workspaces.design.campaign',
+             'app.research_setups', 'app.setup_inputs', 'app.virtual_lab_evidence'):
+    module = importlib.import_module(name)
+    assert Path(module.__file__).resolve().is_relative_to(root), module.__file__
+# These handlers load on demand. Some need optional device extras at runtime.
+for helper in ('audit_bambu_autoejection_completion', 'lab_equipment_live_utm_validation',
+               'lerobot_isaac_data_augmentation', 'lerobot_managed_replay', 'lerobot_synthetic_e2e_smoke'):
+    spec = importlib.util.find_spec('scripts.' + helper)
+    assert spec is not None and Path(spec.origin).resolve() == root / 'scripts' / (helper + '.py'), helper
+client = TestClient(app, base_url='http://localhost', client=('127.0.0.1', 1))
+try:
+    page = client.get('/live')
+    assert page.status_code == 200, page.text[:500]
+    assert 'live_cards.js' in page.text and 'virtual-lab.html#progress' in page.text
+    for asset in re.findall(r'(?:src|href)="(/static/[^" ]+)"', page.text):
+        assert client.get(asset).status_code == 200, asset
+    for asset in ('virtual-lab.html', 'virtual-lab-progress.html', 'virtual_lab_progress.js',
+                  'saved_runs.js', 'tool_evidence.js', 'run_outcomes.js',
+                  'research_setups.js', 'research_setups.css', 'experimental_setup.js'):
+        assert client.get('/static/' + asset).status_code == 200, asset
+    import xml.etree.ElementTree as ET
+    root_url = '/assets/robotis-omx/'
+    xml = client.get(root_url + 'omx.xml')
+    assert xml.status_code == 200
+    model = ET.fromstring(xml.content)
+    shapes = [item.attrib['file'] for item in model.findall('.//mesh[@file]')]
+    assert len(shapes) == 8
+    folder = model.find('compiler').attrib['meshdir'].rstrip('/') + '/'
+    for filename in shapes:
+        response = client.get(root_url + folder + filename)
+        assert response.status_code == 200 and len(response.content) > 84, filename
+    scene = client.get(root_url + 'scene/omx_table_layout.web.json')
+    assert scene.status_code == 200 and scene.json()['schema'] == 'atr.omx_web_scene.v1'
+    progress = client.get('/api/virtual-lab/progress')
+    assert progress.status_code == 200, progress.text[:500]
+finally:
+    client.close()
+'''
+    check = subprocess.run([sys.executable, '-I', '-c', live, str(target)],
+                           cwd=tmp_path, env=env, capture_output=True, text=True)
+    assert check.returncode == 0, check.stderr[-6000:]

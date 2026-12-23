@@ -1,0 +1,43 @@
+<!doctype html>
+{% from "disconnected_stage_labels.html" import labels %}
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Virtual route review · AX4LAB</title>
+  <link rel="stylesheet" href="/static/styles.css">
+  <style>
+    main { max-width: 48rem; margin: 2rem auto; padding: 1rem; overflow-wrap: anywhere }
+    dt { margin-top: .8rem; font-weight: 600 } dd { margin: .25rem 0 }
+  </style>
+  <script src="/static/disconnected_review.js" defer></script>
+</head>
+<body><main>
+  <a href="/live">Back to Live</a>
+  <h1>Virtual route review</h1>
+  <p>Recording-only rehearsal with synthetic measurements. Ordinary fabrication requires its own approval.</p>
+  {% if problem %}<p role="alert">{{ problem }}</p>{% endif %}
+  {% if plan %}
+  <h2>{{ plan.goal }}</h2>
+  <dl>
+    <dt>Specimen</dt><dd>{{ plan.specimen_id }}</dd>
+    <dt>Archived Design</dt><dd>{{ plan.design.design_profile_id }} · Revision {{ plan.design.design_profile_revision }}</dd>
+    <dt>Final STL · SHA-256</dt><dd><a href="{{ request.url_for('get_planning_artifact', run_id=run_id, specimen_id=plan.specimen_id, filename='specimen.stl').path }}" download="specimen.stl">specimen.stl</a><br><code>{{ plan.design.stl_sha256 }}</code></dd>
+    {% if plan.sea %}
+    <dt>Specific energy absorption · J/g</dt><dd>Loading work from 0 to {{ plan.sea.interval_mm[1] }} mm (50% of the {{ plan.sea.reference_height_mm }} mm STL span along {{ plan.sea.axis }}). UTM uses the specimen’s CAS mass. FEM requires a design-specific modeled mass.</dd>
+    <dt>Active objective · SHA-256</dt><dd><code>{{ plan.sea.objective_hash }}</code></dd>
+    {% endif %}
+  </dl>
+  <h2>Registered rehearsal steps</h2>
+  <ol>{% for step in plan.route.steps %}<li>{{ labels[step.action] }}</li>{% endfor %}</ol>
+  <details><summary>Route SHA-256</summary><code>{{ key }}</code></details>
+  {% endif %}
+  {% if operation and not problem %}
+  <form method="post" action="{{ request.url_for("disconnected_" ~ operation, run_id=run_id).path }}" data-request="{{ payload | tojson | forceescape }}">
+    <p>{{ 'Submission saves this route for a separate approval.' if operation == 'review' else 'Awaiting approval. Approving this route leaves the rehearsal ready to run.' }}</p>
+    <button class="btn" type="submit" disabled>{{ 'Submit virtual route for review' if operation == 'review' else 'Approve this virtual route' }}</button>
+    <noscript>Enable JavaScript to submit this review.</noscript>
+    <span role="status" aria-live="polite"></span>
+  </form>
+  {% elif trace and not problem %}<p role="status">Virtual route status: {{ trace.status }}</p>{% endif %}
+  {% if trace %}<p><a href="{{ request.url_for('disconnected_run_trace', run_id=run_id).path }}">View rehearsal trace</a></p>{% endif %}
+</main></body></html>

@@ -22,6 +22,7 @@ Modification guide:
 from __future__ import annotations
 
 import csv
+from copy import deepcopy
 import asyncio
 import hashlib
 import json
@@ -33,7 +34,7 @@ from typing import Any
 from agents.base_agent import AgentContext, AgentResult, BaseAgent
 from agents.analysis.decisions import decide
 from agents.harness.owner_decision import OwnerDecision
-from agents.analysis.loading_curve import curve_through_displacement, integrate_loading_work_mj
+from agents.analysis.loading_curve import curve_through_displacement, integrate_loading_work_mj, travel_direction
 from utils.agent_artifact_archive import archive_agent_run
 from orchestrator.state import Mode, OrchestratorState
 from utils.equipment_agentic_task import (
@@ -201,6 +202,34 @@ class AnalysisAgent(BaseAgent):
                 return parsed * multiplier if math.isfinite(parsed) else math.nan
         return None
 
+    def _verified_trial_end_mm(self, state: OrchestratorState) -> float | None:
+        """Only use the reviewed travel for the completed specimen and trial."""
+        spec = state.current_experiment_spec or {}
+        trial = spec.get("qm100t_trial")
+        if (not isinstance(trial, dict) or trial.get("confirmed") is not True
+                or not trial.get("profile_id") or trial["profile_id"] != spec.get("equipment_profile_id")):
+            return None
+        result = self._equipment_result(state)
+        identity = result.get("identity")
+        if (result.get("ok") is not True or result.get("status") != "verified_complete"
+                or result.get("synthetic") or result.get("failure_code") or not isinstance(identity, dict)
+                or not state.run_id or result.get("run_id") != state.run_id
+                or not spec.get("specimen_id") or result.get("specimen_id") != spec["specimen_id"]
+                or result.get("loop_id") != state.loop_count):
+            return None
+        from agents.equipment.qm100t_cycle import planned_trial, trial_values
+        params = trial.get("parameters")
+        try:
+            if state.mode == Mode.LIVE and planned_trial(state, spec, trial) != trial:
+                return None
+            values = trial_values(params, trial.get("test_no"))
+        except (TypeError, ValueError):
+            return None
+        if (identity.get("test_no") != values["test_no"] or identity.get("sample_no") != values["sample_no"]
+                or [params[k] for k in ("x_mm", "y_mm", "z_mm")] != spec.get("specimen_size_mm")):
+            return None
+        return float(values["end_disp"])
+
     def _specimen_geometry(self, state: OrchestratorState) -> dict[str, Any]:
         spec = state.current_experiment_spec if isinstance(state.current_experiment_spec, dict) else {}
         specimen = state.run_metadata.get("specimen_result") if isinstance(state.run_metadata, dict) else {}
@@ -240,13 +269,21 @@ class AnalysisAgent(BaseAgent):
             for key, expected in (("run_id", state.run_id), ("specimen_id", spec.get("specimen_id")))
         ) and (specimen.get("loop_id") is None or specimen["loop_id"] == state.loop_count)
         mass_evidence = slicer_mass_evidence(specimen if identity_matches else {})
+        from experiments import transfer_mass
+        if transfer_mass.required(state):
+            try:
+                mass_evidence = transfer_mass.require(state)
+            except (KeyError, TypeError, ValueError):
+                mass_evidence = {"source": "cas_required", "mass_g": None, "estimated": False}
         if mass_evidence["mass_g"] is None and is_resolved_all_virtual_bridge(spec, mode=state.mode):
             # Explicit synthetic-only execution has no physical sliced specimen.
             from utils.slicer_mass import positive_mass
             mass_evidence = {"mass_g": positive_mass(source.get("expected_mass_g")),
                              "source": "synthetic_specimen", "estimated": True, "artifact_path": ""}
         mass = mass_evidence["mass_g"] or 0.0
+        planned_end = self._verified_trial_end_mm(state)
         return {
+            **({"planned_end_displacement_mm": planned_end} if planned_end is not None else {}),
             "specimen_size_mm": [round(value, 6) if math.isfinite(value) else 0.0 for value in size],
             "cross_section_area_mm2": round(area, 6) if math.isfinite(area) else 0.0,
             "gauge_length_mm": round(gauge, 6) if math.isfinite(gauge) else 0.0,
@@ -338,7 +375,7 @@ class AnalysisAgent(BaseAgent):
                 candidates.extend(AnalysisAgent._nested_candidates(nested))
         return candidates
 
-    def _curve_points_from_rows(self, rows: Any, *, sort_by_displacement: bool) -> list[dict[str, float]]:
+    def _curve_from_rows(self, rows: Any) -> list[dict[str, float]]:
         if not isinstance(rows, list):
             return []
         curve: list[dict[str, float]] = []
@@ -358,16 +395,11 @@ class AnalysisAgent(BaseAgent):
             if not math.isfinite(displacement) or not math.isfinite(force):
                 continue
             # UTM compression exports may use either positive or negative force sign.
-            point = {"displacement_mm": float(displacement), "force_N": abs(float(force))}
+            point = {"source_row_index": index, "displacement_mm": float(displacement), "force_N": abs(float(force))}
             if time_s is not None and math.isfinite(time_s):
                 point["time_s"] = float(time_s)
             curve.append(point)
-        if sort_by_displacement:
-            curve.sort(key=lambda item: item["displacement_mm"])
         return curve
-
-    def _curve_from_rows(self, rows: Any) -> list[dict[str, float]]:
-        return self._curve_points_from_rows(rows, sort_by_displacement=True)
 
     @staticmethod
     def _file_fingerprint(path: Path) -> dict[str, Any]:
@@ -413,6 +445,7 @@ class AnalysisAgent(BaseAgent):
             "force_min_N": min(force_values),
             "force_max_N": max(force_values),
             "displacement_changes": displacement_changes,
+            "travel_direction": travel_direction(curve),
             "displacement_range_mm": displacement_range,
             "displacement_min_mm": min(displacement_values),
             "displacement_max_mm": max(displacement_values),
@@ -424,6 +457,9 @@ class AnalysisAgent(BaseAgent):
             quality.update({"ok": False, "failure_code": "UTM_DATA_NON_MONOTONIC_TIME", "message": "UTM time_s values are not monotonic non-decreasing."})
         elif not displacement_changes:
             quality.update({"ok": False, "failure_code": "UTM_DATA_NO_DISPLACEMENT_SIGNAL", "message": "UTM displacement_mm does not change across samples."})
+        elif not quality["travel_direction"]:
+            quality.update({"ok": False, "failure_code": "UTM_DATA_NON_MONOTONIC_DISPLACEMENT",
+                            "message": "Select a single compression branch before analysis."})
         elif not force_nonzero or not force_changes:
             quality.update({"ok": False, "failure_code": "UTM_DATA_NO_FORCE_SIGNAL", "message": "UTM force_N has no nonzero changing load signal."})
         return quality
@@ -449,20 +485,19 @@ class AnalysisAgent(BaseAgent):
                     rows = data.get("samples") if isinstance(data, dict) else data
                     if isinstance(data, dict):
                         for candidate in self._nested_candidates(data):
-                            raw_curve = self._curve_points_from_rows(candidate, sort_by_displacement=False)
+                            raw_curve = self._curve_from_rows(candidate)
                             if raw_curve:
-                                parsed = sorted(raw_curve, key=lambda item: item["displacement_mm"])
                                 meta["format"] = "json"
                                 meta["parser_id"] = "analysis.parsers.json_curve"
                                 meta["column_mapping"] = self._column_mapping_report(raw_curve[0].keys() if raw_curve else [])
                                 meta["signal_quality_probe"] = self._curve_signal_quality(raw_curve)
-                                return parsed, meta
-                raw_curve = self._curve_points_from_rows(rows, sort_by_displacement=False)
+                                return raw_curve, meta
+                raw_curve = self._curve_from_rows(rows)
                 meta["format"] = "json"
                 meta["parser_id"] = "analysis.parsers.json_curve" if suffix == ".json" else "analysis.parsers.jsonl_curve"
                 meta["column_mapping"] = self._column_mapping_report(raw_curve[0].keys() if raw_curve else [])
                 meta["signal_quality_probe"] = self._curve_signal_quality(raw_curve)
-                return sorted(raw_curve, key=lambda item: item["displacement_mm"]), meta
+                return raw_curve, meta
             shared_rows, shared_probe = parse_utm_csv(path)
             source_format = str(shared_probe.get("source_format") or "unknown")
             if source_format == "qmesys_raw" and not shared_probe.get("ok"):
@@ -470,7 +505,7 @@ class AnalysisAgent(BaseAgent):
                 meta["error"] = str(shared_probe.get("message") or "Invalid Qm measurement CSV.")
                 return [], meta
             if source_format in {"canonical", "trapeziumx_raw", "qmesys_raw"}:
-                raw_curve = self._curve_points_from_rows(shared_rows, sort_by_displacement=False)
+                raw_curve = self._curve_from_rows(shared_rows)
                 source_columns = list(shared_probe.get("source_columns") or [])
                 source_units = list(shared_probe.get("units") or [])
                 raw_mapping = shared_probe.get("column_mapping") if isinstance(shared_probe.get("column_mapping"), dict) else {}
@@ -498,7 +533,7 @@ class AnalysisAgent(BaseAgent):
                 }
                 meta["signal_quality_probe"] = self._curve_signal_quality(raw_curve)
                 if raw_curve:
-                    return sorted(raw_curve, key=lambda item: item["displacement_mm"]), meta
+                    return raw_curve, meta
                 meta["failure_code"] = str(shared_probe.get("failure_code") or "UTM_DATA_PARSE_FAILED")
                 meta["error"] = str(shared_probe.get("message") or "Lab Equipment UTM CSV contained no usable curve rows.")
                 return [], meta
@@ -509,13 +544,13 @@ class AnalysisAgent(BaseAgent):
                 has_header = csv.Sniffer().has_header(sample) if sample.strip() else False
                 if has_header:
                     rows = list(csv.DictReader(handle))
-                    raw_curve = self._curve_points_from_rows(rows, sort_by_displacement=False)
+                    raw_curve = self._curve_from_rows(rows)
                     meta["format"] = "csv_header"
                     meta["parser_id"] = "analysis.parsers.csv_header"
                     meta["column_mapping"] = self._column_mapping_report(rows[0].keys() if rows else [])
                     meta["signal_quality_probe"] = self._curve_signal_quality(raw_curve)
                     if raw_curve:
-                        return sorted(raw_curve, key=lambda item: item["displacement_mm"]), meta
+                        return raw_curve, meta
                     meta["failure_code"] = "UTM_DATA_PARSE_FAILED"
                     meta["error"] = "CSV headers did not map to force and displacement columns."
                     return [], meta
@@ -523,13 +558,13 @@ class AnalysisAgent(BaseAgent):
                 for row in csv.reader(handle):
                     if len(row) >= 2:
                         rows.append(row)
-                raw_curve = self._curve_points_from_rows(rows, sort_by_displacement=False)
+                raw_curve = self._curve_from_rows(rows)
                 meta["format"] = "csv_numeric"
                 meta["parser_id"] = "analysis.parsers.csv_numeric"
                 meta["column_mapping"] = {"schema": "analysis_column_mapping.v1", "mappings": {"col[-2]": {"canonical": "displacement_mm", "multiplier": 1.0, "unit": "mm"}, "col[-1]": {"canonical": "force_N", "multiplier": 1.0, "unit": "N"}}, "column_mapping_confidence": 0.75, "unit_mapping_confidence": 0.70, "warnings": ["numeric_csv_no_header"]}
                 meta["signal_quality_probe"] = self._curve_signal_quality(raw_curve)
                 if raw_curve:
-                    return sorted(raw_curve, key=lambda item: item["displacement_mm"]), meta
+                    return raw_curve, meta
                 meta["failure_code"] = "UTM_DATA_PARSE_FAILED"
                 meta["error"] = "CSV contained no usable numeric force-displacement rows."
                 return [], meta
@@ -665,7 +700,7 @@ class AnalysisAgent(BaseAgent):
         for candidate in self._nested_candidates(equipment_result):
             parsed = self._curve_from_rows(candidate)
             if parsed:
-                return parsed, {"source": "equipment_result.inline"}
+                return parsed, {"source": "equipment_result.inline", "signal_quality_probe": self._curve_signal_quality(parsed)}
         first_meta: dict[str, Any] = {}
         for label, path_value in self._file_path_candidates(equipment_result):
             curve, meta = self._read_curve_file(path_value)
@@ -742,7 +777,7 @@ class AnalysisAgent(BaseAgent):
         """Clip a stress-strain curve at a measured boundary without extrapolation."""
         if not points or limit_strain < 0.0:
             return [], False
-        ordered = sorted(points, key=lambda item: float(item["strain"]))
+        ordered = points
         eps = 1e-12
         if float(ordered[-1]["strain"]) + eps < limit_strain:
             return [], False
@@ -774,7 +809,10 @@ class AnalysisAgent(BaseAgent):
             energy_density += 0.5 * (float(left["stress_MPa"]) + float(right["stress_MPa"])) * strain_step
         return max(0.0, energy_density)
 
-    def _curve_quality(self, curve: list[dict[str, float]], peak_index: int) -> dict[str, Any]:
+    def _curve_quality(
+        self, curve: list[dict[str, float]], peak_index: int, *,
+        planned_end_mm: float | None = None, evaluation_complete: bool = False,
+    ) -> dict[str, Any]:
         if not curve:
             return {"ok": False, "point_count": 0, "warnings": ["empty_curve"]}
         warnings: list[str] = []
@@ -788,7 +826,15 @@ class AnalysisAgent(BaseAgent):
             warnings.append("low_point_count")
         if monotonic_ratio < 0.95:
             warnings.append("non_monotonic_displacement")
-        if peak_index in {0, len(curve) - 1}:
+        # A fixed-travel compression can legitimately end at its largest load.
+        # Compare directed travel from the first sample, never raw machine coordinates.
+        end_travel = curve[-1]["displacement_mm"]
+        peak_at_planned_end = (
+            peak_index > 0 and peak_index == len(curve) - 1 and evaluation_complete
+            and planned_end_mm is not None and planned_end_mm > 0
+            and math.isclose(end_travel, planned_end_mm, rel_tol=0.0, abs_tol=1e-9)
+        )
+        if peak_index in {0, len(curve) - 1} and not peak_at_planned_end:
             warnings.append("peak_at_curve_boundary")
         if max(point["force_N"] for point in curve) <= 0:
             warnings.append("no_positive_force")
@@ -796,31 +842,48 @@ class AnalysisAgent(BaseAgent):
             "ok": not warnings,
             "point_count": len(curve),
             "monotonic_displacement_ratio": round(monotonic_ratio, 4),
+            "planned_end_displacement_mm": planned_end_mm,
+            "measured_end_travel_mm": end_travel,
+            "peak_at_planned_end": peak_at_planned_end,
             "warnings": warnings,
         }
 
     def _metrics(self, curve: list[dict[str, float]], geometry: dict[str, Any]) -> dict[str, Any]:
+        """Keep full-curve channels raw; measure 50% travel from the first sample.
+
+        Peak load/strength retain the instrument's load channel. Elastic fitting,
+        stress/strain and 50% energy/SEA use first-sample-zeroed channels.
+        """
         if not curve:
             return {}
         full_peak_index, full_peak = max(enumerate(curve), key=lambda item: item[1]["force_N"])
         full_peak_force = full_peak["force_N"]
         full_peak_disp = full_peak["displacement_mm"]
-        stiffness = self._linear_slope(curve, full_peak_force)
-        energy = self._integrate_energy(curve)
+        canonical_curve = self._canonical_curve(curve, geometry)
+        stiffness = self._linear_slope(canonical_curve, canonical_curve[full_peak_index]["force_N"])
         area = self._safe_float(geometry.get("cross_section_area_mm2"), 400.0)
         gauge = self._safe_float(geometry.get("gauge_length_mm"), 20.0)
         volume = area * gauge
         mass = self._safe_float(geometry.get("mass_g"), 0.0)
         modulus = stiffness * gauge / max(area, 1e-6)
-        quality = self._curve_quality(curve, full_peak_index)
         measured_displacement_min = min(float(point["displacement_mm"]) for point in curve)
         measured_displacement_max = max(float(point["displacement_mm"]) for point in curve)
         energy_limit_fraction = 0.5
         energy_limit_mm = max(gauge, 1e-6) * energy_limit_fraction
-        canonical_curve = self._canonical_curve(curve, geometry)
         limited_curve, energy_limit_reached = self._curve_through_displacement(canonical_curve, energy_limit_mm)
-        peak_limited_curve, peak_limit_reached = self._curve_through_displacement(curve, energy_limit_mm)
-        peak_curve = peak_limited_curve if peak_limit_reached else curve
+        # Clip at the same travel as SEA without removing the raw load offset.
+        peak_samples = [
+            {"displacement_mm": normalized["displacement_mm"], "force_N": raw["force_N"]}
+            for raw, normalized in zip(curve, canonical_curve, strict=True)
+        ]
+        energy = self._integrate_energy(peak_samples)
+        peak_limited_curve, peak_limit_reached = self._curve_through_displacement(peak_samples, energy_limit_mm)
+        quality = self._curve_quality(
+            canonical_curve, full_peak_index,
+            planned_end_mm=geometry.get("planned_end_displacement_mm"),
+            evaluation_complete=energy_limit_reached and peak_limit_reached,
+        )
+        peak_curve = peak_limited_curve if peak_limit_reached else peak_samples
         peak = max(peak_curve, key=lambda point: float(point["force_N"]))
         peak_force = float(peak["force_N"])
         peak_disp = float(peak["displacement_mm"])
@@ -853,6 +916,7 @@ class AnalysisAgent(BaseAgent):
             "peak_force_limit_reached": peak_limit_reached,
             "full_curve_peak_force_N": round(full_peak_force, 6),
             "full_curve_displacement_at_peak_mm": round(full_peak_disp, 6),
+            "raw_initial_stiffness_N_per_mm": round(self._linear_slope(peak_samples, full_peak_force), 6),
             "initial_stiffness_N_per_mm": round(stiffness, 6),
             "compressive_strength_MPa": round(strength, 6),
             "apparent_modulus_MPa": round(modulus, 6),
@@ -1015,24 +1079,30 @@ class AnalysisAgent(BaseAgent):
         gauge = max(AnalysisAgent._safe_float(geometry.get("gauge_length_mm"), 20.0), 1e-6)
         force_offset = float(curve[0].get("force_N", 0.0)) if curve else 0.0
         disp_offset = float(curve[0].get("displacement_mm", 0.0)) if curve else 0.0
-        peak_force = max((float(point.get("force_N", 0.0)) for point in curve), default=0.0)
-        contact_threshold = max(2.0, 0.01 * peak_force)
+        direction = travel_direction(curve)
         canonical: list[dict[str, Any]] = []
         for index, point in enumerate(curve):
-            displacement = max(0.0, float(point.get("displacement_mm", 0.0)) - disp_offset)
+            displacement = direction * (float(point.get("displacement_mm", 0.0)) - disp_offset)
             force = max(0.0, float(point.get("force_N", 0.0)) - force_offset)
             canonical.append(
                 {
-                    "source_row_index": index,
+                    "source_row_index": point.get("source_row_index", index),
                     "time_s": point.get("time_s"),
                     "displacement_mm": round(displacement, 9),
                     "force_N": round(force, 9),
                     "stress_MPa": round(force / area, 9),
                     "strain": round(displacement / gauge, 9),
-                    "segment": "post_contact" if force > contact_threshold else "pre_contact",
                 }
             )
+        threshold = AnalysisAgent._contact_threshold(canonical)
+        for row in canonical:
+            row["segment"] = "post_contact" if row["force_N"] > threshold else "pre_contact"
         return canonical
+
+    @staticmethod
+    def _contact_threshold(canonical_curve: list[dict[str, Any]]) -> float:
+        peak = max((row["force_N"] for row in canonical_curve), default=0.0)
+        return max(2.0, 0.01 * peak)
 
     @staticmethod
     def _stress_strain_curve(curve: list[dict[str, float]], geometry: dict[str, Any]) -> dict[str, Any]:
@@ -1080,8 +1150,7 @@ class AnalysisAgent(BaseAgent):
 
     @staticmethod
     def _preprocessing_report(curve: list[dict[str, float]], canonical_curve: list[dict[str, Any]]) -> dict[str, Any]:
-        peak = max((float(point.get("force_N", 0.0)) for point in curve), default=0.0)
-        contact_threshold = max(2.0, 0.01 * peak)
+        contact_threshold = AnalysisAgent._contact_threshold(canonical_curve)
         contact_index = None
         for row in canonical_curve:
             if float(row.get("force_N", 0.0) or 0.0) > contact_threshold:
@@ -1091,9 +1160,17 @@ class AnalysisAgent(BaseAgent):
             "schema": "analysis_preprocessing.v1",
             "numeric_coercion": True,
             "unit_conversion_applied": True,
-            "sorted_by_displacement": True,
+            "sorted_by_displacement": False,
+            "travel_basis": "acquisition_order.v2",
+            "travel_direction": travel_direction(curve),
             "force_zero_offset_N": float(curve[0].get("force_N", 0.0)) if curve else 0.0,
             "displacement_zero_offset_mm": float(curve[0].get("displacement_mm", 0.0)) if curve else 0.0,
+            "metric_basis": {
+                "full_curve_peak_and_work": "raw_force_directed_travel",
+                "peak_and_strength_50pct": "raw_force_first_sample_relative_travel",
+                "stiffness_modulus_contact": "first_sample_zeroed",
+                "energy_density_and_sea_50pct": "first_sample_zeroed",
+            },
             "smoothing": {"method": "none", "window": 0},
             "contact_detection": {
                 "method": "first_force_above_max_2N_or_1pct_peak",
@@ -1114,7 +1191,7 @@ class AnalysisAgent(BaseAgent):
             "finite_numeric_values": bool(signal_quality.get("ok", False)),
             "monotonic_displacement": float(curve_quality.get("monotonic_displacement_ratio", 1.0) or 0.0) >= 0.95,
             "positive_force_detected": bool(signal_quality.get("force_nonzero", False)),
-            "peak_not_at_boundary": "peak_at_curve_boundary" not in (curve_quality.get("warnings") or []),
+            "peak_boundary_consistent": "peak_at_curve_boundary" not in (curve_quality.get("warnings") or []),
             "unit_mapping_confident": float(column_mapping.get("unit_mapping_confidence", 0.9 if not column_mapping else 0.0) or 0.0) >= 0.70,
             "column_mapping_confident": float(column_mapping.get("column_mapping_confidence", 0.9 if not column_mapping else 0.0) or 0.0) >= 0.70,
             "equipment_handoff_verified": True,
@@ -1389,6 +1466,11 @@ class AnalysisAgent(BaseAgent):
             for key in ("geometry_type", "gyroid_parameterization", "relative_density", "wall_thickness_mm", "cell_size_mm", "tpms_thickness")
             if isinstance(state.current_experiment_spec, dict) and key in state.current_experiment_spec
         }
+        if (state.run_metadata.get("orchestrator_design_contract") or {}).get("phase") == "catalog_request":
+            # Preserve the exact descriptor, including non-TPMS design coordinates.
+            request = (state.current_experiment_spec or {}).get("geometry_request")
+            if isinstance(request, dict):
+                parameters["geometry_request"] = deepcopy(request)
         quality_gate = analysis.get("quality_gate") if isinstance(analysis.get("quality_gate"), dict) else analysis.get("data_quality_gate", {})
         # Compatibility slot, now an explicit admissibility decision, not a
         # weighted trust score. Optional model calibration never blocks data.
@@ -1470,6 +1552,23 @@ class AnalysisAgent(BaseAgent):
             and quality_ready is True
             and trust_gate in {"allow_bo", "allow_physical"}
         )
+        objective = state.current_experiment_objective if isinstance(state.current_experiment_objective, dict) else {}
+        direction = analysis.get("objective_direction") or objective.get("direction") or "maximize"
+        identity = {
+            "objective_id": objective_evaluation.get("objective_id") or objective.get("objective_id") or "bo-specimen-objective",
+            "objective_version": objective_evaluation.get("objective_version") or objective.get("objective_version") or objective.get("version"),
+            "objective_hash": objective_evaluation.get("objective_hash", ""),
+            "direction": direction,
+            # The evaluator has already negated minimized raw values.
+            "score_direction": "maximize" if compiled_objective_active else direction,
+        }
+        observed_objective = {
+            **identity,
+            "metric_name": bo_metric_name,
+            "name": bo_metric_label,
+            "unit": bo_metric_unit,
+            "score": bo_score if bo_score_available else None,
+        }
         bo_observation = {
             "schema": "bo_observation.v1",
             "run_id": state.run_id,
@@ -1480,9 +1579,10 @@ class AnalysisAgent(BaseAgent):
             "consumer_agent": "bo_agent",
             "status": "ready" if bo_ready else "blocked",
             "ok_for_bo": bo_ready,
-            "feasible": True,
+            "feasible": objective_feasible,
             "fidelity": observation_fidelity,
             "provenance_refs": provenance_refs,
+            **identity,
             "objective_score": bo_score if bo_score_available else None,
             "metric_name": bo_metric_name,
             "unit": bo_metric_unit,
@@ -1497,7 +1597,6 @@ class AnalysisAgent(BaseAgent):
             "failure_tags": failure_tags,
             "source": source_meta,
         }
-        objective = state.current_experiment_objective if isinstance(state.current_experiment_objective, dict) else {}
         experiment_evaluation = {
             "schema": "experiment_evaluation.v1",
             "ok": bool(analysis.get("ok")),
@@ -1507,12 +1606,11 @@ class AnalysisAgent(BaseAgent):
             "session_id": state.active_session_id or state.run_id,
             "evaluation_id": f"eval-analysis-{state.experiment_id}-loop-{state.loop_count}",
             "observation_id": observation_id,
+            "objective_hash": identity["objective_hash"],
+            "objective_evaluation": objective_evaluation,
+            "ok_for_bo": bo_ready,
             "objective": {
-                "objective_id": objective.get("objective_id") or "bo-specimen-objective",
-                "name": bo_metric_label,
-                "metric_name": bo_metric_name,
-                "unit": bo_metric_unit,
-                "direction": "maximize",
+                **observed_objective,
                 "constraints": objective.get("constraints") if isinstance(objective.get("constraints"), dict) else {},
             },
             "candidate_id": candidate_id,
@@ -1526,7 +1624,7 @@ class AnalysisAgent(BaseAgent):
                 else "analysis_blocked"
             ),
             "fidelity": observation_fidelity,
-            "feasible": True,
+            "feasible": objective_feasible,
             "provenance_refs": provenance_refs,
             "objective_score": bo_score if bo_score_available else None,
             "uncertainty": analysis.get("uncertainty", 1.0),
@@ -1549,7 +1647,8 @@ class AnalysisAgent(BaseAgent):
             "schema_version": "analysis_bo_handoff_v2",
             "ok_for_bo": bo_ready,
             "fidelity": observation_fidelity,
-            "feasible": True,
+            "feasible": objective_feasible,
+            "objective_hash": identity["objective_hash"],
             "provenance_refs": provenance_refs,
             "run_id": state.run_id,
             "experiment_id": state.experiment_id,
@@ -1557,11 +1656,7 @@ class AnalysisAgent(BaseAgent):
             "candidate_id": experiment_evaluation["candidate_id"],
             "parameters": parameters,
             "objective": {
-                "metric_name": bo_metric_name,
-                "name": bo_metric_label,
-                "unit": bo_metric_unit,
-                "direction": "maximize",
-                "score": bo_score if bo_score_available else None,
+                **observed_objective,
                 "uncertainty": analysis.get("uncertainty", 1.0),
             },
             "objective_evaluation": analysis.get("objective_evaluation", {}),
@@ -1727,7 +1822,29 @@ class AnalysisAgent(BaseAgent):
                 analysis={"ok": False, "failure_code": code, "reason": reason, "decisions": decisions,
                           "source": source_meta, "specimen_geometry": geometry},
                 metrics={}, source_meta=source_meta, equipment_result=equipment_result)
+        qm_export = None
+        if state.mode == Mode.LIVE:
+            from agents.equipment.qm100t_cycle import analysis_export
+            try:
+                qm_export = analysis_export(state, equipment_result, source_meta)
+            except (ValueError, KeyError, TypeError, AttributeError) as exc:
+                return blocked_decision("Analysis held: QM measurement mismatch",
+                                        "QM_MEASUREMENT_EVIDENCE_CHANGED", str(exc))
+            if qm_export is not None:
+                # A private projection. Do not mutate Equipment's archived response.
+                equipment_result = {**equipment_result, "raw_data_export": qm_export}
         sea_receipt = None
+        from experiments import transfer_mass
+        if transfer_mass.required(state):
+            try:
+                proof = transfer_mass.require(state, ctx.paths.memory_root)
+                if (equipment_result.get("run_id") != state.run_id
+                        or equipment_result.get("specimen_id") != proof["identity"]["specimen_id"]
+                        or equipment_result.get("loop_id") != state.loop_count or equipment_result.get("synthetic")):
+                    raise ValueError("UTM result does not match CAS specimen")
+                source_meta["cas_mass"] = {"mass_g": proof["mass_g"], "sha256": proof["sha256"]}
+            except (ValueError, KeyError, TypeError, OSError, RuntimeError) as exc:
+                return blocked_decision("Analysis held: CAS mass required", "CAS_MASS_REQUIRED", str(exc))
         compiled = (objective_service.compiled_for_run(state.run_id)
                     if objective_service and objective_service.store.load_binding(state.run_id) else None)
         from experiments.disconnected_lab import sea
@@ -1860,12 +1977,22 @@ class AnalysisAgent(BaseAgent):
             selected = await decide(ctx, "data_validation", {"metrics": metrics, "quality_gate": quality_gate},
                 {"accept": "analysis.accept_metrics", "hold": None} if quality_gate.get("ok_for_metrics") else {"hold": None},
                 virtual=virtual, transport=native_check)
-            if native_check.native and selected["tool"] is not None:
+            if qm_export is not None and selected["tool"] is not None:
+                try:
+                    current = await asyncio.to_thread(self._file_fingerprint, Path(qm_export["path"]))
+                    if (current != source_meta["fingerprint"]
+                            or analysis_export(state, self._equipment_result(state), source_meta) != qm_export):
+                        raise ValueError("QM measurement changed while processing")
+                except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+                    return blocked_decision("Analysis held: QM measurement mismatch",
+                                            "QM_MEASUREMENT_EVIDENCE_CHANGED", str(exc))
+            elif native_check.native and selected["tool"] is not None:
                 original_file = source_meta.get("fingerprint") or {}
                 if original_file.get("sha256"):
                     current_file = await asyncio.to_thread(self._file_fingerprint, Path(original_file["path"]))
                     if current_file != original_file:
                         raise ValueError("Measurement source file changed during native Analysis")
+            if native_check.native and selected["tool"] is not None:
                 native_check.verify()
             decisions.append(selected)
         except Exception as exc:
@@ -1924,6 +2051,7 @@ class AnalysisAgent(BaseAgent):
             "ok": True,
             "decisions": decisions,
             "objective_semantics": "compiled_or_physical_observation",
+            "objective_direction": compiled.spec.direction if compiled else None,
             "uncertainty_status": {"status": "not_estimated", "kind": "observation", "reason": "no_validated_measurement_error_model"},
             "source": source_meta,
             "objective_score": objective,

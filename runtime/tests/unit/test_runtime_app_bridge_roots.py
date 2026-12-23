@@ -1,7 +1,6 @@
 """App bridge composition uses its existing frozen binding, not ambient roots."""
 from dataclasses import fields
 from pathlib import Path
-from types import SimpleNamespace
 import json
 
 import pytest
@@ -25,11 +24,11 @@ def test_app_lazy_factories_retain_binding(paths, monkeypatch):
     monkeypatch.setattr(main, '_specimen_pose_tracker', None)
     equipment = main._equipment_bridge()
     assert equipment.config.artifact_dir == paths.artifact_root / 'equipment'
-    workflow = main._printer_workflow()
-    assert workflow.paths is paths
-    assert workflow.connection_memory.path == paths.memory_root / 'prusa_connection.json'
     manager = main._printer_bridge_manager()
-    assert manager.paths is paths
+    assert manager.paths is paths and manager.config.paths is paths
+    assert manager.memory_root == paths.memory_root
+    assert manager.run_root == paths.run_root and manager.artifact_root == paths.artifact_root
+    assert manager.config.connection_memory_path.is_relative_to(paths.memory_root)
     assert main._utm_runtime_bridge().config.camera_config.paths is paths
     assert main._specimen_pose_tracker_bridge().config.artifact_dir == paths.run_root
 

@@ -28,6 +28,7 @@ from typing import Any, Callable
 
 import httpx
 
+from backends.chat_cards import is_chat_request
 from backends.llm_backend import BaseLLMBackend, LLMImageInput, LLMResponse, NativeToolRequest, openai_user_content
 from backends.endpoint_routes import resolve_endpoint, endpoint_token
 OPENAI_MAX_COMPLETION_TOKENS_BY_TASK = {
@@ -84,9 +85,14 @@ class OpenAIBackend(BaseLLMBackend):
 
     @staticmethod
     def _response_format_for_metadata(metadata: dict[str, Any] | None) -> dict[str, Any] | None:
-        if isinstance(metadata, dict) and metadata.get("task_type") == "equipment_computer_use":
+        if isinstance(metadata, dict):
             value = metadata.get("response_format")
             if isinstance(value, dict) and value.get("type") == "json_schema":
+                spec = value.get("json_schema")
+                planning_intent = (metadata.get("task_type") == "orchestrator_plan" and isinstance(spec, dict)
+                                   and spec.get("name") == "experiment_behavior" and spec.get("strict") is True)
+                if metadata.get("task_type") != "equipment_computer_use" and not planning_intent:
+                    return None
                 if len(json.dumps(value, allow_nan=False)) > 32768:
                     raise ValueError("Response schema exceeds metadata limit")
                 return deepcopy(value)
@@ -145,7 +151,8 @@ class OpenAIBackend(BaseLLMBackend):
         if response_format is not None:
             payload["response_format"] = response_format
         if tool_request is not None:
-            if response_format is not None or reference_check is not None:
+            if response_format is not None or (reference_check is not None and (
+                    not is_chat_request(tool_request) or images or (metadata or {}).get("task_type") != "orchestrator_plan")):
                 raise ValueError("Native calls cannot replace a fixed response contract")
             tool_request.apply(payload)
         if self._reasoning_effort:

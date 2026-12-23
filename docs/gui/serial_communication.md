@@ -1,7 +1,13 @@
 # Serial Communication Workspace
 
+<img src="../../runtime/web/static/workspace_icons/serial.svg" width="72" alt="Serial Communication">
+
 Open **Device Workspaces → Serial Communication** from AX4LAB on the server PC.
 Each installed device module supplies its icon, fields, defaults and parser.
+
+![Serial Communication with the QM100T module selected before connection](assets/screenshots/2026-12-22/serial.png)
+
+The page lives at `/serial`. Use it to register an instrument and inspect its connection. For an active experiment, first check the [workcell](../concepts/workcell.md) and selected serial profile so another connection or manual request does not interfere.
 
 ## Connect and save
 
@@ -66,18 +72,18 @@ experiment or another application must not be opened again.
 
 ## Scope
 
-This is a manual communication workspace. It does not alter the experiment loop,
-control UTM motion, zero/tare the scale, or replace the UTM CSV collection stage.
-Qm displacement channels are not yet calibrated absolute platen height.
-Only the selected measurement request is transmitted (CAS: `P`); UTM is passive.
+On this page, each CAS measurement request sends `P`. The QM100T connection listens passively. This workspace cannot move the UTM, issue a zero or tare command, change an experiment or supply the test CSV.
+
+The experiment's CAS transfer procedure separately checks zero, tare, gross mass and specimen identity. It can send a zero command on the reviewed empty pan. Passive QM100T readings provide displacement channels. A test result requires the matching instrument export.
 
 ## QM100T model
 
 Select **3D model** in the Qmesys QM100T toolbar to open its measured UTM model.
 The selected profile is carried into the page and back to communication. The
-page reads existing serial measurements without opening a port. Calibration is
-left to the operator: serial values do not move the preview by default.
+page reads existing serial measurements without opening a port. A valid fresh DISP2 sample can move the virtual crosshead using the bundled display reference. Invalid or stale readings leave the previous pose in place.
 See [QM100T model and calibration hook](qm100t_model.md).
+
+Use **Virtual Lab ↗ → Progress** to compare recorded mass and curves across runs. Check the run ID and specimen number again after switching views.
 
 For dependency installation, module extension, protocol sources and API contracts,
 see the [serial module reference](../../runtime/device_bridges/serial_communication/README.md).

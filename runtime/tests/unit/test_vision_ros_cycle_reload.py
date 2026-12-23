@@ -14,7 +14,7 @@ def test_reload_shared_by_all_checkpoints_once_per_specimen_cycle(monkeypatch):
     monkeypatch.setattr(tools, "_VISION_CYCLE_RELOADS", {})
     state = {"pid": 1, "running": True, "starts": 0}
     def status():
-        return {"ok": True, "status": "running" if state["running"] else "stopped",
+        return {"ok": True, "managed": True, "status": "running" if state["running"] else "stopped",
                 "pid": state["pid"] if state["running"] else None}
     def stop():
         state["running"] = False
@@ -33,14 +33,23 @@ def test_reload_shared_by_all_checkpoints_once_per_specimen_cycle(monkeypatch):
 def test_unconfirmed_stop_never_starts_or_claims_ready():
     starts = []
     result = tools._restart_vision_runtime(lambda: {"ok": True},
-        lambda: starts.append(True), lambda: {"ok": True, "status": "running", "pid": 1})
+        lambda: starts.append(True), lambda: {"ok": True, "managed": True, "status": "running", "pid": 1})
     assert not result["ok"] and not starts
+    assert result["failure_code"] == "VISION_ROS_STOP_UNCONFIRMED"
+
+
+def test_unreviewed_external_owner_cannot_request_stop():
+    result = tools._restart_vision_runtime(lambda: pytest.fail("unexpected stop"),
+        lambda: pytest.fail("unexpected start"),
+        lambda: {"ok": True, "managed": False, "status": "running", "pid": 1})
+    assert result["failure_code"] == "VISION_ROS_OWNER_UNCONFIRMED"
 
 
 def test_same_pid_cannot_confirm_restart():
     samples = iter([{"status": "running", "pid": 1}, {"status": "stopped"},
                     {"status": "running", "pid": 1}])
-    result = tools._restart_vision_runtime(lambda: {"ok": True}, lambda: {"ok": True}, lambda: next(samples))
+    result = tools._restart_vision_runtime(lambda: {"ok": True}, lambda: {"ok": True, "pid": 1},
+        lambda: {"ok": True, "managed": True, **next(samples)})
     assert result["failure_code"] == "VISION_ROS_RESTART_UNCONFIRMED"
 
 
@@ -50,7 +59,8 @@ def test_ros_children_drain_before_start():
         {"status": "stopped"}, {"status": "running", "pid": 3}])
     calls = []
     result = tools._restart_vision_runtime(lambda: {"ok": True},
-        lambda: calls.append("start") or {"ok": True}, lambda: next(statuses))
+        lambda: calls.append("start") or {"ok": True, "pid": 3},
+        lambda: {"ok": True, "managed": True, **next(statuses)})
     assert result["restart_verified"] and result["pid"] == 3
     assert calls == ["start"]
 
@@ -75,18 +85,42 @@ def test_capture_checkpoints_never_reload_ros():
 
 
 @pytest.mark.asyncio
-async def test_cycle_admission_reloads_once_and_next_cycle_reloads_again(monkeypatch):
+async def test_cycle_admission_reloads_once_and_next_cycle_reloads_again(monkeypatch, tmp_path):
     from types import SimpleNamespace
     from utils import vision_cycle_runtime as runtime
-    monkeypatch.setattr(runtime, "is_resolved_all_virtual_bridge", lambda *a, **k: False)
+
+    monkeypatch.setattr(tools, "_VISION_CYCLE_RELOADS", {})
     calls = []
-    monkeypatch.setattr(runtime, "_reload_vision_cycle", lambda key, *args: calls.append(key) or {"ok": True, "pid": 4})
-    state = SimpleNamespace(run_id="r", mode="live", current_experiment_spec={}, run_metadata={})
-    ctx = SimpleNamespace(tools=SimpleNamespace(list_tools=lambda: ["vision.utm_runtime." + s for s in ("start", "stop", "status")]))
-    await runtime.prepare_cycle_vision_runtime(state, ctx, 1)
-    await runtime.prepare_cycle_vision_runtime(state, ctx, 1)
-    await runtime.prepare_cycle_vision_runtime(state, ctx, 2)
-    assert calls == [("r", "cycle_start", 1), ("r", "cycle_start", 2)]
+    active = {"pid": 1}
+    target = "4" * 64
+
+    def call(name, command):
+        op = name.removeprefix("vision.utm_runtime.")
+        assert command["managed_only"] and command["expected_target"] == target
+        calls.append((command["cycle_index"], op))
+        if op == "stop":
+            assert command["expected_pid"] == active["pid"]
+            active["pid"] = None
+            return {"ok": True}
+        if op == "start":
+            assert active["pid"] is None
+            active["pid"] = command["cycle_index"] + 1
+        return {"ok": True, "managed": True, "pid": active["pid"],
+                "status": "running" if active["pid"] else "stopped"}
+
+    state = SimpleNamespace(run_id="r", mode="live", current_experiment_spec={}, run_metadata={}, loop_count=0)
+    ctx = SimpleNamespace(tools=SimpleNamespace(list_tools=lambda: runtime.TOOLS, call=call,
+        resource=lambda key: (lambda: target) if key == "vision.utm_runtime.target_digest" else None))
+    for cycle in (1, 1, 2):
+        state.loop_count = cycle - 1
+        state.run_metadata[runtime.REQUEST] = runtime.plan_cycle_vision_runtime(state, ctx, cycle)
+        result = await runtime.prepare_cycle_vision_runtime(state, ctx, cycle, run_dir=tmp_path,
+            authorize=lambda: f"approved-{cycle}")
+        assert result["restart_verified"] and result["pid"] == cycle + 1
+        # A new service instance must use the stored receipt, not the in-memory cache.
+        tools._VISION_CYCLE_RELOADS.clear()
+    assert calls == [(cycle, op) for cycle in (1, 2)
+                     for op in ("status", "stop", "status", "start", "status")]
 
 
 @pytest.mark.asyncio
@@ -94,5 +128,5 @@ async def test_virtual_cycle_never_touches_ros(monkeypatch):
     from types import SimpleNamespace
     from utils import vision_cycle_runtime as runtime
     monkeypatch.setattr(runtime, "is_resolved_all_virtual_bridge", lambda *a, **k: True)
-    result = await runtime.prepare_cycle_vision_runtime(SimpleNamespace(current_experiment_spec={}, mode="test"), None, 1)
-    assert result["status"] == "virtual_bridge_selected"
+    result = await runtime.prepare_cycle_vision_runtime(SimpleNamespace(current_experiment_spec={}, mode="test", run_metadata={}), None, 1)
+    assert result == {"ok": True, "status": "no_external_preparation"}

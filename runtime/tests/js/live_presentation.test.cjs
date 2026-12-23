@@ -419,11 +419,14 @@ test('inactive or failed installed archive renderers use labelled recorded evide
 test('Vision rechecks visibility, availability and scope before follow-up requests and before accepting replies',async()=>{
   let permitted=true,finishStatus,finishGraph,finishFrame;
   const requests=[];
-  const c=host(['refreshLiveUtmRuntimeStatus','refreshLiveUtmRuntimeFrame','refreshLiveUtmRuntimeGraphSnapshot'],{
+  const c=host(['refreshLiveUtmRuntimeStatus','refreshLiveUtmRuntimeFrame','refreshLiveUtmRuntimeGraphSnapshot',
+    'acceptUtmRuntimePoll','utmRuntimeLiveStreamTopic','utmRuntimeOwnerKey','retryBrokenUtmViewer'],{
     window:{AX4LABLivePresentation:{permits:()=>permitted}},liveScopeKey:()=>1,liveSelectedAgent:'vision',
     liveUtmRuntimeRefreshSeq:0,liveUtmRuntimeRefreshInFlight:null,liveUtmRuntimeStatus:null,liveUtmRuntimeFrame:null,
     liveUtmRuntimeGraph:null,liveUtmRuntimeGraphHash:'',liveUtmRuntimeFrameInFlight:null,
+    liveUtmRuntimeStreamStats:null,liveUtmCameraConfig:null,
     visionLiveCameraProfile:()=>({}),utmRuntimeFrameStreamStatsUrl:()=>'/stats',
+    document:{hidden:false,querySelector:()=>null},
     updateLiveUtmRuntimeStreamStats(){},liveUtmRuntimeStreamVisible:()=>false,
     LIVE_UTM_FRAME_FETCH_TIMEOUT_MS:100,liveUtmRuntimeFrameSignature:()=>'',liveUtmRuntimeActionInFlight:null,
     fetch:async url=>{
@@ -450,4 +453,122 @@ test('Vision rechecks visibility, availability and scope before follow-up reques
   await new Promise(resolve=>setImmediate(resolve));
   assert.equal(c.liveUtmRuntimeFrame,null);
   assert.equal(c.liveUtmRuntimeGraph,null);
+});
+
+function visionHost() {
+  return host(['visionLiveFrameEvidence','visionLiveCameraProfile','utmRuntimeLiveStreamTopic',
+    'utmRuntimeOwnerKey','acceptUtmRuntimePoll','liveVisionRenderKey','liveCenterRenderKey',
+    'liveUtmRuntimeStreamRateLabel','renderVisionLiveFrameEvidence','utmRuntimeFrameStreamUrl'],{
+    liveSelectedAgent:'vision',liveUtmRuntimeStreamStats:null,liveUtmCameraConfig:null,
+    liveUtmRuntimeFrame:null,liveUtmRuntimeStatus:null,liveUtmRuntimeGraph:null,
+    liveUtmRuntimeGraphHash:'',liveUtmRuntimeGraphFetchedAt:0,liveUtmRuntimeActionInFlight:null,
+    liveUtmRuntimeStreamUrlCache:'',liveUtmRuntimeStreamUrlKey:'',LIVE_UTM_PREVIEW_FPS:30,
+    liveLastSnapshot:{},liveCurrentRunId:()=>'run',liveApprovals:{},liveGuardianStatusPayload:()=>({}),
+    planningMessagesCache:[],liveGraphPayload:null,liveSelectedEventKey:'',liveSelectedGraphNodeId:'',
+    liveRunEvents:[],liveRecentEvents:[],liveRunArtifacts:[],liveLastSyncAt:1,liveUtmVerificationSelection:{},
+    compactText:String,liveLastSession:{state:{run_id:'run',stage:'design'}},
+  });
+}
+
+test('Vision refreshes on runtime changes without waiting for an experiment event or replacing a healthy stream',()=>{
+  const c=visionHost(),key=()=>c.liveCenterRenderKey();
+  const poll=(pid,frames)=>c.acceptUtmRuntimePoll({ok:true,status:'running',pid},
+    {active_profile:{ros_output_topic:'/image_utm'}},
+    {ok:true,status:'running',frames,clients:1,topic:'/image_utm',measured_fps:29.6});
+  const idle=key();
+  poll(12,5);
+  const first=key();
+  assert.notEqual(first,idle);
+  assert.equal(c.visionLiveFrameEvidence({}).preview_state,'waiting');
+  poll(12,15);
+  const playing=key();
+  assert.notEqual(playing,first);
+  assert.equal(c.visionLiveFrameEvidence({}).preview_state,'receiving');
+  const stream=c.utmRuntimeFrameStreamUrl();
+  poll(12,48);
+  assert.equal(key(),playing);
+  assert.equal(c.utmRuntimeFrameStreamUrl(),stream);
+  poll(12,48);
+  assert.notEqual(key(),playing);
+  assert.equal(c.visionLiveFrameEvidence({}).preview_state,'waiting');
+  assert.doesNotMatch(c.liveUtmRuntimeStreamRateLabel(),/actual/);
+  c.liveUtmRuntimeFrame={data_url:'previous'};
+  c.liveUtmRuntimeGraph={diagnostics:{camera_seen:true}};
+  poll(13,100);
+  assert.notEqual(key(),first);
+  assert.notEqual(c.utmRuntimeFrameStreamUrl(),stream);
+  assert.equal(c.visionLiveFrameEvidence({}).preview_state,'waiting');
+  assert.equal(c.liveUtmRuntimeGraph,null);
+  assert.equal(c.liveUtmRuntimeFrame,null);
+  c.acceptUtmRuntimePoll(null,null,null);
+  assert.equal(c.liveUtmRuntimeStatus.status,'error');
+  const frame=c.visionLiveFrameEvidence({}, {live_frame:{data_url:'saved-still'}});
+  assert.equal(frame.preview_state,'snapshot');
+  assert.match(c.renderVisionLiveFrameEvidence(frame,{}),/Snapshot/i);
+  c.liveSelectedAgent='bo';
+  const other=key();
+  poll(20,100);
+  assert.equal(key(),other);
+});
+
+test('Vision never treats missing delivery, an unobserved topic or a disconnected viewer as receiving',()=>{
+  const c=visionHost(),status={ok:true,pid:13,status:'running'};
+  const config={active_profile:{ros_output_topic:'/image_utm'}};
+  let frames=0;
+  const poll=overrides=>c.acceptUtmRuntimePoll(status,config,
+    {status:'running',ok:true,topic:'/image_utm',clients:1,frames:++frames,...overrides});
+  for (const fault of [{topic:'/other'}, {clients:0}, {status:'idle'}, {ok:false}, {frames:'12'}]) {
+    poll({});poll({});poll(fault);
+    assert.equal(c.visionLiveFrameEvidence({}).preview_state,'waiting');
+  }
+  c.acceptUtmRuntimePoll({status:'stopped'},config,null);
+  assert.equal(c.visionLiveFrameEvidence({}).preview_state,'offline');
+});
+
+test('Vision only reconnects a failed current viewer while the same ROS session is running',()=>{
+  let changes=0;
+  const image={
+    complete:false,naturalWidth:0,getAttribute:()=>'/stream/owner1',
+    setAttribute(name,value){assert.equal(name,'src');assert.equal(value,'/stream/owner1');changes++},
+  };
+  const c=host(['retryBrokenUtmViewer'],{document:{querySelector:()=>image},
+    liveUtmRuntimeFrame:{},liveUtmRuntimeStatus:{ok:true,status:'running'},
+    visionLiveCameraProfile:()=>({}),utmRuntimeFrameStreamUrl:()=>'/stream/owner1',
+    liveUtmRuntimeStreamStats:{advancing:true}});
+  c.retryBrokenUtmViewer();
+  image.complete=true;
+  image.naturalWidth=640;
+  c.retryBrokenUtmViewer();
+  assert.equal(changes,0);
+  image.naturalWidth=0;
+  c.retryBrokenUtmViewer();
+  assert.equal(changes,1);
+  assert.equal(c.liveUtmRuntimeStreamStats,null);
+  c.utmRuntimeFrameStreamUrl=()=>'/stream/owner2';
+  c.retryBrokenUtmViewer();
+  c.utmRuntimeFrameStreamUrl=()=>'/stream/owner1';
+  c.liveUtmRuntimeStatus={status:'stopped'};
+  c.retryBrokenUtmViewer();
+  assert.equal(changes,1);
+});
+
+test('ORC refreshes when the same approval moves to resolved or a new draft arrives without a chat message',()=>{
+  const c=visionHost();
+  c.liveSelectedAgent='orchestrator';
+  const state=c.liveLastSession.state;
+  const key=()=>c.liveCenterRenderKey();
+  state.stage='idle';
+  c.liveApprovals={pending:[{approval_id:'one'}],resolved:[]};
+  const requested=key();
+  c.liveApprovals={pending:[],resolved:[{approval_id:'one',decision:'approved'}]};
+  const approved=key();
+  assert.notEqual(requested,approved);
+  c.liveApprovals.resolved[0].decision='rejected';
+  const rejected=key();
+  assert.notEqual(approved,rejected);
+  state.research_draft={session_id:'s1',stage:'provide_inputs',setup_revision:11};
+  const draft=key();
+  assert.notEqual(draft,rejected);
+  state.research_draft.setup_revision=12;
+  assert.notEqual(draft,key());
 });

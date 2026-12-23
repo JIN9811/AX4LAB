@@ -102,8 +102,7 @@ def cleanup_boundary_fragments(stl_path, specimen_size_mm, *, writer_check=None)
     The caller archives the original STL before calling and validates the result.
     """
     import numpy as np
-    import trimesh
-    from mcp_tools.mesh_quality import inspect_stl
+    from mcp_tools.mesh_quality import _load_stl, inspect_stl, signed_volume
     report = dict(policy='tiny_boundary_fragments_v1',
                   max_removed_volume_fraction=BOUNDARY_FRAGMENT_MAX_FRACTION,
                   removed_components=0, removed_volume_mm3=0., removed_volume_fraction=0.,
@@ -122,7 +121,7 @@ def cleanup_boundary_fragments(stl_path, specimen_size_mm, *, writer_check=None)
         return report
     if set(checked['reject_reasons']) != {'disconnected_components'}:
         return {**report, 'status':'ineligible_mesh_checks'}
-    mesh = trimesh.load_mesh(stl_path, process=True)
+    mesh = _load_stl(stl_path)
     parts = mesh.split(only_watertight=False, repair=False)
     original_bounds = mesh.bounds
     del mesh
@@ -130,11 +129,13 @@ def cleanup_boundary_fragments(stl_path, specimen_size_mm, *, writer_check=None)
     # can mean a small part is attached at a vertex, not a detached crop speck.
     if len(parts) != checked['disconnected_components']:
         return {**report, 'status':'ambiguous_connectivity'}
-    if len(parts) < 2 or any(not p.is_watertight or not p.is_winding_consistent or
-                            not np.isfinite(p.volume) or p.volume <= 0 for p in parts):
+    if len(parts) < 2 or any(not p.is_watertight or not p.is_winding_consistent for p in parts):
         return {**report, 'status':'ineligible_components'}
-    parts = sorted(parts, key=lambda p:p.volume, reverse=True)
-    retained, fragments = parts[0], parts[1:]
+    ranked = sorted(((signed_volume(p), p) for p in parts), key=lambda pair: pair[0], reverse=True)
+    if any(not np.isfinite(volume) or volume <= 0 for volume, _ in ranked):
+        return {**report, 'status':'ineligible_components'}
+    volumes, components = zip(*ranked)
+    retained, fragments = components[0], components[1:]
     half = np.asarray(specimen_size_mm)/2
     # STL coordinates are float32; compare their exact serialized planes, not
     # a spatial tolerance which could classify an interior piece as boundary.
@@ -143,8 +144,8 @@ def cleanup_boundary_fragments(stl_path, specimen_size_mm, *, writer_check=None)
         return {**report, 'status':'would_change_envelope'}
     if any(not np.any(p.bounds == boundary) for p in fragments):
         return {**report, 'status':'interior_components'}
-    removed = float(sum(p.volume for p in fragments))
-    fraction = removed / float(sum(p.volume for p in parts))
+    removed = float(sum(volumes[1:]))
+    fraction = removed / float(sum(volumes))
     if fraction > BOUNDARY_FRAGMENT_MAX_FRACTION:
         return {**report, 'status':'fragment_budget_exceeded'}
     retained.export(stl_path)
@@ -155,17 +156,16 @@ def cleanup_boundary_fragments(stl_path, specimen_size_mm, *, writer_check=None)
 
 def validate_mesh(stl_path, specimen_size_mm):
     import numpy as np
-    import trimesh
-    from mcp_tools.mesh_quality import inspect_stl
+    from mcp_tools.mesh_quality import _load_stl, inspect_stl, signed_volume
     checked = inspect_stl(stl_path)
     if not checked["ok"]:
         return checked
-    mesh = trimesh.load_mesh(stl_path, process=True)
+    mesh = _load_stl(stl_path)
     half = np.asarray(specimen_size_mm) / 2
     bounds = mesh.bounds
     inside = bool(np.all(bounds[0] >= -half - 1e-5) and np.all(bounds[1] <= half + 1e-5))
     normals = bool(np.isfinite(mesh.face_normals).all() and np.allclose(np.linalg.norm(mesh.face_normals, axis=1), 1.))
-    volume = float(mesh.volume)
+    volume = signed_volume(mesh)
     if not inside:
         checked["reject_reasons"].append("outside_specimen_bounds")
     if not normals:

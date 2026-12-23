@@ -10,8 +10,8 @@ evidence_date: 2026-09-29
 method: Full textual reads, static source inspection, local path and anchor checks, public URL requests, and no-device documentation regressions.
 related_docs:
   - docs/README.md
-  - docs/maintenance/code_documentation_audit_20260928.md
-  - docs/standards/documentation_standard.md
+  - system/maintenance/code_documentation_audit_20260928.md
+  - system/standards/documentation_standard.md
 supersedes: []
 -->
 

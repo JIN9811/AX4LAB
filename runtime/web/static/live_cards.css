@@ -1,0 +1,89 @@
+/* Live card contract. Only report surfaces share the shell; Chat and plots own their content. */
+:is(.planning-live-body, .canvas-manager) {
+  --live-radius: 10px;
+  --live-inner-radius: 6px;
+  --live-gap: 10px;
+  --live-pad: 12px;
+  --live-rule: #2a3a4e;
+  --live-bg: #101b2c;
+  --live-head: #10192a;
+  --live-text: #e2eaf5;
+  --live-secondary: #a7bbd1;
+  --live-accent: #78e1f4;
+}
+.wc-facts, .wc-lanes { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(155px,100%),1fr)); gap:8px; }
+.wc-facts + .wc-facts, .wc-lanes { margin-top:8px; }
+.wc-lanes { max-height:160px; overflow:auto; }
+.wc-fact { display:grid; align-content:start; gap:4px; border:1px solid var(--live-rule); border-radius:6px;
+  background:var(--live-head); color:var(--live-text); padding:8px 10px; overflow-wrap:anywhere; }
+.wc-fact small { color:var(--live-secondary); }
+.wc-fact strong { font-weight:550; font-size:13px; }
+.wc-fact.ok strong { color:#72e1b2; }
+.wc-fact.warn strong, .wc-hold { color:#ffcb74; }
+.wc-track { display:flex; align-items:center; gap:14px; color:var(--live-secondary); }
+.wc-track progress { min-width:0; flex:1; height:8px; accent-color:var(--live-accent); }
+.wc-idle, .wc-track strong { color:var(--live-accent); line-height:1.6; }
+.planning-live-body .planning-runtime-shell :is(.live-runtime-center,.live-center-panel,.live-chat-panel).panel,
+#live-frame #live-experiment-setup-panel .setup-block,
+#live-report-panel .ar-report-grid > .ar-report-card,
+.canvas-manager .ar-report-card {
+  border-radius: var(--live-radius) !important;
+  border-width: 1px;
+}
+#live-report-panel .ar-report-grid, .canvas-manager .ar-report-grid {
+  gap: var(--live-gap) !important;
+}
+:is(#live-report-panel, #canvas-grid) .ar-report-card {
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+  --ar-live-weight-strong: 600;
+}
+:is(#live-report-panel, #canvas-grid) .ar-report-card.density-compact { --live-pad: 8px; }
+:is(#live-report-panel, #canvas-grid) .ar-report-card > .ar-report-card-head {
+  padding: calc(var(--live-pad) - 2px) var(--live-pad) !important;
+  border-bottom: 1px solid var(--live-rule);
+  min-width: 0;
+}
+:is(#live-report-panel, #canvas-grid) .ar-report-card-head > div { min-width: 0; }
+:is(#live-report-panel, #canvas-grid) .ar-report-card-head h4 {
+  margin: 0;
+  font-size: 14px !important;
+  font-weight: 600;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+:is(#live-report-panel, #canvas-grid) .ar-report-card-eyebrow {
+  font-size: 11px !important;
+  line-height: 1.35;
+}
+:is(#live-report-panel, #canvas-grid) .ar-report-card > .ar-report-card-body {
+  padding: var(--live-pad) !important;
+  min-width: 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+#live-report-panel .ar-report-card :is(.ar-report-metric,.ar-report-kv > div,button:not(.icon),select,input:not([type=radio])) {
+  border-radius: var(--live-inner-radius);
+}
+#live-report-panel .ar-report-card:focus-visible {
+  outline: 2px solid var(--live-accent);
+  outline-offset: -2px;
+}
+@media (min-width: 1480px) {
+  #live-report-panel .ar-report-grid > [data-canvas-id] {
+    grid-column: span var(--canvas-width) !important;
+  }
+}
+@media (min-width: 761px) and (max-width: 1479px) {
+  #live-report-panel .ar-report-grid > [data-canvas-id] {
+    grid-column: span var(--canvas-narrow) !important;
+  }
+}
+@media (min-width: 1261px) and (max-width: 1479px) {
+  .live-agent-report-focus #live-report-panel .ar-report-grid > [data-canvas-id] {
+    grid-column: span var(--canvas-width) !important;
+  }
+}
+@media (max-width: 760px) {
+  #live-report-panel .ar-report-grid > [data-canvas-id] { grid-column: 1 / -1 !important; }
+}

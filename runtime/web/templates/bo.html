@@ -18,7 +18,7 @@ Modification guide:
 - Safe places to edit: labels, layout, non-critical copy.
 - Risky places to edit: element IDs consumed by bo.js.
 -->
-<html lang="ko">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -37,8 +37,8 @@ Modification guide:
           <p class="eyebrow">Optimization Workspace</p>
           <h1>BO Workspace</h1>
           <p class="subhead">
-            자연어 연구 목표를 검증 가능한 수식으로 구성하고, 승인된 버전을 BO/MBO 실행에 고정합니다.
-            후보 제안과 virtual benchmark만 수행하며 프린터/로봇을 직접 구동하지 않습니다.
+            Define a research objective and pin its approved formula to a BO or MBO run.
+            Use this workspace for candidate proposals and virtual benchmarks.
           </p>
         </div>
         <article class="status-card">
@@ -46,7 +46,7 @@ Modification guide:
             <span class="status-title">BO Agent</span>
             <span id="bo-status-dot" class="status-dot idle"></span>
           </div>
-          <strong id="bo-status-label">Loading</strong>
+          <strong id="bo-status-label" role="status">Loading</strong>
           <p id="bo-status-detail">Reading BO defaults.</p>
         </article>
       </section>
@@ -56,7 +56,7 @@ Modification guide:
           <div>
             <p class="eyebrow">Bounded Objective Compiler</p>
             <h2>Research Intent to Executable Objective</h2>
-            <p class="hint">LLM은 등록된 metric과 제한된 연산자만 조합합니다. 검증과 데이터 미리보기를 통과한 버전만 승인·활성화됩니다.</p>
+            <p class="hint">Formulas use registered metrics and supported operators. Check the preview before activating a version.</p>
           </div>
           <div class="bo-objective-identity">
             <span id="objective-lifecycle-chip" class="runtime-chip idle">No objective</span>
@@ -87,7 +87,7 @@ Modification guide:
           <div class="bo-objective-compose-grid">
             <label class="planning-message-label bo-objective-intent">
               Research Intent
-              <textarea id="objective-intent-input" class="text-input" rows="4" placeholder="예: 압축강도를 최대화하되 변위와 프린팅 품질 제약을 만족하도록 구성"></textarea>
+              <textarea id="objective-intent-input" class="text-input" rows="4" placeholder="Maximize compressive strength within displacement and print quality limits."></textarea>
             </label>
           </div>
 
@@ -166,7 +166,7 @@ Modification guide:
 
         <details class="bo-objective-preview-input">
           <summary>Preview observations</summary>
-          <p class="hint">등록 metric 값을 포함한 관측 JSON 배열입니다. 승인 전 실제 데이터에서 점수 분포와 민감도를 확인합니다.</p>
+          <p class="hint">Paste a JSON array of observations with registered metrics to preview scores and sensitivity.</p>
           <textarea id="objective-preview-observations-input" class="text-input" rows="8">[]</textarea>
         </details>
 
@@ -204,7 +204,7 @@ Modification guide:
       </section>
 
       <section class="panel equipment-setup-grid printer-setup-grid">
-        <article>
+        <article class="bo-optimizer-settings">
           <h2>1. Optimizer Settings</h2>
           <div class="lerobot-form-grid">
             <label>
@@ -216,10 +216,25 @@ Modification guide:
                 <option value="llm_preference_bo">llm_preference_bo</option>
                 <option value="safe_constrained_bo">safe_constrained_bo</option>
                 <option value="multi_objective_pareto">multi_objective_pareto</option>
+                <option value="llambo">LLAMBO · model-guided proposal</option>
                 <option value="multi_fidelity_bo">multi_fidelity_bo</option>
                 <option value="random">random</option>
                 <option value="grid">grid</option>
               </select>
+            </label>
+            <label id="llambo-study-field" hidden>
+              <span>Single-source study</span>
+              <textarea id="llambo-study-input" class="text-input" rows="9" spellcheck="false"
+                aria-describedby="llambo-study-help">{
+  "provider": "vllm", "metric": "loading_SEA", "unit": "J/g", "source": "synthetic",
+  "direction": "maximize", "budget": 6,
+  "parameter_space": {"cell_mm": [6, 9], "material": ["TPU"]},
+  "observations": [
+    {"parameters": {"cell_mm": 7, "material": "TPU"}, "score": 0.08,
+     "metric": "loading_SEA", "unit": "J/g", "source": "synthetic"}
+  ]
+}</textarea>
+              <small id="llambo-study-help">Edit the synthetic example or leave observations empty for a first design. Propose candidate sends this study to the provider named above (vllm or openai).</small>
             </label>
             <label id="mf-study-field" hidden>
               <span>Offline multi-fidelity study JSON</span>
@@ -409,11 +424,11 @@ Modification guide:
       </section>
     </main>
     <script src="/static/objective_builder.js"></script>
-    <script src="/static/lhs_design_visualization.js?v=20260917-design-progress-1"></script>
+    <script src="/static/lhs_design_visualization.js?v=20261222-observations"></script>
     <link rel="stylesheet" href="/static/bo_posterior_surface.css?v=20260917-1">
     <script src="/static/bo_posterior_surface.js?v=20260917-1"></script>
-    <script src="/static/bo_visualization.js?v=20260917-surface-1"></script>
+    <script src="/static/bo_visualization.js?v=20261222-observations"></script>
     <script src="/static/bo_parameter_space_editor.js?v=20260921-1"></script>
-    <script src="/static/bo.js"></script>
+    <script src="/static/bo.js?v=20261222-observations"></script>
   </body>
 </html>

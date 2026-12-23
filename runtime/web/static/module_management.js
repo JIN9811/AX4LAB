@@ -52,6 +52,7 @@ let loadedIds = new Set();
 let selectedModuleId = "";
 let activeModulePayload = null;
 let activeModuleBaseline = null;
+let activeModuleDigest = "";
 let activeModuleLifecycle = null;
 let activeModuleRuntimeEffect = null;
 let searchQuery = "";
@@ -119,7 +120,7 @@ async function requestJson(path, options = {}) {
   });
   const text = await response.text();
   const data = text ? JSON.parse(text) : {};
-  if (!response.ok) throw new Error(data.detail || data.message || `${response.status} ${response.statusText}`);
+  if (!response.ok) throw new Error(data.detail?.message || data.detail || data.message || `${response.status} ${response.statusText}`);
   return data;
 }
 
@@ -237,12 +238,13 @@ function jumpToConfigSection(selector = "") {
     setConfigStatus(`section not found: ${selector || "unknown"}`, "warn");
     return;
   }
+  const raw = target.querySelector("details.runtime-module-raw-json");
+  if (raw) raw.open = true;
   target.scrollIntoView({ behavior: "smooth", block: "start" });
   target.classList.remove("module-management-jump-focus");
   void target.offsetWidth;
   target.classList.add("module-management-jump-focus");
   window.setTimeout(() => target.classList.remove("module-management-jump-focus"), 1500);
-  setConfigStatus(`focused ${selector}`, "ok");
 }
 
 function moduleUsageImpactMarkup(usage = [], options = {}) {
@@ -413,6 +415,7 @@ function setConfigPayload(payload, options = {}) {
   activeModulePayload = normalized;
   if (options.baseline) {
     activeModuleBaseline = cloneConfig(normalized);
+    activeModuleDigest = options.digest || "missing";
     resetModuleEvidence(options.reason || "active config loaded");
   } else if (options.markDirty !== false && activeModuleBaseline && activeModuleConfigDiff(normalized).changed) {
     markModuleDraftDirty(options.reason || "draft changed");
@@ -479,8 +482,7 @@ function renderLoadedStrip() {
   loadedStrip.innerHTML = loaded.length
     ? `
       <div class="module-management-loaded-title">
-        <strong>Loaded in management workspace</strong>
-        <small>chips refocus a loaded module; unload is only in Workbench actions</small>
+        <strong>Loaded</strong>
       </div>
       <div class="module-management-loaded-chip-row">
         ${loaded.map((module) => `<button type="button" class="module-management-loaded-chip" data-load-chip="${escapeHtml(module.id)}">${runtimeNodeIconMarkup(moduleIconName(module))}<span>${escapeHtml(module.label || module.id)}</span></button>`).join("")}
@@ -498,7 +500,7 @@ function renderModuleList() {
     const haystack = `${module.id} ${module.label || ""} ${module.category || ""} ${module.handler || ""}`.toLowerCase();
     return !q || haystack.includes(q);
   });
-  moduleCount.textContent = `${modules.length} modules`;
+  moduleCount.textContent = q ? `${filtered.length} of ${modules.length}` : `${modules.length} modules`;
   moduleListOutput.innerHTML = filtered.length
     ? filtered.map((module) => {
         const active = module.id === selectedModuleId ? " active" : "";
@@ -1263,12 +1265,13 @@ async function selectModule(moduleId) {
 
 async function inspectModule(moduleId) {
   const result = await requestJson(`/api/modules/${moduleId}`);
+  if (selectedModuleId !== moduleId) return;
   activeModuleBadge.textContent = moduleId || "none";
   activeModulePayload = normalizedModulePayload(result.module);
   activeModuleLifecycle = result.lifecycle || null;
   activeModuleRuntimeEffect = result.runtime_effect || null;
   renderModulePayload(activeModulePayload, Boolean(result.loaded));
-  setConfigPayload(activeModulePayload, { baseline: true, reason: "active module loaded" });
+  setConfigPayload(activeModulePayload, { baseline: true, digest: result.module_digest, reason: "active module loaded" });
 }
 
 function populateConfigModuleSelect() {
@@ -1304,14 +1307,16 @@ async function refreshAll() {
 
 async function loadSelected() {
   if (!selectedModuleId) return;
+  const moduleId = selectedModuleId;
   const result = await requestJson(`/api/modules/${selectedModuleId}/load`, { method: "POST", body: "{}" });
   loadedIds = new Set(result.loaded_module_ids || []);
+  if (selectedModuleId !== moduleId) return;
   activeModulePayload = normalizedModulePayload(result.module);
   activeModuleLifecycle = result.lifecycle || null;
   activeModuleRuntimeEffect = result.runtime_effect || null;
   renderModuleList();
   renderModulePayload(activeModulePayload, true);
-  setConfigPayload(activeModulePayload, { baseline: true, reason: "module loaded" });
+  setConfigPayload(activeModulePayload, { baseline: true, digest: result.module_digest, reason: "module loaded" });
   actionOutput.innerHTML = `<div><strong>Loaded</strong> ${escapeHtml(selectedModuleId)} into management workspace.</div>`;
   setStatus("ok", "Module Loaded", selectedModuleId);
 }
@@ -1425,7 +1430,9 @@ async function loadModuleVersionDraft(versionId) {
 
 async function registerGeneratedSelected() {
   if (!selectedModuleId) return;
-  const result = await requestJson(`/api/modules/${selectedModuleId}/register-generated`, { method: "POST", body: "{}" });
+  const result = await requestJson(`/api/modules/${selectedModuleId}/register-generated`, {
+    method: "POST", body: JSON.stringify({ expected_module_digest: activeModuleDigest }),
+  });
   if (!result.ok) {
     actionOutput.innerHTML = `<div><strong>Generated adapter registration failed</strong></div><pre>${escapeHtml(JSON.stringify(result.errors || [], null, 2))}</pre>`;
     setConfigStatus("generated adapter registration failed", "warn");
@@ -1460,7 +1467,8 @@ async function saveConfigSelected() {
   const moduleId = module.id || selectedModuleId;
   const result = await requestJson(`/api/modules/${moduleId}`, {
     method: "PUT",
-    body: JSON.stringify({ module: modulePayload, reason: "module_management_tool_save", author: "module_management_tool", activate: true }),
+    body: JSON.stringify({ module: modulePayload, expected_module_digest: activeModuleDigest,
+      reason: "module_management_tool_save", author: "module_management_tool", activate: true }),
   });
   if (!result.ok) {
     actionOutput.innerHTML = `<div><strong>Save failed</strong></div><pre>${escapeHtml(JSON.stringify(result.errors || [], null, 2))}</pre>`;

@@ -1,4 +1,5 @@
 from pathlib import Path
+import subprocess
 
 
 SOURCE_PATH = Path("web/frontend/omx_telemetry_viewer/src/index.js")
@@ -72,9 +73,50 @@ def test_held_specimen_follows_gripper_with_world_yaw_only() -> None:
     assert "syncHeldSpecimenPose();" in source
 
 
-def test_new_pending_grasp_attempt_reacquires_released_specimen() -> None:
+def test_grasp_visualization_uses_confirmed_outcomes_for_each_attempt() -> None:
     source = SOURCE_PATH.read_text(encoding="utf-8")
-
-    pending_branch = source.split('if (status === "pending" && attemptIndex !== state.attemptIndex) {', 1)[1]
-    pending_branch = pending_branch.split("return true;", 1)[0]
-    assert "attachSpecimenToGripper(viewer);" in pending_branch
+    start = source.index("function applySpecimenGraspVisualization(")
+    end = source.index("function applyRecordingSpecimenPose(", start)
+    script = """
+const assert = require("node:assert/strict");
+const GRASP_OUTCOME_STATES = ["idle", "pending", "success", "failed"];
+const state = {attemptIndex: null, releasedAttemptIndex: null, held: false};
+const viewer = {specimenGraspState: state};
+const specimenObject = () => ({});
+const events = [];
+const captureSpecimenOrigin = () => events.push("origin");
+const restoreSpecimenOrigin = () => { events.push("restore"); state.held = false; };
+const attachSpecimenToGripper = () => { events.push("attach"); state.held = true; };
+const releaseSpecimenFromGripper = () => {
+  events.push("release");
+  state.held = false;
+  state.releasedAttemptIndex = state.attemptIndex;
+};
+const setGripperOutcomeGlow = value => { viewer.glow = value; };
+""" + source[start:end] + """
+function observe(status, attempt_index, gripper_state = "idle") {
+  return applySpecimenGraspVisualization({status, attempt_index}, {gripper_state}, viewer);
+}
+observe("pending", 1); observe("pending", 1);
+assert.deepEqual(events, ["origin"]);
+assert.equal(state.poseLocked, true);
+assert.equal(state.held, false);
+observe("success", 1); observe("success", 1);
+assert.equal(state.held, true);
+assert.equal(viewer.glow, "success");
+observe("success", 1, "ungrasping"); observe("success", 1);
+assert.deepEqual(events, ["origin", "attach", "release"]);
+assert.equal(state.held, false);
+assert.equal(viewer.glow, "idle");
+observe("pending", 2);
+assert.equal(state.releasedAttemptIndex, null);
+assert.equal(state.held, false);
+observe("failed", 2);
+assert.equal(viewer.glow, "failed");
+observe("pending", 3);
+assert.equal(state.held, false);
+observe("success", 3);
+assert.deepEqual(events, ["origin", "attach", "release", "origin", "restore", "origin", "attach"]);
+assert.equal(state.held, true);
+"""
+    subprocess.run(["node", "-e", script], check=True)

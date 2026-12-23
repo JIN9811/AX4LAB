@@ -7,7 +7,36 @@ from pathlib import Path
 import re
 from typing import Any, Callable
 
+from pydantic import BaseModel
+
 from agents.base_agent import BaseAgent
+
+
+@dataclass(frozen=True)
+class OwnerContract:
+    """Installed-only hooks, not accepted from the graph or a package descriptor."""
+
+    metadata: tuple[str, ...] = ()
+    state_fields: tuple[str, ...] = ()
+    evidence: Callable[[Any], Any] | None = None
+    native_inputs: tuple[tuple[str, type[BaseModel]], ...] = ()
+    validate_result: Callable[[dict], bool] | None = None
+    standalone_decisions: bool = True
+
+    def __post_init__(self):
+        names = set()
+        for tool, model in self.native_inputs:
+            if not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", tool) or tool in names:
+                raise ValueError("Invalid or duplicate native tool")
+            names.add(tool)
+            if (not issubclass(model, BaseModel) or model.model_config.get("extra") != "forbid"
+                    or {"reason", "evidence_refs"} & model.model_fields.keys()):
+                raise ValueError("Native argument model must be closed and omit envelope fields")
+
+    def check_arguments(self, tool, fields):
+        model = dict(self.native_inputs).get(tool)
+        if model:
+            model.model_validate(fields, strict=True)
 
 
 @dataclass(frozen=True)
@@ -21,6 +50,7 @@ class AgentModule:
     descriptor_json: str
     project_report: Callable[[dict, dict], dict] | None = None
     frontend_root: Path | None = None
+    owner: OwnerContract | None = None
 
     def __post_init__(self) -> None:
         if not re.fullmatch(r"[a-z][a-z0-9_]*", self.module_id):

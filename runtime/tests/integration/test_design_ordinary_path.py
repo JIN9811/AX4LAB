@@ -20,6 +20,7 @@ async def test_ordinary_request_generates_and_planning_reuses_exact_artifact(con
     c._paths = context.paths
     c._deps = SimpleNamespace(agent_context=context, run_root=context.paths.run_root)
     c._state = OrchestratorState(run_id="ordinary-geometry", experiment_id="ordinary-geometry", mode=Mode.TEST)
+    c._planning_session_id = c._state.active_session_id
     # The stochastic crop must itself be connected; default seed 42 is verified
     # for the 30 mm cube. A smaller disconnected crop is tested separately below.
     size = [30,30,30] if geometry == "spinodoid" else [20,25,30]

@@ -1,0 +1,5 @@
+<library path="rebot_utm_interact">
+  <class name="rebot_rviz_controls/Interact" type="rebot_rviz_controls::UtmInteract" base_class_type="rviz_common::Tool">
+    <description>Interact with robot handles; orbit over UTM geometry and keep its right-click menu.</description>
+  </class>
+</library>

@@ -907,14 +907,15 @@ def _devices_config(tmp_path: Path) -> dict:
                             "live_view": "lan_video_stream",
                         },
                     },
-                    "prusa_mk4s_lab_01": {
-                        "provider": "prusa_mk4s",
-                        "label": "Prusa MK4S - Lab 01",
+                    "bambulab_x2d_lab_02": {
+                        "provider": "bambulab_x2d",
+                        "label": "Bambu Lab X2D - Lab 02",
+                        "connection_memory_path": str(tmp_path / "second_connection.json"),
                         "enabled": True,
                         "capabilities": {
-                            "slicer": "prusa_slicer",
-                            "transfer": "prusalink_http",
-                            "telemetry": "prusalink_rest",
+                            "slicer": "bambu_studio_cli",
+                            "transfer": ["ftps", "bambu_connect"],
+                            "telemetry": "mqtt",
                             "live_view": "none",
                         },
                     },
@@ -935,7 +936,7 @@ def test_fleet_config_defaults_to_bambu_and_disables_automatic_fallback(tmp_path
     assert config.default_profile_id == "bambulab_x2d_lab_01"
     assert config.allow_automatic_fallback is False
     assert config.default_profile.provider == "bambulab_x2d"
-    assert config.profile("prusa_mk4s_lab_01").provider == "prusa_mk4s"
+    assert config.profile("bambulab_x2d_lab_02").provider == "bambulab_x2d"
 
 
 def test_repository_devices_config_defaults_to_native_bambu_autoejection_without_robot_recovery_handoff() -> None:
@@ -989,7 +990,7 @@ def test_prepare_uses_default_bambu_profile_and_locks_selected_profile(tmp_path:
     assert result["autoejection"]["blockers"] == []
 
 
-def test_prusa_profile_selection_is_explicit_not_fallback(tmp_path: Path) -> None:
+def test_second_profile_selection_is_explicit_not_fallback(tmp_path: Path) -> None:
     manager = PrinterDeviceBridgeManager.from_devices_config(_devices_config(tmp_path), repo_root=tmp_path)
 
     result = manager.prepare(
@@ -997,12 +998,12 @@ def test_prusa_profile_selection_is_explicit_not_fallback(tmp_path: Path) -> Non
             "runtime_mode": "test",
             "run_id": "run-1",
             "specimen_id": "sp-1",
-            "printer_profile_id": "prusa_mk4s_lab_01",
+            "printer_profile_id": "bambulab_x2d_lab_02",
         }
     )
 
-    assert result["provider"] == "prusa_mk4s"
-    assert result["selected_printer"]["profile_id"] == "prusa_mk4s_lab_01"
+    assert result["provider"] == "bambulab_x2d"
+    assert result["selected_printer"]["profile_id"] == "bambulab_x2d_lab_02"
     assert result["selected_printer"]["selection_reason"] == "explicit_profile_id"
     assert result["automatic_fallback"] is False
 
@@ -1010,13 +1011,13 @@ def test_prusa_profile_selection_is_explicit_not_fallback(tmp_path: Path) -> Non
 def test_fleet_memory_selection_is_used_when_no_explicit_profile_is_requested(tmp_path: Path) -> None:
     manager = PrinterDeviceBridgeManager.from_devices_config(_devices_config(tmp_path), repo_root=tmp_path)
 
-    saved = manager.save_fleet_selection("prusa_mk4s_lab_01")
+    saved = manager.save_fleet_selection("bambulab_x2d_lab_02")
     result = manager.prepare({"runtime_mode": "test", "run_id": "run-1", "specimen_id": "sp-1"})
 
-    assert saved["active_profile_id"] == "prusa_mk4s_lab_01"
+    assert saved["active_profile_id"] == "bambulab_x2d_lab_02"
     assert saved["available_printers"][0]["profile_id"] == "bambulab_x2d_lab_01"
-    assert result["provider"] == "prusa_mk4s"
-    assert result["selected_printer"]["profile_id"] == "prusa_mk4s_lab_01"
+    assert result["provider"] == "bambulab_x2d"
+    assert result["selected_printer"]["profile_id"] == "bambulab_x2d_lab_02"
     assert result["selected_printer"]["selection_reason"] == "fleet_memory_profile_id"
     assert result["automatic_fallback"] is False
 
@@ -4295,7 +4296,7 @@ def test_project_file_draft_real_print_follows_operator_profile_calibration_flag
     assert command["flow_cali"] is True
 
     # Operator turned both off in the 3DP workspace.
-    profile_path = tmp_path / "memory" / "prusa_print_profile.json"
+    profile_path = tmp_path / "memory" / "printer_profile.json"
     profile_path.parent.mkdir(parents=True, exist_ok=True)
     profile_path.write_text(
         json.dumps({"bed_leveling_enabled": False, "flow_calibration_enabled": False}),

@@ -624,6 +624,28 @@ def generate_gyroid_stl_text(
     return "\n".join(lines) + "\n", metadata
 
 
+def gyroid_sampling_size(max_dim, wall, resolution):
+    """Unclipped grid requirement, shared by the editor and STL writer."""
+    return max(48, resolution, math.ceil(max_dim * 3 / max(float(wall), 0.05)) + 1)
+
+
+def gyroid_field(x_centered, y_centered, z_centered, cell, anisotropy_ratio, orientation_rad):
+    import numpy as np
+    cos_a = np.cos(orientation_rad)
+    sin_a = np.sin(orientation_rad)
+    x_rot = x_centered * cos_a - y_centered * sin_a
+    y_rot = x_centered * sin_a + y_centered * cos_a
+    # Evaluate the centered crop of a larger periodic field directly. This
+    # avoids allocating discarded cells and does not rescale the requested pitch.
+    kx = ky = 2.0 * np.pi / cell
+    kz = kx * _clamp(float(anisotropy_ratio), 0.5, 2.0)
+    return (
+        np.sin(kx * x_rot) * np.cos(ky * y_rot)
+        + np.sin(ky * y_rot) * np.cos(kz * z_centered)
+        + np.sin(kz * z_centered) * np.cos(kx * x_rot)
+    )
+
+
 def write_smooth_gyroid_stl(
     *,
     stl_path: Path,
@@ -661,7 +683,7 @@ def write_smooth_gyroid_stl(
     max_dim = max(x_dim, y_dim, z_dim)
     requested = _safe_int(resolution, 0)
     n = requested or round(max_dim * 3.0)
-    n = max(48, min(SMOOTH_GYROID_MAX_RESOLUTION, max(n, math.ceil(max_dim * 3 / max(float(wall_thickness_mm), 0.05)) + 1)))
+    n = min(SMOOTH_GYROID_MAX_RESOLUTION, gyroid_sampling_size(max_dim, wall_thickness_mm, n))
     rel_density = _clamp(float(relative_density), 0.05, 0.85)
     wall = max(float(wall_thickness_mm), 0.05)
     cell = float(cell_size_mm)
@@ -686,19 +708,7 @@ def write_smooth_gyroid_stl(
     x_centered = x_grid - x_dim / 2.0
     y_centered = y_grid - y_dim / 2.0
     z_centered = z_grid - z_dim / 2.0
-    cos_a = np.cos(orientation_rad)
-    sin_a = np.sin(orientation_rad)
-    x_rot = x_centered * cos_a - y_centered * sin_a
-    y_rot = x_centered * sin_a + y_centered * cos_a
-    # Evaluate the centered crop of a larger periodic field directly. This
-    # avoids allocating discarded cells and does not rescale the requested pitch.
-    kx = ky = 2.0 * np.pi / cell
-    kz = kx * _clamp(float(anisotropy_ratio), 0.5, 2.0)
-    field = (
-        np.sin(kx * x_rot) * np.cos(ky * y_rot)
-        + np.sin(ky * y_rot) * np.cos(kz * z_centered)
-        + np.sin(kz * z_centered) * np.cos(kx * x_rot)
-    )
+    field = gyroid_field(x_centered, y_centered, z_centered, cell, anisotropy_ratio, orientation_rad)
     levelset = np.abs(field, out=field)
     levelset -= thickness_level
     del field
@@ -742,11 +752,12 @@ def write_smooth_gyroid_stl(
         level=0.0,
         spacing=spacing,
     )
+    del padded_levelset, _normals, _values
     verts[:, 0] -= spacing[0] + x_dim / 2.0
     verts[:, 1] -= spacing[1] + y_dim / 2.0
     verts[:, 2] -= spacing[2] + z_dim / 2.0
     mesh = trimesh.Trimesh(vertices=verts, faces=faces, process=True)
-    del padded_levelset, verts, faces, _normals, _values
+    del verts, faces
     # Only the historical direct writer may select a largest component.
     components = [] if design_contract else mesh.split(only_watertight=False)
     component_count_before = len(components)
@@ -758,6 +769,7 @@ def write_smooth_gyroid_stl(
         # a small surviving fragment as the requested full-size specimen.
         if np.any(largest.extents < np.asarray(size) * 0.95):
             if n < 160:
+                del largest, components, mesh
                 refined = write_smooth_gyroid_stl(
                     stl_path=stl_path, name=name, specimen_size_mm=size,
                     wall_thickness_mm=wall, cell_size_mm=cell, relative_density=rel_density,
@@ -776,6 +788,8 @@ def write_smooth_gyroid_stl(
         removed_triangle_count = int(len(mesh.faces) - len(largest.faces))
         mesh = largest
         mesh.remove_unreferenced_vertices()
+        del largest
+    del components
     # Padding closes the cropped solid; clamp that closure to the exact box.
     mesh.vertices = np.clip(mesh.vertices, -np.asarray(size) / 2, np.asarray(size) / 2)
     # Marching cubes interpolates in float32 voxel coordinates. Near a grid
@@ -790,13 +804,17 @@ def write_smooth_gyroid_stl(
     vertices = np.where(np.abs(mesh.vertices - grid_vertices) <= grid_tolerance,
                         grid_vertices, mesh.vertices)
     mesh.vertices = vertices.astype(np.float32).astype(np.float64)
+    del vertices, grid_vertices
+    from mcp_tools.mesh_quality import compact_crop_planes, conform_crop_edges, nondegenerate_mask
     mesh.merge_vertices()
-    mesh.update_faces(mesh.nondegenerate_faces())
+    mesh.update_faces(nondegenerate_mask(mesh))
     mesh.update_faces(mesh.unique_faces())
     mesh.remove_unreferenced_vertices()
+    removed_planar_triangles = compact_crop_planes(mesh)
+    conformed_edges = conform_crop_edges(mesh) if design_contract else 0
     mesh.metadata["name"] = name
     mesh.export(stl_path)
-    del mesh, components, vertices, grid_vertices
+    del mesh
     # Float32 STL serialization can collapse tiny triangles that were valid in
     # memory. Clean and inspect the serialized artifact used by SPC/slicers.
     from mcp_tools.mesh_quality import finalize_generated_stl, inspect_stl
@@ -816,6 +834,8 @@ def write_smooth_gyroid_stl(
     final_mesh = serialized_cleanup['final_validation']
     return {
         "generator_backend": "tpms_gyroid_marching_cubes",
+        "coplanar_crop_facets_removed": removed_planar_triangles,
+        "aligned_crop_edges": conformed_edges,
         "gyroid_parameterization": "wall_cell_v1",
         "tpms_surface": "gyroid",
         "tpms_equation": "canonical_gyroid: sin(xr)cos(yr)+sin(yr)cos(zc)+sin(zc)cos(xr)=0",

@@ -213,3 +213,38 @@ def test_independent_devices_bounded_history_and_staleness(rig):
     assert s.latest(a['id'])['stale']
     s.disconnect(a['id'])
     assert s.status(b['id'])['state']=='connected'
+
+
+@pytest.mark.parametrize('sample', [b'0.00', b'0.02', b'-0.01'])
+def test_cas_pre_transfer_zero_only_before_weighing(rig,monkeypatch,sample):
+    from device_bridges.serial_communication import service
+    from experiments import transfer_mass
+    from types import SimpleNamespace
+    s, ts, _ = rig
+    p = profile(s)
+    s.connect(p['id'])
+    binding=transfer_mass.binding(s)
+    with pytest.raises(ValueError):
+        s.zero_for_transfer(binding)
+    monkeypatch.setattr(service,'open_transport',s.transport_factory)
+    def send(data):
+        ts[0].sent.append(data)
+        if data==b'P':
+            ts[0].queue.put(b'14:55:57 W: '+sample+b' g\r\n')
+        return len(data)
+    ts[0].write=send
+    with pytest.raises(ValueError):
+        s.zero_for_transfer(dict(binding,session_id='old'))
+    assert not ts[0].sent
+    ctx=SimpleNamespace(tools=SimpleNamespace(resource=lambda _:lambda:s))
+    st=SimpleNamespace(current_experiment_spec=dict(specimen_id='one',cas_scale=binding),
+        run_metadata={'specimen_result':dict(print_job_id='1',specimen_id='one')},run_id='R',experiment_id='E',loop_count=0)
+    if sample==b'0.00':
+        rows=transfer_mass.capture(st,ctx)
+        assert len(rows)==3 and all(row['values']['weight']==0 for row in rows)
+    else:
+        with pytest.raises(ValueError):
+            transfer_mass.capture(st,ctx)
+    assert ts[0].sent==[b'Z',b'P',b'P',b'P']
+    s.read(p['id'],.2)
+    assert ts[0].sent[-1]==b'P' and ts[0].sent.count(b'Z')==1

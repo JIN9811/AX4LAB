@@ -1,5 +1,4 @@
 """Final-review I1/M1 regressions: real setup/controller, no external effects."""
-import asyncio
 from copy import deepcopy
 import importlib
 import json
@@ -10,6 +9,10 @@ import pytest
 
 @pytest.fixture
 def rig(tmp_path, monkeypatch):
+    # A cold Matplotlib font index can invoke fc-list. Prepare it before
+    # controller bootstrap as in test_orchestrator_setup_loop.
+    from matplotlib import font_manager
+    assert font_manager.fontManager is not None
     from scripts.orchestrator_verification_guard import VerificationGuard
     with VerificationGuard() as guard:
         from scripts.verify_orchestrator_setup import controller_for
@@ -30,7 +33,7 @@ def rig(tmp_path, monkeypatch):
             effects.append(("design", {}))
             pytest.fail("Held setup reached Design")
         monkeypatch.setattr(controller, "_run_live_or_test", runtime)
-        monkeypatch.setattr(importlib.import_module("app.controller"), "review_handoff", review)
+        monkeypatch.setattr(importlib.import_module("app.control.design"), "review_handoff", review)
         monkeypatch.setattr(controller, "_seed_initial_bo_design_constraints", lhs)
         monkeypatch.setattr(controller, "_run_planning_design_stage", design)
         yield controller, effects
@@ -68,15 +71,16 @@ def bo(controller):
 async def test_two_confirmed_bo_topics_admit_requested_bounds_not_defaults(rig, entry):
     """Receipt/proposal bookkeeping in a jointly confirmed owner cannot erase bounds."""
     controller, effects = rig
+    await confirm(controller, "research.goal", "Maximize compression energy absorption")
     space = deepcopy(bo(controller).read_setup(controller._state)["parameter_space"])
-    space.update(cell_size_mm=[7.0, 8.0], relative_density=[0.30, 0.40])
+    space.update(cell_size_mm=[7.0, 8.0], wall_thickness_mm=[0.8, 1.1])
     await confirm(controller, "bo.parameter_space", space)
     await confirm(controller, "bo.acquisition", "upper_confidence_bound")
-    await launch(controller, entry)
-    assert len(effects) == 1
+    result = await launch(controller, entry)
+    assert len(effects) == 1, {k: result.get(k) for k in ("status", "message", "reason", "blockers")}
     actual = effects[0][1]["bo_settings"]
     assert actual["parameter_space"]["cell_size_mm"] == [7.0, 8.0]
-    assert actual["parameter_space"]["relative_density"] == [0.30, 0.40]
+    assert actual["parameter_space"]["wall_thickness_mm"] == [0.8, 1.1]
     assert actual["acquisition"] == "upper_confidence_bound"
     blocks = controller._setup_store().snapshot()["blocks"]
     assert all(b["application_status"] == "applied" for b in blocks if b["topic_key"].startswith("bo."))
@@ -192,7 +196,13 @@ async def test_nonaction_api_session_and_durable_chat_contain_visible_guidance(r
     api = importlib.import_module("app.main")
     monkeypatch.setattr(api, "controller", controller)
     async def complete(task, prompt, **kwargs):
-        assert json.loads(prompt)["operation"] == "classify_chat_request"
+        packet = json.loads(prompt)
+        if packet["operation"] == "research_conversation":
+            assert packet["semantic_intent"] == intent
+            assert set(packet["allowed_actions"]) <= {"answer", "decline"}
+            return SimpleNamespace(model="controlled", raw={}, text=json.dumps({
+                "action": "answer", "answer": guidance + ".", "language": "en", "updates": []}))
+        assert packet["operation"] == "classify_chat_request"
         return SimpleNamespace(model="controlled", raw={}, text=json.dumps({
             "intent": intent, "reason": "fixture", "pending_id": None}))
     controller._deps.agent_context.complete = complete

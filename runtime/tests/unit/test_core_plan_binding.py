@@ -177,7 +177,8 @@ async def test_real_knowledge_owner_receives_pinned_declared_settings_without_mu
         )),
     )
 
-    async def controlled_decision(_state, _ctx, *, store, evidence, scope, settings=None):
+    async def controlled_decision(_state, _ctx, *, store, evidence, scope, settings=None, valid):
+        assert valid()
         captured.update(scope=deepcopy(scope), settings=deepcopy(settings), evidence=deepcopy(evidence))
         return {
             "schema": "knowledge_decision.v1",
@@ -255,7 +256,11 @@ async def test_guardian_config_is_reference_only_in_the_original_single_advisory
     assert "reference_only" in ctx.prompts[0][1]
     assert result.data["guardian"]["decision"] == "continue"
     assert result.data["guardian"]["owner_plan"]["effective_settings"] == configured["settings"]
-    assert current.run_metadata == metadata_before
+    observation = current.run_metadata["guardian_health_observation"]
+    assert observation["source"] == "device.health" and observation["loop_id"] == current.loop_count
+    assert observation["devices"] == ["camera", "printer", "robot", "utm"]
+    assert observation["observed_at"] and set(observation["states"]) == set(observation["devices"])
+    assert current.run_metadata == dict(metadata_before, guardian_health_observation=observation)
 
 
 @pytest.mark.asyncio

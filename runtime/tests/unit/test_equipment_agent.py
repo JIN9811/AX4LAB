@@ -3506,7 +3506,7 @@ async def test_qm_priority_stop_keeps_worker_completion_receipt(tmp_path, qm_reg
 async def test_qm_flow_exposes_interlock_reason_and_verified_stop(tmp_path, monkeypatch):
     from agents.equipment import qm100t_cycle as qm
     class FailedCycle:
-        def __init__(self, *args): pass
+        def __init__(self, state, *args): self.state = state
         async def run(self, *args):
             error = qm.QMInterlock('QM_SPECIMEN_NO_CONTACT', '시편 미접촉: 10 mm 자동 정지')
             error.recovery = {'automatic_stop': {'command_ok':True, 'position_stable':True}}
@@ -3514,8 +3514,9 @@ async def test_qm_flow_exposes_interlock_reason_and_verified_stop(tmp_path, monk
     monkeypatch.setattr(qm, 'Cycle', FailedCycle)
     tools = _tools(tmp_path)
     tools.register_resource('equipment.qm100t_measurement_reader', lambda payload: lambda: None)
+    tools.register_resource('equipment.qm_input_readiness', lambda payload: {'ok': True, 'blocked': False})
     agent = LabEquipmentAgent()
-    monkeypatch.setattr(agent, '_preflight_skill_flow_resources', lambda **kw: {'ok':True})
+    monkeypatch.setattr(agent, '_preflight_skill_flow_resources', lambda **kw: {'ok':True, 'equipment_module':'qm100t', 'bridge_id':'fixture-worker'})
     flow = build_utm_compression_flow_template(qm.PROFILE)
     flow['agentic_task_id'] = ''
     for block in flow['blocks']:
@@ -3536,7 +3537,7 @@ async def test_qm_edited_branch_skips_to_return2_and_ends_without_csv(tmp_path, 
     from agents.equipment import qm100t_cycle as qm
     calls = []
     class Cycle:
-        def __init__(self, *args): pass
+        def __init__(self, state, *args): self.state = state
         async def run(self, agent, ctx, request):
             key=request['skill_id'];calls.append(key)
             if key=='qm100t_monitor' and outcome!='normal':
@@ -3550,8 +3551,9 @@ async def test_qm_edited_branch_skips_to_return2_and_ends_without_csv(tmp_path, 
     monkeypatch.setattr(qm,'Cycle',Cycle)
     tools = _tools(tmp_path)
     tools.register_resource('equipment.qm100t_measurement_reader', lambda payload: lambda: None)
+    tools.register_resource('equipment.qm_input_readiness', lambda payload: {'ok': True, 'blocked': False})
     agent=LabEquipmentAgent()
-    monkeypatch.setattr(agent,'_preflight_skill_flow_resources',lambda **kw:{'ok':True})
+    monkeypatch.setattr(agent,'_preflight_skill_flow_resources',lambda **kw:{'ok':True, 'equipment_module':'qm100t', 'bridge_id':'fixture-worker'})
     flow={'profile_id':qm.PROFILE,'flow_id':'branch-test','blocks':[]}
     for index,key in enumerate(qm.ORDER):
         flow['blocks'].append({'id':key,'label':key,'skill':{'skill_id':key,'skill_version':'0.5.0'},

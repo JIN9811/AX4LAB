@@ -49,6 +49,50 @@ def is_resolved_all_virtual_bridge(spec: Mapping[str, Any], *, mode: Any) -> boo
     )
 
 
+def standalone_device_preflight(state: Any) -> bool:
+    """An installed printer can be selected for validation without a physical job."""
+    if getattr(state.mode, "value", state.mode) != "test":
+        return False
+    spec = state.current_experiment_spec or {}
+    policy = spec.get("execution_policy") or {}
+    metadata = state.run_metadata or {}
+    return (
+        isinstance(policy, Mapping)
+        and all(policy.get(role) == "preflight_only"
+                for role in ("printer", "manipulation", "lab_equipment"))
+        and policy.get("vision", "preflight_only") == "preflight_only"
+        and not is_resolved_all_virtual_bridge(spec, mode=state.mode)
+        and not metadata.get("utm_clear_execution")
+        and not metadata.get("utm_clear_requirement")
+    )
+
+
+def completed_device_preflight(state: Any) -> bool:
+    """All four owners must report no actuation for this run and specimen."""
+    if not standalone_device_preflight(state):
+        return False
+    sid = state.current_experiment_spec.get("specimen_id")
+    metadata = state.run_metadata
+    handoff = metadata.get("equipment_handoff")
+    if (not sid or not isinstance(handoff, Mapping)
+            or handoff.get("ready_for_analysis") is not False
+            or handoff.get("actuation_performed") is not False):
+        return False
+    for role in ("printer", "vision", "manipulation", "equipment"):
+        key = role + "_preflight"
+        receipt = metadata.get(key)
+        if not (
+            isinstance(receipt, Mapping)
+            and receipt.get("schema") == key + ".v1"
+            and receipt.get("run_id") == state.run_id
+            and receipt.get("specimen_id") == sid
+            and receipt.get("actuation_performed") is False
+            and receipt.get("status") == "execution_ready_pending_approval"
+        ):
+            return False
+    return True
+
+
 class TestModeExecutionProfileError(ValueError):
     """Base error for test-mode execution profile operations."""
 
@@ -280,12 +324,12 @@ class TestModeExecutionProfileStore:
         return document
 
     def _read(self) -> dict[str, Any]:
-        if not self.path.exists() or self.path.stat().st_size == 0:
-            return self._default_document()
         try:
             raw = json.loads(self.path.read_text(encoding="utf-8"))
             return self._validate_document(raw)
-        except (OSError, json.JSONDecodeError, TestModeExecutionProfileValidationError) as exc:
+        except FileNotFoundError:
+            return self._default_document()
+        except (OSError, ValueError, TypeError) as exc:
             fallback = self._default_document()
             fallback["warnings"] = [
                 {"code": "PROFILE_STORE_INVALID", "message": str(exc)}
