@@ -2,7 +2,7 @@
 (() => {
   "use strict";
   const $ = id => document.getElementById(id);
-  const {shell, arrange, escape: esc} = window.AX4LABLiveCards;
+  const {shell, headingIcon, arrange, escape: esc} = window.AX4LABLiveCards;
   const icons = {
     plus:"M12 5v14M5 12h14", close:"M6 6l12 12M6 18 18 6",
     history:"M3 11a9 9 0 1 1 2 7M3 4v7h6M12 7v5l3 2",
@@ -216,6 +216,7 @@
     $("canvas-grid").innerHTML=list().filter(c=>!c.hidden).map(c=>{
       const attributes=preview?"":`tabindex="0" role="button" aria-pressed="${selected===c.id}" draggable="${!c.fixed}"`;
       return shell({id:c.id,span:c.span,density:c.density,title:c.label||c.title,attributes,
+        headingHtml:headingIcon(c.id)+esc(c.label||c.title),
         eyebrowHtml:`<span class="ar-report-card-eyebrow">${esc(c.kind)}</span>`,
         actionHtml:preview?"":`<span class="grip">${c.span}/12 ${svg(c.fixed?"lock":"grip")}</span>`,
         body:data.review?'<div class="sample">Layout only</div>':schematic(c)+(preview||c.fixed?"":'<span class="resize" title="Drag to resize"></span>')});
@@ -252,7 +253,25 @@
     if(target&&!preview)select(target.dataset.canvasId);
   };
   $("canvas-grid").onkeydown=event=>{
-    if(!preview&&["Enter"," "].includes(event.key)){event.preventDefault();event.target.click();}
+    if(preview)return;
+    if(["Enter"," "].includes(event.key)){event.preventDefault();event.target.click();}
+    const card=event.target.closest("[data-canvas-id]");
+    if(!card || !["ArrowLeft","ArrowRight"].includes(event.key))return;
+    const cards=[...$("canvas-grid").querySelectorAll("[data-canvas-id]")];
+    const delta=event.key==="ArrowLeft"?-1:1;
+    event.preventDefault();
+    selected=card.dataset.canvasId;
+    if(event.shiftKey) {
+      const item=current();
+      const span=Math.max(item.min_span,Math.min(item.max_span,item.span+delta));
+      if(span!==item.span)modify({span});
+    } else if(event.altKey) {
+      move(editable().findIndex(c=>c.id===selected)+delta);
+    } else {
+      selected=cards[cards.indexOf(card)+delta]?.dataset.canvasId || selected;
+    }
+    select(selected);
+    $("canvas-grid").querySelector('[aria-pressed="true"]')?.focus();
   };
 
   function dropCard(event){
@@ -288,13 +307,16 @@
     const handle=event.target, node=handle.closest("[data-canvas-id]");
     selected=node.dataset.canvasId;
     const card=current(), origin=event.clientX;
-    const step=($("canvas-grid").clientWidth+10)/12;
+    const canvas=$("canvas-grid");
+    const step=(canvas.clientWidth+parseFloat(getComputedStyle(canvas).columnGap))/12;
     node.draggable=false;
+    inspector();
     handle.setPointerCapture(event.pointerId);
     let span=card.span;
     handle.onpointermove=e=>{
-      span=Math.min(12, Math.max(card.min_span,card.span+Math.round((e.clientX-origin)/step)));
+      span=Math.min(card.max_span, Math.max(card.min_span,card.span+Math.round((e.clientX-origin)/step)));
       node.style.setProperty("--canvas-width",span);
+      $("width").value=span;
       node.querySelector(".grip").firstChild.textContent=span+"/12 ";
     };
     handle.onpointerup=()=>span!==card.span?modify({span}):render();
@@ -320,8 +342,8 @@
   };
   new ResizeObserver(([entry])=>{
     const width=Math.round(entry.contentRect.width);
-    const columns=getComputedStyle($("canvas-grid")).gridTemplateColumns.split(" ").length;
-    $("dimensions").textContent=width+" px · "+(width<=460?"1 column":columns+" columns");
+    const columns=$("canvas-grid").classList.contains("narrow")?1:getComputedStyle($("canvas-grid")).gridTemplateColumns.split(" ").length;
+    $("dimensions").textContent=width+" px · "+(columns===1 || (preview && width<=460)?"1 column":columns+" columns");
   }).observe($("canvas-grid"));
   $("preview").onclick=()=>{
     if(review!==null)return;

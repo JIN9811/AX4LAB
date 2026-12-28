@@ -18,6 +18,20 @@ def pool():
     cp.close_compute_pool()
 
 
+def test_geometry_thread_budget_is_shared_across_cpu_workers(monkeypatch):
+    monkeypatch.setattr(os, "sched_getaffinity", lambda _: set(range(20)), raising=False)
+    assert cp.geometry_threads(1) == 8
+    assert cp.geometry_threads(3) == 6
+    with_pool = cp.ComputePool(3)
+    try:
+        assert with_pool.status()["geometry_threads_per_worker"] == 6
+        assert all(w.metadata["AX4LAB_GEOMETRY_THREADS"] == "6" for w in with_pool.workers)
+    finally:
+        with_pool.close()
+    monkeypatch.setattr(os, "sched_getaffinity", lambda _: {0}, raising=False)
+    assert cp.geometry_threads(3) == 1
+
+
 def test_allowlist_rejects_hardware_and_limits_configuration():
     with pytest.raises(ValueError):
         cp.ComputePool(4)

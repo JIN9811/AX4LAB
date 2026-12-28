@@ -63,6 +63,14 @@ supersedes: []
 
 ## Summary
 
+Run the [Jupyter workshop](../../docs/tutorials/harness_workshop.en.md) to inspect profile projection, MCP receipts and the Design handoff. [한국어 실습](../../docs/tutorials/harness_workshop.ko.md)
+
+Lessons 10–12 share the installed graph bindings, design providers and report writer.
+The workshop uses its own room for configuration and generated results. Lesson 11
+generates synthetic responses locally. Lesson 12 reads the last completed ZIP or
+the bundled example using the installed analysis code. The optional native review
+in lesson 01 uses the selected model endpoint. The workshop never submits a Live run.
+
 All ten installed graph owners opt into `module.owner_task_lifecycle`. Each
 bound graph invocation is one `module.invocation` task. Its original coroutine
 returns the owner's typed result. A tracked Design invocation can also contain
@@ -410,11 +418,50 @@ Model names alone do not identify registrations. If the initial registered
 route is missing or invalid, Design returns its normal invalid decision for
 owner review: no model call or decision-child receipt; the graph invocation can still be tracked.
 
+## Registered inference and Live
+
+[Native sessions and the control plane](../specs/2026-12-24-agent-workbench.md#native-sessions-and-the-control-plane)
+describes how Chat, ORC, System and LangGraph share the registered model
+adapters. The installed engine handles each model call and delivers tool
+proposals. Text-only calls use the same adapter without a proposal. Graph
+snapshots report session counts, elapsed inference time, errors, proposal
+receipts and the actual inference owners. Completion of a session does
+not establish that an owner accepted a proposal or that equipment moved.
+
+The web service prewarms the Live and recorded-review engine processes in
+parallel without loading a model. Each assignment gets a new ACP session,
+its own tool catalog and a request-scoped inference binding. The worker
+reuses its process after a confirmed close. Session counts measure
+assignments. The native loop test also measures process starts so that a
+return to launching one process per decision is visible.
+
+### Recovery and reuse
+
+Live and Test share the same Guardian policy for interrupted reads. A failed
+native session gets one replacement. A provider connection failure before
+request transmission can retry once at the same pinned endpoint. A response
+already received can be delivered to the replacement session without calling
+the model again. The owner still checks the exact proposal before dispatch.
+A health observation that raises a transport error can repeat once for the
+same active specimen. Reported device faults, invalid proposals, cancellations
+and uncertain device commands retain their existing handling.
+
+The task journal records the last Guardian recovery cause, tool and outcome
+alongside `native_recovery_attempts`, `native_recoveries` and
+`native_worker_reuses`. Guardian reports recent recovery evidence for the
+same run and cycle. The report grants no authority to resume a held command.
+
+Overlapping sessions can retain two owner workers. The coordinator reuses a
+public role excerpt within an invocation for the same service, principal,
+consumer and destination class. Each request keeps its own delivery receipt.
+`context_reuses` counts those hits. Recorded review shares an evidence
+projection between a card and its read tool only within the same snapshot.
+
 ## Limitations and Known Gaps
 
 The scheduler does not add task-control routes, durable SSE, automatic summarization, an
-additional LLM pass, or a general shell. Native integration does not cover
-every text response or ToolRegistry operation. Provider support for native tools is required.
+additional LLM pass, or a general shell. Deterministic replies, connection probes and direct registry calls
+remain outside generation. Typed proposals require provider support for native tools.
 
 When a run goes idle its journal writer closes. The next task scans the journal
 for its last sequence number before appending. Repeated idle periods in a long

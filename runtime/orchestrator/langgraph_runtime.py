@@ -735,6 +735,8 @@ class LangGraphRunLoop(
                 receipt.start()
                 if receipt.ticket and isinstance(ctx, ModuleRuntimeContext):
                     ctx.tools.bind_running_step(receipt.ticket)
+                if stage == Stage.EQUIPMENT and (release := getattr(self, "_printer_release", None)):
+                    release.measuring(receipt.ticket)
             except Busy as exc:
                 from agents.core.orchestrator.error_recovery import workcell_failure
                 status.state, status.success, status.last_result = "error", False, str(exc)
@@ -1170,7 +1172,9 @@ class LangGraphRunLoop(
             return
         if self._planning_publication and await self._planning_publication(self):
             return
-        result = await self._compiled_graph.ainvoke({"state": self._state})
+        from agents.harness.native_runtime import native_scope
+        with native_scope(self._state.stage.value):
+            result = await self._compiled_graph.ainvoke({"state": self._state})
         if isinstance(result, dict) and isinstance(result.get("state"), OrchestratorState):
             self._state = result["state"]
         if self._planning_publication and self._state.stage == Stage.SPECIMEN:

@@ -1,0 +1,203 @@
+{
+  "observations": [
+    {
+      "iteration": 1,
+      "cell_size_mm": 8.687452266697667,
+      "wall_thickness_mm": 0.7051393099515212,
+      "mass_g": 8.88,
+      "sea_J_per_g": 3.141575165,
+      "bo_phase": "initial_design",
+      "warnings": []
+    },
+    {
+      "iteration": 2,
+      "cell_size_mm": 7.612157154877403,
+      "wall_thickness_mm": 0.8387396405004705,
+      "mass_g": 12.18,
+      "sea_J_per_g": 4.034863328,
+      "bo_phase": "initial_design",
+      "warnings": []
+    },
+    {
+      "iteration": 3,
+      "cell_size_mm": 8.349916857544388,
+      "wall_thickness_mm": 0.6063223277301869,
+      "mass_g": 8.26,
+      "sea_J_per_g": 2.84999183,
+      "bo_phase": "initial_design",
+      "warnings": []
+    },
+    {
+      "iteration": 4,
+      "cell_size_mm": 6.997367347717213,
+      "wall_thickness_mm": 0.7589385790808617,
+      "mass_g": 12.04,
+      "sea_J_per_g": 4.816562416,
+      "bo_phase": "initial_design",
+      "warnings": [
+        "peak_at_curve_boundary"
+      ]
+    },
+    {
+      "iteration": 5,
+      "cell_size_mm": 7.101465285623977,
+      "wall_thickness_mm": 0.6766032523578139,
+      "mass_g": 10.38,
+      "sea_J_per_g": 3.214893864,
+      "bo_phase": "initial_design",
+      "warnings": []
+    },
+    {
+      "iteration": 6,
+      "cell_size_mm": 6.348483786590343,
+      "wall_thickness_mm": 0.8860787193949613,
+      "mass_g": 15.69,
+      "sea_J_per_g": 5.794220463,
+      "bo_phase": "acquisition",
+      "warnings": [
+        "peak_at_curve_boundary"
+      ]
+    },
+    {
+      "iteration": 7,
+      "cell_size_mm": 6.224522137769363,
+      "wall_thickness_mm": 0.8262300215877302,
+      "mass_g": 14.82,
+      "sea_J_per_g": 4.48812666,
+      "bo_phase": "acquisition",
+      "warnings": []
+    },
+    {
+      "iteration": 8,
+      "cell_size_mm": 6,
+      "wall_thickness_mm": 0.9,
+      "mass_g": 16.86,
+      "sea_J_per_g": 6.166571167,
+      "bo_phase": "acquisition",
+      "warnings": [
+        "peak_at_curve_boundary"
+      ]
+    },
+    {
+      "iteration": 9,
+      "cell_size_mm": 7.481860778725734,
+      "wall_thickness_mm": 0.9,
+      "mass_g": 13.28,
+      "sea_J_per_g": 4.225763658,
+      "bo_phase": "acquisition",
+      "warnings": []
+    },
+    {
+      "iteration": 10,
+      "cell_size_mm": 6.011713167652488,
+      "wall_thickness_mm": 0.8907137453556061,
+      "mass_g": 16.61,
+      "sea_J_per_g": 5.594417245,
+      "bo_phase": "acquisition",
+      "warnings": []
+    },
+    {
+      "iteration": 11,
+      "cell_size_mm": 6.323200740401048,
+      "wall_thickness_mm": 0.9,
+      "mass_g": 15.99,
+      "sea_J_per_g": 5.426575534,
+      "bo_phase": "acquisition",
+      "warnings": [
+        "peak_at_curve_boundary"
+      ]
+    },
+    {
+      "iteration": 12,
+      "cell_size_mm": 6.0429289089515805,
+      "wall_thickness_mm": 0.7467195421457291,
+      "mass_g": 13.72,
+      "sea_J_per_g": 4.512143499,
+      "bo_phase": "acquisition",
+      "warnings": []
+    },
+    {
+      "iteration": 13,
+      "cell_size_mm": 8.992542743682861,
+      "wall_thickness_mm": 0.7904534339904785,
+      "mass_g": 9.79,
+      "sea_J_per_g": 4.536930481,
+      "bo_phase": "acquisition",
+      "warnings": []
+    },
+    {
+      "iteration": 14,
+      "cell_size_mm": 6.065331492573023,
+      "wall_thickness_mm": 0.8730051040649414,
+      "mass_g": 16.15,
+      "sea_J_per_g": 6.516349274,
+      "bo_phase": "acquisition",
+      "warnings": [
+        "peak_at_curve_boundary"
+      ]
+    },
+    {
+      "iteration": 15,
+      "cell_size_mm": 6,
+      "wall_thickness_mm": 0.6,
+      "mass_g": 11.4,
+      "sea_J_per_g": 4.943147673,
+      "bo_phase": "final_report",
+      "warnings": [
+        "peak_at_curve_boundary"
+      ]
+    }
+  ],
+  "attempts": {
+    "analysis": [
+      15,
+      0,
+      0
+    ],
+    "bo": [
+      15,
+      3,
+      0
+    ],
+    "design": [
+      15,
+      0,
+      0
+    ],
+    "equipment": [
+      15,
+      2,
+      0
+    ],
+    "guardian": [
+      28,
+      0,
+      0
+    ],
+    "knowledge": [
+      15,
+      2,
+      0
+    ],
+    "manipulation": [
+      30,
+      1,
+      0
+    ],
+    "orchestrator": [
+      142,
+      2,
+      1
+    ],
+    "specimen": [
+      15,
+      0,
+      0
+    ],
+    "vision": [
+      181,
+      3,
+      0
+    ]
+  }
+}

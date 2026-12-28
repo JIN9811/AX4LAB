@@ -130,28 +130,77 @@
     }
     return "/api/planning/artifacts/"+rid+"/"+c.specimen_id+"/specimen_preview.png?v="+c.image_sha256;
   }
-  const parameterName = (key,locale)=>literal(copy(locale).parameters,key);
-  function coordinate(key,value,unit,locale="ko-KR") {
+  const readable = value => String(value||"").replaceAll("_"," ").replace(/^./,s=>s.toUpperCase());
+  const variable = (domain,key) => domain?.variables?.find(v=>v.key===key);
+  const parameterName = (key,locale,domain)=>variable(domain,key)?.label||copy(locale).parameters[key]||readable(key);
+  function coordinateValue(key,value,unit,locale) {
+    if(typeof value==="boolean")return value?"On":"Off";
+    if(typeof value==="string")return readable(value);
+    if(Array.isArray(value))return value.map(x=>coordinateValue(key,x,unit,locale)).join(", ");
     const suffix=unit??(key.endsWith("_mm")?"mm":key.endsWith("_deg")?"°":"");
     const text=Number.isFinite(value)?value.toLocaleString(copy(locale).locale,{maximumSignificantDigits:6}):"—";
-    return parameterName(key,locale)+" "+text+(suffix?" "+suffix:"");
+    return text+(suffix?" "+suffix:"");
   }
-  function searchNote(s,repeated=false,locale="ko-KR") {
+  function coordinate(key,value,unit,locale="ko-KR",domain) {
+    return parameterName(key,locale,domain)+" "+coordinateValue(key,value,unit??variable(domain,key)?.unit,locale);
+  }
+  function orderedKeys(values,domain) {
+    const fields=domain?.variables?.map(v=>v.key).filter(k=>Object.hasOwn(values,k))||[];
+    return [...new Set([...fields,...Object.keys(values).sort()])];
+  }
+  function designRows(c) {
+    const d=c.domain||{}, values={...c.parameters,...c.options};
+    const rows=[
+      ["Domain",d.label], ["Geometry",d.geometry_label||c.geometry],
+      ["Representation",readable(d.representation_label||d.representation)]
+    ].filter(([,value])=>value);
+    const dimensions=[];
+    if(c.dimensions_mm?.length===3){
+      ["x","y","z"].forEach((axis,i)=>{
+        const label=d.axes?.[axis],value=c.dimensions_mm[i];
+        const same=dimensions.find(r=>label&&r.label===label&&r.value===value);
+        if(same)same.axis+="/"+axis.toUpperCase();
+        else dimensions.push({axis:axis.toUpperCase(),label,value});
+      });
+      for(const {axis,label,value} of dimensions) {
+        rows.push([[axis,label].filter(Boolean).join(" "),coordinateValue("",value,d.units?.length||"mm",uiLocale)]);
+      }
+    }
+    if(d.loading_axis)rows.push(["Design load axis",[d.loading_label,d.loading_axis.toUpperCase()].filter(Boolean).join(" · ")]);
+    for (const k of orderedKeys(values,d)) {
+      const label=parameterName(k,uiLocale,d),unit=variable(d,k)?.unit;
+      if(unit===d.units?.length&&dimensions.some(r=>r.label===label&&r.value===values[k]))continue;
+      rows.push([label,coordinateValue(k,values[k],unit,uiLocale)]);
+    }
+    return rows;
+  }
+  function searchNote(s,repeated=false,locale="ko-KR",domain) {
     const t=copy(locale);
     const note=repeated?t.repeated:"";
     if(!s||!Number.isFinite(s.score))return note;
     const score=s.score.toLocaleString(t.locale,{maximumSignificantDigits:6});
-    if(s.coordinates){
-      const keys=["cell_size_mm","wall_thickness_mm"];
-      if(s.fidelity!=="synthetic"||!keys.every(k=>Number.isFinite(s.coordinates[k])&&s.coordinates[k]>0))return "";
-      const phase=literal(t.search,s.phase);
-      return [...keys.map(k=>coordinate(k,s.coordinates[k],undefined,locale)),t.simulated+" "+score+" "+s.score_unit,phase,note].filter(Boolean).join(" · ");
-    }
-    const origin=literal(t.origin,s.origin);
-    const phase=literal(t.phase,s.phase);
-    const next=Number.isFinite(s.next_value)?" · "+t.next(s.next_ordinal)+coordinate(s.parameter,s.next_value,s.unit,locale):"";
+    const metric=domain?.objectives?.find(o=>o.metric_id.toLowerCase()===s.metric?.toLowerCase());
+    const objective=metric?.label||readable(s.metric);
     const source=["measured","utm_high"].includes(s.fidelity)?t.measured:t.simulated;
-    return [origin,coordinate(s.parameter,s.value,s.unit,locale),source+" "+score+" "+(s.score_unit||""),phase].join(" · ")+next+(note?" · "+note:"");
+    const result=[source,score,s.score_unit||metric?.unit].filter(Boolean).join(" ");
+    if(s.coordinates){
+      const keys=orderedKeys(s.coordinates,domain);
+      // Unlabelled legacy scores were issued only for complete two-coordinate points.
+      if(s.fidelity!=="synthetic"||!keys.length||(!s.metric&&!domain?.variables&&keys.length<2)
+          ||!keys.every(k=>Number.isFinite(s.coordinates[k])))return "";
+      const phase=literal(t.search,s.phase);
+      return [...keys.map(k=>coordinate(k,s.coordinates[k],undefined,locale,domain)),objective,result,phase,note].filter(Boolean).join(" · ");
+    }
+    const origin=s.origin?literal(t.origin,s.origin):"";
+    const phase=s.scheduled&&s.phase==="scheduled_design"?"Scheduled specimen":literal(t.phase,s.phase);
+    const point=s.parameter?coordinate(s.parameter,s.value,s.unit||undefined,locale,domain):"";
+    const next=Number.isFinite(s.next_value)?t.next(s.next_ordinal)+coordinate(s.parameter,s.next_value,s.unit||undefined,locale,domain):"";
+    return [origin,point,objective,result,phase,next,note].filter(Boolean).join(" · ");
+  }
+  function curveInfo(c,f=frame(c)) {
+    const source=f.source==="measured"?"Measured UTM":literal(origins,f.source);
+    const warning=f.curveReused?labels.en.repeated:"";
+    return {source,warning};
   }
   function initialLoop(d) {
     if (d.active && d.cycles.some(c=>c.loop===d.loop)) return d.loop;
@@ -183,7 +232,7 @@
       } catch(error) { if(key===token) failed(error); }
     };
   }
-  if (typeof module!=="undefined"&&module.exports) module.exports={frame,energyRows,initialLoop,scales,line,reader,imagePath,coordinate,searchNote};
+  if (typeof module!=="undefined"&&module.exports) module.exports={frame,energyRows,initialLoop,scales,line,reader,imagePath,coordinate,searchNote,designRows,curveInfo};
   if (typeof document==="undefined") return;
 
   const $=id=>document.getElementById(id);
@@ -248,15 +297,16 @@
     const panel=$("cad");
     const key=current.run_id+"/"+c.loop;
     const path=f.designReady?imagePath(current.run_id,c):"";
-    const shown=c.preview||!!path&&diagramKey===key;
-    $("plot-mode").hidden=c.preview||!path;
+    const available=f.designReady&&!!(path||c.geometry||c.dimensions_mm||c.domain?.geometry_label);
+    const shown=c.preview||available&&diagramKey===key;
+    $("plot-mode").hidden=c.preview||!available;
     $("plot-mode").onclick=()=>{diagramKey=shown?"":key;paint();};
     put("plot-mode",shown?"Show curve":"Show design");
     put("plot-title",shown?(c.supplied?"Reference geometry":c.preview?"Next design":"Specimen design"):"Force–displacement");
     $("plot-data").hidden=$("range-options").hidden=shown;
     panel.hidden=!shown;
     if(!shown){panel.replaceChildren();delete panel.dataset.path;return false;}
-    const panelKey=JSON.stringify([path,key,c.parameters,c.dimensions_mm,f.designReady]);
+    const panelKey=JSON.stringify([path,key,c.parameters,c.options,c.domain,c.dimensions_mm,f.designReady]);
     if(panel.dataset.path===panelKey)return true;
     panel.dataset.path=panelKey;
     panel.replaceChildren();
@@ -266,34 +316,33 @@
     if(path){
       const image=node("img","");image.alt=(c.geometry||"Specimen")+" design preview";
       image.onerror=missing;image.src=path;box.append(image);
-    } else missing();
-    const dl=node("dl","");
-    const field=(name,value)=>{dl.append(node("dt",name),node("dd",value));};
-    field("Geometry",c.geometry||"—");
-    if(c.dimensions_mm?.length===3)field("Dimensions",c.dimensions_mm.join(" × ")+" mm");
-    for(const [name,v] of Object.entries(c.parameters||{})){
-      const label=parameterName(name,uiLocale);
-      field(label,coordinate(name,v,undefined,uiLocale).slice(label.length+1));
     }
+    panel.classList.toggle("no-image",!path);
+    const dl=node("dl","");
+    for(const [name,value] of designRows(c))dl.append(node("dt",name),node("dd",value));
     const note=c.supplied?"Reference geometry for a supplied specimen. Its internal structure is unverified.":
       c.preview?"Created in Design Workspace. No print is scheduled.":"Created in Design Workspace.";
-    panel.append(box,dl,node("p",note));
+    if(path)panel.append(box);
+    panel.append(dl,node("p",note));
     return true;
   }
-  function chart(f,c) {
+  function chart(f,c,info) {
     if(diagram(f,c))return;
     const alt=comparison?.cycles?.find(t=>t.loop===c.loop&&t.curve?.length)
       ||comparison?.cycles?.filter(t=>!t.preview&&t.curve?.length).at(-1);
+    const other=alt&&curveInfo(alt);
+    const units=c.domain?.units||{};
+    const displacement=units.displacement||"mm",force=units.force||"N";
     const enabled=!!f.metrics.peak_force_limit_mm;
     const limit=!full&&enabled?f.metrics.peak_force_limit_mm:null;
     $("planned").disabled=!enabled;
     $("planned").setAttribute("aria-pressed",String(!!limit));
     $("all").setAttribute("aria-pressed",String(!limit));
-    put("planned",enabled?"0–"+format(f.metrics.peak_force_limit_mm," mm"):"Planned range");
+    put("planned",enabled?"0–"+format(f.metrics.peak_force_limit_mm," "+displacement):"Planned range");
     $("measures").replaceChildren(...[
-      ["Mass",format(f.mass," g")],
-      [enabled?"Peak at 0–"+format(f.metrics.peak_force_limit_mm," mm"):"Planned range peak",f.metrics.peak_force_limit_reached===false?"Not reached":format(f.metrics.peak_force_N," N")],
-      ["Full-curve peak",format(f.metrics.full_curve_peak_force_N," N")]
+      ["Mass",format(f.mass," "+(units.mass||"g"))],
+      [enabled?"Peak at 0–"+format(f.metrics.peak_force_limit_mm," "+displacement):"Planned range peak",f.metrics.peak_force_limit_reached===false?"Not reached":format(f.metrics.peak_force_N," "+force)],
+      ["Full-curve peak",format(f.metrics.full_curve_peak_force_N," "+force)]
     ].map(([a,b])=>{const el=node("div","");el.append(node("span",a),node("strong",b));return el;}));
     const energy=energyRows(f.metrics,uiLocale);
     $("energy").hidden=!energy.length;
@@ -307,7 +356,7 @@
     root.replaceChildren();
     put("chart-note","");
     put("comparison",comparisonId&&f.curve.length ? (unavailable?"Comparison unavailable.":!comparison?"Loading comparison…":alt?
-      "Comparing · "+shortRun(comparison.run_id)+" · "+alt.specimen_id+" · "+literal(origins,alt.source)+" · Full-curve peak "+format(alt.metrics?.full_curve_peak_force_N," N"):"No curve to compare."):"");
+      ["Comparing",shortRun(comparison.run_id),alt.specimen_id,other.source,"Full-curve peak "+format(alt.metrics?.full_curve_peak_force_N," "+force),other.warning].filter(Boolean).join(" · "):"No curve to compare."):"");
     if (!f.curve.length) {
       root.append(node("p",c.preview?"The next design has no test results yet.":"No force–displacement data for this event."));
       return;
@@ -315,11 +364,11 @@
     const series=[c,...(alt?[alt]:[])], curves=[f.curve,...(alt?[alt.curve]:[])];
     const w=Math.max(240,Math.floor(root.clientWidth)),g=scales(curves,limit,w);
     const h=g.bottom+47;
-    const plot=svg("svg",{viewBox:"0 0 "+w+" "+h,role:"img","aria-label":"Displacement in mm on the horizontal axis, force in N on the vertical axis. "+(limit?"0–"+format(limit," mm"):"Full curve")});
+    const plot=svg("svg",{viewBox:"0 0 "+w+" "+h,role:"img","aria-label":"Displacement in "+displacement+" on the horizontal axis, force in "+force+" on the vertical axis. "+(limit?"0–"+format(limit," "+displacement):"Full curve")});
     const text=(x,y,t,anchor="middle")=>plot.append(svg("text",{x,y,"text-anchor":anchor,fill:"#4d6077"},t));
     const rule=(x,y,x2,y2)=>plot.append(svg("line",{x1:x,y1:y,x2,y2,stroke:"#dce4ef","shape-rendering":"crispEdges"}));
-    text(g.left,12,"Force (N)","start");
-    text((g.left+g.right)/2,h-5,"Displacement (mm)");
+    text(g.left,12,"Force ("+force+")","start");
+    text((g.left+g.right)/2,h-5,"Displacement ("+displacement+")");
     for(let i=0;i<=4;i++){
       const value=g.ymin+(g.ymax-g.ymin)*i/4,y=g.y(value);
       rule(g.left,y,g.right,y);text(g.left-8,y+4,format(value),"end");
@@ -330,7 +379,7 @@
       text(g.x(v),g.bottom+18,format(v),i===count?"end":i===0?"start":"middle");
     }
     series.forEach((s,i)=>{
-      const name=(s.printer?.name||shortRun(i?comparison.run_id:current.run_id))+" · "+literal(origins,s.source);
+      const name=(s.printer?.name||shortRun(i?comparison.run_id:current.run_id))+" · "+(i?other:info).source;
       $("legend").append(node("span",name));
       const color=i?"#a94b00":"#1246bc";
       plot.append(svg("path",{d:line(curves[i],g),fill:"none",stroke:color,"stroke-width":2.1,
@@ -381,14 +430,15 @@
     }
     build(c);
     put("specimen",c.specimen_id||"Designing specimen");
-    put("source",literal(origins,f.source));$("source").dataset.type=f.source;
+    const info=curveInfo(c,f);
+    put("source",info.source);$("source").dataset.type=f.source;
+    put("curve-warning",info.warning);$("curve-warning").hidden=!info.warning;
     put("run-stamp",(index!==null?"Browsing history":d.active?"Running":"Archived")+" · "+d.run_id);
     const params=c.parameters||{};
-    const coordinates=["cell_size_mm","wall_thickness_mm","strut_diameter_mm","site_count","wavelength_mm","solid_fraction"]
-      .filter(k=>Number.isFinite(params[k])).map(k=>coordinate(k,params[k],undefined,uiLocale));
-    const labels=f.designReady?[c.geometry,c.supplied?"Reference geometry":null,...coordinates,
+    const coordinates=orderedKeys(params,c.domain).slice(0,3).map(k=>coordinate(k,params[k],undefined,uiLocale,c.domain));
+    const labels=f.designReady?[c.domain?.specimen_label,c.domain?.geometry_label||c.geometry,c.supplied?"Reference geometry":null,...coordinates,
       c.preview?"Print on hold":null,c.preview&&c.training_point===false?"Measured data excluded from training":null]:[];
-    const note=searchNote(f.search,f.curveReused,uiLocale);
+    const note=searchNote(f.search,false,uiLocale,c.domain);
     $("bo-note").hidden=!note;put("bo-note",note);
     const paired=i===last&&d.cycles.find(t=>c.preview?t.loop===c.loop-1:t.preview&&t.loop===c.loop+1);
     $("linked-design").hidden=!paired;
@@ -425,7 +475,7 @@
       active?.setAttribute("aria-current","true");
       if(active)list.scrollTop=active.offsetTop-list.firstElementChild.offsetTop-list.clientHeight/2+active.clientHeight/2;
     }
-    chart(f,c);
+    chart(f,c,info);
   }
   async function read(rid) {
     const path=rehearsal?"/api/runs/"+encodeURIComponent(rid)+"/disconnected-lab/progress":"/api/virtual-lab/progress"+(rid?"?run_id="+encodeURIComponent(rid):"");

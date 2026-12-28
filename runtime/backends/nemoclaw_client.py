@@ -28,7 +28,7 @@ from typing import Any
 
 import httpx
 
-from backends.llm_backend import BaseLLMBackend, LLMImageInput, LLMResponse, ollama_user_message
+from backends.llm_backend import routed_completion, BaseLLMBackend, LLMImageInput, LLMResponse, ollama_user_message
 
 
 class NemoClawBackend(BaseLLMBackend):
@@ -105,6 +105,7 @@ class NemoClawBackend(BaseLLMBackend):
             response.raise_for_status()
         self._proxy_checked = True
 
+    @routed_completion
     async def complete(
         self,
         *,

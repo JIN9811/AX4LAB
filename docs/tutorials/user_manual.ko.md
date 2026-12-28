@@ -10,9 +10,15 @@ source_of_truth:
   - runtime/web/templates
   - runtime/web/static
   - runtime/app/main.py
+  - runtime/app/unified_conversation.py
+  - runtime/agents/harness/turn_trace.py
   - runtime/app/routes/pages.py
   - runtime/app/routes/run_control.py
   - runtime/app/run_review_routes.py
+  - runtime/app/routes/tutorials.py
+  - runtime/reporting/research.py
+  - runtime/workshops/harness/compare.py
+  - runtime/workshops/harness/12_Reproduce_a_report.ipynb
   - runtime/app/research_setups.py
   - runtime/app/workcell_review.py
   - runtime/app/planning_schedule.py
@@ -20,8 +26,8 @@ source_of_truth:
   - runtime/orchestrator/operator_followups.py
   - runtime/web/static/tool_evidence.js
   - runtime/web/static/saved_runs.js
-last_verified: 2026-12-22
-verified_against: d6df050
+last_verified: 2026-12-28
+verified_against: cc2fab9 working tree for report export and workshop replay, d6df050 for the earlier walkthrough captures
 related_docs:
   - system/runtime/gui/visual_structure.md
   - system/runtime/test_mode.md
@@ -30,7 +36,9 @@ supersedes: []
 
 # 운영자 실습 가이드
 
-[English](user_manual.en.md) · [첫 실행](first_autonomous_run.ko.md) · [튜토리얼 목차](first_autonomous_run.md)
+[English](user_manual.en.md) · [첫 실행](first_autonomous_run.ko.md) · [튜토리얼 목차](first_autonomous_run.md) · [Jupyter 하네스 실습](harness_workshop.ko.md)
+
+장비 연결 없이 실습하려면 **Tutorials → Lab setup & reproduction**을 엽니다. 10~12번에서 40분 동안 실습 환경을 만들고 가상 실험과 보고서 재현을 진행합니다. Offline kit에 실행 예제가 포함돼 있습니다.
 
 ## 시작 전
 
@@ -104,13 +112,21 @@ WebSocket 요청에 `Authorization: Bearer <AX4LAB_REMOTE_TOKEN>` 헤더를 설�
 - **Wiki**와 **Workspaces**는 등록된 API에서도 사용할 수 있습니다. 매뉴얼, 장비 상태, 에이전트, 오류, 런 결과, 산출물은 localhost에서 로컬 모델을 사용할 때 조회합니다. 장비 상태는 마지막 기록이며 장비를 다시 조회하지 않습니다.
 - 설정이나 코드 변경은 초안을 검토한 뒤 **Open in System**, 실험 요청은 **Open in ORC**로 옮깁니다. 직접 **To System**이나 **To ORC**를 선택해도 됩니다. ORC는 Orchestrator / Ask로 열립니다. 기존 입력은 덮어쓰지 않으며 자동으로 전송·승인·실행하지 않습니다. System 변경에는 로컬 모델과 기존 검토 절차가 필요합니다.
 
+### 답변의 처리 과정과 근거 확인하기
+
+1. **Live → Evidence → Review a saved cycle**에서 런과 사이클을 고릅니다. **Ask in Chat**을 누른 뒤 “시편 질량, 평가에 사용한 최대 하중, 이송 시도 횟수를 알려 줘”처럼 질문을 보내세요. 저장된 사이클 검토에는 연결된 로컬 모델을 사용합니다.
+2. 답변을 기다리는 동안 진행 표시를 누르거나, 답변 옆 **Inspect request**를 누릅니다. **Harness**에 실제로 보고된 모델 호출, 담당 에이전트, 도구 결과와 소요 시간이 표시됩니다. Chat에서 에이전트 이름을 누르면 해당 작업으로 이동합니다. 병렬 호출은 시간이 겹치므로 전체 소요 시간은 요청 상단에서 확인하세요.
+3. 답변의 **Evidence**를 엽니다. 지원되는 UTM 기록에서 **Load–displacement curve**를 펼치면 전체 곡선을 볼 수 있습니다. 평가 한계가 기록돼 있으면 **Full curve**와 해당 평가 구간을 전환할 수 있습니다. **Source CSV**로 원본을 열고 **View request**와 **Show in Chat**으로 같은 대화에 돌아갈 수 있습니다.
+
+저장된 사이클의 원래 실험 작업은 Harness의 **Recorded tasks**에서 펼쳐 볼 수 있습니다. **All requests**는 대화의 요청 목록으로 돌아갑니다. **Run activity**는 현재 실험의 작업을 따로 표시합니다. **Roles & tools**에서는 모듈이 선언한 도구를 확인합니다. 탭을 바꾸거나 도구를 선택해도 실행되지 않습니다. 도구를 직접 실행하려면 **MCP tool catalog → Use in chat**에서 JSON을 확인한 뒤 **Run tool**을 선택하세요.
+
 ### Chat에서 실험 계획 만들기
 
 같은 PC의 다른 브라우저에서 대화를 이어가려면 **Saved**를 확인한 뒤 Live의 **History**를 여세요. 로컬 브라우저는 한 사람의 기록을 공유합니다. **New chat**은 새 대화를 시작하고, **Temporary chat**은 대화 기록을 남기지 않습니다. 두 창에서 같은 대화를 수정했다면 **Save as new chat**으로 두 버전을 모두 남길 수 있습니다. 대화 기록과 Memory는 별개입니다. 첨부 파일·직접 검색·System 대화는 복원하지 않습니다.
 
 텍스트 대화 중 모델이 **Research brief**나 실험 순서 제안(**ORC plan**)을 띄울 수 있습니다. 정보가 부족하면 한 항목만 묻습니다. **Add to message**는 답을 입력창에 넣을 뿐 전송하지 않습니다. 편집 중인 초안은 그대로 유지되며, **Create draft**를 눌러야 ORC에 전달됩니다.
 
-1. Live가 대기 중일 때 Chat·ORC·Experimental Setup에서 **Research brief**를 열거나 **Graph**에서 같은 카드를 펼칩니다. Chat에서 내 메시지 아래의 **Plan with ORC**를 누르면 질문이 채워집니다. 같은 탭에서 화면을 옮겨도 편집한 내용은 유지됩니다. 모델과 질문·조건·참고 자료·미확인 사항을 확인하세요. 직접 적은 참고 자료는 검증된 근거가 아닙니다.
+1. Live가 대기 중일 때 Chat·ORC·Experimental Setup에서 **Research brief**를 열거나 **Graph**에서 같은 카드를 펼칩니다. 브리프의 **Use a chat message…**에서 내 메시지를 선택하면 연구 질문만 채워지고 나머지 입력값은 유지됩니다. 같은 탭에서 화면을 옮겨도 편집한 내용은 유지됩니다. 모델과 질문·조건·참고 자료·미확인 사항을 확인하세요. 직접 적은 참고 자료는 검증된 근거가 아닙니다.
 2. **Create draft**를 누르면 네 항목만 전달되고 같은 자리에서 **ORC review**가 열립니다. 추가 질문에는 ORC에서 답합니다. **Recheck**로 현재 모듈과 Setup을 대조하고 **Open graph**로 경로를 살펴보세요. 그래프가 만들어져도 실행에 필요한 기능이 없을 수 있습니다. Runtime IDE에서 같은 버전을 확인하세요. 이 단계에서는 장비가 작동하지 않습니다.
 
    Gemma가 초안을 작성하면 ORC의 **LangGraph Runtime Map**에 **Streaming · Draft only**가 표시됩니다. 모델이 단계를 제안하면 노드가, 전환 조건이나 다음 단계를 정하면 연결선이 나타납니다. **Fit**으로 지도를 화면에 맞추세요. **Replay**는 완성된 초안의 편집 순서를 다시 보여줄 뿐 실험을 실행하지 않습니다.
@@ -242,6 +258,7 @@ WebSocket 요청에 `Authorization: Bearer <AX4LAB_REMOTE_TOKEN>` 헤더를 설�
 ### 진행 중인 실험 확인과 후속 요청
 
 - 대기열이 활성화되면 ORC, SPC, BO 또는 Guardian의 **Specimen queue**에서 순번, 프린터, 위치, 작업 번호, 상태를 대조합니다. **Test** 번호는 실제 채택 순서를 나타냅니다. 독립된 고정 설계와 남은 초기 LHS 점은 동시에 출력할 수 있습니다. CAS 계량과 UTM 시험은 순차로 진행합니다. 예약 또는 `ready` 상태의 출력물은 측정을 기다립니다. BO는 필요한 관측값이 채택될 때까지 기다릴 수 있습니다.
+- 프린터 두 대와 BoTorch 기대 개선량을 사용하면 시편 한 개가 측정을 기다리는 동안 다음 후보 한 개를 준비할 수 있습니다. 예를 들어 LHS 4개와 BO 6개를 지정하면 첫 BO 후보를 고를 때 측정한 LHS 3개의 결과와 네 번째 시편의 대기 좌표(`X_pending`)를 사용합니다. 모델은 측정값만 학습하며, 대기 중인 시편도 총 10개에 포함됩니다.
 - **RS** 카드에서 태스크 카메라, MTC 결과, **CAS · net mass**, **Platen**을 확인합니다. **Requested**와 **Step executed**는 서로 다른 시점입니다. 카드가 멈춘 것 같으면 **Experiment details → Event stream / State sync**와 **Timeline**을 확인하고 **Refresh runtime state**로 갱신합니다.
 - 정상적인 단계 전환에는 채팅 입력이 필요 없습니다. 상태만 보려면 “현재 상태가 어때? 장비를 조작하지 말고 설명해 줘.”라고 묻습니다. 다음 검토에 의견을 전달하려면 “현재 시편의 다음 오케스트레이터 검토에서 25 mm 구간 최대 하중과 전체 시험 최대 하중을 따로 구분해서 보고해 줘.”라고 보냅니다. 응답과 **Operator Follow-up**을 확인하세요. 메모는 다음 해당 ORC 검토에서 전달됩니다. 런, 사이클, 시편이나 검토 지점이 바뀌면 만료될 수 있습니다. 적용 여부는 검토 결과로 확인하세요.
 - 메모를 보내도 현재 동작은 계속됩니다. 일시정지나 정지는 런 제어 기능을 사용합니다. 현장 확인, 승인 또는 복구가 필요하면 화면에 표시된 사유를 따르세요. [Live 카드와 도구 기록](../gui/gui.md#live-cards-and-tool-evidence), [테스트 프로필](../../system/runtime/test_mode.md)을 참고하세요.
@@ -376,6 +393,15 @@ WebSocket 요청에 `Authorization: Bearer <AX4LAB_REMOTE_TOKEN>` 헤더를 설�
 **가상 평가값의 해석**
 
 이 예시에서 20회 모두 같은 모의 압축 데이터로 15 mm까지의 일을 적분했습니다. 2회차부터 나타나는 **앞 회차와 같은 가상 곡선** 안내는 이번 런에서 분석에 연결된 원본 CSV 해시가 이전 회차와 같다는 뜻입니다. 460.929427 mJ를 J 단위로 바꾼 뒤 각 시편의 모의 질량으로 나눴기 때문에 J/g가 달라졌습니다. 이 결과는 스케줄과 평가값 전달을 검증하는 데 쓸 수 있습니다. 어느 형상이 더 강한지는 이 기록만으로 판단할 수 없습니다.
+
+<a id="reproduce-a-run"></a>
+
+### 실험 결과를 Jupyter에서 재현하기
+
+1. **Live → Evidence → Research report**에서 런 ID를 선택합니다. **Open report**로 시편 수와 계측 출처를 확인한 다음 **Reproduction ZIP**을 내려받습니다. 내려받은 시점까지의 결과가 포함되므로 이후 회차까지 보려면 다시 내려받습니다.
+2. **Main → Run Control → Tutorials**에서 **12 · Reproduce a report**를 엽니다. **JupyterLab**에서 노트북이 있는 `runtime/workshops/harness/` 폴더에 ZIP을 올리고 `ARCHIVE`에 따옴표로 감싼 파일명을 입력합니다. `ARCHIVE = None`이면 같은 실습 폴더에서 11번으로 만든 최근 결과를 사용하고, 결과가 없으면 동봉 예제를 사용합니다.
+3. **Run → Run All Cells**로 실행합니다. **Evidence**에서 일치한 출력 수를 보고 `comparison.json`에서 파일별 결과를 확인합니다. 일치 여부는 같은 입력에서 같은 결과가 나오는지를 뜻합니다. 실측과 합성 데이터의 구분은 런의 계측 출처에서 확인합니다.
+4. `MASS_FACTOR`를 `1.10`에서 `1.0`으로 바꾸고 다시 실행합니다. 압축 일이 일정할 때 질량이 10% 증가하면 단위 질량당 에너지 흡수량(SEA)은 9.09% 감소합니다. 배수를 1로 되돌리면 원래 값과 같아집니다. 새 비교 폴더에만 기록하므로 원본 런과 최적화 이력은 바뀌지 않습니다.
 
 ## Exercise 7 — 축적 지식의 출처 확인하기
 

@@ -160,3 +160,23 @@ def test_repeated_objective_constraints_keep_overrides_limits_and_absences(chang
     restored.update(delta)
     assert decision._json(restored) == decision._json(limits)
     assert len(decision._json(view)) < len(decision._json(packet))
+
+
+@pytest.mark.parametrize("authority", ["reference_only", "measurement"])
+async def test_secondary_reference_pack_respects_authority_and_keeps_archived_evidence(tmp_path, monkeypatch, authority):
+    s = state()
+    ctx, posts = route("equipment", tmp_path, monkeypatch, operator, state=s)
+    context, proposals = inputs()
+    source = {"authority": authority, "notes": [{"body": "manual " * 6000}], "citations": []}
+    context["source_knowledge"] = deepcopy(source)
+    context["execution"] = {"equipment": {"stop_confirmed": False, "max_load_N": 812.75}}
+    result = await decision.decide_equipment(s, ctx, phase="select", context=context, proposals=proposals)
+    assert result["evidence"]["source_knowledge"] == context["source_knowledge"] == source
+    if authority == "measurement":
+        assert not posts and result["error"].startswith("ContextBudgetExceeded")
+        return
+    sent, = posts
+    packet = _equipment_packet(sent["messages"][1]["content"])
+    assert packet["execution"] == context["execution"]
+    assert packet["source_knowledge"]["status"] == "excluded"
+    assert result["prompt_projection"]["source_knowledge_excluded"]

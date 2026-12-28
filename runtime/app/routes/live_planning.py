@@ -12,6 +12,13 @@ from app.runtime_requests import PlanningMessageRequest, PlanningBootstrapReques
 
 
 def install_live_planning(app: FastAPI, services):
+    @app.get("/api/planning/workcell-timing")
+    def get_workcell_timing():
+        """Read the most recent accelerated comparison without contacting equipment."""
+        from app.workcell_timing import latest_comparison
+        return JSONResponse({"simulation": latest_comparison(services.controller._paths.memory_root)},
+                            headers={"Cache-Control": "no-store"})
+
     @app.get("/api/planning/route-design/ide")
     async def get_authored_editor_draft(session_id: str = Query(min_length=1, max_length=160),
                                         route_review: str = Query(pattern=r"^(pending|[0-9a-f]{64})$")):

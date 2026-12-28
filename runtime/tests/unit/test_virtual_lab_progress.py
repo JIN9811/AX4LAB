@@ -769,3 +769,179 @@ def test_project_only_current_verified_virtual_search_observations(tmp_path, bad
         record(tmp_path, "equipment", "running", mode="test")
         assert not trace(tmp_path, "run-1")["cycles"][0].get("search")
     assert all(not k.startswith("_") for k in view)
+
+
+def test_live_trace_only_resolves_evidence_in_the_requested_loop(tmp_path, monkeypatch):
+    from app import virtual_lab_progress as progress
+
+    for i in range(3):
+        record(tmp_path, "specimen", "running", loop=i, sid=f"S{i}")
+    full = trace(tmp_path, "run-1")["cycles"]
+    seen = []
+    original = progress._evidence
+
+    def track(run, row, idx, *args, **kwargs):
+        seen.append(idx)
+        return original(run, row, idx, *args, **kwargs)
+
+    monkeypatch.setattr(progress, "_evidence", track)
+    assert trace(tmp_path, "run-1", 1)["cycles"] == [full[1]]
+    assert seen == [1]
+
+
+def test_progress_tracks_active_representation_fields_and_axis_labels(tmp_path):
+    request = {
+        "module_id": "airless_tire_designer",
+        "geometry_id": "airless_straight",
+        "provider_version": "1.0.0",
+        "representation": "planar_extruded",
+        "specimen_size_mm": [142, 142, 28],
+        "parameters": {
+            "outer_diameter_mm": 142,
+            "width_mm": 28,
+            "phase_deg": -8,
+            "placement_mode": "counts",
+            "spoke_count": 38,
+            "circumferential_cell_size_mm": 7,
+            "inner_ring": False,
+            "inner_ring_thickness_mm": 5,
+            "wall_radial_gradient": 0,
+            "private_value": 42,
+        },
+    }
+    for loop, parameters in enumerate(
+        [
+            request["parameters"],
+            dict(request["parameters"], placement_mode="cell_size", inner_ring=True),
+        ]
+    ):
+        spec = {"specimen_id": "S", "geometry_request": dict(request, parameters=parameters)}
+        record(tmp_path, "design", "completed", data={"experiment_spec": spec}, loop=loop)
+    first, second = trace(tmp_path, "run-1")["cycles"]
+    domain = first["domain"]
+    assert domain["geometry_label"] == "Straight spokes"
+    assert domain["axes"]["z"] == "Axial width"
+    assert domain["units"]["length"] == "mm"
+    assert first["dimensions_mm"] == [142, 142, 28]
+    assert first["parameters"] == {
+        "outer_diameter_mm": 142,
+        "width_mm": 28,
+        "phase_deg": -8,
+        "spoke_count": 38,
+        "wall_radial_gradient": 0,
+    }
+    assert first["options"] == {"inner_ring": False, "placement_mode": "counts"}
+    assert second["parameters"]["circumferential_cell_size_mm"] == 7
+    assert second["parameters"]["inner_ring_thickness_mm"] == 5
+    assert "spoke_count" not in second["parameters"] and "private_value" not in json.dumps(first)
+    assert any(f["key"] == "phase_deg" and f["unit"] == "deg" for f in domain["variables"])
+    assert any(m["metric_id"] == "initial_stiffness_n_per_mm" for m in domain["objectives"])
+
+
+def test_representation_specific_parameters_and_vectors_are_projected_separately(tmp_path):
+    for loop, (geometry, representation, parameters) in enumerate(
+        [
+            (
+                "gyroid",
+                "network_positive",
+                {"cell_size_mm": 12, "iso_level": -0.5, "wall_thickness_mm": 1},
+            ),
+            (
+                "spinodoid",
+                "grf",
+                {"wavelength_mm": 12, "cone_angles_deg": [0, 30, 90], "solid_fraction": 0.3},
+            ),
+        ]
+    ):
+        request = {
+            "module_id": "metamaterial_unit_cell_designer",
+            "provider_version": "1.0.0",
+            "geometry_id": geometry,
+            "representation": representation,
+            "parameters": parameters,
+        }
+        spec = {"specimen_id": "S", "geometry_request": request}
+        record(tmp_path, "design", "completed", data={"experiment_spec": spec}, loop=loop)
+    network, grf = trace(tmp_path, "run-1")["cycles"]
+    assert network["parameters"] == {"cell_size_mm": 12, "iso_level": -0.5}
+    assert network["domain"]["axes"]["z"] == "Height"
+    assert grf["options"] == {"cone_angles_deg": [0, 30, 90]}
+    assert "cone_angles_deg" not in grf["parameters"]
+
+
+@pytest.mark.parametrize("accepted", [True, False])
+def test_scheduled_catalog_objective_has_no_invented_search_parameter(tmp_path, accepted):
+    from orchestrator.approval_binding import fingerprint
+
+    _, _, spec = _render(tmp_path)
+    record(tmp_path, "design", "completed", data={"experiment_spec": spec})
+    record(tmp_path, "equipment", "completed", data=measurement())
+    record(tmp_path, "analysis", "completed", data=analysis())
+    row = {
+        "run_id": "run-1",
+        "experiment_id": "exp",
+        "specimen_id": "S",
+        "ordinal": 1,
+        "observation_id": "run-1:exp:loop-0:analysis",
+        "metric_name": "peak_force_N",
+        "unit": "N",
+        "fidelity": "measured",
+        "score": 25.4,
+        "sha256": "a" * 64,
+        "request_sha256": spec["geometry_receipt"]["request_sha256"],
+    }
+    row["digest"] = fingerprint(row)
+    report = {
+        "run_id": "run-1",
+        "experiment_id": "exp",
+        "ok": True,
+        "strategy": "scheduled_design",
+        "optimization_phase": "final_report",
+        "catalog_observation": row,
+        "observation_integrity": {
+            "accepted_observation_ids": [row["observation_id"]] if accepted else []
+        },
+    }
+    record(tmp_path, "bo", "completed", data={"bo_result": report})
+    cycle = trace(tmp_path, "run-1")["cycles"][0]
+    assert ("search" in cycle) is accepted
+    if accepted:
+        assert cycle["search"]["scheduled"] is True and "parameter" not in cycle["search"]
+        assert cycle["search"]["metric"] == "peak_force_N" and cycle["search"]["score_unit"] == "N"
+
+
+def test_campaign_fields_follow_registered_representation_without_exposing_other_values():
+    from app.virtual_lab_evidence import _coordinates
+
+    request = {
+        "module_id": "airless_tire_designer",
+        "geometry_id": "airless_straight",
+        "provider_version": "1.0.0",
+        "parameters": {
+            "placement_mode": "cell_size",
+            "circumferential_cell_size_mm": 7.5,
+            "phase_deg": -10,
+            "wall_radial_gradient": 0,
+            "spoke_count": 40,
+            "other": 123,
+        },
+    }
+    assert _coordinates({"geometry_request": request}) == {
+        "circumferential_cell_size_mm": 7.5,
+        "phase_deg": -10,
+        "wall_radial_gradient": 0,
+    }
+    request["provider_version"] = "obsolete"
+    assert _coordinates({"geometry_request": request}) == {}
+    assert _coordinates({"cell_size_mm": 7, "wall_thickness_mm": None}) == {}
+
+
+def test_geometry_with_no_domain_manifest_retains_registered_values(tmp_path, monkeypatch):
+    from app import virtual_lab_evidence as archive
+
+    _, _, spec = _render(tmp_path)
+    monkeypatch.setattr(archive._registry(), "for_spec", lambda spec: {})
+    record(tmp_path, "design", "completed", data={"experiment_spec": spec})
+    cycle = trace(tmp_path, "run-1")["cycles"][0]
+    assert cycle["parameters"] == {"cell_size_mm": 10, "strut_diameter_mm": 1.65}
+    assert "id" not in cycle["domain"]

@@ -71,6 +71,8 @@
     function renderDashboard(report, status, agentLabel, profile) {
       const screenReport = latestVisionAgentReport(report) || {};
       const activeCamIntervention = visionSpecimenInterventionFor(report, "active_cam_ejection");
+      const pickup = global.AX4LABLiveCards?.scopedWorkcell?.(report.state || {})
+        || (report.rsSelected || report.spec?.mtc_task?.task_id ? {} : null);
       const utmIntervention = visionSpecimenInterventionFor(report, "utm_post_place");
       const activeCamArtifact = latestActiveCamArtifact(report);
       const activeCamCheck = screenReport.active_cam_ejection_check || {};
@@ -119,7 +121,7 @@
             </div>
           `)}
         `, { liveSlot:"observation", span: 4, tone: liveFrameReady ? "success" : "warning", eyebrow: "camera frame", action: renderVisionRuntimeHeaderActions() })}
-        ${report.state?.rs_workcell ? "" : renderDashboardCard("Active Cam Ejection", renderVisionActiveCamEjectionCheck(screenReport, latestActiveCamArtifact(report), activeCamIntervention, utmScope.previews?.active_cam), { liveSlot:"active_cam", span: 4, tone: activeCamConfirmed ? "success" : "warning", eyebrow: "SPC confirmation" })}
+        ${pickup && activeCamIntervention?.status !== "waiting_for_specimen" ? "" : renderDashboardCard("Active Cam Ejection", renderVisionActiveCamEjectionCheck(screenReport, activeCamArtifact, activeCamIntervention, utmScope.previews?.active_cam), { liveSlot:"active_cam", span: 4, tone: activeCamConfirmed ? "success" : "warning", eyebrow: "SPC confirmation" })}
         ${renderDashboardCard("UTM Verification", utmVerificationBody, { liveSlot:"verification", checkpoint:"verification_"+selectedUtmVerification.index, span: 4, tone: selectedUtmVerification.confirmed ? "success" : "warning", eyebrow: selectedUtmVerification.title, action: renderVisionUtmVerificationTabs(utmScope, selectedUtmVerification.index), className: "ar-vis-utm-verification-card" })}
         ${renderDashboardCard("Camera / Runtime", `
           ${renderVisionCameraRuntimeSummary(screenReport, visionReport, liveFrame, liveProfile)}
@@ -130,7 +132,7 @@
           ${renderVisionCardDetails("Evidence and signal details", `${renderVisionEvidenceReviewBoard(evidence, liveFrame, packet)}${dashboardList(signalItems, "No bounded vision signals recorded.", 5)}`)}
         `, { span: 4, cardId:"handoff", tone: /ready/i.test(String((screenReport.handoff_recommendations || {}).status || packet.status || "")) ? "success" : "warning", eyebrow: "bounded signal" })}
         ${renderDashboardCard("Agentic Progress", `
-          ${renderVisionAgenticProgress(screenReport, visionReport, packet, liveFrame)}
+          ${renderVisionAgenticProgress(screenReport, visionReport, packet, liveFrame, pickup)}
           ${renderVisionCardDetails("Quality and evidence details", `
           <div class="ar-report-metrics">
             ${renderDashboardMetric("Transfer", quality.transfer_ready === undefined ? "-" : quality.transfer_ready, "ready", quality.transfer_ready ? "success" : "warning")}

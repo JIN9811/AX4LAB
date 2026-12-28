@@ -10,6 +10,7 @@ from typing import Any
 from copy import deepcopy
 from orchestrator.state import Mode, Stage
 from app.control.contracts import step_with_scheduled_retries
+from app.workcell_timing import record_step
 from utils.test_mode_execution_profiles import completed_device_preflight
 
 
@@ -50,6 +51,8 @@ class PlanningLoopTail:
         pause_after_analysis: bool = False,
         pause_after_knowledge: bool = False,
         pause_after_bo: bool = False,
+        pending_design: asyncio.Task | None = None,
+        printer_release=None,
     ) -> dict[str, Any]:
         """Continue Live GUI handoff through the configured LangGraph runtime after Specimen."""
         original_mode = self._state.mode
@@ -346,6 +349,8 @@ class PlanningLoopTail:
                 on_event=planning_runtime_event,
             )
             loop._pause_after_equipment = pause_after_equipment
+            if printer_release is not None and effective_mode == Mode.LIVE:
+                loop._printer_release = printer_release
             if placement_followup:
                 if not pause_after_equipment:
                     raise ValueError("Observation continuation requires an equipment boundary")
@@ -360,6 +365,17 @@ class PlanningLoopTail:
                 if self._state.emergency_stop_requested or self._state.safe_stop_requested or self._state.stop_requested:
                     return await halt_for_control_flag()
                 before_stage = self._state.stage
+                if pending_design is not None and before_stage in {
+                    Stage.ANALYSIS, Stage.KNOWLEDGE, Stage.BO, Stage.GUARDIAN
+                }:
+                    # Publish the pending coordinates before the next decision.
+                    # The other virtual printer can keep running throughout.
+                    await pending_design
+                    pending_design = None
+                if printer_release is not None and before_stage in {Stage.BO, Stage.GUARDIAN}:
+                    # Only BO needs the new pending coordinates. Analysis and
+                    # Knowledge can run independently of fabrication.
+                    await printer_release.settle()
                 if "result_continuation" in self._state.run_metadata:
                     from app.result_continuation import STAGES
                     if before_stage.value not in STAGES:
@@ -392,8 +408,11 @@ class PlanningLoopTail:
                 previous_gate_id = (self._state.run_metadata.get("latest_guardian_gate") or {}).get("gate_id")
                 previous_ticket_id = (self._state.run_metadata.get("workcell") or {}).get("id")
                 original = self._state
+                if printer_release is not None:
+                    printer_release.before(before_stage)
                 try:
-                    await step_with_scheduled_retries(self, loop)
+                    with record_step(original, before_stage):
+                        await step_with_scheduled_retries(self, loop)
                 finally:
                     # The graph commits its transition before UI event delivery. On
                     # cancellation still save an eligible, already-completed result.

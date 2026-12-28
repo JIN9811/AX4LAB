@@ -58,3 +58,20 @@ test('conversation references join the index without duplicate URLs or invented 
   assert.equal(merged?.[1].agent,'analysis');
   assert.equal(merged?.[2].loop_index,null);
 });
+
+test('Live opens available outputs, keeps lock files in folders and honors manual scope across polls',()=>{
+  const browser=new api.Explorer({addEventListener(){}});
+  browser.render=()=>{};
+  const ctx={run:'one',agent:'vision',includeHistory:true,preferAgentOutputs:true};
+  const lock={run_id:'one',path:'runtime/.live-context.lock',agent:'vision_agent'};
+  browser.update({...ctx,files:[]});
+  browser.update({...ctx,files:[...files,lock]});
+  assert.equal(browser.scope.agent,'all');
+  assert.deepEqual(browser.visible(),[files[0],files[1],files[3]]);
+  browser.mode='folders';
+  assert.ok(browser.visible().includes(lock));
+  browser.scope.agent='analysis';
+  browser.update({...ctx,files:[...files,lock,{run_id:'one',path:'new.json'}]});
+  assert.equal(browser.scope.agent,'analysis');
+  assert.deepEqual(browser.visible(),files.slice(0,2));
+});

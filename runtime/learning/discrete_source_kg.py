@@ -1,9 +1,8 @@
-"""One-step knowledge gradient for a finite set of airless geometries."""
+"""One-step knowledge gradient for a finite set of design coordinates."""
 from decimal import Decimal
-from math import isfinite, sqrt, pi
+from math import isfinite, pi, sqrt
 
 import numpy as np
-
 
 # The joint posterior spans both sources. 64 widths bound its dense double
 # covariance to 128 KiB and each 48-point quadrature to 3,072 target values.
@@ -24,7 +23,7 @@ def choose(widths, observations, costs, budget, *, noise_sd=None, scale=1.0, uni
     """Rank information sources by gain on UTM per cost, in the declared outcome unit."""
     import torch
     from botorch.models import SingleTaskGP
-    from gpytorch.kernels import RBFKernel, LinearKernel, ScaleKernel
+    from gpytorch.kernels import LinearKernel, RBFKernel, ScaleKernel
 
     x = np.asarray(widths, dtype=float)
     if not 2 <= len(x) <= MAX_WIDTHS or not np.isfinite(x).all() or len(set(x)) != len(x):
@@ -34,7 +33,7 @@ def choose(widths, observations, costs, budget, *, noise_sd=None, scale=1.0, uni
         raise ValueError("Invalid budget or stage cost")
     if unit == "mpa" and noise_sd is None:
         noise_sd = {"utm": .05, "fem": .12}
-    if (unit not in {"mpa", "j_per_g"} or not isfinite(scale) or scale <= 0
+    if (unit not in {"mpa", "j_per_g", "metric"} or not isfinite(scale) or scale <= 0
             or not noise_sd or any(not isfinite(noise_sd[s]) or noise_sd[s] <= 0 for s in ("utm", "fem"))):
         raise ValueError("Positive prior scale and source standard deviations are required")
     x = (x - x.min()) / np.ptp(x)
@@ -72,14 +71,18 @@ def choose(widths, observations, costs, budget, *, noise_sd=None, scale=1.0, uni
     discrepancy.kernels[0].base_kernel.lengthscale = .32
     # Scale the prior, observations and likelihood together. Report predictions in the original unit.
     noise = {s: sd / scale for s, sd in noise_sd.items()}
-    if unit == "j_per_g":
+    declared_noise = unit in {"j_per_g", "metric"}
+    if declared_noise:
         from gpytorch.settings import min_fixed_noise
         # A silently clamped training variance would disagree with the prospective observation.
         lower, upper = sqrt(min_fixed_noise.value(torch.double)), sqrt(np.finfo(float).max)
         if any(not lower <= sd <= upper for sd in noise.values()):
-            raise ValueError("Declared SEA noise is outside the fixed-noise model range at this prior scale")
+            name = "SEA" if unit == "j_per_g" else "metric"
+            raise ValueError(f"Declared {name} noise is outside the fixed-noise model range at this prior scale")
     train_y = np.array([(y - (bias if s == 'fem' else 0.)) / scale for _,s,y in training])
     center = train_y.mean()
+    if unit == "metric" and not np.isfinite(train_y - center).all():
+        raise ValueError("Nonfinite observations at the declared scale")
     def column(values):
         return torch.as_tensor(values, dtype=torch.double).reshape(-1, 1)
     with torch.no_grad():
@@ -89,26 +92,29 @@ def choose(widths, observations, costs, budget, *, noise_sd=None, scale=1.0, uni
         posterior = gp.posterior(features(designs))
         means = posterior.mean.flatten().numpy()[:len(x)] + center
         cov = posterior.mvn.covariance_matrix.numpy()
-    if unit == "j_per_g" and (not np.isfinite(means * scale).all() or not np.isfinite(cov).all()):
-        raise ValueError("The SEA posterior is nonfinite at this prior scale")
+    if declared_noise and (not np.isfinite(means * scale).all() or not np.isfinite(cov).all()):
+        name = "SEA" if unit == "j_per_g" else "metric"
+        raise ValueError(f"The {name} posterior is nonfinite at this prior scale")
+    # Catalog studies carry the outcome unit in the metric record. Keep legacy keys intact.
+    suffix = "" if unit == "metric" else f"_{unit}"
     nodes, weights = np.polynomial.hermite.hermgauss(48)
     scores = []
     for j,(i,s) in enumerate(designs):
-        cost = observation_cost(costs, s, decimal_prices=unit == "j_per_g")
+        cost = observation_cost(costs, s, decimal_prices=declared_noise)
         if (i,s) in seen or cost > budget or (guard and s == 'fem'):
             continue
         gains = cov[:len(x),j] / sqrt(cov[j,j] + noise[s]**2)
         fantasy_max = (means[:,None] + gains[:,None]*nodes*sqrt(2)).max(axis=0)
         kg = max(0., float(weights @ fantasy_max / sqrt(pi) - means.max()))
         gain = kg * scale
-        scores.append({"index": i, "source": s, "cost": cost, f"gain_{unit}": gain, "score": gain/cost})
+        scores.append({"index": i, "source": s, "cost": cost, f"gain{suffix}": gain, "score": gain/cost})
     # Prioritize a matched UTM anchor while cross-source transfer is disabled.
     matched = [r for r in scores if (r['index'], 'fem') in seen]
     eligible = matched if scarce and matched else scores
     return dict(next=max(eligible, key=lambda r:r['score'], default=None),
                 recommendation=int(means.argmax()), target_source='utm',
                 source_correlation=correlation, paired_designs=len(pairs), overlap_guard=guard,
-                **{f"target_means_{unit}": (means*scale).tolist(),
-                   f"target_sd_{unit}": (np.sqrt(np.maximum(0.,np.diag(cov)[:len(x)]))*scale).tolist(),
-                   f"fem_offset_{unit}": bias},
-                scores=scores, stop=None if eligible else ('budget' if budget < min(observation_cost(costs, source, decimal_prices=unit == 'j_per_g') for source in ('utm', 'fem')) else 'no_eligible_action'))
+                **{f"target_means{suffix}": (means*scale).tolist(),
+                   f"target_sd{suffix}": (np.sqrt(np.maximum(0.,np.diag(cov)[:len(x)]))*scale).tolist(),
+                   f"fem_offset{suffix}": bias},
+                scores=scores, stop=None if eligible else ('budget' if budget < min(observation_cost(costs, source, decimal_prices=declared_noise) for source in ('utm', 'fem')) else 'no_eligible_action'))

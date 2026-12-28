@@ -143,6 +143,13 @@ class CycleContracts:
             "robot_task_result",
             "mtc_execution", "mtc_clear_execution", "transfer_tare", "transfer_mass",
             "fixture_release", "utm_verifications", "utm_clear_execution", "utm_clear_requirement",
+            # A completed clearance routes Vision directly to Analysis. This
+            # signal and its input CSV belong only to that specimen.
+            "utm_clear_next_stage", "utm_data_ready", "initial_manipulation_execution",
+            "manipulation_execution", "manipulation_task_progress", "manipulation_vision_admission",
+            "manipulation_robot_task_result", "manipulation_manipulation_report", "vision_vision_report",
+            "equipment_agent_payload", "equipment_handoff_packet", "equipment_decision_register",
+            "equipment_metrics", "equipment_result", "equipment_report", "equipment_handoff",
         ):
             metadata.pop(key, None)
         self._state.latest_observations = {}
@@ -429,7 +436,11 @@ class CycleContracts:
             bo_result = self._state.run_metadata.get("bo_agent")
             bo_result = bo_result if isinstance(bo_result, dict) else {}
             bo_initial = bo_result.get("initial_design") if isinstance(bo_result.get("initial_design"), dict) else {}
-            visualization = bo_result.get("visualization") if isinstance(bo_result.get("visualization"), dict) else {}
+            # Initial-design reports publish the remaining LHS points separately
+            # from the posterior view, which is empty until acquisition.
+            visualization = bo_result.get("lhs_visualization")
+            if not isinstance(visualization, dict) or not visualization.get("initial_design"):
+                visualization = bo_result.get("visualization") if isinstance(bo_result.get("visualization"), dict) else {}
             visual_initial = (
                 visualization.get("initial_design")
                 if isinstance(visualization.get("initial_design"), dict)
@@ -559,7 +570,7 @@ class CycleContracts:
     ) -> str:
         if experiment_spec.get("existing_specimen") is True:
             return (f"Design Agent · {experiment_spec['geometry_type']} · {experiment_spec['specimen_size_mm']} mm"
-                    " · Reference STL · existing specimen, no printing")
+                    " · Existing specimen · reviewed dimensions, no printing")
         bo_update = self._state.run_metadata.get("bo_recommended_constraints")
         if isinstance(experiment_spec.get("geometry_request"), dict):
             request = experiment_spec["geometry_request"]

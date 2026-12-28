@@ -1,0 +1,105 @@
+{
+  "run_id": "lab-gyroid",
+  "cycle": 1,
+  "specimen_id": "coupon-01",
+  "schedule": {
+    "initial_design_size": 4,
+    "specimen_count": 8,
+    "parallel_printers": 2
+  },
+  "space": {
+    "geometry_type": [
+      "gyroid"
+    ],
+    "gyroid_parameterization": [
+      "wall_cell_v1"
+    ],
+    "cell_size_mm": [
+      6.0,
+      10.0
+    ],
+    "wall_thickness_mm": [
+      0.8,
+      1.2
+    ],
+    "tpms_thickness": [
+      0.0
+    ],
+    "orientation_deg": [
+      0.0
+    ],
+    "anisotropy_ratio": [
+      1.0
+    ],
+    "skin_thickness_mm": [
+      0.0
+    ],
+    "bottom_cap_enabled": [
+      false
+    ],
+    "top_cap_enabled": [
+      false
+    ],
+    "skirt_enabled": [
+      false
+    ]
+  },
+  "points": [
+    {
+      "geometry_type": "gyroid",
+      "gyroid_parameterization": "wall_cell_v1",
+      "cell_size_mm": 8.8714297972308,
+      "wall_thickness_mm": 0.9500722137559885,
+      "tpms_thickness": 0.0,
+      "orientation_deg": 0.0,
+      "anisotropy_ratio": 1.0,
+      "skin_thickness_mm": 0.0,
+      "bottom_cap_enabled": false,
+      "top_cap_enabled": false,
+      "skirt_enabled": false
+    },
+    {
+      "geometry_type": "gyroid",
+      "gyroid_parameterization": "wall_cell_v1",
+      "cell_size_mm": 9.398501642376642,
+      "wall_thickness_mm": 1.0971310991628056,
+      "tpms_thickness": 0.0,
+      "orientation_deg": 0.0,
+      "anisotropy_ratio": 1.0,
+      "skin_thickness_mm": 0.0,
+      "bottom_cap_enabled": false,
+      "top_cap_enabled": false,
+      "skirt_enabled": false
+    },
+    {
+      "geometry_type": "gyroid",
+      "gyroid_parameterization": "wall_cell_v1",
+      "cell_size_mm": 6.852073915422544,
+      "wall_thickness_mm": 1.107178897703963,
+      "tpms_thickness": 0.0,
+      "orientation_deg": 0.0,
+      "anisotropy_ratio": 1.0,
+      "skin_thickness_mm": 0.0,
+      "bottom_cap_enabled": false,
+      "top_cap_enabled": false,
+      "skirt_enabled": false
+    },
+    {
+      "geometry_type": "gyroid",
+      "gyroid_parameterization": "wall_cell_v1",
+      "cell_size_mm": 7.929579423845803,
+      "wall_thickness_mm": 0.8870226050600702,
+      "tpms_thickness": 0.0,
+      "orientation_deg": 0.0,
+      "anisotropy_ratio": 1.0,
+      "skin_thickness_mm": 0.0,
+      "bottom_cap_enabled": false,
+      "top_cap_enabled": false,
+      "skirt_enabled": false
+    }
+  ],
+  "seed": 11,
+  "height_mm": 20.0,
+  "stl_sha256": "d63927966d39383e0c8e34e2498bc3dc0794e8fc269a20e1ae2772f2aef8e467",
+  "image_sha256": "2274e42a01feb4774b352e2d081161498cbc933f9746085cc988cc10b6ae05b9"
+}

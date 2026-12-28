@@ -5,7 +5,7 @@
   const count=v=>v!=null&&v!==''&&Number.isFinite(Number(v))&&Number(v)>=0?Number(v):null;
   const metric=(label,value,note='')=>`<div class="knp-metric"><span>${esc(label)}</span><strong>${value==null?'—':esc(value)}</strong>${note?`<small>${esc(note)}</small>`:''}</div>`;
   const empty=text=>`<p class="knp-empty">${esc(text)}</p>`;
-  const scope=p=>`<div class="knp-scope"><span>Current run · ${esc(p.run_id||'Not bound')}</span>${p.loop_id!==undefined?`<span>Loop ${esc(Number(p.loop_id)+1)}</span>`:''}</div>`;
+  const scope=p=>`<div class="knp-scope"><span>Current run <span class="knp-run-id" title="${esc(p.run_id||'Not bound')}">· ${esc(p.run_id||'Not bound')}</span></span>${p.loop_id!==undefined?`<span>Loop ${esc(Number(p.loop_id)+1)}</span>`:''}</div>`;
   function activity(snapshot,provenance={},error='') {
     if(!snapshot || snapshot.run_id!==provenance.run_id)return empty(error?'Activity unavailable — refresh failed.':'Not loaded for this run.');
     const rows=Array.isArray(snapshot.cycles)?snapshot.cycles:[];

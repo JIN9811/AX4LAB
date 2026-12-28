@@ -289,11 +289,11 @@ def generate_geometry(request: dict, output_dir: Path, *, identity: dict, catalo
     output_dir.mkdir(parents=True, exist_ok=False)
     stl = output_dir / "geometry.stl"
     from .meshing import create_grid, mesh_field, validate_mesh
-    writer_check = None
+    from mcp_tools.mesh_quality import SerializedInspection
+    inspection = SerializedInspection()
     if record["descriptor"].get("engine") == "legacy_gyroid" and normalized["representation"] == "sheet":
         from .tool_adapter import write_legacy_gyroid
-        metadata = write_legacy_gyroid(normalized, stl)
-        writer_check = metadata["legacy"]["serialized_mesh_cleanup"]["final_validation"]
+        metadata = write_legacy_gyroid(normalized, stl, inspection=inspection)
     elif record['descriptor'].get('meshing_strategy') == 'planar_extrusion':
         from .planar_meshing import mesh_planar
         metadata = mesh_planar(normalized, _sampling_shape(record, normalized), _load_provider(record), stl)
@@ -320,8 +320,9 @@ def generate_geometry(request: dict, output_dir: Path, *, identity: dict, catalo
         from .meshing import cleanup_boundary_fragments
         shutil.copyfile(stl, output_dir / "geometry_original.stl")
         metadata["boundary_cleanup"] = cleanup_boundary_fragments(
-            stl, normalized["specimen_size_mm"], writer_check=writer_check)
-    checked = validate_mesh(stl, normalized["specimen_size_mm"])
+            stl, normalized["specimen_size_mm"], inspection=inspection)
+    checked = validate_mesh(stl, normalized["specimen_size_mm"], inspection=inspection)
+    del inspection
     if not checked["ok"]:
         raise ValueError(f"Generated mesh failed checks: {checked['reject_reasons']}")
     from mcp_tools.mesh_quality import inspection_mode, PRINTABILITY_FACE_LIMIT

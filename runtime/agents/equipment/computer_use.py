@@ -344,7 +344,7 @@ async def run_computer_use(*, state, ctx, request, package, execution, settings,
                         raise ComputerUseError("truncated_decision", "Model decision did not finish")
                     text = response.text
                     if native:
-                        name, args = pinned_choice(tool_request, response, seen_calls)
+                        name, args = await pinned_choice(tool_request, response, seen_calls)
                         text = _json({"schema": DECISION_SCHEMA, "kind": name.removeprefix("gui_"), **args})
                     decision = parse_decision(text, observation["observation_id"])
                     break

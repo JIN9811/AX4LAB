@@ -93,7 +93,6 @@ async def inspect_workcell(owner, inputs, devices, snap):
 
 async def design_and_inspect(owner, design, **arguments):
     """Run the workcell inventory read beside Design. Only Design owns the graph."""
-    from app import main
     state = owner._state
     boundary = state.run_metadata.get("orchestrator_planning_boundary") or {}
     inputs = wc.run_inputs(owner) if (state.mode == Mode.LIVE and boundary.get("workcell_review_required")) else {}
@@ -101,6 +100,7 @@ async def design_and_inspect(owner, design, **arguments):
     routes = plan.get("routes") or []
     if not (inputs.get("mtc_task") and routes and routes[0].get("task") == inputs["mtc_task"]):
         return await design(**arguments), None
+    from app import main
     devices = main.app.state.experiment_devices
     snap = devices.snapshot()
     scope = wc._scope(owner)
@@ -147,13 +147,13 @@ async def verify_pickup_tasks(routes):
 
 
 async def before_fabrication(owner, spec, *, initial_view=None, after_park=None):
-    from app import main, rs_after_park
     state = owner._state
     inputs = wc.run_inputs(owner)
     if "mtc_task" not in inputs:
         if after_park:
             raise PreparationError("The reviewed transfer task is missing.")
         return
+    from app import main, rs_after_park
     permit, owner._rs_startup_permit = getattr(owner, "_rs_startup_permit", None), None
     scope = wc._scope(owner)
     devices = main.app.state.experiment_devices

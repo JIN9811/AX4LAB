@@ -1,7 +1,7 @@
 """Select scoped recovery; ordinary running loops are never relaunched."""
 import importlib
 
-from orchestrator.state import Stage
+from orchestrator.state import Mode, Stage
 
 
 ROUTES = (
@@ -141,6 +141,9 @@ async def dispatch(controller):
             continue
         return await getattr(importlib.import_module(module), function)(controller)
     if metadata.get("specimen_pipeline"):
+        if state.mode == Mode.TEST and metadata["specimen_pipeline"].get("virtual"):
+            from app.virtual_checkpoint import resume
+            return await resume(controller, _guardian_resume_hold)
         from app.specimen_pipeline import resume_queue
         return await resume_queue(controller, _guardian_resume_hold)
     from app.specimen_resume import current_failure, resume

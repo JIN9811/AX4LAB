@@ -10,6 +10,7 @@ readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
   "fastapi>=0.112.0",
+  "mcp>=1.30.0,<2",
   "uvicorn[standard]>=0.30.0",
   "pydantic>=2.8.0",
   "langgraph>=0.2.0",
@@ -18,6 +19,11 @@ dependencies = [
   "json-repair>=0.50,<1",
   "python-dotenv>=1.0.0",
   "jinja2>=3.1.0",
+  "jupyterlab>=4.3,<5",
+  "ipykernel>=6,<8",
+  "nbclient>=0.10,<1",
+  "nbformat>=5.10,<6",
+  "mistune>=3,<4",
   "numpy>=1.26.0",
   "matplotlib>=3.8.0",
   "scipy>=1.12.0",
@@ -30,11 +36,13 @@ dependencies = [
   "rtree>=1.3.0",
   "botorch>=0.17.0",
   "gpytorch>=1.14.0",
+  "ortools>=9.12,<10",
   "paho-mqtt>=2.1.0",
   "pymcprotocol>=0.3.0,<0.4.0",
 ]
 
 [project.optional-dependencies]
+native-review = ["mcp>=1.30.0,<2"]
 serial = ["pyserial>=3.5,<4"]
 tts = ["piper-tts>=1.4.2"]
 realsense = ["pyrealsense2==2.58.2.10647"]

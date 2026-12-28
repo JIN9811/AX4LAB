@@ -13,6 +13,22 @@ research references. Only modules declaring Generate can create new STL jobs.
 Agent handoff additionally requires the provider's capability flag; it never
 implies manufacturing approval.
 
+## Inspect a design domain
+
+Use `GET /api/design/domains` on the live server
+or request `GET /api/design/modules/{module_id}/domain` for one module.
+The selected representation's `domain_package` in the validation response
+lists the active variables, reference axes and objective units. Virtual Lab
+uses these definitions to label each specimen and its results. A planned
+solver has no executable entry. See the [provider guide](../../runtime/workspaces/design/README.md)
+for the package format and extension steps.
+
+In **Live → Knowledge → Recorded Knowledge Outcomes**, compare the source counts
+with the number of distinct raw files before interpreting a series of results.
+The [experiment history guide](../../system/agents/knowledge_agent.md#comparable-experiment-history)
+explains how Design and BO reuse comparable measurements and how to query
+`GET /api/knowledge/experiments/summary` for a single run.
+
 ## Choose how Design will be used
 
 | Research task | Start with | Review before proceeding |
@@ -24,6 +40,13 @@ implies manufacturing approval.
 | Search Gyroid cell size and wall thickness | [ORC study](gui.md#plan-an-initial-search) | Both ranges, LHS count, total count, printer assignment and measurement objective |
 
 The **Design Workspace** owns profiles and geometry jobs. **DesignAgent** evaluates the candidate for the current run. **Specimen Making** checks the resulting artifact and fabrication route. A printer registration, accepted experiment and matching job are separate from all three design records.
+
+For a reviewed **existing specimen**, Live records the specimen ID and external
+dimensions in `experiment_spec.json`. Design still selects the catalog reference.
+The run skips STL generation and preview rendering for that supplied part.
+Specimen shows **Reviewed dimensions**. Archived runs with real CAD artifacts
+keep their existing preview and download links. Generating a new design still
+produces a checked STL and an image rendered from the final triangles.
 
 ## Configure and generate
 
@@ -437,6 +460,15 @@ no external generator source was copied. In particular GIBBON, LatticeQuery and
 PyAuxetic are research references, not bundled dependencies or adopted licenses.
 
 ## API and existing agents
+
+`GET /api/runtime/compute` reports the number of worker processes and
+`geometry_threads_per_worker`. Large meshes split exact STL corner grouping,
+duplicate-face detection, face checks and volume terms across CPU threads.
+Each process can use up to eight geometry threads, sharing the available CPUs
+across the configured processes. With 20 CPUs and three workers, each job
+can use six threads. BLAS stays single-threaded. An inspection is reused only
+within the same job on matching STL bytes. Cleanup that changes the mesh
+requires an inspection of the new file.
 
 Use `GET /api/design/jobs?limit=20&offset=0` for a page of summaries and
 `GET /api/design/jobs/{id}` for the full receipt. For a read-only wall sample,

@@ -38,6 +38,8 @@ from utils.runtime_paths import RuntimePaths
 from knowledge.graph_backend import graph_backend_from_env
 from knowledge.graph_importer import mirror_knowledge_records
 from knowledge.eligibility import bo_eligibility
+from knowledge.experiment_evidence import capture
+from knowledge.experiment_history import history_for
 from knowledge.pattern_miner import build_agent_performance_records, update_failure_patterns, update_success_patterns
 from knowledge.provenance import build_provenance_ref, stable_id, validate_artifact_refs
 from knowledge.retrieval import format_rag_context, retrieve_research_context
@@ -196,6 +198,13 @@ class KnowledgeAgent(BaseAgent):
                    "metrics": metrics, "failure_tags": failure_tags,
                    "objective_evaluation": objective_evaluation, "artifact_refs": artifact_refs[:20],
                    "guardian_incidents": guardian_incident_evidence, "applicability": applicability}
+        experiment_evidence = await asyncio.to_thread(capture, state)
+        if experiment_evidence:
+            previous = await asyncio.to_thread(history_for, state, ctx, root=store.memory_root,
+                                               evidence=experiment_evidence)
+            content["current_source"] = experiment_evidence["origin"]
+            if previous:
+                content["experiment_history"] = previous
         # A retry may change evidence. Content-addressed snapshots preserve every
         # old citation and include exactly the Guardian/Analysis evidence inspected.
         intake = {"run_id": state.run_id, "cycle_id": cycle_id,
@@ -282,6 +291,7 @@ class KnowledgeAgent(BaseAgent):
                 **bo_eligibility(state.latest_analysis, objective_evaluation, failure_tags),
                 "warnings": failure_tags,
                 "artifact_coverage": artifact_quality,
+                **({"experiment_evidence": experiment_evidence} if experiment_evidence else {}),
             },
             artifact_refs={"analysis_artifacts": artifact_refs},
             provenance=provenance,
@@ -402,6 +412,13 @@ class KnowledgeAgent(BaseAgent):
         }
         if owner_plan is not None:
             knowledge_report["owner_plan"] = deepcopy(owner_plan)
+        await asyncio.to_thread(store.append_experiment_record, experiment_record)
+        if experiment_evidence:
+            matched = await asyncio.to_thread(history_for, state, ctx, root=store.memory_root,
+                                               evidence=experiment_evidence, include_current=True)
+            if matched:
+                knowledge_report["experiment_history"] = matched
+                knowledge_context["experiment_history"] = matched
         artifact_paths = store.write_run_artifacts(
             state.run_id,
             {
@@ -413,7 +430,6 @@ class KnowledgeAgent(BaseAgent):
                 "success_patterns": [record.model_dump(mode="json") for record in success_patterns],
             },
         )
-        store.append_experiment_record(experiment_record)
         store.append_agent_performance_records(performance_records)
         store.append_failure_patterns(failure_patterns)
         store.append_success_patterns(success_patterns)

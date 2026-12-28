@@ -77,3 +77,43 @@ def test_attention_retains_only_linked_prior_gate_evidence_and_current_workcell_
     assert "raw" not in str(rows)
     assert metadata["workcell"] == {"run_id": "r", "id": "ticket", "status": "held", "reason": "BUSY"}
     assert len(metadata["guardian_gates"]) == 20
+
+
+def test_review_preserves_decision_identity_and_old_alerts_without_raw_device_details():
+    decisions = [dict(run_id="a", loop_id=0, decision_id=str(i), stage="vision",
+                      decision="route", selected="analysis", rationale="Frame accepted")
+                 for i in range(31)]
+    alerts = [dict(run_id="a", alert_id=str(i), lifecycle="active", severity="critical",
+                   message="Balance offline", device_identity={"private": "excluded"})
+              for i in range(7)]
+    metadata = MainController._compact_planning_run_metadata({
+        "orchestrator_decision_register": decisions, "hardware_alerts": alerts,
+    })
+    assert metadata["orchestrator_decision_register"] == decisions[1:]
+    assert len(metadata["hardware_alerts"]) == 6
+    assert metadata["attention_history"]["hardware_alerts"] == [
+        {key: value for key, value in alerts[0].items() if key != "device_identity"}
+    ]
+    assert "device_identity" in alerts[0]
+
+
+def test_live_routing_keeps_operator_action_flags_across_stream_and_snapshot():
+    controller = MainController.__new__(MainController)
+    gate = dict(gate_id="g", stage="vision", phase="post", decision="allow_with_warning",
+                ok_for_next_stage=True, requires_ack=True, alarms=[{"severity": "warning", "requires_ack": True}])
+    event = controller._compact_event_for_buffer({"event_type": "guardian.gate", "payload": {"guardian_gate": gate}})
+    assert event["payload"]["guardian_gate"]["alarms"] == gate["alarms"]
+    assert event["payload"]["guardian_gate"]["requires_ack"] is True
+    meta = controller._compact_planning_run_metadata({
+        "guardian_gates": [gate] + [{"gate_id": str(i)} for i in range(20)],
+        "incident_records": [{"source": "guardian_gate", "incident_id": "g", "status": "open"}],
+    })
+    assert meta["guardian_attention_gates"][0]["requires_ack"] is True
+    assert meta["guardian_attention_gates"][0]["alarms"] == gate["alarms"]
+    msg = dict(role="orchestrator", model="orchestrator_supervisor", message_type="warning",
+               ok=True, requires_response=False, requires_connection_info=True, content="Connection needed")
+    latest = controller._compact_planning_message_for_event(msg)
+    streamed = controller._compact_event_payload_for_display({"latest": latest})["latest"]
+    for projection in (streamed, controller._compact_planning_message_for_display(msg)):
+        assert projection["requires_response"] is False
+        assert projection["requires_connection_info"] is True

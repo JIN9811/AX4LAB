@@ -1,10 +1,11 @@
 """Assess reviewed catalog designs and fit only a separately approved search domain."""
 
-from copy import deepcopy
 import re
+from copy import deepcopy
 
 from agents.base_agent import AgentResult
 from agents.bo import catalog_search as search
+from learning.bo_cost import run_cost_options
 from orchestrator.approval_binding import fingerprint
 from orchestrator.cycle_progress import planned_cycles
 from orchestrator.state import Mode
@@ -222,7 +223,7 @@ def _records(state, current):
     return rows
 
 
-async def assess_catalog(agent, state, objective, priors, *, run_root):
+async def assess_catalog(agent, state, objective, priors, *, run_root, history=None):
     try:
         current = _current(agent, state, objective, priors)
         rows = _records(state, current)
@@ -231,12 +232,13 @@ async def assess_catalog(agent, state, objective, priors, *, run_root):
         phase = search.review_task(state, contract)
         fit = {}
         if phase == "propose_design":
-            source = fingerprint([contract, rows, state.run_metadata.get("specimen_pipeline")])
-            fit = await search.acquire(deepcopy(contract), deepcopy(rows))
+            costs = run_cost_options(state)
+            source = fingerprint([contract, rows, state.run_metadata.get("specimen_pipeline"), costs])
+            fit = await search.acquire(deepcopy(contract), deepcopy(rows), **costs)
             live = state.run_metadata["orchestrator_design_contract"]
             review = _records(state, _current(agent, state, objective, priors))
             if (
-                source != fingerprint([live, review, state.run_metadata.get("specimen_pipeline")])
+                source != fingerprint([live, review, state.run_metadata.get("specimen_pipeline"), run_cost_options(state)])
                 or search.review_task(state, live) != phase
             ):
                 raise ValueError("Catalog measurements or setup changed during optimization")
@@ -319,6 +321,8 @@ async def assess_catalog(agent, state, objective, priors, *, run_root):
         best_observation=best,
         artifacts=artifacts,
     )
+    if history:
+        report["knowledge_context"] = {"experiment_history": history}
     if adaptive:
         report["catalog_search"] = deepcopy(contract["optimization"])
     if fit:

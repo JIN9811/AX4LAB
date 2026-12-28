@@ -37,7 +37,7 @@
   }
   if (typeof module !== 'undefined') {module.exports={compact};return;}
   const el = id=>document.getElementById(id);
-  function connect({post,scope,restore,snapshot,busy,local,refresh}) {
+  function connect({post,scope,restore,snapshot,busy,local,refresh,linked}) {
     const trigger=el('conversation-history'), modal=el('thread-dialog'), list=el('thread-list');
     const message=el('thread-message'), note=el('thread-state');
     let current={revision:0}, records=[], queue=[], pending, timer, dirty=null;
@@ -65,6 +65,7 @@
       pending=post('/threads',{action:'save',...current,snapshot:sent,append},keepalive)
         .then(meta=>{
           current={id:meta.id,revision:meta.revision};
+          linked?.(current.id);
           queue.splice(0,append.length);
           if (dirty===sent && !queue.length) dirty=null;
           issue='';
@@ -102,7 +103,7 @@
       records=result?.turns || [];
       temporary=temp;
       queue=[];dirty=null;issue='';omitted=false;invalidDraft=false;
-      restore(records,result?.snapshot);
+      restore(records,result?.snapshot,{id:current.id,temporary});
       paint();
     }
     async function run(action) {
@@ -147,7 +148,7 @@
     trigger.onclick=()=>{
       if (busy() || loading) return;
       if (modal.open) return modal.close();
-      modal.show();
+      modal.showModal();
       run(async()=>{if (!issue) await flush(); await browse();});
     };
     document.addEventListener('keydown',e=>{if(e.key==='Escape' && modal.open)modal.close();});
@@ -180,7 +181,7 @@
       });
     }
     paint();
-    return {start,change,paint, get loading(){return loading || (local && !started);}, get temporary(){return temporary;},
+    return {start,change,paint, get loading(){return loading || (local && !started);}, get temporary(){return temporary;}, get id(){return current.id;},
             omitted(){omitted=true;paint();}};
   }
   window.LiveThreads={compact,connect};

@@ -1,5 +1,84 @@
 # Installed Design providers
 
+## Common domain packages
+
+`GET /api/design/domains` lists installed packages, geometry provider versions,
+axis labels, manufacturing inputs, registered objectives and units. Each package
+belongs to one Design module. For a single package use
+`GET /api/design/modules/{module_id}/domain`. The geometry contract and
+`POST /api/design/validate` include a `domain_package` projection for the
+selected representation. Its ordered `variables` follow the same parameter
+roles and visibility rules as Design. The package also carries the provider's
+design notes and research references.
+
+| Package | Design module | Reference direction |
+| --- | --- | --- |
+| `metamaterial_unit_cell` | `metamaterial_unit_cell_designer` | Z, through the specimen height |
+| `airless_tire` | `airless_tire_designer` | Y, across the outer diameter. Z is axial width. |
+
+The directions describe the design frame. An experiment still uses its reviewed
+loading protocol. The executable solver list is empty. Both voxel elasticity
+and the uncalibrated full-range compression surrogate are marked as planned.
+
+To add a domain, include a declarative `domain.yaml` next to the module's
+`module.yaml`. Start with the [unit-cell example](modules/metamaterial_unit_cell_designer/domain.yaml).
+Choose a unique ID and version, list metric IDs from the Analysis registry and
+set `planned_solvers: []` when none apply. Discovery joins the module's own
+geometry providers automatically. Include the new file in both distribution
+selections and refresh the Design catalog. A missing or invalid package leaves
+the existing geometry provider available. Discovery errors appear in the
+domain index. The package digest tracks display metadata and provider
+references separately from saved request hashes and confirmed Setup receipts.
+
+Python consumers can reuse `DomainRegistry(catalog).for_spec(spec)` from
+`workspaces.design.domains` for a request or experiment specification. Ambiguous
+legacy names and unknown provider versions return an empty mapping.
+
+## Compare synthetic observations on one design coordinate
+
+In the BO workspace select `multi_fidelity_bo` and enter the following study
+in the multi-fidelity field. The API accepts the same object as
+`multi_fidelity_study` in `POST /api/bo/benchmark` with `strategy` set to
+`multi_fidelity_bo`, `bo_backend` set to `botorch` and `mode` set to `test`.
+
+```json
+{
+  "schema": "ax4lab.catalog_study.v1",
+  "condition_id": "example",
+  "geometry_request": {
+    "module_id": "metamaterial_unit_cell_designer",
+    "geometry_id": "simple_cubic",
+    "provider_version": "1.0.0"
+  },
+  "parameter": "strut_diameter_mm",
+  "candidate_values": [1.2, 1.4, 1.6],
+  "metric_id": "peak_force_n",
+  "direction": "minimize",
+  "costs": {"fem": 0.1, "fabrication": 0.2, "utm": 0.1},
+  "remaining_budget": 0.3,
+  "noise_sd": {"utm": 0.2, "fem": 1},
+  "prior_scale": 10,
+  "observations": [
+    {"coordinate": 1.2, "value": 5, "source": "utm", "provenance": "synthetic_utm", "condition_id": "example"},
+    {"coordinate": 1.6, "value": 8, "source": "utm", "provenance": "synthetic_utm", "condition_id": "example"},
+    {"coordinate": 1.2, "value": 7, "source": "fem", "provenance": "synthetic_fem", "condition_id": "example"},
+    {"coordinate": 1.6, "value": 10, "source": "fem", "provenance": "synthetic_fem", "condition_id": "example"}
+  ]
+}
+```
+
+The example uses invented forces in N. Supply 2–64 unique values of one active
+numeric variable, a listed objective, and `minimize` or `maximize`. Express
+`noise_sd`, `prior_scale` and observed values in the metric's unit. Keep
+material, loading and design family fixed within a condition. At least one
+synthetic UTM observation anchors the target. The cost of another UTM observation
+includes fabrication. BoTorch ranks affordable unobserved pairs by expected
+information gain per cost and returns a proposal or a stop reason.
+`recommended_value` is the current predicted optimum. `next` identifies the
+observation to request. This action consumes no budget and runs no physical
+equipment or numerical solver. Earlier `widths_mm` studies and recorded SEA
+reviews retain their separate inputs.
+
 ## Review a catalog domain for an offline SEA proposal
 
 Save a final Design Workspace profile for the straight-spoke family. In Live, use the

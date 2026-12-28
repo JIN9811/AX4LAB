@@ -40,6 +40,24 @@ def _execution_projection(pack: dict[str, Any], topic: str) -> dict[str, Any]:
 
 
 
+def model_role_reference(pack: dict[str, Any]) -> dict[str, Any]:
+    """Send the reviewed role and its citation. The full source ledger stays on the receipt."""
+    if pack.get("authority") != "reference_only" or not pack.get("items"):
+        return pack
+    items = pack["items"]
+    if any(item.get("excerpt_kind") != "runtime_role_summary" for item in items):
+        return pack
+    view = {key: pack[key] for key in ("authority", "usage_boundary", "status", "presentation")
+            if key in pack}
+    view["items"] = [{key: item[key] for key in ("citation_id", "excerpt_kind", "content") if key in item}
+                     for item in items]
+    view["citation_policy"] = (
+        "If relevant cite the exact citation_id in the reason only. "
+        "Do not use it as evidence or authority."
+    )
+    return view
+
+
 class _ExecutionService:
     def __init__(self, service, consumer):
         self._service, self._consumer = service, consumer
@@ -51,8 +69,19 @@ class _ExecutionService:
         topic = EXECUTION_TOPICS[self._consumer]
         kwargs.update(consumer=self._consumer,
             filters={"corpora": ["ax4lab_wiki"], "wiki": {"topic_id": topic}}, limit=1)
-        return _execution_projection(
-            self._service.query(principal, topic.replace("-", " "), **kwargs), topic)
+        def load():
+            return _execution_projection(
+                self._service.query(principal, topic.replace("-", " "), **kwargs), topic)
+
+        # Cache the scoped public role excerpt, never the full article,
+        # private memory or per-request delivery data.
+        from agents.harness.tasks import current_task_context
+        task = current_task_context()
+        if task is None:
+            return load()
+        return task.execution_reference(
+            self._service, principal, self._consumer, kwargs.get("model_target"), load,
+        )
 
 
 class _ExecutionContext:

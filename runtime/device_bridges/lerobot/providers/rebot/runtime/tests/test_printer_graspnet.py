@@ -335,3 +335,15 @@ def test_recorded_wrist_depth_tails_do_not_enlarge_specimen_footprint(tmp_path, 
         # included sparse grey/background tails, reaching 91/115 mm.
         assert .045 < min(dimensions[:2]) < max(dimensions[:2]) < .065
         assert mask.sum() >= .7 * data['original_target'].sum()
+
+
+def test_wrist_tilt_crossing_zero_at_center_is_corrected_in_the_same_frame():
+    from printer_graspnet import observation_support_alignment
+    x, y = np.mgrid[-.1:.1:80j, -.1:.1:80j]
+    xyz = np.stack([x, y, .09*x], axis=-1)
+    mask = np.ones_like(x, bool)
+    correction, report = observation_support_alignment(xyz, mask, np.eye(4), np.eye(4))
+    assert report['visible_height_p95_m'] > .006
+    corrected = xyz @ correction[:3,:3].T + correction[:3,3]
+    np.testing.assert_allclose(corrected[...,2], 0, atol=1e-6)
+    assert observation_support_alignment(corrected, mask, np.eye(4), np.eye(4)) is None

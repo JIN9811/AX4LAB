@@ -27,6 +27,7 @@ import math
 from dataclasses import asdict, dataclass
 from typing import Any, Mapping, Sequence
 
+from learning.bo_cost import CostModel, cost_acquisition, cost_options
 from learning.bo_parameter_space import BOParameterSpace
 
 
@@ -489,6 +490,14 @@ def _projection(
     return result
 
 
+def supports_pending_trend(space, pending, acquisition):
+    """The trend is calibrated for two continuous axes and two pending jobs."""
+    return (
+        len(pending) == 2 and acquisition == "expected_improvement"
+        and space.continuous_dimension_count == space.active_dimension_count == 2
+    )
+
+
 def propose_next(
     *,
     parameter_space: BOParameterSpace,
@@ -504,9 +513,18 @@ def propose_next(
     projection_candidate: Mapping[str, Any] | None = None,
     report_only: bool = False,
     pending: Sequence[Mapping[str, Any]] = (),
+    pending_trend: bool = False,
+    optimization: Mapping[str, Any] | None = None,
+    cost_samples: Sequence[Mapping[str, Any]] | None = None,
 ) -> BoTorchProposal:
     """Fit a SingleTaskGP and directly optimize one next mixed-space candidate."""
     from utils.compute_pool import compute_enabled, compute_sync
+    try:
+        cost_inputs = {} if report_only else cost_options(
+            parameter_space, optimization, observations if cost_samples is None else cost_samples,
+        )
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise BoTorchBackendError(str(exc), failure_code="BOTORCH_COST_SETTINGS_INVALID") from exc
     # Final reporting is called from a background thread, including on servers
     # whose persistent compute workers predate this optional argument.
     if compute_enabled() and not report_only:
@@ -516,7 +534,9 @@ def propose_next(
             'objective_direction': objective_direction, 'random_seed': random_seed,
             'kappa': kappa, 'num_restarts': num_restarts, 'raw_samples': raw_samples,
             'optimizer_timeout_s': optimizer_timeout_s, 'fit_max_iter': fit_max_iter,
-            'projection_candidate': projection_candidate, 'pending': list(pending)})
+            'projection_candidate': projection_candidate, 'pending': list(pending),
+            **cost_inputs,
+            **({'pending_trend': True} if pending_trend else {})})
         return BoTorchProposal(**result)
     if not is_available():
         raise BoTorchBackendError(
@@ -555,11 +575,28 @@ def propose_next(
         train_x = torch.tensor(vectors, dtype=torch.double)
         objective_sign = 1.0 if direction == "maximize" else -1.0
         train_y = torch.tensor([objective_sign * value for value in scores], dtype=torch.double).view(-1, 1)
+        dimensions = parameter_space.active_dimension_count
+        covariance = MaternKernel(nu=2.5, ard_num_dims=dimensions)
+        kernel_name = f"MaternKernel(nu=2.5, ard_num_dims={dimensions})"
+        if pending_trend and not report_only and supports_pending_trend(parameter_space, pending, acquisition):
+            # Retain local variation and learn a global slope from measurements.
+            # Center [0,1] at .5 and scale to [-1,1] (variance multiplier 4).
+            from gpytorch.kernels import LinearKernel
+
+            class CenteredLinearKernel(LinearKernel):
+                def forward(self, x1, x2, *args, **kwargs):
+                    return super().forward(x1 - .5, x2 - .5, *args, **kwargs)
+
+            trend = CenteredLinearKernel()
+            trend.variance = 4.0
+            trend.raw_variance.requires_grad_(False)
+            covariance = covariance + trend
+            kernel_name += " + CenteredLinearKernel(variance=4)"
         model_kwargs: dict[str, Any] = {
             "train_X": train_x,
             "train_Y": train_y,
             "outcome_transform": Standardize(m=1),
-            "covar_module": ScaleKernel(MaternKernel(nu=2.5, ard_num_dims=parameter_space.active_dimension_count)),
+            "covar_module": ScaleKernel(covariance),
         }
         noise_mode = "inferred_homoskedastic"
         if uncertainties is not None:
@@ -581,7 +618,7 @@ def propose_next(
             "class": "SingleTaskGP", "observation_count": observation_count,
             "training_count": len(vectors), "duplicate_observation_count": observation_count - len(vectors),
             "noise_mode": noise_mode, "fit_max_iter": int(max(5, fit_max_iter)),
-            "kernel": f"ScaleKernel(MaternKernel(nu=2.5, ard_num_dims={parameter_space.active_dimension_count}))",
+            "kernel": f"ScaleKernel({kernel_name})",
             "ard_num_dims": parameter_space.active_dimension_count, "input_normalization": "unit_hypercube",
         }
         if report_only:
@@ -606,13 +643,31 @@ def propose_next(
                 torch.ones(parameter_space.active_dimension_count, dtype=torch.double),
             ]
         )
-        # Penalize nearby open jobs in the normalized search space without
-        # conditioning the GP on unobserved outcomes or changing its report.
+        # The GP sees only measurements. For a free slot, optimize joint
+        # improvement with the open jobs, keeping their locations fixed.
         excluded = train_x
+        distance_penalty = None
         if pending:
             busy = train_x.new_tensor([parameter_space.encode(p) for p in pending])
             excluded = torch.cat([train_x, busy])
             model_info["pending_count"] = len(pending)
+            if acq_class == "LogExpectedImprovement":
+                from botorch.acquisition.logei import qLogExpectedImprovement
+                from botorch.sampling.normal import SobolQMCNormalSampler
+
+                acq_function = qLogExpectedImprovement(
+                    model=model, best_f=train_y.max(), X_pending=busy,
+                    sampler=SobolQMCNormalSampler(torch.Size([128]), seed=int(random_seed)),
+                )
+                acq_class = "qLogExpectedImprovement"
+            else:
+                distance_penalty = busy
+        # Cost changes only acquisition. Reuse the same utility for continuous
+        # optimization, discrete enumeration, duplicate recovery and projections.
+        performance = acq_function
+        costs = CostModel(parameter_space, **cost_inputs, array=train_x.new_tensor) if cost_inputs else None
+        if costs and costs.active:
+            acq_function = cost_acquisition(performance, costs, acq_class, train_y)
         # There is no continuous parameter to optimize on a single discrete
         # axis. Score all actual levels once instead of launching one optimizer
         # per level with every dimension fixed.
@@ -633,7 +688,7 @@ def propose_next(
             dimension = parameter_space.active_dimensions[0]
             levels = torch.linspace(0., 1., len(dimension.values), dtype=train_x.dtype).reshape(-1, 1)
             candidate_tensor, acquisition_value = _rank_candidate_pool(
-                acq_function, levels, excluded, busy if pending else None)
+                acq_function, levels, excluded, distance_penalty)
         elif fixed_features:
             candidate_tensor, acquisition_value = optimize_acqf_mixed(
                 **optimizer_kwargs,
@@ -642,12 +697,13 @@ def propose_next(
         else:
             candidate_tensor, acquisition_value = optimize_acqf(**optimizer_kwargs)
         duplicate_replaced = _matches_observed_vector(candidate_tensor, excluded)
-        near_pending = not discrete_only and pending and _matches_observed_vector(candidate_tensor, busy, tolerance=.08)
+        near_pending = (not discrete_only and distance_penalty is not None
+                        and _matches_observed_vector(candidate_tensor, distance_penalty, tolerance=.08))
         if duplicate_replaced or near_pending:
             candidate_tensor, acquisition_value = _best_nonduplicate_candidate(
                 acquisition_function=acq_function,
                 observed=excluded,
-                pending=busy if pending else None,
+                pending=distance_penalty,
                 dimension_count=parameter_space.active_dimension_count,
                 fixed_features=fixed_features,
                 random_seed=random_seed,
@@ -662,6 +718,12 @@ def propose_next(
         posterior_mean = transformed_mean * objective_sign
         confidence = [posterior_mean - 1.96 * posterior_std, posterior_mean + 1.96 * posterior_std]
         acq_scalar = float(acquisition_value.reshape(-1)[0].item()) if acquisition_value is not None else float("nan")
+        cost_report = {}
+        if costs:
+            with torch.no_grad():
+                point = train_x.new_tensor(vector)
+                raw_value = performance(point.reshape(1, 1, -1)).item() if costs.active else acq_scalar
+                cost_report["cost_aware"] = costs.report(point, raw_value, acq_scalar)
         return BoTorchProposal(
             backend_requested="botorch",
             backend_active="botorch",
@@ -679,6 +741,7 @@ def propose_next(
                 "class": acq_class,
                 "value": round(acq_scalar, 8),
                 "kappa": float(kappa),
+                **cost_report,
             },
             optimizer={
                 "function": optimizer_name,

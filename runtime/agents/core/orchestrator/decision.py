@@ -7,7 +7,7 @@ import math
 import re
 from uuid import uuid4
 from agents.core.knowledge.context import mark_reference_delivered, mark_reference_excluded, record_reference_use
-from agents.core.knowledge.runtime_reference import build_execution_reference as build_reference_context
+from agents.core.knowledge.runtime_reference import build_execution_reference as build_reference_context, model_role_reference
 
 
 TOOL_ARGUMENTS = {
@@ -97,6 +97,75 @@ def _validate_target(choice, context, evidence):
             raise ValueError('Undeclared setup field')
 
 
+def _same_json(left, right):
+    # Python considers True and 1 equal, even in nested JSON objects.
+    if type(left) is not type(right) or left != right:
+        return False
+    return not isinstance(left, (list, dict)) or json.dumps(left, sort_keys=True) == json.dumps(right, sort_keys=True)
+
+
+def _native_guardian(gate):
+    """Factor shared fields in the model view only. Keep every distinct decision and alarm."""
+    if not isinstance(gate, dict) or gate.get("schema") != "guardian_gate_result.v1":
+        return gate
+    view = dict(gate)
+    decision = gate.get("guardian_decision")
+    if isinstance(decision, dict):
+        # Keep the verdict at gate level, plus any disagreement in the nested decision.
+        same = [k for k in ("agent", "stage", "phase", "decision", "action", "tool", "reason_code",
+                            "risk_vector", "risk_score", "modified_payload_patch")
+                if k in decision and k in gate and _same_json(decision[k], gate[k])]
+        if same:
+            view["guardian_decision"] = {**{k: v for k, v in decision.items() if k not in same},
+                                         "same_as_gate": same}
+    actions = gate.get("corrective_actions")
+    if isinstance(actions, list) and len(actions) > 1 and all(isinstance(row, dict) for row in actions):
+        common = {key: value for key, value in actions[0].items()
+                  if key in {"schema", "stage", "phase", "owner", "created_at", "run_id", "loop_id"}
+                  and all(key in row and _same_json(row[key], value) for row in actions[1:])}
+        if common:
+            view["corrective_actions"] = {
+                "shared_fields": common,
+                "items": [{k: v for k, v in row.items() if k not in common} for row in actions],
+            }
+    return view
+
+
+def _native_handoff(packet):
+    """Share exact repeats in the projected model view. The owner retains the full input."""
+    # Native functions already carry the complete schemas, including required references.
+    view = {k: v for k, v in packet.items() if k not in {"tools", "response_schema"}}
+    view["policy"] = (
+        "Use only the offered functions and top-level evidence IDs. "
+        "For prepare_handoff copy the dispatcher stage ID from context.handoff_candidates. "
+        "Give one short factual reason. For routine handoffs name the result in 4–8 words. "
+        "Keep material blockers and necessary citations."
+    )
+    context = packet.get("context", {})
+    if isinstance(context.get("reference_only"), dict):
+        view["context"] = {**context, "reference_only": model_role_reference(context["reference_only"])}
+    evidence = packet["evidence"]["boundary:result"]
+    if "guardian_context" in evidence:
+        evidence = {**evidence, "guardian_context": _native_guardian(evidence["guardian_context"])}
+        view["evidence"] = {**packet["evidence"], "boundary:result": evidence}
+    results = evidence.get("result_data")
+    if not isinstance(results, dict):
+        return view
+
+    outputs = dict(results)
+    gate = evidence.get("guardian_context")
+    if isinstance(gate, dict) and isinstance(gate.get("guardian_contract"), dict):
+        if _same_json(results.get("guardian_contract"), gate["guardian_contract"]):
+            outputs["guardian_contract"] = {"same_contract_ref": "guardian_context.guardian_contract"}
+    primary = results.get("handoff_packet")
+    if isinstance(primary, dict) and primary.get("schema"):
+        for name in ("design_candidate", "bo_observation", "utm_data_ready", "equipment_data_ready"):
+            if _same_json(results.get(name), primary):
+                outputs[name] = {"same_contract_ref": "result_data.handoff_packet"}
+    view["evidence"] = {**packet["evidence"], "boundary:result": {**evidence, "result_data": outputs}}
+    return view
+
+
 async def decide_orchestration(state, ctx, *, context: dict, handlers: dict) -> dict:
     """Run one bounded decision. Handlers own atomic endpoint validation and effects.
 
@@ -178,7 +247,11 @@ async def decide_orchestration(state, ctx, *, context: dict, handlers: dict) -> 
                     reason="presentation_budget_exhausted")
             elif not model.native:
                 delivered()
-            response = await model.complete(json.dumps(prompt_packet, ensure_ascii=False),
+            if (model.native and context.get("prompt_projection") and "prepare_handoff" in offered
+                    and isinstance(prompt_packet.get("evidence", {}).get("boundary:result"), dict)):
+                prompt_packet = _native_handoff(prompt_packet)
+            response = await model.complete(json.dumps(prompt_packet, ensure_ascii=False,
+                                                       separators=(",", ":") if model.native else None),
                 offered, refs=evidence, on_send=None if excluded else delivered,
                 timeout_s=settings.get('timeout_s'))
             result['model'] = response.model

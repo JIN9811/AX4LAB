@@ -1,9 +1,10 @@
+@font-face {font-family:Plex; src:url("/static/fonts/ibm-plex-sans-latin-wght-normal.woff2") format("woff2"); font-weight:100 700; font-display:swap}
 .canvas-manager {
   color-scheme:dark;
   margin:0; height:100dvh; display:grid;
   grid-template-rows:auto minmax(0,1fr) auto;
   background:#0a111c; color:var(--live-text);
-  font:13px/1.45 "Inter","Segoe UI",system-ui,sans-serif;
+  font:13px/1.45 Plex,"Segoe UI",system-ui,sans-serif;
   font-variant-numeric:tabular-nums;
   --line:1px solid var(--live-rule);
 }
@@ -130,13 +131,14 @@ dialog .primary {margin:0 18px 18px}
 #route-stages button {flex:none}
 #canvas-grid.narrow .ar-report-card {grid-column:1/-1}
 #canvas-grid.narrow .resize {display:none}
+/* Keep every desktop span adjustable when both side panels are visible. */
+body:not(.preview) #canvas-grid:not(.narrow) {min-width:570px}
 @container (max-width: 740px) {
-  #canvas-grid:not(.narrow) .ar-report-card {grid-column:span var(--canvas-narrow)}
-  #canvas-grid:not(.narrow) {grid-template-columns:repeat(6,minmax(0,1fr))}
-  .resize {display:none}
+  .preview #canvas-grid:not(.narrow) .ar-report-card {grid-column:span var(--canvas-narrow)}
+  .preview #canvas-grid:not(.narrow) {grid-template-columns:repeat(6,minmax(0,1fr))}
 }
 @container (max-width: 460px) {
-  #canvas-grid:not(.narrow) .ar-report-card {grid-column:1/-1}
+  .preview #canvas-grid:not(.narrow) .ar-report-card {grid-column:1/-1}
 }
 @media(max-width:1100px){
   .bar {gap:10px;padding:10px}
@@ -167,7 +169,7 @@ dialog .primary {margin:0 18px 18px}
   .page-head {padding-inline:8px}
 }
 @media(max-width:450px){
-  .modes,.actions button:not(#undo,#redo) svg {display:none}
+  .actions button:not(#undo,#redo) svg {display:none}
   .actions button {flex:1}
   .actions :is(#undo,#redo) {flex:none}
   .bar h1 {font-size:14px}

@@ -13,6 +13,7 @@ from copy import deepcopy
 from time import monotonic
 
 from agents.harness.integration import before_harness_send
+from mcp_tools.operation_checkpoint import Checkpoint
 from agents.harness.session import DecisionBudgetExhausted, DecisionSession, StepResult
 from backends.llm_backend import NativeToolRequest
 from backends.tool_calling import NativeResponseRejected
@@ -149,6 +150,11 @@ async def decide_design(agent, state, ctx, prepared, *, allowed_tools=None, tool
                                 "entries":[e for e in prepared["knowledge_summary"].get("entries", [])
                                            if not e.startswith("best_prior score=")]},
                    "note":"Historical summaries are context, not performance predictions for these candidates."}
+        matched = prepared.get("experiment_history")
+        if matched:
+            history["experiments"] = matched
+            decision["experiment_history"] = matched
+            evidence_refs.add("context:history")
         tools = {
             "inspect_candidate":{"arguments":{"candidate_id":"existing candidate ID"}, "effect":"read candidate checks/details"},
             "inspect_history":{"arguments":{}, "effect":"read available historical context"},
@@ -163,7 +169,8 @@ async def decide_design(agent, state, ctx, prepared, *, allowed_tools=None, tool
                    "direction":prepared["objective"]["direction"]}, "candidates":summaries,
                    "other_candidates":[{"candidate_id":cid, "validity":c["design_evaluation"]["validity"]}
                                        for cid,c in candidates.items() if cid not in authorized_ids],
-                   "history":{"prior_count":history["prior_count"], "failure_count":prepared["failure_summary"]["count"]},
+                   "history":{"prior_count":history["prior_count"], "failure_count":prepared["failure_summary"]["count"],
+                              **({"experiments": matched} if matched else {})},
                    "evidence_refs":sorted(evidence_refs), "tools":tools}
         if prepared.get("geometry_capability"):
             context.update(geometry_catalog=deepcopy(prepared["geometry_catalog"]),
@@ -192,7 +199,7 @@ async def decide_design(agent, state, ctx, prepared, *, allowed_tools=None, tool
             native_prompt = (instructions + "Respond using the supplied functions. Propose independent reads "
                 "together if both are needed, or one terminal call alone. Cite supplied evidence IDs.\n" +
                 json.dumps({"context": {k: v for k, v in context.items() if k != "tools"}},
-                           ensure_ascii=False, allow_nan=False))
+                           ensure_ascii=False, allow_nan=False, separators=(",", ":")))
 
         def delivered():
             decision["knowledge_delivery"] = mark_reference_delivered(ctx, reference)
@@ -319,7 +326,13 @@ async def decide_design(agent, state, ctx, prepared, *, allowed_tools=None, tool
                 proposals.append(req)
             transcript.append({"role": "assistant", "content": response.text or None, "tool_calls": wire})
             for call, req, entry in zip(calls, proposals, entries):
-                outcome = dispatch(req, entry)
+                def accept(verb, fields, *, proposal=req, item=entry):
+                    reason, refs = fields.pop("reason", None), fields.pop("evidence_refs", None)
+                    if proposal != dict(tool=verb, arguments=fields, reason=reason, evidence_refs=refs):
+                        raise ValueError("Design proposal changed during delivery")
+                    return dispatch(proposal, item)
+
+                outcome = await Checkpoint("design", request, accept).invoke(call)
                 if outcome.done:
                     return outcome
                 evidence = "context:history" if call.name == "inspect_history" else f"candidate:{req['arguments']['candidate_id']}"

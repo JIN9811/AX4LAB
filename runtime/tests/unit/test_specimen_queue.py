@@ -241,6 +241,39 @@ async def test_two_ready_printers_do_not_authorize_speculative_acquisition(tmp_p
     ]
 
 
+async def test_ready_peer_does_not_block_a_matching_free_lane_proposal(tmp_path):
+    from experiments.specimen_queue import bo_lookahead
+
+    class Rolling(OutOfOrder):
+        def contract(self, n, phase):
+            contract = super().contract(n, phase)
+            if n <= 2:
+                contract["initial_design"].update(target=3, points=[dict(status="planned")])
+            return contract
+
+        async def _run_planning_loop_tail(self, spec, **kwargs):
+            result = await super()._run_planning_loop_tail(spec, **kwargs)
+            if kwargs["cycle_index"] == 1:
+                slot = bo_lookahead(self._state)
+                assert slot == dict(ordinal=3, pending_specimen_ids=["piece-1"])
+                self._state.run_metadata["next_design_request"] = dict(status="ready", lookahead=slot)
+                await self.peer_ready.wait()
+            return result
+
+        async def _await_specimen_printer_completion_before_vision(self, spec, packet):
+            result = await super()._await_specimen_printer_completion_before_vision(spec, packet)
+            if spec["specimen_id"] == "piece-1":
+                self.peer_ready.set()
+            return result
+
+    import asyncio
+    cell = Rolling(tmp_path)
+    cell.peer_ready = asyncio.Event()
+    assert (await cell.execute())["ok"]
+    assert cell.events.index(("send", 3, "450")) < cell.events.index(("test", 1, 2))
+    assert len([e for e in cell.events if e[0] == "send"]) == 3
+
+
 @pytest.mark.parametrize("limit", [2, 3])
 async def test_bo_records_the_ready_observation_without_drawing_beyond_reserved_lhs(tmp_path, monkeypatch, limit):
     import agents.bo.agent as module
@@ -322,3 +355,97 @@ async def test_mismatched_post_dispatch_state_cannot_reenter_the_printer_or_pick
     with pytest.raises(RuntimeError, match="Reconcile"):
         await cell.execute()
     assert cell.events == [("send", 1, "425")]
+
+
+async def test_unreachable_priority_printer_falls_back_before_reservation(tmp_path):
+    cell = OutOfOrder(tmp_path, phase="acquisition", count=2)
+
+    def availability(first, route):
+        if route["printer"] == "425":
+            raise TimeoutError()
+        return True
+
+    cell._route_available = availability
+    assert (await cell.execute())["decision"] == "complete"
+    assert [e for e in cell.events if e[0] == "send"] == [("send", 1, "450"), ("send", 2, "450")]
+
+
+async def test_resume_after_lost_status_only_observes_the_original_job(tmp_path):
+    from experiments.specimen_queue import PrinterMonitorInterrupted
+
+    class Interrupted(OutOfOrder):
+        async def _await_specimen_printer_completion_before_vision(self, spec, packet):
+            event = ("watch", packet["print_job_id"])
+            first = event not in self.events
+            self.events.append(event)
+            if first and packet["print_job_id"] == "job-1":
+                raise PrinterMonitorInterrupted("lost")
+            return await super()._await_specimen_printer_completion_before_vision(spec, packet)
+
+    cell = Interrupted(tmp_path, phase="acquisition", count=2)
+    with pytest.raises(PrinterMonitorInterrupted):
+        await cell.execute()
+    assert cell._state.is_paused
+    assert cell._state.run_metadata["specimen_pipeline"]["items"][0]["status"] == "monitor_interrupted"
+    cell._state.is_paused = False
+    assert (await cell.execute())["decision"] == "complete"
+    assert cell.events.count(("send", 1, "425")) == 1 and cell.events.count(("watch", "job-1")) == 2
+    assert [e[1] for e in cell.events if e[0] == "test"] == [1, 2]
+
+
+async def test_no_send_wait_is_checkpointable_and_retries_only_the_same_piece(tmp_path):
+    class NeedsInput(OutOfOrder):
+        async def _run_planning_specimen_stage(self, spec, *, defer_wait):
+            if not self.events:
+                self.events.append(("prompt", spec["specimen_id"]))
+                return dict(pending=True, specimen=dict(
+                    specimen_id=spec["specimen_id"], requires_operator_input=True,
+                    input_request=dict(type="printer_assignment"),
+                    tool_result=dict(status="waiting", failure_code="PRINTER_ASSIGNMENT_UNAVAILABLE",
+                                     published=False, will_publish=False)))
+            return await super()._run_planning_specimen_stage(spec, defer_wait=defer_wait)
+
+    cell = NeedsInput(tmp_path, phase="acquisition", count=2)
+    assert (await cell.execute())["decision"] == "pending_operator_input"
+    assert cell._state.is_paused and cell.events == [("prompt", "piece-1")]
+    cell._state.is_paused = False
+    result = await pipeline.run(cell, cell.plan, cell._state.current_experiment_spec, {}, retry_input=True)
+    assert result["decision"] == "complete"
+    assert [e for e in cell.events if e[0] == "send"] == [("send", 1, "425"), ("send", 2, "425")]
+
+
+async def test_printer_wait_does_not_reread_every_specimen_on_control_ticks(tmp_path, monkeypatch):
+    import asyncio
+
+    cell = OutOfOrder(tmp_path, phase="acquisition", count=2)
+    rows = Queue.rows
+    count = 0
+
+    def read(*args, **kw):
+        nonlocal count
+        count += 1
+        return rows(*args, **kw)
+
+    monkeypatch.setattr(Queue, "rows", read)
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def wait(self, spec, packet):
+        if packet["print_job_id"] == "job-1":
+            started.set()
+            await release.wait()
+        return await monitor(self, spec, packet)
+
+    monitor = OutOfOrder._await_specimen_printer_completion_before_vision
+    monkeypatch.setattr(OutOfOrder, "_await_specimen_printer_completion_before_vision", wait)
+    run = asyncio.create_task(cell.execute())
+    try:
+        await asyncio.wait_for(started.wait(), timeout=2)
+        initial = count
+        await asyncio.sleep(.55)
+        assert count == initial
+        assert cell._state.run_metadata["specimen_pipeline"]["waiting_for"] == "measurements"
+    finally:
+        release.set()
+        result = await run
+    assert result["decision"] == "complete"

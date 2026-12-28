@@ -11,6 +11,7 @@ from urllib.parse import urlencode
 from .agent_inputs import MIN_FINAL_RESOLUTION, agent_handoff_error
 from .catalog import DesignCatalog
 from .contracts import geometry_input_contract
+from .domains import DomainRegistry
 from .engine import normalize_request, request_sha256, describe_request
 from .jobs import TERMINAL, contained, verify_receipt
 from .profiles import DesignError, Store, review_pending
@@ -21,6 +22,7 @@ class DesignService:
         if type(max_pending) is not int or not 1 <= max_pending <= 2:
             raise ValueError('Design supports one active and at most one queued job')
         self.catalog = catalog or DesignCatalog()
+        self._domains = DomainRegistry(self.catalog)
         self.store = Store(Path(memory_root)/'design_workspace')
         self.artifact_root = Path(artifact_root).absolute()/'design_workspace'
         self.executor = executor
@@ -62,8 +64,21 @@ class DesignService:
 
     def modules(self):
         with self.lock:
-            return [dict(deepcopy(r['descriptor']), state=deepcopy(self.store.data['modules'].get(r['id'],
+            return [dict(deepcopy(r['descriptor']), domain_package=self._domains.reference(r['id']),
+                state=deepcopy(self.store.data['modules'].get(r['id'],
                 {'enabled':True, 'revision':1})), icon_url=f"/api/design/modules/{r['id']}/icon") for r in self.catalog.modules]
+
+    def domains(self):
+        with self.lock:
+            return {'domains': self._domains.packages(), 'errors': deepcopy(self._domains.errors)}
+
+    def domain(self, module_id):
+        with self.lock:
+            self._module(module_id)
+            package = self._domains.package(module_id)
+            if not package:
+                raise DesignError('not_found', 'Domain package unavailable')
+            return package
 
     def geometries(self, module_id):
         with self.lock:
@@ -82,14 +97,17 @@ class DesignService:
             if record is None:
                 raise DesignError('not_found', 'Geometry unavailable')
             try:
-                return geometry_input_contract(self.catalog, record, representation)
+                result = geometry_input_contract(self.catalog, record, representation)
+                result['domain_package'] = self._domains.for_spec(result['request_template'])
+                return result
             except (ValueError, TypeError, KeyError) as exc:
                 raise DesignError('invalid_request', str(exc)) from exc
 
     def refresh(self):
         with self.lock:
             self.catalog = DesignCatalog(self.catalog.root)
-            return {'modules':self.modules(), 'errors':deepcopy(self.catalog.errors)}
+            self._domains = DomainRegistry(self.catalog)
+            return {'modules':self.modules(), 'errors':deepcopy(self.catalog.errors + self._domains.errors)}
 
     def module_state(self, module_id, *, enabled=None, revision=None):
         with self.lock:
@@ -120,7 +138,8 @@ class DesignService:
                 raise DesignError('module_disabled', 'Module disabled for new requests')
             return {'ok':True, 'request':normalized, 'request_sha256':request_sha256(normalized),
                     **({'geometry_validated':False} if layout_only else {}),
-                    'source_fingerprint':record['source_fingerprint'], **description}
+                    'source_fingerprint':record['source_fingerprint'],
+                    'domain_package':self._domains.for_spec(normalized), **description}
 
     def _profile_payload(self, payload):
         if not isinstance(payload, dict) or set(payload) != {'name', 'request'}:

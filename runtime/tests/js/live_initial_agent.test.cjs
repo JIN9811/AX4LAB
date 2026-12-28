@@ -16,6 +16,9 @@ test('startup replaces restored DSN selection with ORC report without changing s
   assert.equal(c.view, 'report');
   c.liveSelectedAgent = 'specimen';
   assert.equal(c.liveSelectedAgent, 'specimen');
+  c.location.hash='#virtual-lab';
+  c.initializeLiveAgentLanding();
+  assert.equal(c.view, 'virtual_lab');
   c.location.hash='#live-route-planning';
   c.initializeLiveAgentLanding();
   assert.equal(c.view, 'graph');

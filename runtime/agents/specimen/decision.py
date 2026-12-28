@@ -98,7 +98,7 @@ async def decide_specimen(state, ctx, specimen_id, evidence, execute):
             "Use exactly the listed tool arguments. Cite context:request when executing.\n")
         if original_spec.get("existing_specimen") is True:
             instructions += ("For an existing specimen, execute_fabrication only lowers the bed. "
-                             "The Design STL is reference geometry. Skip slicing, printing, heating and ejection. "
+                             "Use the reviewed external dimensions. Skip slicing, printing, heating and ejection. "
                              "After the assigned job finishes, the saved transfer task observes the pickup "
                              "location. Leave pickup to that task.\n")
         deadline = monotonic() + total
@@ -114,7 +114,7 @@ async def decide_specimen(state, ctx, specimen_id, evidence, execute):
             if remaining <= 0:
                 raise TimeoutError("decision budget expired")
             prompt = instructions + json.dumps({"context": context, "observations": [] if model.native else decision["trace"]},
-                                              ensure_ascii=False, allow_nan=False)
+                                              ensure_ascii=False, allow_nan=False, separators=(",", ":"))
             decision["knowledge_delivery"] = mark_reference_delivered(ctx, reference)
             response = await asyncio.wait_for(model.complete(prompt, schemas, refs=evidence, timeout_s=remaining), remaining)
             if (getattr(response, "raw", None) or {}).get("mock"):

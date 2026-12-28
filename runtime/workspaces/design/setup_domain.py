@@ -40,8 +40,10 @@ def edit_context(message, memory_root):
     if not saved:
         return None
     pin = dict(zip(FIELDS, (saved["id"], saved["revision"])))
-    _, request, _, coordinates = _profile_coordinates(pin, memory_root)
+    from .domains import DomainRegistry
+    catalog, request, _, coordinates = _profile_coordinates(pin, memory_root)
     return {**pin, "geometry_id": request["geometry_id"], "schema": SCHEMA,
+            "domain_package": DomainRegistry(catalog).reference(request["module_id"]),
             "draft_fields": ["schema", *FIELDS, "parameter", "bounds"],
             "coordinates": [{k: f[k] for k in ("key", "label", "type", "unit", "min", "max") if k in f}
                             for f in coordinates.values()]}

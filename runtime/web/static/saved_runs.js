@@ -27,12 +27,12 @@
   const time = value => new Date(value * 1000).toLocaleString("en-GB", {
     month:"short", day:"numeric", year:"numeric", hour:"2-digit", minute:"2-digit", hour12:false
   });
-  function field(name, value) {
+  function field(name, value, target = "fields") {
     if (value == null || value === "") return;
     const term = document.createElement("dt"), entry = document.createElement("dd");
     term.textContent = name;
     entry.textContent = value;
-    view("fields").append(term, entry);
+    view(target).append(term, entry);
   }
   function reset() {
     view("return-checks")?.remove();
@@ -352,17 +352,67 @@
       if (seq === generation) message(err.message, true);
     }
   }
+  // One bounded owner snapshot while this dialog is visible. Never probe a device here.
+  let observer = 0, timer = 0;
+  async function updateDevices() {
+    clearTimeout(timer);
+    const id = ++observer;
+    const section = view("recovery");
+    if (!section || !box.open) return;
+    try {
+      const data = await request("/api/runtime/device-recovery");
+      if (id !== observer || !box.open) return;
+      const {restart, connections, calibration, robots} = data;
+      const lines = view("observations");
+      lines.replaceChildren();
+      const row = (key, text) => field(key, text, "observations");
+      const label = state => ({
+        observing:"Monitoring", reconnecting:"Reconnecting", running:"Printing",
+        complete:"Print finished", review_required:"Review needed", recovered:"Reconnected", held:"Held"
+      }[state] || state);
+      const marker = restart?.status;
+      view("watch").textContent = label(marker) || (data.observing ? "Monitoring" : "");
+      view("watch").className = ["review_required", "reconnecting"].includes(marker) ? "sr-warn" : "sr-good";
+      view("owner").textContent = restart?.run_id || data.run_id || "";
+      for (const item of restart?.printers || []) {
+        const progress = Number.isFinite(item.progress_percent) ? " · " + Math.round(item.progress_percent) + "%" : "";
+        row(item.printer, item.specimen_id + " · " + label(item.status) + progress);
+      }
+      for (const [name, value] of Object.entries(connections || {})) {
+        row(name, label(value.status) + " · " + value.retries + (value.retries === 1 ? " retry" : " retries"));
+      }
+      for (const [key, value] of Object.entries(robots || {})) {
+        row(key === "mtc_execution" ? "Transfer" : "Removal", label(value.status) + " · " + value.attempts + (value.attempts === 1 ? " check" : " checks"));
+      }
+      for (const [name, item] of Object.entries(calibration?.printers || {})) {
+        if (item.samples) row(name + " ETA", item.duration_factor.toFixed(2) + "× slicer · " + item.samples + (item.samples === 1 ? " sample" : " samples"));
+      }
+      const {scale, utm} = calibration || {};
+      if (scale) row("Scale", scale.mass_g.toFixed(3) + " g net · " + scale.tare_offset_g.toFixed(3) + " g tare");
+      if (utm) row("UTM · " + utm.test_no, utm.offset_kgf.toFixed(3) + " kgf zero" +
+        (Number.isFinite(utm.load_above_zero_kgf) ? " · " + utm.load_above_zero_kgf.toFixed(3) + " kgf relative" : ""));
+      if (restart?.restored) row("Next", "Review in Live before resuming.");
+      section.hidden = !lines.childElementCount && !marker && !data.observing;
+      if (!section.hidden) timer = setTimeout(updateDevices, 5000);
+    } catch {
+      if (id === observer) section.hidden = true;
+    }
+  }
   function open(id) {
     const popover = document.getElementById("live-run-details");
     if (popover?.matches(":popover-open")) popover.hidePopover();
     box.showModal();
+    updateDevices();
     refresh(id);
   }
   list.onchange = details;
-  view("refresh").onclick = () => refresh(list.value);
+  view("refresh").onclick = () => { updateDevices(); refresh(list.value); };
   view("close").onclick = () => box.close();
   box.oncancel = event => { if (posting) event.preventDefault(); };
-  box.onclose = () => { ++generation; reset(); };
+  box.onclose = () => {
+    ++generation; ++observer; clearTimeout(timer); reset();
+    if (view("recovery")) view("recovery").hidden = true;
+  };
   document.querySelectorAll("[data-open-saved-runs]").forEach(el => el.onclick = () => open());
   const restored = sessionStorage.getItem("ax4lab.restored");
   if (restored) {

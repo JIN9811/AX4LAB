@@ -30,7 +30,7 @@ const planningStateDot = document.getElementById("planning-state-dot");
 const planningSpecSummary = document.getElementById("planning-spec-summary");
 const planningChatLog = document.getElementById("planning-chat-log");
 const planningChatStatus = document.getElementById("planning-chat-status");
-const liveRuntimeTitle = document.querySelector(".live-runtime-title");
+const liveRuntimeTitle = document.querySelector(".wb-brand, .live-runtime-title");
 const planningMessageInput = document.getElementById("planning-message-input");
 const btnPlanningRefresh = document.getElementById("btn-planning-refresh");
 const btnPlanningGenerate = document.getElementById("btn-planning-generate");
@@ -102,6 +102,7 @@ const LIVE_BOX_CACHE_IDS = [
 const LIVE_BOX_CACHE_MAX_ITEM_CHARS = 220000;
 const LIVE_BOX_CACHE_MAX_TOTAL_CHARS = 700000;
 const LIVE_VIEW_IDS = new Set(["report", "backend", "graph", "artifacts", "timeline"]);
+if (document.getElementById("live-virtual-lab-panel")) LIVE_VIEW_IDS.add("virtual_lab");
 const LIVE_TIMELINE_FILTER_IDS = new Set(["all", "info", "warning", "error", "tool", "artifact", "handoff"]);
 const BRIDGE_CONTRACT_EVENT_TYPES = {
   open_workspace: "bridge_contract.open_workspace",
@@ -291,6 +292,7 @@ function applyPendingAgentAttention() {
 }
 let liveOrchestratorReady = false;
 let liveCurrentView = "report";
+let liveLabChatOpen = false;
 let liveReportPage = "agent";
 let liveLastSession = {};
 let liveLastSnapshot = {};
@@ -410,6 +412,7 @@ let liveMissionMarqueeSignature = null;
 const liveCenterRenderKeys = new Map();
 const liveScrollFadeTimers = new WeakMap();
 let liveOrcChartInstances = [];
+let liveReportChartResize = null;
 let liveOrcChartRenderFrame = null;
 let liveOrcEchartsLoadPromise = null;
 let liveOrcChartHydrationTimer = null;
@@ -474,7 +477,7 @@ let liveEmergencyStopArmedUntil = 0;
 let liveEmergencyStopArmTimer = null;
 let liveBackendPlanningBusy = false;
 let liveBottomCollapsed = Boolean(document.getElementById("live-frame"));
-let liveChatCollapsed = false;
+let liveChatCollapsed = Boolean(typeof matchMedia === "function" && matchMedia("(max-width:960px)").matches);
 let liveChatUnreadCount = 0;
 let liveChatReadWatermarkKey = "";
 let liveChatReadWatermarkCount = 0;
@@ -510,6 +513,7 @@ function liveKnowledgeResponseId(message) {
 
 function liveSelectedOrcResponses() {
   return selectedMessages().filter(message=>{
+    if (globalThis.AX4LABLiveCards?.currentRecord?.(liveLastSession?.state || {}, message) === false) return false;
     const role=String(message?.role || '').toLowerCase();
     if(['operator','user','system'].includes(role)) return false;
     const explicitOrcRole=['orchestrator','orchestrator_ai'].includes(role);
@@ -566,7 +570,13 @@ function renderLiveDeliverySummary() {
 }
 
 function renderLiveKnowledgeSummary(kind) {
-  if (kind==='activity') return window.AX4LABKnowledgePanels?.activity(liveKnowledgeActivitySnapshot,liveKnowledgeProvenance(),liveKnowledgeActivityError) || '<p>Activity renderer unavailable.</p>';
+  if (kind==='activity') {
+    const provenance = liveKnowledgeProvenance();
+    const state = liveLastSession?.state;
+    if (state?.stage === "idle") delete provenance.loop_id;
+    else if (state?.stage === "complete" && state.loop_count > 0) provenance.loop_id = state.loop_count - 1;
+    return window.AX4LABKnowledgePanels?.activity(liveKnowledgeActivitySnapshot,provenance,liveKnowledgeActivityError) || '<p>Activity renderer unavailable.</p>';
+  }
   if ((kind==='wiki'||kind==='memory') && window.AX4LABKnowledgePanels) return window.AX4LABKnowledgePanels.library(liveKnowledgeSummary);
   if (kind==='orc') return renderOrcKnowledgeEvidence();
   if (kind==='delivery') return renderLiveDeliverySummary();
@@ -783,6 +793,7 @@ function liveAgentModuleHostServices() {
     dashboardList,
     orcChartPayloadAttr,
     designImageUrlFromSource,
+    designCaptureImageUrl,
     designCandidateDirectCaptureUrl,
     latestDesignAgentReport,
     latestBoInitialDesign,
@@ -818,7 +829,7 @@ function liveAgentModuleHostServices() {
       resolved: Array.isArray(liveApprovals.resolved) ? liveApprovals.resolved : [],
     }),
     liveRunEvidenceCounts: (report) => ({
-      artifacts: liveRunArtifacts.length + (Array.isArray(report?.artifactItems) ? report.artifactItems.length : 0),
+      artifacts: Array.isArray(report?.artifactItems) ? report.artifactItems.length : 0,
       validationItems: Array.isArray(report?.validationItems) ? report.validationItems.length : 0,
       warnings: Array.isArray(report?.warnings) ? report.warnings.length : 0,
       events: liveRunEvents.length,
@@ -1031,7 +1042,7 @@ function setLiveChatTargetMode(target = "selected_agent") {
 
 function setLiveBottomCollapsed(collapsed, options = {}) {
   liveBottomCollapsed = Boolean(collapsed);
-  const shell = document.querySelector(".planning-runtime-shell");
+  const shell = document.querySelector("#live-frame, .planning-runtime-shell");
   if (shell) shell.classList.toggle("live-bottom-collapsed", liveBottomCollapsed);
   document.body.classList.toggle("live-bottom-collapsed", liveBottomCollapsed);
   if (btnLiveBottomCollapse) {
@@ -1039,7 +1050,7 @@ function setLiveBottomCollapsed(collapsed, options = {}) {
     btnLiveBottomCollapse.setAttribute("aria-label", liveBottomCollapsed ? "Expand Events and Device Bridges" : "Collapse Events and Device Bridges");
     setCompactTextWithTitle(
       btnLiveBottomCollapse,
-      liveBottomCollapsed ? "Show Dock" : "Hide Dock",
+      window.LiveConversation?.unified ? "Events" : liveBottomCollapsed ? "Show Dock" : "Hide Dock",
       liveBottomCollapsed ? "Expand Events and Device Bridges" : "Collapse Events and Device Bridges"
     );
   }
@@ -1124,6 +1135,7 @@ function liveAgentAllowsOnDemandChat(agentId = liveSelectedAgent) {
 }
 
 function liveAgentNeedsChatPanel(agentId = liveSelectedAgent) {
+  if (typeof window !== "undefined" && window.LiveConversation?.unified) return true;
   if (agentId === "orchestrator" && typeof window !== "undefined" && window.LiveConversation) return true;
   if (liveReportPage === "attention") return true;
   const mode = liveAgentChatMode(agentId);
@@ -1140,7 +1152,26 @@ function liveChatUnreadLabel(count = liveChatUnreadCount) {
   return value > 99 ? "99+" : String(value);
 }
 
+function needsOperatorAction(record) {
+  return Boolean(record && (record.blocks_workflow || record.requires_ack || record.requires_response
+    || record.requires_user_input || record.requires_operator_input || record.needs_operator_input
+    || record.pending_operator_input || record.requires_design_inputs || record.requires_connection_info
+    || record.requires_human_approval || record.requires_approval || record.approval_id || record.question
+    || record.question_to_operator || record.hardware_alert || record.ok === false
+    || /^(blocked|held|failed|error|critical|fatal|blocking|safe_stop|waiting_approval)$/i.test(record.status)
+    || /^(error|critical|fatal|blocking)$/i.test(record.severity || record.level)));
+}
+
+function isSupervisorNotice(msg) {
+  // Only successful, explicitly non-interactive supervisor messages qualify.
+  return msg?.model === "orchestrator_supervisor" && msg.role === "orchestrator"
+    && msg.message_type === "warning" && msg.severity === "warning"
+    && msg.ok === true && msg.requires_response === false
+    && !needsOperatorAction(msg) && !needsOperatorAction(msg.orchestrator_followup);
+}
+
 function isLiveUnreadChatMessage(msg) {
+  if (isSupervisorNotice(msg)) return false;
   if (!isChatSurfaceMessage(msg)) return false;
   if (isOperatorPlanningMessage(msg) || isPlanningSystemMessage(msg)) return false;
   return Boolean(msg?.pendingReasoning || String(msg?.content || "").trim());
@@ -1204,6 +1235,11 @@ function syncLiveChatUnreadIndicators(root = document) {
 }
 
 function setLiveChatCollapsed(collapsed, options = {}) {
+  if (liveCurrentView === "virtual_lab" && window.LiveConversation?.unified) {
+    liveLabChatOpen = !collapsed;
+    applyLiveAgentLayoutMode();
+    return;
+  }
   const nextCollapsed = Boolean(collapsed);
   const changed = nextCollapsed !== liveChatCollapsed;
   liveChatCollapsed = nextCollapsed;
@@ -1217,13 +1253,24 @@ function setLiveChatCollapsed(collapsed, options = {}) {
 }
 
 function applyLiveAgentLayoutMode() {
+  if (typeof window !== "undefined" && window.LiveConversation?.unified) {
+    const shell = document.getElementById("live-frame");
+    const collapsed = liveCurrentView === "virtual_lab" ? !liveLabChatOpen : liveChatCollapsed;
+    shell.classList.toggle("live-agent-report-focus", collapsed);
+    shell.classList.add("unified-thread");
+    shell.dataset.liveChatVisible = String(!collapsed);
+    document.body.classList.toggle("live-agent-report-focus", collapsed);
+    window.LiveConversation.layout(collapsed);
+    syncLiveChatUnreadIndicators();
+    return;
+  }
   const fullConversation = typeof window !== "undefined" && window.LiveConversation?.runtimeActive;
   const agentNeedsChat = fullConversation || liveAgentNeedsChatPanel(liveSelectedAgent);
   const automaticReportFocus = !agentNeedsChat;
   const manualChatCollapsed = liveChatCollapsed && !(typeof window !== "undefined" && window.LiveConversation?.active)
     && liveChatCanManualCollapse(liveSelectedAgent);
   const reportFocus = automaticReportFocus || manualChatCollapsed;
-  const shell = document.querySelector(".planning-runtime-shell");
+  const shell = document.querySelector("#live-frame, .planning-runtime-shell");
   if (shell) {
     shell.classList.toggle("live-agent-report-focus", reportFocus);
     shell.classList.toggle("live-chat-collapsed", manualChatCollapsed);
@@ -1663,7 +1710,8 @@ function restoreLiveUiState() {
     const collapsed = typeof saved.dockExpanded === "boolean" ? !saved.dockExpanded
       : window.AX4LABReplay ? Boolean(saved.bottomCollapsed) : true;
     setLiveBottomCollapsed(collapsed, { persist: false });
-    setLiveChatCollapsed(Boolean(saved.chatCollapsed), { persist: false, resetUnread: false });
+    if (liveCurrentView === "virtual_lab") liveChatCollapsed = Boolean(saved.chatCollapsed);
+    else setLiveChatCollapsed(Boolean(saved.chatCollapsed), { persist: false, resetUnread: false });
     setLiveView(liveCurrentView);
   } catch (err) {
     // Ignore malformed or stale UI state.
@@ -4429,7 +4477,7 @@ function liveQueueLabel(queue) {
       .map(([key,label]) => label + " " + Number(r.parameters[key].toFixed(3)) + " mm");
     return ["#" + r.ordinal + " " + r.printer, ...dimensions, String(r.status).replaceAll("_"," ")].join(" · ");
   });
-  return [queue.completed + "/" + queue.limit + " tested", ...active, queue.hold].filter(Boolean).join(" · ");
+  return [queue.completed + "/" + queue.limit + " tested", ...active, globalThis.AX4LABLiveCards?.queueMessage?.(queue) || queue.hold].filter(Boolean).join(" · ");
 }
 
 function liveRunTopbarLabel(runId, mode, running, phase = "") {
@@ -4610,6 +4658,7 @@ function updateLiveTokenChip(session = liveLastSession) {
 function messageCountsByAgent(messages) {
   const counts = Object.fromEntries(LIVE_AGENTS.map((agent) => [agent.id, 0]));
   for (const msg of messages || []) {
+    if (isSupervisorNotice(msg)) continue;
     const agentId = agentIdFromMessage(msg);
     counts[agentId] = (counts[agentId] || 0) + 1;
   }
@@ -4619,9 +4668,10 @@ function messageCountsByAgent(messages) {
 function liveNotificationCountsByAgent(session = liveLastSession) {
   const counts = messageCountsByAgent((session && session.messages) || planningMessagesCache || []);
   const seen = new Set();
+  const {noticeKeys} = runtimeWarningSummary();
   const eventSources = currentRunEventSources();
   eventSources.forEach((event, index) => {
-    if (!isAgentNotificationEvent(event)) return;
+    if (!isAgentNotificationEvent(event) || noticeKeys.has(eventStableKey(event))) return;
     const payload = eventPayload(event);
     const eventKey = String(event.event_id || event.id || payload.event_id || `${event.event_type || event.type || "event"}:${event.ts || event.timestamp || index}`);
     if (seen.has(eventKey)) return;
@@ -4778,7 +4828,8 @@ function renderAgentBinder(session) {
   const activity = globalThis.AX4LABLiveCards?.activity?.(session);
   const counts = liveNotificationCountsByAgent(session);
   if (liveChatTarget) {
-    const current = validLiveChatTarget(liveChatTarget.value) ? liveChatTarget.value : "selected_agent";
+    const current = validLiveChatTarget(liveChatTarget.value) ? liveChatTarget.value
+      : window.LiveConversation?.unified ? "orchestrator" : "selected_agent";
     const specificOptions = LIVE_AGENTS
       .filter((agent) => agent.id !== "objective")
       .map((agent) => `<option value="${agent.id}">${escapeHtml(agent.label)}</option>`)
@@ -4803,10 +4854,10 @@ function renderAgentBinder(session) {
     const count = counts[agent.id] || 0;
     const unread = Math.max(0, count - (liveReadMarkers[agent.id] || 0));
     const name = typeof window !== "undefined" && window.LiveConversation
-      ? (agent.label === "BO Agent" ? "Optimization" : agent.label.replace(/ Agent(?: Module)?$/, "") || agent.label)
+      ? (agent.id === "bo" ? "Optimization" : liveAgentTopbarLabel(agent.id))
       : agent.label;
     const tabHtml = `
-      <button class="binder-tab ${agent.id === liveSelectedAgent && liveReportPage !== "attention" ? "active" : ""} status-${status}" data-agent-id="${agent.id}" title="${escapeHtml(`${agent.label} · click report · double-click backend · Ctrl/Cmd-click pin`)}">
+      <button class="binder-tab ${agent.id === liveSelectedAgent && liveReportPage !== "attention" && liveCurrentView !== "virtual_lab" ? "active" : ""} status-${status}" data-agent-id="${agent.id}" aria-label="${escapeHtml(name)}" title="${escapeHtml(name)}" aria-description="Double-click for backend. Ctrl/Cmd-click to pin.">
         <span class="binder-icon">${liveAgentIconHtml(agent)}</span>
         <span class="binder-agent-copy">
           <span class="binder-short">${escapeHtml(agent.short)}</span>
@@ -4828,9 +4879,9 @@ function renderAgentBinder(session) {
     });
     (prominent ? agentTabs : otherTabs).push(tabHtml);
   });
-  liveAgentBinderList.innerHTML = `
+  const tabsMarkup = `
     <div class="binder-agent-group">
-      <div class="binder-title binder-title-inline" title="Agent group">AGENT</div>
+      <div class="binder-title binder-title-inline" title="Agent group">Agents</div>
       ${agentTabs.join("")}
       ${otherTabs.length ? `<details data-other-agents${expanded ? " open" : ""}><summary>Other agents (${otherTabs.length})</summary>${otherTabs.join("")}</details>` : ""}
     </div>
@@ -4840,7 +4891,7 @@ function renderAgentBinder(session) {
         <span class="binder-icon binder-attention-icon" aria-hidden="true">!</span>
         <span class="binder-agent-copy">
           <span class="binder-short">${attention.errors ? "ERR" : "ATT"}</span>
-          <span class="binder-label">Operator Attention</span>
+          <span class="binder-label">Attention</span>
         </span>
         <span class="binder-status-chip">${escapeHtml(attentionTone)}</span>
         <span class="binder-state-dot" aria-label="${attentionTone}"></span>
@@ -4848,6 +4899,13 @@ function renderAgentBinder(session) {
       </button>
     </div>
   `;
+  // Keep the active button mounted while a status refresh is in flight.
+  if (liveAgentBinderList.renderedTabs !== tabsMarkup) {
+    const scrollTop = liveAgentBinderList.scrollTop;
+    liveAgentBinderList.innerHTML = tabsMarkup;
+    liveAgentBinderList.renderedTabs = tabsMarkup;
+    liveAgentBinderList.scrollTop = scrollTop;
+  }
 }
 
 function liveCenterRenderKey(session = liveLastSession) {
@@ -4877,11 +4935,20 @@ function liveCenterRenderKey(session = liveLastSession) {
   let warningKey = "";
   if (liveCurrentView === "report" && liveReportPage === "attention") {
     const summary = runtimeWarningSummary();
-    const warnings = [...summary.unresolved, ...summary.resolved, ...summary.advisories].map(event => {
+    const warnings = [...summary.unresolved, ...summary.outside, ...summary.resolved, ...summary.advisories].map(event => {
       const id = eventStableKey(event);
-      return [id, event.warningStatus, event.warningEvents, Boolean(liveReadFaultKeys[id])];
+      return [id, event.warningStatus, event.warningEvents, event.level, event.message, event.warningReason, Boolean(liveReadFaultKeys[id])];
     });
     warningKey = JSON.stringify([summary.window, summary.outsideOpen, warnings]);
+  } else if (liveCurrentView === "report" && liveSelectedAgent === "orchestrator") {
+    warningKey = JSON.stringify([metadata.hardware_alerts,metadata.incident_records,metadata.attention_history]);
+  }
+  let registerKey = "";
+  if (liveCurrentView === "report" && (liveReportPage === "attention" || liveSelectedAgent === "orchestrator")) {
+    const registers = Object.entries(metadata).filter(([key])=>key.endsWith("_decision_register"));
+    const gates = [metadata.guardian_attention_gates,metadata.guardian_gates].filter(Array.isArray).flat();
+    registerKey = JSON.stringify([registers,gates.map(gate=>
+      [gate?.gate_id,gate?.decision,gate?.audit_log?.lifecycle,gate?.reason_code,gate?.ok_for_next_stage])]);
   }
   const graphLayoutKey = liveCurrentView === "graph" ? `${liveGraphLayoutMode()}:${liveGraphPanelWidthKey()}` : "";
   const map = liveGraphPayload?.graph || liveGraphPayload;
@@ -4894,6 +4961,8 @@ function liveCenterRenderKey(session = liveLastSession) {
     session?.is_planning_busy, session?.is_running, state.is_paused,
     state.agent_status?.[stage + "_agent"]?.state,
     JSON.stringify(state.rs_workcell || null),
+    liveCurrentView === "report" && ["orchestrator","specimen","bo","guardian"].includes(liveSelectedAgent)
+      ? globalThis.AX4LABLiveCards?.queueKey?.(state.specimen_pipeline) : "",
     globalThis.AX4LABLiveCards?.placementRequest?.(state)?.placement_id,
     metadata.vision_operator_intervention?.status,
     stage,
@@ -4918,6 +4987,7 @@ function liveCenterRenderKey(session = liveLastSession) {
     messageCount,
     session?.message_total, latestMessage?.message_id, latestMessage?.transcript_index,
     approvalKey,
+    registerKey,
     warningKey,
     guardianKey,
     graphLayoutKey,
@@ -4939,7 +5009,7 @@ function invalidateLiveCenterRender(view = liveCurrentView || "report") {
 }
 
 function liveGraphLayoutMode() {
-  const shell = document.querySelector(".planning-runtime-shell");
+  const shell = document.querySelector("#live-frame, .planning-runtime-shell");
   const shellWidth = shell ? Math.round(shell.clientWidth || shell.getBoundingClientRect().width || 0) : Math.round(window.innerWidth || 0);
   const isStacked = shellWidth <= 760 || Boolean(window.matchMedia && window.matchMedia("(max-width: 760px)").matches);
   const isReportFocus = Boolean(shell && shell.classList.contains("live-agent-report-focus"));
@@ -4964,7 +5034,94 @@ function renderAcceptedRoutePlanning(session) {
   } else if (liveCurrentView === "graph") window.ExperimentalRoutePlanning?.render({}, []);
 }
 
+function renderLiveVirtualLab(runId, state = liveLastSession?.state || liveLastSnapshot?.state || {}) {
+  const host = document.getElementById("live-virtual-lab-panel");
+  if (!host) return;
+  let frame = host.firstElementChild;
+  if (!frame) {
+    frame = document.createElement("iframe");
+    frame.title = "Virtual Lab";
+    frame.dataset.run = runId;
+    frame.allowFullscreen = true;
+    frame.style.cssText = "display:block;width:100%;height:100%;border:0";
+    const path = "/static/live_virtual_lab.html?" + new URLSearchParams({run_id: runId, workbench:"1"});
+    const loading = document.createElement("div");
+    loading.className = "lab-opening";
+    loading.setAttribute("role", "status");
+    loading.textContent = "Opening Virtual Lab…";
+    // Show a way out even if the browser is still queuing the iframe request.
+    const slow = window.setTimeout(() => {
+      const retry = document.createElement("button");
+      retry.textContent = "Retry";
+      retry.onclick = () => {
+        host.replaceChildren();
+        renderLiveVirtualLab(liveCurrentRunId());
+      };
+      const direct = document.createElement("a");
+      const target = new URL("/static/virtual-lab.html#monitor", location.href);
+      if (target.hostname === "127.0.0.1") target.hostname = "localhost";
+      direct.href = target.href;
+      direct.target = "_blank";
+      direct.rel = "noopener";
+      direct.textContent = "Open monitor ↗";
+      loading.replaceChildren("Waiting for Virtual Lab", retry, direct);
+    }, 6000);
+    frame.src = path;
+    frame.addEventListener("load", () => {
+      if (!frame.isConnected || !frame.contentDocument?.getElementById("monitor")) return;
+      window.clearTimeout(slow);
+      loading.remove();
+      delete frame.dataset.sample;
+      delete frame.dataset.context;
+      renderLiveVirtualLab(liveCurrentRunId());
+    });
+    host.replaceChildren(frame, loading);
+    return;
+  }
+  if (frame.dataset.run !== runId) {
+    frame.dataset.run = runId;
+    frame.contentWindow.postMessage({type:"ax4lab.lab.run", runId},location.origin);
+  }
+  if (liveCurrentView !== "virtual_lab") return;
+  const bound = Boolean(runId && state.run_id === runId);
+  const dock = bound ? liveDockSummary({...liveLastSession,state}) : null;
+  const rs = bound && globalThis.AX4LABLiveCards?.scopedWorkcell?.(state);
+  const sid = bound && state.current_experiment_spec?.specimen_id;
+  const step = bound && state.setup?.workcell;
+  const running = bound ? Object.entries(state.agent_status || {})
+    .filter(([,a])=>a?.state==="running" && a.run_id===runId && a.loop_id===state.loop_count)
+    .map(([key])=>key.replace(/_agent$/, "")) : [];
+  const context = {type:"ax4lab.lab.context", runId, running,
+    phase:dock?.phase, next:dock?.nextStage, specimen_id:sid || null,
+    operation:step && step.stage===state.stage && sid && step.specimen_id===sid ? step.operation : null,
+    placement:!!rs?.placed, station:rs?.station || null,
+    step:bound && globalThis.AX4LABLiveCards?.workcellStage?.(state) || "",
+    printing:bound && state.stage==="vision" && liveContractStageLabel(state)==="specimen",
+    stage:bound ? state.stage : "idle", mode:bound ? state.mode : "",
+    cycle:bound ? state.loop_count : null, paused:bound && Boolean(state.is_paused)};
+  const key = JSON.stringify(context);
+  if (frame.dataset.context !== key) {
+    frame.dataset.context = key;
+    frame.contentWindow.postMessage(context, location.origin);
+  }
+  if (!runId) return;
+  // The same run-scoped snapshot as the Specimen card. No second printer probe.
+  const {snapshot, screen} = specimenPrinterMonitorSnapshot();
+  const panel = screen.progress_panel || {};
+  const sample = {type:"ax4lab.lab.print", runId, name:snapshot.selected_printer?.label,
+    progress:specimenProgressPercent(panel.progress_percent), layer:panel.current_layer,
+    remaining:panel.remaining_min};
+  const signature = JSON.stringify(sample);
+  if (signature === frame.dataset.sample) return;
+  frame.dataset.sample = signature;
+  frame.contentWindow.postMessage(sample,location.origin);
+}
+
 function renderActiveLiveCenterPanel(session = liveLastSession, options = {}) {
+  if (liveCurrentView === "virtual_lab") {
+    renderLiveVirtualLab(session?.state?.run_id || liveCurrentRunId(), session?.state);
+    return;
+  }
   if (!session) return;
   if (liveCurrentView === "graph" || (liveCurrentView === "report" && liveSelectedAgent === "orchestrator")) {
     ensureLiveGraphMap();
@@ -5007,6 +5164,7 @@ function suspendLiveReportTelemetry({scopeChanged = false} = {}) {
   // preserved sections too, or the report patcher may reuse stale telemetry.
   liveReportPanel?.querySelectorAll('[data-live-preserve^="manipulation-"], [data-atr-robot-pose], [data-atr-policy-tracking]')
     .forEach(node => node.remove());
+  window.AX4LABRobotMonitor?.stop();
   window.ATRRobotTelemetryCards?.hydrate();
   invalidateLiveCenterRender("report");
 }
@@ -5020,6 +5178,7 @@ function handleLiveReportVisibility() {
 function setLiveView(view, options = {}) {
   const previousView = liveCurrentView;
   liveCurrentView = LIVE_VIEW_IDS.has(view) ? view : "report";
+  if (previousView !== liveCurrentView) liveLabChatOpen = false;
   if (previousView === "report" && (liveCurrentView !== "report" || liveReportPage === "attention")) {
     suspendLiveReportTelemetry();
   }
@@ -5033,6 +5192,7 @@ function setLiveView(view, options = {}) {
     graph: "live-graph-panel",
     artifacts: "live-artifact-panel",
     timeline: "live-timeline-detail-panel",
+    virtual_lab: "live-virtual-lab-panel",
   };
   document.querySelectorAll(".live-center-view").forEach((panel) => panel.classList.toggle("active", panel.id === panelByView[liveCurrentView]));
   liveViewTabs.forEach((button) => {
@@ -5312,11 +5472,15 @@ ${content}
 
 function selectedReportModel(session) {
   const snapshot = liveLastSnapshot || {};
-  const state = session.state || snapshot.state || {};
+  const source = session.state || snapshot.state || {};
+  const cards = globalThis.AX4LABLiveCards;
+  const state = cards?.reportState?.(source) || source;
   const spec = state.current_experiment_spec || {};
-  const ownerReport = liveOwnerReportForSession(session);
-  const messages = selectedMessages();
-  const events = selectedEvents();
+  const current = row => cards?.currentRecord?.(state, row) !== false;
+  const owner = liveOwnerReportForSession(session);
+  const ownerReport = current(owner) ? owner : null;
+  const messages = selectedMessages().filter(current);
+  const events = selectedEvents().filter(current);
   const payloadEvents = events.map((event) => ({ event, payload: eventPayload(event) }));
   const latestMessage = messages[messages.length - 1] || null;
   const toolItems = [];
@@ -5387,7 +5551,9 @@ function latestReportPayload(report, keys) {
   for (const msg of report.messages || []) sources.push(msg);
   for (const event of report.events || []) sources.push(eventPayload(event));
   for (let index = sources.length - 1; index >= 0; index -= 1) {
+    if (globalThis.AX4LABLiveCards?.currentRecord?.(state, sources[index]) === false) continue;
     const value = backendField(sources[index], keys);
+    if (globalThis.AX4LABLiveCards?.currentRecord?.(state, value) === false) continue;
     if (value !== null && value !== undefined && value !== "") return value;
   }
   return null;
@@ -6054,7 +6220,9 @@ function agentSpecificReportProfile(report, status, agentLabel) {
         ["handoff_status", robotTaskResult.handoff_status || manipulationDecision.handoff_status || "-"],
         ["next_agent", robotTaskResult.next_action || manipulationDecision.recommended_next_agent || "-"],
       ],
-      checklist: ["Confirm Vision signal freshness", "Check robot/profile/policy preflight", "Run bounded policy rollout", "Check execution supervision", "Require post-place Vision verification"],
+      checklist: report.rsSelected || state.rs_workcell || spec.mtc_task?.task_id
+        ? ["Review printer and wrist camera assignment", "Check transfer task revision", "Review pickup and scale receipts", "Review platen placement and clearance"]
+        : ["Confirm Vision signal freshness", "Check robot/profile/policy preflight", "Run bounded policy rollout", "Check execution supervision", "Require post-place Vision verification"],
     },
     equipment: {
       title: "Lab Equipment / UTM Visual Control",
@@ -6807,14 +6975,16 @@ function onEditSetupBlock(block) {
   setLiveChatTargetMode("orchestrator");
   setLiveChatCollapsed(false, { resetUnread: false });
   renderLiveChatContextStrip();
-  if (planningMessageInput) planningMessageInput.focus();
+  if (window.LiveConversation?.unified) window.LiveConversation.openOrc();
+  else if (planningMessageInput) planningMessageInput.focus();
 }
 
 function exitLiveSetupEditing() {
   liveSetupEditContext = null;
   renderLiveChatContextStrip();
   renderLiveExperimentSetupPanel();
-  if (planningMessageInput) planningMessageInput.focus();
+  if (window.LiveConversation?.unified) window.LiveConversation.openOrc();
+  else if (planningMessageInput) planningMessageInput.focus();
 }
 
 function renderLiveSetupEditContext() {
@@ -6893,7 +7063,9 @@ async function onSetupBlockAction(action, block) {
   renderLiveExperimentSetupPanel();
   const version = ++liveSetupTransportVersion;
   try {
-    const response = await fetch("/api/planning/setup/actions", {
+    const response = window.LiveConversation?.planning
+      ? await window.LiveConversation.planning("setup_action", request.body, request.body.request_id)
+      : await fetch("/api/planning/setup/actions", {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(request.body),
     });
     const data = await response.json();
@@ -7337,9 +7509,16 @@ function renderDashboardCard(title, body, options = {}) {
       (view.current() && !slot?.subscriptions?.includes(stream));
   }
   if (waiting) {
+    const waitingFor = {
+      print_monitor: "Awaiting print feed",
+      printer_status: "No job update yet",
+      print_connection: "Connection unconfirmed",
+      observation: "Awaiting camera feed",
+    }[options.liveSlot];
     body = replay ? '<p class="ar-report-muted">Live telemetry unavailable in replay.</p>'
+      : waitingFor ? `<p class="ar-report-muted">${escapeHtml(waitingFor)}</p>`
       : '<p class="ar-report-muted">Waiting for current-run evidence.</p>';
-    options = {...options,action:visionControls || "",data:{...options.data}};
+    options = {...options,action:visionControls || "",data:{...options.data, "awaiting-evidence":true}};
     delete options.data["live-preserve"];
   }
   const sectionTitle = String(options.sectionTitle || title || "Section");
@@ -7529,44 +7708,111 @@ function isBlockedDecisionEvent(event) {
   ].some((value) => /^(block|blocked|blocking|reject|rejected|deny|denied)$/i.test(String(value || "").trim()));
 }
 
-function decisionRegisterCounts(report) {
-  const approvals = liveApprovals || { pending: [], resolved: [], approvals: [] };
-  const state = report.state && typeof report.state === "object" ? report.state : {};
-  const metadata = state.run_metadata && typeof state.run_metadata === "object" ? state.run_metadata : {};
-  const controlPlane = metadata.latest_orchestrator_control_plane && typeof metadata.latest_orchestrator_control_plane === "object"
-    ? metadata.latest_orchestrator_control_plane
-    : {};
-  const controlRegister = controlPlane.decision_register && typeof controlPlane.decision_register === "object"
-    ? controlPlane.decision_register
-    : {};
-  const activeDecisions = Array.isArray(metadata.orchestrator_decision_register)
-    ? metadata.orchestrator_decision_register
-    : Array.isArray(controlRegister.items) ? controlRegister.items : [];
-  // The transcript contains questions and replies. Approval only comes
-  // from an explicit decision bound to this run and an approval identity.
+function decisionRegisterCounts(report, entries) {
+  // Decisions are records, not the volume of traffic in the event stream.
+  const state = report.state || {};
+  const metadata = state.run_metadata || {};
+  const plane = metadata.latest_orchestrator_control_plane || {};
+  const approvals = liveApprovals || {};
+  const current = row => row && typeof row === "object" && (!row.run_id || !state.run_id || row.run_id === state.run_id);
+  const list = rows => Array.isArray(rows) ? rows.filter(current) : [];
   const ledger = new Map();
-  const observe = (item, fallbackId) => {
-    if (!item || (item.run_id && state.run_id && item.run_id !== state.run_id)) return;
+  const pending = value => ["pending","waiting","approval_required","require_human_approval"].includes(value);
+  const scalar = (...fields) => fields.find(v => (typeof v === "string" && v.trim()) || typeof v === "number") ?? "";
+  const observe = (item, fallbackId, defaultStatus) => {
+    if (!current(item)) return;
     const id = item.approval_id || fallbackId;
     if (!id) return;
-    const outcome = String(item.decision || item.status || "").toLowerCase();
-    if (!ledger.has(id) || !["pending","waiting","approval_required"].includes(outcome)) ledger.set(id,outcome);
+    const outcome = String(item.decision || item.status || defaultStatus || "").trim().toLowerCase();
+    const key = "approval:" + id;
+    const old = ledger.get(key);
+    if (old && pending(outcome) && !pending(old.outcome)) return;
+    if (!pending(outcome) && !/^(approved|denied|blocked|rejected|cancelled|canceled|resolved)$/.test(outcome)) return;
+    if (outcome === "resolved" && old && !pending(old.outcome)) return;
+    const kind = outcome === "approved" ? "approved" : pending(outcome) ? "pending" :
+      /^(blocked|rejected|denied)$/.test(outcome) ? "blocked" : "info";
+    ledger.set(key, {kind, outcome, owner:"operator", item:{...old?.item, ...item, approval_id:id}});
   };
   for (const [key,item] of Object.entries(metadata.runtime_approvals || {})) observe(item,key);
-  for (const item of approvals.pending || []) observe({...item,status:"pending"});
-  for (const item of approvals.resolved || []) observe(item);
-  const blockedIds = new Set();
-  activeDecisions.forEach((item,i)=>{
-    if (isBlockedDecisionEvent(item)) blockedIds.add(item.approval_id || item.decision_id || `decision-${i}`);
-  });
-  let approved = 0, pending = 0;
-  for (const [id,outcome] of ledger) {
-    if (outcome === "approved") approved++;
-    if (["pending","waiting","approval_required"].includes(outcome)) pending++;
-    if (["blocked","rejected","denied"].includes(outcome)) blockedIds.add(id);
+  for (const item of list(approvals.pending)) observe(item,null,"pending");
+  for (const item of list(approvals.resolved)) observe(item,null,"resolved");
+
+  const approvalGates = new Set([...ledger.values()].map(({item})=>item.guardian_gate_id || item.payload?.guardian_gate_id).filter(Boolean));
+  // Retain exceptional Guardian decisions as history. A policy retry or a
+  // recorded resolution never counts as a new pending operator request.
+  // Keep notices that have rotated out of the short gate tail, and merge
+  // in-flight receipts with the corresponding snapshot by stable identity.
+  const gates = [];
+  for (const event of list(report.events)) {
+    const payload = event.payload || {};
+    if (!current(payload)) continue;
+    if (event.event_type === "guardian.gate" && current(payload.guardian_gate)) gates.push(payload.guardian_gate);
+    const msg = payload.planning_message || payload.latest;
+    if (!msg || !current(msg) || !isSupervisorNotice(msg) || needsOperatorAction(payload) || needsOperatorAction(event)) continue;
+    const id = msg.message_id || msg.timestamp || event.event_id;
+    if (!id) continue;
+    ledger.set("followup:"+id, {kind:"info",owner:"orchestrator",outcome:"advisory",
+      item:{decision_id:id,title:"Supervisor follow-up",stage:msg.orchestrator_followup?.stage,
+        loop_index:msg.cycle_index,reason:msg.content,created_at:msg.timestamp || event.ts}});
   }
-  const blocked = blockedIds.size;
-  return {approved, pending, blocked, info: Math.max(0, (report.events || []).length - blocked)};
+  for (const gate of [...gates, ...list(metadata.guardian_attention_gates), ...list(metadata.guardian_gates)]) {
+    if (!gate.gate_id || approvalGates.has(gate.gate_id) || !["block","safe_stop","allow_with_warning"].includes(gate.decision)) continue;
+    const resolved = gate.audit_log?.lifecycle === "resolved";
+    ledger.set("gate:"+gate.gate_id, {kind:resolved || gate.decision==="allow_with_warning" ? "info" : "blocked",
+      owner:"guardian", outcome:resolved ? "resolved" : gate.decision,
+      item:{...gate,title:gate.decision,selected:gate.action || gate.tool,resolved_at:gate.audit_log?.resolved_at}});
+  }
+  const registers = Object.entries(metadata).filter(([key,rows])=>key.endsWith("_decision_register") && Array.isArray(rows));
+  if (!Array.isArray(metadata.orchestrator_decision_register) && current(plane)) {
+    registers.push(["orchestrator_decision_register",plane.decision_register?.items]);
+  }
+  for (const [key,rows] of registers) {
+    const owner = key.slice(0,-"_decision_register".length);
+    list(rows).forEach((item,index)=>{
+      if (!item.decision && !item.decision_id && !item.status) return;
+      const outcome = String(item.decision || item.status || "decision").toLowerCase();
+      const id = item.approval_id ? "approval:" + item.approval_id :
+        JSON.stringify([owner,item.loop_id,item.decision_id || item.id || index]);
+      if (item.approval_id && ledger.has(id)) {
+        const row = ledger.get(id);
+        row.item = {...item,...row.item};
+        return;
+      }
+      const kind = isBlockedDecisionEvent(item) || /^(safe_stop|failed|error)$/.test(outcome) ? "blocked"
+        : pending(outcome) || pending(item.status) ? "pending" : outcome === "approved" ? "approved" : "info";
+      ledger.set(id, {kind, outcome, owner, item});
+    });
+  }
+
+  // A past gate or recovery is a historical entry, never a live blocker.
+  // Use legacy control events only when there is no ORC register to describe them.
+  if (!list(metadata.orchestrator_decision_register ?? plane.decision_register?.items).length && !list(metadata.guardian_gates).length) {
+    list(report.events).forEach((event,index)=>{
+      const type = event.event_type || event.type;
+      if (!["guardian_gate_decision","run_emergency_resume","run_emergency_reset"].includes(type)) return;
+      const data = event.payload || {};
+      if (!current(data)) return;
+      const item = data.guardian_decision || data;
+      if (!current(item) || item.approval_id) return;
+      ledger.set("event:"+(event.event_id || item.gate_id || index), {kind:"info", owner:"guardian",
+        outcome:type, item:{...item,created_at:event.ts || event.timestamp,summary:event.message}});
+    });
+  }
+  const counts = {approved:0,pending:0,blocked:0,info:0};
+  for (const [key,{kind,owner,item,outcome}] of ledger) {
+    counts[kind]++;
+    if (!entries) continue;
+    const stage = scalar(item.stage, item.from_stage, item.agent, owner);
+    const selected = scalar(item.selected, item.selected?.target, item.selected?.stage, item.next_stage,
+      item.target, item.candidate_id, item.specimen_id);
+    entries.push({key,kind,stage,selected,owner:scalar(item.authority,owner),cycle:item.loop_id ?? item.loop_index,
+      title:scalar(item.title,item.decision,item.decision_id,outcome),outcome,
+      reason:scalar(item.reason,item.rationale,item.summary,item.message,item.reason_code,item.source_strategy),
+      id:scalar(item.approval_id,item.decision_id,item.gate_id),at:item.resolved_at || item.updated_at || item.created_at || item.requested_at});
+  }
+  if (entries) entries.reverse().sort((a,b)=>(Number(b.kind==="pending")-Number(a.kind==="pending"))
+    || (Date.parse(b.at)||0)-(Date.parse(a.at)||0));
+  return counts;
 }
 
 function renderDecisionRegisterCard(report) {
@@ -7584,7 +7830,7 @@ function renderDecisionRegisterCard(report) {
   ], { label: "decision register distribution", compact: true, limit: 4 });
   return `
     <div class="ar-decision-board">
-      <div class="ar-donut" style="${style}"><span>${counts.approved + counts.pending + counts.blocked}</span><small>items</small></div>
+      <div class="ar-donut" style="${style}"><span>${counts.approved + counts.pending + counts.blocked + counts.info}</span><small>items</small></div>
       <dl>
         <div><dt>Approved</dt><dd>${counts.approved}</dd></div>
         <div><dt>Pending</dt><dd>${counts.pending}</dd></div>
@@ -7627,7 +7873,7 @@ function renderEvidenceWarningsCard(report) {
     ["critical_issues", summary.incident_count ?? report.warnings.length],
     ["pending_approvals", (liveApprovals.pending || []).length],
     ["validation_items", report.validationItems.length],
-    ["artifact_refs", liveRunArtifacts.length + report.artifactItems.length],
+    ["artifact_refs", report.artifactItems.length],
     ["guardian_risk", summary.risk_score ?? "-"],
   ];
   const warningList = renderReportList(report.warnings.slice(0, 4), "No active warnings.", 4);
@@ -7644,18 +7890,23 @@ function renderRecentActivityCard(report) {
   return renderReportList([...eventItems, ...messageItems], "No runtime activity yet.", 9);
 }
 
+function liveReportRunFiles(runId) {
+  return liveRunArtifacts.filter(item => (!runId || !item.run_id || item.run_id === runId)
+    && !/\.lock$/.test(item.path || item.name || ""));
+}
+
 function renderArtifactDashboardCard(report) {
-  const runArtifacts = (liveRunArtifacts || []).slice(0, 5).map((artifact) => ({
+  const runArtifacts = liveReportRunFiles(report.state?.run_id).slice(0, 5).map((artifact) => ({
     name: artifact.name || artifact.path || "artifact",
-    meta: `${artifact.preview_kind || artifact.suffix || "file"} - ${renderRuntimeValue(artifact.size_bytes)} bytes`,
+    meta: `Run file · ${artifact.preview_kind || artifact.suffix || "file"} · ${renderRuntimeValue(artifact.size_bytes)} bytes`,
     url: artifact.url || artifact.download_url || "",
   }));
-  const reportArtifacts = (report.artifactItems || []).slice(0, Math.max(0, 5 - runArtifacts.length)).map((item, index) => ({
-    name: `report-artifact-${index + 1}`,
+  const reportArtifacts = (report.artifactItems || []).slice(0, 5).map((item, index) => ({
+    name: `Agent reference ${index + 1}`,
     meta: compactText(item, 110),
     url: "",
   }));
-  const artifacts = [...runArtifacts, ...reportArtifacts];
+  const artifacts = [...reportArtifacts, ...runArtifacts].slice(0, 5);
   if (!artifacts.length) return `<p class="hint">No artifacts from backend yet.</p>`;
   return `
     <div class="ar-artifact-strip">
@@ -7684,13 +7935,13 @@ function renderBackendConnectionCard(report) {
 }
 
 function renderRuntimeSupportCard(report, status) {
-  const artifactCount = liveRunArtifacts.length + report.artifactItems.length;
+  const artifactCount = report.artifactItems.length;
   const warningCount = (report.warnings || []).length;
   const approvalCount = (liveApprovals.pending || []).length;
   const supportMetrics = [
     renderDashboardMetric("Stage", report.state.stage || "-", status, "info"),
     renderDashboardMetric("Warnings", warningCount, "open", warningCount ? "warning" : "success"),
-    renderDashboardMetric("Artifacts", artifactCount, "available", artifactCount ? "success" : "idle"),
+    renderDashboardMetric("Artifacts", artifactCount, "agent references", artifactCount ? "success" : "idle"),
     renderDashboardMetric("Approvals", approvalCount, "pending", approvalCount ? "warning" : "success"),
   ].join("");
   const agentId = String(liveSelectedAgent || "").toLowerCase();
@@ -8484,7 +8735,7 @@ function renderChannelMatrix(channels, options = {}) {
 function renderEvidenceCoverageMatrix(report, channels, options = {}) {
   const metadata = reportRuntimeMetadata(report);
   const payloadEventCount = (report.events || []).filter((event) => dashboardHasEvidence(eventPayload(event))).length;
-  const artifactCount = liveRunArtifacts.length + latestReportArtifacts(report).length + (report.artifactItems || []).length;
+  const artifactCount = latestReportArtifacts(report).length + (report.artifactItems || []).length;
   const readyChannels = (channels || []).filter((channel) => channel.score >= 0.75).length;
   const coverageRows = [
     { label: "Messages", value: report.messages.length, max: 8, tone: report.messages.length ? "success" : "idle", meta: `${report.messages.length}` },
@@ -9127,9 +9378,10 @@ function orchestratorContext(report, status) {
   const followups = Array.isArray(metadata.orchestrator_followups) && metadata.orchestrator_followups.length
     ? metadata.orchestrator_followups
     : controlPlane.followup_questions && Array.isArray(controlPlane.followup_questions.items) ? controlPlane.followup_questions.items : [];
-  const decisions = Array.isArray(metadata.orchestrator_decision_register) && metadata.orchestrator_decision_register.length
+  const decisions = (Array.isArray(metadata.orchestrator_decision_register)
     ? metadata.orchestrator_decision_register
-    : controlPlane.decision_register && Array.isArray(controlPlane.decision_register.items) ? controlPlane.decision_register.items : [];
+    : Array.isArray(controlPlane.decision_register?.items) ? controlPlane.decision_register.items : [])
+    .filter(item=>item && (!item.run_id || !state.run_id || item.run_id===state.run_id));
   const handoffs = Array.isArray(metadata.orchestrator_handoff_packets) ? metadata.orchestrator_handoff_packets : [];
   const operatorQueue = Array.isArray(metadata.operator_followup_queue) ? metadata.operator_followup_queue : [];
   const operatorFollowups = Array.isArray(metadata.operator_followups) ? metadata.operator_followups : [];
@@ -9163,28 +9415,25 @@ function orchestratorContext(report, status) {
   const blockedRouteCount = dashboardFiniteNumber(controlRouteState.blocked_count) !== null
     ? Number(controlRouteState.blocked_count)
     : route.filter((item) => /block|fail|error|reject/i.test(String(item.status || ""))).length;
-  const pendingApprovals = [
-    ...(liveApprovals.pending || []),
-    ...runtimeApprovals.filter((item) => /pending|waiting|approval_required/i.test(String(item.status || ""))),
-    ...guardianQueue.filter((item) => /pending|waiting|approval_required/i.test(String(item.status || ""))),
-  ];
-  const resolvedApprovals = [
-    ...(liveApprovals.resolved || []),
-    ...runtimeApprovals.filter((item) => /approved|resolved|rejected|denied/i.test(String(item.status || ""))),
-  ];
+  // Match the review queue by identity, including terminal decisions that
+  // arrive before the corresponding pending gate leaves the control snapshot.
+  const sameRun = item => item && (!item.run_id || !state.run_id || item.run_id === state.run_id);
   const approvalKeys = new Set();
-  const uniquePendingApprovals = pendingApprovals.filter((item, index) => {
-    const key = String((item && (item.approval_id || item.gate_key || item.title)) || `pending-${index}`);
-    if (approvalKeys.has(key)) return false;
-    approvalKeys.add(key);
+  const uniqueApprovals = items => items.filter(sameRun).filter(item=>{
+    const id = item.approval_id || item.gate_key || item.title;
+    if (!id) return true;
+    if (approvalKeys.has(id)) return false;
+    approvalKeys.add(id);
     return true;
   });
-  const uniqueResolvedApprovals = resolvedApprovals.filter((item, index) => {
-    const key = String((item && (item.approval_id || item.gate_key || item.title)) || `resolved-${index}`);
-    if (approvalKeys.has(key)) return false;
-    approvalKeys.add(key);
-    return true;
-  });
+  const uniqueResolvedApprovals = uniqueApprovals([
+    ...(liveApprovals.resolved || []),
+    ...runtimeApprovals.filter(item=>/^(approved|resolved|rejected|denied|cancelled|canceled)$/i.test(item.status)),
+  ]);
+  const uniquePendingApprovals = uniqueApprovals([
+    ...(liveApprovals.pending || []),
+    ...[...runtimeApprovals,...guardianQueue].filter(item=>/^(pending|waiting|approval_required)$/i.test(item?.status)),
+  ]);
   return {
     state,
     metadata,
@@ -9381,8 +9630,7 @@ function orchestratorRuntimeReadinessRows(ctx) {
 }
 
 function orchestratorRiskChainItems(ctx, report) {
-  const metadata = ctx.metadata || {};
-  const incidents = Array.isArray(metadata.incident_records) ? metadata.incident_records : [];
+  const alerts = runtimeWarningSummary();
   const { latestReflection } = orchestratorPrimaryDecision(ctx, report);
   const chain = [];
   ctx.missingRows.filter((item) => item.missing).slice(0, 2).forEach((item) => {
@@ -9393,26 +9641,17 @@ function orchestratorRiskChainItems(ctx, report) {
       tone: "warning",
     });
   });
-  incidents.slice(-12).reverse().forEach((incident) => {
-    const summary = incident.summary || incident.message || incident.reason_code || incident.failure_code || "";
-    if (!summary || /read-only parallel planning checks/i.test(summary)) return;
-    chain.push({
-      label: incident.stage || incident.component || incident.source || "Guardian",
-      value: summary,
-      meta: [incident.severity, incident.guardian_decision || incident.status, incident.risk_score !== undefined ? `risk ${incident.risk_score}` : ""].filter(Boolean).join(" / "),
-      tone: /block|stop|critical|error|fail/i.test(`${incident.severity || ""} ${incident.guardian_decision || ""} ${incident.status || ""}`) ? "danger" : "warning",
-    });
-  });
-  ctx.warnings.slice(-6).reverse().forEach((warning) => {
-    if (!warning || /read-only parallel planning checks/i.test(String(warning))) return;
-    chain.push({ label: "Runtime", value: warning, meta: "warning", tone: "warning" });
-  });
+  for (const event of [...alerts.unresolved,...alerts.outside]) {
+    chain.push({ label: event.warningDetail?.device_id || event.node_id || "Runtime",
+      value:faultText(event), meta:event.warningStatus,
+      tone:eventTimelineKind(event)==="error" ? "danger" : "warning" });
+  }
   const loopFailures = Array.isArray(latestReflection.what_failed_or_nearly_failed) ? latestReflection.what_failed_or_nearly_failed : [];
   loopFailures.slice(0, 2).forEach((item) => {
     chain.push({ label: "Loop finding", value: item, meta: `loop ${latestReflection.loop_id ?? "-"}`, tone: /stop|fail|block/i.test(String(item)) ? "danger" : "warning" });
   });
   const primary = orchestratorPrimaryDecision(ctx, report);
-  if (/stop|safe_stop|complete/i.test(primary.decision)) {
+  if (/^(stop|safe_stop)$/i.test(primary.decision)) {
     chain.push({
       label: "Guardian decision",
       value: `Guardian routed ${primary.latestHandoff.from_stage || "guardian"} to ${primary.latestHandoff.to_stage || "complete"}`,
@@ -9430,7 +9669,7 @@ function orchestratorRiskChainItems(ctx, report) {
 }
 
 function orchestratorDecisionAuditRows(ctx) {
-  return uniqueOrchestratorItems((ctx.decisions || []).slice(-8).reverse(), 2).map((item) => ({
+  return uniqueOrchestratorItems((ctx.decisions || []).slice(-30).reverse(), 30).map((item) => ({
     stage: item.stage || item.from_stage || item.node_id || item.timestamp_stage || "-",
     decision: item.decision || item.authority || "decision",
     selected: item.selected || item.next_stage || item.to_stage || item.target || (item.selected_transition && (item.selected_transition.target || item.selected_transition.to_stage)) || "-",
@@ -9513,7 +9752,8 @@ function buildOrcBriefingModel(report, status, ctx = orchestratorContext(report,
   const progressNumber = dashboardFiniteNumber(ctx.controlRouteState.progress_ratio);
   const progress = progressNumber === null ? (routeCount ? completed / routeCount : 0) : progressNumber;
   const missingLabels = ctx.missingRows.filter((item) => item.missing).map((item) => item.label || item.key || "input");
-  const incidentCount = Array.isArray(ctx.metadata.incident_records) ? ctx.metadata.incident_records.length : dashboardFiniteNumber(ctx.guardianSummary.incident_count) ?? 0;
+  const alerts = runtimeWarningSummary();
+  const incidentCount = alerts.open + alerts.outsideOpen;
   const decisionText = primary.decision || "";
   const stageText = ctx.controlRouteState.current_stage || ctx.state.stage || status || "-";
   const verdictLabel = /error|fail/i.test(String(stageText)) ? "ERROR"
@@ -9530,9 +9770,13 @@ function buildOrcBriefingModel(report, status, ctx = orchestratorContext(report,
           : "Normal route control";
   const riskChain = orchestratorRiskChainItems(ctx, report);
   const nextStage = ctx.controlNextAction.next_stage || ctx.controlRouteState.next_recommended_stage || ctx.plan.next_recommended_stage || "";
-  const nextAction = ctx.draft ? ctx.draft.next : missingLabels.some((label) => /test protocol/i.test(label))
-    ? "Define test_protocol, tighten candidate constraints, then rerun the design loop."
-    : ctx.controlNextAction.summary || primary.latestReflection.next_loop_recommendation || report.nextAction || (nextStage ? `Route next stage to ${nextStage}.` : "Inspect trace and continue when gates are clear.");
+  const missingAction = missingLabels.length ? `Provide ${missingLabels.join(", ")}.` : "";
+  const nextAction = ctx.draft ? ctx.draft.next
+    : (ctx.state.stage === "idle" && !ctx.pendingApprovals.length && !blocked && missingAction)
+    || ctx.controlNextAction.summary || missingAction
+    || primary.latestReflection.next_loop_recommendation
+    || (ctx.state.stage === "idle" ? "Review the experiment setup." : report.nextAction)
+    || (nextStage ? `Route next stage to ${nextStage}.` : "Inspect trace and continue when gates are clear.");
   const why = primary.latestReflection.operator_visible_summary
     || (riskChain.length ? `${riskChain[0].value}${riskChain[1] ? `; ${riskChain[1].value}` : ""}` : report.summary || "ORC is waiting for more backend evidence.");
   const evidence = [
@@ -9544,6 +9788,8 @@ function buildOrcBriefingModel(report, status, ctx = orchestratorContext(report,
   ];
   const runtimeRows = orchestratorRuntimeReadinessRows(ctx);
   const decisionRows = orchestratorDecisionAuditRows(ctx);
+  const register = [];
+  const decisionCounts = decisionRegisterCounts({...report,events:liveEventSources()},register);
   const handoffRows = orchestratorHandoffQaRows(ctx, report);
   const loopRows = orchestratorLoopTimelineRows(ctx, report);
   const riskTone = riskChain.some((item) => item.tone === "danger") ? "danger" : riskChain.length || ctx.missingCount ? "warning" : "success";
@@ -9567,7 +9813,7 @@ function buildOrcBriefingModel(report, status, ctx = orchestratorContext(report,
     riskTone,
     runtimeRows,
     runtimeTone,
-    decisionRows,
+    decisionRows, register, decisionCounts,
     handoffRows,
     loopRows,
   };
@@ -9819,6 +10065,8 @@ function renderOrcLoopTimelineChart(model) {
 }
 
 function disposeOrcEcharts() {
+  liveReportChartResize?.disconnect();
+  liveReportChartResize = null;
   liveOrcChartInstances.forEach((chart) => {
     try { chart.dispose(); } catch (_err) {}
   });
@@ -10771,6 +11019,17 @@ function renderOrcEcharts() {
       });
     return;
   }
+  // Card expansion and the chat splitter change the canvas without a window resize.
+  if (typeof ResizeObserver === "function") {
+    liveReportChartResize = new ResizeObserver(entries => {
+      for (const {target} of entries) {
+        if (!target.isConnected || !target.clientWidth || !target.clientHeight) continue;
+        const chart = echartsLib.getInstanceByDom?.(target);
+        if (chart && (chart.getWidth() !== target.clientWidth || chart.getHeight() !== target.clientHeight))
+          chart.resize();
+      }
+    });
+  }
   containers.forEach((container) => {
     const kind = container.dataset.orcEchart || "";
     let payload = {};
@@ -10783,6 +11042,7 @@ function renderOrcEcharts() {
       const chart = echartsLib.init(container, null, { renderer: "canvas" });
       chart.setOption(orcChartOption(kind, payload), true);
       liveOrcChartInstances.push(chart);
+      liveReportChartResize?.observe(container);
     } catch (err) {
       container.classList.add("chart-fallback");
       container.textContent = "Chart render failed";
@@ -10885,7 +11145,7 @@ function renderOrcDecisionAudit(model) {
   if (!model.decisionRows.length) return `<div class="ar-orc-empty">No ORC decision register rows are recorded yet.</div>`;
   return `
     <div class="ar-orc-decision-audit" role="table" aria-label="orchestrator decision audit">
-      ${model.decisionRows.map((row) => `
+      ${model.decisionRows.slice(0,2).map((row) => `
         <article class="tone-${escapeHtml(row.tone || "info")}" role="row">
           <span>${escapeHtml(compactText(row.stage, 16))}</span>
           <strong>${escapeHtml(compactText(row.selected, 20))}</strong>
@@ -11379,12 +11639,12 @@ function renderOrcReferenceMissionContract(model) {
         <p>${escapeHtml(compactText(model.verdict.why, 150))}</p>
       </section>
       <dl class="ar-orc-reference-kv">
-        <div><dt>Contract ID</dt><dd title="${escapeHtml(renderRuntimeValue(mission.mission_id || "-"))}">${escapeHtml(compactText(mission.mission_id || "-", 34))}</dd></div>
-        <div><dt>Run ID</dt><dd title="${escapeHtml(renderRuntimeValue(mission.run_id || model.state.run_id || "-"))}">${escapeHtml(compactRunId(mission.run_id || model.state.run_id || "-"))}</dd></div>
+        <div data-report-meta><dt>Contract ID</dt><dd title="${escapeHtml(renderRuntimeValue(mission.mission_id || "-"))}">${escapeHtml(compactText(mission.mission_id || "-", 34))}</dd></div>
+        <div data-report-meta><dt>Run ID</dt><dd title="${escapeHtml(renderRuntimeValue(mission.run_id || model.state.run_id || "-"))}">${escapeHtml(compactRunId(mission.run_id || model.state.run_id || "-"))}</dd></div>
         <div><dt>Goal</dt><dd title="${escapeHtml(renderRuntimeValue(goal))}">${escapeHtml(compactText(goal, 92))}</dd></div>
-        <div><dt>Owner</dt><dd>${escapeHtml(compactText(owner, 28))}</dd></div>
+        <div data-report-meta><dt>Owner</dt><dd>${escapeHtml(compactText(owner, 28))}</dd></div>
         <div><dt>Priority</dt><dd><span class="ar-orc-priority-chip tone-${escapeHtml(model.verdict.tone)}">${escapeHtml(compactText(priority, 16))}</span></dd></div>
-        <div><dt>Created</dt><dd>${escapeHtml(compactText(created, 30))}</dd></div>
+        <div data-report-meta><dt>Created</dt><dd title="${escapeHtml(created)}">${escapeHtml(compactText(created, 30))}</dd></div>
       </dl>
     </div>
   `;
@@ -11440,8 +11700,7 @@ function renderOrcReferenceGateSummary(model) {
   `;
 }
 
-function orcDecisionRegisterPayload(report) {
-  const counts = decisionRegisterCounts(report);
+function orcDecisionRegisterPayload(report, counts = decisionRegisterCounts(report)) {
   const rows = [
     { label: "Approved", value: counts.approved, tone: "success", color: "#39d98a" },
     { label: "Pending", value: counts.pending, tone: "warning", color: "#f6c453" },
@@ -11491,7 +11750,7 @@ function renderOrcMissingInputImpactRows(model) {
       </div>
     `;
   }
-  const rows = (model.ctx.missingRows || []).filter((item) => item.missing).slice(0, 4);
+  const rows = (model.ctx.missingRows || []).filter((item) => item.missing);
   if (!rows.length) {
     return `
       <div class="ar-orc-missing-impact is-clear">
@@ -11507,10 +11766,10 @@ function renderOrcMissingInputImpactRows(model) {
         <span>Missing Inputs</span>
         <strong>${escapeHtml(renderRuntimeValue(model.ctx.missingCount, "0"))}</strong>
       </div>
-      ${rows.map((item) => {
+      ${rows.map((item, index) => {
         const impact = orcMissingInputImpact(item);
         return `
-          <article class="tone-${escapeHtml(impact.tone)}">
+          <article class="tone-${escapeHtml(impact.tone)}"${index >= 4 ? ' data-report-meta' : ''}>
             <strong>${escapeHtml(compactText(item.label || "Required input", 34))}</strong>
             <em>${escapeHtml(compactText(impact.impact, 48))}</em>
           </article>
@@ -11524,11 +11783,11 @@ function renderOrcEvidenceChips(model, options = {}) {
   const mapPayload = buildOrcRuntimeGraphPayload(model);
   const equipmentReport = latestEquipmentReport({ state: model.state }) || latestReportPayload({ state: model.state }, ["equipment_report"]) || {};
   const equipmentStatus = equipmentReport.status || (equipmentReport.bridge || {}).connection_status || (equipmentReport.cross_checks || {}).status || "waiting";
-  const artifactCount = liveRunArtifacts.length + (latestReportArtifacts({ state: model.state }) || []).length;
+  const artifactCount = liveReportRunFiles(model.state?.run_id).length;
   const chips = [
     { label: "TRACE", detail: `${model.ctx.events.length || liveRunEvents.length} evt`, view: "backend", tone: model.ctx.events.length || liveRunEvents.length ? "info" : "idle" },
     { label: "EQUIP", detail: compactText(equipmentStatus, 24), view: "report", agent: "equipment", tone: /ok|ready|connected|pass/i.test(String(equipmentStatus)) ? "success" : "warning" },
-    { label: "ART", detail: `${artifactCount} refs`, view: "artifacts", tone: artifactCount ? "success" : "idle" },
+    { label: "ART", detail: `${artifactCount} run file${artifactCount === 1 ? "" : "s"}`, view: "artifacts", tone: artifactCount ? "success" : "idle" },
     { label: "GRAPH", detail: mapPayload ? `${mapPayload.nodes.length}/${mapPayload.configuredEdgeCount}` : "map", view: "graph", tone: mapPayload ? "running" : "idle" },
   ];
   return `
@@ -11543,7 +11802,10 @@ function renderOrcEvidenceChips(model, options = {}) {
 }
 
 function renderOrcReferenceDecisionRegister(report, model) {
-  const payload = orcDecisionRegisterPayload(report);
+  const entries = model.register;
+  const payload = orcDecisionRegisterPayload(report,model.decisionCounts);
+  const log = window.AX4LABLiveViews?.decisions?.(entries, report.state?.run_id, true);
+  const inputs = model ? renderOrcMissingInputImpactRows(model) : "";
   return `
     <div class="ar-orc-reference-decision">
       <div class="ar-orc-decision-donut-stack">
@@ -11554,7 +11816,9 @@ function renderOrcReferenceDecisionRegister(report, model) {
           `).join("")}
         </div>
       </div>
-      ${model ? renderOrcMissingInputImpactRows(model) : ""}
+      ${entries.length && log ? `<div class="review-register">${log}
+        ${model?.ctx?.missingCount || model?.ctx?.draft ? `<details class="review-detail" data-report-section-key="decision-inputs"><summary>Input review · ${model.ctx.missingCount || 0} missing</summary>${inputs}</details>` : ""}
+      </div>` : inputs}
     </div>
   `;
 }
@@ -11635,7 +11899,7 @@ function orchestratorOperatorFocusItems(model) {
       tone: "warning",
     });
   });
-  (model.riskChain || []).filter((item) => item.tone === "danger" || item.tone === "warning").slice(0, 2).forEach((item) => {
+  (model.riskChain || []).filter((item) => item.label !== "Input gate" && (item.tone === "danger" || item.tone === "warning")).slice(0, 2).forEach((item) => {
     items.push({
       label: item.label || "Review",
       value: item.value || "Review runtime finding",
@@ -11736,11 +12000,11 @@ function renderOrcReferenceAuditStrip(model) {
 function renderOrcReferenceActionEvidence(model) {
   const currentStage = model.state.stage || "idle";
   const nextStage = model.routeStats.nextStage || model.ctx.controlNextAction.next_stage || "-";
-  const criticalCount = model.riskChain.filter((item) => item.tone === "danger").length;
-  // Input rows already occur in the risk summary. Count each missing field once.
-  const warningCount = model.riskChain.filter((item) => item.tone === "warning" && item.label !== "Input gate").length
-    + model.ctx.missingCount + model.ctx.pendingApprovals.length;
-  const infoCount = Math.max(0, model.ctx.decisions.length + model.ctx.handoffs.length + model.ctx.events.length - warningCount - criticalCount);
+  const alerts = runtimeWarningSummary();
+  const current = [...alerts.unresolved,...alerts.outside];
+  const criticalCount = current.filter(event=>eventTimelineKind(event)==="error").length;
+  const warningCount = current.length-criticalCount;
+  const infoCount = model.decisionCounts.info;
   const warningRows = model.riskChain.length ? model.riskChain.slice(0, 3) : [
     { label: "Route", value: model.verdict.driver, tone: model.verdict.tone },
     { label: "Next", value: model.verdict.nextAction, tone: model.verdict.tone },
@@ -11758,7 +12022,7 @@ function renderOrcReferenceActionEvidence(model) {
       <section>
         <h5>Evidence</h5>
         <div class="ar-orc-evidence-counts">
-          <span class="tone-danger"><b>${escapeHtml(renderRuntimeValue(criticalCount, "0"))}</b>Critical</span>
+          <span class="tone-danger"><b>${escapeHtml(renderRuntimeValue(criticalCount, "0"))}</b>Errors</span>
           <span class="tone-warning"><b>${escapeHtml(renderRuntimeValue(warningCount, "0"))}</b>Warnings</span>
           <span class="tone-success"><b>${escapeHtml(renderRuntimeValue(infoCount, "0"))}</b>Info</span>
         </div>
@@ -12513,10 +12777,11 @@ function specimenProgressStepLabel(step) {
   const labels = {
     stl_input: "STL input",
     printability_check: "Printability check",
-    gcode_generation: "Gcode Generation",
+    gcode_generation: "G-code generation",
     print_connection: "Print Connection",
     print: "Print",
     auto_ejection: "Auto Ejection",
+    mtc_pickup: "Robot pickup",
   };
   return labels[step] || "Agentic Progress";
 }
@@ -12533,6 +12798,8 @@ function closeSpecimenProgressDetail() {
 
 function renderSpecimenProgressDetailOverlay() {
   if (!liveReportPanel) return;
+  const previous = liveReportPanel.querySelector(".ar-spm-progress-detail-grid");
+  const scroll = previous?.scrollTop || 0;
   removeSpecimenProgressDetailOverlay();
   if (!liveSpecimenProgressDetailStep) return;
   if (liveCurrentView !== "report" || liveReportPage === "attention" || liveSelectedAgent !== "specimen") return;
@@ -12543,6 +12810,7 @@ function renderSpecimenProgressDetailOverlay() {
   const label = specimenProgressStepLabel(step);
   const overlay = document.createElement("div");
   overlay.className = "ar-design-gallery-overlay ar-spm-progress-detail-overlay";
+  if (overlay.showPopover) overlay.popover = "manual";
   overlay.setAttribute("role", "dialog");
   overlay.setAttribute("aria-modal", "false");
   overlay.setAttribute("aria-label", `${label} detail`);
@@ -12563,11 +12831,20 @@ function renderSpecimenProgressDetailOverlay() {
     </section>
   `;
   liveReportPanel.appendChild(overlay);
+  overlay.showPopover?.();
+  overlay.querySelector(".ar-spm-progress-detail-grid").scrollTop = scroll;
   scheduleOrcEchartsRender();
   hydrateDesignCaptureCanvases(overlay);
 }
 
 function openSpecimenProgressDetail(step = "stl_input") {
+  if (step === "mtc_pickup") {
+    const zoom = liveReportPanel.querySelector(':is([data-canvas-id="workcell_transfer"],[data-canvas-id="workcell_setup"]) > .ar-report-card-head .live-card-zoom');
+    if (zoom) {
+      zoom.click();
+      return;
+    }
+  }
   liveSpecimenProgressDetailStep = step;
   renderSpecimenProgressDetailOverlay();
 }
@@ -13068,7 +13345,7 @@ function specimenProgressPercent(...values) {
 
 function renderSpecimenProgressBar(value, label = "print progress") {
   const pct = specimenProgressPercent(value);
-  const display = pct === null ? "unknown" : `${numberText(pct, 1)}%`;
+  const display = pct === null ? "—" : `${numberText(pct, 1)}%`;
   return `
     <div class="ar-spm-progress" role="group" aria-label="${escapeHtml(label)}">
       <div class="ar-spm-progress-head">
@@ -13248,6 +13525,11 @@ function specimenPrinterMonitorSnapshot() {
   const event = latestPrinterMonitorEvent();
   const payload = eventPayload(event);
   const snapshot = payload.monitor_snapshot || {};
+  const cards = globalThis.AX4LABLiveCards;
+  if (cards?.currentRecord && (!cards.currentRecord(liveLastSession?.state || {}, event)
+      || !cards.currentRecord(liveLastSession?.state || {}, snapshot))) {
+    return {event:null, payload:{}, snapshot:{}, screen:{}};
+  }
   return { event, payload, snapshot, screen: snapshot.device_screen || {} };
 }
 
@@ -13272,7 +13554,7 @@ function specimenRuntimeContext(report) {
   const packet = latestSpecimenFabricatedPacket(report) || {};
   const monitor = specimenPrinterMonitorSnapshot();
   const screen = monitor.screen || {};
-  const progressPanel = screen.progress_panel || {};
+  const panel = screen.progress_panel || {};
   const controlPanel = screen.control_panel || {};
   const cameraPanel = printerVideoCameraPanel(screen.camera_panel || screen.camera || {});
   const materialPanel = screen.material_panel || screen.materials || {};
@@ -13281,6 +13563,17 @@ function specimenRuntimeContext(report) {
   const actions = screen.actions || {};
   const intent = fabrication.fabrication_intent || {};
   const thread = fabrication.digital_thread || {};
+  // Temperatures and connection belong to the printer. A named job from an
+  // earlier print must not supply this specimen's filename, progress or layers.
+  const identity = {specimenResult, spec, thread};
+  const matches = specimenMonitorMatchesCurrentJob({...identity, screen, progressPanel:panel, printerStatus:{}});
+  const otherJob = !matches && Boolean(panel.job_name || screen.job?.name ||
+    ((thread.printer_job_id || specimenResult.print_result?.printer_job_id) && (panel.job_id || screen.job?.job_id)));
+  const progressPanel = otherJob ? {} : panel;
+  const recorded = screenReport.printer_status || {};
+  const recordedJob = (!recorded.job?.name && !recorded.job?.job_id) || specimenMonitorMatchesCurrentJob({
+    ...identity, screen:{}, progressPanel:{}, printerStatus:recorded
+  }) ? recorded : {};
   const plan = fabrication.process_plan || {};
   const outcome = fabrication.fabrication_outcome || {};
   const slicer = screenReport.slicer_configuration || {};
@@ -13304,17 +13597,17 @@ function specimenRuntimeContext(report) {
     : {};
   const activeCamArtifact = latestActiveCamArtifact(report);
   const printerStatus = {
-    ...(screenReport.printer_status || {}),
-    mode: specimenFirstValue((screenReport.printer_status || {}).mode, monitor.snapshot.mode, screen.provider),
-    state: specimenFirstValue(progressPanel.state, screen.state, monitor.snapshot.status, (screenReport.printer_status || {}).state),
-    job: screen.job || (screenReport.printer_status || {}).job || {},
-    progress_percent: specimenFirstValue(progressPanel.progress_percent, (screenReport.printer_status || {}).progress_percent),
-    current_layer: specimenFirstValue(progressPanel.current_layer, (screenReport.printer_status || {}).current_layer),
-    total_layers: specimenFirstValue(progressPanel.total_layers, (screenReport.printer_status || {}).total_layers),
-    remaining_time_min: specimenFirstValue(progressPanel.remaining_min, (screenReport.printer_status || {}).remaining_time_min),
-    temperatures: screen.temperatures || (screenReport.printer_status || {}).temperatures || {},
+    ...recordedJob,
+    mode: specimenFirstValue(recorded.mode, monitor.snapshot.mode, screen.provider),
+    state: specimenFirstValue(progressPanel.state, otherJob ? null : screen.state, otherJob ? null : monitor.snapshot.status, recordedJob.state),
+    job: (!otherJob && screen.job) || recordedJob.job || {},
+    progress_percent: specimenFirstValue(progressPanel.progress_percent, recordedJob.progress_percent),
+    current_layer: specimenFirstValue(progressPanel.current_layer, recordedJob.current_layer),
+    total_layers: specimenFirstValue(progressPanel.total_layers, recordedJob.total_layers),
+    remaining_time_min: specimenFirstValue(progressPanel.remaining_min, recordedJob.remaining_time_min),
+    temperatures: screen.temperatures || recorded.temperatures || {},
     telemetry: {
-      ...((screenReport.printer_status || {}).telemetry || {}),
+      ...(recorded.telemetry || {}),
       nozzle_temperature_c: thermal.main_nozzle_current_c,
       bed_temperature_c: thermal.bed_current_c,
       chamber_temperature_c: thermal.chamber_current_c,
@@ -13329,6 +13622,9 @@ function specimenRuntimeContext(report) {
     state,
     metadata,
     activeDesign: specimenActiveDesign(state, planningMessagesCache, spec, screenReport, packet, thread),
+    otherJob,
+    robotPickup: Boolean(report.rsSelected || state.rs_workcell || spec.mtc_task?.task_id),
+    workcell: globalThis.AX4LABLiveCards?.scopedWorkcell?.(state),
     specimenResult,
     screenReport,
     fabrication,
@@ -13431,7 +13727,7 @@ function renderSpecimenNowPrintingBody(ctx, report = selectedReportModel(liveLas
   const recorded = designRecord
     ? designCandidateCaptureUrl(designRecord, designScreenReport, designReport, report)
     : "";
-  const previewUrl = active?.image || recorded;
+  const previewUrl = active ? active.image : recorded;
   const fileName = active?.reference ? active.id : specimenFirstValue(
     ctx.progressPanel.job_name,
     ctx.printerStatus.job && ctx.printerStatus.job.name,
@@ -13444,7 +13740,9 @@ function renderSpecimenNowPrintingBody(ctx, report = selectedReportModel(liveLas
     <div class="ar-spm-now-printing-body" data-preview-source="dsn">
       ${previewUrl
         ? `<img src="${escapeHtml(designCaptureImageUrl(previewUrl))}" alt="DSN generated STL preview" loading="lazy">`
-        : `<div class="ar-spm-file-placeholder"><strong>STL</strong><span>preview</span></div>`}
+        : active?.reference
+          ? `<div class="ar-spm-file-placeholder"><strong>${escapeHtml(active.dimensions)}</strong><span>Supplied specimen</span></div>`
+          : `<div class="ar-spm-file-placeholder"><strong>STL</strong><span>preview</span></div>`}
       <strong title="${escapeHtml(renderRuntimeValue(fileName))}">${escapeHtml(compactText(renderRuntimeValue(fileName), 44))}</strong>
       <small>${escapeHtml(compactText(active?.title || (designRecord && (designRecord.geometry_type || designRecord.geometry || designRecord.structure_type)) || ctx.spec.geometry_type || ctx.spec.geometry || ctx.thread.geometry_type || "specimen file", 36))}</small>
     </div>
@@ -13781,6 +14079,9 @@ function specimenMonitorMatchesCurrentJob(ctx) {
     ? ctx.specimenResult.print_result
     : {};
   const upload = printResult.upload && typeof printResult.upload === "object" ? printResult.upload : {};
+  const expectedId = ctx.thread.printer_job_id || printResult.printer_job_id;
+  const observedId = ctx.progressPanel.job_id || ctx.screen.job?.job_id || ctx.printerStatus.job?.job_id;
+  if (expectedId && observedId) return String(expectedId) === String(observedId);
   const expected = [
     ctx.specimenResult.specimen_id,
     ctx.spec.specimen_id,
@@ -13799,11 +14100,13 @@ function specimenMonitorMatchesCurrentJob(ctx) {
     ctx.printerStatus.job && ctx.printerStatus.job.name,
   ));
   if (!monitorJob) return false;
-  return expected.some((name) => (
-    monitorJob === name
-    || (name.length >= 8 && monitorJob.includes(name))
-    || (monitorJob.length >= 8 && name.includes(monitorJob))
-  ));
+  // Slicers append profile names. Keep that match, but never match part-1 to part-10.
+  const contains = (text, name) => {
+    if (name.length < 8) return false;
+    const i = text.indexOf(name);
+    return i >= 0 && !/[a-z0-9]/.test(text[i - 1] || "") && !/[a-z0-9]/.test(text[i + name.length] || "");
+  };
+  return expected.some(name => monitorJob === name || contains(monitorJob, name) || contains(name, monitorJob));
 }
 
 function specimenCurrentPrintProgressStatus(ctx) {
@@ -13811,7 +14114,7 @@ function specimenCurrentPrintProgressStatus(ctx) {
   if (["complete", "completed", "finish", "finished", "done"].includes(completionStatus)) return "complete";
   if (/failed|error|blocked|cancel/.test(completionStatus)) return completionStatus;
   const monitorState = String(specimenFirstValue(ctx.progressPanel.state, ctx.screen.state, ctx.monitor.snapshot.status, "")).toLowerCase();
-  if (specimenMonitorMatchesCurrentJob(ctx)) {
+  if (!ctx.otherJob && specimenMonitorMatchesCurrentJob(ctx)) {
     if (/finish|finished|complete|completed|done/.test(monitorState)) return "complete";
     if (/running|printing|prepare|heating|working|active|started/.test(monitorState)) return monitorState;
   }
@@ -13834,15 +14137,29 @@ function specimenCurrentAutoejectionProgressStatus(ctx) {
 function specimenAgenticProgressSteps(ctx) {
   const gcodeReady = Boolean(ctx.gcodeValidation.gcode_path || ctx.thread.gcode_path);
   const printState = specimenCurrentPrintProgressStatus(ctx);
+  const check = String(ctx.printReadiness.status || ctx.spcReadiness.status || "").toLowerCase();
+  const readiness = /^(failed|error|blocked)$/.test(check) || ctx.printReadiness.fail_count > 0 ? "blocked"
+    : ctx.spcReadiness.ready_for_live_print || /^(pass|passed|ready|complete|completed)$/.test(check)
+      || (ctx.printReadiness.pass_count && !ctx.printReadiness.pending_count) ? "done"
+    : /^(checking|running|working|in_progress)$/.test(check) ? "checking" : "waiting";
+  const pickup = ctx.workcell;
   return [
     { id: "stl_input", label: "STL input", status: ctx.thread.stl_path || ctx.spec.stl_path || ctx.activeDesign?.stl ? "done" : "pending" },
-    { id: "printability_check", label: "Printability check", status: (ctx.spcReadiness.ready_for_live_print || ctx.printReadiness.pass_count) ? "done" : "checking" },
-    { id: "gcode_generation", label: "Gcode Generation", status: gcodeReady ? "done" : "pending" },
+    { id: "printability_check", label: "Printability check", status: readiness },
+    { id: "gcode_generation", label: "G-code generation", status: gcodeReady ? "done" : "pending" },
     { id: "print", label: "Print", status: printState },
-    { id: "auto_ejection", label: "Auto Ejection", status: specimenCurrentAutoejectionProgressStatus(ctx) },
-  ].map(step => !ctx.activeDesign?.reference ? step : step.id === "stl_input"
-    ? { ...step, label:"Reference STL", status: ctx.activeDesign.stl ? "done" : "preview" }
-    : { ...step, status:"not_applicable" });
+    ctx.robotPickup
+      ? { id: "mtc_pickup", label: "Robot pickup", status: pickup?.placed ? "complete" : pickup?.execution || "waiting" }
+      : { id: "auto_ejection", label: "Auto Ejection", status: specimenCurrentAutoejectionProgressStatus(ctx) },
+  ].map(step => {
+    if (!ctx.activeDesign?.reference || step.id === "mtc_pickup") {
+      return ctx.state?.stage === "idle" && step.status === "pending" ? {...step, status:"waiting"} : step;
+    }
+    if (step.id !== "stl_input") return { ...step, status:"not_applicable" };
+    return ctx.activeDesign.image
+      ? { ...step, label:"Reference STL", status: ctx.activeDesign.stl ? "done" : "preview" }
+      : { ...step, label:"Reviewed dimensions", status:"done" };
+  });
 }
 
 function specimenProgressActionLabel(status) {
@@ -13876,7 +14193,8 @@ function specimenAgenticOrchestratorMessages(report = selectedReportModel(liveLa
   for (const item of (report.toolItems || []).slice(-4)) {
     pushItem("Tool call", "tool", item);
   }
-  const events = (report.events && report.events.length ? report.events : currentRunEventSources()).slice(-16);
+  const events = (report.events?.length ? report.events : currentRunEventSources()
+    .filter(event => globalThis.AX4LABLiveCards?.currentRecord?.(report.state || {}, event) !== false)).slice(-16);
   for (const event of events) {
     const payload = eventPayload(event);
     const toolValue = backendField(payload, ["tool_calls", "tools", "tool_call", "tool", "tool_name", "tool_result", "tool_results"]);
@@ -13889,15 +14207,13 @@ function specimenAgenticOrchestratorMessages(report = selectedReportModel(liveLa
       pushItem("Orchestrator", payload.status || event.status || type || "event", reportEventText(event));
     }
   }
-  if (!items.length) {
-    pushItem("Orchestrator", "waiting", "Waiting for orchestrator tool-call trace.");
-  }
   return items.slice(-3);
 }
 
 function renderSpecimenAgenticOrchestratorMessagePanel(report = selectedReportModel(liveLastSession || {})) {
   const messages = specimenAgenticOrchestratorMessages(report);
-  const latest = messages[messages.length - 1] || { label: "Orchestrator", status: "waiting", detail: "Waiting for orchestrator tool-call trace." };
+  const latest = messages[messages.length - 1];
+  if (!latest) return "";
   return `
     <section class="ar-spm-orchestrator-message-panel" aria-label="Orchestrator tool-calling messages">
       <strong>Orchestrator Message</strong>
@@ -13964,6 +14280,20 @@ function specimenReadinessGateRows(screenReport, fabrication) {
 
 function renderSpecimenProgressDetailCards(report, status, agentLabel, profile, detailStep = "all") {
   const spec = report.spec || {};
+  if (detailStep === "mtc_pickup") {
+    const rs = globalThis.AX4LABLiveCards?.scopedWorkcell?.(report.state || {});
+    return renderDashboardCard("Transfer to UTM", renderDashboardRows([
+      ["Specimen", spec.specimen_id || "Pending"],
+      ["Pickup station", rs?.station || spec.fabrication_route?.station || "Not assigned"],
+      ["Task", rs?.task_id || spec.mtc_task?.task_id || "Not assigned"],
+      ["Revision", rs?.revision ?? spec.mtc_task?.revision ?? "—"],
+      ["Camera", rs?.camera || spec.fabrication_route?.camera || "Not assigned"],
+      ["Observation", rs?.observation || "Waiting"],
+      ["Execution", rs?.execution || "Waiting"],
+      ["Net mass", Number.isFinite(rs?.mass_g) ? rs.mass_g + " g" : "Pending"],
+      ["Placement", rs?.placed ? "Recorded" : "Pending"],
+    ]), {span:12, eyebrow:"Robot pickup · MTC"});
+  }
   const screenReport = latestSpecimenAgentReport(report) || {};
   const fabrication = latestSpecimenFabricationReport(report) || {};
   const packet = latestSpecimenFabricatedPacket(report) || {};
@@ -13979,7 +14309,7 @@ function renderSpecimenProgressDetailCards(report, status, agentLabel, profile, 
   const filamentUsage = screenReport.filament_usage || {};
   const gcodeValidation = screenReport.gcode_validation || {};
   const printReadiness = screenReport.print_readiness || {};
-  const printerStatus = screenReport.printer_status || {};
+  const printerStatus = detailStep === "print" ? specimenRuntimeContext(report).printerStatus : screenReport.printer_status || {};
   const spcReadiness = screenReport.spc_readiness || {};
   const monitor = specimenPrinterMonitorSnapshot();
   const runtimeScreen = monitor.screen || {};
@@ -14513,7 +14843,15 @@ function visionProgressTone(status) {
   return "waiting";
 }
 
-function derivedVisionProgressSteps(screenReport, visionReport, packet, liveFrame) {
+function derivedVisionProgressSteps(screenReport, visionReport, packet, liveFrame, pickup) {
+  if (pickup) return [
+    {id:"pickup", label:"Task observation", status:pickup.observation === "executed" ? "complete" : "waiting",
+      detail:pickup.observation === "requested" ? "Observation requested" : pickup.camera || "Awaiting assignment"},
+    {id:"placement", label:"UTM placement", status:pickup.verified ? "complete" : "waiting",
+      detail:pickup.placed ? "Placement recorded" : "Awaiting placement"},
+    {id:"clearance", label:"UTM clearance", status:pickup.removal === "Clear verified" ? "complete" : "waiting",
+      detail:pickup.removal || "Awaiting clearance"},
+  ];
   const progress = screenReport.agentic_progress || {};
   if (Array.isArray(progress.steps) && progress.steps.length) return progress.steps;
   const pose = screenReport.pose_estimation || {};
@@ -14538,8 +14876,8 @@ function derivedVisionProgressSteps(screenReport, visionReport, packet, liveFram
   ];
 }
 
-function renderVisionAgenticProgress(screenReport, visionReport, packet, liveFrame) {
-  const steps = derivedVisionProgressSteps(screenReport, visionReport, packet, liveFrame);
+function renderVisionAgenticProgress(screenReport, visionReport, packet, liveFrame, pickup) {
+  const steps = derivedVisionProgressSteps(screenReport, visionReport, packet, liveFrame, pickup);
   return `
     <div class="ar-vis-agentic-progress">
       ${steps.map((step, index) => {
@@ -14610,6 +14948,7 @@ function renderVisionHandoffSignal(screenReport, packet) {
 function visionSpecimenInterventionFor(report, checkpoint) {
   const record = (reportRuntimeMetadata(report).vision_operator_intervention || {});
   if (record.schema !== "vision_operator_intervention.v1" || record.checkpoint !== checkpoint) return {};
+  if (globalThis.AX4LABLiveCards?.currentRecord?.(report.state || {}, record) === false) return {};
   return record;
 }
 
@@ -14861,7 +15200,7 @@ function renderVisionUtmVerificationTabs(scope, selectedIndex = 1) {
   const scopeKey = utmVerificationScopeKey(scope);
   return `
     <div class="ar-vis-utm-tabs" role="tablist" aria-label="UTM verification snapshots">
-      ${[1, 2].map((index) => `<button type="button" class="ar-vis-utm-tab${selectedIndex === index ? " is-selected" : ""}" role="tab" aria-selected="${selectedIndex === index ? "true" : "false"}" data-utm-verification-select="${index}" data-utm-verification-scope="${escapeHtml(scopeKey)}">Verification ${index}</button>`).join("")}
+      ${[1, 2].map((index) => `<button type="button" class="ar-vis-utm-tab${selectedIndex === index ? " is-selected" : ""}" role="tab" aria-selected="${selectedIndex === index ? "true" : "false"}" data-utm-verification-select="${index}" data-utm-verification-scope="${escapeHtml(scopeKey)}" aria-label="Verification ${index}" title="${index === 1 ? "UTM placement" : "UTM clear"}"><span>Verification </span>${index}</button>`).join("")}
     </div>
   `;
 }
@@ -14991,7 +15330,7 @@ function renderVisionUtmPlacementConfirmation(screenReport, completion = {}, per
       </div>
       <div class="ar-report-metrics ar-vis-active-cam-metrics">
         ${renderDashboardMetric("Placement", detected ? "confirmed" : "waiting", "UTM", detected ? "success" : "warning")}
-        ${renderDashboardMetric("Detected", detected ? "yes" : "no", "specimen", detected ? "success" : "warning")}
+        ${renderDashboardMetric("Detected", detected ? "yes" : ["pending", "waiting"].includes(status) ? "—" : "no", "specimen", detected ? "success" : "warning")}
         ${renderDashboardMetric("Frame", resolution, visionScoreLabel(score), captureUrl ? "success" : "warning")}
       </div>
       ${renderVisionCardDetails("Inspection details", renderDashboardRows([
@@ -15927,6 +16266,10 @@ function activeEquipmentProfileId() {
   const spec = state.current_experiment_spec && typeof state.current_experiment_spec === "object"
     ? state.current_experiment_spec
     : {};
+  // An empty run has no execution to inherit. Resolve the next-run device
+  // through Experiment Devices, even when an old report is still cached.
+  if (!window.AX4LABReplay && state.mode !== "replay" && !spec.specimen_id && !state.loop_count
+      && !spec.equipment_profile_id && !spec.qm100t_trial?.profile_id && !spec.experiment_devices?.utm) return "";
   const candidates = [
     spec.equipment_profile_id,
     spec.qm100t_trial?.profile_id,
@@ -15942,13 +16285,17 @@ function activeEquipmentProfileId() {
 
 async function refreshEquipmentRuntimeSnapshot(options = {}) {
   if (!options.force && liveEquipmentRuntimeRefreshInFlight) return liveEquipmentRuntimeRefreshInFlight;
+  const boundProfile = activeEquipmentProfileId();
+  if (!boundProfile && options.progressOnly && !options.force && !liveEquipmentRuntimeError
+      && liveEquipmentRuntimeSnapshot?.previewDevice && Date.now() - liveEquipmentRuntimeRefreshedAt < 5000)
+    return liveEquipmentRuntimeSnapshot;
   const refreshSeq = ++liveEquipmentRuntimeRefreshSeq;
   const requestedRunId = liveCurrentRunId();
   // A run can advance to another specimen, or rebind its trial, while these reads are in flight.
   const trialKey = () => {
     const state = liveLastSession?.state || {};
     const spec = state.current_experiment_spec || {};
-    return JSON.stringify([state.loop_count, spec.specimen_id, spec.equipment_profile_id,
+    return JSON.stringify([state.stage, state.loop_count, spec.specimen_id, spec.equipment_profile_id,
       spec.qm100t_trial?.profile_id, spec.experiment_devices?.utm]);
   };
   const requestedTrial = trialKey();
@@ -15961,20 +16308,29 @@ async function refreshEquipmentRuntimeSnapshot(options = {}) {
       const runtimeUrl = activeRunId
         ? `/api/equipment/runtime/current?run_id=${encodeURIComponent(activeRunId)}`
         : "/api/equipment/runtime/current";
-      const profileId = activeEquipmentProfileId();
+      let previewDevice = null;
+      if (!boundProfile) {
+        const devices = await fetchJsonOrThrowWithTimeout("/api/experiment/devices");
+        if (obsolete()) return liveEquipmentRuntimeSnapshot;
+        const role = devices?.roles?.utm;
+        if (!role || !Object.hasOwn(role, "selected")) throw new Error("UTM selection unavailable");
+        const selected = role.options?.find(item => item.profile_id === role.selected);
+        previewDevice = { id: role.selected || "", label: selected?.label || role.selected || "No UTM selected" };
+      }
+      const profileId = boundProfile || previewDevice.id;
       const skillFlowUrl = id => activeRunId
         ? `/api/equipment/profiles/${encodeURIComponent(id)}/skill-flow?run_id=${encodeURIComponent(activeRunId)}`
         : `/api/equipment/profiles/${encodeURIComponent(id)}/skill-flow`;
       const previous = liveEquipmentRuntimeSnapshot;
-      const progressOnly = options.progressOnly && previous;
+      const progressOnly = options.progressOnly && previous && previous.previewDevice?.id === previewDevice?.id;
       const state = liveLastSession?.state || {};
       const spec = state.current_experiment_spec || {};
       const pinnedId = spec.equipment_profile_id || spec.qm100t_trial?.profile_id || spec.experiment_devices?.utm;
       // Cache the Windows configuration only. A short trial may finish between two session reads.
       const [payload, runtime, observed] = await Promise.all([
         progressOnly ? previous : fetchJsonOrThrowWithTimeout("/api/equipment/windows/config"),
-        fetchJsonOrThrowWithTimeout(runtimeUrl),
-        fetchJsonOrThrowWithTimeout(skillFlowUrl(profileId)),
+        previewDevice ? null : fetchJsonOrThrowWithTimeout(runtimeUrl),
+        profileId ? fetchJsonOrThrowWithTimeout(skillFlowUrl(profileId)) : null,
       ]);
       if (obsolete()) return liveEquipmentRuntimeSnapshot;
       const current = runtime?.execution;
@@ -15991,7 +16347,7 @@ async function refreshEquipmentRuntimeSnapshot(options = {}) {
         ? canonical.profile_id : profileId;
       let skillFlow = resolved === profileId ? observed : await fetchJsonOrThrowWithTimeout(skillFlowUrl(resolved));
       const flowSpecimen = skillFlow?.execution?.identity?.specimen_id || skillFlow?.execution?.specimen_id;
-      if ((current && !matches) || (flowSpecimen && spec.specimen_id && flowSpecimen !== spec.specimen_id)) {
+      if ((previewDevice && skillFlow?.execution) || (current && !matches) || (flowSpecimen && spec.specimen_id && flowSpecimen !== spec.specimen_id)) {
         skillFlow = { ...skillFlow, execution: null };
       }
       if ([skillFlow?.profile_id, skillFlow?.flow?.profile_id, skillFlow?.execution?.profile_id].some(id => id && id !== resolved)
@@ -16001,6 +16357,7 @@ async function refreshEquipmentRuntimeSnapshot(options = {}) {
       if (obsolete()) return liveEquipmentRuntimeSnapshot;
       const projection = matches ? runtime?.projection || null : null;
       changed = !previous || !options.progressOnly || Boolean(liveEquipmentRuntimeError)
+        || JSON.stringify(previous.previewDevice) !== JSON.stringify(previewDevice)
         || previous.canonicalExecution?.execution_id !== canonical?.execution_id
         || previous.canonicalExecution?.status !== canonical?.status
         || JSON.stringify(previous.canonicalProjection) !== JSON.stringify(projection)
@@ -16009,18 +16366,23 @@ async function refreshEquipmentRuntimeSnapshot(options = {}) {
       const lastTest = liveEquipmentRuntimeSnapshot && liveEquipmentRuntimeSnapshot.last_test;
       liveEquipmentRuntimeSnapshot = {
         ...payload,
+        previewDevice,
         canonicalExecution: canonical,
         canonicalProjection: projection,
         canonicalSkillFlow: skillFlow && skillFlow.flow ? skillFlow.flow : null,
         canonicalSkillFlowExecution: skillFlow && skillFlow.execution ? skillFlow.execution : null,
         canonicalVisionTasks: skillFlow && Array.isArray(skillFlow.vision_tasks) ? skillFlow.vision_tasks : [],
-        ...(lastTest ? { last_test: lastTest } : {}),
+        ...(lastTest && previous.previewDevice?.id === previewDevice?.id ? { last_test: lastTest } : {}),
       };
       liveEquipmentRuntimeError = "";
       liveEquipmentRuntimeRefreshedAt = Date.now();
       return liveEquipmentRuntimeSnapshot;
     } catch (err) {
       if (obsolete()) return liveEquipmentRuntimeSnapshot;
+      if (!boundProfile) {
+        liveEquipmentSkillFlowSnapshot = null;
+        liveEquipmentRuntimeSnapshot = null;
+      }
       changed = liveEquipmentRuntimeError !== String(err);
       liveEquipmentRuntimeError = String(err);
       liveEquipmentRuntimeRefreshedAt = Date.now();
@@ -16044,7 +16406,7 @@ async function refreshEquipmentRuntimeSnapshot(options = {}) {
 }
 
 function ensureEquipmentRuntimeSnapshot() {
-  if (!liveCurrentRunId()) return;
+  if (!liveCurrentRunId() && liveLastSession?.state?.stage !== "idle") return;
   if (liveEquipmentRuntimeRefreshInFlight) {
     liveEquipmentRuntimeRefreshPending = true;
     return;
@@ -16054,10 +16416,18 @@ function ensureEquipmentRuntimeSnapshot() {
   refreshEquipmentRuntimeSnapshot({ progressOnly: true, render: true }).catch(() => {});
 }
 
+document.addEventListener("experiment-devices-changed", () => {
+  if (!liveLastSession || activeEquipmentProfileId()) return;
+  liveEquipmentRuntimeSnapshot = null;
+  liveEquipmentSkillFlowSnapshot = null;
+  refreshEquipmentRuntimeSnapshot({ force: true, render: true }).catch(() => {});
+});
+
 function refreshActiveEquipmentProcess() {
   const state = liveLastSession?.state || {};
   const status = String(state.agent_status?.equipment_agent?.state || "").toLowerCase();
-  if ((status !== "running" && !liveEquipmentRuntimeError) || liveEquipmentRuntimeRefreshInFlight) return;
+  const preview = state.stage === "idle" && liveSelectedAgent === "equipment" && !document.hidden;
+  if ((!preview && status !== "running" && !liveEquipmentRuntimeError) || liveEquipmentRuntimeRefreshInFlight) return;
   if (Date.now() - liveEquipmentRuntimeRefreshedAt < 2000) return;
   // Keep intra-call checkpoints moving even when the larger planning read is
   // slow. This GET-only observer never depends on which page is selected.
@@ -16109,6 +16479,7 @@ async function runEquipmentLiveAction(action, button = null) {
 
 function equipmentRuntimeState() {
   return {
+    profilePending: !liveEquipmentRuntimeSnapshot,
     snapshot: liveEquipmentRuntimeSnapshot,
     skillFlowSnapshot: liveEquipmentSkillFlowSnapshot,
     refreshedAt: liveEquipmentRuntimeRefreshedAt,
@@ -16122,10 +16493,12 @@ function equipmentRuntimeState() {
 function equipmentCycleContext(ctx) {
   const model = window.ATREquipmentAgenticTaskModel;
   if (!model || typeof model.cycleContext !== "function") return { available: false };
-  const equipment = ctx.equipment || {};
-  const result = ctx.result || {};
-  const canonical = ctx.canonicalExecution || {};
-  const flowExecution = ctx.skillFlowExecution || {};
+  const state = ctx.report?.state || {run_id:liveCurrentRunId()};
+  const current = row => window.AX4LABLiveCards?.currentRecord?.(state, row, ctx.report?.spec) === false ? {} : row || {};
+  const equipment = current(ctx.equipment);
+  const result = current(ctx.result);
+  const canonical = current(ctx.canonicalExecution);
+  const flowExecution = current(ctx.skillFlowExecution);
   const activeRunId = String(liveCurrentRunId() || "");
   const flowExecutionMatchesRun = Boolean(
     activeRunId
@@ -16252,7 +16625,8 @@ function renderLiveDashboardReportSections(session, report, status, agentLabel) 
   const state = report.state || {};
   let cell = globalThis.AX4LABLiveCards?.workcell?.(state, agent, renderDashboardCard) || "";
   if (!globalThis.AX4LABReplay && !cell && state.mode !== "replay" && state.stage === "idle"
-      && ["orchestrator","manipulation"].includes(agent)) {
+      && !state.loop_count && !report.spec?.specimen_id
+      && ["orchestrator","manipulation","specimen","vision"].includes(agent)) {
     const selected = window.AXExperimentDevices?.idleStatus?.(() => {
       if (liveCurrentView === "report" && liveLastSession?.state?.run_id === state.run_id)
         renderReportPanel(liveLastSession);
@@ -16260,7 +16634,7 @@ function renderLiveDashboardReportSections(session, report, status, agentLabel) 
     if (selected) {
       cell = renderDashboardCard("Workcell", '<div class="wc-idle">'+escapeHtml(selected.summary)+'</div>',
         {span:12,cardId:"workcell_setup",eyebrow:"Next run · selected equipment"});
-      report = {...report, rsSelected:selected};
+      report.rsSelected = selected;
     }
   }
   const placement = globalThis.AX4LABLiveCards?.placementRequest?.(state);
@@ -16318,7 +16692,7 @@ function renderLiveReportToolbar() {
 
 function syncLiveReportAttributes(current, next, options = {}) {
   const preserveRendererState = Boolean(options.preserveRendererState);
-  const protectedAttribute = (name) => (name === "open" && current.matches?.('.knp-supply-details, .bo-stage-detail, .bo-equation-details, .runtime-support-detail')) || (preserveRendererState && (name === "style" || name.startsWith("_echarts_")));
+  const protectedAttribute = (name) => (name === "open" && current.matches?.('.knp-supply-details, .bo-stage-detail, .bo-equation-details, .runtime-support-detail, .ar-vis-card-details, [data-anl-details], .att-log, .live-attention-advisories, .review-detail')) || (preserveRendererState && (name === "style" || name.startsWith("_echarts_")));
   Array.from(current.attributes || []).forEach((attribute) => {
     if (!protectedAttribute(attribute.name) && !next.hasAttribute(attribute.name)) current.removeAttribute(attribute.name);
   });
@@ -16420,23 +16794,25 @@ function orderLiveReportSlots(root) {
   }
 }
 
-function updateLiveReportPanel(reportHtml, reportContextKey) {
+function updateLiveReportPanel(reportHtml, reportContextKey, inspect) {
   const template = document.createElement("template");
   template.innerHTML = String(reportHtml || "").trim();
   const nextRoot = template.content.firstElementChild;
   if (!nextRoot) return { fullRender: false, structureChanged: false, chartChanged: false };
   nextRoot.setAttribute("data-live-report-context", reportContextKey);
   orderLiveReportSlots(nextRoot);
-  if (liveReportPage !== "attention") {
-    window.AX4LABLiveCards?.applyPage(nextRoot, window.AX4LABLivePresentation?.current()?.canvas?.pages?.[liveSelectedAgent]);
-  }
+  // Operator requests use shared card controls, independent of the selected agent's canvas.
+  const rows = liveReportPage === "attention" ? [] : window.AX4LABLivePresentation?.current()?.canvas?.pages?.[liveSelectedAgent];
+  window.AX4LABLiveCards?.applyPage(nextRoot, rows, inspect);
   const currentRoot = liveReportPanel.querySelector(":scope > [data-live-report-context]");
   if (!currentRoot || currentRoot.getAttribute("data-live-report-context") !== reportContextKey) {
     liveReportPanel.replaceChildren(nextRoot);
+    window.AX4LABLiveCards?.resumeZoom?.(currentRoot, nextRoot);
     return { fullRender: true, structureChanged: true, chartChanged: true };
   }
   const result = { fullRender: false, structureChanged: false, chartChanged: false };
   patchLiveReportNode(currentRoot, nextRoot, result);
+  if (result.structureChanged) window.AX4LABLiveCards?.resumeZoom?.(currentRoot, currentRoot);
   return result;
 }
 
@@ -16444,7 +16820,10 @@ function renderReportPanel(session) {
   if (!liveReportPanel) return;
   if (liveReportPage === "attention") {
     renderLiveReportToolbar();
-    updateLiveReportPanel(renderAttentionReportPage(session), "attention");
+    updateLiveReportPanel(renderAttentionReportPage(session), "attention", () => ({
+      agent:"attention", agentLabel:"Attention", state:session?.state, counts:liveAttentionCounts(),
+      replay:Boolean(window.AX4LABReplay),
+    }));
     return;
   }
   const report = selectedReportModel(session);
@@ -16495,11 +16874,32 @@ function renderReportPanel(session) {
       </div>
     </div>
   `;
-  const patchResult = updateLiveReportPanel(reportHtml, reportContextKey);
+  const agent = liveSelectedAgent;
+  const patchResult = updateLiveReportPanel(reportHtml, reportContextKey, key => {
+    if (alternate) return {agent, agentLabel, printer, state:report.state};
+    const scope = agent === "vision" && key === "verification" && utmVerificationScope(report);
+    return {
+      agent, agentLabel:agent === "bo" ? "Optimization" : liveAgentTopbarLabel(agent), status, report, state:report.state,
+      record:({
+        design:latestDesignReport, specimen:latestSpecimenFabricationReport, vision:latestVisionReport,
+        manipulation:latestManipulationReport, equipment:latestEquipmentResult, bo:latestReportBoResult,
+        knowledge:latestKnowledgeReport, guardian:liveGuardianStatusPayload,
+      })[agent]?.(report),
+      ledger:agent === "knowledge" ? liveKnowledgeActivitySnapshot : null,
+      archiveCycle:agent === "analysis" ? liveAgentModuleHost.get(agent)?.archiveCycle?.() : null,
+      verifications:scope?.scope_established ? [1,2].map(index=>selectVerification(scope,index)) : [],
+      profile:agentSpecificReportProfile(report, status, agentLabel),
+      orc:agent === "orchestrator" ? buildOrcBriefingModel(report, status) : null,
+      replay:Boolean(window.AX4LABReplay),
+    };
+  });
   if (alternate) {
     window.ATRPrinterVideoVisibility?.sync(liveReportPanel);
     return;
   }
+  window.AX4LABRobotMonitor?.sync(liveReportPanel, liveScopeKey(session), () =>
+    liveSelectedAgent === "manipulation" && liveCurrentView === "report" && liveReportPage !== "attention"
+      && !window.LiveConversation?.active && !window.AX4LABReplay);
   applyUtmClearCompletionVerification(report.state);
   if (patchResult.fullRender || patchResult.structureChanged || patchResult.chartChanged) scheduleOrcEchartsRender();
   hydrateDesignCaptureCanvases();
@@ -16811,6 +17211,17 @@ function renderBackendPanel(session) {
   if (!liveBackendPanel) return;
   const events = selectedEvents().slice(-30).reverse();
   const state = session.state || {};
+  const views = globalThis.AX4LABLiveViews;
+  if (views && !globalThis.AX4LABReplay) {
+    const project = event => event && views.row(event, eventStableKey(event), agentIdFromEvent(event),
+      liveAgentLabel(agentIdFromEvent(event)), eventTimelineKind(event), eventPayload(event));
+    return views.backend(liveBackendPanel, {
+      events:events.map(project), focus:project(selectedTimelineEvent()), trace:renderBackendTraceSections,
+      context:{owner:liveSelectedAgent, run_id:state.run_id, stage:state.stage, mode:state.mode,
+        planning_session_id:session.planning_session_id, loop_index:state.loop_index},
+      evidence:globalThis.AX4LABToolEvidence?.slot?.(state,{owner:liveSelectedAgent==="orchestrator"?"":liveSelectedAgent}) || ""
+    });
+  }
   liveBackendPanel.innerHTML = `
     <div class="live-backend-view">
       ${globalThis.AX4LABToolEvidence?.slot?.(state, {owner:liveSelectedAgent === "orchestrator" ? "" : liveSelectedAgent}) || ""}
@@ -17393,6 +17804,15 @@ function renderGraphMiniPanel(session) {
   if (!liveGraphPanel) return;
   const state = session.state || {};
   const graphSource = (liveGraphPayload && liveGraphPayload.graph) || liveGraphPayload || {};
+  if (!window.AX4LABReplay && window.LiveConversation?.unified && window.AX4LABLiveWorkflow) {
+    const running = liveRunningFlag(session, liveLastSnapshot || {}, state);
+    window.AX4LABLiveWorkflow.render(liveGraphPanel, {
+      state, graph: graphSource, events: [...liveRunEvents, ...liveRecentEvents],
+      agents: LIVE_AGENTS, icon: liveAgentIconHtml, name: liveAgentTopbarLabel,
+      status: id => eventStatusForAgent(id, state, running),
+      focusNode: () => focusLiveGraphNode(liveSelectedGraphNodeId, {instant:true}),
+    });
+  }
   const graph = LIVE_RUNTIME_MAP_GEOMETRY
     ? LIVE_RUNTIME_MAP_GEOMETRY.normalizeNodePositions(graphSource, { grid: 16 })
     : graphSource;
@@ -17444,6 +17864,7 @@ function renderGraphMiniPanel(session) {
       </div>
     </div>
   `;
+  if (!window.AX4LABReplay) window.AX4LABLiveWorkflow?.attachMap?.(liveRuntimeGraphContent, graphId, bounds);
   if (shouldFocusGraph) {
     liveRequestFrame(() => {
       if (focusLiveGraphNode(focusNodeId, { instant: liveGraphLastFocusKey === "" })) {
@@ -17504,6 +17925,7 @@ function renderArtifactPanel() {
   const state = liveLastSession?.state || liveLastSnapshot.state || {};
   liveArtifactExplorer.update({run: state.run_id || '', loop: state.loop_count ?? state.loop_index ?? 0,
     includeHistory: true,
+    preferAgentOutputs: !window.AX4LABReplay,
     agent: liveSelectedAgent, inventory: liveRunArtifacts,
     files: window.AtrArtifactExplorer.mergeReferences(liveRunArtifacts, planningMessagesCache),
     label: id => LIVE_AGENTS.find(agent => agent.id === id)?.label || id,
@@ -17538,7 +17960,12 @@ function eventTimelineKind(event) {
   const type = String(event.event_type || event.type || "").toLowerCase();
   const level = String(event.level || event.severity || "").toLowerCase();
   const msg = String(event.message || "").toLowerCase();
-  if (type === "workcell.held" && (eventPayload(event).status || event.status) === "blocked") return "error";
+  const payload = eventPayload(event);
+  const record = payload.hardware_alert || payload.incident_record;
+  if (type === "workcell.held" && (payload.status || event.status) === "blocked") return "error";
+  if (/^(critical|fatal|blocking|error)$/.test(level) || /^(critical|fatal|blocking|error)$/i.test(record?.severity)
+      || record?.blocks_workflow === true || ["block","safe_stop"].includes(payload.guardian_gate?.decision)) return "error";
+  if (record && /^(warning|warn)$/i.test(record.severity)) return "warning";
   if (eventRequiresOperatorInput(event)) return "warning";
   if (level.includes("error") || type.includes("error") || type.includes("failed") || msg.includes("failed")) return "error";
   if (level.includes("warn") || type.includes("warning") || type.includes("approval")) return "warning";
@@ -17585,6 +18012,21 @@ function renderTimelinePanels() {
     const html = stripItems || "<p class='hint live-dock-empty'>No events in this session.</p>";
     if (liveTimelineStrip.innerHTML !== html) liveTimelineStrip.innerHTML = html;
   }
+  const views = globalThis.AX4LABLiveViews;
+  if (liveTimelineDetailPanel && views && !globalThis.AX4LABReplay) {
+    if (liveCurrentView !== "timeline") return;
+    const project = event => event && views.row(event, eventStableKey(event), agentIdFromEvent(event),
+      liveAgentLabel(agentIdFromEvent(event)), eventTimelineKind(event), eventPayload(event));
+    return views.timeline(liveTimelineDetailPanel, {
+      state: liveLastSession?.state || liveLastSnapshot?.state || {},
+      events:events.slice().reverse().map(project), focus:project(selectedTimelineEvent()), filter:liveTimelineFilter,
+      select(key, agent) {
+        selectTimelineEventByKey(key, agent);
+        setLiveView("backend");
+        renderLiveRuntime(liveLastSession);
+      }
+    });
+  }
   if (liveTimelineDetailPanel) {
     liveTimelineDetailPanel.innerHTML = `
       <div class="live-timeline-detail">
@@ -17611,6 +18053,7 @@ function isAgentQuestionEvent(event) {
   if (type.includes("approval")) return false;
   const text = `${type} ${event.message || ""} ${payload.question || ""} ${payload.message || ""}`.toLowerCase();
   return type === "agent_question"
+    || payload.planning_message?.requires_response === true
     || type.includes("agent_question")
     || type.includes("user_input")
     || type.includes("clarification")
@@ -17659,23 +18102,44 @@ function isRuntimeFaultEvent(event) {
   if (eventType.startsWith("approval.") || eventType === "approval_requested") return false;
   const payload = eventPayload(event);
   if (payload.requires_human_approval === true || payload.approval_id) return false;
+  if (eventType === "guardian.gate" && payload.guardian_gate?.decision === "require_human_approval"
+      && !payload.blocks_workflow && !payload.hardware_alert && !/^(error|critical)$/i.test(event.level)) return false;
   const kind = eventTimelineKind(event);
-  const text = `${event.event_type || event.type || ""} ${event.message || ""} ${event.status || ""} ${event.level || event.severity || ""} ${payload.device || ""} ${payload.tool || ""} ${payload.failure_code || ""} ${JSON.stringify(payload)}`.toLowerCase();
-  const devicePattern = /guardian|incident|gate|device|printer|slicer|gcode|robot|lerobot|teleop|rollout|camera|vision|utm|bridge|windows|pyautogui|equipment|gpu|llm|stream|sync|sensor|fault|unsafe|failed|error|timeout|connection|disconnect/;
   if (kind === "error") return true;
-  return kind === "warning" && devicePattern.test(text);
+  if (kind !== "warning") return false;
+  if (payload.hardware_alert || payload.incident_record || payload.guardian_gate || payload.blocks_workflow) return true;
+  const text = [eventType,event.message,event.status,event.node_id,payload.device,payload.tool,
+    payload.agent,payload.failure_code,payload.reason_code,payload.message].join(" ").toLowerCase();
+  const devicePattern = /guardian|incident|gate|device|printer|slicer|gcode|robot|lerobot|teleop|rollout|camera|vision|utm|bridge|windows|pyautogui|equipment|gpu|llm|stream|sync|sensor|fault|unsafe|failed|error|timeout|connection|disconnect/;
+  return devicePattern.test(text);
 }
 
-// This projection describes only the current event buffer and transcript page.
-// The run's completion state and a viewer's read flags never close incidents.
+function isGuardianNotice(gate) {
+  if (gate.decision !== "allow_with_warning" || gate.ok_for_next_stage !== true
+      || needsOperatorAction(gate) || gate.ok_for_bo === false) return false;
+  const alarms = gate.alarms;
+  if (alarms != null && (!Array.isArray(alarms) || !alarms.length ||
+      alarms.some(a=>a?.severity !== "warning" || needsOperatorAction(a)))) return false;
+  if (gate.phase === "pre_run" || gate.stage === "runtime" || gate.reason_code === "GRAPH_REVIEW_UNVERIFIED") {
+    return gate.phase === "pre_run" && gate.stage === "runtime" && gate.reason_code === "GRAPH_REVIEW_UNVERIFIED"
+      && Array.isArray(alarms) && alarms.every(a=>a.reason_code === gate.reason_code);
+  }
+  return Boolean(gate.stage && gate.phase);
+}
+
+// This projection describes the current buffer, transcript and session snapshot.
+// Classifying a notice or marking a message read never closes an incident.
 function runtimeWarningSummary() {
+  if (runtimeWarningSummary.frame?.summary) return runtimeWarningSummary.frame.summary;
   const events = liveEventSources();
   const state = liveLastSession?.state || liveLastSnapshot?.state || {};
   const run = state.run_id || "";
   const metadata = state.run_metadata || {};
   const records = value => Array.isArray(value) ? value.filter(Boolean) : [];
   const groups = new Map();
+  const pollGroups = new Map();
   const openIds = new Set();
+  const snapshots = new Map();
   const resolvedAt = new Map();
   const time = value => {
     // Runtime timestamps use microseconds. Date.parse alone drops their final three digits.
@@ -17693,12 +18157,20 @@ function runtimeWarningSummary() {
   const recordState = (key, item) => {
     if (!key || !scoped(item)) return;
     const status = item.lifecycle || item.status;
-    if (openState(status)) openIds.add(key);
+    if (openState(status)) {
+      openIds.add(key);
+      snapshots.set(key,{...snapshots.get(key),...item});
+    }
     if (["resolved", "closed"].includes(status)) close(key, item.resolved_at);
   };
   // Only a matching gate, not the appearance of a later success, can retire an
   // open Guardian incident. The original incident and event log remain intact.
   const gates = new Map();
+  for (const event of events) {
+    if (event.event_type !== "guardian.gate" || !scoped(event)) continue;
+    const gate = eventPayload(event).guardian_gate;
+    if (gate?.gate_id && scoped(gate) && (gate.run_id || event.run_id) === run) gates.set(gate.gate_id,gate);
+  }
   for (const gate of [...records(metadata.guardian_attention_gates), ...records(metadata.guardian_gates)]) {
     if (run && gate.run_id === run && gate.gate_id) gates.set(gate.gate_id, gate);
   }
@@ -17706,12 +18178,7 @@ function runtimeWarningSummary() {
   const recovered = new Map();
   for (const gate of gates.values()) {
     const key = identity("incident", gate.gate_id);
-    if (gate.phase === "pre_run" && gate.stage === "runtime" && gate.decision === "allow_with_warning"
-        && gate.reason_code === "GRAPH_REVIEW_UNVERIFIED" && gate.ok_for_next_stage === true
-        && Array.isArray(gate.alarms) && gate.alarms.length
-        && gate.alarms.every(a => a?.severity === "warning" && a.reason_code === gate.reason_code)) {
-      notices.add(key);
-    }
+    if (isGuardianNotice(gate)) notices.add(key);
     const audit = gate.audit_log || {};
     const next = gates.get(audit.resolved_by);
     if (audit.lifecycle === "resolved" && next && gate.experiment_id && gate.experiment_id === next.experiment_id
@@ -17722,7 +18189,8 @@ function runtimeWarningSummary() {
     }
   }
   const history = new Map();
-  for (const row of records(metadata.incident_records)) {
+  const prior = metadata.attention_history || {};
+  for (const row of [...records(prior.incident_records),...records(metadata.incident_records)]) {
     const key = incidentKey(row);
     const gate = gates.get(row.incident_id);
     if (gate && row.source === "guardian_gate" && row.run_id === run && row.stage === gate.stage
@@ -17731,11 +18199,11 @@ function runtimeWarningSummary() {
         history.set(key, {gate, status:"resolved"});
         continue;
       }
-      if (notices.has(key)) history.set(key, {gate, status:"advisory"});
+      if (notices.has(key) && !needsOperatorAction(row)) history.set(key, {gate, status:"advisory"});
     }
     recordState(key, row);
   }
-  for (const row of records(metadata.hardware_alerts)) recordState(identity("hardware", row.alert_id), row);
+  for (const row of [...records(prior.hardware_alerts),...records(metadata.hardware_alerts)]) recordState(identity("hardware", row.alert_id), row);
   for (const row of records(metadata.hardware_alert_resolutions)) {
     if (row.run_id === run && run) close(identity("hardware", row.alert_id), row.created_at);
   }
@@ -17751,6 +18219,7 @@ function runtimeWarningSummary() {
     message:cell.reason, node_id:cell.stage, status:"blocked", snapshotHold:true,
   }] : events;
   let signals = 0;
+  const noticeKeys = new Set();
   sources.forEach((event, index) => {
     const payload = eventPayload(event);
     const type = event.event_type || event.type || "";
@@ -17764,8 +18233,13 @@ function runtimeWarningSummary() {
       }
       return;
     }
+    const msg = payload.planning_message || payload.latest;
+    if (isSupervisorNotice(msg) && !needsOperatorAction(payload) && !needsOperatorAction(event)
+        && !payload.incident_record && !isAgentQuestionEvent(event)) {
+      noticeKeys.add(eventStableKey(event));
+      return;
+    }
     if (!isRuntimeFaultEvent(event)) return;
-    signals++;
     const alert = payload.hardware_alert || {};
     const incident = payload.incident_record || {};
     const printer = payload.monitor_snapshot?.selected_printer || {};
@@ -17783,6 +18257,7 @@ function runtimeWarningSummary() {
     const group = printerPoll
       ? JSON.stringify(["poll", origin, payload.tool, alert.device_id, printer.profile_id, printer.name, alert.failure_code, alert.severity])
       : id || "event:" + index;
+    if (printerPoll && id) pollGroups.set(id,group);
     if (!groups.has(group)) groups.set(group, []);
     const status = alert.lifecycle || alert.status || incident.status || payload.status;
     const linked = gate || (type === "incident.recorded" && incident.source === "guardian_gate" && incident.incident_id);
@@ -17791,12 +18266,20 @@ function runtimeWarningSummary() {
     const proof = match && ["experiment_id","loop_id","stage","phase","decision","reason_code"].every(
       key => source[key] == null || source[key] === match[key]) ? match : null;
     const advisory = proof && notices.has(id) && eventTimelineKind(event) === "warning"
-      && !payload.blocks_workflow && !eventRequiresOperatorInput(event) && status !== "blocked";
+      && !needsOperatorAction(source) && !needsOperatorAction(payload) && !needsOperatorAction(event)
+      && !needsOperatorAction(snapshots.get(id)) && !eventRequiresOperatorInput(event);
     const recoveredAt = proof && time(stamp) >= time(proof.created_at) ? recovered.get(id) : undefined;
     groups.get(group).push({event, id, index, at:time(stamp), open:openState(status) || holdEvent(event),
       advisory, recoveredAt, reason:proof?.reason_code});
   });
 
+  // A poll and its incident receipt use different event types. Only fold
+  // them when the receipt refers to the same hardware alert in this run.
+  for (const [id,poll] of pollGroups) {
+    if (!groups.has(id)) continue;
+    groups.get(poll).push(...groups.get(id));
+    groups.delete(id);
+  }
   const recent = (a, b) => (Number.isFinite(b.at) ? b.at : -Infinity) -
     (Number.isFinite(a.at) ? a.at : -Infinity) || b.index - a.index;
   const represented = new Set();
@@ -17809,16 +18292,22 @@ function runtimeWarningSummary() {
         || !(item.recoveredAt > item.at || resolvedAt.get(item.id) > item.at);
     });
     // A newer, still active occurrence must remain visible even if an older one was resolved.
-    const primary = (active.length ? active : entries).sort(recent)[0];
+    const primary = (active.length ? active : entries).sort((a,b)=>
+      Number(eventTimelineKind(b.event)==="error")-Number(eventTimelineKind(a.event)==="error") || recent(a,b))[0];
     const status = !active.length ? "resolved" : active.every(item => item.advisory) ? "advisory" :
       active.some(item => item.open || openIds.has(item.id)) ? "open" : "unconfirmed";
+    if (status === "advisory") {
+      for (const item of active) noticeKeys.add(eventStableKey(item.event));
+    } else signals += entries.length;
     grouped.push({...primary, status, copies:entries.length});
   }
   const unresolved = [], resolved = [], unread = [], read = [], advisories = [];
   let open = 0;
   const priority = item => (holdEvent(item.event) ? 1 : 0);
   for (const issue of grouped.sort((a, b) => priority(b) - priority(a) || recent(a,b))) {
-    const event = {...issue.event, warningStatus:issue.status, warningEvents:issue.copies, warningReason:issue.reason};
+    const detail = snapshots.get(issue.id);
+    const event = {...issue.event, warningStatus:issue.status, warningEvents:Math.max(issue.copies,Number(detail?.repeat_count)||0),
+      warningReason:issue.reason || detail?.failure_code || detail?.reason_code, warningDetail:detail};
     if (issue.status === "resolved") {
       resolved.push(event);
       continue;
@@ -17839,8 +18328,24 @@ function runtimeWarningSummary() {
       message:gate.reason_code, warningReason:gate.reason_code,
     });
   }
-  const outsideOpen = [...openIds].filter(id => !represented.has(id)).length;
-  return {signals, window:events.length, open, unknown:unresolved.length - open, unresolved, resolved, read, unread, outsideOpen, advisories};
+  // Out-of-window records are inspectable, but have no event to acknowledge or jump to.
+  const outside = [];
+  for (const [id,record] of snapshots) {
+    if (represented.has(id)) continue;
+    const hardware = Boolean(record.alert_id);
+    outside.push({event_id:"snapshot:"+id, run_id:run, snapshotOnly:true, warningStatus:"open",
+      warningEvents:record.repeat_count, warningDetail:record,
+      event_type:hardware ? "hardware.alert" : "incident.recorded",
+      ts:record.last_seen_at || record.created_at, level:record.severity || "warning",
+      node_id:record.stage || record.device_class || record.source || "guardian",
+      message:record.message || record.summary || record.failure_code || record.reason_code || record.alert_id || record.incident_id,
+      payload:hardware ? {hardware_alert:record} : {incident_record:record}});
+  }
+  outside.sort((a,b)=>time(b.ts)-time(a.ts));
+  const summary = {signals, window:events.length, open, unknown:unresolved.length - open, unresolved, resolved, read, unread,
+    outside, outsideOpen:outside.length, advisories, noticeKeys};
+  if (runtimeWarningSummary.frame) runtimeWarningSummary.frame.summary = summary;
+  return summary;
 }
 
 function liveFaultEvents(limit = Infinity) {
@@ -17853,7 +18358,9 @@ function pendingRuntimeFaults() {
 
 function faultText(event) {
   const payload = eventPayload(event);
-  const code = payload.failure_code || payload.code || payload.error_code || payload.reason_code || event.warningReason || "";
+  const record = payload.hardware_alert || payload.incident_record || {};
+  const code = payload.failure_code || payload.code || payload.error_code || payload.reason_code ||
+    record.failure_code || record.reason_code || event.warningReason || "";
   const message = payload.message || event.message || event.status || "Runtime fault requires operator review.";
   return compactText(`${code && !String(message).includes(code) ? `${code}: ` : ""}${message}`, 180);
 }
@@ -17889,17 +18396,23 @@ function renderFaultCard(event) {
   const payload = eventPayload(event);
   const agentId = agentIdFromEvent(event);
   const kind = eventTimelineKind(event);
-  const title = payload.title || `${liveAgentLabel(agentId)} ${kind === "error" ? "Error" : "Warning"}`;
-  const status = event.warningStatus === "open" ? "Open" : "Resolution unconfirmed";
+  const agent = liveAgentLabel(agentId).replace(/ (?:Supervisor |Agent )?Module$/,"").replace(/ Agent$/,"");
+  const title = payload.title || `${agent} ${kind === "error" ? "Error" : "Warning"}`;
+  const status = event.warningStatus === "open" ? "Open" : event.warningStatus === "resolved" ? "Resolved" : "Resolution unconfirmed";
+  const record = event.warningDetail || payload.hardware_alert || payload.incident_record || {};
+  const context = [formatTime(event.ts || event.timestamp), record.device_id || record.stage || agentId,
+    record.loop_id != null ? "Cycle "+record.loop_id : "", record.alert_id || record.incident_id || event.event_type || event.type,
+    event.snapshotOnly ? "Session record" : ""].filter(Boolean).join(" · ");
   const sources = event.warningEvents > 1 ? ` · ${event.warningEvents} events` : "";
   return `
-    <article class="live-approval-card live-fault-card severity-${escapeHtml(kind)}" data-fault-key="${escapeHtml(key)}">
+    <article class="live-approval-card live-fault-card severity-${escapeHtml(kind)}" data-alarm-status="${escapeHtml(event.warningStatus || "unconfirmed")}" data-fault-key="${escapeHtml(key)}">
       <strong>${escapeHtml(title)} · ${status}${sources}</strong>
       <p>${escapeHtml(faultText(event))}</p>
-      <small>${escapeHtml(formatTime(event.ts || event.timestamp))} · ${escapeHtml(agentId)} · ${escapeHtml(event.event_type || event.type || "event")}</small>
-      ${event.snapshotHold ? "" : `<div class="button-row live-fault-actions">
+      <small>${escapeHtml(context)}</small>
+      ${record.corrective_action && typeof record.corrective_action === "string" ? `<p>${escapeHtml(record.corrective_action)}</p>` : ""}
+      ${event.snapshotHold || event.snapshotOnly || event.warningStatus === "resolved" ? "" : `<div class="button-row live-fault-actions">
         <button class="btn live-fault-action" data-fault-key="${escapeHtml(key)}" data-fault-action="backend" title="Open backend trace for this fault" aria-label="Open backend trace for this fault"><span class="live-card-action-icon" aria-hidden="true">{}</span><span class="live-card-action-label">Open Backend</span></button>
-        <button class="btn live-fault-action" data-fault-key="${escapeHtml(key)}" data-fault-action="read" title="Mark this fault as read" aria-label="Mark this fault as read"><span class="live-card-action-icon" aria-hidden="true">✓</span><span class="live-card-action-label">Mark Read</span></button>
+        ${liveReadFaultKeys[key] ? "<small>Read</small>" : `<button class="btn live-fault-action" data-fault-key="${escapeHtml(key)}" data-fault-action="read" title="Mark this fault as read" aria-label="Mark this fault as read"><span class="live-card-action-icon" aria-hidden="true">✓</span><span class="live-card-action-label">Mark Read</span></button>`}
       </div>`}
     </article>
   `;
@@ -17907,16 +18420,12 @@ function renderFaultCard(event) {
 
 function updateLiveFaultChip() {
   const summary = runtimeWarningSummary();
-  const faults = summary.unresolved;
+  const faults = [...summary.unresolved, ...summary.outside];
   const scope = `Recent window: ${summary.window} entries · ${summary.signals} events flagged · ${summary.open} open · ${summary.unknown} unconfirmed · ${summary.unread.length} unread · ${summary.resolved.length} resolved · ${summary.outsideOpen} open outside this window`;
   if (!faults.length) {
     if (liveSyncState === "error" || liveSyncState === "idle" || (liveSyncState === "refreshing" && liveSyncFailureCount)) {
       const tone = typeof window !== "undefined" && window.AX4LABLiveFrame ? "unavailable" : "warning";
       setRuntimeChip(liveFaultChip, "Unknown", tone, "Waiting for current runtime evidence");
-      return;
-    }
-    if (summary.outsideOpen) {
-      setRuntimeChip(liveFaultChip, `${summary.outsideOpen} open`, "warning", scope);
       return;
     }
     setRuntimeChip(liveFaultChip, summary.resolved.length ? `${summary.resolved.length} resolved` : "None seen", "idle", scope);
@@ -17952,8 +18461,26 @@ function handleFaultAction(action, key) {
   }
 }
 
+function reviewApprovals() {
+  // Presentation only. Keep the existing approval endpoint as the sole action source.
+  const state = liveLastSession?.state || liveLastSnapshot?.state || {};
+  const active = item=>item && (!item.run_id || !state.run_id || item.run_id===state.run_id);
+  const seen = new Set();
+  const unique = items=>items.filter(active).filter(item=>{
+    if (!item.approval_id) return true;
+    if (seen.has(item.approval_id)) return false;
+    seen.add(item.approval_id);
+    return true;
+  });
+  const resolved = unique(liveApprovals.resolved || []);
+  for (const row of Object.values(state.run_metadata?.runtime_approvals || {})) {
+    if (active(row) && row.approval_id && /^(approved|resolved|rejected|denied|cancelled|canceled)$/i.test(row.status)) seen.add(row.approval_id);
+  }
+  return {resolved,pending:unique(liveApprovals.pending || [])};
+}
+
 function liveAttentionCounts() {
-  const approvals = (liveApprovals.pending || []).length;
+  const approvals = (typeof reviewApprovals === "function" ? reviewApprovals().pending : liveApprovals.pending || []).length;
   const questions = pendingAgentQuestions().length;
   const unread = pendingRuntimeFaults();
   const faults = unread.length;
@@ -18074,6 +18601,22 @@ function catalogSeriesHtml(series) {
     <small>Fixed designs · repeated entries are separate specimens</small></details>`;
 }
 
+function workcellScheduleSummary(options, count, width) {
+  const capacity = Number(options.max_parallel);
+  if (!Number.isInteger(count) || count < 1 || count > options.max_specimens || count < width)
+    return "Choose " + (width > 1 ? width : 1) + "–" + options.max_specimens + " specimens.";
+  const parts = [];
+  const initial = Math.min(count, Number(options.initial_design_size));
+  if (initial > 0) {
+    parts.push(initial + " LHS");
+    if (initial < count) parts.push((count - initial) + " BO");
+  }
+  parts.push(width > 1 ? "Up to " + width + " printers" : "1 printer");
+  if (width === 1 && capacity > 1 && count > 1) parts.push("2 available");
+  if (options.missing_stages?.length) parts.push("Series needs " + options.missing_stages.join(", "));
+  return parts.join(" · ");
+}
+
 function mountWorkcellReview(content, pendingId) {
   const panel = document.createElement("section");
   panel.innerHTML = '<button type="button" class="btn" id="workcell-review-open">Review workcell</button> <small role="status"></small><div></div>';
@@ -18113,9 +18656,14 @@ function mountWorkcellReview(content, pendingId) {
       const trialRange = Number(trial.load_range_kgf);
       const reviewedCount = data.specimen_series?.items?.length || Number(requested.specimens) || 0;
       const reviewedWidth = Number(requested.parallel_printers) || 0;
-      if ((reviewedWidth && new Set(data.routes.map(r=>r.station)).size < reviewedWidth)
-          || (reviewedCount > 1 && !data.removal)) {
-        status.textContent = "The reviewed schedule needs more available pickup routes or a collection task. Check the workcell or revise the plan in Chat.";
+      const limits = data.schedule_options || {
+        max_specimens: data.removal && !data.existing_specimen ? 100 : 1,
+        max_parallel: new Set((data.routes || []).map(r => r.station)).size
+      };
+      if (data.task && (reviewedWidth > limits.max_parallel || reviewedCount > limits.max_specimens)) {
+        status.textContent = limits.missing_stages?.length
+          ? "Series needs " + limits.missing_stages.join(", ") + ". Review the applied graph."
+          : "This schedule needs more independent printers or a collection task. Check the workcell or revise the plan in Chat.";
         return;
       }
       form.innerHTML = `<h3>${escapeHtml(data.utm || "RS transfer")} · ${dim.join(" × ")} mm</h3>
@@ -18124,11 +18672,12 @@ function mountWorkcellReview(content, pendingId) {
         ${data.task ? `<dl>
           ${data.existing_specimen ? "<dt>Existing specimen</dt><dd>Stage before start · No access during cycle · Lower bed → wrist observation</dd>" : ""}
           ${data.printer_motion?.message ? `<dt>Printer</dt><dd>${escapeHtml(data.printer_motion.message)}</dd>` : ""}
-          <dt>Specimens</dt><dd><input aria-label="Specimens" name="specimens" type="number" min="${reviewedWidth || 1}" max="${data.removal && !data.existing_specimen ? 100 : 1}" value="${reviewedCount || (reviewedWidth > 1 ? "" : 1)}" ${reviewedCount ? "readonly" : ""} required></dd>
+          <dt>Specimens</dt><dd><input aria-label="Specimens" name="specimens" type="number" min="${reviewedWidth || 1}" max="${limits.max_specimens}" value="${reviewedCount || (reviewedWidth > 1 ? "" : 1)}" ${reviewedCount ? "readonly" : ""} required></dd>
           <dt>Parallel printers</dt><dd><select aria-label="Parallel printers" name="parallel"><option>${reviewedWidth || 1}</option></select></dd>
           <dt>First pickup</dt><dd><select aria-label="First pickup" name="station">${data.routes.map(r =>
             `<option value="${escapeHtml(r.station)}">${escapeHtml(r.station)} · ${escapeHtml(printerName(r))}</option>`).join("")}</select></dd>
           <dt>Net mass</dt><dd>CAS · ${escapeHtml(data.cas_scale.profile_id)}</dd></dl>
+          <p data-schedule-summary aria-live="polite"></p>
           <button type="button" class="btn" data-plan>Suggest with ORC</button>
           ${paired ? "<p>Select 2 to use both printers. Each bed lowers for its own pickup. Weighing and UTM testing stay sequential.</p>" : ""}
           <p>${data.routes.map(r => escapeHtml(r.task.task_id) + " v" + Number(r.task.revision) + " · " + escapeHtml(r.camera)).join("<br>")}</p>
@@ -18178,7 +18727,19 @@ function mountWorkcellReview(content, pendingId) {
           form.querySelector("[data-clearance]").textContent = workcellClearanceWarning(data,fields.removal.checked);
         };
         const plan = form.querySelector("[data-plan]");
+        const submit = form.querySelector('[type="submit"]');
+        const summary = form.querySelector("[data-schedule-summary]");
+        let proposal;
+        function cancelProposal() {
+          if (!proposal) return;
+          proposal.abort();
+          proposal = null;
+          plan.disabled = submit.disabled = false;
+          status.textContent = "Changes not confirmed";
+        }
         function reflectPrinterChoice(reset = true) {
+          summary.textContent = workcellScheduleSummary(limits, reviewedCount || fields.specimens.valueAsNumber,
+            Number(fields.parallel.value));
           if (!paired) return;
           const both = fields.parallel.value === "2";
           const primary = data.support_free_pickup.station;
@@ -18191,12 +18752,17 @@ function mountWorkcellReview(content, pendingId) {
           if (reset && fields.support_free_pickup) fields.support_free_pickup.checked = false;
         }
         if (reviewedWidth) fields.parallel.value = String(reviewedWidth);
-        fields.parallel.onchange = () => reflectPrinterChoice();
+        fields.station.onchange = cancelProposal;
+        fields.parallel.onchange = () => {
+          cancelProposal();
+          reflectPrinterChoice();
+        };
         reflectPrinterChoice(false);
         fields.specimens.oninput = () => {
+          cancelProposal();
           const count = reviewedCount || fields.specimens.valueAsNumber;
           if (fields.removal) fields.removal.required = data.existing_specimen || !!data.support_free_pickup || count > 1;
-          const multi = count > 1 && new Set(data.routes.map(r => r.station)).size > 1;
+          const multi = count > 1 && limits.max_parallel > 1;
           if (!reviewedWidth && multi && fields.parallel.length === 1) fields.parallel.add(new Option("2","2"));
           if (!multi) fields.parallel.length = 1;
           reflectPrinterChoice();
@@ -18220,24 +18786,31 @@ function mountWorkcellReview(content, pendingId) {
           if (!fields.specimens.reportValidity()) return;
           const specimens = fields.specimens.valueAsNumber;
           status.textContent = "ORC is comparing pickup routes…";
-          plan.disabled = true;
-          const submit = form.querySelector('[type="submit"]');
-          submit.disabled = true;
+          const controller = new AbortController();
+          proposal = controller;
+          plan.disabled = submit.disabled = true;
           try {
-            const choice = await request(path + "/proposal", {method:"POST", headers:{"Content-Type":"application/json"},
+            const choice = await request(path + "/proposal", {method:"POST", signal:controller.signal, headers:{"Content-Type":"application/json"},
               body:JSON.stringify({pending_id:pendingId, revision:data.revision, specimens})});
-            if (!form.isConnected || fields.specimens.valueAsNumber !== specimens) return;
+            if (!form.isConnected || proposal !== controller || fields.specimens.valueAsNumber !== specimens) return;
             if (reviewedWidth && choice.parallel_printers !== reviewedWidth) throw new Error("Refresh the reviewed schedule.");
             fields.parallel.value = String(choice.parallel_printers);
             fields.station.value = choice.first_station;
             reflectPrinterChoice();
             status.textContent = "ORC suggestion · review before confirming";
-          } catch (e) { if (form.isConnected) status.textContent = e.message; }
-          finally { plan.disabled = submit.disabled = false; }
+          } catch (e) {
+            if (form.isConnected && proposal === controller) status.textContent = e.message;
+          } finally {
+            if (proposal === controller) {
+              proposal = null;
+              plan.disabled = submit.disabled = false;
+            }
+          }
         };
       }
       form.onsubmit = async event => {
         event.preventDefault();
+        if (open.disabled || form.querySelector('[type="submit"]').disabled) return;
         const values = new FormData(form);
         const command = {pending_id:pendingId, revision:data.revision, confirmed:true, transfer_fit_confirmed:values.has("fit")};
         if (data.support_free_pickup) command.support_free_pickup_confirmed = values.has("support_free_pickup");
@@ -18379,12 +18952,13 @@ function renderResearchReview(state) {
 function renderAttentionReportPage(session = liveLastSession) {
   const state = (session && session.state) || {};
   const runId = state.run_id || "";
-  const pending = liveApprovals.pending || [];
+  const approvals = typeof reviewApprovals === "function" ? reviewApprovals() : liveApprovals;
+  const pending = approvals.pending || [];
   const questions = pendingAgentQuestions();
   const summary = runtimeWarningSummary();
   const faults = summary.unread.slice(0, 8);
   const counts = liveAttentionCounts();
-  const resolved = (liveApprovals.resolved || []).slice(-6).reverse();
+  const resolved = (approvals.resolved || []).slice(-6).reverse();
   const empty = !counts.total;
   const headline = [counts.approvals && `${counts.approvals} approvals`, counts.questions && `${counts.questions} questions`,
     counts.faults && `${counts.faults} unread alerts`].filter(Boolean).join(" · ");
@@ -18394,6 +18968,25 @@ function renderAttentionReportPage(session = liveLastSession) {
   const details = `<p class="hint">${escapeHtml(scope)}</p>${outside}
     <p class="hint">Showing ${faults.length} of ${counts.faults} unread · ${summary.read.length} read. Mark Read only updates your view.</p>`;
   const resolvedItems = resolved.map((item) => `${item.approval_id || "approval"} · ${item.decision || item.status || "resolved"}`);
+  const graphNotices = summary.advisories.filter(e=>e.warningReason==="GRAPH_REVIEW_UNVERIFIED");
+  const notices = graphNotices.length ? `<details class="runtime-card-wide live-attention-advisories">
+          <summary>Graph review notices · ${graphNotices.length}</summary>
+          <p class="hint">GRAPH_REVIEW_UNVERIFIED · No matching graph check was recorded. Guardian allowed these checks to proceed.</p>
+          ${renderReportList(graphNotices.map(e => formatTime(e.ts || e.timestamp)), "", 0)}
+        </details>` : "";
+  if (typeof window !== "undefined" && window.AX4LABLiveViews?.attention) {
+    const queue = (title, content) => renderDashboardCard(title, content, {span:12, variant:"controls"});
+    const entries = [];
+    decisionRegisterCounts({state,events:liveEventSources()},entries);
+    return window.AX4LABLiveViews.attention({
+      counts, summary, scope, notices, entries, run:runId,
+      kind:eventTimelineKind, faultCard:renderFaultCard,
+      approvals:pending.length ? queue("Pending approvals",pending.map(item=>renderAttentionApprovalCard(item,runId)).join("")) : "",
+      questions:questions.length ? queue("Agent questions",questions.map(renderQuestionCard).join("")) : "",
+      read:renderReportList(summary.read.map(history),"",0),
+      recent:{count:resolvedItems.length,body:renderReportList(resolvedItems,"")},
+    });
+  }
   return `
     <div class="live-report-page live-attention-report-page">
       <div class="live-report-head live-attention-report-head">
@@ -18416,11 +19009,7 @@ function renderAttentionReportPage(session = liveLastSession) {
         ${pending.length ? renderReportSection("Pending Approvals", pending.map((item) => renderAttentionApprovalCard(item, runId)).join(""), { wide: true }) : ""}
         ${questions.length ? renderReportSection("Agent Questions", questions.map(renderQuestionCard).join(""), { wide: true }) : ""}
         ${renderReportSection("Runtime Faults / Warnings", details + faults.map(renderFaultCard).join(""), { wide: true })}
-        ${summary.advisories.length ? `<details class="runtime-card-wide live-attention-advisories">
-          <summary>Graph review notices · ${summary.advisories.length}</summary>
-          <p class="hint">GRAPH_REVIEW_UNVERIFIED · No matching graph check was recorded. Guardian allowed these checks to proceed.</p>
-          ${renderReportList(summary.advisories.map(e => formatTime(e.ts || e.timestamp)), "", 0)}
-        </details>` : ""}
+        ${notices}
         ${summary.read.length ? renderReportSection("Read · no resolution recorded", renderReportList(summary.read.map(history), "", 0), {wide:true}) : ""}
         ${summary.resolved.length ? renderReportSection("Resolved warnings and errors", renderReportList(summary.resolved.map(history), "", 0), {wide:true}) : ""}
         ${renderReportSection("Resolved approvals", renderReportList(resolvedItems, "No resolved approvals recorded yet."), { wide: true })}
@@ -19184,7 +19773,8 @@ function liveDockSummary(session = liveLastSession) {
   const terminal = /^(complete|completed|done|error|failed|stopped|safe_stop|emergency_stopped)$/.test(stage);
   const idle = stage === "idle" && !running;
   const pending = session?.pending || session?.pending_request || state.pending_request;
-  const attention = (Array.isArray(liveApprovals.pending) ? liveApprovals.pending.length : 0) + (pending ? 1 : 0);
+  const approvals = typeof reviewApprovals === "function" ? reviewApprovals().pending : liveApprovals.pending || [];
+  const attention = approvals.length + (pending && !approvals.some(row=>row.approval_id && row.approval_id===pending.approval_id) ? 1 : 0);
   const paused = Boolean(state.is_paused || snapshot.is_paused);
   const activity = globalThis.AX4LABLiveCards?.activity?.(session);
   const phase = terminal ? stage.replaceAll("_", " ") : paused ? "Paused" : pending ? "Waiting"
@@ -19208,7 +19798,7 @@ function liveDockSummary(session = liveLastSession) {
       if (successor && successor !== stage) nextStage = successor;
     }
   }
-  return {phase, current, next: nextStage ? liveAgentLabel(agentIdFromStage(nextStage)) || nextStage : "Not scheduled", attention};
+  return {phase, current, nextStage, next: nextStage ? liveAgentLabel(agentIdFromStage(nextStage)) || nextStage : "Not scheduled", attention};
 }
 
 function renderLiveMissionProgressSlim(session = liveLastSession) {
@@ -19223,7 +19813,20 @@ function renderLiveMissionProgressSlim(session = liveLastSession) {
 
 function renderLiveRuntime(session) {
   if (!session) return;
+  // Only share the projection within this synchronous render. A new poll, read
+  // marker or run always recomputes from the current snapshot.
+  const previous = runtimeWarningSummary.frame;
+  runtimeWarningSummary.frame = {};
+  try {
+    renderLiveRuntimeFrame(session);
+  } finally {
+    runtimeWarningSummary.frame = previous;
+  }
+}
+
+function renderLiveRuntimeFrame(session) {
   syncLiveRuntimeClock(session);
+  window.LiveConversation?.inventory?.(session.state?.run_id, liveRunArtifacts);
   if (liveSelectedAgent !== "specimen") stopSpecimenVideoPlayback("agent_page_change", { render: false });
   const snapshot = liveLastSnapshot || {};
   const state = session.state || snapshot.state || {};
@@ -19232,7 +19835,7 @@ function renderLiveRuntime(session) {
   const pickupStep = globalThis.AX4LABLiveCards?.workcellStage?.(state);
   if (pickupStep) setCompactTextWithTitle(liveActiveAgentChip, pickupStep, pickupStep);
   else setCompactTextWithTitle(liveActiveAgentChip, `A:${liveAgentShort(activeAgent)}`, `Active agent: ${liveAgentLabel(activeAgent)}`);
-  const viewLabel = liveCurrentView === "backend"
+  const viewLabel = liveCurrentView === "virtual_lab" ? "Virtual Lab" : liveCurrentView === "backend"
     ? "Backend"
     : liveCurrentView === "report"
       ? "Report"
@@ -19240,6 +19843,7 @@ function renderLiveRuntime(session) {
   if (liveCenterTitle) liveCenterTitle.textContent = liveCurrentView === "report" && liveReportPage === "attention" ? "Operator Attention · Report" : `${liveAgentLabel(liveSelectedAgent)} · ${viewLabel}`;
   applyLiveAgentLayoutMode();
   renderAgentBinder(session);
+  window.AX4LABLiveFrame?.view?.(liveSelectedAgent, viewLabel, liveReportPage);
   renderApprovalPanel(session);
   renderDeviceStrip(session);
   renderTimelinePanels();
@@ -19252,7 +19856,7 @@ function renderLiveRuntime(session) {
   renderLiveFocusStrip();
   updateLiveTokenChip(session);
   setLiveBottomCollapsed(liveBottomCollapsed, { persist: false });
-  setLiveChatCollapsed(liveChatCollapsed, { persist: false, resetUnread: false });
+  if (!window.LiveConversation?.unified) setLiveChatCollapsed(liveChatCollapsed, { persist: false, resetUnread: false });
   setLiveView(liveCurrentView, { render: false });
   renderActiveLiveCenterPanel(session);
   setLiveQuickActionBusy(liveQuickActionBusy);
@@ -19974,7 +20578,7 @@ function schedulePlanningRefresh() {
   }, 300);
 }
 
-async function sendPlanningMessage(message, fromComposer = false) {
+async function sendPlanningMessage(message, fromComposer = false, suppliedFile) {
   const clean = String(message || "").trim();
   if (!clean) return;
   if (planningMessageSubmitInFlight) {
@@ -19982,7 +20586,7 @@ async function sendPlanningMessage(message, fromComposer = false) {
     return;
   }
   const queueOnly = Boolean(liveBackendPlanningBusy || planningThinkingCount > 0 || liveQuickActionBusy);
-  const attachment = fromComposer ? window.LiveChatAttachment?.capture() : null;
+  const attachment = fromComposer ? suppliedFile ?? window.LiveChatAttachment?.capture() : null;
   if (fromComposer && !attachment && window.ResearchSetups?.matches(clean)) {
     if (await window.ResearchSetups.command(clean) && planningMessageInput?.value.trim() === clean) {
       planningMessageInput.value = "";
@@ -20033,7 +20637,10 @@ async function sendPlanningMessage(message, fromComposer = false) {
     const experiment = planningExperiment();
     if (experiment && !attachment) body.experiment = experiment;
     attachment?.sending?.();
-    const res = await fetch("/api/planning/message", {
+    const directStop = /^(?:stop|정지|emergency stop|긴급정지|긴급 정지)$/i.test(clean);
+    const res = window.LiveConversation?.planning && !directStop
+      ? await window.LiveConversation.planning("orc", body)
+      : await fetch("/api/planning/message", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
@@ -20297,7 +20904,8 @@ function releasePlanningEventStream() {
 function syncPlanningStreamVisibility() {
   if (window.AX4LABReplay) return;
   if (!document.hidden) connectPlanningEventStream();
-  else if (liveLastSession?.is_running === false && liveLastSession.state?.stage === "idle") {
+  else if (!liveLastSession || (liveLastSession.is_running === false &&
+           ["idle", "complete"].includes(liveLastSession.state?.stage))) {
     // Keep a socket free for state reads during a long route POST. onopen
     // resynchronizes from the current session, never by resending the request.
     releasePlanningEventStream();
@@ -20316,6 +20924,8 @@ function connectPlanningEventStream() {
   source.onopen = () => {
     if (source !== planningStream) return;
     markLiveStreamState("live");
+    window.LiveConversation?.wake?.();
+    window.LiveConversation?.reconnectRun?.();
     // Fetch only the canonical planning snapshot on (re)connect, including when
     // ordinary completed-run polling is frozen. Never reconnect by replaying an action.
     refreshPlanningState({background: true, reconnect: true}).then(async () => {
@@ -20330,6 +20940,11 @@ function connectPlanningEventStream() {
       const eventType = String(data.event_type || data.type || "");
       const eventTime = data.ts || data.timestamp || new Date().toISOString();
       markLiveStreamState("live", eventTime);
+      if (eventType.startsWith("execution.task.")) window.LiveConversation?.runTask?.(data);
+      if (eventType === "conversation.updated") {
+        window.LiveConversation?.wake?.();
+        return;
+      }
       if (eventType === "route_design_progress") {
         const {status, session_id, build} = data.payload || {};
         const projection = acceptedRouteSession;
@@ -20594,6 +21209,7 @@ if (liveAgentBinderList) {
       liveReportPage = "attention";
       setLiveView("report");
       renderLiveRuntime(liveLastSession);
+      if (liveReportPanel) liveReportPanel.scrollTop = 0;
       return;
     }
     const button = event.target.closest("[data-agent-id]");
@@ -20601,13 +21217,13 @@ if (liveAgentBinderList) {
     liveSelectedAgent = button.dataset.agentId || "orchestrator";
     liveReportPage = "agent";
     // Only explicit report navigation changes the default dock. Polls preserve a chat opened by the operator.
-    if (window.LiveConversation && !event.ctrlKey && !event.metaKey) {
+    if (window.LiveConversation && !window.LiveConversation.unified && !event.ctrlKey && !event.metaKey) {
       setLiveChatCollapsed(liveSelectedAgent === "orchestrator", {persist:false, resetUnread:false});
     }
     invalidateLiveCenterRender("report");
     requestLiveGraphFocusForAgent(liveSelectedAgent);
     markLiveAgentRead(liveSelectedAgent, liveLastSession);
-    setLiveChatTargetMode(liveChatTargetForAgent(liveSelectedAgent));
+    if (!window.LiveConversation?.unified) setLiveChatTargetMode(liveChatTargetForAgent(liveSelectedAgent));
     if (event.ctrlKey || event.metaKey) {
       event.preventDefault();
       pinAgentReportFromBinder(liveSelectedAgent).catch((err) => {
@@ -20642,7 +21258,7 @@ if (liveAgentBinderList) {
     invalidateLiveCenterRender("report");
     requestLiveGraphFocusForAgent(liveSelectedAgent);
     markLiveAgentRead(liveSelectedAgent, liveLastSession);
-    setLiveChatTargetMode(liveChatTargetForAgent(liveSelectedAgent));
+    if (!window.LiveConversation?.unified) setLiveChatTargetMode(liveChatTargetForAgent(liveSelectedAgent));
     setLiveView("backend");
     renderLiveRuntime(liveLastSession);
   });
@@ -20691,6 +21307,109 @@ if (btnLiveChatRestore) {
     setLiveChatCollapsed(false);
   });
 }
+
+document.getElementById("live-tool-catalog")?.addEventListener("click", async () => {
+  const dialog = document.getElementById("live-tool-dialog");
+  const [search, summary, list] = ["input", "[role=status]", "ul"].map(q => dialog.querySelector(q));
+  dialog.showModal();
+  search.focus();
+  summary.textContent = "Loading tools…";
+  list.replaceChildren();
+  const read = async url => {
+    const response = await fetch(url);
+    return response.ok ? await response.json() : null;
+  };
+  const [archive, registered] = await Promise.all([
+    read("/api/workbench/recorded/catalog").catch(() => null),
+    read("/api/workbench/catalog").catch(() => null)
+  ]);
+  const tabs = dialog.querySelector(".catalog-tabs");
+  const csv = dialog.querySelector("a[download]");
+  const operations = registered?.operations || [];
+  const categories = {
+    Registered:operations.filter(t=>t.registered !== false),
+    Declared:operations.filter(t=>t.declared_by?.length),
+    "Registry only":operations.filter(t=>t.registered !== false && !t.declared_by?.length),
+    "Role action":registered?.actions || [],
+    MCP:archive?.tools || []
+  };
+  let source = operations.length ? "Registered" : categories.MCP.length ? "MCP" : "Role action";
+  if (!tabs) {
+    categories.All = [...operations,...categories["Role action"],...categories.MCP];
+    source = "All";
+  }
+  const describe = t => categories.MCP.includes(t) ? [t.owner,"MCP","Recorded",t.version].filter(Boolean).join(" · ")
+    : [categories["Role action"].includes(t) ? "Role action" : t.binding !== t.dispatch && t.binding,
+       t.owner || t.declared_by?.join(", "), t.effect, t.dispatch && "MCP · "+t.dispatch].filter(Boolean).join(" · ");
+  const draw = () => {
+    const query = search.value.trim().toLowerCase();
+    const hits = categories[source].filter(t =>
+      [t.id,describe(t),t.description,t.transportName,t.declared_by].join(" ").toLowerCase().includes(query));
+    for (const tab of tabs?.children || []) tab.setAttribute("aria-pressed",String(tab.textContent===source));
+    if (csv) {
+      const rows = [["Name","Module","Source"], ...hits.map(t=>[t.id,t.declared_by?.join(", ") || t.owner,source])];
+      csv.href = "data:text/csv;charset=utf-8," + encodeURIComponent(rows.map(row =>
+        row.map(v=>'"'+String(v || "").replaceAll('"','""')+'"').join(",")).join("\r\n"));
+    }
+    summary.textContent = hits.length + (hits.length === 1 ? " entry" : " entries") + (!archive ? " · Recorded tools unavailable" : "")
+      + (!registered ? " · Runtime registry unavailable" : "");
+    list.replaceChildren(...hits.map(item => {
+      const li = document.createElement("li");
+      const name = document.createElement("code");
+      name.textContent = item.id;
+      li.append(name);
+      const label = document.createElement("small");
+      label.textContent = describe(item);
+      if (item.lastReceipt?.status) {
+        label.textContent += " · Last receipt: " + item.lastReceipt.status;
+        label.title = [item.lastReceipt.id, item.lastReceipt.reference].filter(Boolean).join(" · ");
+      }
+      li.append(label);
+      if (item.dispatch === "registry" && window.LiveConversation?.useOperation) {
+        const use = document.createElement("button");
+        use.type = "button";
+        use.textContent = "Use in chat";
+        use.className = "catalog-use";
+        use.onclick = () => {
+          const error = window.LiveConversation.useOperation(item);
+          if (error) summary.textContent = error;
+          else {
+            dialog.close();
+            document.getElementById("conversation-text").focus();
+          }
+        };
+        li.append(use);
+      }
+      if (item.inputSchema || item.transportName || item.description) {
+        const details = document.createElement("details");
+        const summary = document.createElement("summary");
+        summary.textContent = "Details";
+        details.append(summary);
+        for (const text of [item.description, item.transportName !== item.id && item.transportName]) {
+          if (!text) continue;
+          const line = document.createElement("p");
+          line.textContent = text;
+          details.append(line);
+        }
+        const code = document.createElement("pre");
+        code.textContent = item.inputSchema ? JSON.stringify(item.inputSchema, null, 2) : "Schema unavailable";
+        details.append(code);
+        li.append(details);
+      }
+      return li;
+    }));
+  };
+  tabs?.replaceChildren(...Object.keys(categories).map(type=>{
+    const button=document.createElement("button");
+    button.type="button";
+    button.textContent=type;
+    if (type==="MCP") button.title="Recorded review tools";
+    button.onclick=()=>{source=type; draw(); list.scrollTop=0;};
+    return button;
+  }));
+  search.oninput = draw;
+  draw();
+});
 
 liveViewTabs.forEach((button) => {
   button.addEventListener("click", () => {
@@ -20779,6 +21498,7 @@ function draftRuntimeChat(text, mode = "command") {
   if (window.LiveConversation && liveChatCollapsed) setLiveChatCollapsed(false, {resetUnread:false});
   if (liveChatMode) liveChatMode.value = mode;
   if (planningMessageInput) {
+    if (window.LiveConversation?.unified) return window.LiveConversation.openOrc(text);
     planningMessageInput.value = text;
     window.LiveConversation?.refreshRuntime?.();
     planningMessageInput.focus();
@@ -21107,6 +21827,12 @@ document.addEventListener("focusout", (event) => {
   if (element && (!event.relatedTarget || !element.contains(event.relatedTarget))) hideLiveHoverTooltip();
 });
 document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && liveSpecimenProgressDetailStep && !liveDesignCaptureViewerOpen
+      && liveReportPanel?.querySelector(".ar-spm-progress-detail-overlay")) {
+    event.preventDefault();
+    closeSpecimenProgressDetail();
+    return;
+  }
   if (liveDesignCaptureViewerOpen) {
     if (event.key === "Escape") {
       event.preventDefault();
@@ -21355,6 +22081,26 @@ document.addEventListener("click", (event) => {
   if (questionButton) {
     closeBinderContextMenu();
     handleQuestionAction(questionButton.dataset.questionAction || "", questionButton.dataset.questionKey || "");
+    return;
+  }
+  const reviewButton = event.target.closest("button[data-review-group]");
+  if (reviewButton && liveReportPanel?.contains(reviewButton)) {
+    const section = reviewButton.closest(".review-list");
+    window.AX4LABLiveViews.choose(reviewButton);
+    renderReportPanel(liveLastSession);
+    if (reviewButton.dataset.reviewStep && section?.isConnected) {
+      section.querySelector('[aria-pressed="true"]')?.focus({preventScroll:true});
+      section.scrollIntoView({block:"nearest"});
+    }
+    if (liveReportPanel.scrollTop < 60) liveReportPanel.scrollTop = 0;
+    return;
+  }
+  if (event.target.closest("#live-fault-chip, [data-review-attention]")) {
+    if (event.target.closest("#live-fault-chip")) {
+      window.AX4LABLiveViews?.resetAlerts?.();
+      invalidateLiveCenterRender("report");
+    }
+    liveAgentBinderList?.querySelector("[data-attention-action]")?.click();
     return;
   }
   const faultButton = event.target.closest(".live-fault-action[data-fault-action]");
@@ -21908,7 +22654,9 @@ function initializeLiveAgentLanding() {
   liveReportPage = "agent";
   liveSelectedEventKey = "";
   liveSelectedReportSectionTitle = "Overview / Summary";
-  setLiveView(!window.AX4LABReplay && location.hash === "#live-route-planning" ? "graph" : "report");
+  const target = window.AX4LABReplay ? "" : location.hash;
+  if (target === "#attention") liveReportPage = "attention";
+  setLiveView(target === "#virtual-lab" ? "virtual_lab" : target === "#live-route-planning" ? "graph" : "report");
 }
 
 async function initializeLiveGuiRuntime() {
@@ -21944,10 +22692,16 @@ async function initializeLiveGuiRuntime() {
   document.addEventListener("visibilitychange", syncPlanningStreamVisibility);
   window.addEventListener("pagehide", releasePlanningEventStream);
   window.addEventListener("pageshow", syncPlanningStreamVisibility);
-  connectPlanningEventStream();
+  window.addEventListener("hashchange", () => {
+    if (location.hash === "#virtual-lab" && !window.AX4LABReplay) setLiveView("virtual_lab");
+    if (location.hash === "#attention" && !window.AX4LABReplay) liveAgentBinderList?.querySelector("[data-attention-action]")?.click();
+  });
+  syncPlanningStreamVisibility();
   return refreshPlanningState()
     .then((session) => {
       if (document.hidden) syncPlanningStreamVisibility();
+      if (location.hash === "#attention" && !window.AX4LABReplay && liveReportPage === "attention"
+          && window.matchMedia("(max-width:960px)").matches) setLiveChatCollapsed(true,{persist:false,resetUnread:false});
       window.dispatchEvent(new Event('ax4lab:live-ready'));
       return session;
     })

@@ -100,6 +100,51 @@ def review_router(root: Path, templates, *, paths=None, module_lookup=None):
                 break
         return {"runs": items, "read_only": True}
 
+    @router.get("/api/review/reports")
+    def report_runs(response: Response):
+        from reporting.research import available_runs
+        response.headers["Cache-Control"] = "private, no-store"
+        return {"read_only": True, "runs": list(available_runs(root))}
+
+    @router.get("/api/review/{run_id}/report")
+    @router.get("/api/review/{run_id}/report.json")
+    def report(run_id: str, request: Request):
+        from reporting import paper, reproduce, research
+        try:
+            result = research.build(root, run_id)
+        except (ValueError, OSError, RecursionError):
+            raise HTTPException(404, "Study not recorded") from None
+        headers = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+                   "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'"}
+        if request.url.path.endswith(".json"):
+            return Response(reproduce.encode(result), media_type="application/json", headers=headers)
+        return Response(paper.render(result, web=True)[0], media_type="text/html", headers=headers)
+
+    @router.get("/api/review/{run_id}/reproduction.zip")
+    def reproduction(run_id: str, meshes: bool = False):
+        from tempfile import TemporaryFile
+        from fastapi.responses import StreamingResponse
+        from starlette.background import BackgroundTask
+        from reporting.research import export
+
+        archive = TemporaryFile()
+        try:
+            export(root, run_id, archive, meshes=meshes)
+            size = archive.tell()
+            archive.seek(0)
+        except (OSError, ValueError, RecursionError):
+            archive.close()
+            raise HTTPException(404, "Study not available") from None
+        except Exception:
+            archive.close()
+            raise
+        suffix = "-stl" if meshes else ""
+        headers = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+                   "Content-Length": str(size),
+                   "Content-Disposition": f'attachment; filename="AX4LAB-{run_id}{suffix}.zip"'}
+        return StreamingResponse(iter(lambda: archive.read(256 * 1024), b""), media_type="application/zip",
+                                 headers=headers, background=BackgroundTask(archive.close))
+
     @router.get("/api/review/{run_id}/outcomes")
     def outcomes(run_id: str, response: Response, cycle: int | None = None):
         from utils.run_outcomes import cycle_outcome

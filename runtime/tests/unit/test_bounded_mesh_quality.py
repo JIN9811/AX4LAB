@@ -127,3 +127,40 @@ def test_nonfinite_serialized_coordinate_is_rejected_before_welding(tmp_path, mo
     path.write_bytes(data)
     monkeypatch.setattr(mq, "_FACE_CHUNK", 1)
     assert mq.inspect_stl(path)["reject_reasons"] == ["mesh_unreadable"]
+
+
+def test_parallel_corner_and_face_partitions_preserve_first_occurrences(monkeypatch):
+    monkeypatch.setattr(mq, "_thread_count", lambda _: 6)
+    rng = np.random.default_rng(123)
+    vertices = rng.normal(size=(4096, 3)).astype(np.float32)
+    vertices[:2] = [[0., 0., 0.], [-0., 0., 0.]]
+    corners = np.vstack([vertices, vertices[::-1], vertices[::3]])
+    first, inverse = mq._corner_indices(corners)
+    np.testing.assert_array_equal(first, np.arange(len(vertices)))
+    np.testing.assert_array_equal(corners[first][inverse].view("u4"), corners.view("u4"))
+    faces = rng.integers(len(vertices), size=(4096, 3))
+    mesh = trimesh.Trimesh(vertices=vertices, faces=np.vstack([faces, faces[::-1, ::-1]]), process=False)
+    np.testing.assert_array_equal(mq.unique_face_mask(mesh), mesh.unique_faces())
+
+
+def test_unchanged_stl_reuses_inspection_but_changed_bytes_are_reloaded(tmp_path, monkeypatch):
+    from workspaces.design.meshing import validate_mesh
+    path = tmp_path / "part.stl"
+    box = trimesh.creation.box()
+    box.export(path)
+    calls = []
+    original = mq._load_stl
+
+    def load(filename):
+        calls.append(filename)
+        return original(filename)
+
+    monkeypatch.setattr(mq, "_load_stl", load)
+    inspection = mq.SerializedInspection()
+    original_report = inspection.read(path, [1] * 3)
+    assert validate_mesh(path, [1] * 3, inspection=inspection)["ok"]
+    assert len(calls) == 1 and "within_envelope" not in original_report
+    box.update_faces(np.arange(len(box.faces) - 1))
+    box.export(path)
+    result = validate_mesh(path, [1] * 3, inspection=inspection)
+    assert len(calls) == 2 and "mesh_not_watertight" in result["reject_reasons"]

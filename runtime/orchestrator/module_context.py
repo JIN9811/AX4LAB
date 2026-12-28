@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Callable
 from agents.base_agent import AgentContext, AgentResult
 from agents.harness.context import ContextBudgetExceeded
+from agents.harness.tasks import measured_lease, provider_call
 from agents.harness.integration import decision_endpoint, endpoint_pinned, prepare_backend_call
 from backends.endpoint_routes import inference_routes
 from backends.llm_backend import LLMImageInput, NativeToolRequest
@@ -154,6 +155,14 @@ class ModuleRuntimeContext:
                 tool_event_emitter=self._tool_event_dispatcher(),
                 tool_call_recorder=tool_call_recorder,
             )
+
+    def mcp_server(self):
+        """Bind only this invocation's authorized registry and installed bridge tickets."""
+        from mcp_tools.operation_server import operation_server
+        return operation_server(self.tools, current=lambda: (
+            self.owner_state_is_current(self._state) and
+            (self._current_owner_module is None or self._current_owner_module() == self._module)
+        ))
 
     def _tool_event_dispatcher(self) -> Callable[[dict[str, Any]], None] | None:
         """Return a thread-safe dispatcher for tool events emitted inside worker threads."""
@@ -318,7 +327,7 @@ class ModuleRuntimeContext:
         if priority is not None:
             resolved_priority = int(priority)
         lease_owner = owner or f"module:{self._module.get('id', self._stage.value)}:{task_type}"
-        async with lease.acquire(priority=resolved_priority, owner=lease_owner, wait=lease_wait):
+        async with measured_lease(lease, priority=resolved_priority, owner=lease_owner, wait=lease_wait):
             return await self._complete_unleased(task_type, user_prompt, timeout_s=timeout_s, images=images, **native)
 
     async def _complete_unleased(
@@ -364,7 +373,7 @@ class ModuleRuntimeContext:
             if tool_request is not None:
                 call_kwargs["tool_request"] = tool_request
             prepare_backend_call(provider, backend, call_kwargs)
-            coro = backend.complete(**call_kwargs)
+            coro = provider_call(backend, call_kwargs)
             if effective_timeout is not None and effective_timeout > 0:
                 return await asyncio.wait_for(coro, timeout=effective_timeout)
             return await coro

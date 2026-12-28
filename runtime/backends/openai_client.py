@@ -29,7 +29,7 @@ from typing import Any, Callable
 import httpx
 
 from backends.chat_cards import is_chat_request
-from backends.llm_backend import BaseLLMBackend, LLMImageInput, LLMResponse, NativeToolRequest, openai_user_content
+from backends.llm_backend import routed_completion, BaseLLMBackend, LLMImageInput, LLMResponse, NativeToolRequest, openai_user_content
 from backends.endpoint_routes import resolve_endpoint, endpoint_token
 OPENAI_MAX_COMPLETION_TOKENS_BY_TASK = {
     "orchestrator_plan": 1800,
@@ -114,6 +114,7 @@ class OpenAIBackend(BaseLLMBackend):
             return "".join(parts)
         return str(value or "")
 
+    @routed_completion
     async def complete(
         self,
         *,

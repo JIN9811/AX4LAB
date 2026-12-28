@@ -308,6 +308,34 @@ async def run_bo_decision(
             "To accept_recommendation, evidence_refs MUST include candidate:<candidate_id> for the exact solver "
             "candidate being accepted; context or diagnostic citations alone are insufficient."
         )
+        # A configured workcell already has a frozen observation set. Supply
+        # its read-only diagnostics with the first proposal, keeping both the
+        # numeric invocation and exact result review under native ownership.
+        preload = (
+            model.native and control == "configured" and frozen.get("lookahead")
+            and {"inspect_diagnostics", "run_optimizer"} <= set(model.settings.allowed_tools)
+        )
+        model_context = _model_context(frozen)
+        if preload:
+            model.verify()
+            initial = _diagnostics(frozen)
+            result["initial_diagnostics"] = initial
+            result["diagnostics"] = initial
+            model_context["diagnostics:current"] = initial
+            evidence.add("diagnostics:current")
+            inspected = True
+            record_tool_artifact("evidence_result", "bo.inspect_diagnostics",
+                                 {"source": "snapshot", "result": initial})
+            instructions = (
+                NATIVE_INSTRUCTION
+                + "Review diagnostics:current supplied with this workcell snapshot. "
+                "If suitable, call run_optimizer once with the configured policy. "
+                "After its result, review the exact candidate, then accept_recommendation "
+                "with unchanged candidate_id or return_to_owner. Never change the objective, "
+                "coordinates, bounds, budget or LHS. No device actions. "
+                "Use one short reason (under 12 words) and one evidence ID. "
+                "For optimization cite diagnostics:current. For acceptance cite only the exact candidate:<id>."
+            )
         for index in range(max_calls):
             remaining = min(float(call_timeout), deadline - monotonic())
             if remaining <= 0:
@@ -342,7 +370,9 @@ async def run_bo_decision(
                     "example": {"tool": "accept_recommendation", "arguments": {"candidate_id": candidate_id}, "reason": "Accept checked numeric result.", "evidence_refs": [f"candidate:{candidate_id}"]},
                 }
             prompt = instructions + "\n" + json.dumps(
-                {"context": _model_context(frozen), "tools": {name: tool_schemas[name] for name in sorted(available_tools)},
+                {"context": model_context, "tools": {
+                     name: tool_schemas[name]["effect"] if preload else tool_schemas[name]
+                     for name in sorted(available_tools)},
                  **({"correction": correction} if correction is not None else {}),
                  "evidence_refs": sorted(evidence), "trace": [
                      {key: value for key, value in entry.items() if key not in {"response", "model"}}

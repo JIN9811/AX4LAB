@@ -1,0 +1,25 @@
+schema: ax4lab.domain_package.v1
+id: airless_tire
+version: 1.0.0
+label: Airless tire
+axes: {x: Outer diameter, y: Outer diameter, z: Axial width}
+manufacturing:
+  process: FDM
+  inputs: [material, nozzle_diameter_mm, layer_height_mm, minimum_feature_size_mm, max_specimen_size_mm]
+analysis:
+  method: Diametral compression between parallel platens
+  reference: Outer diameter
+simulation:
+  loading_axis: y
+  planned_solvers: [voxel_elastic, virtual_compression]
+objectives:
+  - initial_stiffness_n_per_mm
+  - peak_force_n
+  - energy_absorption_mj
+  - specific_energy_absorption_j_per_g
+knowledge:
+  tags: [airless_tire, spokes, radial_compression]
+  reference: airless_metamaterial_geometry
+presentation:
+  specimen_label: Airless tire
+  loading_label: Radial compression

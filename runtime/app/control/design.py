@@ -88,6 +88,14 @@ class DesignHandoff:
             await self._await_supplied_vision_gate(loop)
         while self._state.stage not in {Stage.COMPLETE, Stage.ERROR} and (self._state.run_metadata.get("orchestrator_pending_handoff")
                or self._state.run_metadata.get("orchestrator_waiting_entry")):
+            if getattr(self, "_fabrication_peer", False):
+                # This private lane has no chat inbox. Return holds to the shared
+                # controller instead of polling a snapshot the operator cannot edit.
+                from orchestrator.handoff_boundary import waiting_review
+                if self._deps.agent_context.owner_current_state() is not self._state:
+                    raise RuntimeError("Background printer lane interrupted by workflow controls.")
+                if notice := waiting_review(self._state):
+                    raise RuntimeError(f"Background printer lane awaits {stage.value} review ({notice['decision']}).")
             if publication_only:
                 raise RuntimeError("The Design-only handoff is waiting for Orchestrator review.")
             if self._state.stop_requested or self._state.safe_stop_requested or self._state.emergency_stop_requested:
@@ -220,6 +228,12 @@ class DesignHandoff:
         design_status_times = {name: status.last_run_time for name, status in self._state.agent_status.items()}
         from utils.vision_cycle_runtime import REQUEST, plan_cycle_vision_runtime
         vision_request = plan_cycle_vision_runtime(self._state, self._deps.agent_context, cycle_index)
+        if vision_request and getattr(self, "_fabrication_peer", False):
+            # The current UTM owner still needs its camera. Carry the reviewed
+            # request with the print and run it when that print takes the cell.
+            from app.workcell_camera import defer
+            defer(self, vision_request)
+            vision_request = None
         if vision_request:
             self._state.run_metadata[REQUEST] = vision_request
         else:
@@ -456,7 +470,11 @@ class DesignHandoff:
             raise RuntimeError(str(detail))
         if defer_wait:
             return {"pending": False, "specimen": specimen_payload}
-        completion_wait = await self._await_specimen_printer_completion_before_vision(experiment_spec, specimen_payload)
+        from app.device_recovery import retire
+        try:
+            completion_wait = await self._await_specimen_printer_completion_before_vision(experiment_spec, specimen_payload)
+        finally:
+            retire(self)
         return await self._finish_planning_specimen(experiment_spec, specimen_payload, completion_wait)
 
     async def _finish_planning_specimen(self, experiment_spec, specimen_payload, completion_wait):
@@ -936,8 +954,11 @@ class DesignHandoff:
                 if self._state is state:
                     hold_preparation(self, boundary, experiment_spec, design_constraints, total_cycles)
                 raise
+            from app import virtual_series
             schedule = run_inputs(self).get("schedule")
-            if schedule and total_cycles > 1:
+            if virtual_series.parallel_virtual(boundary["constraints"], state):
+                tail = await virtual_series.run(self, experiment_spec, design_constraints, total_cycles)
+            elif schedule and total_cycles > 1:
                 tail = await pipeline_run(self, schedule, experiment_spec, design_constraints)
             else:
                 # Store the same continuation as subsequent cycles before the first printer call.

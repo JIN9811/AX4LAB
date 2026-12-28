@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>AX4LAB · Tutorials</title>
+  <link rel="icon" href="/static/favicon.svg">
+  <link rel="stylesheet" href="/static/tutorials/workshop.css?v=20261228.4">
+  <script defer src="/static/tutorials/workshop.js?v=20261228.3"></script>
+</head>
+<body>
+<header>
+  <div class="brand"><span aria-label="AX4LAB" role="img"></span>Tutorials</div>
+  <nav aria-label="Workshop lessons">
+    <a href="#harness" aria-current="page">Jupyter workshop</a>
+    <a href="#selection">Specimen selection</a>
+    <a href="#audit">Invocation audit</a>
+  </nav>
+  <button id="how" type="button" aria-haspopup="dialog">How to run</button>
+  <a class="action" id="download" href="/static/tutorials/AX4LAB-Harness.zip" download>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg><span id="file-label">Offline kit</span>
+  </a>
+</header>
+<main>
+  <section id="harness" aria-label="Harness workshop">
+    <div class="context"><span>Jupyter workshop</span><span>12 notebooks · 3 tracks</span></div>
+    <h1>From an agent request to an experiment</h1>
+    <p>Start with the agent harness, follow one specimen or run a virtual study. Inspect the AX4LAB source beside each notebook.</p>
+    <div class="exercise">
+      <article>
+        <div class="title"><h2>Agent harness</h2><small>45 min</small></div>
+        <a class="lesson" href="/tutorials/workshop#1" target="ax4lab-workshop">
+          <span>01</span><div><h2>Build the harness</h2><p>Compile the agent profiles. Call an MCP tool and compare three questions.</p></div><small>18 min ↗</small>
+        </a>
+        <a class="lesson" href="/tutorials/workshop#2" target="ax4lab-workshop">
+          <span>02</span><div><h2>Audit the trace</h2><p>Match calls to results by ID. Break one link and see which claim loses its evidence.</p></div><small>12 min ↗</small>
+        </a>
+        <a class="lesson" href="/tutorials/workshop#3" target="ax4lab-workshop">
+          <span>03</span><div><h2>Design handoff</h2><p>Change a proposed candidate. Compare the decision to the actual Specimen handoff.</p></div><small>15 min ↗</small>
+        </a>
+      </article>
+      <article class="campaign">
+        <div class="title"><h2>Experiment cycle</h2><small>85 min</small></div>
+        <a class="lesson" href="/tutorials/workshop#4" target="ax4lab-workshop">
+          <span>04</span><div><h2>Plan and build</h2><p>Set the LHS and BO budgets. Generate an STL and render the first specimen.</p></div><small>15 min ↗</small>
+        </a>
+        <a class="lesson" href="/tutorials/workshop#5" target="ax4lab-workshop">
+          <span>05</span><div><h2>Workcell transfer</h2><p>Choose a printer, test the camera and trace a six-step rehearsal.</p></div><small>15 min ↗</small>
+        </a>
+        <a class="lesson" href="/tutorials/workshop#6" target="ax4lab-workshop">
+          <span>06</span><div><h2>Measure and score</h2><p>Parse balance and UTM data. Integrate the curve and calculate SEA.</p></div><small>15 min ↗</small>
+        </a>
+        <a class="lesson" href="/tutorials/workshop#7" target="ax4lab-workshop">
+          <span>07</span><div><h2>Optimization loop</h2><p>Compare adaptive and random proposals under the same budget.</p></div><small>15 min ↗</small>
+        </a>
+        <a class="lesson" href="/tutorials/workshop#8" target="ax4lab-workshop">
+          <span>08</span><div><h2>Memory and recovery</h2><p>Retrieve the best trial. Restore a changed CSV and check a retry.</p></div><small>10 min ↗</small>
+        </a>
+        <a class="lesson" href="/tutorials/workshop#9" target="ax4lab-workshop">
+          <span>09</span><div><h2>Review the campaign</h2><p>Read the result over MCP and retrieve the protocol from the guide.</p></div><small>15 min ↗</small>
+        </a>
+      </article>
+      <article class="external">
+        <div class="title"><h2>Lab setup &amp; reproduction</h2><small>40 min</small></div>
+        <a class="lesson" href="/tutorials/workshop#10" target="ax4lab-workshop">
+          <span>10</span><div><h2>Set up a lab</h2><p>Inspect hardware, model settings and two design domains.</p></div><small>10 min ↗</small>
+        </a>
+        <a class="lesson" href="/tutorials/workshop#11" target="ax4lab-workshop">
+          <span>11</span><div><h2>Run a virtual campaign</h2><p>Schedule printers, generate specimens and export a study.</p></div><small>20 min ↗</small>
+        </a>
+        <a class="lesson" href="/tutorials/workshop#12" target="ax4lab-workshop">
+          <span>12</span><div><h2>Reproduce a report</h2><p>Replay a ZIP and compare a change in mass.</p></div><small>10 min ↗</small>
+        </a>
+      </article>
+      <aside>
+        <div class="title"><h2>AX4LAB workspace</h2><small id="workshop-status" role="status">Jupyter</small></div>
+        <div class="setup">
+          <p>Choose a lesson or download the kit. After extraction, run <code>python start.py</code> in the kit folder.</p>
+          <a href="/tutorials/workshop#1" target="ax4lab-workshop" class="action">Open workshop ↗</a>
+          <p>Run cells with <kbd>Shift</kbd> + <kbd>Enter</kbd>. Use <b>Source</b> to inspect the function in this AX4LAB installation.</p>
+        </div>
+      </aside>
+      <aside class="sample">
+        <div class="title"><h2>Example study</h2><small>Gyroid · 10 trials</small></div>
+        <div class="setup">
+          <p>Explore the report from four initial designs and six optimization steps.</p>
+          <div class="sample-actions">
+            <a href="/static/tutorials/example-report.html" target="_blank" rel="noopener">View report ↗</a>
+            <a href="/static/tutorials/example-study.zip" download>Study ZIP ↓</a>
+          </div>
+          <p>In lesson 12, use these synthetic curves to see how mass affects the score.</p>
+        </div>
+      </aside>
+    </div>
+    <footer>
+      <div>Workshop guide &nbsp; <a href="/static/tutorials/guide.en.html" target="_blank" rel="noopener">English ↗</a> &nbsp; <a href="/static/tutorials/guide.ko.html" target="_blank" rel="noopener">Korean ↗</a></div>
+      <div>Supplementary studies &nbsp; <a href="#selection">Specimen selection</a> &nbsp; <a href="#audit">Invocation audit</a></div>
+    </footer>
+  </section>
+  <div id="studies" hidden>
+  <div class="intro">
+    <div class="context"><span>Recorded campaign</span><span>Gyroid · 15 cycles</span><span>15 min</span></div>
+    <h1 id="question">Which gyroid would you print again?</h1>
+    <p id="instruction">Select a cycle, then change the mass limit or hold flagged curves for review. Watch the shortlist change.</p>
+  </div>
+  <p id="status" role="status">Loading the campaign…</p>
+  <section id="selection" class="exercise" hidden aria-label="Specimen selection">
+    <article>
+      <div class="title">
+        <h2>Specific energy absorption</h2>
+        <div class="key"><span>● &nbsp;Clear</span><span class="amber">◆ &nbsp;Review</span></div>
+      </div>
+      <div class="chart">
+        <div id="plot" aria-label="Select a cycle on the SEA chart"></div>
+        <div class="transport">
+          <button aria-label="Previous cycle" id="prev">‹</button><button aria-label="Next cycle" id="next">›</button>
+          <label for="cycle" id="position">Cycle 01 / 15</label>
+          <input id="cycle" type="range" min="1" max="15" value="1" step="1">
+        </div>
+      </div>
+      <div class="summary" id="reading" aria-live="polite"></div>
+    </article>
+    <aside>
+      <div class="title"><h2>Selection rule</h2><button class="plain" id="reset">Reset</button></div>
+      <div class="controls">
+        <label for="mass">Mass limit <output for="mass" id="limit"></output></label>
+        <input id="mass" type="range" min="8" max="17" value="17" step=".1">
+        <label><input type="checkbox" id="hold"> Hold flagged curves for review</label>
+      </div>
+      <div class="title secondary"><h2>Shortlist</h2><small id="matches" aria-live="polite"></small></div>
+      <div id="ranking"></div>
+      <p class="note">Try 14 g. Does the highest SEA still belong to a specimen within budget?</p>
+    </aside>
+  </section>
+  <section id="audit" class="exercise" hidden aria-label="Harness audit">
+    <article>
+      <div class="title"><h2>Invocations by agent</h2><small>All 15 cycles</small></div>
+      <div id="agents"></div>
+      <div class="summary" id="totals"></div>
+    </article>
+    <aside>
+      <div class="title"><h2 id="role"></h2><small>Selected agent</small></div>
+      <div id="detail" aria-live="polite"></div>
+      <div class="title secondary"><h2>Check your reasoning</h2></div>
+      <div class="quiz">
+        <p>Does completing 15 Analysis observations prove every transfer worked on its first attempt?</p>
+        <button data-answer="yes">Yes</button><button data-answer="no">No</button>
+        <p id="feedback" role="status"></p>
+      </div>
+    </aside>
+  </section>
+  <footer>
+    <p>Archive audit · 28 Sep 2026 &nbsp; / &nbsp; <a href="/static/tutorials/campaign.json" download>Source data ↓</a></p>
+    <a id="switch" href="#audit">Next &nbsp; Harness audit →</a>
+  </footer>
+  </div>
+</main>
+<dialog id="instructions" aria-labelledby="instructions-title">
+  <form method="dialog">
+    <div class="title"><h2 id="instructions-title">Run the Jupyter workshop</h2><button aria-label="Close">×</button></div>
+    <div id="kit-help">
+      <ol>
+        <li>Choose 01 for the harness, 04 for one specimen or 10 for a full lab exercise. AX4LAB starts Jupyter when you open a lesson.</li>
+        <li>Run the first cell and advance with <kbd>Shift</kbd> + <kbd>Enter</kbd>. Open <b>Source</b> to see the implementation.</li>
+        <li>Save changes before stopping AX4LAB. The next session reopens your working copies.</li>
+        <li>For a class on a different computer, the <a href="/static/tutorials/AX4LAB-Harness.zip" download>offline kit</a> includes the examples and a launcher.</li>
+      </ol>
+      <a href="/static/tutorials/guide.en.html" target="_blank" rel="noopener">Read the workshop guide ↗</a>
+    </div>
+    <div id="study-help" hidden>
+    <ol>
+      <li>Download the notebook for either lesson. Each includes its own data.</li>
+      <li>Open it in JupyterLab with a Python 3.11+ kernel. For a local installation, run <code>python -m pip install jupyterlab</code> and then <code>jupyter lab</code>.</li>
+      <li>Choose <b>Run → Run All Cells</b>. Edit the exercise inputs and press <kbd>Shift</kbd> + <kbd>Enter</kbd> to run a cell again.</li>
+    </ol>
+    <p>The core exercises work offline. The optional catalog comparison in lesson 02 reads metadata from a local AX4LAB instance.</p>
+    <a href="/static/tutorials/01_Gyroid_selection.ipynb" download>01 &nbsp; Specimen selection ↓</a>
+    <a href="/static/tutorials/02_Harness_audit.ipynb" download>02 &nbsp; Harness audit ↓</a>
+    </div>
+  </form>
+</dialog>
+</body>
+</html>

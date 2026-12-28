@@ -28,6 +28,12 @@ MAX_MESSAGE = 64 * 1024 * 1024
 _cancellation = ContextVar('cpu_cancellation', default=None)
 
 
+def geometry_threads(workers=1):
+    """Share affinity across concurrent jobs, keeping BLAS single-threaded."""
+    available = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 1
+    return max(1, min(8, available // workers))
+
+
 class ComputeError(RuntimeError):
     pass
 
@@ -91,6 +97,8 @@ class ComputePool:
             raise ValueError('Use 1–3 compute workers alongside the single controller')
         self.paths = paths or current_paths()
         metadata = path_metadata(self.paths)
+        self.geometry_threads = geometry_threads(workers)
+        metadata["AX4LAB_GEOMETRY_THREADS"] = str(self.geometry_threads)
         self.workers = [_Worker(paths=self.paths, metadata=metadata) for _ in range(workers)]
         self.available = queue.Queue()
         for worker in self.workers:
@@ -165,7 +173,8 @@ class ComputePool:
                     'active': self.active, 'queued': self.pending-self.active,
                     'completed': self.completed, 'failed': self.failed,
                     'pids': [p.pid for p in processes if p is not None and p.poll() is None],
-                    'threads_per_worker': 1, 'queue_limit': len(self.workers)}
+                    'threads_per_worker': 1, 'geometry_threads_per_worker': self.geometry_threads,
+                    'queue_limit': len(self.workers)}
 
     def close(self):
         with self.lock:

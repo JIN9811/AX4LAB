@@ -183,6 +183,18 @@ async def clear_fixture(agent, state, ctx, execution):
     execution.update(state="waiting", success=None)
 
 
+async def _status(agent, ctx, request):
+    """Route transient transport exceptions through the same bounded receipt poll."""
+    try:
+        reply = await agent._call_tool(ctx, "lerobot.manipulation.status", request)
+    except (ConnectionError, TimeoutError) as exc:
+        return dict(ok=False, status="UNKNOWN", retryable_status=True,
+                    robot_run_id=request["robot_run_id"], error=type(exc).__name__)
+    if reply.get("robot_run_id") not in (None, request["robot_run_id"]):
+        return dict(ok=False, status="UNKNOWN", failure_code="MTC_STATUS_REVIEW_REQUIRED")
+    return reply
+
+
 async def execute(agent, state, ctx, payload, *, removal=False, resume=None):
     """Issue one start. Poll only the returned run. A lost acknowledgement never replays it."""
     from .decision import _stopped
@@ -224,8 +236,10 @@ async def execute(agent, state, ctx, payload, *, removal=False, resume=None):
     cancel_sent = bool(run_id and previous.get("status") == "CANCELING")
     try:
         action = "status" if run_id else "start"
-        if review is None:
-            result = await agent._call_tool(ctx, "lerobot.manipulation." + action, dict(request))
+        if run_id:
+            result = await _status(agent, ctx, dict(request))
+        elif review is None:
+            result = await agent._call_tool(ctx, "lerobot.manipulation.start", dict(request))
         else:
             from device_bridges.lerobot.saved_runs import scene_scope
             review.update(status='submitted', prior_execution=previous)
@@ -243,17 +257,22 @@ async def execute(agent, state, ctx, payload, *, removal=False, resume=None):
                              result.get("ok") and result.get("id") == run_id and result.get("error") == LOST
                              and not result.get("finished_at") and not (weighing and uncertain(result)))))
             if not transient or gaps >= 12 or state.is_paused:
+                if gaps:
+                    record["observation_recovery"] = dict(attempts=gaps,
+                        status="recovered" if result.get("ok") and result.get("status") != "UNKNOWN" else "held")
                 record.update(receipt=result, status=result.get("status", "UNKNOWN"))
                 if not (result.get("ok") and run_id and result.get("status") in _ACTIVE):
                     break
                 gaps = 0
             else:
                 gaps += 1
+                record["observation_recovery"] = dict(attempts=gaps, status="reconnecting")
             cancel_sent |= result.get("status") == "CANCELING"
             await asyncio.sleep(0.5)
             cancel = not cancel_sent and _stopped(state)
             cancel_sent |= cancel
-            result = await agent._call_tool(ctx, "lerobot.manipulation.cancel" if cancel else "lerobot.manipulation.status", request)
+            result = (await agent._call_tool(ctx, "lerobot.manipulation.cancel", request) if cancel
+                      else await _status(agent, ctx, request))
         if not cancel_sent and weighing and run_id and result.get('status')=='UNKNOWN':
             result = await late_terminal(agent, state, ctx, request, result)
             record.update(receipt=result,status=result.get('status','UNKNOWN'))

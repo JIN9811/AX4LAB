@@ -15,17 +15,18 @@ h2 { font-size:17px; line-height:1.4 }
 #linked-design,#plot-mode { font-size:13px;color:var(--primary);min-height:32px;padding:5px 11px }
 #plot-mode { margin-right:auto }
 #bo-note { font-size:14px;padding:10px 14px;color:#154c46;background:#eaf8f4;border-left:3px solid #138d7e;margin:0 0 14px;overflow-wrap:anywhere }
+#curve-warning { margin:0 0 14px;padding:10px 14px;color:var(--gold);background:var(--ax-warn-bg);border-left:3px solid var(--ax-warn-line) }
 #cad { display:grid;grid-template-columns:minmax(0,1.3fr) minmax(140px,1fr);gap:14px;align-items:center;margin-top:14px }
+#cad.no-image { grid-template-columns:minmax(0,1fr) }
 .cad-image { display:grid;place-items:center;min-height:165px;text-align:center }
 .cad-image img { width:100%;max-height:350px;object-fit:contain }
-#cad dl { display:grid;margin:0;gap:3px;overflow-wrap:anywhere }
+#cad dl { display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);margin:0;gap:6px 10px;align-items:baseline;overflow-wrap:anywhere }
 #cad dt,#cad p { color:var(--muted);font-size:13px }
-#cad dd { margin:0 0 7px;font-weight:600;font-variant-numeric:tabular-nums }
+#cad dd { margin:0;text-align:right;font-weight:600;font-variant-numeric:tabular-nums }
 #cad>p { grid-column:1/-1;margin:0 }
 @media(max-width:540px) {
  #cad { grid-template-columns:minmax(0,1fr) }
  #cad dl { grid-template-columns:minmax(0,1fr) minmax(0,1.5fr) }
- #cad dd { text-align:right }
  #plot-mode,#linked-design { min-height:40px }
 }
 .head .sub { margin-top:4px }
@@ -121,4 +122,9 @@ footer { margin-top:14px }
  #run-stamp { font-size:12px }
  h2 { font-size:16px }
  .filters { margin:12px 0;gap:8px }
+}
+@media(max-width:410px) {
+ #stations { grid-template-columns:repeat(auto-fit,minmax(81px,1fr));gap:4px }
+ #stations button { padding-inline:0 }
+ #stations button b { font-size:11px;letter-spacing:-.035em }
 }

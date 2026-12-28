@@ -70,6 +70,9 @@ class QMMeasurementReader:
         auxiliary = self._serial()
         if auxiliary is not None and auxiliary[0] == self.verified_serial:
             return self._serial_result(*auxiliary)
+        # Reacquire the native reference even if a stale USB stream returns
+        # under the same session ID. A previous comparison is no longer current.
+        self.verified_serial = None
         result = self.windows_reader()
         if (auxiliary is not None and result.get('ok') is True
                 and self._agrees(auxiliary[1], result.get('measurement') or {})):

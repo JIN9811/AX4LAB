@@ -287,3 +287,36 @@ test('a mismatch with current equipment specimen cannot reuse a same-run termina
   assert.equal(c.liveEquipmentRuntimeSnapshot.canonicalSkillFlowExecution, null);
   assert.equal(c.liveEquipmentRuntimeSnapshot.canonicalExecution, null);
 });
+
+test('idle Equipment follows the selected UTM, including removal, then uses the bound specimen profile', async () => {
+  const {c, requests} = harness();
+  c.liveLastSession.state = {run_id:'r1', stage:'idle', loop_count:0};
+  c.latestEquipmentReport = () => ({workflow_agentic_task:{profile_id:'old'}});
+  load(c,['activeEquipmentProfileId']);
+  let selected = 'lab-qm';
+  c.fetchJsonOrThrow = async url => {
+    requests.push(url);
+    if (url === '/api/experiment/devices') return {roles:{utm:{selected,options:[{profile_id:'lab-qm',label:'QM100T'}]}}};
+    if (url.includes('/skill-flow')) {
+      const profile_id = url.split('/')[4];
+      return {profile_id, flow:{profile_id, blocks:[{id:profile_id}]}, execution:{profile_id,run_id:'r1'}};
+    }
+    return {};
+  };
+  await c.refreshEquipmentRuntimeSnapshot();
+  assert.equal(c.liveEquipmentRuntimeSnapshot.previewDevice.label,'QM100T');
+  assert.equal(c.liveEquipmentRuntimeSnapshot.canonicalSkillFlow.blocks[0].id,'lab-qm');
+  assert.equal(c.liveEquipmentRuntimeSnapshot.canonicalSkillFlowExecution,null);
+  selected = 'other';
+  await c.refreshEquipmentRuntimeSnapshot({force:true});
+  assert.equal(c.liveEquipmentRuntimeSnapshot.canonicalSkillFlow.profile_id,'other');
+  selected = null;
+  await c.refreshEquipmentRuntimeSnapshot({force:true});
+  assert.equal(c.liveEquipmentRuntimeSnapshot.canonicalSkillFlow,null);
+  assert.equal(requests.filter(url=>url.includes('/skill-flow')).length,2);
+  c.liveLastSession.state.current_experiment_spec = {specimen_id:'s1',experiment_devices:{utm:'bound'}};
+  await c.refreshEquipmentRuntimeSnapshot({progressOnly:true});
+  assert.equal(c.liveEquipmentRuntimeSnapshot.canonicalSkillFlowExecution.profile_id,'bound');
+  assert.equal(c.liveEquipmentRuntimeSnapshot.previewDevice,null);
+  assert.ok(!requests.some(url=>url.includes('utm_windows_v1') || url.includes('/old/')));
+});

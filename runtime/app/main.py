@@ -175,6 +175,7 @@ from app.routes.experiment_devices import bind_experiment_devices
 from app.routes.equipment_profiles import _equipment_vision_link_request, install_equipment_profiles
 from app.routes.equipment_checks import install_equipment_checks
 from app.routes.printer_status import install_printer_status
+from app.routes.lab_telemetry import install_lab_telemetry
 from app.routes.printer_video import (
     _bambu_video_config,
     _local_monitor_client,
@@ -480,6 +481,15 @@ def _objective_http_error(exc: Exception) -> HTTPException:
 
 
 from app.run_review_routes import review_router
+from app.recorded_review import recorded_review_router
+from mcp_tools.operation_server import install_operations
+from agents.harness.native_gateway import local_inference
+
+app.state.operation_endpoint = install_operations(app, lambda: controller, RUNTIME_PATHS.memory_root)
+app.include_router(recorded_review_router(
+    controller._deps.run_root, lambda: local_inference(controller._deps.agent_context),
+    state=lambda: controller._state,
+))
 from utils.run_review import RunReviewRecorder
 
 app.include_router(review_router(controller._deps.run_root, templates, paths=RUNTIME_PATHS,
@@ -580,6 +590,34 @@ async def stop_route_observer():
     if task:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
+
+
+@app.on_event("startup")
+async def start_native_engines() -> None:
+    from agents.harness.native_engine import prewarm
+    from agents.harness.native_session import executable
+    from agents.harness.profiles import compile_profiles
+    import logging
+
+    binary = executable()
+    if not binary or not getattr(controller._deps.agent_context.primary_backend, "native_session", None):
+        return
+
+    async def warm(archive):
+        try:
+            profiles = compile_profiles() if archive else None
+            if not archive or profiles:
+                await prewarm(binary, profiles)
+        except Exception:
+            logging.getLogger(__name__).exception("Native engine prewarm failed. Start on demand.")
+
+    await asyncio.gather(warm(False), warm(True))
+
+
+@app.on_event("shutdown")
+async def stop_native_engines() -> None:
+    from agents.harness.native_engine import shutdown
+    await shutdown()
 
 
 @app.on_event("startup")
@@ -1025,6 +1063,7 @@ install_equipment_checks(app, services)
 
 
 _priority_project_file_draft = install_printer_fleet(app, services)
+install_lab_telemetry(app, services)
 
 
 (
@@ -1103,7 +1142,7 @@ from workspaces.settings import settings_registry
 controller._settings_registry = settings_registry(app)
 
 
-register_live_conversation(live_messages, lambda: controller)
+register_live_conversation(live_messages, lambda: controller, planning=post_planning_message)
 register_experimental_planning(live_messages, lambda: controller)
 app.include_router(live_messages)
 

@@ -11,6 +11,23 @@
       renderKnowledgeMemoryBoard, renderKnowledgePatternBoard,
     } = services;
 
+    function experimentRows(report, context) {
+      const history = report.experiment_history || context.experiment_history;
+      if (!history?.total) return [];
+      const sources = history.by_source || {};
+      const best = history.examples?.[0];
+      return [
+        ["Matching records", history.total],
+        ["Measured · simulated · unverified",
+          [sources.measured || 0, sources.synthetic || 0, sources.unverified || 0].join(" · ")],
+        ["Distinct raw files", history.distinct_raw_data],
+        ["Repeated files", history.repeated_raw_data],
+        ["Comparable measurements", history.usable_measurements],
+        ...(best ? [["Best mean", [Number(best.value.toPrecision(6)), history.unit].join(" ")],
+          ["Replicates", best.replicates], ["Example record", best.record_id]] : []),
+      ];
+    }
+
     function renderReport(report) {
       const payload = latestKnowledgePayload(report) || {};
       const knowledgeReport = latestKnowledgeReport(report) || {};
@@ -22,6 +39,7 @@
       const successes = Array.isArray(knowledgeReport.success_patterns) ? knowledgeReport.success_patterns : [];
       const performance = Array.isArray(knowledgeReport.agent_performance_records) ? knowledgeReport.agent_performance_records : [];
       const graphStatus = knowledgeReport.graph_backend_status || context.graph_backend_status || payload.graph_backend_status || {};
+      const history = experimentRows(knowledgeReport, context);
       const memoryRows = runtimeRows([
           ["experiment_record_id", intake.experiment_record_id || "-"],
           ["agent_performance_count", intake.agent_performance_count ?? performance.length ?? 0],
@@ -37,6 +55,7 @@
       const missingArtifacts = Array.isArray(dataQuality.missing_artifacts) ? dataQuality.missing_artifacts : [];
       return `
         <div class="live-agent-specific-report-detail live-agent-specific-knowledge-details">
+          ${history.length ? "<h5>Experiment history</h5>" + runtimeRows(history) : ""}
           <h5>Memory Ledger</h5>
           ${memoryRows}
           <h5>Failure Pattern Memory</h5>
@@ -74,6 +93,7 @@
         ${renderDashboardCard("Reference Library", `<div data-live-knowledge-body="wiki">${renderLiveKnowledgeSummary("wiki")}</div>`, {span:4, cardId:"library",tone:"knowledge",eyebrow:"accessible inventory"})}
         ${renderDashboardCard("Agent Knowledge Supply", `<div data-live-knowledge-body="delivery">${renderLiveKnowledgeSummary("delivery")}</div>`, {span:12, cardId:"supply",tone:"knowledge",eyebrow:"current run · retrieval is not use"})}
         ${renderDashboardCard("Recorded Knowledge Outcomes", renderDashboardRows([
+          ...experimentRows(knowledgeReport, context),
           ["Archived experiment", intake.experiment_record_id || "No record"],
           ["Agent performance records", intake.agent_performance_count ?? (Array.isArray(knowledgeReport.agent_performance_records) ? performance.length : "No record")],
           ["Failure patterns", intake.failure_pattern_count ?? (Array.isArray(knowledgeReport.failure_patterns) ? failures.length : "No record")],

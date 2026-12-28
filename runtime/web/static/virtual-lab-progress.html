@@ -5,10 +5,10 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Run progress · AX4LAB</title>
   <link rel="stylesheet" href="/static/manipulation_ui.css?v=1">
-  <link rel="stylesheet" href="/static/virtual_lab_progress.css?v=3">
+  <link rel="stylesheet" href="/static/virtual_lab_progress.css?v=20261228-domain">
   <link rel="stylesheet" href="/static/tool_evidence.css?v=1">
   <script defer src="/static/tool_evidence.js?v=20261223-ui-en"></script>
-  <script defer src="/static/virtual_lab_progress.js?v=20261223-ui-en"></script>
+  <script defer src="/static/virtual_lab_progress.js?v=20261228-domain"></script>
 </head>
 <body>
   <main>
@@ -29,6 +29,7 @@
         <div class="line"><div class="identity"><span id="source"></span><h2 id="specimen"></h2></div><span id="run-stamp"></span></div>
         <div class="line design-line"><div id="design"></div><button id="linked-design" hidden></button></div>
         <div id="bo-note" hidden></div>
+        <div id="curve-warning" hidden role="status"></div>
         <div id="stations" role="group" aria-label="Jump to the latest event at each station"></div>
         <div class="now"><strong id="checkpoint"></strong><span id="context"></span></div>
         <div class="seek">

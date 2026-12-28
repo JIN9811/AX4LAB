@@ -12,6 +12,7 @@ scope:
   - repository_documentation
 summary: Audience-, type-, and domain-oriented index for AX4LAB documentation.
 related_docs:
+  - docs/tutorials/harness_workshop.en.md
   - README.md
   - docs/concepts/agent_harness.en.md
   - system/standards/documentation_standard.md
@@ -37,6 +38,10 @@ Start with the task you have in front of you. The [operator manual](tutorials/us
 
 | Goal | Start here |
 |---|---|
+| Teach AX4LAB in Jupyter | **Main → Run Control → Tutorials** opens a separate window. [Choose one of three tracks](tutorials/harness_workshop.en.md). The agent harness takes 45 minutes, the Gyroid experiment takes 85 minutes and the lab setup and reproduction track takes 40 minutes. [한국어](tutorials/harness_workshop.ko.md) |
+| Use another computer | [Download the workshop kit](../runtime/web/static/tutorials/AX4LAB-Harness.zip?raw=true) and run `python start.py` in the extracted folder. See [room setup](tutorials/harness_workshop.en.md#teaching-on-another-computer) for installation and offline use. |
+| Recalculate a result | [Export a run from Live](tutorials/user_manual.en.md#reproduce-a-run) → [Rebuild a report](../system/runtime/autonomous_experiment_runtime.md#offline-workflow) or open lesson 12 with the [example study](../runtime/web/static/tutorials/example-study.zip?raw=true). |
+| Explore a 15-cycle campaign | [Gyroid selection](../runtime/web/static/tutorials/01_Gyroid_selection.ipynb) · [Harness audit](../runtime/web/static/tutorials/02_Harness_audit.ipynb) |
 | Install and run the application | [Installation](../runtime/install/README.md) → [Tutorial selector](tutorials/first_autonomous_run.md) |
 | Look up a command or screen | [AX4LAB cheat sheet](cheatsheet.md) |
 | Plan from a chat message | [ORC and follow-ups](gui/gui.md#orc-chat-route) · [English worked example](tutorials/user_manual.en.md#chat-campaign) · [한국어 예시](tutorials/user_manual.ko.md#chat-campaign) |
@@ -119,6 +124,8 @@ when documents disagree; do not treat a past successful run as current device re
 | Graph and module lifecycle | [LangGraph](../system/runtime/langgraph_runtime.md), [Runtime IDE](../system/runtime/runtime_ide.md), [modularity](../system/modularity.md), [packages](../runtime/packages/README.md) |
 | Graph-owner tasks and inference | [Agent harness](concepts/agent_harness.en.md) → [Task and decision runtime](../system/runtime/agent_harness.md) |
 | Check a specimen route and follow a handoff | [Workcell and station ownership](concepts/workcell.md) |
+| Understand shared queues and compare schedules | [Common workcell execution](concepts/workcell_execution.md) · [Adaptive scheduling](concepts/adaptive_scheduling.md) |
+| Review a research archive | [Report and reproduction API](../system/runtime/autonomous_experiment_runtime.md#research-reports-and-experiment-reproduction) |
 | Models and credentials | [Agent program baseline](../system/runtime/agent_program_baseline.md), [API keys](../system/runtime/api_keys.md) |
 | Safety and recovery evidence | [Guardian](../system/runtime/guardian_graphwide_safety.md), [hardware alerts](gui/hardware_alert_lifecycle.md) |
 | Run persistence and playback | [Loop artifacts](../system/runtime/loop_artifact_archiving.md), [read-only Replay](gui/run_replay.md) |
@@ -149,6 +156,8 @@ The table below points to operating instructions, not archived design proposals.
 | Design | `/design` | [Profiles, final STL and DesignAgent](gui/design_workspace.md) |
 | Serial Communication | `/serial` | [CAS and QM100T](gui/serial_communication.md), [QM100T display calibration](gui/qm100t_model.md) |
 | PLC Safety | `/plc` | [PLC bridge](../system/device_bridges/plc_safety_bridge.md) |
+| Tutorials | `/tutorials` | [12 Jupyter notebooks](tutorials/harness_workshop.en.md), a sample report and two supplementary exercises on [15 archived cycles](../system/runtime/evidence/2026-09-28-campaign-archive-audit.md). |
+| Jupyter workshop | `/tutorials/workshop#11` | Lessons 1–12 open in a separate tab. Start at 11 for the two-printer exercise or 12 for a reproduction ZIP. |
 | Replay | `/replay` | [Read-only replay](gui/run_replay.md) |
 | Runtime IDE | `/ide` | [Runtime IDE](../system/runtime/runtime_ide.md) |
 | Live Canvas | `/ide/live-canvas` | [Report layout and module settings](gui/gui.md#module-management) |
@@ -258,7 +267,7 @@ cleanup must not silently change experiment decisions.
 The [file-by-file review](../system/maintenance/documentation_review_20260929.md) records
 repository-wide coverage, corrections, link checks and preserved runtime inputs.
 
-The operator paths above were reviewed against `d6df050` on 2026-12-22. Check routes in `runtime/app/` and labels in `runtime/web/` when updating this index. Run the governed-document validator from the repository root.
+The operator walkthroughs use the 2026-12-22 captures from `d6df050`. On 2026-12-28 the workshop routes, downloadable kit and report replay were checked in the working tree based on `cc2fab9`. Check routes in `runtime/app/` and labels in `runtime/web/` when updating this index. Run the governed-document validator from the repository root.
 
 ```bash
 .venv/bin/python runtime/scripts/validate_documentation.py

@@ -103,6 +103,15 @@ test("SPC rejects other records, labels a reference by its ID, and does not mark
   assert.equal(steps[0].label,"Reference STL");
   assert.equal(steps[0].status,"done");
   for (const step of steps.slice(1)) assert.equal(ctx.specimenProgressActionLabel(step.status),"N/A");
+  const staged = {...spec, geometry_role:"reference_only", specimen_size_mm:[50,50,50], preview_image_url:undefined};
+  const reference = ctx.specimenActiveDesign({...state,current_experiment_spec:staged}, [], staged);
+  assert.equal(reference.image, "");
+  assert.equal(reference.stl, "");
+  const supplied = {...input, activeDesign:reference, spec:staged};
+  const summary = ctx.renderSpecimenNowPrintingBody(supplied,{});
+  assert.match(summary,/50 × 50 × 50 mm/);
+  assert.doesNotMatch(summary,/old_job|<img|STL/);
+  assert.equal(ctx.specimenAgenticProgressSteps(supplied)[0].label,"Reviewed dimensions");
   ctx.window.AX4LABReplay = {};
   assert.equal(ctx.specimenActiveDesign(state,[msg],spec),null);
 });

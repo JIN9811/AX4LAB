@@ -17,6 +17,7 @@ from typing import TypeVar
 from uuid import uuid4
 
 from .journal import Journal, TERMINAL
+from .metrics import TaskMetrics, error_kind
 
 
 _ACTIVE = ContextVar("active_harness_task", default=None)
@@ -122,6 +123,8 @@ class _Live:
     journal_unconfirmed: bool = False
     effect_state: str = "not_started"
     initial_cancels: int = 0
+    native: dict = field(default_factory=dict)
+    metrics: TaskMetrics = field(default_factory=TaskMetrics)
 
 
 @dataclass
@@ -138,6 +141,22 @@ class TaskContext:
         self.payload = payload
         self._scope_checkpoint = None
         self._effect_intent = None
+        self._references = {}
+
+    def execution_reference(self, service, principal, consumer, target, load):
+        """Reuse only a public role excerpt during this invocation, never its delivery receipt."""
+        from copy import deepcopy
+        self._check_owner()
+        key = (consumer, target)
+        cached = self._references.get(key)
+        if cached and cached[0] is service and cached[1] is principal:
+            totals = self._live.native
+            totals["context_reuses"] = totals.get("context_reuses", 0) + 1
+            return deepcopy(cached[2])
+        pack = load()
+        if pack.get("status") == "ok" and pack.get("items"):
+            self._references[key] = (service, principal, deepcopy(pack))
+        return pack
 
     @property
     def scope(self) -> TaskScope:
@@ -273,6 +292,58 @@ def without_task_context():
         _CONTEXT.reset(token)
 
 
+def task_metrics() -> TaskMetrics | None:
+    """Child provider coroutines share observations but never acquire task authority."""
+    holder = _CONTEXT.get()
+    return holder[0]._live.metrics if holder and holder[0]._live.status == "running" else None
+
+
+@asynccontextmanager
+async def measured_lease(lease, **options):
+    """Record admission wait separately from provider time for both context types."""
+    start = asyncio.get_running_loop().time()
+    async with lease.acquire(**options):
+        if (metrics := task_metrics()) is not None:
+            metrics.counters["lease_wait_ms"] += round(1000 * (asyncio.get_running_loop().time() - start))
+        yield
+
+
+def provider_call(backend, kwargs):
+    # Native providers are timed inside the session, including transport retries.
+    if getattr(backend, "native_session", None):
+        return backend.complete(**kwargs)
+    return measure_provider(backend.complete, kwargs)
+
+
+async def measure_provider(invoke, kwargs):
+    metrics = task_metrics()
+    if metrics is None:
+        return await invoke(**kwargs)
+    return await metrics.infer(invoke, kwargs)
+
+
+def track_native(owner, status, elapsed_ms, proposals, *, recovery=None, worker_reused=False):
+    """Include child inference on the next existing owner event, without a new transition."""
+    holder = _CONTEXT.get()
+    if holder:
+        totals = holder[0]._live.native
+        if worker_reused:
+            totals["native_worker_reuses"] = totals.get("native_worker_reuses", 0) + 1
+        if recovery:
+            totals["native_recovery_attempts"] = totals.get("native_recovery_attempts", 0) + 1
+            if status == "completed":
+                totals["native_recoveries"] = totals.get("native_recoveries", 0) + 1
+            totals["guardian_recovery"] = {**recovery, "outcome": status}
+        # The enclosing task and inference owner may differ, for example
+        # Manipulation reviews a transfer inside the Vision handoff.
+        if isinstance(owner, str) and _ID.fullmatch(owner):
+            owners = totals.get("native_owners", {})
+            totals["native_owners"] = {**owners, owner: owners.get(owner, 0) + 1}
+        for key, value in (("native_sessions", 1), ("native_proposals", proposals),
+                           ("native_ms", elapsed_ms), ("native_errors", int(status != "completed"))):
+            totals[key] = totals.get(key, 0) + value
+
+
 def current_task_context() -> TaskContext | None:
     """An inherited ContextVar does not make a callback the owner."""
     holder = _CONTEXT.get()
@@ -343,7 +414,7 @@ class HarnessCoordinator:
         event = {**asdict(task.scope), "schema_version": 1, "task_id": task.task_id,
                  "parent_task_id": task.parent_task_id, "name": task.name, "depth": task.depth,
                  "status": task.status, "event_type": f"execution.task.{kind}",
-                 "sequence": self._seq if persist else None, **fields}
+                 "sequence": self._seq if persist else None, **task.native, **task.metrics.fields(), **fields}
         if task.owner:
             event["effect_state"] = task.effect_state
         if task.journal is not None and persist and not task.journal_unconfirmed:
@@ -378,6 +449,7 @@ class HarnessCoordinator:
 
     def _transition(self, task, state):
         task.status = state
+        task.metrics.transition(state)
         self._event(task, state)
 
     async def _acquire(self, task):
@@ -534,6 +606,7 @@ class HarnessCoordinator:
             state = "cancelled"
             raise
         except Exception as exc:
+            task.metrics.failure = error_kind(exc, task.metrics.failure or ("owner" if task.owner else "task"))
             if task.owner and task.effect_state in {"unknown", "returned"}:
                 raise OwnerEffectNotReplayable("Owner failed after tool dispatch; require reconciliation") from exc
             raise

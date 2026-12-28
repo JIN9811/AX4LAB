@@ -53173,8 +53173,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 15702,
-          "sha256": "ee087606a9030c8d5a39f0f6d2ca2a21085c0d734413c7540319a350d425498c"
+          "size": 22708,
+          "sha256": "25acb79b6ad5823615f17f1fe639f35ea0ba4f71db505c7ccc79cde2bab2005b"
         }
       },
       "runtime/agents/attention.py": {
@@ -53197,8 +53197,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 31790,
-          "sha256": "be274cfbe3004dcbb3588a061cab95311ca6dbcb692e0a08f69cd46aada422ea"
+          "size": 32702,
+          "sha256": "525d0d524817e0e4075113529ed93826b6d4bba5db56da62db614ef0a9f31b81"
         }
       },
       "runtime/agents/core/knowledge/frontend/live_report.js": {
@@ -53208,8 +53208,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "226b8d271f63f313ef28118f8eb8473c5c2e280a7320fdc9cea1c3b155673557",
-          "size": 6857,
+          "sha256": "454a15ffb16ccbadab4d4e05a63d65d60a1eab236bbe4546186ad0394f8ac4ac",
+          "size": 7901,
           "mode": "100644"
         }
       },
@@ -53221,8 +53221,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 15791,
-          "sha256": "b86410cda1abdd8228a7ac751585c0a712ad31c81d41cc33fa037326eb2d06a6"
+          "size": 15957,
+          "sha256": "e09f20c148b1f4f1babb3dc0c8c8dcb38874a74394d72f8f5e6d910c11dd00d6"
         }
       },
       "runtime/agents/design/execution.py": {
@@ -53233,8 +53233,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 13831,
-          "sha256": "84989436a86fbf9c6ce4de264c947663761e5aa898938a5b79cf855dead015c0"
+          "size": 14345,
+          "sha256": "9226a74c6ed27c220e6fcc8af92a38e2fa228e6a49a38d6a70afa71c98147cf5"
         }
       },
       "runtime/agents/manipulation/agent.py": {
@@ -53245,8 +53245,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 120971,
-          "sha256": "5661333d341cd5670ade1a64766c124592b39d192a53d9229c6caf24d342172b"
+          "size": 130128,
+          "sha256": "5ebb735ea43aa571affb7ac0aff0857ddee03bbbb31584e0c477998444e31405"
         }
       },
       "runtime/agents/manipulation/frontend/live_report.js": {
@@ -53257,8 +53257,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 22456,
-          "sha256": "e6bccdabcc05b9b9d62285f704dc8a73c29458deff30be19742fd34ef7243c9c"
+          "size": 25722,
+          "sha256": "eccc106bd6d1b5d2461cbc8f60be19b86b2edfacdc37211dd0efb20a961398be"
         }
       },
       "runtime/agents/manipulation/module.py": {
@@ -53281,8 +53281,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 13087,
-          "sha256": "41b1c1136c7b17972e79d89d0be92eeb6c56effbc4b82b3ead51b46769420d14"
+          "size": 13794,
+          "sha256": "f3c2d6aa5a714e0b6bbb204e6c464fbf60a0e244ff73b476d415ed971e02dbfe"
         }
       },
       "runtime/agents/vision/frontend/live_report.js": {
@@ -53293,8 +53293,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 13643,
-          "sha256": "20284b708bc97a0c4531aae0cdb832a00ebeb8601ad022a0d0e5316e971a40b1"
+          "size": 13838,
+          "sha256": "dc0d5b00caccde340f050d4df45572b4ef3e60b7d3c1453703946fed6ac1ea4c"
         }
       },
       "runtime/app/run_review_routes.py": {
@@ -53305,8 +53305,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 8099,
-          "sha256": "3acdf7cf481b08c8cc4f6b75539691694cd9f598de97047306997bf0b5455fe1"
+          "size": 10426,
+          "sha256": "f2e16597e568d428cca5433d504e96b7b1787576780b8548ab1d35468d18f056"
         }
       },
       "runtime/backends/llm_backend.py": {
@@ -53316,8 +53316,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "474aee2f51a43ac6460c2e16d2bbab2374c4c579afcce918b8ca0d933f7c454e",
-          "size": 3777,
+          "sha256": "cd27c63ad37c52de7a3c81248ed7527fa1ed64a782721de09ffc107643262ebb",
+          "size": 4259,
           "mode": "100644"
         }
       },
@@ -53328,8 +53328,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "9ee53284dae2832c758aef0a7597dd4effafccefcbae3943823f5c3a3c735863",
-          "size": 4852,
+          "sha256": "e67f2425a11435e4ed31f6fc9817cf87483521071e85427f0e8bae066f760dbe",
+          "size": 6152,
           "mode": "100644"
         }
       },
@@ -53352,8 +53352,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "786e18129f41efc14d8721aaa21482fea34db3c86b0b13773c6c73d9a5f0fa53",
-          "size": 7625,
+          "sha256": "d12bc72abfc3003b4ef52c4746253d647e0b79f7a4489db0a666ea9f4499a5d3",
+          "size": 7662,
           "mode": "100644"
         }
       },
@@ -53365,8 +53365,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 10165,
-          "sha256": "80763ffc5809668107ecf7fcd7970ba36011f6aad9a3f75264f06d416e475166"
+          "size": 10357,
+          "sha256": "3b6b3217fd7a18744d9aeaade4b98aefc682f0d59403273e18138d596f20a995"
         }
       },
       "runtime/device_bridges/printer_fleet/monitoring.py": {
@@ -53377,8 +53377,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 18531,
-          "sha256": "c69701d0da5874864c0747fe857aeb79caf995bcafcd0e4e1ccf7fe1909692ca"
+          "size": 19538,
+          "sha256": "87e50238d77a4b2e392785be33cb7a367a98d5cab31eabf806f080b2577ca9f1"
         }
       },
       "runtime/device_bridges/windows_pyautogui/README.md": {
@@ -53556,8 +53556,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "b61d0f9d0e93a7630e051d522db6e32c6dc98e78164038c28b40668be95d8018",
-          "size": 11689,
+          "sha256": "5bd9d08d83bdafa2477f2978d2a8f5597ffb563c7eddb2055930899b2a0ec529",
+          "size": 12191,
           "mode": "100644"
         }
       },
@@ -53581,8 +53581,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 11308,
-          "sha256": "c48f50fcd73393190765bb09e13a624b19f62ae9c44e849178c34e426e2a7222"
+          "size": 11441,
+          "sha256": "382dadbedc36f3e0287c900f94be197cc11b2e7130fe75abf49c1b6a92e9a563"
         }
       },
       "runtime/packages/portability.py": {
@@ -53677,8 +53677,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 15330,
-          "sha256": "3b58587855c9e74bfe6858ee55a97692aede13e5cd8831c2792432315da7c7c1"
+          "size": 17212,
+          "sha256": "fd12b7309b8801eb32ec8596704b5c0679c9c9088e4d2903c29dc4dfaeab7bc3"
         }
       },
       "runtime/tests/js/equipment_skill_flow_model.test.js": {
@@ -53940,8 +53940,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "d020486362e47f5db41d8a1bea2c6ec1420c85e4737eabd78a966ec145aedaa8",
-          "size": 15843,
+          "sha256": "4ae956b1e21eb9032af85ca6cf66a4011fd8a9b9d75455e9c0f803f0f87cd581",
+          "size": 15866,
           "mode": "100644"
         }
       },
@@ -53976,8 +53976,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "fee9d938ead26c7790b1e28c0c03b6f8455876476d545c3db5f9228a8153aa2b",
-          "size": 22448,
+          "sha256": "a7ee9e71fa044463e9793df73a769b45feeb0cbd595c5099c1aaf066b9893357",
+          "size": 23217,
           "mode": "100644"
         }
       },
@@ -54109,8 +54109,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 19977,
-          "sha256": "f421ce221ba8ed51d63f6c7c0be947c9712bff2f47d88da1ec1577de4af9cc3d"
+          "size": 20808,
+          "sha256": "d40ffb625b4035f43e38183c3fcb2d97e6e880ad7a39d3f290858631c723859f"
         }
       },
       "system/device_bridges/README.md": {
@@ -54158,7 +54158,7 @@
         "current_identity": {
           "mode": "100644",
           "size": 3494,
-          "sha256": "7d4237afeea094b881d8bbb3ce5942c55d8c925232b66f4e93d827030f21633e"
+          "sha256": "7f9f89bf9a3bb19f682078886372a26dfc89fbf44fcfd482caeb0d16abc7fb8a"
         }
       },
       "system/knowledge/wiki/analysis-role.md": {
@@ -54230,7 +54230,7 @@
         "current_identity": {
           "mode": "100644",
           "size": 3280,
-          "sha256": "8b379231623469d8c7040bf94fd6549d049c5b898f848ece9b2fd847da1b1dee"
+          "sha256": "f8eb69b5693cceae2ebe11e21844ed6ce3e0d332b6715530596633f13d8bbc87"
         }
       },
       "system/knowledge/wiki/experimental-setup.md": {
@@ -54241,8 +54241,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 4539,
-          "sha256": "c71939dbdf78578419d30fdfec51630e33fe7f09f4108af266cabc901ad5b883"
+          "size": 4572,
+          "sha256": "230745c9b39946607200abf38d845d9dde199306be2194cfc86fa18e8bc1c417"
         }
       },
       "system/knowledge/wiki/guardian-role.md": {
@@ -54266,7 +54266,7 @@
         "current_identity": {
           "mode": "100644",
           "size": 3485,
-          "sha256": "afd3a1d0fcdde1aa95e19e39be9b2c380283628662eea5023c9bba176116d2b7"
+          "sha256": "2d98d76906988333fce2b019b86d0ed7e0a94b10deff6e7a0ea0eea0da7423ca"
         }
       },
       "system/knowledge/wiki/knowledge-role.md": {
@@ -54278,7 +54278,7 @@
         "current_identity": {
           "mode": "100644",
           "size": 3267,
-          "sha256": "cf0654f46d97a3cf6c78e77e157115d3b9f8b59536c62f8f387e4bfeccf3625c"
+          "sha256": "5d06c05bd6915306de7cc2962ef4df4efe4abb639e5986c168d9dcbd454ad45a"
         }
       },
       "system/knowledge/wiki/manipulation-role.md": {
@@ -54314,7 +54314,7 @@
         "current_identity": {
           "mode": "100644",
           "size": 3499,
-          "sha256": "5446b2c573dceff57715857978997dba0a5cf299c285b25743efd70ccfd803c3"
+          "sha256": "3ac1ef143dc497d2d23182b59bf369bea91ac07cb4725013e4c7263e41fe9593"
         }
       },
       "system/knowledge/wiki/packages-and-plans.md": {
@@ -54326,7 +54326,7 @@
         "current_identity": {
           "mode": "100644",
           "size": 2915,
-          "sha256": "75734b2f17390e18b49770935ca8c551321d0d7695e8c77d4c18454a3d766b72"
+          "sha256": "1b57ac6d63b0d8ec1d2d19364a0bc2e26569474be07a64205e8502085dedcb31"
         }
       },
       "system/knowledge/wiki/platform-overview.md": {
@@ -54338,7 +54338,7 @@
         "current_identity": {
           "mode": "100644",
           "size": 4489,
-          "sha256": "dbbe7d100d4cbbf35613018d6a2205ebdf3793f6e95533d1b421f15d513bebce"
+          "sha256": "52cae92280b773bfed879339cd6734a8ec1123301fb5522cc8d0e19aad857405"
         }
       },
       "system/knowledge/wiki/specimen-role.md": {
@@ -54386,7 +54386,7 @@
         "current_identity": {
           "mode": "100644",
           "size": 3993,
-          "sha256": "379f7f200e653710f5581ac4d5deb50d29aecf8e26acbefc8b8e06af5b4ded59"
+          "sha256": "f3457697508d8bd0a9b5bf22b3d1a086a402eba0e2ac84add09c0a5408f52ab7"
         }
       },
       "system/knowledge/wiki_memory.md": {
@@ -54473,47 +54473,47 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 9554,
-          "sha256": "e5d002db858d246d53b63acb17fd6b6de8108a1e80188ef3aa89d80277c57c0d"
+          "size": 9835,
+          "sha256": "f70e463d2ca7e7fa4608fd9906ebee6921961c41d25a996d99759659bbccc5c3"
         }
       },
       "runtime/web/static/live_canvas.js": {
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 21348,
-          "sha256": "b63f6572846a67be8dfe260e7c6780a153816a6e3fad1d7faec4142058f67d13"
+          "size": 22409,
+          "sha256": "e7dab6ad67b5ea6a4a5eb21628f0951c83acaacab68ff6bf2a2a82c6384b620b"
         }
       },
       "runtime/web/static/live_cards.css": {
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 3612,
-          "sha256": "4e5b3f9af9e254698faee49a50ee1eb40e82bd8976d2d989f95481f3aed2aa7d"
+          "size": 22868,
+          "sha256": "226fcdfd29671bae4a0868468a107042775ccf309c2876aee1200cd3dc438f4f"
         }
       },
       "runtime/web/static/live_cards.js": {
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 5479,
-          "sha256": "9fd848999d79074ebfa6e491fea68cac05ae52fe446bd07c7cfa60bfc60c819c"
+          "size": 28471,
+          "sha256": "f7c0e5829ec6ddc0bfeec04f5e7655965afd0075123ab108d619afa4d0ce55c9"
         }
       },
       "runtime/web/static/live_conversation.css": {
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 37552,
-          "sha256": "56a95a99b0f526b6420a62f6f7b17a27c24495a81b9983bfcd053ca708908ee6"
+          "size": 57627,
+          "sha256": "2647995d5747f205db65c7851b209eb87e4cc51204b61399e2f84cd6615c34ed"
         }
       },
       "runtime/web/static/live_presentation.js": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "9c34d44effc12a5fb727a06b9bce55e1ec6ad1232a7756f505afe6221522b29d",
-          "size": 8583,
+          "sha256": "d000cf69cdc0bd3300dcca98e36e27878a11550803bc62d74d485065aeb1a906",
+          "size": 10068,
           "mode": "100644"
         }
       },
@@ -54521,16 +54521,16 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 41986,
-          "sha256": "6738ba84da95a73fcec4933acd7eb44f830d69a3115949835edd26bc81ea5f8a"
+          "size": 42872,
+          "sha256": "9c4b2d89cf2163a8f961b578a15310ad1ec1b09ca667171a75924406266bc5fa"
         }
       },
       "runtime/web/templates/live_canvas.html": {
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 4915,
-          "sha256": "b1e99f12dfb74fc73b3b09872b5d24867391ab426dec242295fc2e0eacd7cfff"
+          "size": 4987,
+          "sha256": "8840e6dd510ec729674fb82d66dc2e08f511c7ca01ffc1f56c40b99b691fcbdc"
         }
       },
       "runtime/tests/integration/test_live_gui_runtime_layout.py": {
@@ -54541,8 +54541,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 268500,
-          "sha256": "a85381b80b62dcfe8d3742ba44088ebb5386197aa14d99ec1a1e8b04174001d9"
+          "size": 272295,
+          "sha256": "8563b4bd6ad0e130bc7098ae791db077106542913cb512fb662b19592802d5d9"
         }
       },
       "runtime/install/bootstrap_linux.sh": {
@@ -54660,8 +54660,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "26d0eaf41e6cab83187eb90abb37b0d9e340aebe41abc41752f30238621559d6",
-          "size": 1832,
+          "sha256": "d499322b5cc99959e181a80f8dde3c465bb62671c8927b176c1c9ae7cd6dcc7b",
+          "size": 2020,
           "mode": "100644"
         }
       },
@@ -54672,8 +54672,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "97807f7188700b2dbab34f8b4ae9db7ff40a435594843a51ff7599394652f2a2",
-          "size": 175978,
+          "sha256": "58325f51d92d182e3785a00364a24d9f2ccad7148240e9e8b1e437d95b7f6596",
+          "size": 254551,
           "mode": "100644"
         }
       },
@@ -54708,8 +54708,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "ed631581732cab340d3cf5a95e2680abbb4e75710cde927474c8f942f9f771bc",
-          "size": 847278,
+          "sha256": "31388e851e7e08b6a954a59eeebd91c9c6c8705deda157d790fe1429632d96bc",
+          "size": 1092258,
           "mode": "100644"
         }
       },
@@ -54753,8 +54753,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 20555,
-          "sha256": "0a2ab585f79262c5fbbb0841b23dfadc2e1b81d5bad7a00202f176c11244b8ab"
+          "size": 20742,
+          "sha256": "0900cf896b5ab8feb1e9e0e4684e2b369c784ab4daaf90ebf587bc307b2ae32a"
         }
       },
       "runtime/app/controller.py": {
@@ -54765,8 +54765,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 50486,
-          "sha256": "cf74a1dbdf5849f8afb69812ad48d993f57bb81a7dc871a6f1be90a4ed63ec67"
+          "size": 50691,
+          "sha256": "389820bfb33a3012831713a2fb4650bd3b1bdca74d4ccaf2161d9cb97113a305"
         }
       },
       "runtime/backends/nemoclaw_vllm_runtime.py": {
@@ -54789,8 +54789,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 164940,
-          "sha256": "ef13986ee78f7d9d65056f7657c1e72564f7b0d69d89867354f4e32820729338"
+          "size": 177254,
+          "sha256": "df43d7a2f7db97ad910f4af3b6114188bd9a9d9a3c6f75253b8adc4ea0a788a2"
         }
       },
       "runtime/install/install_cli.sh": {
@@ -54836,8 +54836,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "d6d1198245679c0ff32bcb9f7f17deaedf64ba301f5742f10b576f87cc87c8e2",
-          "size": 15267,
+          "sha256": "630f0b1ffa250c1d26ebd387a271994fdc9e8d3a764503e38eb79f4b3891f972",
+          "size": 16469,
           "mode": "100644"
         }
       },
@@ -54869,8 +54869,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 61738,
-          "sha256": "9d64e1e6e6f301bdcf21dc3437dbce7d4ae840b82bbc567c03033bf1c9ca0257"
+          "size": 69829,
+          "sha256": "2e7a643b16a3104ad7acd0c28546aaeef5a7d4561e82d6402fe69cc3963098a9"
         }
       },
       "runtime/tests/unit/test_module_multimodal.py": {
@@ -54893,8 +54893,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 64655,
-          "sha256": "57704da36802c3397df2e668ef6a5c9d467fdcb209849586416a412ff6943955"
+          "size": 71400,
+          "sha256": "6aa81a107816c3b22d4d218aac0af5a61dcd5b89577ffae9a84c62a7d361c820"
         }
       },
       "runtime/app/llm_connections.py": {
@@ -54913,8 +54913,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 42708,
-          "sha256": "172ef5d9c2bb067998b581101eea0eb08cfd9396e6d0262b9da2df5ecc097de4"
+          "size": 44162,
+          "sha256": "4a6d1eef271cb4e766b9b6f31eeb2425f079f7fa877c373bf9a9cc59e68334b7"
         }
       },
       "runtime/tests/integration/test_llm_connections_api.py": {
@@ -54969,8 +54969,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 13439,
-          "sha256": "f807bc379cfc4ab1cd6b926a17d3d3e77d5d532bdfb743f2b4ff11070ce08c67"
+          "size": 13641,
+          "sha256": "69fcd6fa106cc2ce086c80cf745075281a7733b53c201487d9e625ec9910c3b9"
         }
       },
       "runtime/web/templates/llm_connections.html": {
@@ -55013,8 +55013,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 51873,
-          "sha256": "27b4645338b764f6c94520e2216b153c690edca17cf97e1ceab2f9f2123c5ec5"
+          "size": 55500,
+          "sha256": "11a490f3daf402407f4aa25621eede01b3ec81e40d40c53594110b0610235178"
         }
       },
       "docs/tutorials/user_manual.ko.md": {
@@ -55025,8 +55025,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 61230,
-          "sha256": "03d9f8065d45fcbf4de3099df19515ca682eea7d4501a6eaad8392cbd4f61040"
+          "size": 65545,
+          "sha256": "dece05582c9075e75c09bc781e6afde07339a14c962b073f6400513af948c68a"
         }
       },
       "runtime/backends/vllm_client.py": {
@@ -55037,8 +55037,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 23594,
-          "sha256": "d6e56f1b72f029b554331fb7402aefd3c8a9b84016a9c4b2ec6725b6f9557630"
+          "size": 26449,
+          "sha256": "fda09d000a2014bd572d053e753020ea1126b877903b923802ac4ba262560892"
         }
       },
       "runtime/web/static/llm_model_cards.js": {
@@ -55093,8 +55093,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 8234,
-          "sha256": "f0460a4a49e0a89bed7778926b1052af10b152c2679509de37b32ed06404c7ee"
+          "size": 8276,
+          "sha256": "c18ef752c75b379b95b6046e0027da94f968a6f7f064c9d65904aa34bd2cfdda"
         }
       },
       "runtime/configs/models.yaml": {
@@ -55117,8 +55117,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 3096,
-          "sha256": "f7a6ada6c8d99fdfd3e7f8ef6874bd2065143aa72885b1e50dddb70ee14ff0df"
+          "size": 3935,
+          "sha256": "690740909213d926b3bd09f469b5bddc99f9a9e05e6dddfc775ae0cd9d7b908f"
         }
       },
       "runtime/deploy/nemoclaw-vllm.yaml": {
@@ -55241,8 +55241,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 526466,
-          "sha256": "026f4d4b3343c806a54b257a072c0fdd3dcc8ab236cd0cae30e38c0095b0290f"
+          "size": 525668,
+          "sha256": "ac65d4fae363335a8c02f7f6ce9383319fa79f553c6b9ae49f95b85d6dec888f"
         }
       },
       "runtime/web/templates/module_management.html": {
@@ -55252,7 +55252,7 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "2987b8dec77bd3650fc500e463a8a97ee95f2daaebfee2c937c57faf605bfb14",
+          "sha256": "08e89541050fba7e139feb3c37b8f57b94ec870d9ea7784666b6f4dc161f21aa",
           "size": 9794,
           "mode": "100644"
         }
@@ -55265,8 +55265,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 34717,
-          "sha256": "b899668c340d8eeb85746741fd9fafecb312ca631e32efa7d251c798b811fe9a"
+          "size": 34636,
+          "sha256": "04710b44ffb8fdb637bb15c7feecd6f48308cd5b28bd34cfca8665eca6a13f6f"
         }
       },
       "system/maintenance/plans/2026-10-25-endpoint-routing.md": {
@@ -55349,16 +55349,16 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 289857,
-          "sha256": "9bd3e7260b8de1b3b1de1e9b12427f699e4e6231d34061fe6d1a78415441ca72"
+          "size": 292669,
+          "sha256": "c87962250f7428e27c51c62fa89cf97ee4f0fb1af565b097215c7a01562f4a68"
         }
       },
       "runtime/agents/equipment/computer_use.py": {
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 26735,
-          "sha256": "2b4e9a282286fcb7a3f88d526953ec4a3fbc9f0712d80ee094e5166a31ad3616"
+          "size": 26741,
+          "sha256": "16ab08ba133038c52c5f23e94d23367367c7d53892dbcef7fa6d4d45741a3e7e"
         }
       },
       "runtime/device_bridges/windows_pyautogui/bridge.py": {
@@ -55393,8 +55393,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 15393,
-          "sha256": "a3a324e90c3fcdcaeb851c1fb493f4e03744121b8c3b02c8a69b746f9a7dd3ac"
+          "size": 15467,
+          "sha256": "7e87453de0aebe22e18b25f1e5fcbfcb47a5c71cdda4bad338c7d1a639b3f72c"
         }
       },
       "runtime/install/windows_pyautogui_bridge_server.py": {
@@ -55421,8 +55421,8 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 28592,
-          "sha256": "5fa3b5233acca997850e7e6fa240a1fae575448a7b6b63a149f6fca836914022"
+          "size": 31547,
+          "sha256": "c1982c89df12ffe76496c47f1875864953eaeb6a3cab8a5ce81ba78e2b9b1365"
         }
       },
       "runtime/tests/integration/test_equipment_skill_api.py": {
@@ -55549,8 +55549,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 135364,
-          "sha256": "1fd34e4d39880d0aecaeb5f58b5da59e7676edcf3e690f93fd50e5f484c4ee44"
+          "size": 135336,
+          "sha256": "01fa4c82c63de999329e5d6c3807336b42c09bd88f55a583ffc152b553952e9c"
         }
       },
       "runtime/web/templates/equipment_skill_workflow_editor.html": {
@@ -55560,8 +55560,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "0cfc52531debf54ff6a1741731c7d58ec9779afd7c65771eb9b87eba1b6b9a17",
-          "size": 10291,
+          "sha256": "70c58a1d75480f63ba5573e829a9cd8f618a5f67fe93d619cda1a91bf95673cf",
+          "size": 10150,
           "mode": "100644"
         }
       },
@@ -55573,8 +55573,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 33632,
-          "sha256": "eba96dedda35d22cc5df816841a056652da371c7cbbde838c59f2ce5cc5bc9c9"
+          "size": 33463,
+          "sha256": "08b4508886e5ccc630abab43a477f458de5875970fb0d65727eb6b5b622c3d1e"
         }
       },
       "system/agents/equipment_agent.md": {
@@ -55698,7 +55698,7 @@
         "current_identity": {
           "mode": "100644",
           "size": 3508,
-          "sha256": "34b298ac3fa7cb262a198efac10f86dd8114e1d07c9777406abe8f3ce7905ffa"
+          "sha256": "f2dc0036e520fe670bdf2d41567f7ac9df86c0574ec5b62bef2ae584dd7d227a"
         }
       },
       "system/knowledge/wiki/recovery.md": {
@@ -55741,8 +55741,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 68086,
-          "sha256": "a3a5a8bd266774e89ee53555657d0b634bf3df742e2f5119a24b5da781d0e140"
+          "size": 72509,
+          "sha256": "74656c6da761de975e4dfc3e919a5be1c7712c7d0944f267420e4e74c73b09f1"
         }
       },
       "runtime/agents/equipment/workflow.py": {
@@ -55753,8 +55753,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 37136,
-          "sha256": "df1e4218b3aefa0de2f6c057450ad7d042f2e523900a583af0d77cf043f401d1"
+          "size": 37480,
+          "sha256": "32e4ff7eb18e267a1f3ff8c0ce4028921cad1e7aca40f16cc6d45cc3a1f815cb"
         }
       },
       "runtime/tests/js/equipment_semantic_review.test.cjs": {
@@ -55853,8 +55853,8 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 8096,
-          "sha256": "7c4b4e819553605cde9e81941d38c9f74c3b2775f91c111be8133adc83a9e032"
+          "size": 8726,
+          "sha256": "b1f32fb7d3fe0bab222b043ca4a7e1b0ec86605e113f501e2a3731e8e12b92e8"
         }
       },
       "runtime/tests/unit/test_equipment_profile_workspace.py": {
@@ -55905,8 +55905,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 104528,
-          "sha256": "a856c4f8e8559476e00c78449a4207f5e0e5a930efc291b06a9bf2eeb16a971a"
+          "size": 104880,
+          "sha256": "c5bf8e0506b392109a475f084c1711dab6987638a224c39f98b9473b29ea85e5"
         }
       },
       "runtime/agents/design/decision.py": {
@@ -55917,8 +55917,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 22986,
-          "sha256": "58292cd02be8cd857dcb6eb03bc93be14efda22a05c950c47ce0412d4533ae6a"
+          "size": 23808,
+          "sha256": "0c4ab605df30e2d9bcf4bce322b7431289f5662cfa2f0b8aa8b4158c9c9bbcc7"
         }
       },
       "runtime/agents/design/frontend/live_report.js": {
@@ -55929,8 +55929,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 39933,
-          "sha256": "328b9cb1be1c052bd34462de9eddc001a80accc0750da5c3cd61c1144a14eae0"
+          "size": 40339,
+          "sha256": "0f2057cbf048ab37efd379fc169aaac107f86523d72315f8bd06742cda799f51"
         }
       },
       "runtime/agents/design/module.py": {
@@ -55965,8 +55965,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 110759,
-          "sha256": "c8a0d535567efb69e6c4f54be2baa5fb13eef0564a82b12cd91e81256b170261"
+          "size": 112359,
+          "sha256": "3bb7831095a8994671a497ead283350ff67a232767de0b68df0dfd5d8e6b72c7"
         }
       },
       "runtime/agents/specimen/decision.py": {
@@ -55977,8 +55977,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 11701,
-          "sha256": "f8919cd8f32afdb94f70adca74457d578eb6cab267d303f0ab13cdd150151ee4"
+          "size": 11720,
+          "sha256": "abc978cf51c2bd6efeef613856118624d168a2223e2a10c82f23925c01be5fe2"
         }
       },
       "runtime/app/planning_dialogue.py": {
@@ -55989,8 +55989,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 43248,
-          "sha256": "0de2443ea67a2946a57c6548481f8fdcc4590abbda33926211e4887869a81d15"
+          "size": 50201,
+          "sha256": "04a4778f0f0d700bdc65268a74c1855baebdf5a86daeeedc8efbeed671419fc3"
         }
       },
       "runtime/configs/lerobot.yaml": {
@@ -56013,8 +56013,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 823830,
-          "sha256": "4efd532239f979a09e6afa28fea17b695f93b2fbcac4e33a8ba819362a9119ab"
+          "size": 825193,
+          "sha256": "67e3bacac6fc5e4bb26be0e4d0051f80eabc127d6d99cc10c82dbf9ec7b9a084"
         }
       },
       "runtime/device_bridges/printer_fleet/bridge.py": {
@@ -56025,8 +56025,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 331951,
-          "sha256": "104b300c1b26f65238ae48e419a454166da77cdd708b33920345cab91dd43f09"
+          "size": 335458,
+          "sha256": "941f47310e1441dc306ecfbacbfe0f909f5351c0f5092b2a3f51b79c92914e01"
         }
       },
       "runtime/device_bridges/printer_fleet/providers/prusa.py": {
@@ -56093,8 +56093,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 15714,
-          "sha256": "4a4a2943b739e52c2475010d61f361d55bdfbb0100bb67f7784bebe9ae704154"
+          "size": 18841,
+          "sha256": "186d869df7a8a4fac2727581e0f8849c275f167c7a4c86f5de54e832a5d026c9"
         }
       },
       "runtime/mcp_tools/mock_tools.py": {
@@ -56105,8 +56105,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 49388,
-          "sha256": "743fd91dbd921977963e92c4b49a491be6475665bc09290a3cb9850b865adea7"
+          "size": 50006,
+          "sha256": "afc03421b21c66c627ed9fe2876b4992527badf2053e13799136126483e4192f"
         }
       },
       "runtime/mcp_tools/printer_tools.py": {
@@ -56129,8 +56129,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 35783,
-          "sha256": "bf159cdae7514f60a7455efedfa8f2bc55084bae0784ba7b7eb31017c772c167"
+          "size": 35877,
+          "sha256": "beaf9d3fc2dbfc28393c12819680279a01ac635a290257393dbde9f387716212"
         }
       },
       "runtime/mcp_tools/wall_thickness.py": {
@@ -56153,8 +56153,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 63436,
-          "sha256": "a6cf04d7829c0074dc1d75f1e3e1276833b5edc587b1244efe924782b81eebec"
+          "size": 70316,
+          "sha256": "1dd6b6e648d27b2e5133c4d37a9d48862846aed976692fd620f431dcb7eff626"
         }
       },
       "runtime/tests/integration/test_gyroid_contract_flow.py": {
@@ -56296,8 +56296,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "8f2ce67dcc906cbabaf9dd9df22d55957144d79e0ff699fc4b55f9683a426f60",
-          "size": 11136,
+          "sha256": "cac7a3454fd8ca5f48c1c37b9265538404fead12a00c5b97b331c10d8147a3e9",
+          "size": 11609,
           "mode": "100644"
         }
       },
@@ -56333,8 +56333,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 759810,
-          "sha256": "bcced3ad8470bee07ce1b5d66b896ff2002ff86b8828aff2401f1b1576a3413a"
+          "size": 760112,
+          "sha256": "1304296f780e4ce5cbe5f39376e1cf28139f002bebe805c8bfeb1d0f6f72a80f"
         }
       },
       "runtime/web/static/windows_equipment_selection.js": {
@@ -56385,8 +56385,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 26471,
-          "sha256": "f65c54c92dcbc1fa339b37ae57f653e72c0b33c81d4d9f88869128973b334f31"
+          "size": 26947,
+          "sha256": "818316d555b9cc214896822954dd0e9dfe23365f218f37e2bf83de8a5f86fa86"
         }
       },
       "runtime/agents/bo/agent.py": {
@@ -56397,8 +56397,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 122368,
-          "sha256": "d4de3d3a2081496bf9d39281a4ffab709ece5309c542417a6c3855b0684381c6"
+          "size": 124071,
+          "sha256": "7939e4b82acf5cdde84f6668a5c9a5f40b6b994957ccfe779922d2de61be90ca"
         }
       },
       "runtime/agents/bo/multi_fidelity.py": {
@@ -56417,8 +56417,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 32979,
-          "sha256": "b34f1d91c75b02846576c1e1d786582bb430a40d04a322707cb3f703737cf37b"
+          "size": 36949,
+          "sha256": "e8759f72db5b709116952301209b0763c6e39da306d7726dc35105c85a7d00b2"
         }
       },
       "runtime/agents/core/guardian/frontend/live_report.js": {
@@ -56453,16 +56453,16 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 34573,
-          "sha256": "f48ff717ae7e8426c078871203ac5f3ff36123478bc4101cdb17d563280ee5b3"
+          "size": 40014,
+          "sha256": "35862d4cb3847905d836558330d36fabe834895363df6695962f169f01b668e3"
         }
       },
       "runtime/agents/design/geometry_adapter.py": {
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 28226,
-          "sha256": "69a82e32afb20c7d1e095d59bd446d957b767d8dda246f7e4a069b7da5d5a806"
+          "size": 29963,
+          "sha256": "0c2d6cf5289f64289628143372af6e6c5741f8f4e9d5ba265fb64c9419fdd79e"
         }
       },
       "runtime/agents/equipment/frontend/live_report.js": {
@@ -56473,8 +56473,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 52176,
-          "sha256": "31cd3ed760e1e8f0f5d3ec32592ee02ff50bf1e3d0e864a5b9ae76b7325b981b"
+          "size": 53669,
+          "sha256": "365a8e118ef3b67ee32b40f06fd9ed837eb50aa6142d6b02618a139890db9546"
         }
       },
       "runtime/app/chat_attachment.py": {
@@ -56565,16 +56565,16 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 20291,
-          "sha256": "1210bce0a629cb5ab7a85d27faf7555ef74789d8f4254dccf30b695e2e79caf5"
+          "size": 23710,
+          "sha256": "831bf3e0bc66d5c494c1bb465b8d38bc3118dd545b9ccb160bccef39af5979f0"
         }
       },
       "runtime/app/planning_research_review.py": {
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 8987,
-          "sha256": "b2f971a3d0aaad885f942a377cc12602c5cb21098908c4c2e2a8d592d7e3e417"
+          "size": 8682,
+          "sha256": "33c148489ad371c0aeb180fde5e54ebb8eb7c4f270a1bb7c821e7a09cd4f2f77"
         }
       },
       "runtime/app/planning_setup.py": {
@@ -56585,8 +56585,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 11385,
-          "sha256": "5676de655301f1192138fb920e9bb630646b1c1a78c1ea4b75af4e17a31e0fbf"
+          "size": 13034,
+          "sha256": "9baa876f65459710d9e97334ac68f57b9248c1c743f73b5184235dc8e1852a9a"
         }
       },
       "runtime/app/research_advice.py": {
@@ -56629,8 +56629,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 7654,
-          "sha256": "ae1143e4b9cf1ef29c51109bea815eb1b8965fb1e6c4836561eff057915e0d06"
+          "size": 8982,
+          "sha256": "456c0e8c1ad4efd64db95a0e1963af0153f48454c4c62e3160b9985e59768c0c"
         }
       },
       "runtime/app/run_recovery.py": {
@@ -56713,8 +56713,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 36023,
-          "sha256": "cac2c3a03f62e561473743679d0c453d752a47667cbc5dd3f09f83a3cc84e7a3"
+          "size": 36124,
+          "sha256": "db946216b9e1942c5b0c0cecf7e9283aea47992ac7f35bbfe81cb38451368e5e"
         }
       },
       "runtime/device_bridges/camera_vision/utm_runtime_bridge.py": {
@@ -56753,8 +56753,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 38283,
-          "sha256": "61c4195e3c693ffac99081cbee78e817c694636bc7172ebdb18afaf610cbef42"
+          "size": 40712,
+          "sha256": "4d4cbf7e12faef82618e86a3962c947a19ced7239eacae691843c832fc54fe80"
         }
       },
       "runtime/experiments/disconnected_lab/__init__.py": {
@@ -56796,16 +56796,16 @@
           "mode": "100644"
         },
         "current_identity": {
-          "size": 5492,
-          "sha256": "92bb11af57acb130c90b99b3a4bd46cb97c2a42d4007a72cc319dca040612893",
+          "size": 6369,
+          "sha256": "e6889837b3f550be9d31d9b22c0712c0c9499aaff01f496d36c20af6d61d6654",
           "mode": "100644"
         }
       },
       "runtime/experiments/multi_fidelity_strategy.py": {
         "previous_identity": null,
         "current_identity": {
-          "size": 4647,
-          "sha256": "68e175ba1e54db453529ee7aac18bdcc6de0910d29addcb5080d371363e92403",
+          "size": 9835,
+          "sha256": "348252047da3e53f5a83894802881e1941eedabb16bdf62c84aad7a3c31559dc",
           "mode": "100644"
         }
       },
@@ -56824,8 +56824,8 @@
       "runtime/learning/discrete_source_kg.py": {
         "previous_identity": null,
         "current_identity": {
-          "size": 6722,
-          "sha256": "632a6553e51f30e90dc0551db58351fcfc7a55d0d86940e530e29a41373dd51c",
+          "size": 7184,
+          "sha256": "8cf7500f85a77243b92c3682d7e1acb31fb0b94279442a5e2b192418102afc45",
           "mode": "100644"
         }
       },
@@ -56849,8 +56849,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 5329,
-          "sha256": "30bf701ec3b45fa0197c4dbe27be1a76baef55c85cbb336d8c93530c4dee4c10"
+          "size": 6114,
+          "sha256": "59cef425d411eda41c2e3868308ed7e4822b8a986036e5e5816209694ec65815"
         }
       },
       "runtime/objectives/service.py": {
@@ -56901,8 +56901,8 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 5129,
-          "sha256": "82ab1e7dd682a576bcc38c701654cb414948a814159940bfee59568feb08c060"
+          "size": 6213,
+          "sha256": "f777a10e0ce85824d2b6b9d947e14c82813000e683656f10fe9b028dda70c649"
         }
       },
       "runtime/policies/guardian_gate.py": {
@@ -56924,8 +56924,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "size": 20117,
-          "sha256": "1bbaa12424084a83a62bc679a979ecf0ddc42bd8e3a36fbfc6f55213152a4a88",
+          "size": 22931,
+          "sha256": "24ceaf301d8f9d5ecfce8da6584b07affcc7dd5e250ab1e4a26a0a024da0fd9f",
           "mode": "100644"
         }
       },
@@ -57001,8 +57001,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 63430,
-          "sha256": "281c77baf12291adc884762a5d4a720059ff99c892eb1b87b6c1aeaa28ac9722"
+          "size": 65048,
+          "sha256": "60645ca848dd3c6c6b9ad2d5b11a24c51f8456a055f94e5dea79d3c51838d37a"
         }
       },
       "runtime/web/static/design_workspace.js": {
@@ -57029,8 +57029,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 1104011,
-          "sha256": "f62e123d68342efe4f22e2495a2c5c401e3af18b53ad305f0b631fa44a078d94"
+          "size": 1159710,
+          "sha256": "382e41d1db686f52fc7103a090b2fd24adf207772dde51bdeecbe0d91a9e4edc"
         }
       },
       "runtime/web/static/plc.css": {
@@ -57073,8 +57073,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 23939,
-          "sha256": "ca374e1ff52e05e7a7f87debe2f55531accedbd98075de3d7eca0c6a1ebf5d8e"
+          "size": 23738,
+          "sha256": "80cae2853a65ff443a4d4dbf3e889974ee4ef10ce20d9a10902b2660beabf6b2"
         }
       },
       "runtime/web/templates/design.html": {
@@ -57093,8 +57093,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 47558,
-          "sha256": "83b369b3afd9561f2e689baae63b5e32badf37a6a6092ace9e8d3c72bd2a0bad"
+          "size": 50445,
+          "sha256": "7eb973f9f8f21c08a1f7f283353ce11648f04d14adce55fb4cf60a11efef88cd"
         }
       },
       "runtime/web/templates/plc.html": {
@@ -57117,8 +57117,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 33593,
-          "sha256": "eb7422f46a5438558285d0d5694db67ad9f935d0a0a8a027f621cdc86161ae1c"
+          "size": 33255,
+          "sha256": "4303354cee14fe264ba5eb2d61dc1747322f0600c7a397ee267c0b277af839fc"
         }
       },
       "runtime/web/templates/serial.html": {
@@ -57144,8 +57144,8 @@
       "runtime/workspaces/design/README.md": {
         "previous_identity": null,
         "current_identity": {
-          "size": 17300,
-          "sha256": "28c629764a6299bb1d5e7fa6c2d168ce7f44c5f96e7399c993ff060e1ff66bf2",
+          "size": 21444,
+          "sha256": "dab915ff02d32e04a480b6f0fae00e1de423b53df432b3c2a1f1661dcc4e9189",
           "mode": "100644"
         }
       },
@@ -57153,16 +57153,16 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 12882,
-          "sha256": "26bc65d3e0d419e21130a48c380e5a92c57be351af6f433875c3eac296bd2f7b"
+          "size": 13034,
+          "sha256": "3ba27db639248f7cfd29728c090b86aa7489f1f7b46d70f3de6852d709c2d08c"
         }
       },
       "runtime/workspaces/design/api.py": {
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 9796,
-          "sha256": "0af3bdfc60e7632d61522d6abb901d7552078b3266446e51482cdc85b9cf8606"
+          "size": 10038,
+          "sha256": "47d63830cb5ece4381c99b23b23fc392b0b322c360794967b2790ccbf89b465d"
         }
       },
       "runtime/workspaces/design/catalog.py": {
@@ -57177,8 +57177,8 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 19727,
-          "sha256": "b0d946f45af84030284df30a1b527ae69ffdafa08001f4606445cb8ec847edc7"
+          "size": 19775,
+          "sha256": "4acf6d4cd2e38162c325d38c5340b43fa09832709fd01faf87a0d3be439e7233"
         }
       },
       "runtime/workspaces/design/host.py": {
@@ -57217,15 +57217,15 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 25139,
-          "sha256": "19d5127e766fdb3003241898e1ed8896d59c934e7d870f3d4a1663ea2c11481d"
+          "size": 26000,
+          "sha256": "506caedff9527e4c80ea22488501275d0e4a8244a8b43304cca846d389def414"
         }
       },
       "runtime/workspaces/design/setup_domain.py": {
         "previous_identity": null,
         "current_identity": {
-          "size": 4290,
-          "sha256": "cc34b39ecd4a73fe76671007bcaee80fcffc1f40e57f2cb42f21c271dc49de48",
+          "size": 4423,
+          "sha256": "83c173349bfcb6317f7b699929d5a0c3982ccc17ce1098362eb943dd35529d40",
           "mode": "100644"
         }
       },
@@ -57233,8 +57233,8 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 11395,
-          "sha256": "e1999feefac6ca166c225380ffcd13c75388141bb3db50866f63c714b23c1e72"
+          "size": 11439,
+          "sha256": "65e2d2694875555678a31a091b9951275ebb40fa12bc868abbcc61e2dfce8d1c"
         }
       },
       "system/runtime/runtime_ide.md": {
@@ -57257,8 +57257,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 43593,
-          "sha256": "4d2c9c471d76188d3fbd29cd8884e005910dce0c4bf34b6bd8382a53bd8c210e"
+          "size": 44644,
+          "sha256": "6e75aae2538cceb523998fb0808a95ebfc37b1de6b1991196f15be6a6f0c0289"
         }
       },
       "runtime/orchestrator/approval_binding.py": {
@@ -57321,24 +57321,24 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 50909,
-          "sha256": "448f4d0600260be9e88070b21120cd06d1d145e85f0b9eadda0481f3ea80042e"
+          "size": 50972,
+          "sha256": "9e731d3d7a2a7010701eea33471422bdc7541815d5e6b64dd39a6b2dbde4352d"
         }
       },
       "docs/concepts/agent_harness.en.md": {
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 15603,
-          "sha256": "79131e8e47f984c41a3f94612844a815509b1fb5bc1b816ba9cfbbf9f23a962b"
+          "size": 15662,
+          "sha256": "8fa530aa462f2575eb6f5d11ea476e646d25a42e99bee5209872d671832bbfe4"
         }
       },
       "docs/concepts/agent_harness.ko.md": {
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 18299,
-          "sha256": "ca41029395cfc76744ff14cee4c7f40cd68ed30fa1490e2e82835b81390bb62f"
+          "size": 18366,
+          "sha256": "45f22ef8b62b1184242f2bc681955e6848395fa2750acad35c00f8e5784897fa"
         }
       },
       "runtime/agents/analysis/decisions.py": {
@@ -57361,8 +57361,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 28796,
-          "sha256": "2020660d95d797a99063fc1afe469693489af78ead41d51b4a6a4b268822715e"
+          "size": 30534,
+          "sha256": "c37f60b3d0df3ed4494846cc2a1cfb084b1c110984265db1bf01ffeb822bc6f5"
         }
       },
       "runtime/agents/core/knowledge/agent.py": {
@@ -57373,8 +57373,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 39430,
-          "sha256": "9a0cdc2e7bfba601d0a87835f4f16ae0add31c2fdacdb6d581e7f2d2c7ff0378"
+          "size": 40463,
+          "sha256": "5661d19551b412e168197e6ff1e2d1f5c0bca930fbfc1a60f4521511edb42303"
         }
       },
       "runtime/agents/core/knowledge/decision.py": {
@@ -57412,8 +57412,8 @@
       "runtime/agents/harness/integration.py": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "81dd2f674802c0b6330466e35809fd2770c5f410fc518ef7f2de563edb6b416a",
-          "size": 10093,
+          "sha256": "d00e8983b221ad259882699e6f12b25c286699acbda09d55250a4d5378bcc676",
+          "size": 13315,
           "mode": "100644"
         }
       },
@@ -57425,8 +57425,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 28596,
-          "sha256": "c1ff70f1fa95662b320e6fc573daf51f70f0d440d0a537496d25028fe0892229"
+          "size": 34580,
+          "sha256": "1667ee7dff9e6d9883a8430c27144c45803e44af6f2fd61c16930a9fb554e14a"
         }
       },
       "runtime/agents/vision/decision.py": {
@@ -57437,8 +57437,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 22624,
-          "sha256": "14c0af976f29d6be30e53da33e2a3eb48fe30a23e54bf3648609d3132b1cb70f"
+          "size": 20985,
+          "sha256": "7f13a8addc35235c5169aedf8cc0ae9c0a36416bb77dbaa11f6d9c468b9a303b"
         }
       },
       "runtime/backends/prompt_registry.py": {
@@ -57521,8 +57521,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 4230,
-          "sha256": "a7921b21b40d0bf2aab8c65962af1eaac7af5249c9b84a2bac9a88855faa4cc8"
+          "size": 4272,
+          "sha256": "1b2e724782f5629cc5d7880f2951a9281b82029943a233249610cd9cbeba0da4"
         }
       },
       "runtime/graphs/modules/orchestrator/module.yaml": {
@@ -57580,8 +57580,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "43e86af8d3182f6125b8d58747ac429f8f204c2231fc079b84fda3d0ff575d26",
-          "size": 15122,
+          "sha256": "af89d8f30e034bcfb3507164e20483a54c83d8e59e523ea13de74c74bc76e275",
+          "size": 15495,
           "mode": "100644"
         }
       },
@@ -57592,8 +57592,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "5a6ff43ac6ca63142673da58cfc479d84818740f931185a3297c051d25cc6712",
-          "size": 4282,
+          "sha256": "348ebf4aa3e5bddf17cce2591c831451693bf8628ec8d2cde143157cc4216e91",
+          "size": 4413,
           "mode": "100644"
         }
       },
@@ -57601,24 +57601,24 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 25477,
-          "sha256": "558eb3eaf15363862a396cbc5d3f5f25719a27a897ef241b7a973bc81ba6db74"
+          "size": 28421,
+          "sha256": "c8f754a48b1de6b8d40e17ab7bafa4641f1e83b1f3b50c1b2f78b67c24e018e0"
         }
       },
       "runtime/agents/harness/owner_decision.py": {
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 12621,
-          "sha256": "4f9752114c2975233b822f9d9da454fc72ea77073c9965ae3e219ace042dfb80"
+          "size": 13784,
+          "sha256": "07098c52546c6e073dacef09de930b783da83d36e6d9f4b520ffa547f3786e9d"
         }
       },
       "runtime/tests/unit/test_owner_native_decisions.py": {
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 23647,
-          "sha256": "3562947a2bd53e0a209a399d462277be3ea1f284bc20d24aec0adb1361f3bd62"
+          "size": 24998,
+          "sha256": "22c53d24b8c7c113659cf4d4d16085ec49ed262b2f0363957b7ba811b183e19e"
         }
       },
       "system/plans/2026-12-07-all-agent-native-kv.md": {
@@ -57653,8 +57653,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 21323,
-          "sha256": "f6ce608dab12cda7c28d4ab14968012044d3834823671423c10cc63e4cc70d48"
+          "size": 22426,
+          "sha256": "73a2c4419baaa6f7e167c0dc5c83b381f4b0a47a1e611105be6b828bd01969d6"
         }
       },
       "docs/README.md": {
@@ -57665,8 +57665,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 18739,
-          "sha256": "674e8fbbd012b465148d5b7448db53c36ce414dd0ed0c0b956940e83698a7d3b"
+          "size": 20718,
+          "sha256": "a68f1746dcd027759da603c1c3ae1b0ea6941efa15877778f729a639f7f06dac"
         }
       },
       "runtime/agents/bo/execution.py": {
@@ -57705,23 +57705,23 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 3601,
-          "sha256": "2a333aa55134e6cef819c0431a607efb62563aeca72072fe432d00cba01aabf9"
+          "size": 3734,
+          "sha256": "d09caf5d9aa51cbe5dadd1afbb3e39426589967daf18717b559342fad5b4b54b"
         }
       },
       "runtime/agents/harness/projection.py": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "7b80e0378842dd70f1f460995d539885e409f0a2980c3e27b5809ecdb1b6fc3a",
-          "size": 3675,
+          "sha256": "288615679e098897cea024e992861470d82d6f8c6936543da74952ffb02cc763",
+          "size": 4710,
           "mode": "100644"
         }
       },
       "runtime/agents/harness/tasks.py": {
         "previous_identity": null,
         "current_identity": {
-          "sha256": "0d9e4a698dbf4e7e6ae2a48b36c9f54fd6ee5240dbb2c095e8977a072a05ef42",
-          "size": 23907,
+          "sha256": "fe1178d80d8d6d6b85a0f9b4f2dd5f2b131a9b1c59f713b3d23d7787c2ddd794",
+          "size": 27393,
           "mode": "100644"
         }
       },
@@ -57764,8 +57764,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "556469fdaf151110195130cc93c8598e0ca82c2c00ee52034bdce02169d00514",
-          "size": 56115,
+          "sha256": "dee693d35d8cfa6281ed79926ccb357a5f8463d3eb13d977156f3cf79027279c",
+          "size": 58871,
           "mode": "100644"
         }
       },
@@ -57812,8 +57812,8 @@
           "mode": "100644"
         },
         "current_identity": {
-          "sha256": "8277eb05d903b1674ed294e1323aeef808af4d5b51876f6476fad34a8f04b9f5",
-          "size": 28296,
+          "sha256": "0389df9d236aa0982df366a4c5ddbb86ceab1d59633a7bace95ec9bbb767a24d",
+          "size": 29774,
           "mode": "100644"
         }
       },
@@ -57849,8 +57849,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 30429,
-          "sha256": "2e341a7162f620cd852f4206daebe8e437e5f9b79eab3e61d3c0473d8d9b08b1"
+          "size": 32525,
+          "sha256": "cca3c311b4532dc295c75a08965f6db5b05f65dbf9b9184eb7189ed57808f1de"
         }
       },
       "system/agents/orchestrator_agent.md": {
@@ -57917,8 +57917,8 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 15854,
-          "sha256": "4c7c5e9a2b994555c7b8a30c0e530a6c5e5824d517a2b2b46021eb4bdf4f302d"
+          "size": 16592,
+          "sha256": "0c229ff267857d1d1c94748b377fbd73e6ecef6e74fad61c763ded28032527d3"
         }
       },
       "system/agents/manipulation_agent.md": {
@@ -58313,8 +58313,8 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 12036,
-          "sha256": "388defafec2e8e0b98965018e95bc9cc3afb4eca64d1fc02ea5f0dbb499d38ca"
+          "size": 16634,
+          "sha256": "000bd999bb01fc49112abd87c03ce6c043a45dccad438360906f4239cb0f646e"
         }
       },
       "docs/gui/artifact_preservation.md": {
@@ -58765,8 +58765,8 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 41303,
-          "sha256": "0d0a05359788470863d8b2ccc7c8cfb7cddb60eb1223352276a65e69c6a02b9e"
+          "size": 43250,
+          "sha256": "2929117bdff3262f6b0a3e35cbb8dbb0e9c36e22daf62c5f4860d9003fab75f3"
         }
       },
       "docs/gui/equipment_selection_recovery.md": {
@@ -59101,8 +59101,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 4176,
-          "sha256": "b3ee680b8811cc4b411d4ab2d056ba54ea99ea2c5fe843e759ac19db7b5b7890"
+          "size": 5304,
+          "sha256": "69cf97f9a64d62658ee161fae11b55be2521742c626c48f8bf577f203a7b0e0d"
         }
       },
       "runtime/Pyautogui_server_for_window/demo/examples/keyboard_shortcuts.json": {
@@ -59133,16 +59133,16 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 14169,
-          "sha256": "eaf7058146db840f2e851fef9e57d5884632c3cd74cb91b76caf0976c3c303c0"
+          "size": 14400,
+          "sha256": "9baab3c89dbe52c0a06681ffbbc6d9a529638efc595e55243f00aa574801ffae"
         }
       },
       "runtime/agents/bo/catalog_search.py": {
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 17427,
-          "sha256": "b6b044da6627698bc213bb7fe9e6444647e3f78c32883a7de446d6ac2a701f8d"
+          "size": 17631,
+          "sha256": "d0fd4db419788d30486eb8a5c367433bd358257d3dc8b9ede8fec618a2b683de"
         }
       },
       "runtime/agents/bo/design_only.py": {
@@ -59217,8 +59217,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 14119,
-          "sha256": "3c3803bce42d67915aa61e3027aa70592a63f1127f426ab6536a0ef93576fa9b"
+          "size": 14165,
+          "sha256": "090fb1610a285d302f503149d145c82192e7eed8bfd3d22823abe919be43be3f"
         }
       },
       "runtime/agents/core/knowledge/module.py": {
@@ -59261,8 +59261,8 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 33546,
-          "sha256": "620b7a43244c0a2ceff0fc85b02f455169823f593fa833bbaac2572270d548f0"
+          "size": 37266,
+          "sha256": "cb92769f4e93ad77f17b72b1223e5699877e8308191dac9d110fbea94715e640"
         }
       },
       "runtime/agents/equipment/qm_result_review.py": {
@@ -59277,16 +59277,16 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 17455,
-          "sha256": "63096c7f88ffea54bbb7b6f1e98e85dc2f33f1d0bdd9b717fc5737ec6bbf1be6"
+          "size": 20687,
+          "sha256": "e70056791277539d906ec0cde6db7ad74ca24ff752edc5f2196cf25bb423e3d2"
         }
       },
       "runtime/agents/manipulation/scene_attempt.py": {
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 1590,
-          "sha256": "a9e9208d34cb06eb9c8a790e69664151994345ab3405d8e608c96767bf629152"
+          "size": 2278,
+          "sha256": "82276ab945aa86ee664c8da9800f2b59f188a7c9b31d7ec6cec4a48f506368fe"
         }
       },
       "runtime/agents/module_contract.py": {
@@ -59357,8 +59357,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 172882,
-          "sha256": "1b24eb5fcbd99217e07b165e78b2d8329b3c2a56116a2c3022c99b4467eb4738"
+          "size": 173515,
+          "sha256": "8c7523c74822ed734f8a5f34bd0cf50f72851c2bc9466a038c5e33f19c706687"
         }
       },
       "runtime/agents/vision/module.py": {
@@ -59377,8 +59377,8 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 13406,
-          "sha256": "376e3c8a62d61ba3cf97025d5ec603513657d4a1b4a3ffc536f004c114dd38f6"
+          "size": 14228,
+          "sha256": "762493e789aeeb9a5fd2ea3cf330c610608903ecb38052f9627250b835d57472"
         }
       },
       "runtime/agents/vision/placement_evidence.py": {
@@ -59405,64 +59405,64 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 20779,
-          "sha256": "215874980b8cccadec57a208da651a81d2a728830777f64525884afa08d60985"
+          "size": 21742,
+          "sha256": "814daffb691c477f8d295f2e675143468a697c1fd0018f23f454da44e0c26a83"
         }
       },
       "runtime/app/control/cycles.py": {
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 34585,
-          "sha256": "abddf0a3ae2848417b76692d8a724ab0c12de1ed28e46c7b671418107289195e"
+          "size": 35540,
+          "sha256": "6980986af66ea115615a88d25132a7174e294168461d7dbc13a217ac36e06500"
         }
       },
       "runtime/app/control/design.py": {
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 58156,
-          "sha256": "544f71e8f6927d943070ab8eb48f949d7c43a8d634aed2c45301890dd85fc574"
+          "size": 62944,
+          "sha256": "932c242988b975ba84f0befdf92249fd71a4befd6ea6937590cbb36e9c8a26c6"
         }
       },
       "runtime/app/control/design_inputs.py": {
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 54577,
-          "sha256": "92ce9391b3c508087286e4be85d115b4562ccd9dde9ca74cd825f6f8639b4430"
+          "size": 54784,
+          "sha256": "a6f142c88ba1a8480ef8a78f9f6c7b043368b88f2357884e328edf3fc3c882e4"
         }
       },
       "runtime/app/control/dialogue.py": {
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 70097,
-          "sha256": "8f05607af1da16a21fffdc7ef79d3d490a8bd4d75f69cfb888c2bd54e503f431"
+          "size": 73149,
+          "sha256": "ec84b2df28ca6385c35e0705e3040fb5b48830412db9025f18de4ff7af9159a5"
         }
       },
       "runtime/app/control/events.py": {
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 32440,
-          "sha256": "fb65671ccb48cbb19b3eaeb33538f590a91fef0cb9191e2e6b011d0a2e3c4e1f"
+          "size": 33381,
+          "sha256": "a6d597e97991cf1a82b3d58e48aa9cf714e14ce1c7c884c5cdedf2799dd801b6"
         }
       },
       "runtime/app/control/geometry.py": {
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 25807,
-          "sha256": "cbc50e05b4acc99a4f2b6130b9d3b3e189920171558e50f16eb37afb6d08c676"
+          "size": 26619,
+          "sha256": "15f99232a0caa145e625c7ed4363714d38d09683520b47b6143eff5ee979b2d3"
         }
       },
       "runtime/app/control/handoff.py": {
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 12857,
-          "sha256": "573f9d6b458564e1e4e1c0c5feb2e20b2c30a78922f6551bf5d53b783b31be2c"
+          "size": 14160,
+          "sha256": "b053befd1d40e5903950fdaf5dda8560619240e1b5ec4a7266c9e8842d49d836"
         }
       },
       "runtime/app/control/incidents.py": {
@@ -59477,16 +59477,16 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 60930,
-          "sha256": "2767cafb2d66ab59be6d7502c0e99bb881cf505ffb07ab6e18c73117f33eb1be"
+          "size": 67223,
+          "sha256": "63115d01b56e60e267e3dc739981b411d7479e0c909e116ffaf6f68ad390081b"
         }
       },
       "runtime/app/control/printer_wait.py": {
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 28858,
-          "sha256": "c11cc56ea91aa779667fc442eb836f3aa65c6a7ac42b8cde95a4a03e7fad8e5f"
+          "size": 34808,
+          "sha256": "6855146be20ea59930f547625eeaa8e068160cbe600765173fd44539f273c71a"
         }
       },
       "runtime/app/control/prompts.py": {
@@ -59509,16 +59509,16 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 28553,
-          "sha256": "cdee821c08e156299de460013d226480f4a43ea55446673197738987860aa870"
+          "size": 33216,
+          "sha256": "777218b455c286a37789dac859e1cba11233d4301e91093c52b5d0474159176b"
         }
       },
       "runtime/app/control/specimen.py": {
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 53209,
-          "sha256": "36231d480649f1cd02237c4d5be50658fc5b98685e528c09af7e36ac202f56d4"
+          "size": 53699,
+          "sha256": "de52627adfb982310746923bd3a769d7f264e7c031e14b505d5886b6d5edd802"
         }
       },
       "runtime/app/control/transcript.py": {
@@ -59541,8 +59541,8 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 8953,
-          "sha256": "3ffbcd99a29301678d3a3157f5ae5869b979310c14c37564fdee5884c8c813ab"
+          "size": 9170,
+          "sha256": "60e65e7c7467821875d875860d5b780ca787eb60d6997ff76b4d589229b4cde2"
         }
       },
       "runtime/app/disconnected_lab.py": {
@@ -59557,8 +59557,8 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 4743,
-          "sha256": "cf7c54082bc91c2b39deb9ed0bb89c6e0d7f1501a664ace7b45b6cadd62d3d0a"
+          "size": 5140,
+          "sha256": "b3d08db7e76bddbc5fe26acc47c685f82bc76ccb26225e42aabb79f3e24d3555"
         }
       },
       "runtime/app/next_design.py": {
@@ -59581,8 +59581,8 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 71764,
-          "sha256": "3dea4fde0b4d98bd9e4726aee167574ab4ee9692b6e9e25187bcb398ee5bb508"
+          "size": 75817,
+          "sha256": "93ee64ca9f924783f20859a343ef8adba2dab0a181f0fa1bca3d5d00b50bb8ac"
         }
       },
       "runtime/app/planning_live_status.py": {
@@ -59605,8 +59605,8 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 10266,
-          "sha256": "b409ba0ec814ea0d7ff2464b9962527e1c35d9e7486acda74aceb15838b7a617"
+          "size": 12097,
+          "sha256": "eb07fed2ac8c6acc7f93b62d477cb53f6b6b5d72c57edcaecde7719ce2110403"
         }
       },
       "runtime/app/planning_trial.py": {
@@ -59621,8 +59621,8 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 18368,
-          "sha256": "1dfc47eae5028d5ae9911ebce7af2cad227a0c6cc9cbac3e6a3088160e19ecac"
+          "size": 32959,
+          "sha256": "bff74bb066082881b1dde2ef2b9b6191367b0452b69aa8cfcd683db6ea4f6849"
         }
       },
       "runtime/app/printer_requests.py": {
@@ -59637,8 +59637,8 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 10285,
-          "sha256": "50ff32e81d83bda9c7c860a8a86839d3653887741408e691e4975f5aac01ff33"
+          "size": 10362,
+          "sha256": "0e345be1495c4186ba84e22d173babcb1e4dd5966df66839a25dab53e6d2c985"
         }
       },
       "runtime/app/qm_collection_review.py": {
@@ -59653,16 +59653,16 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 23264,
-          "sha256": "1bf120bf8af6099285128c22d8642b631947ed1c3c14f56e31ae751b7475d5ee"
+          "size": 29598,
+          "sha256": "621277d030fcaee939b2a5917f217598e0b46a11e42273e0a20a50458c8ba62b"
         }
       },
       "runtime/app/qm_receipts.py": {
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 8104,
-          "sha256": "1c35def7001a870fabec3c18772a5175b35dc09e5ecfcc1c02e7b6d103f86abe"
+          "size": 10732,
+          "sha256": "68329606d3492ee1dd98dac9ece1d8a01dda77550ef2643e005b466409ae57a3"
         }
       },
       "runtime/app/qm_result_review.py": {
@@ -59729,8 +59729,8 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 32364,
-          "sha256": "abb2aecd9ad9fff2b5f33111ffdbe52f87aa3ee2793784fd0239a7ceec07fbce"
+          "size": 33249,
+          "sha256": "8eb5b21785acc0a81db7032beb7099567a1d6fbf37b9cfd854ff9742a02c514d"
         }
       },
       "runtime/app/routes/graph_catalog.py": {
@@ -59761,16 +59761,16 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 29747,
-          "sha256": "f16b7408cdef0aca092332a97dcb658cf1f348578863ba34ecb110d3cd6405ca"
+          "size": 29597,
+          "sha256": "a69867e11af9e5b03dc40749644b4f35371d45e85fe247070cbca5325dc6d43d"
         }
       },
       "runtime/app/routes/run_recovery.py": {
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 17386,
-          "sha256": "e79c39b6231eeac1387ce436239b28c77743af5277e9a279a78567dfb337df93"
+          "size": 18067,
+          "sha256": "bb78a2a72e3ac563bc2ab00ac213ec1fab0c22df552c6255aa87a6d65396cc08"
         }
       },
       "runtime/app/routes/runtime_state.py": {
@@ -59833,16 +59833,16 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 4944,
-          "sha256": "e4443d7df024bb04290f425aa2ab9882c43514c5bd6b30d50c545efeb2138aba"
+          "size": 18656,
+          "sha256": "37ee0b41c0f5cd8cc10b71915db77111663cb2c4527a3f297a3324fd938757ef"
         }
       },
       "runtime/app/run_programs.py": {
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 10669,
-          "sha256": "2050f8079dc55c640176d31de704f82bf175ef37be76206e6ebec2502deccb62"
+          "size": 22636,
+          "sha256": "07480bb91b6f4874f16368df965e13df232d1494917f04234e529dd5225ceaec"
         }
       },
       "runtime/app/safe_hot_reload.py": {
@@ -59861,8 +59861,8 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 16642,
-          "sha256": "53d3a6c75941a4608b1b091ef0beff04218173d67f7fb9e33cdfb35121209cdb"
+          "size": 30616,
+          "sha256": "31f1769f01aae82d13c67253406e99adcb77963ddd3fa0b5e9364cc28e087e36"
         }
       },
       "runtime/app/settings_fabrication.py": {
@@ -59885,8 +59885,8 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 22688,
-          "sha256": "630cc349aa082c18fe6e8929bfba98639ba758c1de33bebfdcc03d57349bf1e1"
+          "size": 34196,
+          "sha256": "9d1a70fa89c21674e2a763511755eef18b049af6fd94965fd3d09b02cbc4bfe9"
         }
       },
       "runtime/app/tool_evidence.py": {
@@ -59901,32 +59901,32 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 9631,
-          "sha256": "615fece4571101829a7cf48deae25a20a6c3ed420aacbdeb7728e089177f8771"
+          "size": 12701,
+          "sha256": "c95b71b60531840085f471a6df8b587453e51386394ad2cfbc63d3228e7e3ada"
         }
       },
       "runtime/app/virtual_lab_progress.py": {
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 34547,
-          "sha256": "1dda8f47cea6ecbdd3c51f54c34799b8f65279b032822760f21e59786bd7b530"
+          "size": 35810,
+          "sha256": "80bef32008a34bc67586a56d3d3523114bf34c7d1021663c2a7210576be659f3"
         }
       },
       "runtime/app/workcell_camera.py": {
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 4641,
-          "sha256": "2588fad2244a5d83496d708dee122428db0c0d74e35a60d8418e414b1440e56d"
+          "size": 6437,
+          "sha256": "f9e35e958dd16c1ebf1d7bb6b04d9bb45ef8d2af0b5088710c788b63d908dcba"
         }
       },
       "runtime/app/workcell_review.py": {
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 39272,
-          "sha256": "158561de86304e34df86f8e14d493210ba6a4df8040a6b306d2127e18b2ddb22"
+          "size": 44662,
+          "sha256": "2f0e7e797bed25c0f15f4b8188a67347c91ff6e5aac9547e2b7d703e2eb96c35"
         }
       },
       "runtime/configs/devices.yaml": {
@@ -59961,8 +59961,8 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 17115,
-          "sha256": "72b239a34b483a071734ad56077e26ada6b60818aa261a5279e5314b98aec7a8"
+          "size": 26276,
+          "sha256": "7e1af3e012d2131b46b956483f6d18e3056acbb59ea0dc00c961d0c9d6977fa2"
         }
       },
       "runtime/device_bridges/module_contract.py": {
@@ -60001,8 +60001,8 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 20320,
-          "sha256": "4086729650d88a03309297703f2ed403074b70ce8cece771cdc3edce2f484839"
+          "size": 22096,
+          "sha256": "d5f78554acf105e8a0b24f6d92812fc01d4e39d7151f14f8fbcd0ab771578326"
         }
       },
       "runtime/device_bridges/printer_fleet/job_receipt.py": {
@@ -60169,16 +60169,16 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 13417,
-          "sha256": "f1fbbf28081eb5a06f0496edaf6c5ade1ac05dcf347219a23cbbb35809138a15"
+          "size": 21144,
+          "sha256": "b2e3c3b6ed3292e3412a6d1496b430999cb4af8520afc6e941867dd963221b9c"
         }
       },
       "runtime/experiments/specimen_source.py": {
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 943,
-          "sha256": "783453067802a6860c7ce0e1778ce768877f72067c239fe90edb2b98982ab150"
+          "size": 1336,
+          "sha256": "653b981e1fcfcc26a9cc1622bac0b232e7187ae49f6b25f69bba346e0dba02c3"
         }
       },
       "runtime/experiments/support_free.py": {
@@ -60193,16 +60193,16 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 8188,
-          "sha256": "72b345f097a72e6c8a36df8470da6dc07794e2deff35df6d1ec166fb688eef4c"
+          "size": 8593,
+          "sha256": "743ca2fc5cf50b2a0113bdff0d71515bd1503a3dd9db111fef618f6732b91c26"
         }
       },
       "runtime/experiments/workcell.py": {
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 24967,
-          "sha256": "3fb69df8904b8d7a2b0579d7155f35976bf05d89b9123ce0bdf8cba77f09ccf4"
+          "size": 36301,
+          "sha256": "a7c1e56472c54b08fb5e51267993a11a251cc97d47273a2243ce039841a6237c"
         }
       },
       "runtime/graphs/compiler.py": {
@@ -60361,8 +60361,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 38449,
-          "sha256": "45f475c327b671c9f95b3643c63a1594ac332123139ad6f89ac248401d1c1d74"
+          "size": 41630,
+          "sha256": "a9de3e8f7f8fbe5f5e25132bddbaea22954d158d50c935102b79a881ba0f74bb"
         }
       },
       "runtime/mcp_tools/printability.py": {
@@ -60377,8 +60377,8 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 12308,
-          "sha256": "309c9db5dd943f6df509ea56764df076e8c5d2926836b9ae371bbad84e73215f"
+          "size": 13099,
+          "sha256": "193da5ff392cd84e2a89bd9db78c1d1b597934a8604ad302503ae1cee8ef8ec1"
         }
       },
       "runtime/orchestrator/graph.py": {
@@ -60397,8 +60397,8 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 18873,
-          "sha256": "877da005c251e544a0426377921392f887644b6fa8e10e8899b4357b53ded35d"
+          "size": 19813,
+          "sha256": "1785b5a7cdb4cbc48b66382e1b07fe2dbf58e8eeaa6b0872c8d5af04d1fe8a00"
         }
       },
       "runtime/orchestrator/module_tools.py": {
@@ -60429,8 +60429,8 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 8642,
-          "sha256": "ff0765e5855951ca1119bf159238419fae47cc8dd24a17a18ae1a40547a3b2ae"
+          "size": 9566,
+          "sha256": "7c11b4242ff217d75b2bf68d0cd5cb390bb38e845c0281bae6589c148015eb51"
         }
       },
       "runtime/orchestrator/runtime_defaults.py": {
@@ -60465,8 +60465,8 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 9932,
-          "sha256": "68149912bfa4ac0dbdd779c80716f26e2601278b3919b9314550aad13977822d"
+          "size": 14849,
+          "sha256": "e5720f228d61ae3f2c7590c1d76e165f6cc27f2497156fe3f4e64b4623978ab7"
         }
       },
       "runtime/orchestrator/transitions.py": {
@@ -60505,16 +60505,16 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 7323,
-          "sha256": "3fa203d941049e7ad5742a2a0e887292524e7e19614af16a2085c5b7b83be431"
+          "size": 7751,
+          "sha256": "98c9f186c62ab6428c2cd7c2b270116c958fd6b4a70be3e4c0567b0d341999f0"
         }
       },
       "runtime/policies/guardian_signals.py": {
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 25958,
-          "sha256": "ebb66177fcdd7ad397d1578d8fd9c252bb1e808ceec32befda296737ecb7798b"
+          "size": 26364,
+          "sha256": "31d7768b6f7ff9bd5dc2e308d8a23de6a028fafe3931483c27fb43fcc2e89bf6"
         }
       },
       "runtime/policies/guardian_usage.py": {
@@ -60777,8 +60777,8 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 5619,
-          "sha256": "ce1bd6ef73bc7852286ff29b5c947ece70f3e98427a52e47d4bb5baef9d052c7"
+          "size": 6157,
+          "sha256": "40fa07a38a936a62dd2a596004c5bd5ae372633f698c4f5dc38b68f8479004e8"
         }
       },
       "runtime/tests/integration/test_bambu_material_priority_api.py": {
@@ -60949,8 +60949,8 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 11081,
-          "sha256": "4940400f8634fa977bbfb820adc7e37c8a75797369182b6329cc5ee14189b7f4"
+          "size": 12777,
+          "sha256": "53decf5c075242bc58a7dffe3a4f812451280f1c13ce1e21a0c54a076632a62b"
         }
       },
       "runtime/tests/integration/test_markdown_knowledge_api.py": {
@@ -61085,8 +61085,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 181823,
-          "sha256": "cecc118a481b0d7962568229b680f2259b99cbc15a0296edd384ad6e94af432b"
+          "size": 181851,
+          "sha256": "cefe8df42052e2f3ef62963932691691fc514a1685c038c034f81d42fa5bac43"
         }
       },
       "runtime/tests/integration/test_printer_placement_gui.py": {
@@ -61125,16 +61125,16 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 26108,
-          "sha256": "5a83688eb1da6dccf481c9a3ab0141fa7634202772a36d0e417a92b37e7fc7e5"
+          "size": 29165,
+          "sha256": "dff7b823b89266ccd776f6201dc3d3b34255c72b495d1ad82aa1636e2d482ab6"
         }
       },
       "runtime/tests/integration/test_rs_can_api.py": {
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 7496,
-          "sha256": "c847d96ecef5d7747e4dc3af90a48fa0af30709f0f7b323ecc8789018bde09bc"
+          "size": 11889,
+          "sha256": "bdc92a303db28cfc63f45efa5ed22bd7992b1c6660a13e6ab66dbad5b796226c"
         }
       },
       "runtime/tests/integration/test_rtc_queue_alignment.py": {
@@ -61189,8 +61189,8 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 21598,
-          "sha256": "a8e5e7da140034311ca87865af093c8e6090c1cce5efcb7629bde15b423ba163"
+          "size": 24413,
+          "sha256": "72e806f418b8cb8179907bad1b514c9828b42f02a20ab0bef6aa18529fc83acb"
         }
       },
       "runtime/tests/integration/test_utm_runtime_gui_api.py": {
@@ -61221,8 +61221,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 10492,
-          "sha256": "23939aff4ed14c34d17683653b6ebb43263628392d4a08f8339f2df1cf5c16d9"
+          "size": 11562,
+          "sha256": "c3ceb43b8dae82794f55928182acc2709a9bd65a060d577a6635149552c29ae7"
         }
       },
       "runtime/tests/js/generated_specimen_attention.test.cjs": {
@@ -61245,8 +61245,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 14709,
-          "sha256": "1e54fdef9da77c4ea5c0dd3d4febf91e897159bfa4f2385428b931d6f709bb8e"
+          "size": 19904,
+          "sha256": "32957bc76d88ccbe188a0022a09ea245710550b7854c288c369e8de7bd6054ff"
         }
       },
       "runtime/tests/js/guardian_dashboard.test.cjs": {
@@ -61269,8 +61269,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 1837,
-          "sha256": "35064f383889884a16c77da91b967d28ecf2212f720a294807eb307ed775e4d2"
+          "size": 1944,
+          "sha256": "60dce8b405f71d2c1f6d5494b0af67b8f36fccfc4781e875ff3b57edad504cb9"
         }
       },
       "runtime/tests/js/live_presentation.test.cjs": {
@@ -61285,8 +61285,8 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 20925,
-          "sha256": "10d4990e7adfb99ace17c8c8da0b4c7384eb7610e7250c3ff645c264ada1fad2"
+          "size": 33631,
+          "sha256": "5e357f68f7a165a2a9b56f29c2c56388bb87a376db1615f7ef92c25184ed3821"
         }
       },
       "runtime/tests/js/live_window.test.cjs": {
@@ -61309,8 +61309,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 4483,
-          "sha256": "b3c4b36c5aeb9c13e995362cf43d029a63521bd7ac630adea730d5b316e3b193"
+          "size": 8989,
+          "sha256": "76eb83899b30bb8f611be9b39d23c4b82b7ef36d84c67f0c4a21b1b6610fbf82"
         }
       },
       "runtime/tests/js/planning_pending_reply.test.cjs": {
@@ -61329,16 +61329,16 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 10105,
-          "sha256": "a329a55cfabaadcc0a15d0627908173f17463ecada2aa0271ad4379af4a13000"
+          "size": 13922,
+          "sha256": "877068de0fb602e08619859c276d0a14d10be1ea92a3d9fbaab893b360395538"
         }
       },
       "runtime/tests/js/run_outcomes.test.cjs": {
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 2619,
-          "sha256": "489d17f9d767e4daa866886d0d43ffc6767d23ef4ba13c6775ac6a34a8fb69ad"
+          "size": 3042,
+          "sha256": "b104f8ec8a00734a318bd5588aed7bfa0e1d9fdf49ea9df2de3ee82f53090474"
         }
       },
       "runtime/tests/js/run_review_picker.test.cjs": {
@@ -61389,16 +61389,16 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 16324,
-          "sha256": "af8f875efe0911727350f5301bfa96f834084390a87e79fac1c732528b836944"
+          "size": 22320,
+          "sha256": "31f4d886fa7c2efea9f590062607bdd8635a9761b4c9e6745adda8f0456d7807"
         }
       },
       "runtime/tests/js/virtual_lab_progress.test.cjs": {
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 9218,
-          "sha256": "153af19b216fe7d72b135191384644e869a998305cc18e99b979816edbf52e58"
+          "size": 11730,
+          "sha256": "c974e3594ee341d4cc7855c35d9ab97c3017042bf5f5d735575ab94d31292e80"
         }
       },
       "runtime/tests/js/vision_live_report.test.cjs": {
@@ -61585,8 +61585,8 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 6114,
-          "sha256": "eb55b6eb18b48bef802df9fad0eba528c5b589311d3d33ba7356648f4c5d23eb"
+          "size": 7802,
+          "sha256": "64c9aba892b427cc2eb95d6f00f8dd3ba6c3eaad48bdc3e26f90be4e06467370"
         }
       },
       "runtime/tests/unit/test_camera_vision_package.py": {
@@ -61653,8 +61653,8 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 14610,
-          "sha256": "4725da453d70eeca577c0be705f99ead5daa94d5ce827ed15179a420de4f6b9b"
+          "size": 15655,
+          "sha256": "117802431a37ae0f335c0eea9edb40b39201f303d0a3a4492d8f834a476d042d"
         }
       },
       "runtime/tests/unit/test_cli_restart.py": {
@@ -61685,8 +61685,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 11481,
-          "sha256": "1a08279a4abd03ad2d731fae5e8746825e57cdebbbde43dd5d2dbd3c7a0f8306"
+          "size": 12088,
+          "sha256": "5c02f3677f087bd2f2b50d0c1b73ba4bcb166756a7a62adb3e744f0d0dcb0c4b"
         }
       },
       "runtime/tests/unit/test_controller_planning.py": {
@@ -61813,8 +61813,8 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 9473,
-          "sha256": "e9650e81bd3835530cb9584e491d2c2e87782e59ef65370f17f323e71a9e5567"
+          "size": 10628,
+          "sha256": "fea3025f9486d775bdfbe086e77f7f9dd6a063e2cf1e33c1ad5ff84f25ec1a9a"
         }
       },
       "runtime/tests/unit/test_equipment_review_evidence.py": {
@@ -61841,8 +61841,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 20930,
-          "sha256": "8ca30e727057e0e170b8ee1e008c1f741fbe3135bf9d0672ad40774478a23473"
+          "size": 23029,
+          "sha256": "67956aaf0cf0c4118a6b7aa9c5c2264a372407af0caa06d265571c3f69bbba95"
         }
       },
       "runtime/tests/unit/test_graph_experiment_plan.py": {
@@ -62049,8 +62049,8 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 8520,
-          "sha256": "ebd6354e088b90327ef4dbb317c1ae59325cac186a5ae22e9d57db4ff71b1464"
+          "size": 9171,
+          "sha256": "4b64264f67f64833802439f0c7c43b5e815ea07708d39c395c44aa4021abc28f"
         }
       },
       "runtime/tests/unit/test_mesh_evidence.py": {
@@ -62225,16 +62225,16 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 34844,
-          "sha256": "17119556b0a15c5d87435c31d108722f85bf55e8655f1ed5c7dbdc677057705a"
+          "size": 37064,
+          "sha256": "8a89d822d2c9b950bb6117a4de63e52e21e063f235e3b16c321be87ece1bf5a5"
         }
       },
       "runtime/tests/unit/test_platen_return.py": {
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 4067,
-          "sha256": "dea923b2fecf6249e9ef3ffe87c67fbd9ca4c79f0a34187282f1ac52e75f104c"
+          "size": 4337,
+          "sha256": "0b39e037caeac27e6b780bcb202fa0dbcc074641ecdf59ffc35b6f768f3f0736"
         }
       },
       "runtime/tests/unit/test_portable_resource_defaults.py": {
@@ -62333,8 +62333,8 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 4742,
-          "sha256": "86e1abdc4db6fc899438cee314be75a741968df3d38ef7e7daf5a58587eb15f7"
+          "size": 5415,
+          "sha256": "668bc01c918a768faef9ac66feee9a80e57969acfd9e7f2f11205152a9ff3bf1"
         }
       },
       "runtime/tests/unit/test_printer_tools.py": {
@@ -62357,8 +62357,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 9838,
-          "sha256": "a69c26b8e14117af8c88ff894445211fdd694f405a396e7a5f924eb8ae387938"
+          "size": 12212,
+          "sha256": "d65beb1f2e44b315db659c729724f4d4af695e9fb91b05a05ff7a405016aed61"
         }
       },
       "runtime/tests/unit/test_printer_wait_timing.py": {
@@ -62461,8 +62461,8 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 8940,
-          "sha256": "55f432aea6d71faff170cb528fb5499e06212e7f1f6a5d78021b6e769b05666e"
+          "size": 9660,
+          "sha256": "2b5896974c71d941fc54892873bd2ee1dc381c4798fc9e41c7eb7fd95d83f0a6"
         }
       },
       "runtime/tests/unit/test_result_continuation.py": {
@@ -62513,8 +62513,8 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 16635,
-          "sha256": "f77e6895054e82a59c00ba11fe422c3b3384a728bddfa58ee17673ca2f971798"
+          "size": 19083,
+          "sha256": "59ef3f81fb36991bbcbc1974d3b268d3303cc10f2a2ed3ca369d9a4587a8044b"
         }
       },
       "runtime/tests/unit/test_run_programs.py": {
@@ -62533,8 +62533,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 8882,
-          "sha256": "b746f4a61d3a8094e4fd6d9379107502cd53f6dcf2e552f2ca952c84cbf72292"
+          "size": 9529,
+          "sha256": "4209c4dcfe18a2cf25552d79198fbf4c79f52c1395a223db93516e91eef34c4c"
         }
       },
       "runtime/tests/unit/test_runtime_app_bridge_roots.py": {
@@ -62677,8 +62677,8 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 14762,
-          "sha256": "a59017970f772afd53814da2d800b8913c6be18ca336103ce233c88e6eb68dd5"
+          "size": 20344,
+          "sha256": "57f0a23bc4a4243324ebfa96a0b2736033c72ba7c61f2b355fbc158e06902cd4"
         }
       },
       "runtime/tests/unit/test_stage_transition_display_event.py": {
@@ -62689,8 +62689,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 3079,
-          "sha256": "77d55cb6ecac638855b9c3474798d5e178d993cdf71e9a6183e12d6fa4ec4749"
+          "size": 7339,
+          "sha256": "9dffd4893e34f56f7f6015082a6f1e8a0f3625e959cbd883c8c39eff22063605"
         }
       },
       "runtime/tests/unit/test_stage_warning_evidence.py": {
@@ -62781,8 +62781,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 37411,
-          "sha256": "7aaac91d046d37332c4170ccd57b558aa04ce1f40c4f89440f206282597585ff"
+          "size": 39145,
+          "sha256": "5644bbb193076273f54b8b71085c51be8bd1c7c3359000287418abc7305d3401"
         }
       },
       "runtime/tests/unit/test_utm_owned_session.py": {
@@ -62833,16 +62833,16 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 20429,
-          "sha256": "d3a36af49f4be085d13fcca580952b4a12891e8e0fff3f98fc1418ac534513b2"
+          "size": 21047,
+          "sha256": "a3a09aef6d858fa2223c36947a6c767efa605d35e6724a4bb513cc182c0cc263"
         }
       },
       "runtime/tests/unit/test_virtual_lab_progress.py": {
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 32723,
-          "sha256": "7ec9f5f16fee67ffd7eafbe34c5fccd09eb9f5e9bd2ac96188429a4c9535525b"
+          "size": 39629,
+          "sha256": "dabcb8c9f695599ce4d9f9ba394657439a66e12c71dcb931c0369cdd86d51966"
         }
       },
       "runtime/tests/unit/test_vision_ros_cycle_reload.py": {
@@ -62981,8 +62981,8 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 15072,
-          "sha256": "c54d047d1ea82f0281a0bc9b09fd372097f440a4670fca464757d7aa9ef32a46"
+          "size": 17559,
+          "sha256": "e40522996cbe65a4d8b31f019c5695ca4f8802a61b86cf47d40e0fed74c2040e"
         }
       },
       "runtime/utils/specimen_execution.py": {
@@ -63033,8 +63033,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 32832,
-          "sha256": "a01c3cba57c06c1a0179819ae926e4ecff7718f6440fa9bd22b82b28b520fc6b"
+          "size": 34460,
+          "sha256": "ac7ad8bc6521b44e8947fc8cdc4a875fbfd10bb1f879d1bf292d20b47a46eb3d"
         }
       },
       "runtime/utils/utm_specimen_presence.py": {
@@ -63065,8 +63065,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 51757,
-          "sha256": "92edbb8021d229143b5a9b200fb90c0b29b2b7bde68eef2a64eb374cd7797f41"
+          "size": 51769,
+          "sha256": "aab2fad27e07c9bd97be80cb13230db185b5cdbc6dd80fe77966f2d7725b3550"
         }
       },
       "runtime/web/static/lhs_design_visualization.js": {
@@ -63085,16 +63085,16 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 47758,
-          "sha256": "f571b5e42e96b1e0b5cbac58bbc3d47a9362174af5136c791dc233308aba6d67"
+          "size": 67164,
+          "sha256": "0f9922dff2c45d5d999113077103296a40bf0e0e3b309d26919e4667f56f3b02"
         }
       },
       "runtime/web/static/live_frame.js": {
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 4060,
-          "sha256": "d3504cb78eaa6fbd789a9d4f1f373958553d1b81819afaba8cc3a5ff0ba24795"
+          "size": 6807,
+          "sha256": "947a0312e4b50b4aeec0a8d2b42d01fb9748b4efd45a2d324f704a587bd9340c"
         }
       },
       "runtime/web/static/printer.js": {
@@ -63105,8 +63105,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 128041,
-          "sha256": "5ed54ba0ca9d54a4e3b6b8101b14132513e5f76fcf235b7470ae540c038812d7"
+          "size": 126961,
+          "sha256": "3a84b83060b9382b88ab08b42b46195accca936bea70b2504855a4702ce700a5"
         }
       },
       "runtime/web/static/research_setups.css": {
@@ -63129,8 +63129,8 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 8716,
-          "sha256": "c131dc56a6dc49d4cb084de8faaa7ac0c30d4ef9907b578b21f9e4d494e189ab"
+          "size": 10020,
+          "sha256": "d949013dc3ceded6c7f7310803e115411dd6f11edf9744c3129744dcb9deffa8"
         }
       },
       "runtime/web/static/run_review.css": {
@@ -63141,8 +63141,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 9510,
-          "sha256": "9bb454a39783664f166278916edbf439eb4ba4b3584fbbd5314c7dd72bebc7d8"
+          "size": 9913,
+          "sha256": "f53aca4069cf9da64b41871674629a76ea33729e5b0f600c83c576c4d3e034a6"
         }
       },
       "runtime/web/static/run_review_picker.js": {
@@ -63161,8 +63161,8 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 11405,
-          "sha256": "1e1e1208f875bb543f515d126ceeb3a8c6ba20acd68b28baf15de03ac34c9212"
+          "size": 21385,
+          "sha256": "3e3cb39c0a18a16a2c4c715fd3eb13ac9397c14235020786c13a68a0796faf98"
         }
       },
       "runtime/web/static/tool_evidence.css": {
@@ -63177,8 +63177,8 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 6038,
-          "sha256": "8a0b6ca1b5fc95728d2528e88816bab33735c527fc34f7db48972d02a4c2369c"
+          "size": 7221,
+          "sha256": "b0bd90d0838890b9141342752c9e0b4e2a63ca6da40f354a82a80a11424bdab7"
         }
       },
       "runtime/web/static/vendor/katex-0.19.1.min.js": {
@@ -63201,32 +63201,32 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 3530,
-          "sha256": "211134d2b1082b715fda69198e2a08ca586b9ea176993012792729f417aea3e6"
+          "size": 3501,
+          "sha256": "d2db948daa3fdebea32be6f1391561e783fe985d0c76ef4a7bc7617838bc531b"
         }
       },
       "runtime/web/static/virtual-lab.html": {
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 4913,
-          "sha256": "c9069f87825916e7be3394eafeb5611e12cd33a07b36d5f663513194c53b6db9"
+          "size": 5793,
+          "sha256": "0f456f573c4a2a33713ed0134810771d96b30e6daeaa62530ff532fb834db188"
         }
       },
       "runtime/web/static/virtual_lab_progress.css": {
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 8340,
-          "sha256": "fb066c569daedaa997ec9d796edfda7041dfa66049dcbe0d432166fd52ef2755"
+          "size": 8801,
+          "sha256": "ec2f05df6ce7674642d1b2228c60ba1457059b90d2dd8d23d428e779c9051b24"
         }
       },
       "runtime/web/static/virtual_lab_progress.js": {
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 28850,
-          "sha256": "971690ff817548ddd157d98a348ffb81a5f16f65d8cfaae62cf21aed51dd6bac"
+          "size": 33399,
+          "sha256": "6497c5ef2a3aa068807d08ed2a7cab3cef840e58096f5479e83046a45f0d96a8"
         }
       },
       "runtime/web/templates/disconnected_run_trace.html": {
@@ -63249,8 +63249,8 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 10147,
-          "sha256": "78535f485e06a59f41626cecba137d35de50c0118b9ef66260fdeb85e1012da5"
+          "size": 10782,
+          "sha256": "4794adcd7bf9138988f76643ea664f030df68e1c17993baacea038300db89fca"
         }
       },
       "runtime/workspaces/design/sections.py": {
@@ -63493,8 +63493,8 @@
         },
         "current_identity": {
           "mode": "100644",
-          "size": 15666,
-          "sha256": "803e4ff88e73fd3cc0331cce8ea9c29bfc15314afa5a0d64fe221351d0f6b9cd"
+          "size": 22170,
+          "sha256": "b296a977f68459fe24b44f47c09c0c78f2bdbcb712d19aff29ab320713c2e41f"
         }
       },
       "system/runtime/closed_loop_and_pages_reference.md": {
@@ -63619,6 +63619,2038 @@
           "mode": "100644",
           "size": 4441,
           "sha256": "f9e76746072851ea784de3ebd2fbb7e21bea6060b61734ad99015c7c726973b5"
+        }
+      },
+      "docs/concepts/adaptive_scheduling.md": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "cd9b84637d5524627eb07cc3b596b94b0ee969322be4e1db148fbe874d6c44ca",
+          "size": 12677,
+          "mode": "100644"
+        }
+      },
+      "docs/concepts/workcell_execution.md": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "4aba182b68d940a9c4218e847171de43cc8288fb0822fa4c41427e0d318c5fbf",
+          "size": 11767,
+          "mode": "100644"
+        }
+      },
+      "docs/tutorials/harness_workshop.en.md": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "fe8480ad6fd90af7f2b2a2e9e339e065a774aa80f99c2c9a94b29e12fa659293",
+          "size": 19565,
+          "mode": "100644"
+        }
+      },
+      "docs/tutorials/harness_workshop.ko.md": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "ec16fb91a7ed66b5392152b699c689bbf6dac7afe18bd084b793e1363ccde900",
+          "size": 21656,
+          "mode": "100644"
+        }
+      },
+      "runtime/agents/core/guardian/decision.py": {
+        "previous_identity": {
+          "sha256": "c937301bc18c68668a3d459e0423d4c30c17abc5830a187d5880dea5eb2aac9e",
+          "size": 2794,
+          "mode": "100644"
+        },
+        "current_identity": {
+          "sha256": "10fc5b66abca69d1ddc1a86e1f60bf16920725de3f91f0eeaec0827c2f371253",
+          "size": 2979,
+          "mode": "100644"
+        }
+      },
+      "runtime/agents/core/knowledge/runtime_reference.py": {
+        "previous_identity": {
+          "sha256": "df4b7175f9877edd6e13b3d09da731903504f5a8ad10c76de67da3ab38f66be0",
+          "size": 3860,
+          "mode": "100644"
+        },
+        "current_identity": {
+          "sha256": "10b278aae47f1013a000a74ef3355a3c7a0062df1004b35d5b5ea425d66c80c3",
+          "size": 5138,
+          "mode": "100644"
+        }
+      },
+      "runtime/agents/harness/evaluation.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "ca0a06afc56863b36107ec2775039949260f0b09b253c59d0d5b5b32b5a56a70",
+          "size": 4485,
+          "mode": "100644"
+        }
+      },
+      "runtime/agents/harness/metrics.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "dc352a202cfd0617826baf4496d394ec19388560cc82719de26206cd994908df",
+          "size": 5370,
+          "mode": "100644"
+        }
+      },
+      "runtime/agents/harness/native_engine.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "64a88ca1a471ca331a7b5b38b63ccdd3ea49743350e4d9fe519adce9e4b9cc34",
+          "size": 12466,
+          "mode": "100644"
+        }
+      },
+      "runtime/agents/harness/native_gateway.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "81986378e9ca8fc9addf5fc8cce11db801598b447b6adcb74d69ddeecbcdd48c",
+          "size": 7482,
+          "mode": "100644"
+        }
+      },
+      "runtime/agents/harness/native_runtime.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "799dcfcaf6ff824fd9cdf2a52bd1e52642d7ac4bb94500e70dd7be591624dab2",
+          "size": 12234,
+          "mode": "100644"
+        }
+      },
+      "runtime/agents/harness/native_session.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "bf14c775efdf5227e3b0ac97db75c74b3e7eab239cda2b825e9729f6b2c9fbfb",
+          "size": 6941,
+          "mode": "100644"
+        }
+      },
+      "runtime/agents/harness/profiles.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "1978e6bd3575554c86805d729ce939881b1e7319831dd2679146b89e636dacdf",
+          "size": 4369,
+          "mode": "100644"
+        }
+      },
+      "runtime/agents/harness/turn_trace.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "7577d0632bdc9e5faccb6cce54e4cf5c3ad36c730d2410ab42b88dd4ec7e97b8",
+          "size": 2925,
+          "mode": "100644"
+        }
+      },
+      "runtime/agents/manipulation/transfer_plan.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "caa78caff67376fcea89b09c8ab07e163a27af3558d88b34ce0c98c3d83a6526",
+          "size": 2325,
+          "mode": "100644"
+        }
+      },
+      "runtime/app/control/safety.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "d18c78409ea9760c961377dd607a5a130826ac43f67c043457f35adb965ebe03",
+          "size": 26515,
+          "mode": "100644"
+        }
+      },
+      "runtime/app/conversation_journal.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "111041fb878bfcea9289fd6866054780af8e2ea6538474d50a82b4b2b652535f",
+          "size": 8455,
+          "mode": "100644"
+        }
+      },
+      "runtime/app/device_recovery.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "10033b2d9933e5b7c4c8b0a84a708c431b56d7f1562b7961a446ae439740025c",
+          "size": 13030,
+          "mode": "100644"
+        }
+      },
+      "runtime/app/live_conversation.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "217857047727a362cf14f639240055e1e6aedec40cd07822d7592a3bdba5d8b1",
+          "size": 29425,
+          "mode": "100644"
+        }
+      },
+      "runtime/app/recorded_review.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "5c7b255358e4f6dd895aa8b8a2b9f73b24cffd7bf7dc45e28f3ec9143f03da83",
+          "size": 4324,
+          "mode": "100644"
+        }
+      },
+      "runtime/app/routes/lab_telemetry.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "12c92c40910890539a4014008bb066fbda37f1a25b81ba887ad03787ddead4e8",
+          "size": 5786,
+          "mode": "100644"
+        }
+      },
+      "runtime/app/routes/live_planning.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "923524c262d4e613c7263a58967dbf7192079c54cfc5f843064b3c81ad4fa790",
+          "size": 5168,
+          "mode": "100644"
+        }
+      },
+      "runtime/app/routes/pages.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "333f69601c1bd2cb044fba0c3491739dbf3b60d612fbb83b0f2430e1fc3fc602",
+          "size": 8558,
+          "mode": "100644"
+        }
+      },
+      "runtime/app/routes/resources.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "ade949b3801859cfddc499ac9a38a06152fc78de57df04deccee94a12f8deb76",
+          "size": 12385,
+          "mode": "100644"
+        }
+      },
+      "runtime/app/routes/run_control.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "5a412b17d154506974beb8987b9caa1f447eaeb4317204ebb4265d78663d4c88",
+          "size": 9709,
+          "mode": "100644"
+        }
+      },
+      "runtime/app/routes/runtime_catalog.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "a072b0aa48ec9de521f0b6b7aaf9555ed4dba6d1ba79242d2662daacba99c672",
+          "size": 8969,
+          "mode": "100644"
+        }
+      },
+      "runtime/app/routes/tutorials.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "e0a13fe824b966aaa129fc6eb38404ab7ce12e97c43973cd87d6cf51017d3196",
+          "size": 5855,
+          "mode": "100644"
+        }
+      },
+      "runtime/app/saved_queue.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "f645a3b196da21a081199c3c34b6a42baf4cf84c856f2b8bf777de15ce0efed2",
+          "size": 6021,
+          "mode": "100644"
+        }
+      },
+      "runtime/app/specimen_resume.py": {
+        "previous_identity": {
+          "sha256": "e649ae3ae78eb138e1cfe3ee31fb4016cc4a720af34f1680e2fb2401a1ef9a3f",
+          "size": 7559,
+          "mode": "100644"
+        },
+        "current_identity": {
+          "sha256": "1633e2b557d9382c0095b51dd32f9085534f6922bec0aaa9c9814991b2da0fd9",
+          "size": 10246,
+          "mode": "100644"
+        }
+      },
+      "runtime/app/supplied_schedule.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "66f305eff930ccebf83db5875277f43a48981b771678ab0caeeae7645bae9ba1",
+          "size": 14195,
+          "mode": "100644"
+        }
+      },
+      "runtime/app/system_changes.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "499e7f447e4abb03e1c2504303df1b41406286c97d8334a282ea21f7049a0ef4",
+          "size": 11099,
+          "mode": "100644"
+        }
+      },
+      "runtime/app/transfer_recheck.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "dbcbd1d56b5d3f6c9459a096b26c5bb47e060458d2d1706f37b3dfd0e00b975d",
+          "size": 16364,
+          "mode": "100644"
+        }
+      },
+      "runtime/app/unified_conversation.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "0155574034bb0dc9ba785804605d87db70822b7972acb395550a5fa89e54e048",
+          "size": 20999,
+          "mode": "100644"
+        }
+      },
+      "runtime/app/virtual_checkpoint.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "4f770fa74fb9404f28ec039f73fd2df36886361615902fc32ee59704824af202",
+          "size": 4245,
+          "mode": "100644"
+        }
+      },
+      "runtime/app/virtual_series.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "914023aeee6ea10e0f7c41678ea0e1772219ba5d037b8b8a000a0ef1803329f4",
+          "size": 14182,
+          "mode": "100644"
+        }
+      },
+      "runtime/app/workcell_hud.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "9bc94cc3bce80e0feff7be321373b4e00897ae204d407ec01d1adf3b360e79e9",
+          "size": 7838,
+          "mode": "100644"
+        }
+      },
+      "runtime/app/workcell_lanes.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "fdf0632f5196398e733a61f3e8fd0dcc62b1f89314b32a60968d885c735b7260",
+          "size": 3404,
+          "mode": "100644"
+        }
+      },
+      "runtime/app/workcell_preparation.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "30a4d1b192b403b451573c036a8274f06c1db135c03a14e576afd8ef376227b4",
+          "size": 4035,
+          "mode": "100644"
+        }
+      },
+      "runtime/app/workcell_timing.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "71db81906a464bb868681244f5253232b4330cbae2216dadb3d2f1ad810fb382",
+          "size": 4305,
+          "mode": "100644"
+        }
+      },
+      "runtime/backends/nemoclaw_client.py": {
+        "previous_identity": {
+          "sha256": "f06d1716baed42d490c3b55921baadc0f5ab4f25c7d14489cb6461a9157bde86",
+          "size": 5244,
+          "mode": "100644"
+        },
+        "current_identity": {
+          "sha256": "6e38c77aa7170af2f80abaa44dfda72eeb5a90cdbb20263422e4018155690b73",
+          "size": 5286,
+          "mode": "100644"
+        }
+      },
+      "runtime/backends/ollama_client.py": {
+        "previous_identity": {
+          "sha256": "61733009d06a2041a749a85b4e8144d1a8421775a3404de9a1a015e740373fe9",
+          "size": 2447,
+          "mode": "100644"
+        },
+        "current_identity": {
+          "sha256": "28579c64f1438258702acac3386f18ec440ae78dc24dd85f8c81780e19d1e282",
+          "size": 2489,
+          "mode": "100644"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/.gitignore": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "3907de6785af70cfc19be166e0f35e4d07f32be1aee81f58ea36b66d88510358",
+          "size": 215116,
+          "mode": "100644"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tests/test_d555_preview.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "76527b5b65cd5a6e920d7b032c8eb96d6fc0d4bea9210e9f4df01f18e5a6eaae",
+          "size": 2823,
+          "mode": "100644"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tests/test_printer_graspnet.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "797aba35be0c07f7e1cedc879d8a3a04c7e4aa6fe25e0b3ba623e6e74b6ee176",
+          "size": 18694,
+          "mode": "100644"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/d555_specimen_tracker.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "9eb5f09d3510fabe48b9d5634ed458752c74c21712e28eb63758e0daabcd9712",
+          "size": 20914,
+          "mode": "100644"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/printer_graspnet.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "2a6e6fcdf3a8fabbcbc190cfba8fd0eb0b913ffd4595e68d081bfd9ed55d4238",
+          "size": 23978,
+          "mode": "100644"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/workcell/README.md": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "94209e3908c64f6c678bf124e732c199f8202a80cc3a9aff5c05ce7f0727ebb8",
+          "size": 20179,
+          "mode": "100644"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/workcell/assets/hud_data.js": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "6054efb97738b7021cd49a3844733f39f59e3195ad3efd7a611e16a07f9e477a",
+          "size": 8376,
+          "mode": "100644"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/workcell/assets/hud_layout.js": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "5b80e562c62aa9ecc7e70d5eebd3ed88044ba75fd36a78589f84304a50c876cf",
+          "size": 6711,
+          "mode": "100644"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/workcell/assets/hud_mission.js": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "d144d7741a3cc7ec80a683b1ef8b69558f89ad1d31843fa4f0a71089b07be7ec",
+          "size": 6007,
+          "mode": "100644"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/workcell/assets/hud_panel.js": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "6a8645d4f6f0263c519ad74d4efca586fd0dd8f3e3e7d9de1d14707f81098686",
+          "size": 11637,
+          "mode": "100644"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/workcell/assets/scene_hud.css": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "12121cca6d980f02c9560545a42f3b4c1fb4422558baca35924ede916a2cc85e",
+          "size": 13669,
+          "mode": "100644"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/workcell/assets/scene_hud.js": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "427b730efc9675ca455b80270a6043eb8ae26ddc82afa82315e4efb185a5bf7f",
+          "size": 16297,
+          "mode": "100644"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/workcell/build.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "77882ad730539b17c561f104a267ced5064f6ded4b3daae80f320b7d94df20af",
+          "size": 11229,
+          "mode": "100644"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/workcell/build_display.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "7cc5085ed6698531c87d583172f4ba53528652f76851c13bca8ba393613e542b",
+          "size": 5771,
+          "mode": "100644"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/workcell/gripper_view.js": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "dd24ebbe2c86c0707c87f26ccde52b03bd97993c14928d736e3607478c4b4bfb",
+          "size": 3245,
+          "mode": "100644"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/workcell/index.html": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "ad35a1accedf1a463fe84e69fb3846cf2c90b37c6008346f8a737bf7a04dcade",
+          "size": 8032,
+          "mode": "100644"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/workcell/live_view.js": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "76fbed9af99eb8438710e2cb61861f507af9321856251610f80e2989bbc21dd0",
+          "size": 3904,
+          "mode": "100644"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/workcell/refresh_printer.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "209e9027366ce9e9aff63e9cfe28a6011b39ec7486d0dc102e7badfbb3c48e40",
+          "size": 2504,
+          "mode": "100644"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/workcell/test_display.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "fdc43b03efa19a4db532eb05e62b5c31a99c5d2b64aed87e0378f178d5d50097",
+          "size": 3584,
+          "mode": "100644"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/workcell/viewer.js": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "27db99348d574e7e36f5cae17da813496a1df6cc244cd37ea55cebdac0a6b59f",
+          "size": 27098,
+          "mode": "100644"
+        }
+      },
+      "runtime/device_bridges/lerobot/workcell_alignment.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "1262bee210e32d133af95403cbcdafbcdf1b98a73d1b047d7eee8f31da0fffb2",
+          "size": 7289,
+          "mode": "100644"
+        }
+      },
+      "runtime/device_bridges/printer_fleet/predictive_slice.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "34a9ad2d12442f14715eb35f9f87f2dbe6465c7f7c78b2ccdba611ae3bef3920",
+          "size": 8876,
+          "mode": "100644"
+        }
+      },
+      "runtime/device_bridges/windows_pyautogui/qm100t_measurement.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "9a7bf3ae3b71fb0169b3af4982b5fe614a1ce4da2f28aca3ce99c938858b188a",
+          "size": 4273,
+          "mode": "100644"
+        }
+      },
+      "runtime/experiments/bo_visualization.py": {
+        "previous_identity": {
+          "sha256": "1bc97ea0cdabffc37d32fd22bf1381c0343cbc7bdb19f7eef6d5a9593f1dad4b",
+          "size": 45076,
+          "mode": "100644"
+        },
+        "current_identity": {
+          "sha256": "b59d44c57fe4cc10108f1a25b452e8db517f2ddd4cf2f8104a52eb04573425a7",
+          "size": 45368,
+          "mode": "100644"
+        }
+      },
+      "runtime/experiments/equipment_scheduler.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "a02431f82fb02e56daca0f73c75fadcb9a7bd0b3ff7c13d547e4addbb3654c85",
+          "size": 2686,
+          "mode": "100644"
+        }
+      },
+      "runtime/experiments/pickup_schedule.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "03973f9c0335c0a312647753d28d99d87057f56a414fd933aa8e062aff6cc6db",
+          "size": 6056,
+          "mode": "100644"
+        }
+      },
+      "runtime/experiments/workcell_estimates.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "bc022b5f15cb13d3bd2a9f0d1da30d891fb6a81924a88ec80e197baaadf14741",
+          "size": 5392,
+          "mode": "100644"
+        }
+      },
+      "runtime/experiments/workcell_model.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "8f7cc5131f51aa694842677aeafdc0f9311c0c2d3304cc80a710ea637e743431",
+          "size": 10496,
+          "mode": "100644"
+        }
+      },
+      "runtime/knowledge/context_service.py": {
+        "previous_identity": {
+          "sha256": "2200836cc5d7367b18efea78864b6afce5acd076b2ffa028b236bdf02999bf90",
+          "size": 9566,
+          "mode": "100644"
+        },
+        "current_identity": {
+          "sha256": "c98557acf1cfc19300c7e82d531137cb8a931e739264e60e33bec4f496feb455",
+          "size": 9659,
+          "mode": "100644"
+        }
+      },
+      "runtime/knowledge/experiment_evidence.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "7128c49538654782dbbb609bbe1b88c9024cd6bb6316a78b94b492ff03edff21",
+          "size": 10585,
+          "mode": "100644"
+        }
+      },
+      "runtime/knowledge/experiment_history.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "7c060dcab94802a0fa65cc28e4614ebab1ea5d7b25a00323ab2cbfc454b41e1b",
+          "size": 11032,
+          "mode": "100644"
+        }
+      },
+      "runtime/knowledge/http_api.py": {
+        "previous_identity": {
+          "sha256": "d6b01df268c95ec4b90511b28d9fd329e0fa8438ce51f414bb1738c9593bfd32",
+          "size": 7487,
+          "mode": "100644"
+        },
+        "current_identity": {
+          "sha256": "3eb6326b1ec7984efb86b14ff4cf5ed6fd869fa44d9a38dfb6c903cf57ffb275",
+          "size": 7834,
+          "mode": "100644"
+        }
+      },
+      "runtime/learning/bo_cost.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "cdfb911e4a2a44f7ca1b224d56343393e939db1f3e0ab97367acf3b7ca342250",
+          "size": 7614,
+          "mode": "100644"
+        }
+      },
+      "runtime/mcp_tools/catalog.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "cfd42c4d011e40f0b95f2b724eeb21b9969e911efe4ac95ed3c2668140299063",
+          "size": 2787,
+          "mode": "100644"
+        }
+      },
+      "runtime/mcp_tools/operation_checkpoint.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "756c6c66d092748469a97f177a32f5556f0cc8d0c1358d57170b2ad637d783aa",
+          "size": 3031,
+          "mode": "100644"
+        }
+      },
+      "runtime/mcp_tools/operation_receipts.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "bd9c3ffc851c87317957b0e361f16a09459c3ad8020ef9d142c7fd29575dd2b1",
+          "size": 3659,
+          "mode": "100644"
+        }
+      },
+      "runtime/mcp_tools/operation_schemas.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "6f24a4eaa1c352609dcac929c8d030486e2f88d8e0c6ff452670753e90fb611d",
+          "size": 22502,
+          "mode": "100644"
+        }
+      },
+      "runtime/mcp_tools/operation_server.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "9bffc0b2e1073a32da4f3a0522dd169e13be7283577825381ede790a8eca83f3",
+          "size": 10801,
+          "mode": "100644"
+        }
+      },
+      "runtime/mcp_tools/recorded_review.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "d0f0864c40ce1f79c86411e6fb413a72c83395e60ca169066a9f029e9fb479f5",
+          "size": 6468,
+          "mode": "100644"
+        }
+      },
+      "runtime/orchestrator/adaptive_schedule.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "add5b952a5d77ef9832a1e74078271712ea2a4e43903384543a4854db98325b3",
+          "size": 14473,
+          "mode": "100644"
+        }
+      },
+      "runtime/orchestrator/agent_scheduler.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "dac396bcdb1f36d339371401126e41ce55a265255e0c7d3f57910f057bab9c7f",
+          "size": 2462,
+          "mode": "100644"
+        }
+      },
+      "runtime/orchestrator/orchestrator_checkpoint.py": {
+        "previous_identity": {
+          "sha256": "5282d06b1a1afd9c00941b330022815881ed61eec581ab1233e9cea8749ccdcc",
+          "size": 1814,
+          "mode": "100644"
+        },
+        "current_identity": {
+          "sha256": "2b60bedfcc8010530f1d843934018ec3f85b44e30e618d0f332c950097ac7227",
+          "size": 3876,
+          "mode": "100644"
+        }
+      },
+      "runtime/orchestrator/workcell_operations.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "ae5a8929a95987787f847729c82abc3384be15f5f6851e5b50591c550bd4a132",
+          "size": 8532,
+          "mode": "100644"
+        }
+      },
+      "runtime/orchestrator/workcell_scheduler.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "892d7a765a17c968242b7a40850458565cb16964538c416947025956212a2279",
+          "size": 13416,
+          "mode": "100644"
+        }
+      },
+      "runtime/policies/guardian_recovery.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "34a17c2cf7bf70c6a099c1f2baf97fef4f91ea2c2557099648808d62914b1efc",
+          "size": 1993,
+          "mode": "100644"
+        }
+      },
+      "runtime/reporting/bundle.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "af3be6cfb9cbc6da2544ae5724f296c09be1908b4b2048831a4476acef0c7ff4",
+          "size": 3558,
+          "mode": "100644"
+        }
+      },
+      "runtime/reporting/paper.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "5f18a4c81bc679eb9f22537d1497bdd71fb1185d7e2b68dca8f8c80cd1ec7350",
+          "size": 20929,
+          "mode": "100644"
+        }
+      },
+      "runtime/reporting/reproduce.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "da525affdc3133cdd15432520ecae12a2323cfac8c291f51113a255519977ec2",
+          "size": 12889,
+          "mode": "100644"
+        }
+      },
+      "runtime/reporting/research.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "b047ebca49704425098a79bc03eef67c8c7e10e3bfbdc9ebd50934208a59e580",
+          "size": 10934,
+          "mode": "100644"
+        }
+      },
+      "runtime/scripts/orchestrator_verification_guard.py": {
+        "previous_identity": {
+          "sha256": "aa9001422351f2e456a4f98359983021f64406838e61cb8fbddc975fe4eb475a",
+          "size": 6245,
+          "mode": "100644"
+        },
+        "current_identity": {
+          "sha256": "e427c90c3b8ce6278062050d9934f6ac6787bc32df47bea5a38c087703665b84",
+          "size": 7564,
+          "mode": "100644"
+        }
+      },
+      "runtime/scripts/workcell_clock/README.md": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "03568ac1102e0cc397262ab21f5a464ae490e9408a6f792472a7bbf5a03fa08b",
+          "size": 3741,
+          "mode": "100644"
+        }
+      },
+      "runtime/scripts/workcell_clock/adaptive.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "72603a4fe420713547cd67f4b71e496155151364472c4076426a5fe1ddcbf561",
+          "size": 8120,
+          "mode": "100644"
+        }
+      },
+      "runtime/scripts/workcell_clock/agent_profile.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "938ba31ed7b1266be495e6d7f059ee5059966a06e53b80c77aa49742ef1fd63e",
+          "size": 1767,
+          "mode": "100644"
+        }
+      },
+      "runtime/scripts/workcell_clock/dispatch.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "c65c83ebfea37fe372e62bb424ac79774fef6cdd65343d3101bf824c10147a59",
+          "size": 2984,
+          "mode": "100644"
+        }
+      },
+      "runtime/scripts/workcell_clock/paired.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "4b03691ab390b7b1b819d4a89a84ecdaaaf8ceb2b99a92ebfa70c118324d0da9",
+          "size": 7611,
+          "mode": "100644"
+        }
+      },
+      "runtime/scripts/workcell_clock/sweep.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "289df3a6b090876c2f79eaa6665dc81e06c0dd4719b004dee319bb4c86046ffd",
+          "size": 21244,
+          "mode": "100644"
+        }
+      },
+      "runtime/tests/integration/test_common_workcell.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "efd138cab4a95339b76545319b3d046f962ee9f55b5ea519b8dc3fe9f71f95c8",
+          "size": 5770,
+          "mode": "100644"
+        }
+      },
+      "runtime/tests/integration/test_design_workspace_agent.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "417c2e7d300580ac8dc16302fada6856a450bbdc38e138d2ae98bb8747541245",
+          "size": 29611,
+          "mode": "100644"
+        }
+      },
+      "runtime/tests/integration/test_native_boundary_replay.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "8d7573bc24d666e6a3c391da45f7ce3ded8b57924dff729edc823d5a51e33615",
+          "size": 17956,
+          "mode": "100644"
+        }
+      },
+      "runtime/tests/integration/test_tutorial_workshop.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "17a63ed3cc9ab067101dffd30cd1877e7c5aac9885e5b522409e6150c1bce46e",
+          "size": 4203,
+          "mode": "100644"
+        }
+      },
+      "runtime/tests/integration/test_workcell_alignment_api.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "8c79aa103b0c4bfea15b18e18b24b0dde2e79762b073967f749f5c33fa02be11",
+          "size": 6830,
+          "mode": "100644"
+        }
+      },
+      "runtime/tests/js/agent_evaluation.test.cjs": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "1d5baff7b526cbd9a5eeacf96b1ea7862b54479d0c4b3875c07c277329e38101",
+          "size": 859,
+          "mode": "100644"
+        }
+      },
+      "runtime/tests/js/artifact_explorer.test.cjs": {
+        "previous_identity": {
+          "sha256": "d88b7e588302496caa469dee6f548e54b825e432c94eb21fddf328410d8d30ce",
+          "size": 3708,
+          "mode": "100644"
+        },
+        "current_identity": {
+          "sha256": "aaa4a2aba5b42d245bd7f4e658753bca21041806e466514744f331357038216c",
+          "size": 4562,
+          "mode": "100644"
+        }
+      },
+      "runtime/tests/js/bo_catalog_study.test.cjs": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "b5633a9d4c2fa4e0e9917db5d29476a518c038248de8097a0deaeea79ea22e6a",
+          "size": 3358,
+          "mode": "100644"
+        }
+      },
+      "runtime/tests/js/bo_cost.test.cjs": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "6bee47add4de24ac78f2087dcc49f62e9b8f5e40521a6318d5ec11f2f94b54ef",
+          "size": 1668,
+          "mode": "100644"
+        }
+      },
+      "runtime/tests/js/knowledge_experiment_history.test.cjs": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "214ade80fbee45196935cd8e895395b9367ee953bd7af6b7375d7a3a2274e268",
+          "size": 1436,
+          "mode": "100644"
+        }
+      },
+      "runtime/tests/js/lab_activity.test.cjs": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "b8673c47bc1d0a525f5a1a4909e0cf16ac8c038e9e88426f814c7df12d48e84e",
+          "size": 5206,
+          "mode": "100644"
+        }
+      },
+      "runtime/tests/js/lab_hud.test.cjs": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "6fd68acd82e02a11cfc07d6be2be9e643823bbe214bde18947a10015b0442f74",
+          "size": 1682,
+          "mode": "100644"
+        }
+      },
+      "runtime/tests/js/lab_replay.test.cjs": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "f8af480309eb9e321f616eeaef6c46039cb3154c9a5b44e58d1ff5fa8de29ea4",
+          "size": 1457,
+          "mode": "100644"
+        }
+      },
+      "runtime/tests/js/lab_spatial_hud.test.cjs": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "a7d5f9a4ed1f4809c603ab144ceb0df99e5f14dd98dc33c02f214b02c8ebadf5",
+          "size": 4224,
+          "mode": "100644"
+        }
+      },
+      "runtime/tests/js/live_card_inspector.test.cjs": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "8266439d3327a84150036ba974ba1b0ae7a772cd617ae4a8a0a91139a8cee2dd",
+          "size": 4493,
+          "mode": "100644"
+        }
+      },
+      "runtime/tests/js/live_card_scope.test.cjs": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "6d6e3967441e459701c2f9750ceaf6c4da58103d29fba30227cbc878367922dc",
+          "size": 5922,
+          "mode": "100644"
+        }
+      },
+      "runtime/tests/js/live_current_design.test.cjs": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "8bd4f971c03fb9e4e0b81233bc661e1472183985577050a65532c7814ae3f115",
+          "size": 6865,
+          "mode": "100644"
+        }
+      },
+      "runtime/tests/js/live_runtime_dock.test.cjs": {
+        "previous_identity": {
+          "sha256": "3599a21e68bd9c9af3627c5c95ef9d012f57a6cdf826b55ddf04a6a8e4bde97f",
+          "size": 10569,
+          "mode": "100644"
+        },
+        "current_identity": {
+          "sha256": "761ded7b6d36929bbbb8387880e3629f8c6f94d6c5461aa827d271a4ae0e65c1",
+          "size": 16210,
+          "mode": "100644"
+        }
+      },
+      "runtime/tests/js/live_turns.test.cjs": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "cc9bc9ac22856d425028350308ccf7a00a596a31eaaf2137636ec05d40b475aa",
+          "size": 4498,
+          "mode": "100644"
+        }
+      },
+      "runtime/tests/js/manipulation_frontend.test.cjs": {
+        "previous_identity": {
+          "sha256": "381f9d3240576c3d660cf5e66aa97124e6bc44f4b60e389cc62a9c62fdbc8014",
+          "size": 7358,
+          "mode": "100644"
+        },
+        "current_identity": {
+          "sha256": "3a1b6acaa0d50813b43a9d2cf2e9230b48f53a76058ddce8e7ed8ec89a3eed36",
+          "size": 9562,
+          "mode": "100644"
+        }
+      },
+      "runtime/tests/js/run_review_artifacts.test.cjs": {
+        "previous_identity": {
+          "sha256": "9512a9f6b309c0a59d83d1bd20e550eb2f29591beac6ee1da0a05dde49754668",
+          "size": 2220,
+          "mode": "100644"
+        },
+        "current_identity": {
+          "sha256": "b4faa07c26693079d6c26956f0e1b062d25e90fe0834a3b0053d237293b9d5a8",
+          "size": 2628,
+          "mode": "100644"
+        }
+      },
+      "runtime/tests/js/runtime_support.test.cjs": {
+        "previous_identity": {
+          "sha256": "78b9a616ce539709a85a1d8f241f73b3cea2bc37c248d82e146b1d48806ff1ed",
+          "size": 3788,
+          "mode": "100644"
+        },
+        "current_identity": {
+          "sha256": "d6f96ff26eb5235a58d22e32235f9193ca7708767dfdb73e8c8b24d17d3b60ac",
+          "size": 5942,
+          "mode": "100644"
+        }
+      },
+      "runtime/tests/js/specimen_live_report.test.cjs": {
+        "previous_identity": {
+          "sha256": "cacef608826b7a7fc544e2243f4762b46041f0a0356394139a8cb730f3b953c4",
+          "size": 4568,
+          "mode": "100644"
+        },
+        "current_identity": {
+          "sha256": "d2a84902aa82c93f55dd0871d564323d4377df76453c90ecc596eecbfcbcd369",
+          "size": 5583,
+          "mode": "100644"
+        }
+      },
+      "runtime/tests/unit/test_adaptive_workcell.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "3b46a72746a8b12d2d3774b1216af98efd92517b00c2c40780a2291485994a17",
+          "size": 11605,
+          "mode": "100644"
+        }
+      },
+      "runtime/tests/unit/test_agent_evaluation.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "5f23a0d710ffb91851d85bdda623a69f61bb54aa67314228810f59b5666e2b0f",
+          "size": 7248,
+          "mode": "100644"
+        }
+      },
+      "runtime/tests/unit/test_botorch_backend.py": {
+        "previous_identity": {
+          "sha256": "4cd4851749cb1ab58adefccd75da527f0a30feef6007a2eca7165c2380e6ed3e",
+          "size": 15134,
+          "mode": "100644"
+        },
+        "current_identity": {
+          "sha256": "c5cb243ff1f224c52f2b3333843b1c15ce311097b9cc300fda0d69b9a39903db",
+          "size": 16243,
+          "mode": "100644"
+        }
+      },
+      "runtime/tests/unit/test_catalog_multi_fidelity.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "6c642131da10170a3392f0a257b5fd309847525042bddcfafe0cb74bb8be41c9",
+          "size": 6965,
+          "mode": "100644"
+        }
+      },
+      "runtime/tests/unit/test_cost_aware_bo.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "dccde5f234e9e4ab5ae54cdbac641ebd602ff6132acd3d6f2d8575907ed28cf2",
+          "size": 13270,
+          "mode": "100644"
+        }
+      },
+      "runtime/tests/unit/test_design_domains.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "2d92464fde30f8cd76e216a144ba43a47e119a2cbbff59dba57435a9c4bae267",
+          "size": 11278,
+          "mode": "100644"
+        }
+      },
+      "runtime/tests/unit/test_device_recovery.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "ef98c0ad8daaf2dc10d8f9ada7e8dddcc7c843218d9d440eaf3cd07d77c63263",
+          "size": 10560,
+          "mode": "100644"
+        }
+      },
+      "runtime/tests/unit/test_experiment_history.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "8f67113b06b7bcd06393b626772c69e7aee955c7984d6218bddb0fd7a3cafd8c",
+          "size": 10256,
+          "mode": "100644"
+        }
+      },
+      "runtime/tests/unit/test_guardian_read_recovery.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "940735698ae72cb09b25f040e76d4722d4a1a08b8bcd6bbe1d2382e989782f49",
+          "size": 16174,
+          "mode": "100644"
+        }
+      },
+      "runtime/tests/unit/test_lab_telemetry.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "fb841ef4b4997610646a68b3aab2605e6de5eed3d069fee9fbd45795b44b8574",
+          "size": 2074,
+          "mode": "100644"
+        }
+      },
+      "runtime/tests/unit/test_live_workcell_coordination.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "3f72cbda5de63247a4ccd3ac0c5b3f50e736d2172f3856ee4c3d41baeea86487",
+          "size": 15037,
+          "mode": "100644"
+        }
+      },
+      "runtime/tests/unit/test_mcp_operations.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "87133d8cb24c06408e06aa8f76a1b4fe40ae27acb22a6cddfc063aaf44d74441",
+          "size": 7340,
+          "mode": "100644"
+        }
+      },
+      "runtime/tests/unit/test_native_review.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "b1f9f0ff2be46974a464713266d11daef07d1d3922107d1fac2f48d8bd01e77b",
+          "size": 10674,
+          "mode": "100644"
+        }
+      },
+      "runtime/tests/unit/test_native_runtime.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "a0ba369d7919b01a13d3bef05fb7a22e7b36e3d527702acd520eb7a21b9e73a1",
+          "size": 6969,
+          "mode": "100644"
+        }
+      },
+      "runtime/tests/unit/test_operation_schemas.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "36217640c1fb096cd208c56ecc357cbd0d0850e2d3ed0378758ed651a58fc80a",
+          "size": 3205,
+          "mode": "100644"
+        }
+      },
+      "runtime/tests/unit/test_parallel_virtual_series.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "6c6f95df4bfb7c8c8bc843ff866ea6a04a2fff1e0f3bdb3e669be7244e4ef47d",
+          "size": 16174,
+          "mode": "100644"
+        }
+      },
+      "runtime/tests/unit/test_research_report.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "0f7413271def91d6b0735f3650d3220b39c91b441d84fe743a7052b529cba989",
+          "size": 6774,
+          "mode": "100644"
+        }
+      },
+      "runtime/tests/unit/test_review_reuse.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "9617f646da476e2ae341b2ccb1f13d8b7abd6dd9d756899eb3f79c1c50c5ea1e",
+          "size": 5776,
+          "mode": "100644"
+        }
+      },
+      "runtime/tests/unit/test_specimen_decision.py": {
+        "previous_identity": {
+          "sha256": "4da1c07e756ed321212b6c84931a3f860c83aa46f08e8e1d7d7755a55e8b6176",
+          "size": 8382,
+          "mode": "100644"
+        },
+        "current_identity": {
+          "sha256": "93e787b5ed88fce90269d012698c369e1ca9d05fdcb9019e75e5cb4e68a8489a",
+          "size": 9687,
+          "mode": "100644"
+        }
+      },
+      "runtime/tests/unit/test_supplied_schedule.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "ffa98fe28f5735f3a8ecdd088ef5db52440dd02f9f257bd9e95ed1025c7ced52",
+          "size": 29070,
+          "mode": "100644"
+        }
+      },
+      "runtime/tests/unit/test_unified_conversation.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "1b188fdc6fbdfe51c7bcd2ffef741d61dd027095c449f9464167fb6831f9ed0b",
+          "size": 18237,
+          "mode": "100644"
+        }
+      },
+      "runtime/tests/unit/test_vision_operator_intervention.py": {
+        "previous_identity": {
+          "sha256": "c1c8a1a7fa8e10b31ac717239562c22db688bb49eb2c0b178a4cd896bab1b281",
+          "size": 6932,
+          "mode": "100644"
+        },
+        "current_identity": {
+          "sha256": "1c5d7a3d6b8fad67f1f674c9e5a984c0272efe203a5b07ea6e6e91ed88292a1b",
+          "size": 7747,
+          "mode": "100644"
+        }
+      },
+      "runtime/tests/unit/test_workcell_coordination.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "7ff9639260a5fe1b3ed60743a14edb19b77209a66e1b9be8aa4fb1c2060887d8",
+          "size": 10728,
+          "mode": "100644"
+        }
+      },
+      "runtime/tests/unit/test_workcell_operations.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "b73bad0d0a7c7b8979ea8175d30c4f5f06fb6adf151ac750393a35d0a8a3f70b",
+          "size": 12010,
+          "mode": "100644"
+        }
+      },
+      "runtime/tests/unit/test_workcell_preparation.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "540cdadf97829fbc785df56d25e5ee0c876e5f6ef6b7cdaf6408549c224064f3",
+          "size": 14703,
+          "mode": "100644"
+        }
+      },
+      "runtime/tests/unit/test_workcell_timing.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "819f594db7603de55f73a3dd72d10dd9cf9d3cace8bca3c196db4ddea1776f71",
+          "size": 3738,
+          "mode": "100644"
+        }
+      },
+      "runtime/utils/vision_operator_intervention.py": {
+        "previous_identity": {
+          "sha256": "f5f768dc579b6182c2ba6ffc33442bb125bfc0b6ae2f259795ff0d37ac4f60ae",
+          "size": 7675,
+          "mode": "100644"
+        },
+        "current_identity": {
+          "sha256": "729359fd7475c27d360077174ffa37305cbb47b7790710366855dbd406789e9e",
+          "size": 8133,
+          "mode": "100644"
+        }
+      },
+      "runtime/utils/workcell_capacity.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "69f42e6dcb3d2227b9879e38ea89f90baef1d25095676607371d82624e3dc535",
+          "size": 1433,
+          "mode": "100644"
+        }
+      },
+      "runtime/utils/workcell_prediction.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "89969a93048dee8a0fe4fcb29352d0e8d9fff741b4b561eb547c0b38843f7da9",
+          "size": 2962,
+          "mode": "100644"
+        }
+      },
+      "runtime/web/frontend/omx_telemetry_viewer/build_b601.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "c38ddbb9cf763834d81a799d751788cd1d6cc41ff94f81d5722abfa4642e7ef4",
+          "size": 3462,
+          "mode": "100644"
+        }
+      },
+      "runtime/web/frontend/omx_telemetry_viewer/src/b601.js": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "3216cdd05caa739d6ab595fd7811782f92735dc3b573d82fffb41ef75261d04e",
+          "size": 7709,
+          "mode": "100644"
+        }
+      },
+      "runtime/web/frontend/omx_telemetry_viewer/src/index.js": {
+        "previous_identity": {
+          "sha256": "4450e8bdc42a52d4ec08dae57f00c7b743fee6f6ae205fc506542f598b7b73d6",
+          "size": 71813,
+          "mode": "100644"
+        },
+        "current_identity": {
+          "sha256": "b2a639ca6399aaafd1af432a3460021b4f30d6af28db93ad7c7fa28039980514",
+          "size": 71863,
+          "mode": "100644"
+        }
+      },
+      "runtime/web/static/agent_evaluation.js": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "1a04ea3eb46f781f887b83f7790ebee7cc4f891ecb78d7dada0371f8f19401e2",
+          "size": 7196,
+          "mode": "100644"
+        }
+      },
+      "runtime/web/static/b601-live.bin.gz": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "d6ff87555cd8c379949c4066052cdcb98f1b98bd7ad3e98529d6b7706d6e52c1",
+          "size": 8462709,
+          "mode": "100644"
+        }
+      },
+      "runtime/web/static/experiment_devices.js": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "3ad3a6fa6f79f3e6f988f20c774573bddadb91a1af03ce473b5b9ef870127979",
+          "size": 12579,
+          "mode": "100644"
+        }
+      },
+      "runtime/web/static/fonts/ibm-plex-OFL.txt": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "d0283623ef57e722fd0eb688a8041589670c608ab780cd3612d06ba6f153d3fd",
+          "size": 4429,
+          "mode": "100644"
+        }
+      },
+      "runtime/web/static/fonts/ibm-plex-sans-latin-wght-normal.woff2": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "e2291e842cf5af167122a22881a740c7f2dda7716f1e8cd76680264f4a859470",
+          "size": 45712,
+          "mode": "100644"
+        }
+      },
+      "runtime/web/static/knowledge_panels.js": {
+        "previous_identity": {
+          "sha256": "8b464ae7b3d5624e79a87e273c3b933956b65bdd381a50b2420e038fe24bdd4a",
+          "size": 8929,
+          "mode": "100644"
+        },
+        "current_identity": {
+          "sha256": "304cc209c3b4927561ab4981ed9535413e0bf0d09f5c6c2e55822a7e0af17622",
+          "size": 8999,
+          "mode": "100644"
+        }
+      },
+      "runtime/web/static/lab_activity.js": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "31f58eab2346ab418a7886ace4981d77f47faf42844ed8de3c116a65fb9d1977",
+          "size": 8086,
+          "mode": "100644"
+        }
+      },
+      "runtime/web/static/lab_monitor.css": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "4f422dafb3b05b6c26861e564593fd6c457cc69ff21788cec3a3153891129669",
+          "size": 3652,
+          "mode": "100644"
+        }
+      },
+      "runtime/web/static/lab_replay.js": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "eb27166043cf04348e4fc6c253c28bf70ed04ffb50088b3305f30c626ac46f46",
+          "size": 7651,
+          "mode": "100644"
+        }
+      },
+      "runtime/web/static/live_activity.css": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "77e0025a54f121c55988b76e897da1ad94d84c6516491e1ce564434600ac6886",
+          "size": 12235,
+          "mode": "100644"
+        }
+      },
+      "runtime/web/static/live_activity.js": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "65a244174dbafe6c6976eb918794ea3aea541d4558786316625735dacca98e3a",
+          "size": 33323,
+          "mode": "100644"
+        }
+      },
+      "runtime/web/static/live_agent_content.css": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "490a4d58e836efad90b8419f9e7e9a22e15fe6f63a8c9e7ba91014e76b0d3280",
+          "size": 17434,
+          "mode": "100644"
+        }
+      },
+      "runtime/web/static/live_analysis.css": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "ccbd2a457005d279d3b1da44b722dcc6722e8a5422abb36c56ef6666a84fcb39",
+          "size": 9281,
+          "mode": "100644"
+        }
+      },
+      "runtime/web/static/live_card_inspector.js": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "289111b2553e25a2f446505dfcaf423cea89c5e282a7bd941eafc953a25f6e82",
+          "size": 15650,
+          "mode": "100644"
+        }
+      },
+      "runtime/web/static/live_frame.css": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "f765b14b4e9fcc872aa0379457c6e64296893909284fc0f9f35826d0f608d6ee",
+          "size": 11793,
+          "mode": "100644"
+        }
+      },
+      "runtime/web/static/live_robot_monitor.js": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "a342dc8276968c75dcdb048cf05fa5732a24039157c4b134c414b345eef4b3c3",
+          "size": 7149,
+          "mode": "100644"
+        }
+      },
+      "runtime/web/static/live_threads.js": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "1eeb1df6ba742fc3c76f0b4870f5e81158479a6a380fc122888ec4a95f53a872",
+          "size": 8296,
+          "mode": "100644"
+        }
+      },
+      "runtime/web/static/live_turns.js": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "aef3774103fdc309dae25a5fdaf5c7a359dd820af4c171583214a5cf78a561a7",
+          "size": 6776,
+          "mode": "100644"
+        }
+      },
+      "runtime/web/static/live_view_panels.css": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "6c478f4074417ab3d118255e594dd7aa33af174b2277bd29a5ce3b117a66208f",
+          "size": 18706,
+          "mode": "100644"
+        }
+      },
+      "runtime/web/static/live_view_panels.js": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "a01971a3264e335fcb1feb912b650e427fc005e7b26a5534772ea796578aebed",
+          "size": 14115,
+          "mode": "100644"
+        }
+      },
+      "runtime/web/static/live_virtual_lab.html": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "47539214f07844a9eccbbbed810599ac565aed3668c7fb38670bfb0a16c2188b",
+          "size": 6404,
+          "mode": "100644"
+        }
+      },
+      "runtime/web/static/live_virtual_lab.js": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "21a5cf3727ad26547ecefd06b85ce4b5a06f8d01f786bd0818501564643fd8ac",
+          "size": 23298,
+          "mode": "100644"
+        }
+      },
+      "runtime/web/static/live_workbench.css": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "a0b9a1cb605e832ea2edf730910315179f5866e9c1362c4a4827ad39f0d87833",
+          "size": 26317,
+          "mode": "100644"
+        }
+      },
+      "runtime/web/static/live_workflow.css": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "531d5675e76fddc1d184fbd0ffd971a5bed962549e116b55a090002fc87eedff",
+          "size": 8533,
+          "mode": "100644"
+        }
+      },
+      "runtime/web/static/live_workflow.js": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "648481d5f1dee9ad7daf89c099cb836205d2542f6d14f40cd605d9cb0b5e5743",
+          "size": 14162,
+          "mode": "100644"
+        }
+      },
+      "runtime/web/static/omx_telemetry_viewer.bundle.js": {
+        "previous_identity": {
+          "sha256": "ccd149c4e36456a7a90d3a72965f35201ea57492bed99ab3e8b0f29ec0a3654d",
+          "size": 1246244,
+          "mode": "100644"
+        },
+        "current_identity": {
+          "sha256": "c2227cfd5e6c52ee27aa9866b424610c9c4c916664bb05ee053fd9f6ff897b18",
+          "size": 1255288,
+          "mode": "100644"
+        }
+      },
+      "runtime/web/static/run_review_artifacts.js": {
+        "previous_identity": {
+          "sha256": "8081fb558748a732f5a3238cfd17498169968a60a64b7a52a9e1434eaafc2d4f",
+          "size": 2134,
+          "mode": "100644"
+        },
+        "current_identity": {
+          "sha256": "a4d238eb0b4119963d318fc445cbc4fc0fbe870bb09a4a0f911905346a01e2b7",
+          "size": 2245,
+          "mode": "100644"
+        }
+      },
+      "runtime/web/static/saved_runs.css": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "44f44aceb3a8233a5fd2ccad203297b300693e0f62f9a238f6b4f0bb87f7c30a",
+          "size": 5212,
+          "mode": "100644"
+        }
+      },
+      "runtime/web/static/tutorials/01_Gyroid_selection.ipynb": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "1a5581d3ffb8559978f8d11a396217be36e2ad924583a8cc04b68a7324209db9",
+          "size": 22406,
+          "mode": "100644"
+        }
+      },
+      "runtime/web/static/tutorials/02_Harness_audit.ipynb": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "ae07aeaee1951612a798955a90190c13de261326b9d55e969e80f6d9c79a1ca9",
+          "size": 14020,
+          "mode": "100644"
+        }
+      },
+      "runtime/web/static/tutorials/AX4LAB-Harness.zip": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "e400bb484ffbd979a3006b8ada7aa5e4f11f672140c769b73ea3356eabc70f15",
+          "size": 1606638,
+          "mode": "100644"
+        }
+      },
+      "runtime/web/static/tutorials/campaign.json": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "d2154f448524e4ec6417df9493aef32b1a1f12e9e69661896eaa7af468874d25",
+          "size": 4244,
+          "mode": "100644"
+        }
+      },
+      "runtime/web/static/tutorials/example-report.html": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "8ef193244cdaa5d146d7d185f2f3ea0608c6a0cd540c7357f42cd4b364c6bb0a",
+          "size": 16109,
+          "mode": "100644"
+        }
+      },
+      "runtime/web/static/tutorials/example-study.zip": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "228ae0b0ef22f9aa96993ef1b1302f1d815ecdc1f246b20b82e3910eace46bc1",
+          "size": 48077,
+          "mode": "100644"
+        }
+      },
+      "runtime/web/static/tutorials/guide.en.html": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "352288f55323cb6c586f19c12672b7052a2e634d356d583c7ea47c39befd2562",
+          "size": 24018,
+          "mode": "100644"
+        }
+      },
+      "runtime/web/static/tutorials/guide.ko.html": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "1469cf999ef955967762ed9177f599cdcb09f73b72c2a18f48bc8c2290918440",
+          "size": 26126,
+          "mode": "100644"
+        }
+      },
+      "runtime/web/static/tutorials/launch.js": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "150db60b6f04a5ebdc1e11fc47ee43fb30fa1fd4e10297f00abc9d6f54059c73",
+          "size": 1664,
+          "mode": "100644"
+        }
+      },
+      "runtime/web/static/tutorials/workshop.css": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "01ae4451d089b42a285bdebd5377d6dfc903064149c5de3bed22450123317743",
+          "size": 9065,
+          "mode": "100644"
+        }
+      },
+      "runtime/web/static/tutorials/workshop.js": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "62cff249e77e9907e7dd4916a97d8f5acdb0a234409f77cec188b280c80cb93a",
+          "size": 8053,
+          "mode": "100644"
+        }
+      },
+      "runtime/web/static/workcell_timing.css": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "49e2750bc4600937991786f78eecca8c91a884b7467ca9e2489c6c77aa05ba62",
+          "size": 7819,
+          "mode": "100644"
+        }
+      },
+      "runtime/web/static/workcell_timing.js": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "b1541f6db56a78690bbb0b4cc26803a7ec76739109cd4c7225702bf8640678e0",
+          "size": 34189,
+          "mode": "100644"
+        }
+      },
+      "runtime/web/templates/live_stop.html": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "faef54ba994ad8e5bb43ac7e95a71e6556fbee297bf78e5fc66a59f8011ca829",
+          "size": 914,
+          "mode": "100644"
+        }
+      },
+      "runtime/web/templates/live_workbench.html": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "abdc2056281a5b2872efc18c9f17bd55631f4e859fb1c9292482945d61690436",
+          "size": 8902,
+          "mode": "100644"
+        }
+      },
+      "runtime/web/templates/tutorial_workshop.html": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "729c64eeaf2c9a3d97ef55032da33668b92d9376a6ce98d154359451d1bdbe66",
+          "size": 833,
+          "mode": "100644"
+        }
+      },
+      "runtime/web/templates/tutorials.html": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "c416bb11721d2e11890eb1069016e424804386c4f6ae553f5a71f5252fe71c40",
+          "size": 11051,
+          "mode": "100644"
+        }
+      },
+      "runtime/workshops/harness/01_Build_the_harness.ipynb": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "e4b63080bd14a423b8fca1c554b66e9b08b8dd84c2abc4dd039d4ad242e075fb",
+          "size": 20353,
+          "mode": "100644"
+        }
+      },
+      "runtime/workshops/harness/02_Audit_the_trace.ipynb": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "ece004c236604c63a6351621b4301fdf77e99f37920f0205704789a65d9edb84",
+          "size": 12884,
+          "mode": "100644"
+        }
+      },
+      "runtime/workshops/harness/03_Design_handoff.ipynb": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "458c3fe2ad04df4a9150a74b4efd7936b38ab400d927aec81d9670c8145c7833",
+          "size": 13860,
+          "mode": "100644"
+        }
+      },
+      "runtime/workshops/harness/04_Plan_and_build.ipynb": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "e0874c8ae95356f45dcc546a1f81d4d68b8cb5861d1bb3948e1b9d2acf3ce3ac",
+          "size": 9064,
+          "mode": "100644"
+        }
+      },
+      "runtime/workshops/harness/05_Workcell_route.ipynb": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "ec1c3b77a5c3fc7ed85604f49b797e159703824ed0bf8b409e68163315ae20bb",
+          "size": 8734,
+          "mode": "100644"
+        }
+      },
+      "runtime/workshops/harness/06_Measure_and_score.ipynb": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "0cd4d18005ea309d8e1fcf2e5d6b4ce4edfb4cc3170c2be86c1142370eb7d867",
+          "size": 8934,
+          "mode": "100644"
+        }
+      },
+      "runtime/workshops/harness/07_Optimization_loop.ipynb": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "1a15bcf30523b07ec36a11615484cb050ea1d6d98a3696f0799570dcc986ce40",
+          "size": 9127,
+          "mode": "100644"
+        }
+      },
+      "runtime/workshops/harness/08_Memory_and_recovery.ipynb": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "dc35e03d3d366f16201b8ed5de5d6b41b5cbf400383197e084bebfef170e8006",
+          "size": 9998,
+          "mode": "100644"
+        }
+      },
+      "runtime/workshops/harness/09_Review_the_campaign.ipynb": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "aad97e283fb7bd63e0bd1ed55f6a70ae39ded28ddb8337e51ddc811ba907612d",
+          "size": 9419,
+          "mode": "100644"
+        }
+      },
+      "runtime/workshops/harness/10_Set_up_a_lab.ipynb": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "4979c407e130f59e2f34cfed55dad694d2d12377fd4ccafac77f62d61f344ceb",
+          "size": 5078,
+          "mode": "100644"
+        }
+      },
+      "runtime/workshops/harness/11_Virtual_campaign.ipynb": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "bf17a3df085ca4645d40deecff97814add87b7dfd418656608eaf4eb370871d0",
+          "size": 8189,
+          "mode": "100644"
+        }
+      },
+      "runtime/workshops/harness/12_Reproduce_a_report.ipynb": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "263287e727393bf169f17ef6bd3501af3804d99f039922b20ec5892291b9e803",
+          "size": 6222,
+          "mode": "100644"
+        }
+      },
+      "runtime/workshops/harness/build.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "0967ac5e5b35aad7822455174f705dd2ce1278afe932516fb3e554103b0b72ca",
+          "size": 9238,
+          "mode": "100644"
+        }
+      },
+      "runtime/workshops/harness/campaign.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "a3316c86b78958f9ca7c7112fe0203524056dd590e7bc310402d00b5b07583e3",
+          "size": 1974,
+          "mode": "100644"
+        }
+      },
+      "runtime/workshops/harness/compare.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "4cd78bb1e23f0b0f8f9799f8d9e819643582b28725ed6827e81327f8845327ba",
+          "size": 4295,
+          "mode": "100644"
+        }
+      },
+      "runtime/workshops/harness/data/cycle.json": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "c396c9ddff182718e7ce7031b45c96362957fd1980bc04120a90d0f4f9421d4c",
+          "size": 535,
+          "mode": "100644"
+        }
+      },
+      "runtime/workshops/harness/data/examples/04.json": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "d0ce0cd8fbfa1b62b8d95c97583726f90d2fda5f6bed433412f4ddf33d058ffb",
+          "size": 2532,
+          "mode": "100644"
+        }
+      },
+      "runtime/workshops/harness/data/examples/05.json": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "163a04970ac7d8a233ce7bb2b176f6dc58caef1c4ddb230d9ed6c3ab5f4de5d8",
+          "size": 3317,
+          "mode": "100644"
+        }
+      },
+      "runtime/workshops/harness/data/examples/06.json": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "a10a44921eef1b6c500d58a0e3d1e405415dd394f16ee2912ade4ea4bba6db92",
+          "size": 3699,
+          "mode": "100644"
+        }
+      },
+      "runtime/workshops/harness/data/examples/07.json": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "34e619cb2747772f96310c6c868d665554917507dbf25eb28df465585eb1aac6",
+          "size": 5174,
+          "mode": "100644"
+        }
+      },
+      "runtime/workshops/harness/data/examples/08.json": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "a78c3fb69a7d0e9b3de5429d04b14d2077e11bf606e41b016214e20bdb5cad42",
+          "size": 911,
+          "mode": "100644"
+        }
+      },
+      "runtime/workshops/harness/data/examples/coupon-01.png": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "2274e42a01feb4774b352e2d081161498cbc933f9746085cc988cc10b6ae05b9",
+          "size": 21949,
+          "mode": "100644"
+        }
+      },
+      "runtime/workshops/harness/data/examples/reproduction.zip": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "228ae0b0ef22f9aa96993ef1b1302f1d815ecdc1f246b20b82e3910eace46bc1",
+          "size": 48077,
+          "mode": "100644"
+        }
+      },
+      "runtime/workshops/harness/data/profiles.json": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "ce36a95cf05fa3ab406e3797afd768f92f8b65f16bffed15a1a12568b1dd181a",
+          "size": 129,
+          "mode": "100644"
+        }
+      },
+      "runtime/workshops/harness/data/traces/combined.json": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "81e758197d2ddec72a6ec2af2e9c40ae9b540f15563e07f1f4a9997ab4142de9",
+          "size": 4352,
+          "mode": "100644"
+        }
+      },
+      "runtime/workshops/harness/data/traces/mass.json": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "221a19d55cf6d52ac4d7ad718b0ffe5617bbaf7b2593fc4187d153d88d32690c",
+          "size": 2352,
+          "mode": "100644"
+        }
+      },
+      "runtime/workshops/harness/data/traces/unhinted.json": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "88313fd80b2da989ff803391153106497a4d6feca077729e37498d2b2782a12b",
+          "size": 4314,
+          "mode": "100644"
+        }
+      },
+      "runtime/workshops/harness/lab.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "6f80b3bc7f2b70290d6d54c8b4ce5f6d34e23f7e812821796c4269db4a852d12",
+          "size": 7380,
+          "mode": "100644"
+        }
+      },
+      "runtime/workshops/harness/lab_profile.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "1a830d77062a6108875e22855acc8fdebd70f2a51e32d0ac9d2bb8db082a0c59",
+          "size": 5118,
+          "mode": "100644"
+        }
+      },
+      "runtime/workshops/harness/launch.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "62fb969b58c67ea11f74c84fdfe9070d1f7527bcf70553127425a0e34e84b3fa",
+          "size": 12316,
+          "mode": "100644"
+        }
+      },
+      "runtime/workshops/harness/owner.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "a73cacd1a883eb0d6faa7f33219b551fb58e54848603931f6961354a915cfbfe",
+          "size": 1487,
+          "mode": "100644"
+        }
+      },
+      "runtime/workshops/harness/requirements.lock": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "6ba0eb8bd4c20a96243427a3fb49e06b17ab61e53f4ca197879d91f69dd90a07",
+          "size": 3966,
+          "mode": "100644"
+        }
+      },
+      "runtime/workshops/harness/requirements.txt": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "5325f68fa4085ba11271966f4094588446e917e3b83be1671151a60b42acc36a",
+          "size": 376,
+          "mode": "100644"
+        }
+      },
+      "runtime/workshops/harness/run_lab.sh": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "0eb5154fbbb8266c98a574fcbd72a687776d6e802936a7490c901dc6e4c30fb2",
+          "size": 99,
+          "mode": "100755"
+        }
+      },
+      "runtime/workshops/harness/sources.txt": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "2f56aebb20e24a78238ed30df06b9e1870d8f7336f6dcb77b6f75e83c66a516f",
+          "size": 18435,
+          "mode": "100644"
+        }
+      },
+      "runtime/workshops/harness/start.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "2eb68da3f12fcf4a192cb0b1df18607145bf1295094052ba13871cddf3eb500e",
+          "size": 2070,
+          "mode": "100644"
+        }
+      },
+      "runtime/workshops/harness/virtual_campaign.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "9593ca19e67c711d7319f1347ec342a5adaa8c4f4e4d1e02d2a049737f9c246c",
+          "size": 10710,
+          "mode": "100644"
+        }
+      },
+      "runtime/workshops/harness/web/index.html": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "c67ac6d3386d8e0101b86eb793b18036ce274c68eb0285bfdd1a7c8ec1f5e13c",
+          "size": 2788,
+          "mode": "100644"
+        }
+      },
+      "runtime/workshops/harness/web/main.css": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "207da93ac19ba76c226240d4929e24581aadd8ff220ac6f0be0154e7e36caf07",
+          "size": 5008,
+          "mode": "100644"
+        }
+      },
+      "runtime/workshops/harness/web/main.js": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "3973a4f2c3c092f401f1ec18bfed46234c1b81f11376f6898bd03b78c4ddce9a",
+          "size": 16194,
+          "mode": "100644"
+        }
+      },
+      "runtime/workshops/harness/workshop.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "1407d38b0d81e764ee52de3b5786b9bae28d82a636200fa4a2280c0beb2937c4",
+          "size": 6621,
+          "mode": "100644"
+        }
+      },
+      "runtime/workspaces/design/domains.py": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "f17bb6888d2962f079b4212aa5e12e4fd87a6ac6cf524bd8ffd6e31fbbed7992",
+          "size": 7858,
+          "mode": "100644"
+        }
+      },
+      "runtime/workspaces/design/modules/airless_tire_designer/domain.yaml": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "e736edbb4fa432133dfb194301d59fd9487a6be407fccbfcd5265cbb12905bfc",
+          "size": 772,
+          "mode": "100644"
+        }
+      },
+      "runtime/workspaces/design/modules/metamaterial_unit_cell_designer/domain.yaml": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "07e22c43c79041e9cc406db1e30fe6a5a8ee91196d6bbe94d84041d0f2d41fda",
+          "size": 836,
+          "mode": "100644"
+        }
+      },
+      "system/specs/2026-12-24-agent-workbench.md": {
+        "previous_identity": null,
+        "current_identity": {
+          "sha256": "88f996c6a1cac272bcd2e4902c4b1133aaa1c3e81fb8e655d1f9e9dc1598bea8",
+          "size": 38282,
+          "mode": "100644"
         }
       }
     }

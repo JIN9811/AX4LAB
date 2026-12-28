@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, JSONResponse
 from orchestrator.state import Mode
 from app.runtime_requests import PRIMARY_RUNTIME_GRAPH_ID
@@ -11,18 +11,22 @@ from app import experiment_library
 from app.runtime_requests import StartRunRequest, PlanningSetupActionRequest, ReviewedSetupProposalRequest
 
 
+async def apply_setup_action(controller, req):
+    from orchestrator.experimental_setup import SetupConflict, SetupValidationError
+    try:
+        return await controller.planning_setup_action(req.model_dump())
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except SetupConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except (SetupValidationError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 def install_run_control(app: FastAPI, services):
     @app.post("/api/planning/setup/actions")
     async def post_planning_setup_action(req: PlanningSetupActionRequest | ReviewedSetupProposalRequest) -> dict[str, object]:
-        from orchestrator.experimental_setup import SetupConflict, SetupValidationError
-        try:
-            return await services.controller.planning_setup_action(req.model_dump())
-        except PermissionError as exc:
-            raise HTTPException(status_code=403, detail=str(exc)) from exc
-        except SetupConflict as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
-        except (SetupValidationError, ValueError) as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return await apply_setup_action(services.controller, req)
 
     @app.get("/api/planning/artifacts/{run_id}/{specimen_id}/{filename}")
     async def get_planning_artifact(run_id: str, specimen_id: str, filename: str) -> FileResponse:
@@ -163,6 +167,22 @@ def install_run_control(app: FastAPI, services):
             if run_id != services._current_run_id():
                 return {**fields, "active": False, "snapshot": None, "printer_wait_checkpoint": checkpoint}
         return {**fields, "active": True, "snapshot": services.controller.snapshot()}
+
+    @app.get("/api/harness/runs")
+    async def harness_runs():
+        from agents.harness.evaluation import recorded_runs
+
+        runs = await asyncio.to_thread(recorded_runs, services.controller._deps.run_root)
+        return JSONResponse({"runs": runs}, headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/runs/{run_id}/agent-evaluation")
+    async def agent_evaluation(run_id: str, cycle: int | None = Query(default=None, ge=1)):
+        """Evaluate current or archived task receipts without loading the experiment state."""
+        from agents.harness.evaluation import evaluate_run
+
+        detail = await get_runtime_run(run_id, tasks_only=True)
+        report = await asyncio.to_thread(evaluate_run, run_id, detail["task_snapshots"], cycle=cycle)
+        return JSONResponse({"ok": True, **report}, headers={"Cache-Control": "no-store"})
 
     @app.post("/api/runs/{run_id}/pause")
     async def pause_runtime_run(run_id: str) -> dict[str, object]:

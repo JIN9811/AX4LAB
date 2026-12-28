@@ -24,3 +24,10 @@ test('source references never select another cycle, future capture or another ru
   // Session files remain explicitly browsable, without claiming snapshot identity.
   assert.equal(resolve('/api/review/run/files/future.png'),'/api/review/run/files/future.png');
 });
+
+test('replay accepts the two read-only research downloads for a run',()=>{
+  assert.equal(safeUrl('/api/review/a-1/report'),'/api/review/a-1/report');
+  assert.equal(safeUrl('/api/review/a-1/reproduction.zip'),'/api/review/a-1/reproduction.zip');
+  for (const path of ['../report', 'a-1/report/extra', 'a-1/report?next=/api/run/start', 'a-1/restore'])
+    assert.equal(safeUrl('/api/review/'+path),'');
+});

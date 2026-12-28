@@ -20,6 +20,7 @@ Use **Main** (`/`) to select an experiment and configure devices. Open **Live** 
 
 | What would you like to do? | Start here |
 |---|---|
+| Run a notebook or reproduce a report | [Tutorials](#tutorials-and-reproduction) · [Workshop guide](../tutorials/harness_workshop.en.md) |
 | Plan or edit a series | [Chat and ORC](#orc-chat-route) · [Save inputs and graph version](#save-and-load-an-experiment-setup) |
 | Connect a model or instrument | [Model endpoints](#llm-connections-window) · [Device registration](#register-devices) |
 | Run a rehearsal | [Test profile](#test-mode-settings-run-length) · [Virtual Lab](#virtual-lab) |
@@ -248,6 +249,14 @@ Read back the representation and relevant dimension per specimen. A strut diamet
 
 #### Follow up during the run
 
+Open **Live → Harness → Agent evaluation** for the current run or select an archived run and cycle. Expand an agent to see its task duration percentiles, model queue, calls, provider time, token counts, repeated text inputs, proposal checks, recovery and delegated sessions. Refresh reads existing task receipts only. The read-only endpoints are `GET /api/harness/runs` and `GET /api/runs/{run_id}/agent-evaluation` with optional one-based `?cycle=1`.
+
+Task completion records an attempt finishing. The owner outcome reports acceptance, deferral or an unsuccessful result. Tool validation checks the proposal contract. Assess decision correctness against reviewed handoffs or experimental outcomes separately. Native time sums concurrent sessions within the enclosing agent, including delegated calls. It overlaps provider time and can exceed elapsed run time. Root task durations exclude child rows. Token totals use reported usage, and missing data in older receipts appears as a dash. Repeated inputs count comparable text requests within one task, including legitimate retries. Images are excluded from comparison. The evaluation records counters without prompts, images, fingerprints or raw provider errors.
+
+Open **Timeline → Workcell schedule** or use the shortcut in **Specimen queue**. The run view shows recorded fabrication, pickup waits and agent stages in local time. Use the date picker, specimen search or range controls to inspect a long run. Selecting grouped marks zooms in. **Stage times** lists the visible stages or the selected specimen. Historical runs without timestamps do not gain estimated events.
+
+**Compare schedules** shows a separate accelerated replay, when published. The summary reports medians across matched trials. The bars show one matched trial in elapsed time. **Agent scheduling** compares an ORC advisory call during placement checks with a call after the checks. Expand **Decisions and agent timing** for the recorded decisions and the source run's cumulative native session time. Task queue latency tracks queued-to-running events. These controls do not change the active experiment, model settings or device dispatch.
+
 Ask “What stage is the current specimen in? Explain without operating equipment.” For a review note, try “At the next orchestrator review, report the peak through 25 mm separately from the full-curve peak.” Check the pending note count and the next **orchestrator.followup** message. An accepted note is queued for review. It cannot change an ongoing compression command. Confirm any objective change through its own review and use the run controls for pause, resume or stop.
 
 ### Save and load an experiment setup
@@ -358,6 +367,14 @@ Use `/knowledge` to answer four separate questions. Private records require the 
 | [Source Library](assets/screenshots/2026-12-22/knowledge-sources.png) | Which preserved manual or curated source supports the answer? Check applicability to the device and version. |
 | [Agent Delivery](assets/screenshots/2026-12-22/knowledge-delivery.png) | Which records reached the agent? Check retrieval, delivery and citation separately before attributing a decision to a source. |
 
+## Tutorials and reproduction
+
+Open **Main → Run Control → Tutorials**. Select **01** to inspect agent calls, **04** to follow a specimen or **10** to configure a teaching lab. A separate tab opens Jupyter. **Source** shows the installed function behind a completed step. **Run → Run All Cells** executes the open notebook. Teaching runs stay in the workshop folder.
+
+For a short demonstration, open **Example study → View report**. Lesson **12** can use the same ten synthetic trials on a fresh installation. Running **11** first gives **12** the new study from that room. The workshop shows the number of matching outputs and the change in specific energy absorption (SEA) when you vary the mass.
+
+To review an archived experiment, open **Live → Evidence → Research report**, choose the run and select **Reproduction ZIP**. In Replay, use **Cycle results**. Follow the [comparison steps](../tutorials/user_manual.en.md#reproduce-a-run) to load the archive. **Offline kit** downloads the complete classroom environment.
+
 ## Live cards and tool evidence
 
 Open **Report** for an agent, then inspect the route in [Graph](assets/screenshots/2026-12-22/live-graph.png), the stage order in [Timeline](assets/screenshots/2026-12-22/live-timeline.png), tool traces in [Backend](assets/screenshots/2026-12-22/live-backend.png) and retained files in [Artifacts](artifact_preservation.md). Match the run, cycle, specimen and attempt. Use **Show Dock → Events** to filter **Warning**, **Error**, **Tool**, **Artifact** or **Handoff**. The selected card can remain visible while another agent works.
@@ -399,9 +416,32 @@ Use the actual receipt and stage result to verify a physical effect. In the reco
 
 In the archived Test example just before the final Guardian decision, **14 flagged events** in the recent window include two gate and incident pairs. **12 warnings** remain after pairing. Two have open records and ten have no confirmed resolution. The summary also identifies four open records outside this window. These are counts from the displayed snapshot.
 
-Open **ATT → Runtime Faults / Warnings**. Use **Open Backend** on a card to inspect the event with its run and timestamp. **Mark Read** changes the current view. After reading the first eight cards, four unread cards remain while the header still shows 12 warnings. A closed incident needs a separate resolution record. When checking older entries, open their cards even if they have scrolled out of the 80-row timeline.
+Open **Run Control → Alerts & decisions** or select **Attention** in Live. The header error and warning count opens the same view. **Active** includes open and unconfirmed alerts, including read items and open session records outside the event window. The four counters above the list show pending requests and unread alerts. **Errors** includes read errors. Use **Previous** and **Next** to browse older entries without marking them read.
+
+Guardian warnings that explicitly allow the next stage and successful Orchestrator follow-ups that request no response appear as **Info** in the Decision Register. They do not add to the alert count or unread badges. The original timeline and chat retain the underlying messages. Errors, holds, hardware faults, acknowledgements and requests for operator input stay visible in Attention.
+
+**Mark Read** updates the current view only. **Open Backend** selects the related trace. Session records without a matching event show their source and incident ID instead. **Resolved** requires recorded resolution evidence. See [hardware alert lifecycle](hardware_alert_lifecycle.md).
+
+### Decision Register
+
+In **Orchestrator** or **Attention**, filter by outcome and expand a row to inspect the selected action, owner, cycle, time, reason and record ID when supplied. Pending items appear first. **Review approvals** opens the existing operator queue. A recorded block describes a decision at that time. Check **Active** for current faults.
+
+The Live projection includes up to 30 recent Orchestrator records, agent registers supplied by the session, exceptional Guardian decisions and identified approval records. The same approval ID counts once. Routine telemetry and ordinary chat messages do not contribute to the decision count. The register covers the current snapshot and does not replace the saved run history.
 
 ## Virtual Lab
+
+Open **Live → Virtual Lab → Monitor** for the 3D workcell. The experiment can be on standby while a station is receiving data. Select a label or use **Focus station** for its readings, world coordinates and local sample time. Choose a channel above the 60-second trend to switch signals. **Fit** returns to all stations. **HUD** hides the overlay without unloading the scene.
+
+| Station | What to check |
+|---|---|
+| Printer L and Printer R | Match the printer label and job to the active cycle. Check progress, layers, remaining time and temperatures. Bed height is relative to the printer support. **Held** means the last bed estimate remains in the model. |
+| Left arm and Right arm | Inspect tool center point (TCP) coordinates, six joint angles and travel of each gripper jaw. Jaw travel is measured individually. |
+| UTM | Compare the indicator channels and their native units with the model gap and platen heights. The gap and the load have independent timestamps. |
+| Scale | Check the serial link and last weight. **Awaiting reading** means no weight has been received. Pan height is a model estimate from the tabletop. |
+
+The activity strip inside the scene follows the active agent, specimen and next scheduled task. Select it to inspect parallel jobs, specimen IDs, coordinates, sources and the next pickup. A filled diamond marks a D555 observation or a held gripper reference. A hollow diamond marks a process station inferred from the workflow. When you orbit, station dots move to visible edges and leaders skip intervening equipment. In **Replay**, the strip follows the selected event and previews the next distinct operation.
+
+**Last sample** marks delayed observations. **Replay** shows events on the current layout and hides physical telemetry. Switching back to **Monitor** starts a new trend window. For the spatial data contract, see [Workcell HUD](../../runtime/device_bridges/lerobot/providers/rebot/workcell/README.md#spatial-hud-data).
 
 From **Main → Virtual Lab** or **Live → experiment title → Virtual Lab ↗**, open **Progress** (`/static/virtual-lab.html#progress`). This read-only page can show physical, virtual or synthetic records. The source label and the selected run determine how to interpret each result.
 

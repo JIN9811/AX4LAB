@@ -6,6 +6,7 @@ import json
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from app import live_canvas
+from app.routes.tutorials import install_tutorials
 from utils.equipment_profiles import EquipmentProfileStore
 from utils.equipment_skill_runtime import SkillContractError
 from app.routes.skill_teaching import _skill_contract_http_error
@@ -29,6 +30,8 @@ async def _canvas_body(request: Request):
 
 
 def install_pages(app: FastAPI, services):
+    install_tutorials(app, services)
+
     @app.get("/printer", response_class=HTMLResponse)
     async def printer_gui(request: Request) -> HTMLResponse:
         """Serve the selected 3DP profile and bridge control GUI."""

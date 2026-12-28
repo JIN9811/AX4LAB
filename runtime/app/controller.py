@@ -963,6 +963,9 @@ class MainController(
     async def pause(self) -> dict[str, Any]:
         """Pause the active run loop."""
         self._state.is_paused = True
+        if getattr(self, "_armed_print", None):
+            from app.device_recovery import withdraw
+            withdraw(self)
         await self._emit_control_event("run_pause", "Run paused by operator", {"status": "paused", "control": "pause", "operator_action": True})
         return {"ok": True, "message": "Paused", "state": self._state.model_dump(mode="json")}
 

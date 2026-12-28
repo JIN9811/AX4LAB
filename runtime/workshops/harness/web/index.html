@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer"><link rel="icon" href="data:,">
+<title>AX4LAB · Harness workshop</title>
+<link rel="stylesheet" href="/workshop/main.css">
+<script type="application/json" id="book-list" data-scene="__USE_SCENE__">__BOOKS__</script>
+<script type="application/json" id="source-list">__SOURCES__</script>
+<script defer src="/workshop/main.js"></script>
+</head>
+<body>
+<header>
+  <strong>AX<span>4</span>LAB <em>Workshop</em></strong>
+  <nav id="lessons" aria-label="Notebook">
+    <button aria-pressed="true">01 <b>Build</b></button>
+    <button aria-pressed="false">02 <b>Audit</b></button>
+    <button aria-pressed="false">03 <b>Design</b></button>
+    <button aria-pressed="false">04 <b>Plan</b></button>
+    <button aria-pressed="false">05 <b>Workcell</b></button>
+    <button aria-pressed="false">06 <b>Measure</b></button>
+    <button aria-pressed="false">07 <b>Optimize</b></button>
+    <button aria-pressed="false">08 <b>Recover</b></button>
+    <button aria-pressed="false">09 <b>Review</b></button>
+    <button aria-pressed="false">10 <b>Setup</b></button>
+    <button aria-pressed="false">11 <b>Run</b></button>
+    <button aria-pressed="false">12 <b>Replay</b></button>
+  </nav>
+  <button id="swap">Notebook</button>
+  <a href="/workshop/guide.en.html" target="_blank" rel="noopener">Guide ↗</a>
+  <a href="/lab" target="_blank" rel="noopener">JupyterLab ↗</a>
+</header>
+<main>
+  <section id="station" aria-label="Workcell and inspector">
+    <div id="meta"><span id="origin"></span><span id="mode"></span><span id="status" role="status"></span></div>
+    <div id="scene">
+      <iframe id="lab" title="Virtual Lab · reference layout" allowfullscreen></iframe>
+      <div id="fallback"><strong id="fallback-title">Virtual Lab</strong><span id="scene-note">Opening the local scene…</span>
+        <div id="metrics" class="instruments" hidden></div>
+        <div id="readings" class="instruments"><div>Scale<b id="scale">—</b></div><div>UTM<b id="utm">—</b></div><div>Transfer<b id="arm">—</b></div></div>
+      </div>
+    </div>
+    <div id="sample"><b id="identity"></b><span id="pose">Reference layout · pose unknown</span></div>
+    <nav id="views" aria-label="Turn detail">
+      <button>Chat</button><button aria-pressed="true">Harness</button><button>Evidence</button><button>Source</button>
+    </nav>
+    <div id="detail"></div>
+  </section>
+  <div id="divider" role="separator" aria-label="Resize notebook" tabindex="0" aria-orientation="vertical" aria-valuemin="28" aria-valuemax="68" aria-valuenow="45"></div>
+  <section id="books" aria-label="Jupyter notebook"></section>
+</main>
+</body></html>

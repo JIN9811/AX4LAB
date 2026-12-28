@@ -8,10 +8,13 @@ from dataclasses import replace
 
 from agents.execution_graph import current_execution_identity
 from agents.harness.integration import OwnerEndpointPin, before_harness_send
+from agents.harness.tasks import task_metrics
 from backends.tool_calling import NativeToolRequest
+from mcp_tools.operation_checkpoint import Checkpoint
 
 NATIVE_INSTRUCTION = ("Call exactly one offered native function. Use its declared parameters directly. "
-                      "Do not return a text JSON object or Markdown. ")
+                      "Do not return a text JSON object or Markdown. "
+                      "Keep routine reasons to one short, specific clause. Preserve issues and citations. ")
 _ALIASES = {
     "lerobot.rollout.start": "propose_configured_rollout",
     "lerobot.replay.start": "propose_configured_replay",
@@ -200,8 +203,24 @@ class OwnerDecision:
         sending = before_harness_send(on_send) if on_send is not None else nullcontext()
         with self.pin.inference(self.settings.budget()), sending:
             reply = await self.ctx.complete(self.task_type, prompt, tool_request=request, **kwargs)
-            if self.owner == "orchestrator":
-                await self.pin.recheck_local_provider(self.ctx, self.task_type)
+            await self.pin.recheck_local_provider(self.ctx, self.task_type)
+        metrics = task_metrics()
+        try:
+            result = await self._validate(reply, request, offered, logical, refs, exact, options)
+        except OwnerInputsChanged:
+            # A superseded cycle says nothing about the validity of the tool proposal.
+            if metrics is not None:
+                metrics.failure = "inputs_changed"
+            raise
+        except ValueError:
+            if metrics is not None:
+                metrics.proposal(False)
+            raise
+        if metrics is not None:
+            metrics.proposal(True)
+        return result
+
+    async def _validate(self, reply, request, offered, logical, refs, exact, options):
         if reply.raw.get("mock") or len(reply.tool_calls) != 1:
             raise ValueError("A native owner decision requires exactly one real tool call")
         call, = request.validate_calls([c.wire() for c in reply.tool_calls])
@@ -209,21 +228,27 @@ class OwnerDecision:
             raise ValueError("Repeated or oversized native owner proposal")
         self.used_ids.add(call.id)
         self.last_call = call
-        tool, arguments = logical[call.name], call.parsed_arguments()
-        fields = dict(arguments)
-        envelope = {}
-        if refs is not None or options:
-            envelope["reason"] = fields.pop("reason", None)
-        if refs is not None:
-            envelope["evidence_refs"] = fields.pop("evidence_refs", None)
-        if tool in dict(self.contract.native_inputs):
-            self.contract.check_arguments(tool, fields)
-            if exact and json.dumps(fields, sort_keys=True) != json.dumps(offered[tool], sort_keys=True):
-                raise ValueError("Changed frozen owner arguments")
-        elif fields.keys() - offered[tool].keys() or (offered[tool].keys() - fields.keys()) - _OPTIONAL.get(tool, set()):
-            raise ValueError("Invalid native owner arguments")
-        if options:
-            envelope["option_id"] = tool
-        else:
-            envelope.update(tool=tool, arguments=fields)
+
+        def accept(tool, arguments):
+            fields = dict(arguments)
+            envelope = {}
+            if refs is not None or options:
+                envelope["reason"] = fields.pop("reason", None)
+            if refs is not None:
+                envelope["evidence_refs"] = fields.pop("evidence_refs", None)
+            if tool in dict(self.contract.native_inputs):
+                self.contract.check_arguments(tool, fields)
+                if exact and json.dumps(fields, sort_keys=True) != json.dumps(offered[tool], sort_keys=True):
+                    raise ValueError("Changed frozen owner arguments")
+            elif fields.keys() - offered[tool].keys() or (offered[tool].keys() - fields.keys()) - _OPTIONAL.get(tool, set()):
+                raise ValueError("Invalid native owner arguments")
+            if options:
+                envelope["option_id"] = tool
+            else:
+                envelope.update(tool=tool, arguments=fields)
+            return envelope
+
+        checkpoint = Checkpoint(self.owner, request, accept, aliases=logical)
+        envelope = await checkpoint.invoke(call)
+        self.verify()
         return replace(reply, text=json.dumps(envelope, allow_nan=False, ensure_ascii=False))

@@ -1,0 +1,144 @@
+/* The execution flow and detailed tools are two views of one runtime graph. */
+#live-frame #live-graph-panel:has(> .workflow-card):not(.workflow-tools) > :is(#live-route-planning,#live-runtime-graph-content),
+#live-frame .workflow-card [hidden] {display:none!important}
+#live-frame .workflow-card {
+  container:workflow / inline-size; background:#111d2e; color:var(--ink);
+  border:1px solid #26384d; border-radius:11px; overflow:hidden; min-width:0;
+}
+#live-frame .workflow-tools .workflow-card {margin-bottom:10px}
+#live-frame .workflow-card:popover-open {
+  position:fixed; inset:0; width:min(94vw,1040px); height:fit-content; max-width:none; max-height:89dvh;
+  margin:auto; padding:0; overflow:auto; overscroll-behavior:contain;
+  .workflow-bar {z-index:1}
+  ol {margin:0; padding:16px; gap:6px}
+  li {width:100%; gap:6px}
+  .workflow-step {display:grid; grid-template-columns:minmax(160px,1fr) minmax(0,2fr) auto; gap:6px 18px; padding:12px 16px}
+  .workflow-info {display:flex; gap:10px; flex-wrap:wrap; grid-column:1/-1; color:#cedeef; font-variant-numeric:tabular-nums}
+  .workflow-info > span {color:#98abc2; width:132px}
+  @media (max-width:660px) {
+    .workflow-step {grid-template-columns:1fr auto}
+    .workflow-step small {grid-row:2; grid-column:1/-1}
+    .workflow-info > span {width:auto}
+  }
+}
+#live-frame .workflow-card:not(:popover-open) .workflow-info {display:none}
+#live-frame .workflow-card::backdrop {background:rgb(2 8 17 / 72%)}
+#live-frame .workflow-bar {
+  display:flex; gap:10px; align-items:center; min-height:39px; padding:4px 12px 4px 16px;
+  background:#101a2a; border-bottom:1px solid #22334a; position:sticky; top:0;
+}
+#live-frame .workflow-bar strong {font-size:15px; font-weight:550}
+#live-frame .workflow-card small {font:400 13px/1.45 var(--ar-live-font-ui); color:#98abc2}
+#live-frame .workflow-card button {
+  display:flex; gap:10px; align-items:center; color:#c6d5e7; font:475 13px/1.45 var(--ar-live-font-ui);
+  background:none; border:1px solid transparent; border-radius:7px; cursor:pointer;
+}
+#live-frame .workflow-card .workflow-toggle {margin-left:auto; padding:3px 9px; border-color:#2d4158; white-space:nowrap}
+#live-frame .workflow-card .workflow-expand {padding:5px; color:#98abc2}
+#live-frame .workflow-card ol {
+  list-style:none; margin:16px 0 0; padding:22px; display:grid; gap:12px; justify-items:center;
+}
+#live-frame .workflow-card li {display:grid; gap:12px; justify-items:center; width:min(100%,500px); min-width:0}
+#live-frame .workflow-card li > svg {color:#98abc2}
+#live-frame .workflow-card .workflow-step {
+  width:100%; justify-content:space-between; padding:18px; border-color:#26384d; text-align:left;
+  overflow-wrap:anywhere; border-radius:10px;
+}
+#live-frame .workflow-card button:hover {background:#1b2c41; border-color:#425b78; color:#e6effa}
+#live-frame .workflow-card button:focus-visible {outline:2px solid #69def4}
+#live-frame .workflow-name, #live-frame .workflow-state {display:flex; align-items:center; gap:9px}
+#live-frame .workflow-name b {font-weight:550; color:#e6effa; font-size:15px}
+#live-frame .workflow-name img {width:21px; height:21px}
+#live-frame .workflow-state {color:#98abc2; flex-shrink:0; font-size:13px; font-weight:400}
+#live-frame .workflow-state[data-status=complete] {color:#62d6a9}
+#live-frame .workflow-state:is([data-status=running],[data-status=active]) {color:#69def4}
+#live-frame .workflow-state:is([data-status=error],[data-status=blocked],[data-status=failed]) {color:#ff8891}
+#live-frame .workflow-state:is([data-status=waiting],[data-status=recovered]) {color:#f8c56d}
+@container workflow (width < 510px) {
+  #live-frame .workflow-bar small {display:none}
+  #live-frame .workflow-card ol {margin:0; padding:15px}
+  #live-frame .workflow-card .workflow-step {display:grid; grid-template-columns:1fr auto; gap:4px; padding:12px}
+  #live-frame .workflow-step small {grid-row:2; grid-column:1/-1; margin-left:30px}
+  #live-frame .workflow-step small:empty {display:none}
+  #live-frame .workflow-bar {padding:5px 8px; gap:4px}
+}
+
+/* Expanded graph tools use flexible rows even with the inspector open. */
+#live-frame #live-graph-panel.workflow-tools {
+  :is(#live-route-planning,.live-graph-gate-card,.live-graph-summary-card,.live-selected-node-view) {
+    background:#111d2e; border:1px solid #26384d; box-shadow:none; border-radius:10px;
+    min-width:0; padding:12px 14px; font:400 13px/1.45 Plex,sans-serif; color:#c6d5e7;
+    :is(h3,h4) {font:550 15px/1.4 Plex,sans-serif; text-transform:none; letter-spacing:-.01em; color:#e5eefb}
+    .runtime-row {color:#9fb3ca; font-size:12px; padding:0; display:flex; gap:8px; align-items:baseline; min-width:0; flex-wrap:wrap}
+    .runtime-row strong {color:#d4e3f4; font-weight:500; overflow-wrap:anywhere}
+  }
+  .live-graph-gate-card,.live-graph-summary-card {display:flex; flex-wrap:wrap; align-items:center; gap:9px 17px}
+  .live-graph-gate-head {flex-wrap:wrap}
+  :is(.live-graph-gate-actions,.live-selected-node-actions,.artifact-links) {
+    display:flex; flex-wrap:wrap; gap:6px; min-width:0; margin:0;
+    :is(button,a) {
+      display:inline-flex; width:auto; height:auto; min-height:30px; max-width:none;
+      padding:5px 9px; border:1px solid #33465f; border-radius:6px; box-shadow:none;
+      background:#172940; font:450 13px/1.4 Plex,sans-serif; color:#cfe1f6;
+      &:hover:not(:disabled) {background:#203a51; color:white}
+    }
+  }
+  :is(.live-graph-gate-card > .hint,.live-graph-action-status,.live-graph-action-status span) {
+    white-space:normal; font:400 13px/1.4 Plex,sans-serif; overflow-wrap:anywhere;
+  }
+  .live-graph-summary-card .artifact-links {margin-left:auto}
+  &.active:not(:has(#orc-graph-slot details[open]:not([hidden]))) {
+    display:flex!important; flex-direction:column;
+    > * {flex:none}
+    #live-route-planning {order:2; margin-top:10px}
+  }
+  .live-graph-mini-wrap {display:flex; flex-direction:column; gap:10px}
+  .live-graph-mini-body {order:-1; min-height:0}
+  .live-graph-mini-canvas {background-color:#0d1929; border:1px solid #2a3a4e; box-shadow:none}
+  .live-graph-mini-body .live-selected-node-view {display:flex; flex-wrap:wrap; gap:10px 18px; align-items:center}
+  .live-selected-node-head {gap:8px}
+}
+
+/* Graph tools share the same coordinate system for nodes and edges. */
+#live-frame #live-runtime-graph-content {
+  .live-graph-mini-body {min-width:0; display:flex; flex-direction:column; gap:0}
+  .map-controls {
+    display:flex; flex-wrap:wrap; align-items:center; gap:4px; padding:5px 8px;
+    background:#162538; border:1px solid #293e56; border-radius:10px 10px 0 0;
+    span {flex:1}
+    button {
+      display:inline-flex; align-items:center; justify-content:center; min-width:30px; height:29px;
+      color:#ccdaeb; background:none; border:1px solid transparent; border-radius:6px;
+      padding:0 6px; font:500 13px Plex,sans-serif; cursor:pointer;
+      &:disabled {opacity:.38;cursor:default}
+      &:hover:enabled, &[aria-pressed=true] {background:#1e4055; color:#80e4f5}
+      &[data-map=actual] {min-width:50px; font-variant-numeric:tabular-nums}
+    }
+  }
+  .live-graph-mini-canvas {
+    min-height:0!important; height:clamp(235px,33vw,48dvh)!important;
+    width:100%; border-radius:0; border-block:0; scrollbar-gutter:auto; cursor:grab;
+    scroll-behavior:auto; overscroll-behavior-x:contain; overscroll-behavior-y:auto; user-select:none;
+    &:active {cursor:grabbing}
+  }
+  .live-graph-scroll-world {overflow:clip; min-width:0; min-height:0; margin-inline:auto}
+  .live-runtime-map-legend {
+    display:flex; flex-wrap:wrap; position:static; margin:0 0 10px; width:auto;
+    max-width:none; padding:8px 12px; box-shadow:none; background:#111d2e;
+    border:1px solid #293e56; border-radius:0 0 10px 10px;
+    .runtime-map-legend-head {display:none}
+    .runtime-map-legend-list {display:flex; flex-wrap:wrap; gap:4px 14px}
+    .runtime-map-legend-row {display:flex; gap:6px; padding:0; background:none; border:0}
+    .runtime-map-legend-row strong {font:450 12px Plex,sans-serif}
+    .runtime-map-legend-line {width:19px}
+  }
+  &:popover-open {
+    position:fixed; inset:4%; margin:0; width:auto; height:auto; background:#0a111c;
+    padding:0; border-radius:10px; border:0;
+    :is(.live-graph-mini-wrap,.live-graph-mini-body) {height:100%; gap:0; margin:0}
+    :is(.live-graph-summary-card,.live-graph-gate-card,.live-selected-node-view) {display:none!important}
+    .live-graph-mini-canvas {flex:1}
+    .live-runtime-map-legend {margin:0}
+  }
+  &::backdrop {background:rgb(2 8 17 / 72%)}
+}

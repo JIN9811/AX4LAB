@@ -3,8 +3,11 @@
 import asyncio
 from pathlib import Path
 
+from policies.guardian_recovery import RECOVERY_TOOLS
+
 from .journal import TERMINAL, load_task_snapshots
 from .tasks import _ID, HarnessCoordinator
+from .metrics import project_counters
 
 
 _IDENTIFIERS = ("task_id", "parent_task_id", "run_id", "module_id", "invocation_id",
@@ -20,20 +23,33 @@ def is_task_identifier(value: object) -> bool:
 
 
 def project_task_metadata(record: object) -> dict:
-    """Share the positive scalar allowlist across disk, events and the run view."""
+    """Share the positive metadata allowlist across disk, events and the run view."""
     if not isinstance(record, dict):
         return {}
-    out = {}
+    out = project_counters(record)
     if type(record.get("schema_version")) is int and record["schema_version"] == 1:
         out["schema_version"] = 1
     for key in _IDENTIFIERS:
         value = record.get(key)
         if is_task_identifier(value) or (type(value) is str and not value and key in {"graph_revision", "node_id"}):
             out[key] = value
-    for key in ("loop_index", "depth", "sequence"):
+    for key in ("loop_index", "depth", "sequence", "native_sessions", "native_ms", "native_proposals", "native_errors",
+                "native_worker_reuses", "native_recovery_attempts", "native_recoveries", "context_reuses"):
         value = record.get(key)
         if type(value) is int and value >= 0:
             out[key] = value
+    recovery = record.get("guardian_recovery")
+    if isinstance(recovery, dict):
+        cause = recovery.get("cause")
+        if (type(cause) is str and cause in RECOVERY_TOOLS
+                and recovery.get("tool") == RECOVERY_TOOLS[cause]
+                and recovery.get("outcome") in ("completed", "cancelled", "failed")):
+            out["guardian_recovery"] = {key: recovery[key] for key in ("cause", "tool", "outcome")}
+    owners = record.get("native_owners")
+    if isinstance(owners, dict) and out.get("native_sessions"):
+        counts = {k: v for k, v in owners.items() if is_task_identifier(k) and type(v) is int and v > 0}
+        if sum(counts.values()) == out["native_sessions"]:
+            out["native_owners"] = counts
     for key in ("parent_task_id", "sequence"):
         if key in record and record[key] is None:
             out[key] = None

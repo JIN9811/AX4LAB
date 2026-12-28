@@ -24,6 +24,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 import base64
+from functools import wraps
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -104,10 +105,21 @@ class LLMResponse:
     tool_calls: tuple[LLMToolCall, ...] = ()
 
 
+def routed_completion(infer):
+    """Resolve the current instance at call time, including private endpoint copies."""
+    @wraps(infer)
+    async def complete(self, **kwargs):
+        if self.native_session is None or (kwargs.get("metadata") or {}).get("task_type") == "connection_check":
+            return await infer(self, **kwargs)
+        return await self.native_session(infer.__get__(self), kwargs)
+    return complete
+
+
 class BaseLLMBackend(ABC):
     """Abstract base class for swappable model backends."""
 
     supports_native_tools = False
+    native_session = None
 
     @abstractmethod
     async def complete(

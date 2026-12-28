@@ -30,6 +30,7 @@ from orchestrator.runtime_defaults import TEST_MODE_LOOP_CYCLES
 from orchestrator.cycle_progress import is_final_review, planned_cycles
 from orchestrator.state import OrchestratorState
 from agents.core.guardian.decision import run_guardian_advisory
+from policies.guardian_recovery import recovery_plan
 
 
 class GuardianAgent(BaseAgent):
@@ -219,6 +220,7 @@ class GuardianAgent(BaseAgent):
             action = "safe_stop"
             reason = f"Test run reached planned {planned_cycles(state)}-cycle loop cap."
 
+        recovery = self._recovery_evidence(state, ctx, health_validation)
         return AgentResult(
             success=True,
             summary=f"Guardian decision: {decision} ({action})",
@@ -235,11 +237,39 @@ class GuardianAgent(BaseAgent):
                     "graph_gate_pressure": graph_gate_pressure,
                     "consistency": consistency,
                     "knowledge_delivery": delivery,
+                    **({"recovery_evidence": recovery} if recovery else {}),
                     **({"owner_plan": owner_plan} if owner_plan is not None else {}),
                 }
             },
             next_hint=decision,
         )
+
+    @staticmethod
+    def _recovery_evidence(state, ctx, health):
+        """Report the current cycle's retries independently of authorization or gate decisions."""
+        from agents.harness.projection import project_task_metadata
+        from agents.harness.tasks import HarnessCoordinator
+
+        events = []
+        pool = getattr(ctx, "harness_coordinator", None)
+        if isinstance(pool, HarnessCoordinator):
+            for record in pool.task_snapshots_for_run(state.run_id):
+                if record.get("loop_index") != state.loop_count or not record.get("guardian_recovery"):
+                    continue
+                row = project_task_metadata(record)
+                if recovery := row.get("guardian_recovery"):
+                    events.append({
+                        **recovery, "module_id": row["module_id"], "task_id": row["task_id"],
+                        "attempts": row["native_recovery_attempts"], "completed": row.get("native_recoveries", 0),
+                        "task_outcome": row.get("status"),
+                    })
+        if recovery := health.get("recovery"):
+            events.append({
+                **recovery, "module_id": "guardian", "attempts": 1,
+                "completed": int(recovery["outcome"] == "completed"),
+                "observed_devices": state.run_metadata["guardian_health_observation"]["devices"],
+            })
+        return events[-16:]
 
     @staticmethod
     def _safe_float(value: Any, default: float) -> float:
@@ -361,6 +391,19 @@ class GuardianAgent(BaseAgent):
         snapshot = dict(state.device_health or {})
         observed = set()
         read_failed = True
+        recovery = None
+
+        def boundary():
+            return (state.run_id, state.experiment_id, state.loop_count, state.stage, state.mode,
+                    state.current_experiment_spec.get("specimen_id"))
+
+        original = boundary()
+
+        def current():
+            return (boundary() == original and not state.is_paused and not state.stop_requested
+                    and not state.safe_stop_requested and not state.emergency_stop_requested
+                    and not state.run_metadata.get("active_safety_sources"))
+
         try:
             spec = state.current_experiment_spec if isinstance(state.current_experiment_spec, dict) else {}
             printer_test_path = str(
@@ -382,7 +425,19 @@ class GuardianAgent(BaseAgent):
             for key in ("printer_profile_id", "printer_profile", "printer_provider", "provider", "printer_model"):
                 if spec.get(key):
                     health_request[key] = spec[key]
-            health_payload = ctx.tools.call("device.health", health_request)
+            try:
+                health_payload = ctx.tools.call("device.health", dict(health_request))
+            except Exception as exc:
+                plan = recovery_plan("device.health", exc)
+                if not plan or not current():
+                    raise
+                # Only the failed observation is repeatable. A reported fault
+                # is evidence for normal health validation, never a retry cue.
+                recovery = {**plan, "outcome": "failed"}
+                health_payload = ctx.tools.call(plan["tool"], health_request)
+                if not current():
+                    recovery["outcome"] = "superseded"
+                    health_payload = None
             if isinstance(health_payload, dict):
                 from utils.hardware_alert_lifecycle import reconcile
                 reconcile(state, health_payload.get('printer') or {})
@@ -431,7 +486,10 @@ class GuardianAgent(BaseAgent):
                     if entry not in unhealthy:
                         unhealthy.append(entry)
         health_status = "fail" if unhealthy else "unknown" if read_failed else "pass"
+        if recovery and recovery["outcome"] != "superseded":
+            recovery["outcome"] = "completed" if health_status == "pass" else "failed"
         state.run_metadata["guardian_health_observation"] = {
+            **({"recovery": recovery} if recovery else {}),
             "source": "device.health", "status": health_status, "loop_id": state.loop_count,
             "observed_at": datetime.now(timezone.utc).isoformat() if observed else None,
             "devices": sorted(observed),
@@ -439,6 +497,7 @@ class GuardianAgent(BaseAgent):
         }
         return {
             "status": health_status,
+            **({"recovery": recovery} if recovery else {}),
             "snapshot": snapshot,
             "unhealthy_devices": unhealthy,
             "active_hardware_alerts": active_alerts,

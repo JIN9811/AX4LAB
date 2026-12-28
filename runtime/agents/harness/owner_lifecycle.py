@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 import secrets
 
-from .tasks import TaskScope
+from .tasks import TaskScope, task_metrics
 
 
 _KEY = secrets.token_bytes(32)
@@ -73,6 +73,8 @@ async def run_owner_invocation(compiled, state, ctx, runner, *, invocation, emit
             verify_admission()
         outcome = await runner(checkpoint)
         checkpoint()
+        if (metrics := task_metrics()) is not None:
+            metrics.owner_result(getattr(outcome, "result", None))
         return outcome
 
     def project(record):

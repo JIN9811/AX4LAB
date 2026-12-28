@@ -133,6 +133,12 @@ def endpoint_pinned():
     return _PIN.get() is not None
 
 
+def check_recovery_scope():
+    """Validate the original route and owner inputs without delivering a second receipt."""
+    if pin := _PIN.get():
+        pin.check("recovery")
+
+
 class OwnerEndpointPin(_EndpointPin):
     """A bounded inference checkpoint; no graph task, journal, lease or effect dispatch."""
 
@@ -196,10 +202,16 @@ def prepare_backend_call(provider, backend, kwargs):
     pin.check("before_dispatch")
     deliver = _BEFORE_SEND.get()
 
+    delivered = False
+
     def check_before_http():
+        nonlocal delivered
         pin.check("before_http")
-        if deliver is not None:
+        # A connection failure may be retried on this same binding. Every
+        # attempt verifies the pin, but delivery belongs to the logical request.
+        if deliver is not None and not delivered:
             deliver()
+            delivered = True
 
     kwargs["harness_pre_send"] = check_before_http
 

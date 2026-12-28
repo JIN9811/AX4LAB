@@ -187,7 +187,7 @@ class DesignAgent(BaseAgent):
             return geometry_adapter.prepare(self, state, ctx, contract=contract)
         constraints = self._resolve_constraints(state)
         objective = self._objective_contract(state, constraints)
-        prior_summary = self._prior_results_summary(ctx)
+        prior_summary = self._prior_results_summary(ctx, state)
         failure_summary = self._failure_memory_summary(ctx)
         bo_recommendation = self._bo_recommendation_summary(state)
         knowledge_summary = self._knowledge_summary(state, ctx, prior_summary)
@@ -906,7 +906,7 @@ class DesignAgent(BaseAgent):
             ],
         }
 
-    def _prior_results_summary(self, ctx: AgentContext | Any) -> dict[str, Any]:
+    def _prior_results_summary(self, ctx: AgentContext | Any, state=None) -> dict[str, Any]:
         db = getattr(ctx, "experiment_db", None)
         records = []
         if db is not None and hasattr(db, "list_recent"):
@@ -914,6 +914,10 @@ class DesignAgent(BaseAgent):
                 records = list(db.list_recent(20))
             except Exception:
                 records = []
+        # In a configured installation, use the live run only for its existing
+        # progress count. Historical values are retrieved by experiment identity.
+        if state is not None and getattr(getattr(ctx, "paths", None), "memory_root", None):
+            return {"count": sum(r.run_id == state.run_id for r in records), "best": None}
         best = None
         def finite_value(value):
             try:

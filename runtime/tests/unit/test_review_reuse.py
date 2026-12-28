@@ -83,3 +83,22 @@ def test_review_display_uses_the_exact_values_already_checked(monkeypatch):
                                 ("requested_schedule","schedule_sha256",schedule)):
         assert fingerprint(result[field]) == result["identity"][key]
         checked.assert_called_once()
+
+
+def test_schedule_options_match_station_capacity_and_collection():
+    stages = ["design", "specimen", "vision", "manipulation", "equipment", "analysis", "guardian", "bo"]
+    view = dict(_view(), existing_specimen=False, stages=stages)
+    view["routes"].append(dict(printer="right", station="printer_right"))
+    options = wc.schedule_options(view, {"initial_design_size": 4})
+    assert options == dict(max_specimens=100, max_parallel=2, initial_design_size=4)
+    assert wc.schedule(view, 8, 2, True)["width"] == options["max_parallel"]
+    view["routes"][1]["printer"] = "left"
+    assert wc.schedule_options(view, {})["max_parallel"] == 1
+    with pytest.raises(ValueError, match="Independent"):
+        wc.schedule(view, 8, 2, True)
+    view["routes"][1]["printer"] = "right"
+    view["stages"].remove("equipment")
+    assert wc.schedule_options(view, {}) == dict(max_specimens=1, max_parallel=1, missing_stages=["equipment"])
+    view["stages"].append("equipment")
+    view.pop("removal")
+    assert wc.schedule_options(view, {}) == dict(max_specimens=1, max_parallel=1)

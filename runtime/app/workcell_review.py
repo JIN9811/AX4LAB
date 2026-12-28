@@ -35,6 +35,30 @@ class DispatchChoice(BaseModel):
     first_station: str = Field(min_length=1, max_length=80)
 
 
+_SERIES_STAGES = {"design", "specimen", "vision", "manipulation", "equipment", "analysis", "guardian"}
+
+
+def _parallel_capacity(routes):
+    """Only distinct printers with distinct pickups can be busy together."""
+    return min(2, len({r["station"] for r in routes}), len({r["printer"] for r in routes}))
+
+
+def schedule_options(view, values):
+    """Read-only scheduling facts shared by the review form and ORC."""
+    missing = sorted(_SERIES_STAGES.difference(view.get("stages", _SERIES_STAGES)))
+    series = bool(view.get("removal") and not missing and not view.get("existing_specimen"))
+    maximum = 100 if series else 1
+    capacity = min(maximum, _parallel_capacity(view["routes"]))
+    options = dict(max_specimens=maximum, max_parallel=capacity)
+    if missing and not view.get("existing_specimen"):
+        options["missing_stages"] = missing
+    if series and not view.get("specimen_series"):
+        lhs = (view.get("catalog_search") or {}).get("initial_design_size") or values.get("initial_design_size")
+        if type(lhs) is int and lhs > 0 and "bo" in view.get("stages", []):
+            options["initial_design_size"] = lhs
+    return options
+
+
 async def propose(owner, command):
     view = await preview(owner, command.pending_id)
     if view.get("revision") != command.revision or view.get("issues") or not view.get("routes"):
@@ -42,7 +66,10 @@ async def propose(owner, command):
     stations = list(dict.fromkeys(r["station"] for r in view["routes"]))
     facts = dict(goal=(owner._state.active_goal or "")[:1200], size_mm=view["size"],
                  specimens=command.specimens, stations=stations, agents=view.get("stages", []),
-                 max_parallel=min(len(stations), command.specimens, 2))
+                 max_parallel=min(_parallel_capacity(view["routes"]), command.specimens))
+    if lhs := (view.get("schedule_options") or {}).get("initial_design_size"):
+        facts["initial_design_size"] = min(lhs, command.specimens)
+        facts["adaptive_specimens"] = command.specimens - facts["initial_design_size"]
     if (view.get(support_free.KEY) or {}).get("paired_selection"):
         facts["single_printer_station"] = view[support_free.KEY]["station"]
     width = (view.get("requested_schedule") or {}).get("parallel_printers")
@@ -77,7 +104,7 @@ async def propose(owner, command):
         else:
             answer, _ = await owner._complete_live_planning_prompt(prompt=prompt)
             result = DispatchChoice.model_validate_json(answer.text)
-    except (ValueError, TypeError) as exc:
+    except (ValueError, TypeError, KeyError) as exc:
         raise ValueError("Invalid ORC proposal. Choose the schedule manually.") from exc
     if (result.first_station not in stations or result.parallel_printers > facts["max_parallel"]
             or width and width != result.parallel_printers):
@@ -144,13 +171,12 @@ def schedule(view, limit, width, removal_confirmed):
         raise ValueError("Connect the reviewed CAS scale.")
     if not 1 <= width <= min(2, len(routes), limit) or limit > 100:
         raise ValueError("Review specimen count and eligible printers.")
-    if width > 1 and len({r["station"] for r in routes}) < width:
+    if width > _parallel_capacity(routes):
         raise ValueError("Independent pickup stations are required.")
     if limit > 1 and not (view.get("removal") and removal_confirmed):
         raise ValueError("A reviewed removal task is required before another specimen.")
     if limit > 1 and "stages" in view:
-        required = {"design","specimen","vision","manipulation","equipment","analysis","guardian"}
-        missing = required.difference(view["stages"])
+        missing = _SERIES_STAGES.difference(view["stages"])
         if missing:
             raise ValueError("Missing series stages: " + ", ".join(sorted(missing)))
     series = view.get("specimen_series")
@@ -311,6 +337,8 @@ async def preview(owner, pending_id):
                 view[support_free.KEY]["max_print_time_min"] = minutes
     if owner._planning_pending_request() != pending or service.snapshot()["revision"] != snap["revision"]:
         raise ValueError("Workcell or plan changed. Refresh the review.")
+    if rs and view.get("routes"):
+        view["schedule_options"] = schedule_options(view, values)
     view["revision"] = fingerprint([owner._state.run_id, owner._planning_session_id, review["identity"],
                                     snap["revision"], view])
     revision, expiry, inputs = getattr(owner, "_workcell_review", (None, 0, {}))
@@ -629,10 +657,13 @@ def _verify_queue(owner, inputs, scale):
                                (action_key(action),action["digest"],job_id(packet),route["station"],
                                 route["printer"],assignment["resource"],assignment["revision"])).fetchone()
             owner_id = json.dumps(identity)
+            from experiments.specimen_queue import handed_off
+            transferred = row.get("handoff") and handed_off(db, queue.key, i+1, owner_id)
             if (not claim or claim["status"] not in ("active","terminal","released")
                     or (status not in MONITORED and claim["status"] == "active")
                     or (claim["status"] == "released" and (
-                        status != "waiting_approval" or owners.get("pickup:" + route["station"]) != owner_id))):
+                        status != "waiting_approval" or (not transferred
+                        and owners.get("pickup:" + route["station"]) != owner_id)))):
                 raise ValueError("Reconcile the original printer job first.")
             held.add(owner_id)
         if any(owner_id not in held for owner_id in owners.values()):

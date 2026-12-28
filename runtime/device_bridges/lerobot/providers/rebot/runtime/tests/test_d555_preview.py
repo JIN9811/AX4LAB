@@ -55,3 +55,17 @@ def test_camera_handoff_drops_old_centroid_even_if_it_missed_the_held_frame():
     preview.update({'utm_platen': old},epoch="previous")
     result=preview.update({'utm_platen': new},epoch="next")
     np.testing.assert_array_equal(result['utm_platen'],new)
+
+
+def test_registration_corrects_sustained_drift_without_following_noise():
+    registration = Registration()
+    base = np.eye(4)
+    registration.observe(base)
+    positive, negative = base.copy(), base.copy()
+    positive[0, 3], negative[0, 3] = .003, -.003
+    for frame in (positive, negative, positive, positive):
+        registration.observe(frame)
+        assert registration.ready and registration.transform is base
+    registration.observe(positive)
+    assert registration.transform is positive and registration.shift_mm == 3
+    assert registration.updates == 1

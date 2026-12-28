@@ -402,10 +402,14 @@ class DesignInputs:
             # A confirmed Test Mode setting has priority over the preset. Do
             # not replace a reviewed Chat schedule if that setting conflicts.
             count = self._requested_cycle_limit(constraints)
-            try:
-                planning_schedule.match(expected, count, 1)
-            except ValueError as exc:
-                raise ValueError(f"Review the schedule in Chat. Test Mode uses {count} cycles and one printer.") from exc
+            from app.virtual_series import parallel_virtual
+            if parallel_virtual(constraints, state):
+                planning_schedule.match(expected, count, 2)
+            else:
+                try:
+                    planning_schedule.match(expected, count, 1)
+                except ValueError as exc:
+                    raise ValueError(f"Review the schedule in Chat. Test Mode uses {count} cycles and one printer.") from exc
         elif expected and state.mode == Mode.LIVE:
             reviewed = workcell.get("schedule") or {}
             planning_schedule.match(expected, reviewed.get("limit"), reviewed.get("width"))

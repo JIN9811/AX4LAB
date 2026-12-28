@@ -21,6 +21,7 @@ const boStatusDot = document.getElementById("bo-status-dot");
 const boStatusLabel = document.getElementById("bo-status-label");
 const boStatusDetail = document.getElementById("bo-status-detail");
 const btnSeaDraft = document.getElementById("btn-sea-draft");
+const catalogStudySchema = "ax4lab.catalog_study.v1";
 let seaRevision = 0, selectedProposal = null;
 let reviewedCatalogSetup = null;
 const strategyInput = document.getElementById("bo-strategy-input");
@@ -254,7 +255,7 @@ function showCatalogSetup(review) {
   if (review?.status === "reviewed") {
     hint.textContent = `Design revision ${review.design_profile_revision} · ${review.parameter} ${review.bounds.join("–")} ${review.unit}`;
   } else {
-    hint.textContent = review?.reason || "Use Run Benchmark for a referenced SEA study (J/g).";
+    hint.textContent = review?.reason || "Run Benchmark accepts a synthetic catalog study (ax4lab.catalog_study.v1) or a referenced SEA study (J/g).";
   }
 }
 
@@ -644,7 +645,9 @@ function renderResult(data) {
   const backendNote = boResult ? ` · backend=${boResult.bo_backend || "botorch"}/${strategyPayload.backend_active || "botorch"}` : "";
   const score = recommendation.objective_score ?? (benchmark?.strategies ? strategyPayload.best_score : "n/a");
   const multiFidelity = benchmark?.strategies?.multi_fidelity_bo;
-  const sea = multiFidelity?.status === "proposal" && multiFidelity.unit === "J/g" ? multiFidelity : null;
+  const catalog = multiFidelity?.schema === catalogStudySchema ? multiFidelity
+    : boResult?.decision?.schema === catalogStudySchema ? boResult.decision : null;
+  const sea = !catalog && multiFidelity?.status === "proposal" && multiFidelity.unit === "J/g" ? multiFidelity : null;
   recommendationLabel.textContent = sea
     ? `${sea.next.spoke_thickness_mm} mm spoke · ${sea.next.source.toUpperCase()}`
     : recommendation.candidate_id || "benchmark only";
@@ -657,6 +660,17 @@ function renderResult(data) {
   acceptBenchmarkVisualizations(benchmark);
   if (boResult?.lhs_visualization) acceptLhsVisualization(boResult.lhs_visualization);
   if (boResult?.visualization) acceptVisualization(boResult.visualization);
+  if (catalog) {
+    const axis = catalog.parameter_label || catalog.parameter;
+    const format = value => [axis, value, catalog.parameter_unit].filter(v => v !== "").join(" ");
+    const prediction = catalog.target_means[catalog.recommendation];
+    recommendationLabel.textContent = format(catalog.recommended_value);
+    bestScoreLabel.textContent = `${numberText(prediction)} ${catalog.unit} predicted`;
+    const next = catalog.next
+      ? `Next synthetic observation · ${catalog.next.source.toUpperCase()} · ${format(catalog.next.coordinate)}`
+      : "No further observation proposed.";
+    recommendationPanel.textContent = `${catalog.domain_package.label} · ${catalog.direction} ${catalog.metric_label} · ${next}`;
+  }
   const proposal = benchmark?.strategies?.llambo;
   if (proposal) {
     recommendationLabel.textContent = proposal.next ? "LLAMBO proposal" : "Stopped";
@@ -1135,6 +1149,14 @@ async function runBenchmark() {
     } else if (data.benchmark?.failure?.failure_code === "SEA_STUDY_HOLD") {
       boStatusLabel.textContent = "Proposal on hold";
       boStatusDetail.textContent = data.benchmark.failure.message;
+    } else if (data.benchmark?.failure?.failure_code === "MF_STUDY_UNAVAILABLE") {
+      boStatusDetail.textContent = data.benchmark.failure.message;
+    } else if (study?.schema === catalogStudySchema) {
+      boStatusLabel.textContent = study.next ? "Synthetic proposal ready"
+        : study.stop === "budget" ? "Budget exhausted" : "No eligible observation";
+      boStatusDetail.textContent = study.next
+        ? `Target UTM · expected gain ${study.next.gain.toPrecision(3)} ${study.unit} · synthetic cost ${study.next.cost}`
+        : `Remaining synthetic budget ${study.remaining_budget}`;
     } else if (study?.status === "stopped" && study.unit === "J/g") {
       boStatusLabel.textContent = study.stop === "budget" ? "Budget exhausted" : "No eligible observation";
       boStatusDetail.textContent = `Target UTM · charged ${study.charged_cost} synthetic units · remaining ${study.remaining_budget}`;

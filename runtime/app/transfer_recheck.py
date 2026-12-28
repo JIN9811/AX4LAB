@@ -131,7 +131,7 @@ def _receipts(state, run, memory, review, man, vis):
             "No matching completed pickup and transfer")
     mass = transfer_mass.require(state, memory)
     require(mass["scale"] == review["scale"] and mass["tare"] == m["transfer_tare"]
-            and all(row["values"]["weight"] == 0 for row in mass["tare"])
+            and transfer_mass.tare_offset_g(mass["tare"]) == mass.get("tare_offset_g", 0.)
             and mass["tare"][0]["received_at"] >= datetime.fromisoformat(review["confirmed_at"]).timestamp(),
             "Missing a fresh zero and the measured mass")
     first = m["utm_verifications"]["verification_1"]

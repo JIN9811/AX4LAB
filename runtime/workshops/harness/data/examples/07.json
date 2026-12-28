@@ -1,0 +1,205 @@
+{
+  "run_id": "lab-gyroid",
+  "cycle": 1,
+  "specimen_id": "coupon-01",
+  "schedule": {
+    "initial_design_size": 4,
+    "specimen_count": 8,
+    "parallel_printers": 2
+  },
+  "space": {
+    "geometry_type": [
+      "gyroid"
+    ],
+    "gyroid_parameterization": [
+      "wall_cell_v1"
+    ],
+    "cell_size_mm": [
+      6.0,
+      10.0
+    ],
+    "wall_thickness_mm": [
+      0.8,
+      1.2
+    ],
+    "tpms_thickness": [
+      0.0
+    ],
+    "orientation_deg": [
+      0.0
+    ],
+    "anisotropy_ratio": [
+      1.0
+    ],
+    "skin_thickness_mm": [
+      0.0
+    ],
+    "bottom_cap_enabled": [
+      false
+    ],
+    "top_cap_enabled": [
+      false
+    ],
+    "skirt_enabled": [
+      false
+    ]
+  },
+  "points": [
+    {
+      "geometry_type": "gyroid",
+      "gyroid_parameterization": "wall_cell_v1",
+      "cell_size_mm": 8.8714297972308,
+      "wall_thickness_mm": 0.9500722137559885,
+      "tpms_thickness": 0.0,
+      "orientation_deg": 0.0,
+      "anisotropy_ratio": 1.0,
+      "skin_thickness_mm": 0.0,
+      "bottom_cap_enabled": false,
+      "top_cap_enabled": false,
+      "skirt_enabled": false
+    },
+    {
+      "geometry_type": "gyroid",
+      "gyroid_parameterization": "wall_cell_v1",
+      "cell_size_mm": 9.398501642376642,
+      "wall_thickness_mm": 1.0971310991628056,
+      "tpms_thickness": 0.0,
+      "orientation_deg": 0.0,
+      "anisotropy_ratio": 1.0,
+      "skin_thickness_mm": 0.0,
+      "bottom_cap_enabled": false,
+      "top_cap_enabled": false,
+      "skirt_enabled": false
+    },
+    {
+      "geometry_type": "gyroid",
+      "gyroid_parameterization": "wall_cell_v1",
+      "cell_size_mm": 6.852073915422544,
+      "wall_thickness_mm": 1.107178897703963,
+      "tpms_thickness": 0.0,
+      "orientation_deg": 0.0,
+      "anisotropy_ratio": 1.0,
+      "skin_thickness_mm": 0.0,
+      "bottom_cap_enabled": false,
+      "top_cap_enabled": false,
+      "skirt_enabled": false
+    },
+    {
+      "geometry_type": "gyroid",
+      "gyroid_parameterization": "wall_cell_v1",
+      "cell_size_mm": 7.929579423845803,
+      "wall_thickness_mm": 0.8870226050600702,
+      "tpms_thickness": 0.0,
+      "orientation_deg": 0.0,
+      "anisotropy_ratio": 1.0,
+      "skin_thickness_mm": 0.0,
+      "bottom_cap_enabled": false,
+      "top_cap_enabled": false,
+      "skirt_enabled": false
+    }
+  ],
+  "seed": 11,
+  "height_mm": 20.0,
+  "stl_sha256": "d63927966d39383e0c8e34e2498bc3dc0794e8fc269a20e1ae2772f2aef8e467",
+  "image_sha256": "2274e42a01feb4774b352e2d081161498cbc933f9746085cc988cc10b6ae05b9",
+  "task": "printer-scale-utm-right",
+  "recipe": {
+    "format": "ax4lab.experiment-recipe.v1",
+    "recipe": {
+      "route": "transfer",
+      "operations": [
+        "lab_perception",
+        "specimen_transfer",
+        "placement_verification",
+        "utm_compression_cycle",
+        "utm_measurement_analysis",
+        "guardian_decision"
+      ],
+      "metric": "specific_energy_absorption_j_per_g",
+      "method": "loading_work_per_source_mass.v1",
+      "unit": "J/g",
+      "height_mm": 20.0,
+      "mass_g": 10.0,
+      "axis": "z",
+      "direction": "maximize"
+    },
+    "sha256": "0e150009a16333cb0f048ffa6ff5d53d97f8c27330b890500b6109f81551e25e"
+  },
+  "camera_area_px": 9708.0,
+  "graph_digest": "3b8508182f7c9fef9f79425256e19e24ffe5ca7a68bcb20336ce7acd2301f9c2",
+  "mass_g": 10.0,
+  "raw_csv": "Time,Load,Disp,Table\r\nsec,kgf,mm,mm\r\n0,0,0,0\r\n1,6,2,2\r\n2,12,4,4\r\n3,10,6,6\r\n4,15,8,8\r\n5,19,12,12\r\n6,38,14,14\r\n",
+  "raw_sha256": "983dc3dd9165971193981b485621290169b18bb84acbb4475cdbea61917ee2da",
+  "peak_n": 166.71305,
+  "sea": 0.101008495,
+  "work_j": 1.01008495,
+  "limit_mm": 10.0,
+  "full_peak_n": 372.6527,
+  "point_count": 7,
+  "history": [
+    {
+      "parameters": {
+        "cell_size_mm": 8.8714297972308,
+        "wall_thickness_mm": 0.9500722137559885
+      },
+      "score": 0.101008495
+    },
+    {
+      "parameters": {
+        "cell_size_mm": 9.398501642376642,
+        "wall_thickness_mm": 1.0971310991628056
+      },
+      "score": 0.0889207393102353
+    },
+    {
+      "parameters": {
+        "cell_size_mm": 6.852073915422544,
+        "wall_thickness_mm": 1.107178897703963
+      },
+      "score": 0.13145696294562548
+    },
+    {
+      "parameters": {
+        "cell_size_mm": 7.929579423845803,
+        "wall_thickness_mm": 0.8870226050600702
+      },
+      "score": 0.14965756782637227
+    },
+    {
+      "parameters": {
+        "cell_size_mm": 6.0,
+        "wall_thickness_mm": 0.8
+      },
+      "score": 0.2254544763914519
+    },
+    {
+      "parameters": {
+        "cell_size_mm": 10.0,
+        "wall_thickness_mm": 0.8
+      },
+      "score": 0.08820837954568335
+    },
+    {
+      "parameters": {
+        "cell_size_mm": 7.0,
+        "wall_thickness_mm": 0.8
+      },
+      "score": 0.2075526025829773
+    },
+    {
+      "parameters": {
+        "cell_size_mm": 10.0,
+        "wall_thickness_mm": 1.2
+      },
+      "score": 0.08710213970167931
+    }
+  ],
+  "winner": {
+    "parameters": {
+      "cell_size_mm": 6.0,
+      "wall_thickness_mm": 0.8
+    },
+    "score": 0.2254544763914519
+  },
+  "objective_hash": "f1403c62d4e860859bceeb63e6d3faeb0b2cd719dbb176a59f19de841afc0974"
+}

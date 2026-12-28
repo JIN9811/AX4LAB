@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AX4LAB · Virtual Lab</title>
+<style>
+*{box-sizing:border-box} [hidden]{display:none!important}
+@font-face{font-family:Plex;src:url("/static/fonts/ibm-plex-sans-latin-wght-normal.woff2") format("woff2");font-weight:100 700;font-display:swap}
+html,iframe{color-scheme:dark;background:#0b1420}
+body{margin:0;color-scheme:dark;background:#0b1420;color:#e6effa;font:13px/1.5 Plex,system-ui,sans-serif;height:100dvh;display:flex;flex-direction:column}
+header,nav,footer,.row{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+header,footer{background:#111d2c;padding:8px 12px}
+header{border-bottom:1px solid #24354a;justify-content:space-between}
+footer{font-size:11px;color:#a3b5ca;border-top:1px solid #24354a}
+footer i{background:#77decd;border-radius:50%;display:inline-block;width:6px;height:6px}
+main{flex:1;display:flex;min-height:0;position:relative}
+iframe{flex:1;width:0;min-width:0;border:0}
+aside{width:clamp(310px,30%,410px);background:#101b2b;display:flex;flex-direction:column;border-left:1px solid #24354a;padding:15px;gap:12px}
+article{flex:1;overflow:auto;min-height:0;overflow-wrap:anywhere;scrollbar-width:thin}
+h2{font-size:14px;margin:0}
+button,select,textarea,a{font:inherit;color:inherit}
+select,textarea,button{border-radius:7px;background:#152338;padding:6px 9px;border:1px solid #304359;min-width:0}
+select,textarea{width:100%}textarea{resize:vertical;background:#0b1420;display:block}
+button,a{cursor:pointer}a{color:#87cef9;text-underline-offset:3px}
+button:hover,button[aria-expanded=true]{background:#18384b;color:#8ceaff}
+button:disabled{opacity:.5;cursor:default}
+#cycle{width:96px}
+#run{flex:1}
+#ask{background:#69def4;color:#0a1620;font-weight:600}
+dl{display:grid;grid-template-columns:1fr auto;gap:4px;font-size:12px;font-variant-numeric:tabular-nums}
+dt{color:#a4b8cf}dd{margin:0;text-align:right}
+#sources a{display:block;margin:5px 0}
+#answer{white-space:pre-wrap}
+#status,small,summary{color:#a4b8cf;font-size:12px}
+#status{color:#81dded}summary{cursor:pointer}form{display:grid;gap:10px}
+#missing{margin:auto;text-align:center;padding:15px;color:#c6d5e7}
+@media(max-width:780px){aside{position:absolute;inset:0 0 0 auto;max-width:100%;box-shadow:-10px 0 22px #060c174d}footer{font-size:10px;gap:5px}header{padding:5px 8px}header b{font-size:11px}}
+@media(max-height:460px){aside{overflow:auto}article{flex:none;overflow:visible}footer{display:none}}
+#agents:not([hidden]){display:flex;align-items:center;gap:5px;overflow:auto;padding:5px 10px;background:#101c2c;border-top:1px solid #26354a}
+#agents button{padding:5px;display:flex;align-items:center;border-color:transparent;background:transparent}
+#agents button:hover,#agents button[aria-pressed=true]{background:#20384b;border-color:#3d6786}
+#agents button[data-status=missing]{opacity:.48}
+#agents button[data-status=running]{border-color:#42c4b1}
+#agents img{width:21px;height:21px}
+#agent-detail{color:#c8d6e9;font-size:12px;flex:1}
+.legend{margin-left:auto;white-space:nowrap}
+.legend i+i{background:#edc889}
+@media(max-width:520px){.legend{display:none}#agents:not([hidden]){gap:0;padding-inline:3px}}
+</style>
+<link rel="stylesheet" href="/static/lab_monitor.css?v=2">
+<header id="bar">
+  <div class="row">
+    <b>Virtual Lab</b>
+    <div class="mode" role="group" aria-label="Data source">
+      <button id="monitor" aria-pressed="true">Monitor</button>
+      <button id="history" aria-pressed="false">Replay</button>
+    </div>
+    <span id="source">Workcell</span>
+  </div>
+  <nav><button id="review" aria-expanded="false" aria-controls="drawer">Cycle review</button>
+    <a href="/static/virtual-lab.html#scene" target="_blank" rel="noopener">Open lab ↗</a></nav>
+</header>
+<main>
+  <iframe title="Live workcell" allowfullscreen></iframe>
+  <div id="loading" role="status"><span></span>Loading 3D workcell</div>
+  <div id="missing" hidden>Scene viewer unavailable. Start <code>ax4lab-scene</code> and retry. <button id="retry">Retry</button></div>
+  <aside id="drawer" hidden>
+    <header><h2>Recorded cycle</h2><button id="close" aria-label="Close review">×</button></header>
+    <div class="row"><select id="run" aria-label="Recorded run"></select><select id="cycle" aria-label="Recorded cycle"></select></div>
+    <article>
+      <small id="scope"></small>
+      <p id="status" role="status"></p>
+      <p id="answer"></p>
+      <dl id="fields"></dl>
+      <div id="sources"></div>
+      <details hidden><summary>Agent activity</summary><div id="trace"></div></details>
+    </article>
+    <form>
+      <textarea id="question" aria-label="Question about this cycle" rows="3" required>Summarize the transfer attempts and clearance, mass and both peak forces with units.</textarea>
+      <button id="ask" disabled>Ask about this cycle</button>
+    </form>
+  </aside>
+</main>
+<section id="dispatch" hidden aria-label="Active workcell"></section>
+<section id="archive" hidden aria-label="Recorded event replay">
+  <div class="row filters">
+    <select id="history-run" aria-label="Replay run"></select>
+    <select id="history-cycle" aria-label="Replay cycle"></select>
+    <span id="part"></span>
+    <a id="progress" target="_blank" rel="noopener">Results ↗</a>
+  </div>
+  <div id="transport" hidden>
+    <div class="row">
+      <button id="previous" aria-label="Previous event">‹</button>
+      <button id="play">Play</button>
+      <button id="next" aria-label="Next event">›</button>
+      <input type="range" min="0" step="1" value="0" aria-label="Event position" id="cursor">
+      <output id="event-position"></output>
+      <select aria-label="Playback speed" id="speed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select>
+    </div>
+    <div id="milestones" role="group" aria-label="Jump to event"></div>
+  </div>
+  <div id="event" role="status"></div>
+</section>
+<section id="agents" aria-label="Cycle agents" hidden></section>
+<footer><span id="agent-detail"></span><span id="hint">Select a station to focus · Drag to orbit · Scroll to zoom</span><span class="legend" title="Bed Z from support. Pan Z from tabletop."><i></i> Live &nbsp; <i></i> Cycle</span></footer>
+<script type="module" src="live_virtual_lab.js?v=20261228-activity2"></script>
+</html>

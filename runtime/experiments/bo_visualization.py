@@ -15,6 +15,7 @@ from learning.bo_parameter_space import BOParameterSpace
 
 
 SCHEMA = "bo_visualization.v1"
+_LOG_EI_LABELS = {"logexpectedimprovement": "Expected Improvement", "qlogexpectedimprovement": "qEI"}
 
 
 def _finite(value: Any) -> float | None:
@@ -505,7 +506,7 @@ def _display_acquisition(value: Any, acquisition_class: str) -> float | None:
     number = _finite(value)
     if number is None:
         return None
-    if str(acquisition_class or "").strip().lower() == "logexpectedimprovement":
+    if str(acquisition_class or "").strip().lower() in _LOG_EI_LABELS:
         return math.exp(min(number, 700.0))
     return number
 
@@ -736,7 +737,7 @@ def build_bo_visualization(
         "gp_series": gp_series,
         "training_observations": training_observations,
         "acquisition": {
-            "name": "Expected Improvement" if acquisition_class.lower() == "logexpectedimprovement" else acquisition_class,
+            "name": _LOG_EI_LABELS.get(acquisition_class.lower(), acquisition_class),
             "raw_name": acquisition_class,
             **selected_slice["acquisition"],
         },
@@ -794,6 +795,10 @@ def rebuild_legacy_continuous_objective_trace(
 
     acquisition = payload.get("acquisition") if isinstance(payload.get("acquisition"), dict) else {}
     raw_acquisition = str(acquisition.get("raw_name") or acquisition.get("name") or "expected_improvement")
+    if raw_acquisition.lower() == "qlogexpectedimprovement":
+        # Async traces already contain the joint projection. Re-fitting with
+        # measured points alone would discard the pending printer locations.
+        return payload
     acquisition_name = "expected_improvement" if raw_acquisition.lower() == "logexpectedimprovement" else raw_acquisition
     objective = payload.get("objective") if isinstance(payload.get("objective"), dict) else {}
     selected = dict(payload.get("next_point") or {})

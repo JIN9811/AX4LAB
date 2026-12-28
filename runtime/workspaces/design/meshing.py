@@ -55,6 +55,8 @@ def mesh_field(grid, result, stl_path):
         raise ValueError("Provider bounds do not match sampled domain")
     spacing = np.asarray(grid["spacing_mm"])
     bounds = np.asarray(grid["bounds_mm"])
+    from mcp_tools.mesh_quality import unique_face_mask
+
     def extract(offset=0.):
         padded = np.pad(field+offset, 1, constant_values=max(1., float(field.max())+offset))
         vertices, faces, _, _ = marching_cubes(padded, level=0, spacing=spacing, gradient_direction="descent")
@@ -65,7 +67,7 @@ def mesh_field(grid, result, stl_path):
         vertices = np.where(np.abs(vertices - planes) <= np.finfo(np.float32).eps * (bounds[1] - bounds[0]), planes, vertices)
         candidate = trimesh.Trimesh(vertices=vertices.astype(np.float32), faces=faces, process=True)
         candidate.update_faces(candidate.nondegenerate_faces())
-        candidate.update_faces(candidate.unique_faces())
+        candidate.update_faces(unique_face_mask(candidate))
         candidate.remove_unreferenced_vertices()
         return candidate
     mesh=extract()
@@ -94,7 +96,7 @@ def mesh_field(grid, result, stl_path):
 BOUNDARY_FRAGMENT_MAX_FRACTION = .001
 
 
-def cleanup_boundary_fragments(stl_path, specimen_size_mm, *, writer_check=None):
+def cleanup_boundary_fragments(stl_path, specimen_size_mm, *, writer_check=None, inspection=None):
     """Opt-in removal of tiny detached crop pieces, never a general mesh repair.
 
     Keep the retained body's triangles exactly as serialized. A closed internal
@@ -102,16 +104,21 @@ def cleanup_boundary_fragments(stl_path, specimen_size_mm, *, writer_check=None)
     The caller archives the original STL before calling and validates the result.
     """
     import numpy as np
-    from mcp_tools.mesh_quality import _load_stl, inspect_stl, signed_volume
+    from mcp_tools.mesh_quality import SerializedInspection, _load_stl, signed_volume
     report = dict(policy='tiny_boundary_fragments_v1',
                   max_removed_volume_fraction=BOUNDARY_FRAGMENT_MAX_FRACTION,
                   removed_components=0, removed_volume_mm3=0., removed_volume_fraction=0.,
                   removed_bounds_mm=[], status='unchanged')
-    if writer_check is None:
-        checked = inspect_stl(stl_path)
+    if inspection is None:
+        inspection = SerializedInspection()
+    if inspection.report is not None:
+        if not inspection.matches(stl_path):
+            raise ValueError("Original STL changed after writer validation")
+        checked = inspection.report
+    elif writer_check is None:
+        checked = inspection.read(stl_path)
     else:
-        # Only the engine supplies this result, from its own serialized Gyroid
-        # inspection. Never reuse checks for changed bytes or the final mesh.
+        # Compatibility with callers providing only the original writer report.
         import hashlib
         with open(stl_path, "rb") as stream:
             if hashlib.file_digest(stream, "sha256").hexdigest() != writer_check["stl_sha256"]:
@@ -121,7 +128,8 @@ def cleanup_boundary_fragments(stl_path, specimen_size_mm, *, writer_check=None)
         return report
     if set(checked['reject_reasons']) != {'disconnected_components'}:
         return {**report, 'status':'ineligible_mesh_checks'}
-    mesh = _load_stl(stl_path)
+    mesh = inspection.mesh if inspection.mesh is not None else _load_stl(stl_path)
+    inspection.mesh = None
     parts = mesh.split(only_watertight=False, repair=False)
     original_bounds = mesh.bounds
     del mesh
@@ -154,18 +162,22 @@ def cleanup_boundary_fragments(stl_path, specimen_size_mm, *, writer_check=None)
             'removed_bounds_mm':[p.bounds.tolist() for p in fragments]}
 
 
-def validate_mesh(stl_path, specimen_size_mm):
+def validate_mesh(stl_path, specimen_size_mm, *, inspection=None):
     import numpy as np
-    from mcp_tools.mesh_quality import _load_stl, inspect_stl, signed_volume
-    checked = inspect_stl(stl_path)
+    from mcp_tools.mesh_quality import inspect_with_mesh
+    if inspection is not None and inspection.matches(stl_path):
+        # Preserve the original writer report and its independent rejection list.
+        checked = dict(inspection.report, reject_reasons=list(inspection.report["reject_reasons"]))
+        mesh = inspection.mesh
+    else:
+        checked, mesh = inspect_with_mesh(stl_path)
     if not checked["ok"]:
         return checked
-    mesh = _load_stl(stl_path)
     half = np.asarray(specimen_size_mm) / 2
     bounds = mesh.bounds
     inside = bool(np.all(bounds[0] >= -half - 1e-5) and np.all(bounds[1] <= half + 1e-5))
     normals = bool(np.isfinite(mesh.face_normals).all() and np.allclose(np.linalg.norm(mesh.face_normals, axis=1), 1.))
-    volume = signed_volume(mesh)
+    volume = checked["volume_mm3"]
     if not inside:
         checked["reject_reasons"].append("outside_specimen_bounds")
     if not normals:

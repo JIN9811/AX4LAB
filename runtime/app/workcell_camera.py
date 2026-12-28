@@ -27,6 +27,41 @@ def choice(owner):
         return {key: request[key] for key in ("operation", "target_digest")}
 
 
+def defer(peer, request):
+    """A speculative printer lane has no permission to restart a shared camera."""
+    permit = getattr(peer, "_workcell_camera", None)
+    if (not permit or permit.state is peer._state or permit.run_id != peer._state.run_id
+            or permit.experiment_id != peer._state.experiment_id or permit.target != request["target_digest"]
+            or request["cycle"] in permit.used):
+        raise ValueError("Return camera preparation to the foreground controller.")
+    peer._queued_camera = request
+
+
+async def prepare_queued(owner, request):
+    """Resolve the original camera gate in the foreground before pickup."""
+    from orchestrator.state import AgentRuntimeStatus
+    from utils.vision_cycle_runtime import REQUEST, VisionPreparationHold, prepare_cycle_vision_runtime
+
+    state = owner._state
+    ctx = owner._deps.agent_context
+    cycle = state.loop_count + 1
+    if request != plan_cycle_vision_runtime(state, ctx, cycle):
+        raise VisionPreparationHold("The queued UTM camera target changed.")
+    previous = state.stage
+    state.stage = Stage.DESIGN
+    state.run_metadata[REQUEST] = request
+    loop = owner._new_execution_run_loop(interval_seconds=0, on_event=owner._broadcast_event)
+    ready = await loop._module_approval_ready(
+        stage=Stage.DESIGN, agent_name=loop._agent_name_for_stage(Stage.DESIGN),
+        module_runtime=loop._module_runtime_payload(Stage.DESIGN), status=AgentRuntimeStatus(),
+    )
+    if not ready and not await apply(owner, loop):
+        raise VisionPreparationHold("Review the queued UTM camera before pickup.")
+    await prepare_cycle_vision_runtime(state, ctx, cycle, run_dir=loop._run_dir(),
+                                       authorize=loop._vision_preparation_approval)
+    state.stage = previous
+
+
 def bind(owner, boundary, revision, inputs):
     state = owner._state
     review = inputs.pop("vision_review")

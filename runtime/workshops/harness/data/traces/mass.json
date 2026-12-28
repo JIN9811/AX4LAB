@@ -1,0 +1,93 @@
+{
+  "model": "gemma4:31b",
+  "question": "What was the specimen mass in grams? Ask Analysis only.",
+  "events": [
+    {
+      "parent_tool_use_id": null,
+      "message": {
+        "content": [
+          {
+            "type": "tool_use",
+            "id": "chatcmpl-tool-9fbb5cc0beb6bf41",
+            "name": "agent",
+            "input": {
+              "subagent_type": "analysis"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "parent_tool_use_id": "chatcmpl-tool-9fbb5cc0beb6bf41",
+      "message": {
+        "content": [
+          {
+            "type": "tool_use",
+            "id": "chatcmpl-tool-93cc38d2c62ceea6",
+            "name": "mcp__archive__read_measurement",
+            "input": {}
+          }
+        ]
+      }
+    },
+    {
+      "parent_tool_use_id": "chatcmpl-tool-9fbb5cc0beb6bf41",
+      "message": {
+        "content": [
+          {
+            "type": "tool_result",
+            "tool_use_id": "chatcmpl-tool-93cc38d2c62ceea6",
+            "is_error": false
+          }
+        ]
+      }
+    }
+  ],
+  "turn": {
+    "turn_id": "807b12580f3f47e0b1b6abedaa2b23dc",
+    "scope": "recorded",
+    "run_id": "workshop",
+    "cycle": 1,
+    "answer": "The specimen mass was 31.32 g.",
+    "tasks": [
+      {
+        "task_id": "chatcmpl-tool-9fbb5cc0beb6bf41",
+        "parent_task_id": "root",
+        "owner": "analysis",
+        "version": "1.0.0"
+      }
+    ],
+    "calls": [
+      {
+        "call_id": "chatcmpl-tool-93cc38d2c62ceea6",
+        "task_id": "chatcmpl-tool-9fbb5cc0beb6bf41",
+        "owner": "analysis",
+        "tool": "read_measurement",
+        "status": "completed"
+      }
+    ],
+    "evidence": [
+      {
+        "owner": "analysis",
+        "card": "analysis.measured_response",
+        "tool": "read_measurement",
+        "url": "/api/review/workshop/outcomes?cycle=1",
+        "data": {
+          "cycle": 1,
+          "specimen_id": "sample-01",
+          "stage_status": "completed",
+          "attempts": 1,
+          "mass_g": 31.32,
+          "peak_force_N": 49.03325,
+          "displacement_at_peak_mm": 2.6,
+          "peak_force_limit_mm": 25.0,
+          "full_curve_peak_force_N": 4805.2585,
+          "full_curve_displacement_at_peak_mm": 35.0
+        },
+        "artifact": null,
+        "call_id": "chatcmpl-tool-93cc38d2c62ceea6"
+      }
+    ],
+    "elapsed_ms": 7663
+  }
+}

@@ -77,7 +77,7 @@ class PrinterCompletion:
             "task_id": str(progress_panel.get("task_id") or job.get("task_id") or ""),
             "current_layer": progress_panel.get("current_layer") if progress_panel.get("current_layer") is not None else job.get("current_layer"),
             "total_layers": progress_panel.get("total_layers") if progress_panel.get("total_layers") is not None else job.get("total_layers"),
-            "remaining_min": progress_panel.get("remaining_min"),
+            "remaining_min": progress_panel.get("remaining_min", job.get("remaining_min")),
             "failure_code": str(status_payload.get("failure_code") or IncidentHandling._first_failure_code(status_payload) or ""),
         }
 
@@ -286,18 +286,20 @@ class PrinterCompletion:
 
     async def _read_specimen_printer_completion_status(self) -> dict[str, Any]:
         specimen = self._state.run_metadata.get("specimen_result") or {}
-        manager = self._bound_printer(specimen.get("device_assignment"))
-        return await asyncio.to_thread(
-            manager.prepare,
-            {
+        assignment = specimen.get("device_assignment")
+
+        def read():
+            # Profile loading and the MQTT read both perform blocking I/O.
+            return self._bound_printer(assignment).prepare({
                 "runtime_mode": "live",
                 "health_only": True,
                 "status_only": True,
                 "skip_ftps_probe": True,
                 "force_mqtt_refresh": True,
                 "post_publish_observation": True,
-            },
-        )
+            })
+
+        return await asyncio.to_thread(read)
 
     @classmethod
     def _completed_post_publish_status_from_specimen(
@@ -402,8 +404,22 @@ class PrinterCompletion:
             event_type="planning_printer_completion_wait",
             message="Specimen printer completion wait started.",
         )
+        from app import device_recovery
+        if (assignment and started_seen and bound_task_id and not supplied and not getattr(self, "_printer_watch_owner", None)
+                and not self._state.run_metadata.get("printer_wait_recovery")):
+            await device_recovery.arm(self, specimen=specimen_payload)
+        reconnects = 0
+        finish_after_gap = bool(getattr(self, "_restored_observation", False))
         while True:
-            status_payload = await self._read_specimen_printer_completion_status()
+            try:
+                status_payload = await self._read_specimen_printer_completion_status()
+            except OSError as exc:
+                if isinstance(exc, (FileNotFoundError, PermissionError)):
+                    raise
+                # A dropped read uses the same retry budget as a missing report.
+                # Never retry publication or accept a task ID from a failed read.
+                status_payload = {"ok": False, "status": "communication_timeout",
+                                  "failure_code": type(exc).__name__}
             if execution_scope != (self._state.run_id, self._state.loop_count):
                 raise RuntimeError("Printer completion belongs to a superseded run or cycle")
             classified = self._classify_specimen_printer_completion_status(
@@ -421,10 +437,26 @@ class PrinterCompletion:
                         raise RuntimeError("Assigned printer task identity changed; reconcile before dispatch.")
                 if classified.get("status") != "transient":
                     classified.update(status="stale_job", message="Printer task identity changed or disappeared; completion is not verified.")
+            if reconnects and classified["status"] in {"running", "complete"}:
+                if device_recovery.matches(status_payload, assignment, bound_task_id, classified):
+                    device_recovery.report_connection(self, assignment, bound_task_id, reconnects, "recovered")
+                    reconnects = 0
+                    finish_after_gap = True
+                else:
+                    classified.update(status="stale_job", message="Waiting for a fresh report from the assigned printer.")
             if classified.get("status") == "running" and classified.get("job_matches_current") is True:
                 started_seen = True
                 bound_task_id = bound_task_id or observed_task_id
                 transient_failures = 0
+                finish_after_gap = False
+            progress = getattr(self, "_workcell_progress", None)
+            if (progress and classified.get("status") == "running" and bound_task_id
+                    and bound_task_id == observed_task_id):
+                progress(classified)
+            failure = getattr(self, "_workcell_failure", None)
+            if (failure and started_seen and bound_task_id and observed_task_id == bound_task_id
+                    and str(classified.get("state")).upper() in {"FAILED", "FAIL"}):
+                failure(classified)
             samples.append(compact_runtime_payload(classified))
             del samples[:-8]
             if classified.get("status") == "complete":
@@ -457,6 +489,7 @@ class PrinterCompletion:
                     **({"printer_profile_id": assignment["printer_profile_id"]} if supplied or retained else {}),
                     "printer_path": specimen_payload.get("printer_path"),
                     "poll_count": polls,
+                    **({"finish_after_gap": True} if finish_after_gap else {}),
                     "last_status": compact_runtime_payload(classified),
                     "samples": samples[-8:],
                 }
@@ -493,7 +526,19 @@ class PrinterCompletion:
             if not reason and deadline is not None and asyncio.get_running_loop().time() >= deadline:
                 reason = "printer_completion_timeout"
                 detail = f"printer completion wait timed out: {detail}"
+            if (reason == "printer_observation_lost" and status == "transient"
+                    and assignment and started_seen and bound_task_id and not supplied
+                    and self._is_transient_printer_communication_issue(status_payload)):
+                delay = device_recovery.retry_delay(self, specimen_payload, experiment_spec, bound_task_id, reconnects+1)
+                if delay and (deadline is None or asyncio.get_running_loop().time() + delay < deadline):
+                    reconnects += 1
+                    device_recovery.report_connection(self, assignment, bound_task_id, reconnects, "reconnecting")
+                    await asyncio.sleep(delay)
+                    if device_recovery.retry_delay(self, specimen_payload, experiment_spec, bound_task_id, reconnects):
+                        continue
             if reason:
+                if reconnects:
+                    device_recovery.report_connection(self, assignment, bound_task_id, reconnects, "held")
                 # Resume can only observe the original job. Never infer completion
                 # or resubmit an interrupted print.
                 if started_seen and bound_task_id:

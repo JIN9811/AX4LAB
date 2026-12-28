@@ -268,6 +268,8 @@ def bind_resources(services):
             "ram": _read_ram_snapshot(),
             "gpu": _read_gpu_snapshot(),
         }
+        from utils.workcell_capacity import publish
+        publish(payload)
         services._SYSTEM_RESOURCE_CACHE["updated_at_monotonic"] = now
         services._SYSTEM_RESOURCE_CACHE["payload"] = payload
         return payload

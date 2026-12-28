@@ -57,7 +57,8 @@ class KnowledgeContextService:
         if "private_memory" in corpora and memory_filters.get("status", "active") != "active":
             raise ValueError("context memory status must be active")
         memory_filters = {**memory_filters, "status": "active"}
-        wiki_result = self.wiki.query(query, filters=filters.get("wiki"), limit=1) if "ax4lab_wiki" in corpora else None
+        wiki_snapshot = self.wiki.snapshot() if "ax4lab_wiki" in corpora else None
+        wiki_result = {"revision": wiki_snapshot.revision} if wiki_snapshot else None
         private = self.memory.query(principal, query, filters=memory_filters, limit=1) if "private_memory" in corpora else None
         revision = self._combined_revision(corpora, wiki_result, private)
         state = self._combined_cursor(cursor, query, filters, principal, revision, corpora)
@@ -66,15 +67,16 @@ class KnowledgeContextService:
         stale_wiki = False
         wiki_next = state["w"]
         if phase == "wiki":
-            page = self.wiki.query(query, filters=filters.get("wiki"), cursor=state["w"], limit=limit)
+            if wiki_snapshot is None:
+                raise ValueError("context cursor does not belong to this scope")
+            page = self.wiki.page(wiki_snapshot, query, filters=filters.get("wiki"), cursor=state["w"],
+                                  limit=limit, excerpts=True)
             wiki_next = page["next_cursor"]
             for item in page["items"]:
                 if item["freshness"] != "fresh":
                     stale_wiki = True
                     continue
-                detail = self.wiki.read(item["record_id"])
-                if detail:
-                    wiki_items.append({**item, "content": detail["content"][:2_000], "corpus": "ax4lab_wiki", "citation_id": item["record_id"]})
+                wiki_items.append({**item, "corpus": "ax4lab_wiki", "citation_id": item["record_id"]})
         private_items: list[dict[str, Any]] = []
         private_next = state["m"]
         private_phase = phase == "private" or (phase == "wiki" and not wiki_next)
@@ -107,10 +109,10 @@ class KnowledgeContextService:
         return None
 
     def summary(self, principal: KnowledgePrincipal | None) -> dict[str, Any]:
-        wiki = self.wiki.query("", limit=1)
+        wiki = self.wiki.snapshot()
         memory = self.memory.query(principal, "", limit=1) if principal else None
         delivery = self.delivery.query(principal, "", limit=1) if principal else None
-        return {"wiki": {"count": self.wiki.count(), "revision": wiki["revision"]},
+        return {"wiki": {"count": len(wiki.documents), "revision": wiki.revision},
                 "memory": {"count": self.memory.count(principal), "revision": memory["revision"]} if memory else {"count": 0, "status": "public_only"},
                 "delivery": {"count": self.delivery.count(principal), "revision": delivery["revision"]} if delivery else {"count": 0, "status": "public_only"},
                 "scope_ref": "public" if principal is None else "scoped:" + principal.subject_id, "status": "ok"}

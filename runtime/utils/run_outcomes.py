@@ -164,7 +164,8 @@ def _chain(records, *names):
     return part
 
 
-def _verified_copy(run, manifest, key, suffix):
+def archived_copy(run, manifest, key, suffix):
+    """Locate the named copy. Its digest must be checked when the bytes are consumed."""
     (item,) = [a for a in manifest["artifacts"] if a.get("key") == key]
     _require(item["status"] == "copied" and re.fullmatch("[0-9a-f]{64}", item["sha256"]))
     relative = Path(item["path"])
@@ -174,10 +175,16 @@ def _verified_copy(run, manifest, key, suffix):
         and relative.suffix.lower() == suffix
     )
     path = artifact_path(run.parent, run.name, item["path"])
-    _require(0 < path.stat().st_size == item["size_bytes"] <= 128_000_000)
-    with path.open("rb") as file:
-        _require(hashlib.file_digest(file, "sha256").hexdigest() == item["sha256"])
+    _require(0 < path.stat().st_size == item["size_bytes"])
     return path, item["sha256"]
+
+
+def _verified_copy(run, manifest, key, suffix):
+    path, digest = archived_copy(run, manifest, key, suffix)
+    _require(path.stat().st_size <= 128_000_000)
+    with path.open("rb") as file:
+        _require(hashlib.file_digest(file, "sha256").hexdigest() == digest)
+    return path, digest
 
 
 def _design(record, data):
@@ -191,7 +198,7 @@ def _design(record, data):
     )
 
 
-def _measurement(run, records):
+def _measurement(run, records, *, evidence=None):
     part = _chain(records, "design", "specimen", "equipment", "analysis")
     equipment = records["equipment"][1]
     result, handoff = equipment["equipment_result"], equipment["equipment_handoff"]
@@ -216,7 +223,7 @@ def _measurement(run, records):
         )
     elif handoff.get("sha256"):
         _require(handoff["sha256"] == sha)
-    metrics_path, _ = _verified_copy(run, row, "result.analysis.analysis_artifacts.metrics", ".json")
+    metrics_path, metrics_sha = _verified_copy(run, row, "result.analysis.analysis_artifacts.metrics", ".json")
     metrics, geometry = _read(metrics_path), analysis["specimen_geometry"]
     objective = analysis["bo_handoff"]["objective"]
     _require(
@@ -239,6 +246,9 @@ def _measurement(run, records):
         "energy_absorption_50pct_mJ",
         "energy_density_50pct_MJ_per_m3",
     )
+    if evidence is not None:
+        evidence["raw"] = (path, sha)
+        evidence["metrics"] = (metrics_path, metrics_sha)
     values = windowed_metrics(metrics)
     return dict(
         mode=mode,
@@ -378,6 +388,20 @@ def _design_preview(run, cycles):
         return None
 
 
+def cycle_records(run, loop, number, stages):
+    """Load the last attempt from each owner, including incomplete stages."""
+    records = {}
+    for name in OWNERS:
+        stage = stages[name] = {"status": "missing", "attempts": 0}
+        try:
+            latest = _latest(run, loop, number, name, stage)
+            if latest:
+                records[name] = latest
+        except _CORRUPT:
+            stage["status"] = "unverified"
+    return records
+
+
 def cycle_outcome(root: Path, run_id: str, cycle: int | None = None):
     run = _child(root.resolve(), run_id)
     index = _read(_child(_child(run, "review"), "index.json"))
@@ -405,15 +429,7 @@ def cycle_outcome(root: Path, run_id: str, cycle: int | None = None):
     if number is None:
         return summary
     _require(number in cycles)
-    records = {}
-    for name in OWNERS:
-        stage = summary["stages"][name] = {"status": "missing", "attempts": 0}
-        try:
-            latest = _latest(run, cycles[number], number, name, stage)
-            if latest:
-                records[name] = latest
-        except _CORRUPT:
-            stage["status"] = "unverified"
+    records = cycle_records(run, cycles[number], number, summary["stages"])
     if records:
         last = max(_date(m["finished_at"]) for m, _ in records.values())
         summary["recorded_at"] = last.isoformat()

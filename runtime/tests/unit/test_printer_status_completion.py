@@ -124,3 +124,20 @@ def test_status_and_duration_queries_never_add_a_plan_limit():
     for prompt in ("출력시간 242분 예상", "출력 시간 제한이 필요한 기능은 아닌듯", "출력 시간 10분 남았나?"):
         assert "max_print_time_min" not in owner._extract_design_values_from_text(prompt)
     assert owner._extract_design_values_from_text("최대 출력 시간 90분")["max_print_time_min"] == 90
+
+
+async def test_transport_exceptions_use_existing_status_budget_and_keep_job(monkeypatch):
+    c, waiting = setup(monkeypatch, [
+        TimeoutError(), ConnectionResetError(), sample(), TimeoutError(), sample("FINISH")
+    ])
+    result = await waiting
+    assert result["task_id"] == "42" and result["poll_count"] == 5
+    assert not c._state.is_paused
+
+
+async def test_transport_loss_keeps_original_job_for_resume(monkeypatch):
+    c, waiting = setup(monkeypatch, [ConnectionError()] * 3)
+    with pytest.raises(PrinterMonitorInterrupted):
+        await waiting
+    assert c._state.run_metadata["printer_wait_recovery"]["task_id"] == "42"
+    assert c._state.is_paused

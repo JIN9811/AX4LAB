@@ -108,16 +108,21 @@ def pinned_request(settings, kwargs, fields, guidance):
     return dict(kwargs, system_prompt=system, metadata=metadata, tool_request=request)
 
 
-def pinned_choice(request, response, seen):
+async def pinned_choice(request, response, seen):
+    from mcp_tools.operation_checkpoint import Checkpoint
+
     if (response.raw or {}).get("mock") or len(response.tool_calls) != 1:
         raise ValueError("Expected one native Equipment proposal")
     call, = request.validate_calls([response.tool_calls[0].wire()])
-    args = call.parsed_arguments()
-    schema = next(t["function"]["parameters"] for t in request.tools if t["function"]["name"] == call.name)
-    if call.id in seen or len(call.arguments.encode()) > 16384 or set(args) != set(schema["required"]):
-        raise ValueError("Repeated or invalid native Equipment proposal")
-    seen.add(call.id)
-    return call.name, args
+
+    def accept(verb, args):
+        schema = next(t["function"]["parameters"] for t in request.tools if t["function"]["name"] == verb)
+        if call.id in seen or len(call.arguments.encode()) > 16384 or set(args) != set(schema["required"]):
+            raise ValueError("Repeated or invalid native Equipment proposal")
+        seen.add(call.id)
+        return verb, args
+
+    return await Checkpoint("equipment", request, accept).invoke(call)
 
 
 def _scope(state):
@@ -1044,6 +1049,7 @@ async def decide_equipment(state, ctx, *, phase, context, proposals, images=None
         ) if model.native else None
         presented = envelope
         excluded = False
+        sources_excluded = False
 
         def delivered():
             result["knowledge_delivery"] = mark_reference_delivered(ctx, reference)
@@ -1082,10 +1088,22 @@ async def decide_equipment(state, ctx, *, phase, context, proposals, images=None
                     shorter = _decision_prompt(compact, prior=prior, native=True, correction=correction)
                     if len(shorter.encode("utf-8")) < original_size:
                         prompt, presented, excluded = shorter, compact, True
+                # Workflow selection can carry two independent reference packs.
+                # Keep every operational input and the full archived evidence.
+                sources = presented.get("source_knowledge")
+                if (len(prompt.encode("utf-8")) > limit and isinstance(sources, dict)
+                        and sources.get("authority") == "reference_only" and not sources_excluded):
+                    compact = {**presented, "source_knowledge": {
+                        "authority": "reference_only", "status": "excluded", "notes": [], "citations": [],
+                    }}
+                    shorter = _decision_prompt(compact, prior=prior, native=True, correction=correction)
+                    if len(shorter.encode("utf-8")) < len(prompt.encode("utf-8")):
+                        prompt, presented, sources_excluded = shorter, compact, True
                 size = len(prompt.encode("utf-8"))
                 result["prompt_projection"] = {
                     "user_limit_bytes": limit, "user_prompt_bytes": size,
                     "original_user_prompt_bytes": original_size, "reference_excluded": excluded,
+                    "source_knowledge_excluded": sources_excluded,
                 }
                 if size > limit:
                     raise ContextBudgetExceeded("The operational evidence exceeds the input budget")

@@ -14919,14 +14919,14 @@ var ATRRobotTelemetryBundle = (() => {
       if (url === void 0) url = "";
       if (this.path !== void 0) url = this.path + url;
       url = this.manager.resolveURL(url);
-      const cached = Cache.get(url);
-      if (cached !== void 0) {
+      const cached2 = Cache.get(url);
+      if (cached2 !== void 0) {
         this.manager.itemStart(url);
         setTimeout(() => {
-          if (onLoad) onLoad(cached);
+          if (onLoad) onLoad(cached2);
           this.manager.itemEnd(url);
         }, 0);
-        return cached;
+        return cached2;
       }
       if (loading[url] !== void 0) {
         loading[url].push({
@@ -16249,8 +16249,8 @@ var ATRRobotTelemetryBundle = (() => {
     function update(attribute, bufferType) {
       if (attribute.isInterleavedBufferAttribute) attribute = attribute.data;
       if (attribute.isGLBufferAttribute) {
-        const cached = buffers.get(attribute);
-        if (!cached || cached.version < attribute.version) {
+        const cached2 = buffers.get(attribute);
+        if (!cached2 || cached2.version < attribute.version) {
           buffers.set(attribute, {
             buffer: attribute.buffer,
             type: attribute.type,
@@ -27232,6 +27232,223 @@ void main() {
     }
   };
 
+  // ../../../device_bridges/lerobot/providers/rebot/runtime/src/rebot_vr_mock/web/workcell/robot-view.mjs
+  function createRobot(T, scene, model) {
+    const links = Object.fromEntries(model.links.map((n) => {
+      const g = new T.Group();
+      g.name = n;
+      return [n, g];
+    }));
+    const motions = {};
+    scene.add(links.world);
+    for (const joint of model.joints) {
+      const origin = new T.Group();
+      origin.name = joint.name + "_origin";
+      origin.applyMatrix4(new T.Matrix4().fromArray(joint.transform));
+      const motion = new T.Group();
+      motion.name = joint.name + "_motion";
+      origin.add(motion);
+      motion.add(links[joint.child]);
+      links[joint.parent].add(origin);
+      if (joint.type !== "fixed") motions[joint.name] = { node: motion, type: joint.type, axis: new T.Vector3(...joint.axis).normalize() };
+    }
+    let current = { ...model.home };
+    function setPose(values) {
+      current = { ...model.home, ...values };
+      for (const [name, m] of Object.entries(motions)) {
+        const q = Number.isFinite(current[name]) ? current[name] : model.home[name];
+        if (m.type === "prismatic") m.node.position.copy(m.axis).multiplyScalar(q);
+        else m.node.quaternion.setFromAxisAngle(m.axis, q);
+      }
+      links.world.updateMatrixWorld(true);
+    }
+    setPose(model.home);
+    return { links, setPose, getPose: () => ({ ...current }) };
+  }
+
+  // src/b601.js
+  var cached;
+  function guardFilletDepth(shader) {
+    shader.fragmentShader = "uniform mat4 projectionMatrix;\n" + shader.fragmentShader.replace(
+      "#include <logdepthbuf_fragment>",
+      `float reciprocalW = gl_FragCoord.w;
+     float slope = max(fwidth(reciprocalW) - 0.01 * reciprocalW, 0.0);
+     float ndcDepth = projectionMatrix[3].z * (reciprocalW - 0.5 * slope) - projectionMatrix[2].z;
+     gl_FragDepth = clamp(0.5 * ndcDepth + 0.5, 0.0, 1.0);`
+    );
+  }
+  async function createView() {
+    const response = await fetch("/static/b601-live.bin.gz?v=2");
+    if (!response.ok) throw new Error("B601 visual model unavailable");
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    const buffer = bytes[0] === 31 && bytes[1] === 139 ? await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer() : bytes.buffer;
+    const offset = 4 + new DataView(buffer).getUint32(0, true);
+    const model = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 4, offset - 4)));
+    const attribute = (Type, [start, count], size, normalized = false) => new BufferAttribute(new Type(buffer, offset + start, count), size, normalized);
+    const scene = new Scene();
+    const robot = createRobot({ Group, Vector3, Matrix4 }, scene, model.robot);
+    const meshes = /* @__PURE__ */ new Map();
+    const corners = [];
+    for (const part of model.parts) {
+      let geometry = meshes.get(part.mesh);
+      if (!geometry) {
+        if (part.kind === "box") geometry = new BoxGeometry(...part.size);
+        else {
+          const data = model.meshes[part.mesh];
+          geometry = new BufferGeometry();
+          geometry.setAttribute("position", attribute(Float32Array, data.vertices, 3));
+          geometry.setAttribute("normal", attribute(Int16Array, data.normals, 3, true));
+          geometry.setIndex(attribute(data.uint16 ? Uint16Array : Uint32Array, data.faces, 1));
+          if (data.guard_count) {
+            const split = geometry.index.count - data.guard_count;
+            if (split) geometry.addGroup(0, split, 0);
+            geometry.addGroup(split, data.guard_count, 1);
+          }
+          geometry.computeBoundingBox();
+          geometry.computeBoundingSphere();
+        }
+        meshes.set(part.mesh, geometry);
+      }
+      const top = part.link === "table_top";
+      const color = top ? new Color(7821635) : new Color().fromArray(part.color);
+      const material = new MeshStandardMaterial({
+        color,
+        metalness: top ? 0 : 0.25,
+        roughness: top ? 1 : 0.53,
+        side: DoubleSide
+      });
+      let surface = material;
+      if (geometry.groups.length && !top) {
+        const fillet = material.clone();
+        fillet.onBeforeCompile = guardFilletDepth;
+        surface = [material, fillet];
+      }
+      const mesh = new Mesh(geometry, surface);
+      if (part.transform) mesh.applyMatrix4(new Matrix4().fromArray(part.transform));
+      if (part.scale) mesh.scale.multiply(new Vector3(...part.scale));
+      robot.links[part.link].add(mesh);
+      if (!top) {
+        const { min, max } = geometry.boundingBox;
+        for (const x of [min.x, max.x]) for (const y of [min.y, max.y]) for (const z of [min.z, max.z]) {
+          corners.push({ mesh, local: new Vector3(x, y, z), last: new Vector2() });
+        }
+      }
+    }
+    const sky = new HemisphereLight(15398399, 8754863, 1.7);
+    sky.position.set(0, 0, 1);
+    const key = new DirectionalLight(16774108, 2.1);
+    key.position.set(2, 1, 3);
+    const rim = new DirectionalLight(12247039, 1.7);
+    rim.position.set(-2, -1, 1);
+    scene.add(sky, key, rim);
+    const renderer = new WebGLRenderer({ alpha: true, antialias: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.6));
+    const canvas = renderer.domElement;
+    canvas.setAttribute("aria-label", "B601 dual-arm model. Drag to orbit, scroll to zoom.");
+    const camera = new PerspectiveCamera(32, 1, 0.01, 16);
+    camera.up.set(0, 0, 1);
+    const controls = new OrbitControls(camera, canvas);
+    controls.minDistance = 0.16;
+    controls.maxDistance = 6;
+    const sides = ["left", "right"];
+    let mounted, autoFit = true, frame = 0;
+    const point = new Vector3();
+    function projectedMotion(record = false) {
+      const sx = canvas.width / 2, sy = canvas.height / 2;
+      for (const { mesh, local, last } of corners) {
+        point.copy(local).applyMatrix4(mesh.matrixWorld).project(camera);
+        const x = point.x * sx, y = point.y * sy;
+        if (record) last.set(x, y);
+        else if (Math.hypot(x - last.x, y - last.y) >= 0.25) return true;
+      }
+      return false;
+    }
+    function draw() {
+      if (frame || !mounted) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        if (mounted?.isConnected && !document.hidden) {
+          renderer.render(scene, camera);
+          projectedMotion(true);
+        }
+      });
+    }
+    controls.addEventListener("start", () => {
+      autoFit = false;
+    });
+    controls.addEventListener("change", draw);
+    canvas.addEventListener("webglcontextrestored", draw);
+    function fit() {
+      autoFit = true;
+      const bounds = new Box3();
+      for (const side of sides) bounds.expandByObject(robot.links[side + "_base_link"]);
+      bounds.getCenter(controls.target);
+      const size = bounds.getSize(new Vector3());
+      const height = Math.max(size.z + size.x * 0.36, (size.y + size.x * 0.3) / camera.aspect);
+      const distance = Math.max(0.48, height * 0.56 / Math.tan(camera.fov * Math.PI / 360) + 0.5 * size.x);
+      camera.position.copy(controls.target).addScaledVector(new Vector3(-1, -0.24, 0.38).normalize(), distance);
+      controls.update();
+      draw();
+    }
+    function resize() {
+      if (!mounted) return;
+      const w = mounted.clientWidth, h = mounted.clientHeight;
+      if (!w || !h) return;
+      renderer.setSize(w, h, false);
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      if (autoFit) fit();
+      else draw();
+    }
+    const observer = new ResizeObserver(resize);
+    function pose(sample) {
+      const values = {};
+      for (const side of sides) {
+        const arm = sample?.[side];
+        if (!arm) continue;
+        for (let i = 0; i < 6; i++) values[side + "_joint" + (i + 1)] = arm[i] * Math.PI / 180;
+        if (Number.isFinite(arm[6])) for (const jaw of [1, 2]) values[side + "_gripper_joint" + jaw] = arm[6] / 1e3;
+      }
+      robot.setPose(values);
+      if (mounted && !frame && projectedMotion()) draw();
+    }
+    return { canvas, pose, fit, attach(el) {
+      mounted = el;
+      el.replaceChildren(canvas);
+      observer.observe(el);
+      resize();
+    }, detach(el) {
+      if (mounted !== el) return;
+      observer.disconnect();
+      mounted = null;
+      canvas.remove();
+      cancelAnimationFrame(frame);
+      frame = 0;
+    } };
+  }
+  function mountB601(el, fitButton, signal) {
+    let latest, viewer;
+    if (!el) return;
+    if (!cached) cached = createView().catch((error) => {
+      cached = null;
+      throw error;
+    });
+    cached.then((view) => {
+      if (signal.aborted || !el.isConnected) return;
+      viewer = view;
+      view.pose(latest);
+      view.attach(el);
+      fitButton.addEventListener("click", view.fit, { signal });
+      signal.addEventListener("abort", () => view.detach(el), { once: true });
+    }).catch(() => {
+      if (!signal.aborted) el.textContent = "3D view unavailable. Joint measurements remain live.";
+    });
+    return (row) => {
+      latest = row;
+      viewer?.pose(row);
+    };
+  }
+
   // src/index.js
   var import_box_union = __toESM(require_box_union());
   var import_specimen_pose = __toESM(require_specimen_pose());
@@ -28747,7 +28964,7 @@ void main() {
       closeTelemetrySocket();
     }
   }
-  window.ATRRobotTelemetryCards = { hydrate, disconnect: closeTelemetrySocket };
+  window.ATRRobotTelemetryCards = { hydrate, disconnect: closeTelemetrySocket, mountB601 };
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden && runtime.chart) scheduleChartRender();
   });

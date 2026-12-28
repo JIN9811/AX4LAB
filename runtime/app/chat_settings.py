@@ -442,4 +442,6 @@ def register(router, get_owner):
         _audit(status, preview, revision)
         return {"status": status}
 
+    reviews.handlers = {"settings_apply": (Confirm, apply), "settings_review": (Select, select),
+                        "settings_cancel": (Ticket, cancel)}
     return reviews

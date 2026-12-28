@@ -194,3 +194,23 @@ test("same-run QM flow updates the program and progress cards during execution a
   assert.doesNotMatch(details(),/monitor@0.5.1|completed<\/dd>/);
   assert.deepEqual(progressItems(render()),[{status:"waiting",label:"Verify termination"}]);
 });
+
+test('Live UTM preview never flashes the eight legacy steps while loading, disabled or unavailable', () => {
+  const context = sandbox();
+  vm.runInContext(fs.readFileSync(asset, 'utf8'), context);
+  const host = services();
+  let snapshot = null;
+  host.equipmentRuntimeState = () => ({snapshot,profilePending:!snapshot,currentRunId:'next'});
+  const ui = context.window.AX4LABEquipmentUI.createFrontend(host);
+  const render = () => ui.renderDashboard({},'idle','Equipment',{});
+  assert.match(render(),/Loading UTM program/);
+  assert.equal(progressItems(render()).length,0);
+  snapshot = {previewDevice:{id:'',label:'No UTM selected'}};
+  assert.match(render(),/No UTM selected/);
+  assert.equal(progressItems(render()).length,0);
+  snapshot = {previewDevice:{id:'qm',label:'QM100T'},canonicalSkillFlow:{profile_id:'qm',
+    blocks:Array.from({length:13},(_,i)=>({id:'qm'+i,label:'Step '+(i+1)}))}};
+  assert.match(render(),/QM100T · 13 steps/);
+  assert.equal(progressItems(render()).length,13);
+  assert.doesNotMatch(render(),/Move Jigs for Next Specimen/);
+});

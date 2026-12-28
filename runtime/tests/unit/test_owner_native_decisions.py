@@ -422,3 +422,31 @@ async def test_real_analysis_task_rejects_changed_live_metric_source(tmp_path, m
 
 
 
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stale", [True, False])
+async def test_native_bo_workcell_supplies_read_only_diagnostics_before_first_call(tmp_path, monkeypatch, stale):
+    context = dict(bo._decision_context(), lookahead={"ordinal": 5, "measured": 2})
+    calls = []
+
+    def choose(tools, step):
+        if step == 1:
+            assert "run_optimizer" in tools and "accept_recommendation" not in tools
+            if stale:
+                context["goal"] = "Changed before optimization."
+            return "run_optimizer", {"reason": "Inspect inputs.", "evidence_refs": ["diagnostics:current"]}
+        return "accept_recommendation", {"candidate_id": "solver-candidate-007", "reason": "Valid result.",
+                                         "evidence_refs": ["candidate:solver-candidate-007"]}
+
+    def solve(args):
+        calls.append(args)
+        return bo._optimizer_result()
+
+    ctx, posts = route("bo", tmp_path, monkeypatch, choose)
+    result = await bo.run_bo_decision(context=context, ctx=ctx, settings={}, run_optimizer=solve)
+    if stale:
+        assert result["status"] == "failed" and not calls and len(posts) == 1
+    else:
+        assert result["status"] == "accepted" and len(posts) == 2 and len(calls) == 1
+        assert result["initial_diagnostics"]["observation_count"] == len(context["observations"])

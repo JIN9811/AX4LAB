@@ -16,7 +16,20 @@ button[aria-pressed=true] { color: var(--ax-hover); background: var(--ax-selecte
  #status { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 }
 
+/* The editor must stay hidden even before the viewer module is fetched. */
+html[data-hud],html[data-hud] body{background:#0b1420;color-scheme:dark}
+html[data-hud] :is(aside,#update-hud){display:none!important}
+html[data-hud] #status{background:#152338;color:#b6c6da}
 </style>
+<script>
+  if (new URLSearchParams(location.search).get('hud') === '1' && !new URLSearchParams(location.search).get('model')) {
+    document.documentElement.dataset.hud = '1';
+    const style = document.createElement('link');
+    style.rel = 'stylesheet';
+    style.href = 'assets/scene_hud.css';
+    document.head.append(style);
+  }
+</script>
 <canvas id="scene" aria-label="AX4LAB 3D scene"></canvas><aside>
 <h1>AX4LAB</h1><small id="subtitle">Scene · Current layout</small><nav class="scene-nav"><a href="/library.html">Model library</a><a href="http://127.0.0.1:7861/static/virtual-lab.html" target="_top">Virtual Lab ↗</a></nav>
 <div class="row" style="margin-top:15px"><button id="view-all">All</button><button id="view-top">Top</button><button id="view-front">Front</button><button id="view-under">Bottom</button></div>

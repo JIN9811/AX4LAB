@@ -15,6 +15,7 @@ scope:
   - korean_companion
 summary: AX4LAB의 시스템 기여와 이를 지원하는 플랫폼을 소개하는 한국어 메인 문서.
 related_docs:
+  - docs/tutorials/harness_workshop.ko.md
   - README.md
   - docs/README.md
   - docs/concepts/agent_harness.ko.md
@@ -70,6 +71,10 @@ supersedes: []
 
 | 문서 | 주요 내용 |
 |:---:|:---:|
+| **학회 실습** | **Main → Run Control → Tutorials**에서 [Jupyter 실습 12편](tutorials/harness_workshop.ko.md)을 엽니다. 01~03은 에이전트 하네스(45분), 04~09는 Gyroid 실험과 MCP 검토(85분), 10~12는 가상 실험과 보고서 재현(40분)입니다. [English](tutorials/harness_workshop.en.md) |
+| **[실습 키트 다운로드](../runtime/web/static/tutorials/AX4LAB-Harness.zip?raw=true)** | 압축을 풀고 Python 3.11~3.13에서 `python start.py`를 실행합니다. 첫 설치에는 인터넷 연결이나 패키지 캐시가 필요합니다. 설치 후 기본 실습은 오프라인에서 실행됩니다. |
+| **[실험 결과 재현](tutorials/user_manual.ko.md#reproduce-a-run)** | **Live → Evidence → Research report**에서 실험 ZIP을 내려받아 12번 노트북에서 점수를 다시 계산합니다. |
+| **캠페인 보충 실습** | [시편 선택](../runtime/web/static/tutorials/01_Gyroid_selection.ipynb) · [에이전트 호출 기록 분석](../runtime/web/static/tutorials/02_Harness_audit.ipynb) |
 | **[채팅으로 실험 계획하기](tutorials/user_manual.ko.md#chat-campaign)** | 목표, 시편 수, LHS·BO 배분, 사용할 프린터와 압축시험 조건을 정합니다. |
 | **[시편 한 개의 이동 경로](concepts/workcell.md)** | 제작, 이송, 계량, 압축, 회수, 시험대 비움 확인까지 기록을 따라갑니다. |
 | **[제어 모델](../system/runtime/three_level_control_model.md)** | 추론·소프트웨어 처리·장비 실행의 역할과 경계. |

@@ -14,6 +14,7 @@ scope:
   - research_project
 summary: Research project overview of the AX4LAB system and supporting platform.
 related_docs:
+  - docs/tutorials/harness_workshop.en.md
   - docs/README.ko.md
   - docs/README.md
   - docs/concepts/agent_harness.en.md
@@ -68,6 +69,9 @@ supersedes: []
 
 | Documentation | What you'll find |
 |:---:|:---:|
+| **[AX4LAB in Jupyter](docs/tutorials/harness_workshop.en.md)** | Choose from 12 notebooks across three tracks. Start at 01 for the agent harness, 04 for a Gyroid experiment or 10 for a virtual study and report reproduction. [한국어 실습](docs/tutorials/harness_workshop.ko.md) |
+| **[Download the workshop kit](runtime/web/static/tutorials/AX4LAB-Harness.zip?raw=true)** | Extract the ZIP and run `python start.py` with Python 3.11–3.13. The first launch needs internet access or cached dependencies. The default lessons run offline. |
+| **[Reproduce an experiment](system/runtime/autonomous_experiment_runtime.md#research-reports-and-experiment-reproduction)** | Open **Live → Evidence → Research report**. Download a study ZIP and use notebook 12 to recompute the scores. |
 | **[Plan an experiment](docs/tutorials/user_manual.en.md#chat-campaign)** | Set the goal, sample count, LHS/BO split, printer assignment and test conditions in Live. |
 | **[Follow a specimen](docs/concepts/workcell.md)** | Trace a design through fabrication, transfer, weighing, testing and verified removal. |
 | **[Control model](system/runtime/three_level_control_model.md)** | Reasoning, software processing, device execution, and their boundaries. |

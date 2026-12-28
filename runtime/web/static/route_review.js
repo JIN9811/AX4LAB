@@ -47,10 +47,17 @@
 
   let scope, options, setupRevision, handoff, view, reviewKey, shelf = [];
   let surface = 'graph', submitting = false, anchor = null;
+  const inlinePlanning = () => surface === 'orc' || (surface === 'chat' && window.LiveConversation?.unified);
   const toggle = document.getElementById('conversation-brief');
   const heading = card.querySelector('summary');
   const summary = heading.querySelector('small');
   const steps = form.querySelector('[data-plan-steps]');
+  const questions = node('select');
+  questions.dataset.chatQuestion = '';
+  questions.setAttribute('aria-label', 'Use a chat message as the research question');
+  questions.hidden = true;
+  questions.add(new Option('Use a chat message…', '', true, true));
+  steps.before(questions);
   const inline = document.getElementById('orc-inline-route');
   const openGraphFile = form.querySelector('[data-open-graph]');
   const graphInput = form.querySelector('[data-graph-file]');
@@ -87,7 +94,7 @@
     showPreview({nodes:[...nodes.values()],edges,itinerary:[],title},local,null,build,state);
   }
   function renderPreview() {
-    inline.hidden = surface !== 'orc' || (!preview && !!(activity || submitting));
+    inline.hidden = !inlinePlanning() || (!preview && !!(activity || submitting));
     if (inline.hidden || !card.open || card.hidden) {
       player?.pause?.();
       return;
@@ -152,7 +159,7 @@
   function restore(snap, sameScope) {
     if (preview?.local) clearPreview();
     anchor = handoff = null;
-    card.open = surface === 'orc' && (!!activity || !host.hidden);
+    card.open = inlinePlanning() && (!!activity || !host.hidden);
     status.textContent = '';
     form.reset();
     lastBrief = sameScope ? snap?.brief : null;
@@ -196,7 +203,7 @@
 
   function present() {
     const reviewing = !host.hidden;
-    const designing = surface === 'orc' && !!activity;
+    const designing = inlinePlanning() && !!activity;
     progress.hidden = !designing;
     const reuse = host.querySelector('[data-reuse-text]');
     if(reuse) reuse.hidden=!lastBrief || Boolean(handoff);
@@ -211,12 +218,13 @@
     summary.textContent = submitting || card.open ? '' : preview || '';
     submit.disabled = submitting || !options?.available || !scope;
     fields.forEach(key => field(key).readOnly = submitting);
+    questions.disabled = submitting;
     form.querySelector('[data-import]').disabled = submitting;
-    openGraphFile.hidden = surface !== 'orc' || reviewing;
+    openGraphFile.hidden = !inlinePlanning() || reviewing;
     openGraphFile.disabled = submitting || designing;
     renderPreview();
     form.querySelector('[data-destination]').textContent = options?.available
-      ? 'ORC  /  ' + options.provider + '  ·  ' + options.model : 'Waiting for the Live endpoint.';
+      ? 'Planning  ·  ' + options.model : 'Waiting for the Live endpoint.';
   }
 
   // One workspace, never copies of the form, verification results or comparison shelf.
@@ -227,10 +235,10 @@
       : next === 'orc' ? document.getElementById('planning-chat-log')
       : document.getElementById('orc-graph-slot');
     if (container !== card.parentElement) {
-      if (next === 'orc' && (activity || !host.hidden) && !handoff) card.open = true;
+      if (inlinePlanning() && (activity || !host.hidden) && !handoff) card.open = true;
       if (anchor?.parentElement === container) anchor.after(card);
       else container.append(card);
-      if (next === 'orc' && card.open) scrollToReview();
+      if (inlinePlanning() && card.open) scrollToReview();
     }
     present();
   }
@@ -260,7 +268,7 @@
 
   function scrollToReview() {
     requestAnimationFrame(()=>{
-      if (surface !== 'orc' || card.hidden || !card.open) return;
+      if (!inlinePlanning() || card.hidden || !card.open) return;
       card.scrollIntoView({block:'start'});
       const shell = inline.querySelector('.langgraph-shell');
       const thread = card.parentElement;
@@ -357,16 +365,26 @@
       reply.append(details);
     }
   }
-  function offer(container, text) {
-    container.append(button('Plan with ORC', () => {
-      if (!submitting && host.hidden) {
-        const reply = container.nextElementSibling;
-        anchor = reply?.classList.contains('conversation-reply') ? reply : container;
-        anchor.after(card);
-      }
-      openBrief({goal:text});
-    }));
+  // Keep the picker in the shared brief and out of the submitted fields.
+  function clearQuestions() {
+    questions.length = 1;
+    questions.hidden = true;
   }
+  function addQuestion(text) {
+    if (!text) return;
+    const label = text.replace(/\s+/g, ' ');
+    questions.add(new Option(label.length > 90 ? label.slice(0, 89) + '…' : label, text), 1);
+    questions.hidden = false;
+  }
+  questions.onchange = () => {
+    const text = questions.value, goal = field('goal');
+    questions.selectedIndex = 0;
+    if (!text || submitting || text === goal.value) return;
+    if (goal.value.trim() && !confirm('Replace the research question you are editing?')) return;
+    goal.value = text;
+    goal.dispatchEvent(new Event('input', {bubbles:true}));
+    goal.focus();
+  };
   toggle.onclick = () => {
     if (card.open && !card.hidden) card.open = false;
     else openBrief();
@@ -385,7 +403,7 @@
     }
   };
   form.oninput = event => {
-    if (event.target.type === 'file') return;
+    if (event.target === questions || event.target.type === 'file') return;
     if (preview?.local && preview.state) clearPreview();
     if (handoff) handoff.suggested = false;
     changed();
@@ -430,7 +448,7 @@
     const selected = graphInput.files[0], ticket = handoff;
     graphInput.value = '';
     if (!selected || !ticket) return;
-    const valid = () => handoff === ticket && surface === 'orc' && card.open && host.hidden && !submitting;
+    const valid = () => handoff === ticket && inlinePlanning() && card.open && host.hidden && !submitting;
     try {
       if (selected.size > 262144) throw Error();
       const graph = JSON.parse(await selected.text());
@@ -685,9 +703,9 @@
         showEdits(state.route_design_build,status,'ORC');
       } else if (!preview?.local || draft || activity) clearPreview();
       comparison(savedShelf);
-      if (!handoff) card.open = surface === 'orc' && !!activity;
+      if (!handoff) card.open = inlinePlanning() && !!activity;
       present();
-      if (surface === 'orc' && activity && !wasStreaming) scrollToReview();
+      if (inlinePlanning() && activity && !wasStreaming) scrollToReview();
       return;
     }
     savedShelf.replaceChildren();
@@ -816,9 +834,9 @@
       }
     } else if (program?.actions?.length) showEdits(program.actions,'Uncompiled · Review only',program.title);
     else clearPreview();
-    if ((surface === 'graph' || surface === 'orc') && !handoff) card.open = true;
+    if ((surface === 'graph' || inlinePlanning()) && !handoff) card.open = true;
     present();
-    if (surface === 'orc' && !handoff) scrollToReview();
+    if (inlinePlanning() && !handoff) scrollToReview();
   }
   function addSource(reply, citation) {
     if (!scope || submitting || !host.hidden) return 'Finish the current review first.';
@@ -834,5 +852,5 @@
     refs.focus();
     return '';
   }
-  window.ORCReview = {offer,suggest,sync,render,place,addSource,snapshot,restore,refreshMap:renderPreview,get busy(){return submitting;}};
+  window.ORCReview = {addQuestion,clearQuestions,suggest,sync,render,place,addSource,snapshot,restore,refreshMap:renderPreview,get busy(){return submitting;}};
 })();

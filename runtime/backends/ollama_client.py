@@ -25,7 +25,7 @@ from typing import Any
 
 import httpx
 
-from backends.llm_backend import BaseLLMBackend, LLMImageInput, LLMResponse, ollama_user_message
+from backends.llm_backend import routed_completion, BaseLLMBackend, LLMImageInput, LLMResponse, ollama_user_message
 
 
 class OllamaBackend(BaseLLMBackend):
@@ -41,6 +41,7 @@ class OllamaBackend(BaseLLMBackend):
         self._timeout_s = timeout_s
         self._keep_alive = keep_alive
 
+    @routed_completion
     async def complete(
         self,
         *,

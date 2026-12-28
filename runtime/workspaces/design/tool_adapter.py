@@ -33,7 +33,7 @@ def render_generated_preview(output, receipt):
         stream.write(canonical_json(metadata) + "\n")
 
 
-def write_legacy_gyroid(request, stl_path):
+def write_legacy_gyroid(request, stl_path, *, inspection=None):
     from mcp_tools.tpms_geometry import write_smooth_gyroid_stl
     parameters = request["parameters"]
     report = write_smooth_gyroid_stl(
@@ -43,7 +43,7 @@ def write_legacy_gyroid(request, stl_path):
         defect_seed=1 if request["seed"] is None else request["seed"], defect_ratio=parameters["defect_ratio"],
         skin_thickness_mm=parameters["skin_thickness_mm"], top_cap_enabled=parameters["top_cap_enabled"],
         bottom_cap_enabled=parameters["bottom_cap_enabled"], resolution=request["resolution"],
-        design_contract=True)
+        design_contract=True, _inspection=inspection)
     if report is None:
         raise ValueError("Legacy Gyroid requires numpy, scikit-image and trimesh; no fallback allowed")
     return {"method": "legacy_gyroid_writer", "legacy": report,

@@ -15,6 +15,11 @@ from utils.ids import make_planning_session_id
 
 PLANNING_TRANSCRIPT_MEMORY_LIMIT = 50
 PLANNING_RESUME_CONTEXT_KEY = "_planning_resume_context"
+# Routing flags must survive both the event stream and later session snapshots.
+OPERATOR_FLAGS = ("blocks_workflow", "requires_ack", "requires_response", "requires_approval",
+                  "requires_human_approval", "requires_user_input", "requires_operator_input",
+                  "needs_operator_input", "pending_operator_input", "requires_design_inputs",
+                  "requires_connection_info")
 
 
 class PlanningDisplay:
@@ -474,13 +479,9 @@ class PlanningDisplay:
             "severity",
             "cycle_index",
             "total_cycles",
-            "requires_response",
-            "requires_design_inputs",
+            *OPERATOR_FLAGS,
             "missing_design_inputs",
-            "requires_connection_info",
-            "blocks_workflow",
             "pendingReasoning",
-            "pending_operator_input",
             "reasoning",
             "goal",
             "constraints",
@@ -495,7 +496,6 @@ class PlanningDisplay:
             "decision",
             "reason_code",
             "risk_score",
-            "requires_human_approval",
             "signal_id",
             "zone_id",
             "confidence",
@@ -655,8 +655,8 @@ class PlanningDisplay:
             "message_id",
             "transcript_index",
             "pendingReasoning",
-            "pending_operator_input",
-            "requires_response",
+            "cycle_index",
+            *OPERATOR_FLAGS,
             "input_source",
         }
         compact = {key: entry.get(key) for key in compact_keys if key in entry}
@@ -968,13 +968,9 @@ class PlanningDisplay:
             "transcript_index",
             "cycle_index",
             "total_cycles",
-            "requires_response",
-            "requires_design_inputs",
+            *OPERATOR_FLAGS,
             "missing_design_inputs",
-            "requires_connection_info",
-            "blocks_workflow",
             "pendingReasoning",
-            "pending_operator_input",
             "reasoning",
             "command_id",
             "program_id",
@@ -983,7 +979,6 @@ class PlanningDisplay:
             "decision",
             "reason_code",
             "risk_score",
-            "requires_human_approval",
             "signal_id",
             "zone_id",
             "confidence",
@@ -1241,7 +1236,7 @@ class PlanningDisplay:
             "handoff_packets": 3,
             "orchestrator_handoff_packets": 3,
             "orchestrator_followups": 4,
-            "orchestrator_decision_register": 4,
+            "orchestrator_decision_register": 30,
             "loop_reflections": 6,
             "orchestrator_parallel_checks": 4,
             "operator_followup_queue": 8,
@@ -1312,8 +1307,11 @@ class PlanningDisplay:
                 report_keys = {
                     "guardian_approval_queue": ("approval_id", "run_id", "stage", "title"),
                     "tool_call_records": ("record_id", "call_id", "run_id", "stage", "tool", "guardian_decision", "guardian_reason_code"),
-                    "incident_records": ("run_id", "source", "stage", "risk_class"),
-                    "hardware_alerts": ("run_id",),
+                    "orchestrator_decision_register": ("run_id", "decision_id", "approval_id", "authority",
+                                                       "loop_id", "stage", "selected", "rationale"),
+                    "incident_records": ("run_id", "source", "stage", "risk_class", "loop_id", "message", *OPERATOR_FLAGS),
+                    "hardware_alerts": ("run_id", "stage", "loop_id", "device_id", "tool", "message",
+                                        "last_seen_at", "repeat_count"),
                 }.get(key_text, ())
                 compact[key_text] = [
                     cls._planning_scalar_summary(item, keys=report_keys) if isinstance(item, dict) else item
@@ -1381,6 +1379,27 @@ class PlanningDisplay:
         if isinstance(metadata.get("workcell"), dict):
             compact["workcell"] = cls._select_runtime_fields(metadata["workcell"],
                 ("run_id", "id", "stage", "status", "reason", "at"))
+        # Keep the small event tails intact. An unresolved incident can outlive
+        # both the event page and the six most recent records. Retain only the
+        # display fields, never the connection identity or raw device response.
+        prior = {}
+        for key, identity in (("incident_records", "incident_id"), ("hardware_alerts", "alert_id")):
+            records = metadata.get(key)
+            if not isinstance(records, list):
+                continue
+            fields = (identity, "source", "run_id", "loop_id", "stage", "status", "lifecycle",
+                      "severity", "reason_code", "failure_code", "device_id", "device_class", "tool",
+                      "message", "summary", "created_at", "last_seen_at", "repeat_count",
+                      "resolved_at", *OPERATOR_FLAGS)
+            older = [row for row in records[:-list_limits[key]] if isinstance(row, dict) and row.get(identity)]
+            retained = [row for row in older if (row.get("lifecycle") or row.get("status")) in
+                        ("active", "blocked", "open", "pending") or row.get("resolved_at")]
+            if retained:
+                prior[key] = [{field: value[:500] if isinstance(value, str) else value for field in fields
+                               if isinstance(value := row.get(field), (str, int, float, bool))}
+                              for row in retained]
+        if prior:
+            compact["attention_history"] = prior
         if isinstance(metadata.get("guardian_gates"), list):
             from policies.guardian_condition import open_blocker
             gates = metadata["guardian_gates"]
@@ -1389,14 +1408,15 @@ class PlanningDisplay:
             # Keep only the fields needed to correlate a notice or a verified resolution.
             incidents = metadata.get("incident_records")
             if isinstance(incidents, list) and len(gates) > 20:
-                ids = {item["incident_id"] for item in incidents[-20:] if isinstance(item, dict)
+                ids = {item["incident_id"] for item in incidents if isinstance(item, dict)
                        and item.get("source") == "guardian_gate" and isinstance(item.get("incident_id"), str)}
                 linked = [g for g in gates[:-20] if isinstance(g, dict) and isinstance(g.get("gate_id"), str)]
                 targets = {a["resolved_by"] for g in linked if g["gate_id"] in ids
                            and isinstance(a := g.get("audit_log"), dict) and a.get("lifecycle") == "resolved"
                            and isinstance(a.get("resolved_by"), str)}
                 fields = ("gate_id", "run_id", "experiment_id", "loop_id", "stage", "phase",
-                          "decision", "reason_code", "ok_for_next_stage", "created_at")
+                          "decision", "reason_code", "ok_for_next_stage", "ok_for_bo", "created_at",
+                          "status", "severity", *OPERATOR_FLAGS)
                 history = []
                 for gate in linked:
                     if gate["gate_id"] not in ids and gate["gate_id"] not in targets:
@@ -1405,13 +1425,15 @@ class PlanningDisplay:
                     row["audit_log"] = cls._select_runtime_fields(gate.get("audit_log"),
                         ("lifecycle", "resolved_by", "resolved_at"))
                     if isinstance(gate.get("alarms"), list):
-                        row["alarms"] = [cls._select_runtime_fields(a, ("reason_code", "severity"))
+                        row["alarms"] = [cls._select_runtime_fields(a, ("reason_code", "severity", *OPERATOR_FLAGS))
                                          for a in gate["alarms"]]
                     history.append(row)
                 if history:
                     compact["guardian_attention_gates"] = history
             compact["guardian_gates"] = [
-                cls._select_runtime_fields(item, ("gate_id", "run_id", "experiment_id", "loop_id", "stage", "phase", "agent", "tool", "action", "audit_log", "decision", "reason_code", "risk_score", "risk_vector", "alarms", "ok_for_next_stage", "created_at"))
+                cls._select_runtime_fields(item, ("gate_id", "run_id", "experiment_id", "loop_id", "stage", "phase",
+                    "agent", "tool", "action", "audit_log", "decision", "reason_code", "risk_score", "risk_vector",
+                    "alarms", "ok_for_next_stage", "ok_for_bo", "created_at", "status", "severity", *OPERATOR_FLAGS))
                 for item in [*older_holds, *gates[-20:]]
                 if isinstance(item, dict)
             ]

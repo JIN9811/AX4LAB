@@ -30,12 +30,14 @@ from experiments.api import evaluate_experiment
 from experiments.bo_visualization import build_bo_visualization
 from experiments.lhs_design_visualization import build_lhs_design_visualization
 from experiments.schemas import ExperimentEvaluationRequest
+from learning.bo_cost import CostModel, cost_options
 from learning.bo_engine import propose_next as propose_lightweight_next
 from learning.bo_parameter_space import BOParameterSpace
 from learning.botorch_backend import (
     BoTorchBackendError,
-    propose_next as propose_botorch_next,
+    supports_pending_trend,
 )
+from learning.botorch_backend import propose_next as propose_botorch_next
 
 Evaluator = Callable[[dict[str, Any]], dict[str, Any]]
 
@@ -248,6 +250,7 @@ def _bo_landscape(
     exploitation_weight: float,
     posterior_scores: list[dict[str, float]] | None = None,
     backend_active: str = "lightweight_pool",
+    costs: CostModel | None = None,
 ) -> list[dict[str, Any]]:
     """Return per-candidate surrogate/acquisition values for plotting."""
     seen_signatures = {_vector_signature(vector) for vector in evaluated_vectors}
@@ -274,6 +277,11 @@ def _bo_landscape(
                 exploration_weight=exploration_weight,
                 exploitation_weight=exploitation_weight,
             )
+        cost_report = {}
+        if costs:
+            detail = costs.score_pool_point(candidate, acquisition_value)
+            acquisition_value = detail["adjusted_acquisition"]
+            cost_report["cost_aware"] = detail
         landscape.append(
             {
                 "candidate_id": str(candidate.get("candidate_id") or f"candidate-{index:03d}"),
@@ -281,6 +289,7 @@ def _bo_landscape(
                 "surrogate_mean": round(mean, 6),
                 "uncertainty": round(uncertainty, 6),
                 "acquisition_value": round(acquisition_value, 6),
+                **cost_report,
                 "already_evaluated": signature in seen_signatures,
                 "backend": backend_active,
                 "parameters": _compact_parameters(candidate),
@@ -441,10 +450,11 @@ def _run_botorch_strategy(
     planned_lhs = space.lhs_points(initial_target, seed=seed)
     pending = payload.get("pending_designs") or []
     pending_signatures = {space.signature(p) for p in pending}
+    samples = list(payload.get("cost_samples", payload.get("prior_evaluations")) or [])
 
     for step in range(iterations):
         observation_count_before = len(observations)
-        next_experiment_step = observation_count_before + 1
+        next_experiment_step = observation_count_before + len(pending_signatures) + 1
         candidate_id = f"bo-candidate-{next_experiment_step:03d}"
         excluded = {space.signature(item["parameters"]) for item in observations} | pending_signatures
         if (pending and len(observations) < 2
@@ -474,7 +484,7 @@ def _run_botorch_strategy(
                         "acquisition_value": 1.0,
                         "already_evaluated": False,
                         "backend": "lhs",
-                        "parameters": _compact_parameters(item),
+                        "parameters": dict(item),
                     }
                 )
             selected = dict(candidate_rows[0])
@@ -485,10 +495,12 @@ def _run_botorch_strategy(
         else:
             phase = "acquisition"
             try:
-                proposal = propose_botorch_next(
+                options = dict(
                     parameter_space=space,
                     observations=observations,
                     **({"pending": pending} if pending else {}),
+                    **({"optimization": payload["optimization"], "cost_samples": samples}
+                       if payload.get("optimization") else {}),
                     acquisition=acquisition,
                     objective_direction=direction,
                     random_seed=seed + step,
@@ -496,7 +508,21 @@ def _run_botorch_strategy(
                     num_restarts=int(payload.get("num_restarts", 12) or 12),
                     raw_samples=int(payload.get("raw_samples", 256) or 256),
                     optimizer_timeout_s=float(payload.get("optimizer_timeout_s", 30.0) or 30.0),
-                ).to_dict()
+                )
+                if payload.get("pending_trend") is True and supports_pending_trend(space, pending, acquisition):
+                    try:
+                        proposal = propose_botorch_next(**options, pending_trend=True).to_dict()
+                    except BoTorchBackendError as exc:
+                        # Only a failed numerical fit can retry on the original model.
+                        if (exc.failure_code != "BOTORCH_PROPOSAL_FAILED" or
+                                exc.details.get("exception_type") not in {
+                                    "_LinAlgError", "LinAlgError", "NotPSDError", "ModelFittingError"
+                                }):
+                            raise
+                        proposal = propose_botorch_next(**options).to_dict()
+                        proposal["model"]["trend_fallback"] = exc.details.get("exception_type", "fit")
+                else:
+                    proposal = propose_botorch_next(**options).to_dict()
             except BoTorchBackendError as exc:
                 failure = exc.to_dict()
                 break
@@ -505,13 +531,15 @@ def _run_botorch_strategy(
             posterior = proposal.get("posterior") if isinstance(proposal.get("posterior"), dict) else {}
             selected = {
                 "candidate_id": candidate_id,
-                "parameters": _compact_parameters(candidate),
+                "parameters": dict(candidate),
                 "surrogate_mean": posterior.get("mean"),
                 "uncertainty": posterior.get("std"),
                 "acquisition_value": (proposal.get("acquisition") or {}).get("value"),
                 "backend": "botorch",
                 "score": None,
             }
+            if detail := (proposal.get("acquisition") or {}).get("cost_aware"):
+                selected["cost_aware"] = detail
             # Conditional projection grids are visualization-only. The decision
             # path must preserve the exact mixed-space point optimized by BoTorch.
             candidate_rows = [selected]
@@ -537,6 +565,7 @@ def _run_botorch_strategy(
                 evaluator=evaluator,
             )
             result["candidate_id"] = candidate_id
+            samples.append(result)
         results.append(result)
         score = result.get("objective_score")
         if not sequential_only and isinstance(score, (int, float)) and not isinstance(score, bool) and math.isfinite(float(score)):
@@ -735,6 +764,9 @@ def run_benchmark(
                     output["failure"] = botorch_payload.get("failure", {})
                 continue
             candidates = list(grid_pool)
+            samples = list(payload.get("cost_samples", payload.get("prior_evaluations")) or [])
+            cost_space = (BOParameterSpace.from_mapping(parameter_space)
+                          if (payload.get("optimization") or {}).get("mode") == "cost_aware" else None)
             if payload.get("pending_designs"):
                 space = BOParameterSpace.from_mapping(parameter_space)
                 reserved = {space.signature(p) for p in payload["pending_designs"]}
@@ -752,6 +784,9 @@ def run_benchmark(
                     break
                 posterior_scores = None
                 active_backend = "lightweight_pool"
+                costs = None
+                if cost_space and scores:
+                    costs = CostModel(cost_space, **cost_options(cost_space, payload["optimization"], samples))
                 landscape = _bo_landscape(
                     candidates=candidates,
                     vectors=vectors,
@@ -764,9 +799,12 @@ def run_benchmark(
                     exploitation_weight=exploitation_weight,
                     posterior_scores=posterior_scores,
                     backend_active=active_backend,
+                    costs=costs,
                 )
                 if not scores:
                     pick = 0
+                elif costs:
+                    pick = max(available_indexes, key=lambda i: landscape[i]["cost_aware"]["adjusted_acquisition"])
                 else:
                     _ = propose_lightweight_next(evaluated_vectors, scores)
                     pick = max(
@@ -793,6 +831,7 @@ def run_benchmark(
                     evaluator=evaluator,
                 )
                 results.append(result)
+                samples.append(result)
                 score = result.get("objective_score")
                 score_value = float(score) if isinstance(score, (int, float)) else float("-inf")
                 selected_trace = dict(landscape[pick])

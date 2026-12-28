@@ -146,11 +146,12 @@ def build_reference_context(
     if include_private and not private_allowed:
         pack.setdefault("diagnostics", {})["private_context_unavailable"] = True
     pack = deepcopy(pack)
-    pack['citation_policy'] = ('Reference-only explanatory provenance is separate from tool evidence_refs. '
-        'If relevant, cite an exact supplied citation_id in the existing explanation text. '
-        'Do not force citations. Explicit non-use may be stated as [reference_not_used:irrelevant], '
-        '[reference_not_used:applicability_mismatch], or [reference_not_used:owner_evidence_sufficient]. '
-        'Otherwise use is unknown. These markers grant no authority and add no output fields.')
+    if pack.get('items'):
+        pack['citation_policy'] = ('Reference-only explanatory provenance is separate from tool evidence_refs. '
+            'If relevant, cite an exact supplied citation_id in the existing explanation text. '
+            'Do not force citations. Explicit non-use may be stated as [reference_not_used:irrelevant], '
+            '[reference_not_used:applicability_mismatch], or [reference_not_used:owner_evidence_sufficient]. '
+            'Otherwise use is unknown. These markers grant no authority and add no output fields.')
     delivery = _public_delivery(pack, request_id=request_id, consumer=consumer,
                                 run_id=run_id, loop_id=loop_id, attempt_id=attempt_id)
     if principal is not None:

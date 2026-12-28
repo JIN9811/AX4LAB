@@ -268,7 +268,21 @@ async def verify_cycle(controller, guard, printer, equipment, monkeypatch):
     assert set(owners.values()) == OWNERS
     children = [r for r in rows if r["name"] == "module.decision"]
     assert len(children) == 2 and all(owners[c["parent_task_id"]] == "design" for c in children)
-    print("NATIVE_CYCLE", json.dumps({"wire": len(wire.rows), "tasks": len(rows), "io": counts,
+    sessions = Counter()
+    for row in rows:
+        if row.get("native_sessions"):
+            assert sum(row["native_owners"].values()) == row["native_sessions"]
+            sessions.update(row["native_owners"])
+            assert row["native_ms"] > 0 and not row["native_errors"]
+    if guard.engine:
+        from agents.harness.native_engine import shutdown
+        await shutdown()
+        assert guard.native_starts == 1
+        assert sum(sessions.values()) == len(wire.rows)
+        assert sessions == Counter(owner for owner, _ in wire.rows)
+        assert sum(row.get("native_proposals", 0) for row in rows) == sum(
+            tool != "advisory" for _, tool in wire.rows)
+    print("NATIVE_CYCLE", json.dumps({"native": sessions, "processes": guard.native_starts, "wire": len(wire.rows), "tasks": len(rows), "io": counts,
           "equipment_text_image_units": wire.equipment_budgets,
           "journal_bytes": sum(p.stat().st_size for p in (run_dir / "harness").glob("*.jsonl")),
           "elapsed_s": round(monotonic() - wire.started, 2)}))

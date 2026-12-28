@@ -1,0 +1,147 @@
+@font-face {font-family:Plex; font-weight:100 700; font-display:swap; src:url("../fonts/ibm-plex-sans-latin-wght-normal.woff2") format("woff2")}
+:root {color-scheme:dark; --line:1px solid #293b51; --blue:#78ddf4; --gold:#f4bb65; --quiet:#a2b7cc}
+* {box-sizing:border-box}
+[hidden] {display:none!important}
+body {margin:0; background:#0a111c; color:#e4effc; font:15px/1.5 Plex,sans-serif; font-variant-numeric:tabular-nums}
+button,a,input {cursor:pointer; font:inherit; accent-color:var(--blue)}
+button,a {color:inherit; text-decoration:none}
+button,.action {border:var(--line); border-radius:6px; background:#17263a; color:#d7e9fa; padding:7px 12px; font-size:14px}
+button:disabled {opacity:.4; cursor:default}
+button:hover:enabled,.action:hover {background:#24435d}
+button:focus-visible,a:focus-visible,input:focus-visible {outline:2px solid var(--blue); outline-offset:2px}
+header,.brand,nav,.action,.context,.title,.key,.transport,footer,.controls label,.summary {display:flex; align-items:center; gap:12px}
+header {min-height:62px; background:#111d2c; padding:0 3%; border-bottom:var(--line); font-weight:500; white-space:nowrap}
+.brand {gap:16px; font-size:18px; font-weight:600; margin-right:3vw}
+.brand span {width:95px; height:18px; background:linear-gradient(90deg,#dbe8f7 36.3%,#2db9ff 36.3% 53.6%,#dbe8f7 53.6%); mask:url("/static/ax4lab-logo-transparent.png") 50% 90.6% / 105% auto no-repeat}
+nav {align-self:stretch; gap:22px; margin-right:auto}
+nav a {display:grid; align-items:center; border-bottom:2px solid transparent; font-size:14px; color:var(--quiet)}
+nav a:hover, nav a[aria-current] {color:var(--blue); border-color:currentColor}
+.action {color:var(--blue); background:#143649; border-color:#2c576f; gap:8px}
+.action svg {width:17px; height:17px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round}
+main {max-width:1320px; margin:0 auto; padding:clamp(20px,4.5vh,55px) 32px 20px}
+.context {color:var(--quiet); font-size:14px}
+.context span:first-child {color:var(--blue)}
+.context span+span {padding-left:12px; border-left:var(--line)}
+h1 {font-size:clamp(23px,2.6vw,36px); font-weight:550; line-height:1.2; margin:10px 0; letter-spacing:-.035em}
+h2 {margin:0; font-size:16px; font-weight:550}
+p {margin:0; color:#b0c4d8}
+.exercise {display:grid; grid-template-columns:minmax(0,1fr) minmax(324px,29%); gap:16px; margin-block:26px 16px}
+article,aside,dialog {min-width:0; background:#111d2e; border:var(--line); border-radius:10px; overflow:hidden; display:flex; flex-direction:column}
+dialog:not([open]) {display:none}
+.title {min-height:47px; padding:6px 20px; justify-content:space-between; border-bottom:var(--line); background:#17293e}
+aside .title {background:#22273f}
+.title.secondary {background:none; border-top:var(--line); border-bottom:0; padding-top:14px}
+.key,small,.note,footer,.table-head {font-size:13px; color:var(--quiet)}
+.key {color:var(--blue)}
+.amber {color:var(--gold)}
+.chart {margin:auto 0; padding:14px 20px 16px}
+#plot {position:relative}
+#plot svg {display:block; width:100%; fill:#a1b8d0; font:13px Plex,sans-serif}
+#plot button {position:absolute; padding:0; width:5%; height:90%; top:0; transform:translateX(-50%); border:0; background:none}
+#plot button:hover,#plot button:focus-visible {background:rgb(114 202 239/.08)}
+.transport {padding-top:15px; font-size:14px; color:#cde0f1; white-space:nowrap}
+.transport button {width:32px; padding:0; font:22px/30px sans-serif}
+.transport button+button {margin-left:-6px}
+input[type=range] {flex:1; min-width:0; width:100%; margin:0; height:20px}
+.summary {justify-content:space-between; padding:17px 20px; gap:14px; border-top:var(--line); background:#0f1a29; margin-top:auto}
+.summary b {display:block; font-size:clamp(16px,1.45vw,22px); font-weight:500}
+.controls,.quiz,#detail {padding:18px 20px}
+.controls label {gap:8px; font-size:14px}
+.controls output {margin-left:auto; color:var(--blue); font-weight:550}
+.controls input[type=range] {margin:10px 0 16px}
+.controls input[type=checkbox] {margin:0; width:16px; height:16px}
+.plain {padding:3px 0; border:0; background:none; color:var(--blue)}
+#ranking {padding:4px 14px 14px; min-height:170px}
+#ranking button {display:flex; align-items:center; justify-content:space-between; width:100%; text-align:left; margin-bottom:3px; gap:6px; padding:11px 8px; background:none; border:1px solid transparent}
+#ranking b {font-weight:550}
+#ranking button[aria-pressed=true],#agents button[aria-pressed=true],.quiz [aria-pressed=true] {color:#8ee5f8; background:#18384b}
+#ranking button:hover,#agents button:hover {background:#21334a}
+.note {border-top:var(--line); padding:16px 20px; margin-top:auto}
+footer {justify-content:space-between}
+footer a,dialog a,#feedback {color:var(--blue)}
+#agents {padding:8px 14px 14px}
+#agents>* {width:100%; display:grid; grid-template-columns:118px minmax(50px,1fr) repeat(3,75px); align-items:center; gap:7px; text-align:right; padding:7px 10px; border:none; background:none}
+#agents span:first-child {text-align:left}
+#agents i {height:8px; background:#538dac; border-radius:2px}
+#agents [aria-pressed=true] i {background:var(--blue)}
+#detail b {font-weight:500; font-size:30px; color:var(--blue)}
+.quiz {padding-top:6px}
+.quiz button {margin:14px 8px 14px 0; min-width:70px}
+dialog {padding:0; width:min(480px,95vw); color:inherit; overflow:auto}
+dialog::backdrop {background:#030810bf}
+dialog form {padding-bottom:20px}
+dialog li {margin:12px 22px 12px 0}
+dialog p,dialog a {display:block; margin:12px 20px 0}
+code,kbd {color:var(--blue); font-size:13px}
+@media(max-width:960px) {
+  .exercise {grid-template-columns:1fr}
+  header {flex-wrap:wrap; gap:6px; padding:12px 16px 0}
+  .brand {margin-right:auto}
+  nav {order:3; width:100%; gap:18px; height:42px}
+  main {padding-inline:16px}
+  #ranking {min-height:0}
+}
+@media(max-width:600px) {
+  .brand {font-size:15px; gap:8px}
+  .brand span {width:66px; height:13px}
+  header button,.action {font-size:12px; padding:6px}
+  .action svg {display:none}
+  nav a,.context,.key,small {font-size:12px}
+  .context {gap:7px}
+  .context span+span {padding-left:7px}
+  .title {flex-wrap:wrap; padding:10px 12px; gap:4px 12px}
+  h2 {font-size:15px}
+  #agents {padding:6px}
+  #agents>* {grid-template-columns:90px minmax(0,1fr) 44px 42px 55px; font-size:12px; padding-inline:4px; gap:4px}
+  .summary {display:grid; grid-template-columns:repeat(2,1fr); padding:12px 16px}
+  .chart {padding:10px}
+  .transport {gap:9px; font-size:13px}
+  footer {align-items:start; flex-direction:column}
+}
+#harness {max-width:1120px; margin:0 auto}
+#harness>p {max-width:100ch}
+#harness .exercise {grid-template-columns:minmax(0,1fr) minmax(0,1.12fr)}
+.campaign .title {background:#132f36}
+.external .title{background:#202a43}
+.sample .title{background:#19333d}
+.sample-actions{display:flex;flex-wrap:wrap;gap:10px;margin:16px 0}
+.sample-actions a{border:var(--line);border-radius:6px;background:#15283b;color:var(--blue);padding:8px 12px;font-size:14px}
+.sample-actions a:hover,.sample-actions a:focus-visible{background:#1d3749}
+@media(min-width:961px){
+  #harness .exercise{grid-template-columns:1fr 1.08fr 1fr;align-items:start}
+  .campaign{grid-column:2;grid-row:1/3;align-self:stretch}
+  #harness aside{grid-column:1;grid-row:2}
+  .external{grid-column:3;grid-row:1}
+  #harness .sample{grid-column:3;grid-row:2}
+  #harness article,#harness aside{align-self:stretch}
+  #harness .lesson{gap:7px;grid-template-columns:20px 1fr auto;padding:13px}
+  #harness .lesson p{line-height:1.45}
+}
+.lesson {display:grid; grid-template-columns:26px 1fr auto; align-items:baseline; gap:12px; padding:13px 18px; flex:1}
+.lesson+.lesson {border-top:var(--line)}
+.lesson:hover,.lesson:focus-visible {background:#15283b; outline-offset:-2px}
+.lesson>span,.lesson:hover h2,#workshop-status {color:var(--blue)}
+.lesson p,.setup p {font-size:14px; margin-top:4px}
+.lesson small {white-space:nowrap}
+.setup {padding:12px 18px 16px}
+.setup pre {padding:12px; border:var(--line); border-radius:5px; background:#0b1521; font-size:12px; white-space:pre-wrap; overflow-wrap:anywhere}
+.setup code {font-size:inherit}
+.setup .action {justify-content:center; margin:12px 0}
+#harness footer {flex-wrap:wrap; gap:10px}
+#harness footer a:hover {text-decoration:underline}
+#kit-help li a {display:inline; color:var(--blue); margin:0}
+#kit-help code {overflow-wrap:anywhere}
+@media(max-width:960px){#harness .exercise{grid-template-columns:minmax(0,1fr)}nav {overflow-x:auto}}
+@media(max-width:600px){
+  .lesson {padding:15px 12px; grid-template-columns:20px 1fr auto; gap:7px}
+  .lesson p {font-size:13px}
+  #harness footer div {display:flex; gap:6px; flex-wrap:wrap}
+  nav {gap:12px}
+}
+@media(max-width:380px){.brand span {display:none}}
+#workshop main{max-width:490px;margin:15vh auto;padding:24px}
+#workshop main h1{margin-top:26px}
+#workshop main p{margin:10px 0 24px}
+#workshop main>a:last-child{margin-left:8px;color:var(--blue)}
+#workshop iframe{position:fixed;inset:0;width:100%;height:100%;border:0}
+#harness .setup .action{margin-block:16px}

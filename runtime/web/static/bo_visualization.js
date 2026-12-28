@@ -55,7 +55,7 @@
   function acquisitionLabel(payload) {
     const name = String((payload.acquisition || {}).name || "");
     const key = name.toLowerCase().replace(/[_\s]/g, "");
-    return ({ expectedimprovement: "EI", logexpectedimprovement: "EI",
+    return ({ expectedimprovement: "EI", logexpectedimprovement: "EI", qei: "qEI",
       upperconfidencebound: "UCB", probabilityofimprovement: "PI",
       uncertaintysampling: "Uncertainty", exploitation: "Exploitation",
       exploration: "Exploration" })[key] || titleText(name) || "Acquisition";

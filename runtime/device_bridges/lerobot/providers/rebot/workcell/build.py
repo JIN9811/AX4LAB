@@ -147,3 +147,7 @@ print(json.dumps(manifest,indent=2))
 import prepare_live
 from prepare_grippers import prepare
 prepare()
+
+# Only the read-only Virtual Lab consumes the optional display cache.
+from build_display import refresh_display
+refresh_display(ROOT / "assets")

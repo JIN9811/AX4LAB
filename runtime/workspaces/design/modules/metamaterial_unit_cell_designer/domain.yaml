@@ -1,0 +1,27 @@
+schema: ax4lab.domain_package.v1
+id: metamaterial_unit_cell
+version: 1.0.0
+label: Metamaterial unit cell
+axes: {x: Width, y: Depth, z: Height}
+manufacturing:
+  process: FDM
+  inputs: [material, nozzle_diameter_mm, layer_height_mm, minimum_feature_size_mm, max_specimen_size_mm]
+analysis:
+  method: Compression between parallel platens
+  reference: Specimen envelope
+simulation:
+  loading_axis: z
+  planned_solvers: [voxel_elastic, virtual_compression]
+objectives:
+  - peak_force_n
+  - initial_stiffness_n_per_mm
+  - compressive_strength_mpa
+  - energy_absorption_mj
+  - energy_density_50pct_mj_per_m3
+  - specific_energy_absorption_j_per_g
+knowledge:
+  tags: [metamaterial, unit_cell, compression]
+  reference: metamaterial_geometry_catalog
+presentation:
+  specimen_label: Unit-cell specimen
+  loading_label: Through-height compression

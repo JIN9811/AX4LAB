@@ -46,7 +46,15 @@ def validate_boundary(snapshot, planning, run_id):
                   and _park(specimen) and not metadata.get("mtc_execution")
                   and not metadata.get("vision_operator_intervention")
                   and message.endswith("ValueError: Empty-bed completion not verified on the assigned printer."))
-    if last.get("ok") is not False or not (park_error or "printer completion wait timed out:" in message):
+    record = metadata.get("printer_wait_recovery") or {}
+    observed = (state.get("is_paused") and state["stage"] == "specimen"
+                and record.get("status") == "ready"
+                and record.get("reason") in {"printer_observation_lost", "server_restart"}
+                and record.get("run_id") == run_id and record.get("loop_id") == state.get("loop_count")
+                and record.get("specimen_id") == spec.get("specimen_id")
+                and record.get("device_assignment") == specimen.get("device_assignment")
+                and record.get("task_id") == str(((specimen.get("print_result") or {}).get("post_publish_status") or {}).get("task_id")))
+    if not observed and (last.get("ok") is not False or not (park_error or "printer completion wait timed out:" in message)):
         raise ValueError('Latest handoff did not fail at printer completion wait')
     if not spec.get('specimen_id') or specimen.get('specimen_id') != spec['specimen_id']:
         raise ValueError('Specimen identity mismatch')
@@ -65,12 +73,12 @@ def validate_boundary(snapshot, planning, run_id):
 
 def _transcript_folder(root, run_id, state, planning):
     run = run_directory(root, run_id)
-    if not _park(state["run_metadata"]["specimen_result"]):
+    if not _park(state["run_metadata"]["specimen_result"]) and Path(planning["transcript_path"]).resolve().parent == run:
         return run
     session = planning["planning_session_id"]
     origin = (state["run_metadata"].get("experimental_setup_source") or {}).get("session_id")
     if not session or session != origin or planning["state"]["run_id"] != run_id:
-        raise ValueError("Incorrect planning origin for this park")
+        raise ValueError("Incorrect planning origin for this print")
     folder = run_directory(root, session, exact_child=True)
     if json.loads((folder / "experimental_setup.json").read_text())["session_id"] != session:
         raise ValueError("Setup belongs to a different planning session")
@@ -276,11 +284,16 @@ async def resume_printer_wait(controller):
             fresh = await controller._read_specimen_printer_completion_status()
         except (KeyError, ValueError, OSError):
             return {'ok':False, 'status':'reconciliation_required', 'message':'Original printer unavailable or changed'}
+        if (controller._state is not state or state.run_metadata.get("printer_wait_recovery") is not record
+                or record["status"] != "ready" or controller._active_safety_sources()
+                or state.stop_requested or state.safe_stop_requested or state.emergency_stop_requested):
+            return {"ok": False, "status": "blocked", "message": "Printer wait changed during observation"}
         if (fresh.get('selected_printer') or {}).get('profile_id') != binding['printer_profile_id']:
             return {'ok':False, 'status':'reconciliation_required', 'message':'Wrong printer'}
         classified = controller._classify_specimen_printer_completion_status(fresh, started_seen=True,
             expected_job_names=controller._expected_specimen_printer_job_names(spec, specimen))
-        if str(classified.get('task_id')) != record['task_id'] or classified.get('status') not in {'running','complete'}:
+        if (str(classified.get('task_id')) != record['task_id'] or classified.get('job_matches_current') is False
+                or classified.get('status') not in {'running','complete'}):
             return {'ok':False,'status':'blocked','message':'Current printer job does not match saved execution','observed':classified}
         if _park(specimen) and not controller._existing_specimen_terminal(specimen, fresh):
             return {"ok": False, "status": "blocked", "message": "Original park completion not verified"}
@@ -291,6 +304,8 @@ async def resume_printer_wait(controller):
         async def continue_existing_job():
             try:
                 completion = await controller._await_specimen_printer_completion_before_vision(spec, specimen)
+                from app.device_recovery import retire
+                retire(controller)
                 if not completion or completion.get('task_id') != record['task_id']:
                     raise ValueError('Printer completion identity is not verified')
                 updated = controller._apply_printer_completion_wait_to_specimen(specimen, completion)

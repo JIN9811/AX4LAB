@@ -46,6 +46,16 @@
       content.append(el("p","No cycle records are available for this run."));
       return;
     }
+    const links = el("div",null,"study-links");
+    const report = el("a","Run report ↗"), archive = el("a","Reproduction ZIP ↓");
+    const path = "/api/review/" + encodeURIComponent(data.run_id) + "/";
+    report.href = path + "report";
+    report.target = "_blank";
+    report.rel = "noopener noreferrer";
+    archive.href = path + "reproduction.zip";
+    archive.download = "";
+    links.append(report,archive);
+    content.append(links);
     const context = [stamp(data.recorded_at), data.later_than_replay && "Recorded after the last replay point"];
     content.append(el("p",context.filter(Boolean).join(" · "),"result-note"));
     if (data.preview_cycle != null && data.cycle === data.preview_cycle) {

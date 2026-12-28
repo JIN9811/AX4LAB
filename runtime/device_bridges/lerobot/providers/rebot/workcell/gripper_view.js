@@ -1,7 +1,7 @@
 import * as T from 'three';
 
 // Geometry is shared by both arms; the cache is bounded by six catalog meshes.
-export async function attachGrippers({roots,visuals,colliders,home,pose,refresh}) {
+export async function attachGrippers({active=()=>!document.hidden,roots,visuals,colliders,home,pose,refresh}) {
  const arms=['left','right'].filter(a=>roots[a+'_arm']?.userData.visuals.length);
  if(!arms.length)return;
  const cache=new Map(),owned={},current={};
@@ -38,7 +38,7 @@ export async function attachGrippers({roots,visuals,colliders,home,pose,refresh}
   }
   if(changed)refresh();
  }
- async function tick(){if(stopped)return;try{if(!document.hidden)await sync();}catch(e){console.warn(e.message);}if(!stopped)timer=setTimeout(tick,document.hidden?10000:2000);}
+ async function tick(){if(stopped)return;try{if(active())await sync();}catch(e){console.warn(e.message);}if(!stopped)timer=setTimeout(tick,document.hidden?10000:2000);}
  addEventListener('pagehide',()=>{stopped=true;clearTimeout(timer);for(const arm of arms)remove(arm);for(const g of cache.values())g.dispose();cache.clear();for(const m of surfaces.values())m.dispose();wire.dispose();},{once:true});
  await sync();timer=setTimeout(tick,2000);
 }

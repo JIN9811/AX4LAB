@@ -29,6 +29,8 @@ documents:
   - system/runtime/gui/visual_structure.md
   - docs/tutorials/first_autonomous_run.en.md
   - docs/tutorials/first_autonomous_run.ko.md
+  - docs/tutorials/harness_workshop.en.md
+  - docs/tutorials/harness_workshop.ko.md
   - docs/tutorials/user_manual.en.md
   - docs/tutorials/user_manual.ko.md
   - docs/tutorials/device_workspace_3dp_usage.en.md

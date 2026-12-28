@@ -534,9 +534,8 @@ class PlanningSetup:
         if self._state.run_metadata.get("rs_preparation_restore") and not getattr(self, "_pending_rs_fabrication", None):
             compact["rs_preparation_review_required"] = True
         if pipeline := self._state.run_metadata.get("specimen_pipeline"):
-            compact["specimen_pipeline"] = {**pipeline, "items": [
-                {k: v for k, v in item.items() if k != "catalog_observation"}
-                for item in pipeline.get("items", [])]}
+            from app.workcell_timing import display_pipeline
+            compact["specimen_pipeline"] = display_pipeline(self._state, pipeline)
         from app.workcell_display import project as workcell_display
         if cell := workcell_display(self._state):
             compact["rs_workcell"] = cell

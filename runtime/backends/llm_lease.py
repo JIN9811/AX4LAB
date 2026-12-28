@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
+from time import monotonic
 from typing import AsyncIterator
 
 
@@ -12,6 +14,18 @@ GUARDIAN_PRIORITY = 0
 WORKFLOW_PRIORITY = 10
 OPERATOR_CHAT_PRIORITY = 20
 RECONCILIATION_PRIORITY = 30
+
+_scheduled = ContextVar("scheduled_inference", default=None)
+
+
+@contextmanager
+def scheduled_inference(record, *, background):
+    """Measure the current graph branch without changing other sessions."""
+    token = _scheduled.set((record, background))
+    try:
+        yield
+    finally:
+        _scheduled.reset(token)
 
 
 class LLMLeaseBusy(RuntimeError):
@@ -24,6 +38,7 @@ class _Waiter:
     priority: int
     owner: str
     exclusive: bool = False
+    conserve: bool = False
 
 
 class LLMLeaseCoordinator:
@@ -44,17 +59,30 @@ class LLMLeaseCoordinator:
     async def acquire(
         self, priority: int, owner: str, *, wait: bool = True, exclusive: bool = False,
     ) -> AsyncIterator[None]:
+        scope = _scheduled.get()
+        if scope and scope[1] and priority == WORKFLOW_PRIORITY and not exclusive:
+            # Optional planning cannot overtake the test in progress.
+            priority = WORKFLOW_PRIORITY + 1
+        start = monotonic()
         waiter = await self._enter(
             priority=int(priority), owner=str(owner or "anonymous"), wait=wait, exclusive=exclusive,
         )
+        granted = monotonic()
+        if scope:
+            scope[0]["calls"] += 1
+            scope[0]["lease_wait_s"] += granted - start
         try:
             yield
         finally:
+            if scope:
+                scope[0]["lease_held_s"] += monotonic() - granted
             await self._leave(waiter)
 
     def _has_capacity(self, waiter: _Waiter) -> bool:
         if waiter.exclusive:
             return not self._active
+        if waiter.conserve and any(item.conserve for item in self._active.values()):
+            return False
         return (len(self._active) < self._max_concurrency
                 and not any(item.exclusive for item in self._active.values()))
 
@@ -62,11 +90,15 @@ class LLMLeaseCoordinator:
         # A queued lifecycle operation drains existing inference before new
         # requests are admitted. Otherwise an ongoing stream could starve it.
         exclusive = [item for item in self._waiters if item.exclusive]
-        return min(exclusive or self._waiters, key=lambda item: (item.priority, item.ticket))
+        eligible = [w for w in self._waiters if self._has_capacity(w)]
+        return min(exclusive or eligible or self._waiters, key=lambda item: (item.priority, item.ticket))
 
     async def _enter(self, *, priority: int, owner: str, wait: bool, exclusive: bool) -> _Waiter:
         async with self._condition:
-            waiter = _Waiter(ticket=self._next_ticket, priority=priority, owner=owner, exclusive=exclusive)
+            scope = _scheduled.get()
+            conserve = bool(scope and scope[1] and scope[0].get("conserve") and priority > WORKFLOW_PRIORITY)
+            waiter = _Waiter(ticket=self._next_ticket, priority=priority, owner=owner,
+                             exclusive=exclusive, conserve=conserve)
             self._next_ticket += 1
             if not wait:
                 if not self._has_capacity(waiter) or self._waiters:

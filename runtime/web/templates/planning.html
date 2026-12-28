@@ -26,8 +26,8 @@ Modification guide:
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>{{ title }}</title>
     {% if replay %}
-    <script src="/static/run_review_artifacts.js?v=1"></script>
-    <script src="/static/run_outcomes.js?v=2"></script>
+    <script src="/static/run_review_artifacts.js?v=2"></script>
+    <script src="/static/run_outcomes.js?v=3"></script>
     <script src="/static/run_review.js?v=7"></script>
     {% endif %}
     <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
@@ -59,14 +59,23 @@ Modification guide:
     <link rel="stylesheet" href="/static/knowledge_panels.css?v=20260914-8" />
     {% if not replay %}
     <link rel="stylesheet" href="/static/experiment_devices.css?v=5" />
-    <link rel="stylesheet" href="/static/live_conversation.css?v=20261223-chat-only" />
-    <link rel="stylesheet" href="/static/live_frame.css?v=10" />
-    <link rel="stylesheet" href="/static/saved_runs.css?v=2" />
+    <link rel="stylesheet" href="/static/live_conversation.css?v=20261224-brief-2" />
+    <link rel="stylesheet" href="/static/live_frame.css?v=20261226-schedule-1" />
+    <link rel="stylesheet" href="/static/saved_runs.css?v=4" />
     <link rel="stylesheet" href="/static/research_setups.css?v=2" />
     {% endif %}
-    {% if replay %}<link rel="stylesheet" href="/static/run_review.css?v=4" />{% endif %}
-    <link rel="stylesheet" href="/static/live_cards.css?v=2" />
+    {% if replay %}<link rel="stylesheet" href="/static/run_review.css?v=5" />{% endif %}
+    <link rel="stylesheet" href="/static/live_cards.css?v=20261228-pose-1" />
     <link rel="stylesheet" href="/static/tool_evidence.css?v=1" />
+    {% if not replay %}
+    <link rel="stylesheet" href="/static/live_workbench.css?v=20261228-review-1" />
+    <link rel="stylesheet" href="/static/live_agent_content.css?v=20261224-workshop-1" />
+    <link rel="stylesheet" href="/static/live_analysis.css?v=20261228-inspect-2" />
+    <link rel="stylesheet" href="/static/live_view_panels.css?v=20261228-review-1" />
+    <link rel="stylesheet" href="/static/workcell_timing.css?v=20261228-2" />
+    <link rel="stylesheet" href="/static/live_workflow.css?v=20261228-inspect-2" />
+    <link rel="stylesheet" href="/static/live_activity.css?v=20261228-2" />
+    {% endif %}
   </head>
   <body class="planning-live-body{% if replay %} run-replay-mode{% endif %}">
     <div id="live-boot-cover" role="status" aria-label="Loading AX4LAB">
@@ -88,14 +97,14 @@ Modification guide:
     </dialog>
     {% else %}<script src="/static/live_fullscreen.js?v=1" defer></script>{% endif %}
     <noscript><style>#live-boot-cover { display:none; }</style></noscript>
-    <main class="planning-runtime-shell{% if not replay %} live-bottom-collapsed{% endif %}" aria-label="AX4LAB Live Runtime GUI"{% if not replay %} id="live-frame"{% endif %}>
+    <main class="{{ 'planning-runtime-shell' if replay else 'workbench live-bottom-collapsed' }}" aria-label="AX4LAB Live Runtime GUI"{% if not replay %} id="live-frame"{% endif %}>
+      {% if replay %}
       <header class="live-runtime-header panel">
         <div class="live-runtime-title">
-          <p class="eyebrow" title="AX4LAB Runtime / Live Orchestrator">AX4LAB{% if replay %} Runtime{% endif %}</p>
-          <h1 title="{{ 'Read-only recorded runtime' if replay else 'Live Runtime' }}"{% if replay %} class="replay-brand"{% endif %}>{{ 'REPLAY' if replay else 'LIVE' }}</h1>
+          <p class="eyebrow" title="AX4LAB Runtime / Live Orchestrator">AX4LAB Runtime</p>
+          <h1 title="Read-only recorded runtime" class="replay-brand">REPLAY</h1>
         </div>
         <div class="live-runtime-metrics mission-status-bar" aria-label="runtime summary">
-          {% if replay %}
           <section class="mission-status-cell mission-status-primary" data-label="Point" title="Recorded screen and cycle">
             <select id="replay-point-select" aria-label="Replay point"><option>Not recorded</option></select>
             <span id="planning-state-dot" class="status-dot idle"></span>
@@ -123,80 +132,14 @@ Modification guide:
             <span id="live-resource-chip" hidden></span>
             <span id="live-token-chip" hidden></span>
           </section>
-          {% else %}
-          <div class="frame-identity">
-            <button type="button" id="live-experiment" popovertarget="live-run-details">
-              <span id="live-experiment-name">Loading experiment…</span>
-              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                <path d="m4 6 4 4 4-4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
-              </svg>
-            </button>
-            <span id="live-mode" title="Run mode">—</span>
-            <span id="planning-chat-status" class="badge idle">Ready</span>
-          </div>
-          <div class="frame-cycle">
-            <span id="planning-cycle-label">Cycle —</span>
-            <progress id="live-cycle-meter" aria-label="Current cycle in series" hidden></progress>
-          </div>
-          <div class="frame-instruments">
-            <div class="frame-time">
-              <svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
-                <circle cx="10" cy="10" r="8"/><path d="M10 5v5l3 2" stroke-linecap="round" stroke-linejoin="round"/>
-              </svg>
-              <span id="live-runtime-clock" title="Elapsed since experiment execution approval">--:--</span>
-            </div>
-            <span id="live-resource-chip">GPU — / RAM —</span>
-          </div>
-          <div class="frame-connection">
-            <span id="live-connection" role="status">Connecting</span>
-            <span id="live-fault-chip" class="runtime-chip idle">Unknown</span>
-          </div>
-          <section id="live-run-details" popover aria-label="Experiment details">
-            <h2>Experiment details</h2>
-            <p id="live-experiment-goal"></p>
-            <p id="live-applied-graph" hidden></p>
-            <p id="live-queue" hidden></p>
-            <button type="button" id="live-header-review" class="btn" hidden aria-haspopup="dialog">Review plan</button>
-            <button type="button" class="btn" data-open-research-setups aria-haspopup="dialog">Experiment setups</button>
-            <button type="button" class="btn" data-open-saved-runs aria-haspopup="dialog">Saved runs</button>
-            <a id="live-virtual-lab-link" class="btn" href="/static/virtual-lab.html#progress" target="_blank" rel="noopener">Virtual Lab ↗</a>
-            <div id="live-mobile-metrics"></div>
-            <dl>
-              <dt>Run ID</dt><dd id="live-run-id">—</dd>
-              <dt>Run</dt><dd><span id="planning-state-dot" class="status-dot idle"></span> <span id="planning-run-detail">No active run</span></dd>
-              <dt>Stage</dt><dd id="planning-stage-label">—</dd>
-              <dt>Agent</dt><dd id="live-active-agent-chip">—</dd>
-              <dt>Event stream</dt><dd id="live-stream-chip">Connecting</dd>
-              <dt>State sync</dt><dd id="live-sync-chip">Waiting</dd>
-              <dt>LLM usage</dt><dd id="live-token-chip">—</dd>
-            </dl>
-          </section>
-          {% endif %}
-          <section class="mission-status-cell mission-status-stop" data-label="CONTROL" title="Emergency runtime control">
-            <button id="btn-live-safe-stop" class="btn danger" title="Emergency Stop: force terminate the active runtime" aria-label="Emergency Stop">E-STOP</button>
-            <div id="live-emergency-recovery" class="live-emergency-recovery" hidden aria-label="Emergency stop recovery controls">
-              <button id="btn-live-emergency-resume" class="btn live-emergency-resume" hidden disabled title="Resume from E-STOP latch">Resume</button>
-              <button id="btn-live-emergency-reset" class="btn live-emergency-reset" hidden disabled title="Reset runtime state to fresh-server defaults">Reset</button>
-              <div id="live-plc-emergency-guidance" class="live-plc-emergency-guidance" role="status" aria-live="polite" hidden>
-                <span>PB1 short: Resume</span>
-                <span>PB1 long: Reset</span>
-              </div>
-            </div>
-          </section>
+          {% include 'live_stop.html' %}
         </div>
       </header>
 
-      <aside class="live-agent-binder panel" aria-label="agent binder">
-        {% if not replay %}
-        <button type="button" id="live-tab-chat" aria-controls="live-chat-page" aria-pressed="false" hidden>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14a5 5 0 0 1-5 5H9l-6 3V9a5 5 0 0 1 5-5h7a5 5 0 0 1 5 5zM8 10h7m-7 4h4"/></svg>
-          Chat<span id="live-orc-alert" hidden></span>
-        </button>
-        {% endif %}
+      <aside id="live-navigation" class="live-agent-binder panel" aria-label="agent binder">
         <div id="live-agent-binder-list" class="binder-list"></div>
       </aside>
 
-      {% if not replay %}<div id="live-orc-page">{% endif %}
       <section class="live-center-panel panel" aria-label="agent report and trace panel">
         <div class="panel-title-row live-panel-title-row">
           <div class="live-view-heading">
@@ -209,6 +152,7 @@ Modification guide:
             <button class="btn live-view-tab" data-live-view="graph" title="Graph view (Alt+Shift+G)" aria-label="Graph view" aria-keyshortcuts="Alt+Shift+G"><span class="live-tab-icon" aria-hidden="true">G</span><span class="live-tab-label">Graph</span></button>
             <button class="btn live-view-tab" data-live-view="artifacts" title="Artifacts view (Alt+Shift+A)" aria-label="Artifacts view" aria-keyshortcuts="Alt+Shift+A"><span class="live-tab-icon" aria-hidden="true">A</span><span class="live-tab-label">Artifacts</span></button>
             <button class="btn live-view-tab" data-live-view="timeline" title="Timeline view (Alt+Shift+T)" aria-label="Timeline view" aria-keyshortcuts="Alt+Shift+T"><span class="live-tab-icon" aria-hidden="true">T</span><span class="live-tab-label">Timeline</span></button>
+
           </div>
           <div id="live-report-toolbar" class="live-report-toolbar" aria-label="report actions"></div>
         </div>
@@ -219,7 +163,6 @@ Modification guide:
         <div id="live-graph-panel" class="live-center-view">
           <section id="live-route-planning" aria-labelledby="live-route-planning-heading">
             <header><h3 id="live-route-planning-heading">Experimental route planning</h3><small data-route-phase></small></header>
-            {% if not replay %}<div id="orc-graph-slot"></div>{% endif %}
             <div data-route-trace></div>
             <div data-route-map><p class="erp-note">Waiting for the planning session.</p></div>
           </section>
@@ -228,29 +171,21 @@ Modification guide:
         <div id="live-artifact-panel" class="live-center-view"></div>
         <div id="live-timeline-detail-panel" class="live-center-view"></div>
       </section>
-      {% if not replay %}
-      </div>
-      <section id="live-chat-page" lang="en" aria-labelledby="live-tab-chat" hidden>
+      {% else %}
+      {% include 'live_workbench.html' %}
+      <aside id="live-chat-page" lang="en" aria-labelledby="live-tab-chat" hidden>
         <div class="conversation-bar">
-          <div class="conversation-modes" role="group" aria-label="Conversation mode">
-            <button type="button" data-conversation-mode="chat" aria-pressed="true">Chat</button>
-            <button type="button" data-conversation-mode="orc" aria-pressed="false">ORC</button>
-            <button type="button" data-conversation-mode="system" aria-pressed="false">System</button>
+          <div class="conversation-modes" role="group" aria-label="Conversation views">
+            <button type="button" data-projection="chat" aria-controls="conversation-chat-log" aria-pressed="true">Chat</button>
+            <button type="button" data-projection="harness" aria-controls="conversation-harness" aria-pressed="false">Harness</button>
+            <button type="button" data-projection="evidence" aria-controls="conversation-evidence" aria-pressed="false">Evidence</button>
           </div>
-          <button type="button" id="conversation-brief" aria-controls="orc-workspace" aria-expanded="false">Research brief</button>
-          <button type="button" id="conversation-history" disabled aria-label="Conversation history" aria-haspopup="dialog">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2 7M3 4v7h6M12 7v5l4 2"/></svg>
-            <span>History</span><small id="thread-state" role="status"></small>
+          <button type="button" id="conversation-expand" aria-label="Expand chat" title="Expand chat" aria-pressed="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h6v6M21 3l-7 7M9 21H3v-6m0 6 7-7"/></svg>
           </button>
-          <button type="button" id="open-research-setups" data-open-research-setups aria-label="Experiment setups" title="Experiment setups" aria-haspopup="dialog">
-            <svg width="17" height="17" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.7" fill="none" aria-hidden="true"><path d="M3 6h5m4 0h9M3 12h11m4 0h3M3 18h5m4 0h9" stroke-linecap="round"/><circle cx="10" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="10" cy="18" r="2"/></svg>
-            <span>Setups</span>
+          <button type="button" id="conversation-hide" aria-label="Close chat" title="Close chat">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
           </button>
-          <button type="button" id="open-saved-runs" data-open-saved-runs aria-label="Saved runs" title="Saved runs" aria-haspopup="dialog">
-            <svg width="17" height="17" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.7" fill="none" aria-hidden="true"><path d="M3 7h18v13H3zM2 3h20v4H2zM9 11h6" stroke-linejoin="round" stroke-linecap="round"/></svg>
-            <span>Saved runs</span>
-          </button>
-          <span id="conversation-destination"></span>
         </div>
         <dialog id="thread-dialog" aria-labelledby="thread-title">
           <header><strong id="thread-title">Chat history</strong><button type="button" id="thread-close">Close</button></header>
@@ -261,48 +196,144 @@ Modification guide:
         </dialog>
         <div id="conversation-body">
           <div id="conversation-chat-log" class="conversation-log" role="log" aria-label="Chat"></div>
-          <div id="conversation-system-log" class="conversation-log" role="log" aria-label="System" hidden></div>
+          <section id="conversation-harness" class="conversation-log" aria-label="Agent activity" hidden>
+            <button type="button" class="activity-back" hidden>All requests</button>
+            <details id="agent-evaluation" class="activity-group">
+              <summary><span data-title-icon="analysis"></span>Agent evaluation</summary>
+              <div class="eval-controls">
+                <select aria-label="Evaluation run"></select>
+                <select aria-label="Evaluation cycle"><option value="">All cycles</option></select>
+                <button type="button" class="thread-link">Refresh</button>
+              </div>
+              <div class="eval-results" aria-live="polite"></div>
+            </details>
+            <section id="run-work" class="thread-section" hidden>
+              <h3><span data-title-icon="execution"></span>Run activity</h3>
+              <div id="run-work-tree"></div>
+            </section>
+            <section class="thread-section" data-request-list>
+              <h3><span data-title-icon="route"></span>Requests <span id="thread-count"></span></h3>
+              <div id="turn-activity"></div>
+              <p class="thread-idle">Ask a question or select a cycle to see who handled it and which tools ran.</p>
+            </section>
+            <details id="agent-access" class="activity-group">
+              <summary><span data-title-icon="verification"></span>Roles &amp; tools</summary>
+              <div id="thread-access"></div>
+            </details>
+            <details id="model-routing" class="activity-group">
+              <summary><span data-title-icon="route"></span>Model routing</summary>
+              <div id="thread-routes"></div>
+            </details>
+            <details id="runtime-transcript"><summary><span data-title-icon="response"></span>Runtime transcript</summary></details>
+            <button class="thread-link" id="thread-tools" type="button">MCP tool catalog</button>
+          </section>
+          <section id="conversation-evidence" class="conversation-log" aria-label="Evidence and receipts" hidden>
+            <button type="button" class="activity-back" hidden>All evidence</button>
+            <section class="thread-section" data-request-list>
+              <h3><span data-title-icon="verification"></span>Evidence <span id="receipt-count"></span></h3>
+              <div id="turn-sources"></div>
+              <p class="thread-idle">Measurements, sources and receipts appear here when a request returns them.</p>
+            </section>
+            <details id="research-report" class="activity-group">
+              <summary><span data-title-icon="artifacts"></span>Research report</summary>
+              <div class="review-target">
+                <label>Run<select id="research-run" disabled></select></label>
+                <div class="research-actions" hidden>
+                  <a target="_blank" rel="noopener noreferrer">Open report ↗</a>
+                  <a download>Reproduction ZIP ↓</a>
+                </div>
+                <small role="status"></small>
+              </div>
+            </details>
+            <details id="review-cycle" class="activity-group">
+              <summary><span data-title-icon="metrics"></span>Review a saved cycle</summary>
+              <div class="review-target">
+                <label>Run<select id="activity-run"></select></label>
+                <label>Cycle<select id="activity-cycle"></select></label>
+                <button type="button" id="ask-cycle" disabled>Ask in Chat</button>
+                <small role="status"></small>
+              </div>
+            </details>
+            <section class="thread-section">
+              <h3><span data-title-icon="artifacts"></span>Run files <span id="thread-file-count"></span></h3>
+              <div id="thread-files"></div>
+              <button class="thread-link" type="button" id="thread-artifacts">Browse artifacts</button>
+            </section>
+            <details id="runtime-setup"><summary><span data-title-icon="design_space"></span>Experimental setup</summary></details>
+          </section>
           <div class="conversation-controls">
+            <div class="activity-progress">
+              <div id="thread-progress" aria-live="polite" hidden></div>
+              <button id="conversation-cancel" type="button" hidden>Cancel response</button>
+            </div>
+            <div id="conversation-reconnect" role="status" hidden></div>
             <div id="conversation-feedback" class="conversation-feedback" role="status"></div>
+            <div class="conversation-shortcuts">
+              <button type="button" id="conversation-brief" aria-controls="orc-workspace" aria-expanded="false">Research brief</button>
+              <button type="button" id="conversation-history" disabled aria-label="Conversation history" aria-haspopup="dialog">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2 7M3 4v7h6M12 7v5l4 2"/></svg>
+                <span>History</span><small id="thread-state" role="status"></small>
+              </button>
+              <button type="button" id="open-research-setups" data-open-research-setups aria-label="Experiment setups" title="Experiment setups" aria-haspopup="dialog">
+                <svg width="17" height="17" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.7" fill="none" aria-hidden="true"><path d="M3 6h5m4 0h9M3 12h11m4 0h3M3 18h5m4 0h9" stroke-linecap="round"/><circle cx="10" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="10" cy="18" r="2"/></svg>
+                <span>Setups</span>
+              </button>
+              <button type="button" id="open-saved-runs" data-open-saved-runs aria-label="Saved runs" title="Saved runs" aria-haspopup="dialog">
+                <svg width="17" height="17" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.7" fill="none" aria-hidden="true"><path d="M3 7h18v13H3zM2 3h20v4H2zM9 11h6" stroke-linejoin="round" stroke-linecap="round"/></svg>
+                <span>Saved runs</span>
+              </button>
+            </div>
             <form id="conversation-compose" class="conversation-compose">
-              <textarea id="conversation-text" rows="1" aria-label="Message" maxlength="2000" placeholder="Message AX4LAB…" dir="auto"></textarea>
+              <div id="conversation-operation" hidden>
+                <code></code>
+                <button type="button" aria-label="Cancel tool and restore draft">Remove tool</button>
+              </div>
+              <div id="conversation-runtime-tools" hidden></div>
+              <textarea id="conversation-text" rows="2" aria-label="Message" maxlength="2000" placeholder="Ask about this run…" dir="auto"></textarea>
               <div class="conversation-tools">
-                <input id="conversation-chat-file" type="file" hidden disabled aria-label="Attach a chat file">
-                <button id="conversation-chat-file-pick" type="button" disabled aria-label="Add a file">
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+                <button type="button" id="conversation-options-toggle" aria-controls="conversation-options" aria-expanded="false">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6v5H9zM3 16h6v5H3zM15 16h6v5h-6zM12 8v4M6 16v-4h12v4"/></svg>
+                  <span>Tools</span>
                 </button>
-                <span id="conversation-chat-file-status" class="composer-sr-only"></span>
-                <span id="conversation-system-icon" class="conversation-icon" aria-hidden="true" hidden>
-                  <svg viewBox="0 0 24 24"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></svg>
-                </span>
-                <span id="conversation-scope"></span>
-                <select id="conversation-source" aria-label="Chat tool for this message">
-                  <option value="">Auto</option>
-                  <optgroup label="Public search · sends terms">
-                    <option value="web">Web</option>
-                    <option value="papers">Papers</option>
-                    <option value="doi">Check DOI</option>
-                    <option value="read_paper">arXiv ID</option>
-                  </optgroup>
-                  <optgroup label="AX4LAB">
-                    <option value="wiki">Wiki</option>
-                    <option value="workspace">Workspaces</option>
-                  </optgroup>
-                  <optgroup label="Local records" data-local>
-                    <option value="manuals">Manuals</option>
-                    <option value="run">Current run</option>
-                    <option value="runs">Saved runs</option>
-                    <option value="agents">Agents</option>
-                    <option value="issues">Issues</option>
-                    <option value="telemetry">Telemetry</option>
-                    <option value="artifacts">Artifacts</option>
-                  </optgroup>
-                  <optgroup label="Draft only">
-                    <option value="system">To System</option>
-                    <option value="orc">To ORC</option>
-                  </optgroup>
+                <div id="conversation-options" hidden>
+                  <button type="button" id="conversation-catalog" aria-haspopup="dialog">Tool catalog</button>
+                  <input id="conversation-chat-file" type="file" hidden disabled aria-label="Attach a chat file">
+                  <button id="conversation-chat-file-pick" type="button" disabled aria-label="Add a file">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+                    Attach file
+                  </button>
+                  <span id="conversation-chat-file-status" class="composer-sr-only"></span>
+                  <select id="conversation-source" aria-label="Chat tool for this message">
+                    <option value="">Search sources</option>
+                    <optgroup label="Public search · sends terms">
+                      <option value="web">Web</option>
+                      <option value="papers">Papers</option>
+                      <option value="doi">Check DOI</option>
+                      <option value="read_paper">arXiv ID</option>
+                    </optgroup>
+                    <optgroup label="AX4LAB">
+                      <option value="wiki">Wiki</option>
+                      <option value="workspace">Workspaces</option>
+                    </optgroup>
+                    <optgroup label="Local records" data-local>
+                      <option value="manuals">Manuals</option>
+                      <option value="run">Current run</option>
+                      <option value="runs">Saved runs</option>
+                      <option value="agents">Agents</option>
+                      <option value="issues">Issues</option>
+                      <option value="telemetry">Telemetry</option>
+                      <option value="artifacts">Artifacts</option>
+                    </optgroup>
+                  </select>
+                  <button id="conversation-memory" type="button" aria-haspopup="dialog" disabled>Memory · Off</button>
+                  <span id="conversation-destination"></span>
+                </div>
+                <select id="conversation-target" aria-label="Message target">
+                  <option value="chat">Auto</option>
+                  <option value="orc">Planning</option>
+                  <option value="system">System</option>
                 </select>
-                <button id="conversation-memory" type="button" aria-haspopup="dialog" disabled>Memory · Off</button>
+                <span id="conversation-scope"></span>
                 <button id="conversation-send" type="submit" aria-label="Send" title="Send (Enter)" disabled>
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6"/></svg>
                 </button>
@@ -324,7 +355,7 @@ Modification guide:
           <div id="chat-memory-status" role="status"></div>
           <ul id="chat-memory-list"></ul>
         </dialog>
-      </section>
+      </aside>
       {% endif %}
 
       {% if not replay %}<div id="conversation-runtime" lang="en">{% endif %}
@@ -450,7 +481,7 @@ Modification guide:
       {% if not replay %}</div>{% endif %}
       <button id="btn-live-chat-restore" class="btn live-chat-restore" type="button" title="Show runtime chat" aria-label="Show runtime chat" aria-expanded="false" hidden>CHAT</button>
 
-      <footer class="live-runtime-bottom panel runtime-dock" aria-label="runtime timeline and device state">
+      <footer class="{{ 'live-runtime-bottom panel runtime-dock' if replay else 'wb-events runtime-dock' }}" aria-label="runtime timeline and device state">
         <div id="live-mission-progress-slim" class="live-mission-progress-slim" aria-label="mission progress summary">Mission progress loading</div>
         {% set dock_action = 'Collapse' if replay else 'Expand' %}
         <button id="btn-live-bottom-collapse" class="btn live-bottom-collapse" type="button" title="{{ dock_action }} Events and Device Bridges" aria-label="{{ dock_action }} Events and Device Bridges" aria-expanded="{{ 'true' if replay else 'false' }}">{{ 'Hide Dock' if replay else 'Show Dock' }}</button>
@@ -494,8 +525,14 @@ Modification guide:
             <div><dt>Alt+Shift+D/N</dt><dd>Dry run / Node test</dd></div>
             <div><dt>Alt+Shift+P/O</dt><dd>Pause / Resume</dd></div>
             <div><dt>Alt+Shift+X</dt><dd>Safe Stop</dd></div>
+            {% if not replay %}
+            <div><dt>Enter</dt><dd>Send chat</dd></div>
+            <div><dt>Shift+Enter</dt><dd>New line</dd></div>
+            <div><dt>Ctrl+Enter</dt><dd>Run selected tool</dd></div>
+            {% else %}
             <div><dt>Ctrl+Enter</dt><dd>Send chat</dd></div>
             <div><dt>Enter</dt><dd>New line</dd></div>
+            {% endif %}
           </dl>
         </div>
       </div>
@@ -541,6 +578,11 @@ Modification guide:
         </button>
       </header>
       <div class="sr-body">
+        <section id="sr-recovery" hidden aria-label="Device recovery">
+          <div class="sr-title"><strong>Device recovery</strong><span id="sr-watch"></span></div>
+          <p id="sr-owner"></p>
+          <dl id="sr-observations"></dl>
+        </section>
         <p id="sr-intro">Choose a saved checkpoint. Restoring keeps equipment stopped.</p>
         <label id="sr-selector" hidden>Run<select id="sr-list"></select></label>
         <article id="sr-card" hidden>
@@ -572,7 +614,7 @@ Modification guide:
         <button type="button" id="sr-action" hidden></button>
       </footer>
     </dialog>
-    <script src="/static/saved_runs.js?v=5" defer></script>
+    <script src="/static/saved_runs.js?v=8" defer></script>
     <script src="/static/research_setups.js?v=2" defer></script>
     {% endif %}
 
@@ -580,26 +622,31 @@ Modification guide:
     <script src="/static/runtime_cycle.js?v=20260919-cycle-identity-1"></script>
     <script src="/static/printer_video_visibility.js?v=20260923-reconnect-1"></script>
     <script src="/static/vendor/echarts.min.js?v=5.6.0"></script>
-    {% if not replay %}<script src="/static/omx_telemetry_viewer.bundle.js?v=20260924-contact-hold-1" defer></script>{% endif %}
+    {% if not replay %}<script src="/static/omx_telemetry_viewer.bundle.js?v=20261228-pose-3" defer></script>{% endif %}
+    {% if not replay %}<script src="/static/live_robot_monitor.js?v=20261228-pose-1" defer></script>{% endif %}
     <script src="/static/lhs_design_visualization.js?v=20261222-observations"></script>
     <link rel="stylesheet" href="/static/bo_posterior_surface.css?v=20260917-1">
     <script src="/static/bo_posterior_surface.js?v=20260919-history-2"></script>
     <script src="/static/bo_visualization.js?v=20261222-observations"></script>
     <script src="/static/equipment_agentic_task_model.js?v=20260903-passive-vision-1"></script>
-    <script src="/static/live_cards.js?v=20261223-staged-pickup" defer></script>
+    <script src="/static/live_cards.js?v=20261228-current-1" defer></script>
+    <script src="/static/live_card_inspector.js?v=20261228-review-1" defer></script>
     <script src="/static/tool_evidence.js?v=20261223-tool-history" defer></script>
     <script src="/static/live_presentation.js?v=3" defer></script>
     <script src="/static/experimental_setup.js?v=20261222-research-draft" defer></script>
     <script src="/static/knowledge_workspace.js?v=20260913-wiki-memory-1" defer></script>
     <script src="/static/knowledge_live.js?v=20260913-wiki-memory-1" defer></script>
-    <script src="/static/knowledge_panels.js?v=20260914-7" defer></script>
-    <script src="/static/agent_module_host.js?v=20260914-loading-1" data-asset-revision="20261213-canvas" defer></script>
+    <script src="/static/knowledge_panels.js?v=20261224-workbench" defer></script>
+    <script src="/static/agent_module_host.js?v=20260914-loading-1" data-asset-revision="20261228-pose-1" defer></script>
     <script src="/static/artifact_catalog.js?v=20261213-output-1" defer></script>
-    <script src="/static/artifact_explorer.js?v=20261213-output-1" defer></script>
+    <script src="/static/artifact_explorer.js?v=20261224-workshop-1" defer></script>
     <script src="/static/loop_chat_history.js?v=20260919-loop-history-1" defer></script>
     <script src="/static/live_chat_attachment.js?v=20261212-compose" defer></script>
     {% if not replay %}
-    <script src="/static/live_frame.js?v=4" defer></script>
+    <script src="/static/live_frame.js?v=20261224-workbench" defer></script>
+    <script src="/static/workcell_timing.js?v=20261228-3" defer></script>
+    <script src="/static/live_view_panels.js?v=20261228-review-1" defer></script>
+    <script src="/static/live_workflow.js?v=20261228-inspect-2" defer></script>
     <details id="orc-workspace" hidden>
       <summary><span>Research brief</span><small data-brief-summary></small></summary>
       <section id="orc-inline-route" aria-label="Route preview" hidden></section>
@@ -658,14 +705,17 @@ Modification guide:
     </details>
     <script src="/static/vendor/katex-0.19.1.min.js" defer></script>
     <script src="/static/live_math.js?v=1" defer></script>
-    <script src="/static/live_threads.js?v=20261215-handling" defer></script>
+    <script src="/static/live_threads.js?v=20261224-workbench" defer></script>
+    <script src="/static/agent_evaluation.js?v=20261228-1" defer></script>
+    <script src="/static/live_activity.js?v=20261228-2" defer></script>
+    <script src="/static/live_turns.js?v=20261226-4" defer></script>
     <script src="/static/experiment_recipes.js?v=1" defer></script>
-    <script src="/static/route_review.js?v=20261215-experiments" defer></script>
-    <script src="/static/experiment_devices.js?v=5" defer></script>
-    <script src="/static/live_conversation.js?v=20261223-chat-only" defer></script>
+    <script src="/static/route_review.js?v=20261224-brief-2" defer></script>
+    <script src="/static/experiment_devices.js?v=7" defer></script>
+    <script src="/static/live_conversation.js?v=20261226-4" defer></script>
     {% endif %}
     <script src="/static/experimental_route_planning.js?v=20261223-ui-en" defer></script>
-    <script src="/static/planning.js?v=20261223-current-design" defer></script>
+    <script src="/static/planning.js?v=20261228-review-2" defer></script>
     {% if virtual_review_enabled and not replay %}<script src="/static/offline_airless.js" defer></script>{% endif %}
   </body>
 </html>

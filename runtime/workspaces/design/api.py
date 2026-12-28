@@ -138,6 +138,14 @@ def create_router(service, templates=None, *, select_sea_proposal=None):
             raise HTTPException(404)
         return templates.TemplateResponse(request=request, name='design.html', context={})
 
+    @router.get('/api/design/domains')
+    def domains():
+        return call(lambda s:s.domains())
+
+    @router.get('/api/design/modules/{module_id}/domain')
+    def domain(module_id: str):
+        return call(lambda s:s.domain(module_id))
+
     @router.get('/api/design/modules')
     def modules():
         return call(lambda s: {'modules':s.modules(), 'errors':s.catalog.errors})

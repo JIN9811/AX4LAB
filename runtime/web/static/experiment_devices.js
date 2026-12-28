@@ -218,6 +218,9 @@
       pending = request(base + '/capabilities').catch(() => null).then(info => {
         if (key !== generation) return;
         const next = info?.executor === 'saved_mtc' ? {summary:summary(info), inventory:info.inventory,
+          robot:info.robot, scaleConnected:info.scale_connected, removal:info.clearance?.task?.task_id,
+          utm:info.roles.utm?.options?.find(p=>p.profile_id===info.roles.utm.selected)?.label,
+          review:info.workcell?.reasons,
           printers:info.roles.printer.options, candidates:info.transfer?.candidates || [],
           clearance:info.clearance?.task?.revision} : null;
         const changed = JSON.stringify(next) !== JSON.stringify(cache);

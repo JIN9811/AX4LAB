@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 
 
 def _map(value):
@@ -16,9 +17,74 @@ def _identity(row, rid, loop, sid):
     )
 
 
+@lru_cache(maxsize=1)
+def _registry():
+    from workspaces.design.domains import DomainRegistry
+
+    return DomainRegistry()
+
+
+def design_domain(spec):
+    """Read the active representation's public display fields. Never call a provider."""
+    domain = _registry().for_spec(spec)
+    if not domain:
+        # A registered geometry can predate the optional domain manifest.
+        from workspaces.design.catalog import parameter_schema
+
+        request = _map(spec.get("geometry_request"))
+        key = request.get("module_id"), request.get("geometry_id")
+        record = _registry().catalog.geometries.get(key)
+        if not record or record["version"] != request.get("provider_version"):
+            return {}
+        descriptor = record["descriptor"]
+        mode = request.get("representation", descriptor["default_representation"])
+        if mode not in descriptor["representations"]:
+            return {}
+        fields, _ = parameter_schema(descriptor, mode)
+        domain = {"geometry_label": descriptor["label"], "representation": mode, "variables": fields}
+    display = {key: domain[key] for key in (
+        "id", "label", "module_id", "geometry_id", "geometry_label", "representation", "representation_label",
+        "axes", "units", "objectives",
+    ) if key in domain}
+    display["variables"] = [
+        {key: field[key] for key in ("key", "label", "type", "unit", "length", "options") if key in field}
+        for field in domain["variables"]
+    ]
+    display["loading_axis"] = _map(domain.get("simulation")).get("loading_axis")
+    display["loading_label"] = _map(domain.get("presentation")).get("loading_label")
+    display["specimen_label"] = _map(domain.get("presentation")).get("specimen_label")
+    return display
+
+
+@lru_cache(maxsize=1)
+def _anonymous_schemas():
+    """Older campaign points can omit geometry identity. Match fields without guessing a family."""
+    from workspaces.design.catalog import parameter_schema
+
+    schemas = set()
+    for record in _registry().catalog.geometries.values():
+        descriptor = record["descriptor"]
+        for mode in descriptor["representations"]:
+            fields, _ = parameter_schema(descriptor, mode)
+            keys = tuple(f["key"] for f in fields if f["type"] in ("number", "integer")
+                         and descriptor.get("parameter_roles", {}).get(f["key"], "design") == "design")
+            if keys:
+                schemas.add(keys)
+    return sorted(schemas, key=lambda keys: (-len(keys), keys))
+
+
 def _coordinates(spec):
-    return {k: spec[k] for k in ("cell_size_mm", "wall_thickness_mm")
-            if type(spec.get(k)) in (float, int) and 0 < spec[k] < 1e6}
+    domain = design_domain(spec)
+    request = _map(spec.get("geometry_request", spec))
+    values = _map(request.get("parameters", request.get("geometry_parameters", request)))
+    keys = [field["key"] for field in domain.get("variables", [])
+            if field["type"] in ("number", "integer")]
+    def numeric(key):
+        return type(values.get(key)) in (float, int) and abs(values[key]) <= 1e30
+
+    if not domain and not any(k in spec for k in ("geometry_request", "geometry_type", "geometry_id")):
+        keys = next((group for group in _anonymous_schemas() if all(map(numeric, group))), ())
+    return {key: values[key] for key in keys if numeric(key)}
 
 
 def campaign_preview(manifest, result, rid, loop, sid, relative):
@@ -27,6 +93,7 @@ def campaign_preview(manifest, result, rid, loop, sid, relative):
     spec = _map(result.get("experiment_spec"))
     enrolled = _map(card.get("experiment_spec"))
     cid = spec.get("candidate_id")
+    coordinates = _coordinates(spec)
     if not (
         manifest.get("status") == "completed" and manifest.get("agent") == "design_agent"
         and card.get("schema") == "design_candidate.v1" and card.get("status") == "ready"
@@ -40,10 +107,10 @@ def campaign_preview(manifest, result, rid, loop, sid, relative):
         and spec["candidate_fingerprint"] == card.get("candidate_fingerprint") == enrolled.get("candidate_fingerprint")
         and re.fullmatch("[a-f0-9]{64}", str(spec.get("candidate_receipt_sha256")))
         and spec["candidate_receipt_sha256"] == enrolled.get("candidate_receipt_sha256")
-        and _coordinates(spec) == _coordinates(enrolled)
+        and coordinates == _coordinates(enrolled)
     ):
         return {}
-    facts = {"parameters": _coordinates(spec)}
+    facts = {"parameters": coordinates}
     artifacts = manifest.get("artifacts")
     shots = [a for a in artifacts if _map(a).get("key") == "result.viewer_capture_path"] if isinstance(artifacts, list) else []
     if len(shots) != 1:
@@ -162,7 +229,7 @@ def campaign_observation(data, rid, loop, sid, experiment, digest):
         and point.get("fidelity") == "synthetic"
         and digest and _map(point.get("source")).get("sha256") == digest
         and type(point.get("objective_score")) in (float, int) and abs(point["objective_score"]) < 1e30
-        and len(coords) == 2
+        and coords
         and all(isinstance(point.get(k), str) and 0 < len(point[k]) <= 96 for k in ("metric_name", "unit"))
     ):
         return {}

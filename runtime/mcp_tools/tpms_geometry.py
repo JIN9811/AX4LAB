@@ -665,6 +665,7 @@ def write_smooth_gyroid_stl(
     tpms_thickness: Any = None,
     resolution: Any = None,
     design_contract: bool = False,
+    _inspection=None,
 ) -> dict[str, Any] | None:
     """Write a smooth Gyroid, preserving the historical defaults for direct calls.
 
@@ -805,10 +806,10 @@ def write_smooth_gyroid_stl(
                         grid_vertices, mesh.vertices)
     mesh.vertices = vertices.astype(np.float32).astype(np.float64)
     del vertices, grid_vertices
-    from mcp_tools.mesh_quality import compact_crop_planes, conform_crop_edges, nondegenerate_mask
+    from mcp_tools.mesh_quality import compact_crop_planes, conform_crop_edges, nondegenerate_mask, unique_face_mask
     mesh.merge_vertices()
     mesh.update_faces(nondegenerate_mask(mesh))
-    mesh.update_faces(mesh.unique_faces())
+    mesh.update_faces(unique_face_mask(mesh))
     mesh.remove_unreferenced_vertices()
     removed_planar_triangles = compact_crop_planes(mesh)
     conformed_edges = conform_crop_edges(mesh) if design_contract else 0
@@ -821,7 +822,7 @@ def write_smooth_gyroid_stl(
     if design_contract:
         # Faces were cleaned at STL precision before export. Inspect without
         # changing these bytes; the engine archives them before any removal.
-        checked = inspect_stl(stl_path, size)
+        checked = (_inspection.read if _inspection is not None else inspect_stl)(stl_path, size)
         if set(checked["reject_reasons"]) - {"disconnected_components"}:
             raise ValueError(f"Generated STL remains invalid: {checked['reject_reasons']}")
         component_count_before = checked["disconnected_components"]

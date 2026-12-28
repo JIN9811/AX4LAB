@@ -127,7 +127,7 @@ def prepare(agent, state, ctx, contract=None):
         "pool": ranked, "ranked": ranked, "valid_pool": [], "hard_valid_count": 0,
         "geometry_catalog": list(descriptors.values()),
         "accepted_requests": {item["candidate_id"]: deepcopy(item["geometry_request"]) for item in ranked},
-        "prior_summary": agent._prior_results_summary(ctx), "failure_summary": agent._failure_memory_summary(ctx),
+        "prior_summary": agent._prior_results_summary(ctx, state), "failure_summary": agent._failure_memory_summary(ctx),
         "knowledge_summary": {"entries": [], "source": "none"}, "bo_recommendation": {},
         "strategy": "explicit_geometry_requests", "rejected": rejected, "repaired_candidates": []}
 
@@ -243,10 +243,7 @@ def manufacturing_handoff(selected):
     }
 
 
-def finalize_steps(agent, state, ctx, prepared, candidate, decision):
-    from utils.compute_pool import compute_enabled
-    if not compute_enabled():
-        raise ValueError("Explicit geometry requires configured CPU pool")
+def _admitted_selection(agent, state, ctx, prepared, candidate):
     selected = deepcopy(candidate)
     evaluation = evaluate(state, prepared, selected)
     if evaluation["validity"]["status"] != "pending" or evaluation["request_preflight"]["status"] != "pass":
@@ -266,6 +263,27 @@ def finalize_steps(agent, state, ctx, prepared, candidate, decision):
         constraints=deepcopy(constraints), objective_type=prepared["objective"]["objective_type"],
         objective_direction=prepared["objective"]["direction"], generation_strategy="explicit_geometry_requests",
         score_semantics="unassessed_no_mechanical_proxy", design_evaluation=evaluation)
+    return selected, catalog
+
+
+def finalize_reference(agent, state, ctx, prepared, candidate, decision, size):
+    """A staged specimen only needs the approved reference and its physical identity."""
+    selected, _ = _admitted_selection(agent, state, ctx, prepared, candidate)
+    if selected["specimen_size_mm"] != size or selected["geometry_request"]["specimen_size_mm"] != size:
+        raise ValueError("Selected reference design changed the supplied dimensions")
+    selected.update(existing_specimen=True, geometry_role="reference_only", test_type="compression",
+                    candidate_status="selected")
+    selected["design_evaluation"]["validity"].update(
+        status="not_applicable", reasons=[], source="Supplied specimen with reviewed external dimensions")
+    return _selection_payload(agent, state, prepared, selected, [deepcopy(selected)], decision)
+
+
+def finalize_steps(agent, state, ctx, prepared, candidate, decision):
+    from utils.compute_pool import compute_enabled
+    if not compute_enabled():
+        raise ValueError("Explicit geometry requires configured CPU pool")
+    selected, catalog = _admitted_selection(agent, state, ctx, prepared, candidate)
+    evaluation = selected["design_evaluation"]
     generated = yield ("geometry.generate_metamaterial_stl",
         {**output_payload(state, ctx, selected, "design_geometry"), "render_preview": True})
     selected.update(geometry_result=generated, geometry_receipt=generated.get("geometry_receipt"))
@@ -324,23 +342,35 @@ def finalize_steps(agent, state, ctx, prepared, candidate, decision):
                     preview_render_engine="geometry.design_generate", preview_geometry_hash=preview_receipt["request_sha256"])
         if is_selected:
             selected.update(deepcopy(item))
+    return _selection_payload(agent, state, prepared, selected, ledger, decision)
+
+
+def _selection_payload(agent, state, prepared, selected, ledger, decision):
+    evaluation = selected["design_evaluation"]
+    supplied = selected.get("existing_specimen") is True
+    handoff = manufacturing_handoff(selected)
+    preview_status = "partial" if any("geometry_preview_error" in c for c in ledger) else "generated"
+    if supplied:
+        handoff.update(manufacturing_checks_required=False,
+                       manufacturing_note="Existing specimen. No fabrication requested.")
+        preview_status = "not_applicable"
     valid_count = sum(item.get("design_evaluation", {}).get("validity", {}).get("status") == "pass" for item in ledger)
     report = {"schema": "design_report.v1", "run_id": state.run_id,
         "report_id": f"design-report-{state.run_id}-{state.loop_count + 1}", "loop_index": state.loop_count + 1,
         "status": "selected", "evaluation_semantics": "evidence_based_v1", "objective": prepared["objective"],
         "candidate_generation": {"strategy": prepared["strategy"], "candidate_count": len(ledger),
-            "valid_count": valid_count, "pending_count": len(ledger)-valid_count,
+            "valid_count": valid_count, "pending_count": 0 if supplied else len(ledger)-valid_count,
             "rejected_count": len(prepared["rejected"]), "rejected": deepcopy(prepared["rejected"]), "repaired_count": 0,
             "candidate_ledger": ledger, "top_candidates": ledger,
-            "preview_status": "partial" if any("geometry_preview_error" in c for c in ledger) else "generated"},
+            "preview_status": preview_status},
         "candidate_evaluation": evaluation, "design_evaluation": evaluation,
-        "geometry_request": deepcopy(request), "geometry_receipt": deepcopy(selected["geometry_receipt"]),
-        "geometry_preview": deepcopy(selected["geometry_preview"]),
-        "manufacturability": {"status": "unassessed", "fdm_constraints_checked": False,
+        "geometry_request": deepcopy(selected["geometry_request"]), "geometry_receipt": deepcopy(selected["geometry_receipt"]),
+        "geometry_preview": deepcopy(selected.get("geometry_preview")),
+        "manufacturability": {"status": "not_applicable" if supplied else "unassessed", "fdm_constraints_checked": False,
             "expected_mass_g": None, "expected_print_time_min": None},
-        "decision_register": [{"decision": "selected_explicit_geometry", "candidate_id": selected["candidate_id"],
+        "decision_register": [{"decision": "selected_supplied_reference" if supplied else "selected_explicit_geometry", "candidate_id": selected["candidate_id"],
             "rationale": decision["reason"] if decision else "Deterministic test selection by stable candidate ID."}],
-        "handoff_to_specimen": manufacturing_handoff(selected)}
+        "handoff_to_specimen": handoff}
     if decision is not None:
         report["design_decision"] = deepcopy(decision)
     packet = agent._design_handoff_packet(state=state, selected=selected, design_report=report)

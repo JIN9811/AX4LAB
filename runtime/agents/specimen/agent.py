@@ -1185,11 +1185,13 @@ class SpecimenMakingAgent(BaseAgent):
     async def run(self, state: OrchestratorState, ctx: AgentContext) -> AgentResult:
         from agents.specimen.execution import default_specimen_execution_graph, execute_specimen_graph
 
-        execution = await execute_specimen_graph(
-            self, state, ctx,
-            graph=execution_graph_from_context(ctx, "specimen", default_specimen_execution_graph),
-            emit=execution_event_emitter(ctx),
-        )
+        from utils.workcell_prediction import consume
+        with consume(ctx, state, "specimen"):
+            execution = await execute_specimen_graph(
+                self, state, ctx,
+                graph=execution_graph_from_context(ctx, "specimen", default_specimen_execution_graph),
+                emit=execution_event_emitter(ctx),
+            )
         if not isinstance(execution.result, AgentResult):
             raise RuntimeError("Specimen execution graph completed without AgentResult")
         return execution.result
@@ -1290,7 +1292,7 @@ class SpecimenMakingAgent(BaseAgent):
             return spec
         return {**spec, **profile, "printer_profile_id": target}
 
-    def _prepare_fabrication_steps(self, state: OrchestratorState, ctx: AgentContext):
+    def _prepare_fabrication_steps(self, state: OrchestratorState, ctx: AgentContext, *, geometry_only=False):
         """Resolve the request and retain the existing geometry/manufacturing gates."""
         from device_bridges.printer_fleet.bridge import printer_run_inputs
         spec = self.reviewed_inputs(state, dict(state.current_experiment_spec or {}))
@@ -1483,6 +1485,8 @@ class SpecimenMakingAgent(BaseAgent):
         adopt_campaign(state, spec, geometry_result)
         spec["printing_requirements"] = manufacturability_result.get("printing_requirements") or initial_requirements(geometry_result["stl_path"])
         state.current_experiment_spec = spec
+        if geometry_only:
+            return {"spec": spec, "geometry_result": geometry_result, "reviewed_printer": reviewed_printer}
         handoff_result = yield (
             "artifact.create_specimen_handoff",
             {

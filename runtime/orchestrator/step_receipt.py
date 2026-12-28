@@ -231,7 +231,9 @@ def retain_progress(state, run, phase, *, event=None):
         record = event if event is not None else meta.get("workcell") or {}
         if record.get("run_id") != run.name or not record.get("id"):
             return
-        path = folder / "live-progress.json"
+        # The concurrent printer cannot replace the recovery cursor of the
+        # specimen on the press. Both lanes still append full step receipts.
+        path = folder / ("printer-progress.json" if meta.get("_workcell_printer_lane") else "live-progress.json")
         if path.is_symlink():
             return
         active = {k:record.get(k) for k in ("id","stage","operation","status","loop_id","specimen_id","execution_id","at")}

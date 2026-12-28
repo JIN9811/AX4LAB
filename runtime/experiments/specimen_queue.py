@@ -1,11 +1,12 @@
 """Run-scoped publication journal. Never retry a possibly dispatched start."""
 from copy import deepcopy
+from datetime import datetime, timezone
 import json
 import time
 
 from pydantic_core import to_jsonable_python
 
-from experiments.resource_claims import ClaimStore
+from experiments.resource_claims import ClaimStore, action_key
 from orchestrator.approval_binding import fingerprint
 
 
@@ -14,6 +15,7 @@ class PrinterMonitorInterrupted(RuntimeError):
 
 
 MONITORED = frozenset({"printing", "monitor_interrupted"})
+PENDING_DESIGNS = frozenset({"sending", "printing", "ready", "waiting_input"})
 
 
 def independent_slot(contract, reserved):
@@ -41,15 +43,76 @@ def independent_slot(contract, reserved):
     return any(p.get("status") == "planned" for p in points)
 
 
+def _open_slot(state):
+    """Identify a proposal by the reserved designs that preceded it."""
+    queue = state.run_metadata.get("specimen_pipeline") or {}
+    rows = queue.get("items") or []
+    if queue.get("width") != 2 or len(rows) >= queue.get("limit", 0):
+        return None
+    pending = [r for r in rows if r.get("status") in PENDING_DESIGNS]
+    # Forecasting with both slots occupied never grants a dispatch.
+    report = state.run_metadata.get("workcell_schedule") or {}
+    provision = queue.get("forecast_release") and (
+        (queue.get("virtual") and state.mode == "test") or
+        (state.mode == "live" and report.get("run_id") == state.run_id and report.get("policy") == "coordinated"))
+    if len(pending) not in ((1, 2) if provision else (1,)) or any(not r.get("parameters") for r in pending):
+        return None
+    return {"ordinal": len(rows) + 1, "pending_specimen_ids": [r["specimen_id"] for r in pending]}
+
+
+def bo_lookahead(state):
+    """While testing one specimen, ask for the next job with its peer pending."""
+    meta = state.run_metadata
+    queue = meta.get("specimen_pipeline") or {}
+    rows = queue.get("items") or []
+    slot = _open_slot(state)
+    if not slot or not any(r["status"] == "testing" for r in rows):
+        return None
+    contract = meta.get("orchestrator_design_contract") or {}
+    if contract.get("phase") not in {"initial_design", "acquisition"}:
+        return None
+    if independent_slot(contract, len(rows)):
+        return slot
+    settings = meta.get("bo_settings") or {}
+    report = meta.get("workcell_schedule") or {}
+    if (report.get("run_id") == state.run_id and report.get("bo_pending_limit") == 1
+            and len(slot["pending_specimen_ids"]) > 1):
+        return None
+    if (queue.get("completed", 0) >= 1 and settings.get("strategy") == "bo"
+            and settings.get("bo_backend") == "botorch"
+            and settings.get("acquisition") == "expected_improvement"):
+        return slot
+    return None
+
+
+def has_lookahead(state):
+    """Only reuse a published proposal for the same queue and open job."""
+    request = state.run_metadata.get("next_design_request") or {}
+    return bool(request.get("status") == "ready" and request.get("lookahead")
+                and request["lookahead"] == _open_slot(state))
+
+
 def outstanding_observations(state):
     """Reserved warm-up points are neither measurements nor permission for an extra draw."""
     queue = state.run_metadata.get("specimen_pipeline") or {}
     rows = queue.get("items") or []
-    pending = [item["specimen_id"] for item in rows if item.get("status") in {"printing", "ready"}]
+    pending = [item["specimen_id"] for item in rows if item.get("status") in PENDING_DESIGNS]
     contract = state.run_metadata.get("orchestrator_design_contract") or {}
-    if pending and (len(rows) >= queue["limit"] or not independent_slot(contract, len(rows))):
+    if pending and (len(rows) >= queue["limit"] or (
+            not independent_slot(contract, len(rows)) and not bo_lookahead(state))):
         return pending
     return []
+
+
+def handed_off(db, series, ordinal, owner):
+    """A measurement retry must not take the pickup back from its next print."""
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='specimen_pipeline'").fetchone():
+        return False
+    return bool(db.execute("""SELECT 1 FROM specimen_pipeline AS q
+        JOIN cell_steps AS s ON s.id=json_extract(q.body,'$.handoff') AND s.owner=? AND s.operation='measure'
+        JOIN cell_owners AS c ON c.owner=s.owner AND c.resource='utm_platen'
+        WHERE q.series=? AND q.ordinal=? AND q.specimen=json_extract(s.owner,'$[2]')
+        AND q.status IN ('testing','waiting_approval')""", (owner, series, ordinal)).fetchone())
 
 
 def publication_allowed(root, action, printer):
@@ -57,13 +120,30 @@ def publication_allowed(root, action, printer):
     with ClaimStore(root).transaction() as db:
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='specimen_pipeline'").fetchone():
             return True
-        rows = db.execute("""SELECT ordinal,specimen,printer,status FROM specimen_pipeline
+        rows = db.execute("""SELECT ordinal,specimen,printer,status,series,revision,
+                             json_extract(body,'$.handoff') AS handoff,
+                             json_extract(body,'$.refill_of') AS refill_of FROM specimen_pipeline
                              WHERE json_extract(series,'$[0]')=?""", (action["run_id"],)).fetchall()
         if not rows:
             return True
-        return (all(row["status"] in {"printing", "ready", "accepted", "sending"} for row in rows)
-                and [(row["ordinal"],row["specimen"],row["printer"]) for row in rows if row["status"] == "sending"]
-                == [(action["cycle"] + 1, action["specimen_id"], printer)])
+        sending = [r for r in rows if r["status"] == "sending"]
+        if len(sending) != 1:
+            return False
+        current = sending[0]
+        if ((current["ordinal"], current["specimen"], current["printer"])
+                != (action["cycle"] + 1, action["specimen_id"], printer)):
+            return False
+        for row in rows:
+            if row["status"] in {"printing", "ready", "accepted", "sending"}:
+                continue
+            # Only the named successor can coexist with its source under test.
+            if (row["status"] != "testing" or not row["handoff"] or row["handoff"] != current["refill_of"]
+                    or row["printer"] != printer or row["series"] != current["series"]
+                    or row["revision"] != current["revision"]
+                    or not db.execute("""SELECT 1 FROM cell_steps WHERE id=? AND operation='measure'
+                                         AND status IN ('running','completed')""", (row["handoff"],)).fetchone()):
+                return False
+        return True
 
 
 class Queue(ClaimStore):
@@ -180,11 +260,62 @@ class Queue(ClaimStore):
                 raise ValueError("Queue journal entry and reservation differ")
         return result
 
-    def reserve(self, spec, route, design, *, optimized=True):
+    def handoff(self, ticket, route, successor):
+        """Release just the verified pickup. The same owner keeps the press, scale and robot."""
+        from experiments.transfer_mass import job_id
+
+        with self.transaction() as db:
+            rows = self.rows(db)
+            n = ticket["loop_id"] + 1
+            if (self.plan["width"] != 2 or not 1 <= n <= len(rows)
+                    or successor != len(rows) + 1 or successor > self.plan["limit"]
+                    or ticket["operation"] != "measure" or ticket["run_id"] != json.loads(self.key)[0]):
+                return False
+            row = rows[n-1]
+            if (row["status"] != "testing" or row.get("handoff") or row["route"] != route
+                    or row["spec"]["specimen_id"] != ticket["specimen_id"]
+                    or any(r["status"] not in {"accepted", "printing", "ready"} for r in rows if r is not row)):
+                return False
+            packet = row["packet"]
+            assignment = packet["device_assignment"]
+            action = assignment["action"]
+            owner = json.dumps([ticket["run_id"], n-1, ticket["specimen_id"]])
+            # StepReceipt first confirms placement and the scale record, then
+            # begins measurement. No GUI projection can substitute for these rows.
+            changed = db.execute("""DELETE FROM cell_owners WHERE resource=? AND owner=?
+                AND EXISTS(SELECT 1 FROM cell_steps WHERE owner=? AND id=? AND operation='measure'
+                           AND status IN ('running','completed'))
+                AND EXISTS(SELECT 1 FROM cell_steps WHERE owner=? AND operation='transfer' AND status='completed')
+                AND EXISTS(SELECT 1 FROM claims WHERE action=? AND digest=? AND task_id=? AND station=?
+                           AND profile_id=? AND status='released')""",
+                ("pickup:" + route["station"], owner, owner, ticket["id"], owner, action_key(action),
+                 action["digest"], job_id(packet), route["station"], route["printer"])).rowcount
+            if changed:
+                db.execute("""UPDATE specimen_pipeline SET body=json_set(body,'$.handoff',?)
+                              WHERE series=? AND ordinal=?""", (ticket["id"], self.key, n))
+            return bool(changed)
+
+    def interrupt_refill(self, ordinal, handoff):
+        with self.transaction() as db:
+            db.execute("""UPDATE specimen_pipeline SET status='reconciliation_required',changed=?
+                          WHERE series=? AND revision=? AND ordinal=? AND status='sending'
+                          AND json_extract(body,'$.refill_of')=?""",
+                       (time.time(), self.key, self.digest, ordinal, handoff))
+
+    def reserve(self, spec, route, design, *, optimized=True, refill_of=None, camera_request=None):
         body = dict(spec=spec, route=route, design=design)
         with self.transaction() as db:
             rows = self.rows(db)
             active = [r for r in rows if r["status"] != "accepted"]
+            if refill_of:
+                sources = [r for r in active if r["status"] == "testing" and r.get("handoff") == refill_of
+                           and r["route"] == route]
+                if len(sources) != 1 or any(r.get("refill_of") == refill_of for r in rows):
+                    raise RuntimeError("The printer handoff is missing or already used")
+                active.remove(sources[0])
+                body["refill_of"] = refill_of
+                if camera_request:
+                    body["camera_request"] = camera_request
             if (len(rows) >= self.plan["limit"] or len(active) >= self.plan["width"]
                     or route not in self.plan["routes"] or not spec.get("specimen_id")
                     or any(r["status"] not in ("printing","ready") or
@@ -219,6 +350,11 @@ class Queue(ClaimStore):
             row = rows[n-1]
             if row["status"] not in previous:
                 raise RuntimeError("Queue transition already consumed")
+            changed = time.time()
+            stamp = {"printing": "fabrication_started", "ready": "fabrication_finished",
+                     "testing": "testing_started", "accepted": "accepted_at"}.get(status)
+            if stamp:
+                row.setdefault("timing", {}).setdefault(stamp, datetime.fromtimestamp(changed, timezone.utc).isoformat())
             if status == "accepted":
                 # Commit the actual test order in the same transaction as release.
                 updates["accepted_order"] = 1 + sum(item["status"] == "accepted" for item in rows)
@@ -229,4 +365,4 @@ class Queue(ClaimStore):
             if status == "accepted":
                 self._verify_accepted(row, n)
             db.execute("UPDATE specimen_pipeline SET body=?, status=?, changed=? WHERE series=? AND ordinal=?",
-                       (json.dumps(to_jsonable_python(row), allow_nan=False),status,time.time(),self.key,n))
+                       (json.dumps(to_jsonable_python(row), allow_nan=False),status,changed,self.key,n))

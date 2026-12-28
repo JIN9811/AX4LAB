@@ -29,7 +29,7 @@ from abc import ABC, abstractmethod
 import inspect
 
 import re
-from contextlib import AsyncExitStack, contextmanager
+from contextlib import AsyncExitStack, contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -38,10 +38,11 @@ from typing import TYPE_CHECKING, Any, Awaitable, Callable
 if TYPE_CHECKING:
     from agents.core.orchestrator.experiment_route import InverseRouteResponseSchema
 
+from agents.harness.turn_trace import observe_step
 from backends.endpoint_routes import endpoint_ref, inference_routes, resolve_endpoint
 from backends.chat_cards import CHAT_PROMPT, CHAT_SETTINGS_REQUEST, SETTINGS_INTENT, is_chat_request
 from backends.llm_backend import BaseLLMBackend, LLMImageInput, LLMResponse, NativeToolRequest
-from agents.harness.tasks import HarnessCoordinator
+from agents.harness.tasks import HarnessCoordinator, measured_lease, provider_call
 from agents.harness.context import ContextBudgetExceeded
 from agents.harness.integration import endpoint_pinned, prepare_backend_call
 from backends.llm_lease import GUARDIAN_PRIORITY, LLMLeaseCoordinator, WORKFLOW_PRIORITY
@@ -140,6 +141,8 @@ class AgentContext:
     paths: RuntimePaths | None = None
     harness_coordinator: HarnessCoordinator | None = None
     owner_current_state: Callable | None = None
+    # Shared across detached fabrication peers, excluded from run snapshots.
+    workcell_preparation: dict = field(default_factory=dict, repr=False, compare=False)
     # A bounded cache of redacted input rows, shared by this owner's module calls only.
     _archive_checkpoints: dict[str, Any] = field(default_factory=dict, init=False, repr=False, compare=False)
 
@@ -262,8 +265,8 @@ class AgentContext:
                 resolved_priority = GUARDIAN_PRIORITY if task_type.startswith("guardian") else WORKFLOW_PRIORITY
                 if priority is not None:
                     resolved_priority = int(priority)
-                await stack.enter_async_context(self.llm_lease.acquire(
-                    priority=resolved_priority, owner=owner or f"agent:{task_type}", wait=lease_wait))
+                await stack.enter_async_context(measured_lease(
+                    self.llm_lease, priority=resolved_priority, owner=owner or f"agent:{task_type}", wait=lease_wait))
             if deadline is not None:
                 timeout_s = deadline.when() - asyncio.get_running_loop().time()
                 if timeout_s <= 0:
@@ -389,10 +392,13 @@ class AgentContext:
             if tool_request is not None:
                 call_kwargs["tool_request"] = tool_request
             prepare_backend_call(route_name, backend, call_kwargs)
-            coro = backend.complete(**call_kwargs)
-            if timeout_s is not None and timeout_s > 0:
-                return await asyncio.wait_for(coro, timeout=timeout_s)
-            return await coro
+            span = nullcontext() if getattr(backend, "native_session", None) else observe_step(
+                "model", task_type, owner=role, provider=route_name)
+            with span:
+                coro = provider_call(backend, call_kwargs)
+                if timeout_s is not None and timeout_s > 0:
+                    return await asyncio.wait_for(coro, timeout=timeout_s)
+                return await coro
 
         if reference_check is not None or provider is not None:
             # Operator-selected destinations prohibit provider and endpoint fallback.

@@ -10,9 +10,15 @@ source_of_truth:
   - runtime/web/templates
   - runtime/web/static
   - runtime/app/main.py
+  - runtime/app/unified_conversation.py
+  - runtime/agents/harness/turn_trace.py
   - runtime/app/routes/pages.py
   - runtime/app/routes/run_control.py
   - runtime/app/run_review_routes.py
+  - runtime/app/routes/tutorials.py
+  - runtime/reporting/research.py
+  - runtime/workshops/harness/compare.py
+  - runtime/workshops/harness/12_Reproduce_a_report.ipynb
   - runtime/app/research_setups.py
   - runtime/app/workcell_review.py
   - runtime/app/planning_schedule.py
@@ -20,8 +26,8 @@ source_of_truth:
   - runtime/orchestrator/operator_followups.py
   - runtime/web/static/tool_evidence.js
   - runtime/web/static/saved_runs.js
-last_verified: 2026-12-22
-verified_against: d6df050
+last_verified: 2026-12-28
+verified_against: cc2fab9 working tree for report export and workshop replay, d6df050 for the earlier walkthrough captures
 related_docs:
   - system/runtime/gui/visual_structure.md
   - system/runtime/test_mode.md
@@ -30,7 +36,9 @@ supersedes: []
 
 # Operator Walkthroughs
 
-[Korean](user_manual.ko.md) · [First run](first_autonomous_run.en.md) · [Tutorial index](first_autonomous_run.md)
+[Korean](user_manual.ko.md) · [First run](first_autonomous_run.en.md) · [Tutorial index](first_autonomous_run.md) · [Jupyter workshop](harness_workshop.en.md)
+
+For a 40-minute exercise without connected equipment, open **Tutorials → Lab setup & reproduction**. Lessons 10–12 take you from a private room through a virtual study to a reproducible report. The Offline kit includes working examples.
 
 ## Before you start
 
@@ -104,13 +112,21 @@ Use **Auto** for English or Korean questions. Ask “Find papers on gyroid latti
 - **Wiki** and **Workspaces** are available with a registered API too. To read manuals, recorded telemetry, agents, issues, run results or artifacts, use a local model from localhost. Recorded status is not a new device check.
 - For changes, edit the suggested request and select **Open in System**. For an experiment, **Open in ORC** fills Orchestrator / Ask. You can also choose **To System** or **To ORC** manually. Neither action sends, approves or runs anything. An occupied editor stays intact. System changes require a local model and remain subject to the existing review limits.
 
+### Inspect a reply and its evidence
+
+1. In **Live → Evidence → Review a saved cycle**, choose a run and cycle. Select **Ask in Chat**, enter a question and send it. For example, ask “What was the specimen mass, which peak load was used for evaluation, and how many transfer attempts were recorded?” A recorded review uses the selected cycle and a connected local model.
+2. Select the activity indicator while waiting or **Inspect request** beside a reply. **Harness** shows the reported model calls, specialist assignments, tool results and elapsed times. Select a specialist in Chat to jump to its branch. Parallel calls overlap, so use the total on the request for wall time.
+3. Open **Evidence** from the reply. On supported UTM records, expand **Load–displacement curve**. Switch between **Full curve** and the recorded evaluation limit when available. **Source CSV** opens the underlying measurements. **View request** and **Show in Chat** return to the same exchange.
+
+For a saved cycle, expand **Recorded tasks** in Harness to inspect the original experiment. **All requests** returns to the thread. **Run activity** shows tasks for the active experiment separately. **Roles & tools** lists available declarations. Opening a tool or switching tabs does not invoke it. To submit a registered operation explicitly, choose **MCP tool catalog → Use in chat**, check the JSON and select **Run tool**.
+
 ### Plan an experiment from Chat
 
 On the same computer, open Live in another browser and choose **History**. Wait for **Saved** before switching. Local browsers share one operator's conversations. Use **New chat** for a separate question or **Temporary chat** to skip history. If a conflict appears, **Save as new chat** keeps both versions. History is separate from Memory. Files, direct searches and System are temporary.
 
 During text chat the model can suggest a **Research brief**, outline an **ORC plan**, or ask for one missing detail. **Add to message** fills the composer without sending. Suggestions leave your edits intact. Use **Create draft** to send the four brief fields. A direct ORC message follows the separate path below.
 
-1. In idle Live, open **Research brief** from Chat, ORC or Experimental Setup, or expand it in **Graph**. **Plan with ORC** under your Chat message fills in the question. Switching views in this tab keeps your edits. Check the model, question, conditions, references and unknowns. Typed references are unverified.
+1. In idle Live, open **Research brief** from Chat, ORC or Experimental Setup, or expand it in **Graph**. Choose **Use a chat message…** in the brief to copy one of your messages into the research question. The other fields stay as you edited them. Switching views in this tab keeps your edits. Check the model, question, conditions, references and unknowns. Typed references are unverified.
 2. **Create draft** sends only these four fields and shows the **ORC review** in place. Answer follow-up questions in ORC. **Recheck** compares the proposal with current capabilities and Setup. Use **Open graph** to inspect the route. A compiled graph may still lack an installed handler. Review the same revision in Runtime IDE. None of these actions runs equipment.
 
    When Gemma streams a new draft, **LangGraph Runtime Map** in ORC shows **Streaming · Draft only**. Nodes appear as Gemma names each stage. A link appears only when the model specifies a transition. **Fit** recenters the map. **Replay** here steps through a finished proposal.
@@ -238,6 +254,7 @@ Confirm an **empty** bed and clear travel before the approved homing/lowering se
 ### Follow a running campaign
 
 - Open **Specimen queue** in ORC, SPC, BO or Guardian when the pipeline is active. Match each row's ordinal, printer, station, job ID and state. **Test** numbers show the actual acceptance order. Independent fixed designs and unused LHS points can print concurrently. CAS and UTM stay sequential. A reserved slot or `ready` print is still awaiting measurement. BO may wait for outstanding observations.
+- With two printers and BoTorch expected improvement, the scheduler can prepare one new candidate while another specimen awaits measurement. For LHS 4 + BO 6, the first BO candidate can use three measured LHS points and the fourth as `X_pending`. Only measured values train the model. The ten-specimen budget includes pending jobs.
 - On the **RS** cards, follow task camera, MTC result, **CAS · net mass** and **Platen**. **Requested** and **Step executed** describe distinct events. Check **Experiment details → Event stream / State sync** and **Timeline** if a card looks stale. **Refresh runtime state** requests an update.
 - Ordinary stages advance without another chat message. Ask “What stage are we at? Describe the current state without operating devices.” For the next review, send “For this specimen, report the peak through 25 mm and the full-test peak separately.” Check the acknowledgement and **Operator Follow-up**. A queued note waits for the next matching ORC review. A changed run, cycle, specimen or checkpoint can expire it. Check the resulting decision before treating it as applied.
 - A note leaves the current action running. Use the run controls for an actual pause or stop request. Follow the displayed hold if a physical confirmation, approval or recovery is required. See [Live cards and tool evidence](../gui/gui.md#live-cards-and-tool-evidence) and [test profiles](../../system/runtime/test_mode.md).
@@ -371,6 +388,15 @@ The 425 and 450 records include Design's `inspect_candidate` and `accept_candida
 **Interpreting a simulated score**
 
 All 20 cycles integrated the same simulated response to 15 mm. From cycle 2, **앞 회차와 같은 가상 곡선** indicates that the verified CSV digest matches an earlier cycle in the run. Converting 460.929427 mJ to joules and dividing by each simulated mass produces the different scores in J/g. This example verifies scheduling and score handoff. The data cannot establish a performance advantage for any geometry.
+
+<a id="reproduce-a-run"></a>
+
+### Reproduce one run in Jupyter
+
+1. Open **Live → Evidence → Research report**. Choose a run ID, then **Open report** to check the trial count and the source of each measurement. **Reproduction ZIP** captures the inputs and outputs at download time. Export again to include later cycles.
+2. In **Main → Run Control → Tutorials**, open **12 · Reproduce a report**. Use **JupyterLab** to upload the ZIP beside the notebook under `runtime/workshops/harness/`. Set `ARCHIVE` to the filename in quotes. With `ARCHIVE = None`, the lesson uses the last study from 11 in this room or the bundled example.
+3. Select **Run → Run All Cells**. Check the matching outputs in **Evidence** and open `comparison.json` for the per-file result. A match means that the archived inputs reproduced that output. Use the run record to distinguish measured and synthetic values.
+4. Change `MASS_FACTOR` from `1.10` to `1.0` and rerun. With work fixed, a 10% increase in mass reduces SEA by 9.09%. Returning to 1.0 recovers the original value. The exercise writes a new comparison directory without changing the run or its optimization history.
 
 ## Exercise 7 — Find retained knowledge without changing run evidence
 

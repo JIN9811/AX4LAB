@@ -3363,3 +3363,6 @@
 /runtime/console/web/dist/
 /runtime/.runtime/
 /runtime/config/gripper-width.json
+
+# Local WebGL display cache.
+/workcell/assets/display/

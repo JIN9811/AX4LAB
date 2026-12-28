@@ -1,0 +1,376 @@
+/* Live workbench only. Keep the original card, streams, charts and controls mounted. */
+#live-frame #live-report-panel .ar-report-card {
+  --ac-muted: #9fb3ca;
+  --ac-line: 1px solid #26384d;
+  --ac-mono: ui-monospace, "SFMono-Regular", Consolas, monospace;
+  --ac-value: #73cbff;
+  --ac-positive: #65dfb4;
+  --ac-caution: #ffca77;
+  --ac-error: #ff999b;
+  --ac-ink: #e5effb;
+  --ac-soft: #c5d6e9;
+  --ac-hover: #192c41;
+
+  &:not(.anl-overview) {
+    container: agent-card / inline-size;
+    background: #111d2e !important;
+    box-shadow: none !important;
+    border-inline-width: 1px !important;
+    &:not(.selected) { border-color: #26384d !important; }
+    > .ar-report-card-head { background:#101a2a !important; border-bottom:var(--ac-line) !important; }
+  }
+  > .ar-report-card-head small { color:var(--ac-muted); font-size:12px; }
+  > .ar-report-card-body { font-variant-numeric:tabular-nums; }
+
+  /* Use the existing state indicators, with rows and dividers instead of inset panels. */
+  :is(.wc-fact,.ar-spm-progress,.ar-spm-orchestrator-message-panel,.ar-orc-commander-brief,
+      .ar-orc-missing-impact,.ar-orc-list-row,.ar-orc-operator-automation section,.ar-orc-missing-impact article,
+      .ar-design-handoff-main,.ar-design-metric-strip span,.ar-vis-card-details,.ar-vis-card-details-body,
+      .ar-design-note-list span,.ar-report-kv > div,.ar-sparkline-card,.ar-runtime-viz,.knp-metric) {
+    border:0 !important;
+    box-shadow:none !important;
+    border-radius:0 !important;
+    background:transparent !important;
+    padding:0 !important;
+  }
+  :is(.wc-idle,.knp-scope,.ar-report-muted,.ar-orc-commander-brief p,.ar-design-brief-layout p) {
+    color:var(--ac-soft);
+    font-size:13px;
+    line-height:1.55;
+  }
+  :is(.ar-orc-reference-kv,.ar-report-kv) {
+    gap:0;
+    margin:0;
+    > div { align-items:baseline; padding:6px 0 !important; }
+    > div+div { border-top:var(--ac-line) !important; }
+    dt { color:var(--ac-muted); font-size:12px; font-weight:450; }
+    dd { color:var(--ac-ink); font-size:13px; font-weight:450; line-height:1.5; }
+  }
+  :is(.ar-report-kv dd,.ar-orc-reference-kv dd,.ar-orc-commander-brief strong,
+      .ar-orc-missing-impact article :is(strong,em),.ar-spm-progress-node :is(span,b),
+      .ar-design-handoff-main :is(strong,em),.ar-stage-step small,.ar-design-metric-strip span,
+      .ar-report-metric > *,.ar-spm-now-printing-body :is(strong,small),.ar-equipment-vision-slot :is(span,strong)) {
+    min-width:0;
+    max-width:100%;
+    white-space:normal !important;
+    overflow-wrap:anywhere;
+    text-overflow:clip !important;
+    overflow:visible !important;
+  }
+  :is(code,.ar-orc-reference-kv > div:nth-child(-n+2) dd,.ar-vis-agentic-step small,.wc-fact strong) {
+    font:400 12px/1.5 var(--ac-mono) !important;
+    color:var(--ac-soft);
+    overflow-wrap:anywhere;
+  }
+  :is(.ar-design-evidence-table,.knp-table-wrap table,.grd-table,.ar-report-card-body table) {
+    border-collapse:collapse;
+    width:100%;
+    color:var(--ac-soft);
+    :is(td,th) {
+      padding:8px;
+      text-align:start;
+      border:0;
+      border-bottom:var(--ac-line);
+      font-size:13px;
+      font-weight:400;
+      line-height:1.4;
+      overflow-wrap:anywhere;
+    }
+    th { color:var(--ac-muted); background:#111d2e; font-size:12px; font-weight:500; }
+    tbody tr:hover { background:var(--ac-hover); }
+    .dsn-selected-candidate { background:#193448; }
+  }
+  :is(.ar-report-card-body,.ar-report-card-head) :is(select,textarea,input:not([type=radio],[type=checkbox],[type=range],[type=color],[type=image]),
+      .ar-vis-runtime-actions button,.ar-design-candidate-actions button,.bo-history-nav button,.ar-orc-evidence-chip) {
+    min-width:0;
+    max-width:100%;
+    min-height:28px;
+    border:1px solid #2b425c;
+    border-radius:6px;
+    background:#0e1929;
+    color:var(--ac-ink);
+    box-shadow:none;
+    line-height:1.4;
+    font-family:inherit;
+    font-size:12px;
+    font-weight:500;
+    letter-spacing:0;
+    text-transform:none;
+    &:enabled:hover { background:var(--ac-hover); border-color:#496782; }
+    &:disabled { color:var(--ac-muted); opacity:.62; }
+  }
+  :is(summary,button,a,input,select,textarea):focus-visible { outline:2px solid var(--live-accent); outline-offset:1px; }
+  :is(.ar-vis-card-details,.bo-equation-details,.dsn-variable-details,.knp-supply-details,.runtime-support-detail) > summary {
+    color:var(--ac-soft); font-size:13px; line-height:1.5; cursor:pointer;
+    &:hover { color:var(--live-accent); }
+  }
+  :is(.ar-design-empty,.bo-viz-empty,.knp-empty,.grd-empty,.ar-viz-empty:not(.anl-curves *)) {
+    display:grid;
+    place-content:center;
+    justify-items:center;
+    gap:4px;
+    height:auto;
+    min-height:72px;
+    border:none;
+    background:transparent;
+    padding:8px;
+    text-align:center;
+    color:var(--ac-muted);
+    font-size:13px;
+    font-weight:400;
+    line-height:1.5;
+    font-family:inherit;
+    strong { color:var(--ac-ink); font-size:14px; font-weight:550; }
+  }
+
+  /* Orchestrator */
+  .ar-orc-commander-brief {
+    gap:4px;
+    span { color:var(--ac-muted); font-size:12px; }
+    strong { font-size:15px; font-weight:550; }
+    &.tone-warning strong { color:var(--ac-caution); }
+    &.tone-danger strong { color:var(--ac-error); }
+  }
+  .ar-orc-priority-chip { font-size:11px; padding:3px 6px; border-radius:5px; }
+  .ar-orc-decision-legend span { font-size:12px !important; line-height:1.4 !important; }
+  .ar-orc-missing-impact {
+    grid-template-rows:auto !important;
+    align-content:start;
+    gap:0 !important;
+    article { padding:8px 0 !important; border-top:var(--ac-line) !important; }
+    :is(article strong,article em,.ar-orc-missing-impact-head span) { font-size:12px !important; line-height:1.5 !important; }
+    article em { color:var(--ac-muted) !important; }
+  }
+  .ar-orc-missing-impact-head { margin-bottom:8px; }
+  .ar-orc-list-row { padding-block:6px !important; border-bottom:var(--ac-line) !important; }
+  .ar-orc-list-row :is(span,b,strong,em) { font-size:12px !important; line-height:1.45 !important; }
+  .ar-orc-evidence-chips { align-items:stretch; }
+  .ar-orc-evidence-chip {
+    min-height:28px !important; border-radius:6px !important; background:#0e1929 !important;
+    :is(b,span) { font-size:11px !important; }
+    &:hover { background:var(--ac-hover) !important; }
+  }
+  .ar-orc-action-evidence {
+    :is(p,h5) { font-size:13px; line-height:1.45; }
+    :is(dt,dd,b,span) { font-size:12px; line-height:1.45; }
+    :is(.ar-orc-warning-list,.ar-orc-evidence-counts) span {
+      border:0; border-radius:0; padding:4px 0; background:none; overflow-wrap:anywhere;
+    }
+    .ar-orc-warning-list span { border-bottom:var(--ac-line); padding:6px 0; }
+  }
+
+  /* Manipulation, Guardian and Knowledge */
+  :is(.wc-facts,.knp-metrics,.grd-counters) { gap:14px 0; }
+  :is(.wc-fact,.knp-metric,.grd-counters > div) {
+    gap:4px;
+    padding-inline:12px !important;
+    &:not(:first-child) { border-inline-start:var(--ac-line) !important; }
+    small { color:var(--ac-muted); font-size:12px; font-weight:450; overflow-wrap:anywhere; }
+  }
+  :is(.knp-metric,.grd-counters) strong { color:var(--ac-value); font-size:21px; font-weight:550; }
+  .grd-decision { gap:12px; }
+  .grd-counters > div { display:flex; flex-direction:column; justify-content:space-between; }
+  .grd-counters small { margin-bottom:0; }
+  .grd-decision p { font-size:13px; }
+  .grd-status { font-weight:500; padding:3px 7px; font-size:12px; }
+  .knp-supply-chart svg { min-width:540px; }
+  .knp-legend { font-size:12px; }
+  .knp-scope { font-size:12px; color:var(--ac-muted); }
+
+  /* Design, BO and specimen production */
+  .ar-design-handoff-layout { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; }
+  .ar-design-handoff-main { min-width:0; }
+  .ar-design-handoff-main strong { font-size:14px; }
+  .ar-design-metric-strip { gap:10px; grid-template-columns:repeat(auto-fit,minmax(min(120px,100%),1fr)); }
+  .ar-design-metric-strip span { font-size:13px; font-weight:500; }
+  :is(.ar-design-metric-strip b,.ar-spm-progress-head span,.ar-spm-now-printing-body small) { font-size:12px; color:var(--ac-muted); }
+  .ar-spm-now-printing-body strong { font-weight:550; font-size:14px; }
+  .ar-spm-file-placeholder { background:#0f1b2c; border:var(--ac-line); border-radius:8px; color:var(--ac-muted); }
+  .ar-spm-progress-head strong { color:var(--ac-ink); font-weight:550; font-size:13px; }
+  .ar-spm-progress-track { background:#26384d; border:0; height:6px; border-radius:4px; }
+  .ar-spm-progress-track > * { background:#64d6ef; box-shadow:none; }
+  :is(.bo-viz-empty,.ar-design-empty) { min-height:42px; }
+  :is(.dsn-space-chart,.ar-sparkline-svg) { background:none; border:none; }
+  .dsn-space-chart text { fill:var(--ac-muted); }
+  .ar-vis-utm-tabs { display:flex; gap:4px; flex:none; }
+  .ar-vis-utm-tab {
+    display:grid; place-items:center; min-width:24px; width:24px; height:24px; min-height:24px;
+    padding:0; border-radius:5px; border:1px solid #385069; background:#101d2c;
+    color:#b9cbe0; font:550 13px/1 Plex,sans-serif;
+    span {display:none}
+    &:is(.is-selected,:hover,:focus-visible) {background:#1a384f; border-color:#4b93b4; color:#83e4f5; box-shadow:none}
+  }
+  .ar-vis-card-details > summary { font-weight:500; text-transform:none; letter-spacing:0; }
+  .ar-vis-active-cam-frame { border:var(--ac-line); border-radius:7px; background:#0e1929; }
+  .ar-vis-active-cam-frame:not(:has(img,video,canvas)) { aspect-ratio:auto; min-height:88px; height:auto; }
+  .ar-vis-active-cam-frame strong { color:var(--ac-ink); letter-spacing:0; font-size:14px; font-weight:550; }
+
+  /* Optional support panels retain all their route links and artifact actions. */
+  .ar-stage-progress { grid-template-columns:repeat(auto-fit,minmax(min(130px,100%),1fr)); }
+  .ar-stage-step { background:transparent; border:0; }
+  .ar-stage-step small { font-size:12px; }
+  .ar-artifact-strip article {
+    padding:7px 0; border:0; border-bottom:var(--ac-line); border-radius:0; background:none;
+    :is(strong,span,a) { white-space:normal; overflow-wrap:anywhere; font-size:12px; }
+  }
+  .ar-route-graph {
+    display:grid !important; gap:4px; grid-template-columns:repeat(auto-fit,minmax(min(156px,100%),1fr));
+    > i { display:none !important; }
+  }
+  .ar-route-node {
+    min-height:0; box-shadow:none; background:#101a2a; border-radius:6px; padding:8px;
+    &:hover { background:var(--ac-hover); }
+    :is(span,strong,em) { font-size:12px; overflow-wrap:anywhere; white-space:normal; }
+  }
+
+  /* The step number and state stay adjacent to their evidence at any card width. */
+  :is(.ar-vis-agentic-progress,.ar-spm-progress-node-rail) {
+    display:grid;
+    grid-template-columns:minmax(0,1fr);
+    gap:0; padding:0; width:100%;
+  }
+  :is(.ar-vis-agentic-step,.ar-spm-progress-node) {
+    display:grid;
+    grid-template-columns:26px minmax(0,1fr) minmax(70px,20%);
+    grid-template-rows:auto;
+    align-items:center;
+    align-content:start;
+    gap:2px 10px;
+    height:auto;
+    width:100%;
+    min-height:0;
+    padding:9px 0;
+    border:0;
+    border-bottom:var(--ac-line);
+    border-radius:0;
+    box-shadow:none;
+    background:none;
+    color:var(--ac-ink);
+    &:last-child { border-bottom:0; }
+    &:is(button,summary):hover { background:var(--ac-hover); }
+    &::before,&::after { content:none; }
+    :is(i,.ar-vis-agentic-step-index) {
+      display:block; grid-row:auto; width:auto; height:auto; min-height:0; text-align:start;
+      background:none; border:0; border-radius:0;
+      color:var(--ac-value); font:400 12px/1.5 var(--ac-mono);
+    }
+    .ar-vis-agentic-step-heading { display:contents; }
+    :is(strong,span:not(.ar-vis-agentic-step-index)) {
+      color:var(--ac-ink); font-size:13px; font-weight:550; line-height:1.4;
+    }
+    :is(em,.ar-spm-progress-action) {
+      margin:0;
+      text-align:end;
+      color:var(--ac-muted);
+      font:400 12px/1.5 system-ui,sans-serif;
+      font-family:inherit;
+    }
+    &:is(.tone-success,.tone-done,.is-complete) :is(em,.ar-spm-progress-action) { color:var(--ac-positive); }
+    &:is(.tone-danger,.tone-blocked,.is-blocked) :is(em,.ar-spm-progress-action) { color:var(--ac-error); }
+    &:is(.tone-warning,.tone-active,.is-active) :is(em,.ar-spm-progress-action) { color:var(--ac-caution); }
+    small { grid-column:2/-1; color:var(--ac-muted); margin:0; }
+  }
+  .ar-equipment-vision-slot {
+    grid-column:2/-1;
+    flex-wrap:wrap;
+    max-height:none;
+    min-height:0;
+    margin:0;
+    padding:1px 0;
+    background:none;
+    border:0;
+    box-shadow:none;
+    white-space:normal;
+    &.is-empty { display:none; }
+    :is(span,strong) { font-size:12px; font-weight:450; line-height:1.4; color:var(--ac-soft); }
+    &.is-success strong { color:var(--ac-positive); }
+    &.is-failed strong { color:var(--ac-error); }
+  }
+  .ar-spm-progress-edge,.ar-vis-agentic-port { display:none; }
+  .bo-stage-detail { min-width:0; max-width:none; width:100%; }
+  .bo-stage-detail > summary { cursor:pointer; }
+  .bo-stage-detail[open] > summary { color:var(--live-accent); }
+  .bo-stage-evidence { margin:6px 0 10px; }
+}
+@container agent-card (width < 480px) {
+  #live-frame #live-report-panel .ar-report-card {
+    :is(.ar-orc-reference-decision,.ar-design-brief-layout,.grd-decision,.ar-vis-two-up) { grid-template-columns:minmax(0,1fr) !important; }
+    .grd-verification { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    .grd-counters { grid-template-columns:repeat(3,minmax(0,1fr)); }
+    .wc-facts { grid-template-columns:minmax(0,1fr); gap:0; }
+    .wc-fact:not(:first-child) { border-left:none !important; border-top:var(--ac-line) !important; }
+    .wc-facts .wc-fact { padding:7px 0 !important; }
+    .ar-orc-missing-impact article { grid-template-columns:minmax(0,1fr) !important; gap:3px !important; }
+  }
+}
+
+/* Keep the brief and action state visible. A single disclosure reveals the
+   supplemental fields in place without re-creating the report or its media. */
+#live-frame #live-report-panel .ar-report-card {
+  &:not(.show-details) .live-card-extra {display:none !important}
+  > .ar-report-card-head > .live-card-disclosure {
+    display:inline-flex; align-items:center; flex:none; gap:7px; margin-left:auto;
+    font:500 12px/1.4 Plex,sans-serif; background:transparent; color:var(--ac-muted);
+    height:27px; padding:0 7px; border:0; border-radius:6px; box-shadow:none; cursor:pointer;
+    &::after {
+      content:""; width:5px; height:5px; margin-bottom:3px; border:solid currentColor;
+      border-width:0 1.5px 1.5px 0; transform:rotate(45deg);
+    }
+    &[aria-expanded=true]::after {transform:rotate(225deg); margin:3px 0 0}
+    &:hover, &:focus-visible {background:var(--ac-hover); color:var(--ac-ink)}
+    & + .live-card-zoom {margin-left:0}
+  }
+  &.live-card-checklist:not(.show-details) {
+    align-self:start; min-height:0 !important;
+    > .ar-report-card-head {border-bottom:0 !important}
+  }
+  .ar-report-card-body > :is(.ar-design-empty,.knp-empty,.grd-empty,.ar-report-muted):only-child,
+  .ar-report-card-body > :only-child > :is(.bo-viz-empty,.ar-design-empty):only-child {
+    min-height:24px !important; margin:0; padding:2px 0; text-align:left; justify-content:start;
+    font:400 13px/1.5 Plex,sans-serif; color:var(--ac-muted);
+  }
+  .ar-vis-agentic-step.is-waiting {padding-block:7px}
+  .knp-run-id {display:inline-block; max-width:14ch; overflow:hidden; white-space:nowrap; vertical-align:bottom; text-overflow:ellipsis}
+  &.live-card-expanded .knp-run-id {max-width:none; white-space:normal; overflow-wrap:anywhere}
+  .knp-empty {min-height:30px; text-align:left; justify-content:start}
+  .ar-design-brief-layout > p:only-of-type {margin:0}
+  .ar-report-metrics:not(.anl-metrics):has(> :nth-child(3):last-child) {
+    grid-template-columns:repeat(3,minmax(0,1fr));
+    > .ar-report-metric {padding-inline:clamp(5px,2cqi,12px)}
+  }
+  .ar-report-card-body .ar-vis-active-cam-metrics .ar-report-metric strong {font-size:16px}
+  .ar-report-card-body .ar-vis-active-cam-metrics .ar-report-metric small {font-size:11px}
+  &[data-awaiting-evidence] {
+    & > .ar-report-card-body {min-height:0 !important; padding-block:9px !important; justify-items:start}
+    & > .ar-report-card-body > .ar-report-muted {min-height:0 !important; text-align:left !important}
+  }
+  &:not(.live-card-expanded) .ar-viz-empty:not(.anl-curves *):has(> strong + span) {
+    min-height:36px; padding-block:6px;
+    > strong {display:none}
+  }
+  &[data-canvas-id=bridge] .ar-report-metric strong {font-size:15px}
+
+}
+
+/* An idle camera row should not stretch to the height of an inspection card. */
+#live-frame #live-report-panel .ar-report-grid > .ar-report-card[data-canvas-id=observation][data-awaiting-evidence] {
+  flex-basis:100%; grid-column:1/-1 !important;
+}
+#live-frame #live-report-panel .ar-report-card-head:has(.ar-vis-utm-tabs) {
+  flex-wrap:nowrap;
+  > div:first-child {flex:1 1 auto}
+  h4 {white-space:nowrap}
+}
+@container agent-card (width < 275px) {
+  #live-frame #live-report-panel .ar-report-card-head:has(.ar-vis-utm-tabs) {
+    padding-inline:7px!important; gap:4px;
+    h4 {font-size:13px!important}
+    h4 .live-title-icon {display:none}
+  }
+}
+@container agent-card (width < 280px) {
+  #live-frame #live-report-panel .ar-report-card .ar-report-metrics:not(.anl-metrics):has(> :nth-child(3):last-child) {
+    grid-template-columns:1fr;
+    > .ar-report-metric {border-left:0; padding:0}
+  }
+}

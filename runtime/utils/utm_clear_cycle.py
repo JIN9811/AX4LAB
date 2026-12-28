@@ -315,9 +315,12 @@ async def run_clear_manipulation(state, ctx, *, spec, agent=None):
         execution.update(virtual_replay=True, simulated=True, actuation_performed=False)
     runtime_mode = "test" if virtual else "live" if _physical_execution(state) else state.mode.value
     confirmation = spec.get("confirm_live_execute", spec.get("confirm_manipulation_execute", runtime_mode == "live"))
+    # The bundled jin/utm_clear episode was recorded with an OMX follower.
+    # Its virtual replay must not inherit the physical workcell's selected arm.
+    profile_id = spec.get("lerobot_profile_id") or spec.get("robot_profile_id") or spec.get("profile_id") or ""
     payload = {**scope(state), "session_id": execution["session_id"], "dataset_repo_id": "jin/utm_clear",
         "dataset_path": str(root / "jin/utm_clear"), "replay_episode": 0, "mode": state.mode.value, "runtime_mode": runtime_mode,
-        "profile_id": spec.get("lerobot_profile_id") or spec.get("robot_profile_id") or spec.get("profile_id") or "",
+        "profile_id": "robotis_omx_ai" if virtual_replay else profile_id,
         "confirm_live_execute": confirmation is True and not virtual,
         **({"virtual_bridge_simulation": True} if virtual else {})}
     execution["runtime_mode"] = runtime_mode

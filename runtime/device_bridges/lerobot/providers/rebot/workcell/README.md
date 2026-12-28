@@ -153,3 +153,37 @@ OPENBLAS_NUM_THREADS=1 python3 outputs/ax4lab-workcell/verify_camera_frame.py \
 `python3 refresh_printer.py`는 공통 프린터 모델의 최신 `scene.json`에서 작업셀 시각·충돌 자산, 공유 USD/URDF, MoveIt 메시 캐시를 다시 만든다. 저장된 프린터 배치와 베드 높이를 유지하고 AMS 덮개는 닫힌 자세로 반영한다. 실행 중 MoveIt 환경 브리지는 새 캐시를 다시 읽어야 한다. 모터 제어기를 재시작할 필요는 없다. 사진·깊이 추정 한계는 `../bambu-x2d-combo-model/docs/2026-12-02-rgbd-model-update.md` 참조.
 
 저울 정합은 기존 위치 갱신에서 저울만 선택하거나 `../rebot-vr-moveit/tools/workcell_scan.py --target scale --wait`로 별도 실행한다. 시편 이송·계량 동작에 스캔 이동을 포함하지 않는다.
+
+### Virtual Lab monitor and replay
+
+Open **Live → Virtual Lab** or **Virtual Lab → Monitor**. Select a station label to frame it and **Fit** to return. The active run supplies station reservations, progress and estimates. Printer percentages are tied to the station and print job and expire after 60 seconds. Replay follows recorded events on the current layout. It hides live readings and does not reconstruct joint trajectories. **Results** opens the corresponding step in Progress.
+
+The read-only viewer uses a lossless local mesh cache. Run `python build_display.py` from this directory after updating existing assets. Normal workcell builds and printer refreshes also regenerate the cache. It retains every visual triangle, original CAD normals and part transform. For meshes without normals, it shades smooth surfaces separately from hard edges. The cache uses compact indices and gzip. Missing, incompatible or unreadable cache entries fall back to the original model. Scene editing, collision geometry and exports use the source assets.
+
+### Spatial HUD data
+
+In the embedded scene window, use the read-only feed after the scene canvas reports `data-ready="true"`. The DOM overlay and a spatial renderer can share the same stream. Subscribers get independent copies and can render on their own clocks.
+
+```js
+const hud = window.workcell.hud;
+const current = hud.getSnapshot();
+const unsubscribe = hud.subscribe(frame => {
+  const arm = frame.stations.right_arm;
+  if (arm?.anchor.source === 'fk') {
+    drawToolLabel(arm.anchor.position_m, arm.anchor.quaternion_xyzw, arm.metrics);
+  }
+});
+// Call unsubscribe() when the renderer is disposed.
+```
+
+- `ax4lab.spatial-hud.v1` uses the right-handed AX4LAB world frame, Z up. Positions are in metres. Orientations are local-to-world quaternions in XYZW order. Compose an independently calibrated world-to-XR transform before positioning a label in a headset. Layout calibration does not provide headset registration.
+- The station IDs are `printer_left`, `printer_right`, `left_arm`, `right_arm`, `utm` and `scale`. Anchors track the top of the build plate, the arm TCP, the underside of the upper platen and the top of the pan respectively. `anchor.source` distinguishes model, held, FK, depth and indicator-derived poses. Layout revision and bed revision advance independently.
+- Timestamps use Unix seconds. Inspect each metric's `source`, `unit` and `sampled_at`. Null timestamps denote untimed model or cycle evidence. Numbers from a stale device can remain visible as last samples. An absent reading is distinct from zero. The UTM gap is independent of its raw displacement channels. Scope `recorded`, `virtual` or `replay` excludes physical metrics and uses current model anchors.
+- The local monitor polls `GET /api/virtual-lab/telemetry` approximately once per second while visible. This endpoint returns `ax4lab.lab-telemetry.v1` from existing serial sessions and the two printer monitors. Printer updates are asynchronous, so a first response may contain only serial stations. No profile selection changes or scale readings are requested. The scene combines these channels with its own `/api/live` and `/api/scene` feeds and cycle evidence in `assets/hud_data.js`. The endpoint alone does not include robot poses.
+
+### Activity and specimen tracking
+
+- `frame.mission.agents` carries the active agent and task, including concurrent printing, with optional station and source. `next` is the ORC successor, or the scheduled pickup if no successor was issued. `pickup` retains the independent queue forecast. Replay uses the next distinct ledger operation.
+- `mission.detected` contains fresh D555 world positions and held TCP references from the read-only Manipulation Bridge. Tracking expires after three seconds. A held reference follows live FK and has no position if FK is unavailable. Optical candidates are anonymous.
+- `mission.specimens` carries workflow evidence, including specimen IDs when known. A position with `reference: "station"` is a station anchor, never a measured centroid. The UTM support is the lower platen. Compare source and timestamp before drawing a registration overlay.
+- The 2D callouts use an independent visibility map built from projected part bounds. Their endpoints are screen annotations only. Spatial clients should use `stations[id].anchor` for placement.

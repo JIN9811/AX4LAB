@@ -499,3 +499,43 @@ async def test_explicit_gyroid_existing_report_projection_retains_geometry_linea
     assert gate["evidence"]["geometry_receipt"] == spec["geometry_receipt"]
     assert gate["evidence"]["geometry_request"] == spec["geometry_request"]
     assert all(name == "geometry.generate_metamaterial_stl" for name, _ in context.tools.calls)
+
+
+@pytest.mark.asyncio
+async def test_live_supplied_reference_skips_generation_and_archives_dimensions(context, monkeypatch):
+    from agents.design import execution
+    from app.control.geometry import PlanningGeometry
+
+    size = [50, 50, 50]
+    constraints = dict(existing_specimen=True, specimen_size_mm=size, geometry_type="gyroid")
+    state = OrchestratorState(run_id="staged", experiment_id="unit", mode=Mode.LIVE, stage=Stage.DESIGN,
+        current_experiment_spec=dict(specimen_size_mm=size, constraints=constraints),
+        run_metadata={"orchestrator_design_contract": {
+            **DesignAgent.reference_design(constraints, context.paths.memory_root),
+            "run_id": "staged", "status": "ready", "phase": "existing_specimen", "geometry_role": "reference_only",
+            "cycle_index": 1, "total_cycles": 1, "specimen_size_mm": size}})
+
+    async def accept(agent, state, ctx, prepared):
+        return dict(status="accepted", candidate_id=prepared["ranked"][0]["candidate_id"],
+                    reason="Reviewed external dimensions")
+
+    monkeypatch.setattr(execution, "decide_design", accept)
+    run = await execution.execute_design_graph(DesignAgent(), state, context,
+                                             graph=execution.default_design_execution_graph())
+    data = run.result.data
+    spec = data["experiment_spec"]
+    assert spec["existing_specimen"] and spec["specimen_size_mm"] == size
+    assert spec["geometry_role"] == "reference_only" and spec["geometry_receipt"] is None
+    assert data["handoff_packet"]["status"] == "ready"
+    assert data["design_report"]["candidate_generation"]["preview_status"] == "not_applicable"
+    assert not data["design_report"]["handoff_to_specimen"]["manufacturing_checks_required"]
+    assert not context.tools.calls
+    controller = PlanningGeometry()
+    controller._state = state
+    controller._deps = SimpleNamespace(run_root=context.paths.run_root)
+    for payload in (None, {"existing_specimen": True}):
+        archived = controller._write_planning_artifacts(spec, specimen_result=payload)
+        assert set(archived) == {"experiment_spec_path", "experiment_spec_url"}
+        path = Path(archived["experiment_spec_path"])
+        assert json.loads(path.read_text())["specimen_size_mm"] == size
+        assert list(path.parent.iterdir()) == [path]

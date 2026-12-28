@@ -18,7 +18,7 @@ from app.live_presentation import current_facts
 from logging_system.event_logger import log_system_event
 from orchestrator.langgraph_runtime import compact_runtime_payload
 from utils.ids import make_event_id
-from app.planning_display import PlanningDisplay
+from app.planning_display import OPERATOR_FLAGS, PlanningDisplay
 from app.control.contracts import _TASK_EVENT_ID, _TASK_EVENT_STAGES, _task_event_timestamp
 
 
@@ -362,7 +362,7 @@ class RuntimeEvents:
             "tool", "tool_name", "requested_tool", "program_id", "check_id",
             "sequence_id",
             "failure_code", "reason_code", "decision", "risk_score", "title", "reason",
-            "requires_human_approval", "requires_approval", "safety_class", "approval_id",
+            *OPERATOR_FLAGS, "safety_class", "approval_id",
             "artifact_id", "artifact_path", "report_url", "preview_url", "stl_url",
             "graph_id", "run_id", "experiment_id", "summary", "message", "action",
             "compiled_graph", "errors", "graph_hash", "graph_version", "graph_version_id",
@@ -393,7 +393,8 @@ class RuntimeEvents:
             if key_text == "latest" and isinstance(value, dict):
                 latest = {str(k): v for k, v in value.items()
                           if k in {"role", "content", "timestamp", "message_id", "transcript_index", "ok", "model",
-                                   "message_type", "message_class", "surface", "visibility", "agent_id", "severity"}
+                                   "message_type", "message_class", "surface", "visibility", "agent_id", "severity",
+                                   "cycle_index", *OPERATOR_FLAGS}
                           and isinstance(v, (str, int, float, bool))}
                 latest["content"] = str(latest.get("content") or "")[:500]
                 knowledge_metadata = PlanningDisplay._planning_knowledge_metadata(value)
@@ -423,9 +424,16 @@ class RuntimeEvents:
             elif key_text in {"guardian_gate", "guardian_decision", "guardian_contract"} and isinstance(value, dict):
                 out[key_text] = {
                     str(k): value.get(k)
-                    for k in ("gate_id", "stage", "phase", "decision", "reason_code", "risk_score", "ok_for_next_stage", "ok_for_bo")
-                    if k in value
+                    for k in ("gate_id", "stage", "phase", "decision", "reason_code", "risk_score", "ok_for_next_stage", "ok_for_bo",
+                              "run_id", "loop_id", "status", "severity", "created_at", *OPERATOR_FLAGS)
+                    if k in value and isinstance(value[k], (str, int, float, bool))
                 }
+                if key_text == "guardian_gate" and isinstance(value.get("alarms"), list):
+                    out[key_text]["alarms"] = [
+                        {k: alarm[k] for k in ("reason_code", "severity", *OPERATOR_FLAGS)
+                         if isinstance(alarm.get(k), (str, bool))} if isinstance(alarm, dict) else {}
+                        for alarm in value["alarms"]
+                    ]
             elif key_text in {"alert_id", "guardian_gate_id", "incident_id", "resolved_at"}:
                 if isinstance(value, str) and len(value) <= 192:
                     out[key_text] = value
@@ -434,8 +442,8 @@ class RuntimeEvents:
                 # Do not expose the underlying evidence bundle or recovery details.
                 out[key_text] = {
                     k: v for k, v in value.items()
-                    if k in {"incident_id", "run_id", "source", "status", "stage", "resolved_at"}
-                    and isinstance(v, str) and len(v) <= 192
+                    if (k in {"incident_id", "run_id", "source", "status", "stage", "resolved_at", "severity"}
+                        and isinstance(v, str) and len(v) <= 192) or (k in OPERATOR_FLAGS and isinstance(v, bool))
                 }
             elif key_text == "hardware_alert" and isinstance(value, dict):
                 out[key_text] = {

@@ -20,16 +20,20 @@ Modification guide:
 
 from __future__ import annotations
 
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
-from experiments.job_queue import DeviceJobQueue
+from pydantic import BaseModel
+
 from device_bridges.module_contract import BridgeTool
+from experiments.job_queue import DeviceJobQueue
 from utils.agent_artifact_archive import record_tool_artifact
 
 ToolHandler = Callable[[dict[str, Any]], dict[str, Any]]
 
 
 DeviceKey = str | Callable[[dict[str, Any]], str]
+InputSchema = dict[str, Any] | type[BaseModel]
 
 
 class ToolRegistry:
@@ -37,6 +41,7 @@ class ToolRegistry:
 
     def __init__(self, job_queue: DeviceJobQueue | None = None) -> None:
         self._tools: dict[str, ToolHandler] = {}
+        self._metadata: dict[str, tuple[str, InputSchema | None]] = {}
         self._tool_devices: dict[str, DeviceKey] = {}
         self._resources: dict[str, Any] = {}
         self._job_queue = job_queue or DeviceJobQueue()
@@ -70,15 +75,31 @@ class ToolRegistry:
     def installed_tool(self, name):
         return self._installed.get(name)
 
-    def register(self, name: str, handler: ToolHandler, *, device: DeviceKey | None = None) -> None:
-        """Register or replace a tool handler."""
+    def register(
+        self,
+        name: str,
+        handler: ToolHandler,
+        *,
+        device: DeviceKey | None = None,
+        description: str = "",
+        input_schema: InputSchema | None = None,
+    ) -> None:
+        """Register or replace a handler and its optional public discovery metadata."""
         if name in self._installed:
             raise ValueError("Cannot shadow an installed tool")
         self._tools[name] = handler
+        self._metadata[name] = (description, input_schema)
         if device:
             self._tool_devices[name] = device
         else:
             self._tool_devices.pop(name, None)
+
+    def tool_metadata(self, name: str) -> tuple[str, InputSchema | None]:
+        """Return discovery metadata without handing the caller an execution function."""
+        if name in self._installed:
+            handler = self._installed[name].handler
+            return getattr(handler, "description", ""), getattr(handler, "input_schema", None)
+        return self._metadata[name]
 
     def register_resource(self, name: str, resource: Any) -> None:
         """Expose a shared runtime resource without making it an executable tool."""

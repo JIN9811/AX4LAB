@@ -20,6 +20,7 @@ Modification guide:
 
 from __future__ import annotations
 
+import asyncio
 import json
 import math
 import re
@@ -29,11 +30,12 @@ from typing import Any
 
 from agents.base_agent import AgentContext, AgentResult, BaseAgent
 from agents.bo.decision import run_bo_decision
-from utils.agent_artifact_archive import archive_agent_run
+from learning.bo_cost import run_cost_options
 from learning.bo_parameter_space import BOParameterSpace
 from orchestrator.approval_binding import fingerprint
 from orchestrator.settings_setup import run_settings
 from orchestrator.state import Mode, OrchestratorState
+from utils.agent_artifact_archive import archive_agent_run
 
 
 class BOAgent(BaseAgent):
@@ -1419,6 +1421,7 @@ class BOAgent(BaseAgent):
                             "acquisition_value": cls._safe_float(item.get("acquisition_value"), 0.0),
                         },
                         "already_evaluated": bool(item.get("already_evaluated")),
+                        **({"cost_aware": item["cost_aware"]} if item.get("cost_aware") else {}),
                         "source_strategy": strategy_name,
                     }
                 )
@@ -1674,6 +1677,10 @@ class BOAgent(BaseAgent):
         optimizer_objective = {**objective, "direction": objective.get("score_direction", objective["direction"])}
         execution_mode = "virtual" if state.mode in {Mode.TEST, Mode.LIVE} else state.mode.value
         knowledge_context = self._knowledge_context_from_state(state)
+        from knowledge.experiment_history import history_for
+        matched = await asyncio.to_thread(history_for, state, ctx, objective=objective)
+        if matched:
+            knowledge_context = {**knowledge_context, "experiment_history": matched}
         raw_priors = self._prior_evaluations_from_state(state)
         active_metric = str(objective.get("metric_name") or "").strip()
         metric_rejections: list[dict[str, Any]] = []
@@ -1713,7 +1720,7 @@ class BOAgent(BaseAgent):
                 self, state, normalized, objective, priors, knowledge_context, run_root=run_root)
         if contract.get("phase") == "catalog_request":
             from agents.bo.catalog import assess_catalog
-            return await assess_catalog(self, state, objective, priors, run_root=run_root)
+            return await assess_catalog(self, state, objective, priors, run_root=run_root, history=matched)
         priors = self._project_priors_to_space(
             priors, normalized["parameter_space"], rejected=rejected_observations,
         )
@@ -1779,11 +1786,13 @@ class BOAgent(BaseAgent):
             from agents.bo.final_report import finalize_bo
             return await finalize_bo(self, state, normalized, objective, compatible_observations,
                                      observation_integrity, knowledge_context, run_root=run_root)
-        from experiments.specimen_queue import outstanding_observations
+        from experiments.specimen_queue import bo_lookahead, outstanding_observations
         if pending := outstanding_observations(state):
             from agents.bo.series import record_pending
             return record_pending(self, state, normalized, objective, compatible_observations,
                                   observation_integrity, pending, run_root)
+        lookahead = bo_lookahead(state)
+        cost_inputs = run_cost_options(state) if benchmark_strategy == "bo" else {}
         failure_model = self._failure_model(priors)
         benchmark: dict[str, Any] = {}
         candidate_scope = {
@@ -1841,7 +1850,12 @@ class BOAgent(BaseAgent):
                     },
                 },
                 "prior_evaluations": priors,
+                **cost_inputs,
             }
+            schedule = state.run_metadata.get("workcell_schedule") or {}
+            if (lookahead and schedule.get("run_id") == state.run_id
+                    and schedule.get("bo_pending_trend") and normalized["bo_backend"] == "botorch"):
+                benchmark_payload["pending_trend"] = True
             benchmark = ctx.tools.call("experiment.benchmark", benchmark_payload)
             name, payload = self._strategy_payload(benchmark, benchmark_strategy)
             trace = payload.get("surrogate_trace") if isinstance(payload.get("surrogate_trace"), list) else []
@@ -1854,6 +1868,7 @@ class BOAgent(BaseAgent):
                 **candidate_scope,
                 "source_strategy": name,
                 "objective_score": recommendation.get("objective_score"),
+                **({"cost_aware": selected["cost_aware"]} if selected.get("cost_aware") else {}),
                 "candidate_id": recommendation.get("candidate_id"),
                 "parameters": dict(recommendation.get("parameters") or {}),
                 "phase": str(latest.get("phase") or "acquisition"),
@@ -1900,6 +1915,7 @@ class BOAgent(BaseAgent):
                 "seed": normalized["random_seed"],
             },
             "experiment_budget": normalized["budget"],
+            **({"optimization": cost_inputs["optimization"]} if cost_inputs else {}),
         }
         virtual_test = state.mode == Mode.TEST and getattr(ctx, "force_real_llm_in_test", None) is False
 
@@ -1916,8 +1932,11 @@ class BOAgent(BaseAgent):
                     self._initial_design_size_for_run(normalized["initial_design_size"], state),
                     self._fixed_surface_space_for_state(normalized["parameter_space"], state),
                     self._pending_designs(state, BOParameterSpace.from_mapping(normalized["parameter_space"])),
+                    run_cost_options(state) if benchmark_strategy == "bo" else {},
                     self._knowledge_context_from_state(state), self._prior_evaluations_from_state(state))
 
+        if lookahead:
+            decision_context["lookahead"] = {**lookahead, "measured": len(compatible_observations)}
         decision = await run_bo_decision(
             context=decision_context,
             ctx=ctx,
@@ -2076,6 +2095,12 @@ class BOAgent(BaseAgent):
                 "why_not_chosen": [],
             }
             initial_design_status = {}
+            if detail := numerical.get("cost_aware"):
+                recommendation["cost_aware"] = detail
+                if detail["applied"]:
+                    recommendation["why_this_candidate"] = (
+                        "The solver adjusted performance acquisition using the available cost estimates."
+                    )
         if knowledge_context.get("memory_summary"):
             recommendation["reason"] = (
                 f"{recommendation['reason']} KnowledgeAgent context was attached for next-cycle DesignAgent constraints."
@@ -2118,6 +2143,8 @@ class BOAgent(BaseAgent):
             "next_action": "Design Agent should validate manufacturability before specimen generation.",
             "created_at": self.now_iso(),
         }
+        if lookahead:
+            next_design_request["lookahead"] = lookahead
         artifacts = self._write_artifacts(
             state,
             reasoning=reasoning,

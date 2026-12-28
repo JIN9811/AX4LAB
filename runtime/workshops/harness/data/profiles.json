@@ -1,0 +1,10 @@
+[
+  {
+    "module_id": "manipulation",
+    "version": "1.0.0"
+  },
+  {
+    "module_id": "analysis",
+    "version": "1.0.0"
+  }
+]

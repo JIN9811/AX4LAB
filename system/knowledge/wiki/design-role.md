@@ -1,5 +1,5 @@
 ---
-{"topic_id":"design-role","owner":"design_agent","source_refs":["system/agents/design_agent.md","system/runtime/three_level_control_model.md","docs/gui/design_workspace.md"],"source_revision":{"system/agents/design_agent.md":"f9e7c1fbb95dcc09faeafa79ae365a10976e6a9ac340d0115cbf63b38864d14b","system/runtime/three_level_control_model.md":"4bd05dcc64417d56dc9f9d0a9e414a71774e96912720cd8a1777984116a7331d","docs/gui/design_workspace.md":"0d0a05359788470863d8b2ccc7c8cfb7cddb60eb1223352276a65e69c6a02b9e"},"verified_at":"2026-12-22T22:33:00+09:00","applicability":"Public AX4LAB reference: design-role","status":"reviewed"}
+{"topic_id":"design-role","owner":"design_agent","source_refs":["system/agents/design_agent.md","system/runtime/three_level_control_model.md","docs/gui/design_workspace.md"],"source_revision":{"system/agents/design_agent.md":"f9e7c1fbb95dcc09faeafa79ae365a10976e6a9ac340d0115cbf63b38864d14b","system/runtime/three_level_control_model.md":"4bd05dcc64417d56dc9f9d0a9e414a71774e96912720cd8a1777984116a7331d","docs/gui/design_workspace.md":"2929117bdff3262f6b0a3e35cbb8dbb0e9c36e22daf62c5f4860d9003fab75f3"},"verified_at":"2026-12-28T14:29:14+09:00","applicability":"Public AX4LAB reference: design-role","status":"reviewed"}
 ---
 
 # Design Agent — Specifications and Candidate Review

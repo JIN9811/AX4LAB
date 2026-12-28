@@ -546,3 +546,41 @@ async def test_stop_requested_before_vision_never_starts_camera_runtime(state):
     result = await VisionAgent().run(state, model)
     assert not result.success
     assert not called and not model.inputs
+
+
+@pytest.mark.asyncio
+async def test_native_review_uses_declared_tools_and_checks_both_frames_once(state, capture, monkeypatch):
+    from agents.vision import decision
+
+    class Native:
+        native = True
+
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def prompt_tools(self, tools):
+            return tools
+
+        async def complete(self, prompt, offered, **kwargs):
+            view = json.loads(prompt.split("\nCONTEXT:\n")[1])
+            assert set(offered) == {"accept_visual_evidence", "return_to_owner"}
+            assert "tools" not in view and "response_examples" not in view
+            assert view["detector"]["bbox_xyxy"] == capture["bbox_xyxy"]
+            assert [i.label for i in kwargs["images"]] == ["raw frame", "annotated frame"]
+            return SimpleNamespace(raw={}, text=json.dumps({
+                "tool": "return_to_owner", "arguments": offered["return_to_owner"],
+                "evidence_refs": ["frame:current"], "reason": "Different scenes",
+            }))
+
+    monkeypatch.setattr(decision, "OwnerDecision", Native)
+    reads = []
+    original = Image.open
+
+    def read(*args, **kwargs):
+        reads.append(1)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(Image, "open", read)
+    result = await decision.review_visual_evidence(state, Model(), capture, "placement")
+    assert result["status"] == "review_required" and result["reason"] == "Different scenes"
+    assert len(reads) == 2

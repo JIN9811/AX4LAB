@@ -28,6 +28,12 @@ def row(key, value, quote):
         ("시편 총 8개 중 초기 LHS 4개, 두 프린터에 병렬로 출력해", 8, 4, 2),
         ("Make 9 specimens with 3 initial LHS points using 2 printers in parallel", 9, 3, 2),
         ("LHS 4개 이후 BO 3개를 프린터 한 대로", 7, 4, 1),
+        ("LHS 4 + BO 6, 2대 병렬", 10, 4, 2),
+        ("LHS 4 + BO 6 2대 병렬", 10, 4, 2),
+        ("LHS 4 + BO 6. 프린터 2대", 10, 4, 2),
+        ("4개 LHS 6개 BO, 두 대 병렬", 10, 4, 2),
+        ("초기 LHS 4개, BO 6개 두 대로 병렬", 10, 4, 2),
+        ("4 LHS, 6 BO with both printers", 10, 4, 2),
     ],
 )
 def test_message_pins_only_the_requested_schedule(tmp_path, message, count, lhs, width):
@@ -366,3 +372,15 @@ def test_counts_are_not_ordinals_categories_or_quantities_per_group(message, exp
     from app.planning_schedule import quantities
 
     assert quantities(message) == expected
+
+
+def test_named_phases_do_not_double_count_or_silently_override_total():
+    from app.planning_schedule import quantities, virtual_test_schedule
+
+    assert quantities("총 10개 중 LHS 4개 BO로 나머지") == dict(specimen_count=10, initial_design_size=4)
+    assert quantities("LHS 4개 BO로 최적화") == dict(initial_design_size=4)
+    assert quantities("LHS 4 + BO 6으로 진행") == dict(initial_design_size=4, specimen_count=10)
+    assert quantities("LHS 4 + BO 6.5 mm") == dict(initial_design_size=4)
+    with pytest.raises(ValueError, match="conflicting"):
+        quantities("시편 총 8개, LHS 4개, BO 6개")
+    assert not virtual_test_schedule("테스트 모드, 가상 브릿지, LHS 4 + BO 6")

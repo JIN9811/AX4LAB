@@ -19,6 +19,8 @@ source_of_truth:
   - runtime/knowledge/markdown_memory.py
   - runtime/knowledge/markdown_runtime.py
   - runtime/knowledge/http_api.py
+  - runtime/knowledge/experiment_evidence.py
+  - runtime/knowledge/experiment_history.py
   - runtime/knowledge/source_library.py
   - runtime/knowledge/source_extraction.py
   - runtime/knowledge/source_runtime.py
@@ -284,6 +286,39 @@ execution proposals remain code-owned. Legacy manual-specific automatic context
 attachments and active endpoints are retired, while historical files remain.
 
 ## Storage, Scope and Lifecycle
+
+### Comparable experiment history
+
+The Jupyter workshop keeps its synthetic trials and replay comparisons in the
+classroom directory. Opening a reproduction ZIP in lesson 12 does not register
+trials as Knowledge outcomes or change the active project's history.
+
+Open **Live → Knowledge → Recorded Knowledge Outcomes** to inspect the source
+and reuse of experiment data. The read-only `GET /api/knowledge/experiments/summary`
+returns aggregate counts for the default scope. Add `?run_id=…` to inspect one
+run. Project and workspace records stay within their own decision context.
+
+Knowledge stores `quality.experiment_evidence` with each new experiment record.
+It matches the Analysis source to the run, cycle, specimen, path and raw file
+digest. Synthetic and unverified records contribute to counts only. One repeated
+file counts as one input, even across several cycles. Conflicting assignments
+of the same file do not contribute to measured examples.
+
+Design and BO receive a reference summary of comparable earlier runs. Matching
+uses the scope, geometry, package and provider revisions, specimen dimensions,
+fixed inputs, experiment conditions, metric, unit and optimization direction.
+An objective with its own score is matched by objective hash. Eligible measured
+files with the same variable settings form replicates. The summary shows their
+mean, range and count for up to three settings ranked by the objective, plus
+up to three recent measured records with issues. The current run keeps its own
+observation count, BO eligibility and fixed design inputs. History changes
+neither model weights nor the optimizer's training rows.
+
+The JSONL experiment ledger remains authoritative. Its neighboring
+`.index.sqlite3` file is a derived index that consumes complete lines and
+rebuilds after ledger replacement or truncation. A missing index is recreated
+on demand. The Knowledge report can include the just-recorded cycle, while
+decision prompts exclude the current run from historical examples.
 
 ### GUI Screen Reference
 

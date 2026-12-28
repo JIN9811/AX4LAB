@@ -307,6 +307,9 @@ def load_runtime(*, paths: RuntimePaths | None = None) -> MainController:
         name: _build_backend(name, system_cfg=system_cfg, cfg=cfg)
         for name in SUPPORTED_BACKENDS
     }
+    # Register before choosing fallbacks so every consumer uses the same native adapter.
+    from agents.harness.native_runtime import bind_providers
+    bind_providers(backend_registry)
     allow_mock_fallback = _env_flag(
         "AUTONOMOUS_ALLOW_MOCK_FALLBACK",
         bool(system_cfg.get("allow_mock_fallback", False)),

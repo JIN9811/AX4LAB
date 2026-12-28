@@ -54,7 +54,7 @@ supersedes: []
 
 # Agent Harness in AX4LAB
 
-[한국어](agent_harness.ko.md)
+[한국어](agent_harness.ko.md) · [Jupyter workshop](../tutorials/harness_workshop.en.md)
 
 ## Summary
 

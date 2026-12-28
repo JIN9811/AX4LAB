@@ -30,6 +30,36 @@ system:
     - endpoint:local-main
   prewarm_vllm_on_server_start: false
   force_real_llm_in_test: true
+  # Live and virtual two-printer queues share one ORC policy.
+  # The elapsed clock and the device command settings are unchanged.
+  workcell_scheduling:
+    policy: coordinated
+    adaptive: true
+    horizon: 6
+    dynamic_assignment: true
+    predictive_preparation: true
+    record_window: 128
+    active_handoffs: 24
+    optimization:
+      mode: cost_aware
+      print_weight: 1.0
+      material_weight: 1.0
+      failure_weight: 1.0
+    bo_pending_limit: 2
+    # For two pending jobs and two continuous axes.
+    bo_pending_trend: true
+    # Only before dispatch, with a recent printer estimate and the full tail in view.
+    pickup_window_s: 120
+    min_saving_s: 300
+    load_s: 135
+    unload_s: 78
+    forecast:
+      print_s: 7200
+      test_s: 1800
+      prepare_s: 48
+      design_s: 50
+      bo_s: 53
+      after_test_s: 335
   allow_mock_fallback: false
   inference_backend: vllm
   # Guide/run defaults are typed roots in repository_layout.json. Optional

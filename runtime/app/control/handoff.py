@@ -129,6 +129,11 @@ class PlanningHandoff:
             return dict(ok=False, status="blocked", message="Resume cycle is outside the admitted experiment plan.")
         self._state.stage = resume_stage
         if self._state.run_metadata.get("specimen_pipeline"):
+            if self._state.mode == Mode.TEST and self._state.run_metadata["specimen_pipeline"].get("virtual"):
+                from app import virtual_checkpoint, virtual_series
+                checkpoint = virtual_checkpoint.load(self._state, total_cycles)
+                return await virtual_series.run(self, current_spec, design_constraints, total_cycles,
+                                                checkpoint=checkpoint)
             from app.workcell_review import run_inputs
             from app.specimen_pipeline import run
             plan = run_inputs(self).get("schedule")

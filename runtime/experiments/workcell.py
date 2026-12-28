@@ -518,7 +518,7 @@ class Workcell(ClaimStore):
                 db.execute("DELETE FROM cell_owners WHERE owner=?", (owner,))
 
     def confirm_transfer(self, state):
-        """Settle a completed RS job, retaining the station until verified clearance."""
+        """Settle a completed RS job. The queue owns any subsequent pickup handoff."""
         from agents.manipulation.saved_task import placement_context
         from experiments import transfer_mass
         from experiments.resource_claims import action_key
@@ -547,13 +547,15 @@ class Workcell(ClaimStore):
         action = assignment["action"]
         with self.transaction() as db:
             self._schema(db)
+            from experiments.specimen_queue import handed_off
+            transferred = handed_off(db, json.dumps([state.run_id, state.experiment_id]), state.loop_count+1, owner)
             if not db.execute("""UPDATE claims SET status='released', updated=CURRENT_TIMESTAMP
                     WHERE action=? AND digest=? AND resource=? AND profile_id=? AND station=?
                     AND revision=? AND task_id=? AND status IN ('terminal','released')
-                    AND EXISTS(SELECT 1 FROM cell_owners WHERE resource=? AND owner=?)
+                    AND ((? AND status='released') OR EXISTS(SELECT 1 FROM cell_owners WHERE resource=? AND owner=?))
                     AND EXISTS(SELECT 1 FROM cell_steps WHERE owner=? AND operation='transfer' AND status='completed')""",
                     (action_key(action), action["digest"], assignment["resource"], route["printer"],
-                     route["station"], str(assignment["revision"]), job, "pickup:"+route["station"],
+                     route["station"], str(assignment["revision"]), job, transferred, "pickup:"+route["station"],
                      owner, owner)).rowcount:
                 raise Busy("RS_PRINTER_JOB_MISMATCH")
 

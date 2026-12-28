@@ -199,3 +199,38 @@ test('supplied workcell review shows the preloaded route and never manufactures 
   }
   assert.match(result.summary,/Preloaded · Lower bed → wrist observation/);
 });
+
+test("the schedule summary follows phase size, count and eligible printers", () => {
+  const box = {};
+  vm.runInNewContext(functions,box);
+  const options = {max_parallel:2, max_specimens:100, initial_design_size:4};
+  assert.equal(box.workcellScheduleSummary(options,10,2),"4 LHS · 6 BO · Up to 2 printers");
+  assert.equal(box.workcellScheduleSummary(options,2,1),"2 LHS · 1 printer · 2 available");
+  assert.doesNotMatch(box.workcellScheduleSummary(options,1,1),/available|BO/);
+  assert.match(box.workcellScheduleSummary({...options,missing_stages:["analysis"]},1,1),/analysis/);
+});
+
+test("workcell review respects server limits and does not offer a second lane for a shared printer", async () => {
+  const same = {...view, routes:[...view.routes,{...view.routes[0],station:"printer_left"}],
+    schedule_options:{max_parallel:1,max_specimens:20}};
+  const result = await render(same,inputs);
+  assert.match(result.html,/name="specimens"[^>]+max="20"/);
+  result.fields.specimens.valueAsNumber = 4;
+  result.fields.specimens.oninput();
+  assert.equal(result.fields.parallel.length,1);
+});
+
+test("queue cards put current jobs first without changing reservation order and give holds precedence", () => {
+  const {workcell,queueMessage} = require("../../web/static/live_cards.js");
+  const queue = {limit:4,completed:2,width:2,waiting_for:"available_lane",items:[
+    {ordinal:1,status:"accepted",accepted_order:1,printer:"A"},
+    {ordinal:2,status:"accepted",accepted_order:2,printer:"B"},
+    {ordinal:3,status:"printing",printer:"A"}
+  ]};
+  const card = workcell({specimen_pipeline:queue},"orchestrator",(_,content)=>content);
+  assert.match(card,/Waiting for an available printer/);
+  assert.ok(card.indexOf("#3") < card.indexOf("#2") && card.indexOf("#2") < card.indexOf("#1"));
+  assert.deepEqual(queue.items.map(r=>r.ordinal),[1,2,3]);
+  assert.equal(queueMessage({...queue,hold:"Restore status"}),"Restore status");
+  assert.match(queueMessage({items:[{status:"waiting_input"}]}),/printer input/);
+});

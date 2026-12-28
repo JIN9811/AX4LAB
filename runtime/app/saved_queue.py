@@ -22,6 +22,14 @@ def check(ok):
 def evidence(c, run, state, plan):
     """Read only. Never open a dispatch transaction just to display a checkpoint."""
     m = state.run_metadata
+    if state.mode == Mode.TEST:
+        from app.virtual_checkpoint import load as virtual_load
+        check(state.run_id == run.name and state.is_paused and state.experiment_id)
+        virtual_load(state, m["_planning_resume_context"]["total_cycles"])
+        origin = run_directory(run.parent, plan["planning_session_id"], exact_child=True)
+        transcript = origin / "live_planning_transcript.jsonl"
+        check(transcript.resolve() == transcript and Path(plan["transcript_path"]).resolve() == transcript)
+        return dict(transcript=digest(transcript), graph=graph_config_digest(c._active_graph_config()))
     b = m["orchestrator_planning_boundary"]
     ctx = m["_planning_resume_context"]
     check(state.mode == Mode.LIVE and state.stage not in (Stage.IDLE, Stage.COMPLETE)
@@ -68,8 +76,12 @@ def evidence(c, run, state, plan):
 def save(c, run, plan):
     check(not plan["is_planning_busy"] and plan["state"]["run_id"] == run.name)
     session = {key: plan[key] for key in ("transcript_path", "planning_session_id")}
-    state = c._state
-    body = dict(schema="live_queue.v1", state=state.model_dump(mode="json"), plan=session,
+    write(c, run, c._state, session)
+
+
+def write(c, run, state, session):
+    """Seal the paused state against the same journal for manual and restart recovery."""
+    body = dict(schema="virtual_queue.v1" if state.mode == Mode.TEST else "live_queue.v1", state=state.model_dump(mode="json"), plan=session,
                 evidence=evidence(c, run, state, session))
     directory = run / "recovery"
     directory.mkdir(exist_ok=True, mode=0o700)
@@ -94,7 +106,8 @@ def save(c, run, plan):
 def load(c, path):
     env = json.loads(path.read_text())
     body = env["body"]
-    check(body["schema"] == "live_queue.v1" and env["digest"] == fingerprint(body))
+    check(env["digest"] == fingerprint(body))
+    check(body["schema"] == ("virtual_queue.v1" if body["state"]["mode"] == Mode.TEST else "live_queue.v1"))
     state = OrchestratorState.model_validate(body["state"])
     check(body["evidence"] == evidence(c, path.parent.parent, state, body["plan"]))
     return state, body["plan"]

@@ -81,6 +81,10 @@ class Registration:
     def __init__(self):
         self.transform = None
         self.candidate = None
+        self.drift = None
+        self.drift_samples = 0
+        self.updates = 0
+        self.shift_mm = 0.
         self.ready = False
 
     @classmethod
@@ -90,22 +94,39 @@ class Registration:
         return np.linalg.norm(projected - cls.REFERENCES, axis=1).max()
 
     def observe(self, measured):
-        if measured is None:
-            self.candidate = None
+        # Use the existing table fits. A small persistent shift can move the
+        # target while each individual fit remains inside the 4 mm noise band.
+        if measured is None or measured.shape != (4, 4) or not np.isfinite(measured).all():
+            self.candidate = self.drift = None
+            self.drift_samples = 0
             self.ready = False
-        elif self.transform is None:
-            self.transform = measured
-            self.ready = True
-        elif self.distance(self.transform, measured) <= .004:
+            return
+        shift = self.distance(self.transform, measured) if self.transform is not None else None
+        if shift is not None and shift <= .004:
             self.candidate = None
             self.ready = True
-        elif self.candidate is not None and self.distance(self.candidate, measured) <= .004:
-            self.transform = measured
-            self.candidate = None
-            self.ready = True
-        else:
+            if shift <= .002:
+                self.drift = None
+                self.drift_samples = 0
+                return
+            if self.drift is None or self.distance(self.drift, measured) > .001:
+                self.drift, self.drift_samples = measured, 1
+                return
+            self.drift_samples += 1
+            if self.drift_samples < 3:
+                return
+        elif shift is not None and (self.candidate is None or self.distance(self.candidate, measured) > .004):
+            self.drift, self.drift_samples = None, 0
             self.candidate = measured
             self.ready = False
+            return
+        if shift is not None:
+            self.updates += 1
+            self.shift_mm = round(float(shift)*1000, 3)
+        self.transform = measured
+        self.drift = self.candidate = None
+        self.drift_samples = 0
+        self.ready = True
 
 
 class PreviewPoints:
@@ -350,6 +371,8 @@ def track():
                             accepted = beds.fresh()
                             data = dict(timestamp=now, layout_revision=revision, bed_revision=capture_revision[1], observed_bed_down_mm=accepted,
                                         unconfirmed_beds=sorted(beds.pending),
+                                        registration_updates=registration.updates,
+                                        last_registration_shift_mm=registration.shift_mm,
                                         frame='world', surfaces=details, specimen_epoch=epoch)
                             tmp = report.with_suffix('.tmp')
                             tmp.write_text(json.dumps(data,allow_nan=False))

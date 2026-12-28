@@ -33,3 +33,7 @@ from printer_kinematics import export_bed_kinematics
 export_bed_kinematics(json.loads((pr/'parameters.json').read_text()),
     [r/'assets/printer-kinematics.json',RUNTIME_ROOT/'assets/ax4lab-scene/printer-kinematics.json'])
 print('Printer source updated; saved layout retained',flush=True)
+
+# Only the read-only Virtual Lab consumes the optional display cache.
+from build_display import refresh_display
+refresh_display(r / "assets", ["printer"])

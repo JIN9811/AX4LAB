@@ -575,6 +575,58 @@ class ManipulationAgent(BaseAgent):
         pickup_target = vision_observation.get("pickup_target") if isinstance(vision_observation.get("pickup_target"), dict) else {}
         pickup_pose = vision_observation.get("pose_estimate") if isinstance(vision_observation.get("pose_estimate"), dict) else {}
         specimen_id = str(specimen.get("specimen_id") or specimen.get("candidate_id") or "printed specimen")
+        from agents.manipulation.transfer_plan import policy_plan
+        policy = policy_plan(self, state, spec, strategy, physical_printer_tail, device_workspace_bridge)
+        explicit_keys = spec.get("__explicit_keys") if isinstance(spec.get("__explicit_keys"), set) else set()
+        explicit_source = spec.get("source_location") if "source_location" in explicit_keys else None
+        explicit_target = spec.get("target_location") if "target_location" in explicit_keys else None
+        source = str(explicit_source or pickup_target.get("source_location") or pickup_target.get("physical_location") or task_def.get("source_location") or "3dp_output_area")
+        target = str(explicit_target or pickup_target.get("target_location") or task_def.get("target_location") or "utm_fixture")
+        task_instruction = str(
+            spec.get("manipulation_task")
+            or spec.get("task_instruction")
+            or state.active_goal
+            or self._canonical_instruction(task_id=task_id, specimen_id=specimen_id, source=source, target=target)
+        )
+        if not any(spec.get(key) for key in ("manipulation_task", "task_instruction")):
+            task_instruction = self._canonical_instruction(task_id=task_id, specimen_id=specimen_id, source=source, target=target)
+        runtime_mode = "test" if virtual_printer_tail else "live" if state.mode == Mode.LIVE or physical_printer_tail else state.mode.value
+        preflight_only = self._preflight_requested(state, spec)
+        archive = current_execution()
+        session_id = str(spec.get("lerobot_session_id") or f"rollout-{state.run_id}-{task_id}")
+        if archive is not None:
+            # Actual active-session recovery below still uses its previous session ID.
+            # Only a new start gets a new log identity, even with a configured base ID.
+            session_id = f"{session_id[:120]}-l{archive.manifest['loop_number']}-a{archive.manifest['attempt_index']}-{archive.manifest['execution_id'][:12]}"
+        return {
+            "mode": state.mode.value,
+            "runtime_mode": runtime_mode,
+            **policy,
+            "session_id": session_id,
+            "task_id": task_id,
+            "skill_id": task_id,
+            "task_instruction": task_instruction,
+            "confirm_live_execute": self._bool_spec(
+                spec,
+                "confirm_live_execute",
+                "confirm_manipulation_execute",
+                default=not preflight_only and (state.mode == Mode.LIVE or physical_printer_tail),
+            ),
+            "observation": vision_observation,
+            "pickup_pose": pickup_pose,
+            "pickup_target": pickup_target,
+            "specimen": specimen,
+            "source_location": source,
+            "target_location": target,
+            "terminal_pose": str(task_def.get("terminal_pose") or "standby_clear_of_utm"),
+            "dry_run": preflight_only or runtime_mode != "live",
+            "physical_printer_tail": physical_printer_tail,
+            "virtual_bridge_simulation": virtual_printer_tail,
+            "protocol_note": protocol_note,
+        }
+
+    def _policy_plan(self, state, spec, strategy, physical_printer_tail, device_workspace_bridge):
+        """Static policy inputs only. Session, observation and execution controls are bound later."""
         profile_id = str(spec.get("lerobot_profile_id") or spec.get("robot_profile_id") or spec.get("profile_id") or "").strip()
         if state.mode == Mode.TEST and not physical_printer_tail and not profile_id:
             profile_id = "fake_omx_ai"
@@ -603,35 +655,9 @@ class ManipulationAgent(BaseAgent):
             policy_repo_id = ""
         if state.mode == Mode.TEST and not physical_printer_tail and not policy_path and not policy_checkpoint_path and not policy_repo_id:
             policy_path = "fake://pi05_policy" if is_pi05 else "fake://policy"
-        explicit_source = spec.get("source_location") if "source_location" in explicit_keys else None
-        explicit_target = spec.get("target_location") if "target_location" in explicit_keys else None
-        source = str(explicit_source or pickup_target.get("source_location") or pickup_target.get("physical_location") or task_def.get("source_location") or "3dp_output_area")
-        target = str(explicit_target or pickup_target.get("target_location") or task_def.get("target_location") or "utm_fixture")
-        task_instruction = str(
-            spec.get("manipulation_task")
-            or spec.get("task_instruction")
-            or state.active_goal
-            or self._canonical_instruction(task_id=task_id, specimen_id=specimen_id, source=source, target=target)
-        )
-        if not any(spec.get(key) for key in ("manipulation_task", "task_instruction")):
-            task_instruction = self._canonical_instruction(task_id=task_id, specimen_id=specimen_id, source=source, target=target)
         episode_s = self._safe_float(spec.get("lerobot_rollout_episode_s") or spec.get("rollout_episode_s"), 30.0 if is_pi05 else 5.0)
-        runtime_mode = "test" if virtual_printer_tail else "live" if state.mode == Mode.LIVE or physical_printer_tail else state.mode.value
-        preflight_only = self._preflight_requested(state, spec)
-        archive = current_execution()
-        session_id = str(spec.get("lerobot_session_id") or f"rollout-{state.run_id}-{task_id}")
-        if archive is not None:
-            # Actual active-session recovery below still uses its previous session ID.
-            # Only a new start gets a new log identity, even with a configured base ID.
-            session_id = f"{session_id[:120]}-l{archive.manifest['loop_number']}-a{archive.manifest['attempt_index']}-{archive.manifest['execution_id'][:12]}"
         return {
-            "mode": state.mode.value,
-            "runtime_mode": runtime_mode,
             "profile_id": profile_id,
-            "session_id": session_id,
-            "task_id": task_id,
-            "skill_id": task_id,
-            "task_instruction": task_instruction,
             "dataset_repo_id": str(
                 spec.get("lerobot_rollout_dataset_repo_id")
                 or spec.get("rollout_dataset_repo_id")
@@ -697,23 +723,6 @@ class ManipulationAgent(BaseAgent):
             "display_data": self._bool_spec(spec, "display_data", "lerobot_display_data", default=False)
             if device_workspace_bridge
             else False,
-            "confirm_live_execute": self._bool_spec(
-                spec,
-                "confirm_live_execute",
-                "confirm_manipulation_execute",
-                default=not preflight_only and (state.mode == Mode.LIVE or physical_printer_tail),
-            ),
-            "observation": vision_observation,
-            "pickup_pose": pickup_pose,
-            "pickup_target": pickup_target,
-            "specimen": specimen,
-            "source_location": source,
-            "target_location": target,
-            "terminal_pose": str(task_def.get("terminal_pose") or "standby_clear_of_utm"),
-            "dry_run": preflight_only or runtime_mode != "live",
-            "physical_printer_tail": physical_printer_tail,
-            "virtual_bridge_simulation": virtual_printer_tail,
-            "protocol_note": protocol_note,
         }
 
     def _signal_map(self, observation: dict[str, Any]) -> dict[str, Any]:
@@ -1964,11 +1973,13 @@ class ManipulationAgent(BaseAgent):
         from agents.manipulation.execution import default_manipulation_execution_graph, execute_manipulation_graph
 
         try:
-            execution = await execute_manipulation_graph(
-                self, state, ctx,
-                graph=execution_graph_from_context(ctx, "manipulation", default_manipulation_execution_graph),
-                emit=execution_event_emitter(ctx),
-            )
+            from utils.workcell_prediction import consume
+            with consume(ctx, state, "manipulation"):
+                execution = await execute_manipulation_graph(
+                    self, state, ctx,
+                    graph=execution_graph_from_context(ctx, "manipulation", default_manipulation_execution_graph),
+                    emit=execution_event_emitter(ctx),
+                )
         except RolloutSessionError as exc:
             return AgentResult(success=False, summary=str(exc), data={"failure_code": exc.code})
         if not isinstance(execution.result, AgentResult):

@@ -2530,12 +2530,27 @@ class LeRobotBridge:
         """Return training status."""
         return self._session_status("lerobot.train.status", payload or {}, "train")
 
+    @staticmethod
+    def _virtual_motion_request(payload):
+        request = payload or {}
+        return (request.get("virtual_bridge_simulation") is True
+                and (request.get("runtime_mode") or request.get("mode")) == "test")
+
+    def _virtual_motion_session(self, payload, workflow):
+        session = self._sessions.get(str((payload or {}).get("session_id") or ""))
+        return bool(session and session.get("workflow") == workflow and session.get("mode") == "test"
+                    and session.get("virtual_bridge_simulation") is True and not session.get("native_rebot"))
+
     def rollout_start(self, payload: dict[str, Any] | None = None) -> dict[str, Any]:
         """Start LeRobot policy inference/rollout."""
-        if rebot_native.selected(self, payload):
+        if not self._virtual_motion_request(payload) and rebot_native.selected(self, payload):
             return rebot_native.start(self, "rollout", payload or {})
         raw_payload = dict(payload or {})
         request = LeRobotSessionRequest.model_validate(raw_payload)
+        if self._virtual_motion_request(raw_payload):
+            # The simulator has no motor interpolation worker. Saved hardware
+            # options must never select a live-only adapter or launch process.
+            request = request.model_copy(update={"rollout_linear_enabled": False})
         try:
             self._linear_environment('rollout', request, request.session_id or 'preflight')
         except ValueError as exc:
@@ -2688,6 +2703,8 @@ class LeRobotBridge:
 
     def rollout_stop(self, payload: dict[str, Any] | None = None) -> dict[str, Any]:
         """Stop all rollout/inference sessions and stale rollout subprocesses idempotently."""
+        if self._virtual_motion_session(payload, "rollout"):
+            return self._stop_session("lerobot.rollout.stop", payload, "rollout", strict_session=True)
         if rebot_native.selected(self, payload):
             return rebot_native.stop(self, "rollout", payload or {})
         stop_payload = payload or {}
@@ -2701,7 +2718,7 @@ class LeRobotBridge:
 
     def replay_start(self, payload: dict[str, Any] | None = None) -> dict[str, Any]:
         """Start one local recorded episode under the normal process/stop boundary."""
-        if rebot_native.selected(self, payload):
+        if not self._virtual_motion_request(payload) and rebot_native.selected(self, payload):
             return rebot_native.start(self, "replay", payload or {})
         with self._replay_start_lock:
             return self._replay_start_locked(dict(payload or {}))
@@ -2816,6 +2833,8 @@ class LeRobotBridge:
         return result
 
     def replay_stop(self, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        if self._virtual_motion_session(payload, "replay"):
+            return self._stop_session("lerobot.replay.stop", payload, "replay", strict_session=True)
         if rebot_native.selected(self, payload):
             return rebot_native.stop(self, "replay", payload or {})
         payload = dict(payload or {})
@@ -8571,7 +8590,7 @@ class LeRobotBridge:
         )
 
     def _session_status(self, tool: str, payload: dict[str, Any], workflow: str, *, prefer_active: bool = False) -> dict[str, Any]:
-        if rebot_native.selected(self, payload):
+        if not self._virtual_motion_session(payload, workflow) and rebot_native.selected(self, payload):
             return rebot_native.status(self, workflow, payload)
         request = LeRobotBaseRequest.model_validate(payload or {})
         mode = request.runtime_mode or request.mode

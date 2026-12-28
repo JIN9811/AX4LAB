@@ -7,6 +7,7 @@ scientific or validation logic.
 
 from __future__ import annotations
 
+import asyncio
 from copy import deepcopy
 import hashlib
 import json
@@ -140,6 +141,11 @@ def design_execution_catalog(agent: Any) -> ExecutionCatalog:
                    and (state.mode != Mode.TEST or ctx.force_real_llm_in_test))
         revision = _owner_input_revision(state) if enabled or supplied else None
         prepared = agent._prepare_design_payload(state, ctx)
+        from knowledge.experiment_history import design_history, has_history
+        if has_history(ctx):
+            history = await asyncio.to_thread(design_history, agent, state, ctx, prepared)
+            if history:
+                prepared["experiment_history"] = history
         if revision is not None:
             prepared["_owner_input_revision"] = revision
             _verify_prepared(state, prepared)
@@ -183,18 +189,22 @@ def design_execution_catalog(agent: Any) -> ExecutionCatalog:
         owner_decision = decision if decision.get("status") == "accepted" else None
         from utils.compute_pool import compute_enabled
         from workspaces.design.campaign import selected_campaign
-        if compute_enabled() or selected_campaign(state, scope["candidate"], ctx):
+        supplied = ((state.current_experiment_spec or {}).get("constraints") or {}).get("existing_specimen") is True
+        if supplied:
+            from agents.design.geometry_adapter import finalize_reference
+            payload = finalize_reference(agent, state, ctx, scope["prepared"], scope["candidate"],
+                                         owner_decision, _reference_size(state))
+        elif compute_enabled() or selected_campaign(state, scope["candidate"], ctx):
             payload = await agent._finalize_design_payload_async(state, ctx, scope['prepared'], scope['candidate'], owner_decision)
         else:
             payload = agent._finalize_design_payload(state, ctx, scope["prepared"], scope["candidate"], owner_decision)
         _verify_prepared(state, scope["prepared"])
-        if ((state.current_experiment_spec or {}).get("constraints") or {}).get("existing_specimen") is True:
-            spec = payload["experiment_spec"]
-            if spec.get("specimen_size_mm") != _reference_size(state):
-                raise ValueError("Selected reference design changed the supplied dimensions")
-            spec.update(existing_specimen=True, geometry_role="reference_only", test_type="compression")
         if owner_decision is None:
             payload["design_decision"] = decision
+        if scope["prepared"].get("experiment_history"):
+            for key in ("design_report", "design_agent_report"):
+                if key in payload:
+                    payload[key]["experiment_history"] = scope["prepared"]["experiment_history"]
         data = {**payload, "rationale": scope["rationale"]}
         if "_owner_input_revision" in scope["prepared"]:
             data = BoundDesignHandoff(data, scope["prepared"]["_owner_input_revision"])

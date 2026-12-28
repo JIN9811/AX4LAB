@@ -133,3 +133,18 @@ def test_remote_caller_and_duplicate_capture_attempt_are_blocked(alignment):
     responses["POST", "/api/position-update"] = None, None
     assert client.post(PATH, json=payload).status_code == 504
     assert len(requests) - count == 2
+
+
+def test_workcell_joints_share_live_measurements_and_drop_stale_positions(alignment):
+    import time
+
+    client, responses, requests = alignment
+    sample = dict(timestamp=time.time(), names=[f"left_joint{i}" for i in range(1, 7)] + ["left_gripper_joint1"],
+                  positions=[0, 0, 0, 0, 0, 0, 0.05])
+    responses["GET", "/api/live"] = 200, {"joints": sample, "utm": {"unrelated": True}}
+    view = client.get(PATH + "/joints").json()
+    assert view["arms"] == {"left": {"angles_rad": [0] * 6, "jaw_travel_m": [0.05, None]}}
+    assert "utm" not in view
+    sample["timestamp"] -= 10
+    assert client.get(PATH + "/joints").json() == {"state": "stale"}
+    assert [(r.method, r.url.path) for r in requests] == [("GET", "/api/live")] * 2

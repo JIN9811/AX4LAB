@@ -66,3 +66,13 @@
   #saved-runs dl {grid-template-columns:72px minmax(0,1fr); gap:6px 8px}
   #saved-runs h3 {font-size:15px}
 }
+#sr-recovery {border-bottom:1px solid #283b51; padding-bottom:14px; overflow-wrap:anywhere}
+#sr-recovery .sr-title {justify-content:space-between; flex-wrap:wrap; font-size:14px}
+#saved-runs #sr-owner {color:#9bb4ca; font:12px/1.5 monospace; margin-top:4px}
+#sr-recovery #sr-observations {grid-template-columns:minmax(0, 32%) minmax(0, 1fr); font-size:13px}
+#sr-recovery #sr-observations:empty {display:none}
+#saved-runs[open]:has(#sr-recovery:not([hidden])) {
+  display:grid; grid-template-rows:auto minmax(0,1fr) auto; grid-template-columns:minmax(0,1fr);
+}
+#saved-runs .sr-body:has(#sr-recovery:not([hidden])) {overflow:auto}
+#saved-runs #sr-recovery:not([hidden]) + #sr-intro {display:none}

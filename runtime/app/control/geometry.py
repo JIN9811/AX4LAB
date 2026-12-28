@@ -32,8 +32,18 @@ class PlanningGeometry:
                 raise ValueError("Invalid campaign identity")
             contained(self._deps.run_root, artifact_dir)
         binding = {}
+        reference_only = (experiment_spec.get("existing_specimen") is True
+                          and experiment_spec.get("geometry_role") == "reference_only"
+                          and experiment_spec.get("geometry_receipt") is None)
 
         def publish(folder):
+            if reference_only:
+                # No fabricated mesh exists for a staged specimen. Preserve the
+                # reviewed dimensions and task in the same locked run archive.
+                folder.mkdir(parents=True, exist_ok=True)
+                (folder / "experiment_spec.json").write_text(
+                    json.dumps(experiment_spec, ensure_ascii=True, indent=2), encoding="utf-8")
+                return
             binding.update(self._write_planning_files(folder, experiment_spec, specimen_result,
                                                      campaign_identity=campaign_identity) or {})
 
@@ -42,6 +52,8 @@ class PlanningGeometry:
         stl_path = artifact_dir / "specimen.stl"
         preview_path = artifact_dir / ("specimen_preview.png" if "geometry_request" in experiment_spec else "specimen_preview.svg")
         base = f"/api/planning/artifacts/{run_id}/{specimen_id}"
+        if reference_only:
+            return {"experiment_spec_path": str(spec_path), "experiment_spec_url": f"{base}/experiment_spec.json"}
         return {
             **binding,
             "stl_path": str(stl_path),

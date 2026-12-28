@@ -1,0 +1,145 @@
+<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Build the harness and review an experiment in Jupyter · AX4LAB</title><style>
+:root{color-scheme:dark;font:16px/1.65 system-ui,sans-serif;color:#d5e1ee;background:#0b1320}
+body{max-width:880px;margin:auto;padding:28px clamp(16px,4vw,50px) 80px}
+nav{display:flex;gap:16px;font-size:14px;color:#9bb2c8;border-bottom:1px solid #31455c;padding-bottom:14px}
+nav strong{margin-right:auto}h1,h2{line-height:1.24;color:#f5f8ff;letter-spacing:-.025em}
+h1{font-size:clamp(26px,4vw,36px);margin:32px 0 12px}h2{font-size:21px;margin-top:36px}
+a,code{color:#82d9f0}a{text-underline-offset:3px}code{font-size:.9em;overflow-wrap:anywhere}
+pre{padding:16px;border:1px solid #31455c;background:#111f31;white-space:pre-wrap}
+table{border-collapse:collapse;font-size:15px}td,th{text-align:left;vertical-align:top;border-bottom:1px solid #31455c;padding:10px}
+th{background:#172638}td:first-child{width:22%}li{margin-bottom:10px}summary{cursor:pointer}
+@media(max-width:640px){thead{display:none}tr,td,td:first-child{box-sizing:border-box;display:block;width:100%}td{border:0;padding:4px 0}td:first-child{font-weight:600;color:white}tr{border-bottom:1px solid #31455c;padding:10px 0}}
+li:target{background:#1c3852}</style>
+<nav><strong>AX4LAB · Jupyter</strong><a href="guide.en.html">EN</a><a href="guide.ko.html">KO</a></nav>
+<main><h1>Build the harness and review an experiment in Jupyter</h1>
+<p><a href="guide.ko.html">Korean instructor guide</a> · <a href="#file-1" title="docs/concepts/agent_harness.en.md">Agent harness concepts</a> · <a href="#file-2" title="system/runtime/agent_harness.md">Runtime reference</a></p>
+<h2>Goal</h2>
+<p>Can you trace <strong>31.32 g</strong> from a sentence to a measurement? In 30 minutes you will assemble a recorded review and challenge the evidence behind it. A 15-minute extension lets you change one model proposal and see whether Design releases a specimen.</p>
+<p>In the second track, <strong>04–09</strong>, build a Gyroid, trace the transfer, analyze its synthetic data and propose the next design. Bring your own result back through MCP.</p>
+<p>The <strong>40-minute lab</strong> in <strong>10–12</strong> begins with a room profile. Run ten virtual trials, exchange a report ZIP with another group and test how mass changes the result. You can start here.</p>
+<h2>Start the workshop</h2>
+<p>Open <strong>Main → Run Control → Tutorials</strong>. Select a lesson. AX4LAB opens a new workshop tab and starts Jupyter on demand with the same Python environment and source checkout as the main server. Reopening a lesson reuses the session. The workshop runs on the operator computer. Open the main UI through <code>127.0.0.1</code> or <code>localhost</code>.</p>
+<p>The default room is <code>~/AX4LAB-Workshop</code>. Save changes before stopping AX4LAB. A server shutdown closes the managed kernels. AX4LAB keeps edited working copies and updates unedited lessons on a subsequent launch. Drag the divider or use its arrow keys. On a small screen switch between <strong>Notebook</strong> and <strong>Workcell</strong>.</p>
+<h3>Teaching on another computer</h3>
+<p>Download <strong>Offline kit</strong> from Tutorials and extract it. From the folder containing <code>start.py</code>, run <code>python start.py</code> with Python 3.11–3.13. The first launch needs network access or a populated package cache. It installs the locked dependencies in a separate environment using uv or pip. Run <code>doctor</code> once on each computer before a class without internet. To use a dedicated room, run these commands in order.</p>
+<pre><code class="language-sh">python start.py init --room ./class --name &quot;Materials lab&quot; --printers Atlas Boreas
+python start.py doctor --room ./class
+python start.py workshop --room ./class
+</code></pre>
+<p>The last command starts Jupyter. Add <code>--port 8932</code> for another class on the same computer. Open the launcher's private URL in the same browser if prompted. Use a new room name to start over. Keep the original kit intact. Its executed notebooks are reference copies.</p>
+<h3>From a lab profile to a reproducible study</h3>
+<ol>
+<li><strong>Set up the room.</strong> In <code>class/lab.json</code>, edit the station names, seed, trial counts and durations. The default schedule uses two printers, 120 minutes per print, two per transfer and 30 per test. The first four designs use Latin hypercube sampling (LHS). Printing can overlap. One shared station handles transfer and testing. Each Bayesian optimization (BO) proposal uses the previous score. The default schedule spans 1,218 simulated minutes.</li>
+<li><strong>Run 11.</strong> Set <code>DOMAIN</code> to <code>&quot;gyroid&quot;</code> or <code>&quot;airless_straight&quot;</code>. Inspect the geometry, six graph steps per specimen and the equipment timeline. The CPU exercise uses AX4LAB geometry, optimization, CSV analysis and scoring. It estimates mass from volume at 1.24 g/cm³ and generates a synthetic force curve for teaching. These values cannot establish physical performance. The exercise requires no solver, model inference or device commands.</li>
+<li><strong>Exchange the ZIP.</strong> Run 12 with <code>ARCHIVE = None</code> to read the latest study from 11 or the packaged example on a fresh machine. To review another group's Phase 6 export, copy its ZIP into the notebook directory and set <code>ARCHIVE</code> to its filename. The installed analysis reads the archived inputs and compares output hashes without running any Python from the received ZIP. Inspect <code>comparison.json</code> and, for eligible trials, <code>mass-sensitivity.csv</code>. With <code>MASS_FACTOR = 1.10</code>, work stays fixed and specific energy absorption (SEA) falls by 9.09%. The original observations stay unchanged.</li>
+</ol>
+<p>To repeat the exercise from a terminal, run the following from the extracted folder. The last command uses the bundled example. Substitute a run's <code>reproduction.zip</code> to check your own results.</p>
+<pre><code class="language-sh">python start.py run --room ./class --lhs 4 --bo 6
+python start.py run --room ./class --domain airless_straight
+python start.py replay runtime/workshops/harness/data/examples/reproduction.zip --room ./class --mass-factor 1.10
+</code></pre>
+<p>CLI outputs go to <code>class/results/</code>. Notebooks write to <code>class/runtime/workshops/harness/results/</code>. Each study has its own directory with <code>report.html</code>, <code>cycles.csv</code> and <code>reproduction.zip</code>. Add <code>--meshes</code> to <code>run</code> to include STL files. Open <strong>Example study</strong> in Tutorials for an immediate report preview.</p>
+<p><strong>Optional connections.</strong> <code>doctor</code> lists visible processors and the installed graph. To check a model, set <code>model</code> and <code>base_url</code> ending in <code>/v1</code> in <code>lab.json</code>, supply any token via <code>AX4LAB_WORKSHOP_TOKEN</code> and run <code>python start.py doctor --room ./class --check-model</code>. This checks only the model inventory. To make a new request see <strong>Run a new question</strong>.</p>
+<p><strong>Full installation.</strong> The ZIP contains the teaching modules. For device integration, prepare a full Linux checkout with <code>bash runtime/install/bootstrap_linux.sh</code>, then run <code>python runtime/workshops/harness/start.py control --room ./class</code> from the checkout root. Use an absolute room path when switching directories. <code>bindings.json</code> selects the room's private stores. <code>installation.json</code> supplies installation resources. Configure real devices through the existing control plane and Device Bridge. Teaching station names never select a physical device.</p>
+<h2>Procedure</h2>
+<table>
+<thead>
+<tr>
+  <th>Notebook</th>
+  <th>Try this in a cell</th>
+  <th>Expected observation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+  <td><a href="#file-3" title="runtime/workshops/harness/01_Build_the_harness.ipynb">01 · Build the harness</a> · 18 min</td>
+  <td>Set <code>ROLE</code> to <code>&quot;manipulation&quot;</code>. Then change the manual tool and compare questions A, B and C.</td>
+  <td>The coordinator can delegate. A specialist sees only its own read. The manual read is separate from the model calls.</td>
+</tr>
+<tr>
+  <td><a href="#file-4" title="runtime/workshops/harness/02_Audit_the_trace.ipynb">02 · Audit the trace</a> · 12 min</td>
+  <td>Pause after three events. Reverse completion order. Swap a receipt ID in a copy.</td>
+  <td>Reordering results preserves ownership. The copied ID yields <code>receipt call_id</code>. Missing mass remains unknown while zero remains numeric.</td>
+</tr>
+<tr>
+  <td><a href="#file-5" title="runtime/workshops/harness/03_Design_handoff.ipynb">03 · Design handoff</a> · 15 min</td>
+  <td>Compare acceptance, return and an unknown ID. Change the requested wall thickness and rerun from preparation.</td>
+  <td>The task can complete on all branches. Only a valid acceptance produces a Specimen handoff.</td>
+</tr>
+<tr>
+  <td><a href="#file-6" title="runtime/workshops/harness/04_Plan_and_build.ipynb">04 · Plan and build</a> · 15 min</td>
+  <td>Set <code>LANES</code> to 1 and 2. Change the LHS seed and render a Gyroid from the first point.</td>
+  <td>Eight coupons give four initial points and four later trials. The minimum initial batch count drops from four to two. The first design produces an STL and a PNG.</td>
+</tr>
+<tr>
+  <td><a href="#file-7" title="runtime/workshops/harness/05_Workcell_route.ipynb">05 · Workcell transfer</a> · 15 min</td>
+  <td>Switch <code>SIDE</code> from right to left. Compare an occupied platen with an empty one. Remove one graph binding in a copy.</td>
+  <td>The route changes. Vision distinguishes the frames. The unmodified recipe traces six operations. The incomplete copy identifies the missing owner before its first step.</td>
+</tr>
+<tr>
+  <td><a href="#file-8" title="runtime/workshops/harness/06_Measure_and_score.ipynb">06 · Measure and score</a> · 15 min</td>
+  <td>Perturb one balance sample. Change <code>gross_g</code> from 12 to 22 with a 2 g tare. Hold the compression CSV fixed.</td>
+  <td>An unstable series is held. Doubling the net mass halves SEA. Both peaks stay fixed.</td>
+</tr>
+<tr>
+  <td><a href="#file-9" title="runtime/workshops/harness/07_Optimization_loop.ipynb">07 · Optimization loop</a> · 15 min</td>
+  <td>Change <code>acquisition</code> and track the best score under matched trial budgets.</td>
+  <td>The next proposal and the best observation can be different. Trial scores come from an explicit teaching function anchored to the first curve.</td>
+</tr>
+<tr>
+  <td><a href="#file-10" title="runtime/workshops/harness/08_Memory_and_recovery.ipynb">08 · Memory and recovery</a> · 10 min</td>
+  <td>Compare the best and latest results. Change one byte in a temporary CSV, restore the backup and attempt a second claim.</td>
+  <td>Guardian distinguishes a lost response from a missing session. The checkpoint detects a changed CSV. Only the first claim succeeds.</td>
+</tr>
+<tr>
+  <td><a href="#file-11" title="runtime/workshops/harness/09_Review_the_campaign.ipynb">09 · Review the campaign</a> · 15 min</td>
+  <td>Compare three MCP calls with their resources. Search the guide and remove the window peak from a copy.</td>
+  <td>The review retains the specimen ID and digest. A missing interval peak stays unknown even when the full peak is available.</td>
+</tr>
+<tr>
+  <td><a href="#file-12" title="runtime/workshops/harness/10_Set_up_a_lab.ipynb">10 · Set up a lab</a> · 10 min</td>
+  <td>Inspect the room, graph and two design packages.</td>
+  <td>Gyroid loads along Z and the tire along Y.</td>
+</tr>
+<tr>
+  <td><a href="#file-13" title="runtime/workshops/harness/11_Virtual_campaign.ipynb">11 · Virtual campaign</a> · 20 min</td>
+  <td>Run four LHS and six BO trials. Compare one and two printers.</td>
+  <td>The shared transfer and UTM lanes serialize. The report contains ten synthetic scores.</td>
+</tr>
+<tr>
+  <td><a href="#file-14" title="runtime/workshops/harness/12_Reproduce_a_report.ipynb">12 · Reproduce a report</a> · 10 min</td>
+  <td>Replay the ZIP. Set the mass factor to 1.10, then 1.</td>
+  <td>The curves stay fixed. The second comparison recovers the original scores.</td>
+</tr>
+</tbody>
+</table>
+<p>Press <strong>Shift + Enter</strong> for each cell. In <strong>Harness</strong>, select a delegation and follow its MCP call to <strong>Evidence</strong>. <strong>Source</strong> opens the installed function and line number. The built-in example has no measured arm side or pose. The Virtual Lab scene shows a reference layout. Its HUD annotates only linked readings. Without the local scene service, the same values appear in a compact panel.</p>
+<h2>Carry one specimen through the experiment</h2>
+<p>Start at <strong>04</strong> for an 85-minute workshop. For a 45-minute lab run <strong>04 → 05 → 06</strong>. For a 30-minute data session run <strong>06 → 07</strong>. Each notebook reads the previous handoff on its first cell and prints either <strong>Room handoff</strong> or <strong>Bundled example</strong>. Choose <code>USE_ROOM = False</code> in 05–09 to reproduce a bundled input. For your own experiment, leave it true and rerun each downstream notebook in order after changing a parameter. Separate kernels do not update each other automatically.</p>
+<p><strong>Follow the bytes.</strong> In JupyterLab open <code>runtime/workshops/harness/results/campaign/</code>. The STL and PNG belong to <code>coupon-01</code>. The camera reads that PNG. The selected route and recipe travel in <code>05.json</code>. The balance series and compression curve are synthetic inputs. The 06 handoff stores the raw CSV alongside the mass, the interval and the derived score. The optimizer carries the score forward. The review in 09 reads the study record from 08 through a local MCP connection. Its JSON includes the retrieved guide passages. <strong>Steps</strong> shows each calculation. <strong>Evidence</strong> lists all outputs from that notebook. <strong>Source</strong> opens the installed implementation.</p>
+<h3>Compression protocol</h3>
+<p>The evaluation window covers the first half of the specimen height. For a 20 mm coupon the displacement limit is 10 mm. Linear interpolation between 8 and 12 mm gives the endpoint. The window peak force is <strong>166.71305 N</strong>. The full curve reaches <strong>372.6527 N</strong> beyond the limit. Integrate load against displacement in the window and divide N·mm by 1,000 to obtain joules. At 10 g the result is 1.01008495 J / 10 g = <strong>0.101008495 J/g</strong> of specific energy absorption (SEA).</p>
+<p><strong>Try a counterexample.</strong> Change <code>last_load_kgf</code> from 38 to 45 and rerun 06–09. The CSV hash and full peak change. The interval peak and SEA stay fixed. Check the fields returned by Analysis and the source digest from Equipment. A retrieved guide paragraph explains the method. Your MCP result supplies the number for your run.</p>
+<p><strong>Scope.</strong> Real AX4LAB modules parse the schedule, generate geometry, inspect synthetic frames, execute the rehearsal graph, analyze data and serve review tools. The synthetic curve is independent of the geometry. The transfer recipe has its own reference ramp. There is no physical print, robot trajectory or test. The CPU <code>lightweight_pool</code> benchmark compares acquisition strategies using an illustrative response surface. It cannot establish material performance. The teaching archive in 01 and the supplementary 15-cycle campaign remain separate.</p>
+<h2>Run a new question</h2>
+<p>The default <code>MODE = &quot;replay&quot;</code> needs no model once dependencies are installed. The small training snapshot is distinct from the 15-cycle campaign under Supplementary studies. The three filtered traces came from real local model turns on that snapshot. A and B named roles. C removed the role names. All three saw the same coordinator instruction.</p>
+<p>To change a question, set <code>MODE = &quot;native&quot;</code> in 01 and rerun from Setup. This needs the installed native review CLI and one configured local inference endpoint. The notebook can read the local selection from AX4LAB on port 7861. To choose a specific compatible local endpoint, set <code>AX4LAB_WORKSHOP_BASE_URL</code> including <code>/v1</code> and <code>AX4LAB_WORKSHOP_MODEL</code> before launch. Use <code>AX4LAB_AGENT_CLI</code> for a nonstandard executable path. Keep credentials out of cells and screenshots. To review a local archive, also set <code>ARCHIVE</code> to a runs directory, run ID and one-based cycle. Select a record appropriate for the class. The chosen endpoint receives the question and delegated evidence.</p>
+<p>For an optional comparison, set <code>COMPARE_CATALOG = True</code> in the last code cell of 01. The app returns its installed roles from <code>/api/workbench/recorded/catalog</code>. Set <code>SERVER_CYCLE</code> to a recorded run ID and cycle to inspect the specimen with the HUD endpoint. A nonempty <code>SERVER_QUESTION</code> sends one new turn to that server. This independent path uses its full roster. Leave the question empty to inspect only.</p>
+<h2>Source map</h2>
+<ul>
+<li><a href="#file-15" title="runtime/agents/harness/profiles.py">Profiles</a> defines the coordinator instruction, roster and tool projection. <a href="#file-16" title="runtime/mcp_tools/recorded_review.py">Archive tools</a> binds the cycle and reads owner fields.</li>
+<li><a href="#file-17" title="runtime/agents/harness/native_session.py">Native review</a> observes delegation IDs. <a href="#file-18" title="runtime/agents/harness/native_gateway.py">Gateway</a> grounds the summary. <a href="#file-19" title="runtime/agents/harness/turn_trace.py">Turn trace</a> supplies activity during a fresh turn.</li>
+<li><a href="#file-20" title="runtime/graphs/modules/design/module.yaml">Design graph</a> declares the branches. <a href="#file-21" title="runtime/agents/design/execution.py">Execution</a> binds the revision. <a href="#file-22" title="runtime/agents/design/decision.py">Decision</a> uses the <a href="#file-23" title="runtime/mcp_tools/operation_checkpoint.py">MCP checkpoint</a>. <a href="#file-24" title="runtime/workshops/harness/owner.py">Classroom transport</a> supplies controlled replies. The graph stops before physical dispatch.</li>
+<li><a href="#file-25" title="runtime/app/planning_schedule.py">Scheduling</a> · <a href="#file-26" title="runtime/mcp_tools/tpms_geometry.py">Gyroid geometry</a> · <a href="#file-27" title="runtime/experiments/workcell.py">Routing</a> · <a href="#file-28" title="runtime/utils/utm_specimen_presence.py">Vision</a></li>
+<li><a href="#file-29" title="runtime/graphs/recipe_bindings.py">Graph bindings</a> · <a href="#file-30" title="runtime/app/experiment_recipes.py">Rehearsal</a> · <a href="#file-31" title="runtime/utils/utm_csv.py">CSV parsing</a> · <a href="#file-32" title="runtime/agents/analysis/loading_curve.py">Interpolation</a></li>
+<li><a href="#file-33" title="runtime/experiments/benchmark.py">Benchmark</a> · <a href="#file-34" title="runtime/policies/guardian_recovery.py">Retry policy</a> · <a href="#file-35" title="runtime/app/run_recovery.py">Checkpoint</a> · <a href="#file-36" title="runtime/knowledge/rag.py">Guide retrieval</a></li>
+</ul>
+<h2>Prepare another class</h2>
+<p>From a source checkout, use the workshop Python environment to run <code>python runtime/workshops/harness/build.py</code> after changes to the notebooks, guides or AX4LAB modules. It builds the guide pages, executes fresh copies against the selected files in <code>sources.txt</code> and writes <code>runtime/web/static/tutorials/AX4LAB-Harness.zip</code>. Keep the ZIP and its <code>SOURCE_MANIFEST.json</code> together. The manifest records the base commit and hashes of the actual working files, including uncommitted changes. Launch with a new <code>--room</code> for a new edition. The launcher preserves previous student edits.</p>
+<h2>Instructor notes and recovery</h2>
+<p>Ask why Analysis has one attempt while Manipulation has four. Both fields are called <code>attempts</code>. The owner and call ID resolve the ambiguity. Compare 49.03325 N in the 25 mm window with 4805.2585 N over the entire curve. A source link validates provenance, not every sentence in an answer.</p>
+<p>If new inference is unavailable, select replay explicitly and restore the captured questions. To start over, restart the kernel or launch with another <code>--room</code>. For the optional offline launcher, Ctrl+C in its terminal stops that workshop. The audit exports a new comparison JSON under the notebook's <code>results/</code>. The Jupyter server runs your code locally. This exercise uses no experiment controller or device dispatch.</p>
+<p>On 28 December 2026 all twelve notebooks ran in fresh kernels. On 26 December the local model completed A, B and C with one, two and two owner reads respectively. New turns can differ. The portable package includes a source manifest and executed examples.</p>
+<h2>Files in the kit</h2><ol><li id="file-1"><code>docs/concepts/agent_harness.en.md</code></li><li id="file-2"><code>system/runtime/agent_harness.md</code></li><li id="file-3"><code>runtime/workshops/harness/01_Build_the_harness.ipynb</code></li><li id="file-4"><code>runtime/workshops/harness/02_Audit_the_trace.ipynb</code></li><li id="file-5"><code>runtime/workshops/harness/03_Design_handoff.ipynb</code></li><li id="file-6"><code>runtime/workshops/harness/04_Plan_and_build.ipynb</code></li><li id="file-7"><code>runtime/workshops/harness/05_Workcell_route.ipynb</code></li><li id="file-8"><code>runtime/workshops/harness/06_Measure_and_score.ipynb</code></li><li id="file-9"><code>runtime/workshops/harness/07_Optimization_loop.ipynb</code></li><li id="file-10"><code>runtime/workshops/harness/08_Memory_and_recovery.ipynb</code></li><li id="file-11"><code>runtime/workshops/harness/09_Review_the_campaign.ipynb</code></li><li id="file-12"><code>runtime/workshops/harness/10_Set_up_a_lab.ipynb</code></li><li id="file-13"><code>runtime/workshops/harness/11_Virtual_campaign.ipynb</code></li><li id="file-14"><code>runtime/workshops/harness/12_Reproduce_a_report.ipynb</code></li><li id="file-15"><code>runtime/agents/harness/profiles.py</code></li><li id="file-16"><code>runtime/mcp_tools/recorded_review.py</code></li><li id="file-17"><code>runtime/agents/harness/native_session.py</code></li><li id="file-18"><code>runtime/agents/harness/native_gateway.py</code></li><li id="file-19"><code>runtime/agents/harness/turn_trace.py</code></li><li id="file-20"><code>runtime/graphs/modules/design/module.yaml</code></li><li id="file-21"><code>runtime/agents/design/execution.py</code></li><li id="file-22"><code>runtime/agents/design/decision.py</code></li><li id="file-23"><code>runtime/mcp_tools/operation_checkpoint.py</code></li><li id="file-24"><code>runtime/workshops/harness/owner.py</code></li><li id="file-25"><code>runtime/app/planning_schedule.py</code></li><li id="file-26"><code>runtime/mcp_tools/tpms_geometry.py</code></li><li id="file-27"><code>runtime/experiments/workcell.py</code></li><li id="file-28"><code>runtime/utils/utm_specimen_presence.py</code></li><li id="file-29"><code>runtime/graphs/recipe_bindings.py</code></li><li id="file-30"><code>runtime/app/experiment_recipes.py</code></li><li id="file-31"><code>runtime/utils/utm_csv.py</code></li><li id="file-32"><code>runtime/agents/analysis/loading_curve.py</code></li><li id="file-33"><code>runtime/experiments/benchmark.py</code></li><li id="file-34"><code>runtime/policies/guardian_recovery.py</code></li><li id="file-35"><code>runtime/app/run_recovery.py</code></li><li id="file-36"><code>runtime/knowledge/rag.py</code></li></ol></main></html>

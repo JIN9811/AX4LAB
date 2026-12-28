@@ -162,8 +162,17 @@ async def _preview(service, command, *, workcell=None):
         return result("waiting", reason="UTM_CAMERA_UNVERIFIED")
     manager = owner._bound_printer(None)
     policy = dispatch.snapshot(manager)
-    rows = await asyncio.gather(*(_candidate(manager, route) for route in view["routes"]))
-    status = await saved_runs._request("GET", "/status", "physical")
+    # These are independent reads. Finish all probes before checking claims
+    # and revisions, including when a status endpoint is unavailable.
+    probes = await asyncio.gather(
+        *(_candidate(manager, route) for route in view["routes"]),
+        saved_runs._request("GET", "/status", "physical"),
+        return_exceptions=True,
+    )
+    for probe in probes:
+        if isinstance(probe, BaseException):
+            raise probe
+    *rows, status = probes
     backend = status["backend"]
     if (status.get("active_run") or backend.get("ready") is not True or backend.get("busy") is not False
             or backend.get("environment") != "physical" or backend.get("mode") != "planning"

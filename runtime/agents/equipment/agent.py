@@ -4076,7 +4076,7 @@ class LabEquipmentAgent(BaseAgent):
                     "request_operator. Press means Escape once only; never acknowledge safety warnings or "
                     "authorize motion. Describe the observable expected result in visible_state.")
                 response = await backend.complete(**native)
-                name, args = pinned_choice(native["tool_request"], response, set())
+                name, args = await pinned_choice(native["tool_request"], response, set())
                 if name == "request_operator":
                     raise SkillContractError("selected recovery requires operator")
                 operation = name.removeprefix("skill_recover_")
@@ -4889,8 +4889,17 @@ class LabEquipmentAgent(BaseAgent):
                 },
             )
 
+        # The physical QM100T flow binds a Windows worker and a live sensor
+        # reader. Fully virtual tests use the profile's registered compression
+        # program and simulated CSV through the normal Equipment model decision.
+        spec = state.current_experiment_spec
+        paths = getattr(ctx, "paths", None)
+        virtual_qm = (is_resolved_all_virtual_bridge(spec, mode=state.mode)
+                      and EquipmentProfileRegistry.default(memory_root=paths.memory_root if paths else None)
+                      .resolve(profile_id=spec.get("equipment_profile_id") or "", program_id=self._program_hint(state))
+                      .equipment_module == "qm100t")
         try:
-            skill_flow = self._equipment_skill_flow(state)
+            skill_flow = {} if virtual_qm else self._equipment_skill_flow(state)
         except EquipmentSkillFlowError as exc:
             return AgentResult(
                 success=False,

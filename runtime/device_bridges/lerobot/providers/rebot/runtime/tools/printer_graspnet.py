@@ -266,12 +266,24 @@ def observation_support_alignment(xyz, valid, world_camera, world_bed):
                & (np.abs(local[..., :2]) < BED_SIZE / 2 - .010).all(axis=2)
                & (np.abs(local[..., 2]) < .035))
     try:
-        correction, report = fit_table_alignment(local[support], [0., 0.], height_tolerance=.035)
+        points = local[support]
+        correction, report = fit_table_alignment(points, [0., 0.], height_tolerance=.035)
     except ValueError:
         return None
-    # Below the existing 6 mm foreground floor, keep the successful path.
+    # A tilted bed can cross zero at its center. Check the fitted surface
+    # over the visible inliers only, without another exposure or plane fit.
     if abs(report['height_at_anchor_m']) <= .006:
-        return None
+        normal = np.asarray(report['plane_normal'])
+        sample = points[::max(1, (len(points) + 4999) // 5000)]
+        residual = sample @ normal + report['plane_offset_m']
+        inliers = np.abs(residual) <= .002
+        if not inliers.any():
+            return None
+        heights = sample[inliers, 2] - residual[inliers] / normal[2]
+        edge = float(np.quantile(np.abs(heights), .95))
+        if edge <= .006:
+            return None
+        report['visible_height_p95_m'] = edge
     report['frame'] = 'printer_bed'
     return world_bed @ correction @ np.linalg.inv(world_bed), report
 

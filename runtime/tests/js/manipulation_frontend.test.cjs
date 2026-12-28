@@ -97,3 +97,41 @@ test('installed Manipulation renders real report evidence and preserves eight te
 });
 
 module.exports = {sharedContext};
+
+test('RS setup retains live monitoring alongside assignments, without opening the legacy OMX viewer', () => {
+  const c = sharedContext();
+  vm.runInContext(fs.readFileSync(root+'/agents/manipulation/frontend/live_report.js','utf8'), c);
+  const ui = c.window.AX4LABManipulationUI.createFrontend(c);
+  const html = ui.renderDashboard({rsSelected:{printers:[],candidates:[]},state:{stage:'idle'}});
+  for (const title of ['Live Robot Pose','Joint Tracking','Motion &amp; Grasp','Camera Status','Printer assignments','Transfer tasks'])
+    assert.ok(html.includes(title),title);
+  assert.doesNotMatch(html,/data-atr-robot-pose|data-atr-policy-tracking/);
+  assert.match(html,/data-rs-pose/);
+  assert.match(html,/<th>Gripper<\/th>/);
+  assert.doesNotMatch(html,/Jaw [12]/);
+  const report = {state:{mode:'live',rs_workcell:{placed:true}}};
+  assert.match(ui.renderDashboard(report),/data-rs-monitor/);
+  c.window.AX4LABReplay = {};
+  assert.doesNotMatch(ui.renderDashboard(report),/data-rs-monitor/);
+  assert.match(ui.renderDashboard(report),/Placement recorded|Recorded/);
+  delete c.window.AX4LABReplay;
+  report.state.mode='test';
+  assert.doesNotMatch(ui.renderDashboard(report),/data-rs-monitor/);
+});
+
+test('RS monitor keeps both arms, missing jaws and completed motion separate', () => {
+  const {measure,motion,camera} = require('../../web/static/live_robot_monitor.js');
+  const arm = {angles_rad:[Math.PI/2,0,0,0,0,0],jaw_travel_m:[0.05,null]};
+  const point = measure({state:'streaming',timestamp:100,arms:{left:arm,right:arm}});
+  assert.deepEqual(point.right,[90,0,0,0,0,0,50]);
+  assert.deepEqual(measure({state:'streaming',arms:{left:{...arm,jaw_travel_m:[0.05,0.05]}}}).left,
+    [90,0,0,0,0,0,50]);
+  assert.equal(point.left[6],50);
+  assert.equal(measure({state:'stale',arms:{left:arm}}).left,undefined);
+  const data = motion({backend:{connected:true,ready:true,busy:false}},
+    {available:true,timestamp:100,phase:'DONE',assigned_side:'left',held:true,specimen_tracking:{state:'searching'}},101);
+  assert.equal(data.arm,'');
+  assert.equal(data.motion,'Idle');
+  assert.equal(data.tracking,'Searching');
+  assert.equal(camera({state:'streaming',last_frame_at:99},102),'Stale');
+});

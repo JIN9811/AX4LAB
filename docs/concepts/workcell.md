@@ -82,6 +82,13 @@ can propose the first pickup and one or two printers within the reviewed
 routes. Edit the proposal before confirming. A suggestion cannot authorize
 equipment or change the applied graph.
 
+For example, `LHS 4 + BO 6, 2 printers in parallel` requests ten specimens.
+Review the phase counts and printer capacity before confirming. The form
+uses the routes, collection task and stages returned in `schedule_options`
+by `GET /api/experiments/workcell`. Editing the count, printer count or first
+pickup discards any pending ORC suggestion. The first available result can
+enter testing while another independent specimen prints.
+
 Two simultaneous prints require two independent, writable pickup stations.
 The next available print can finish first. The scale, robot and platen are
 shared: only one specimen enters the test path at a time. Repeat runs require
@@ -90,13 +97,74 @@ collection table. Only confirm if the table is configured for collection and
 the path is clear. Without this task, review clearance with the operator;
 there is no automatic removal or unattended repeat.
 
-The header counts completed tests. Open it for specimen numbers, printer,
-design parameters and queue status. A pending design is reserved, not a BO
+The header counts completed tests. **Specimen queue** lists current jobs
+first and shows whether the next step needs a printer, print completion,
+test results or operator input. For device-level diagnostics, call
+`experiment.queue.status` to see the active job, `waiting_count` and
+`waiting_job_ids` in submission order. This queue is local to the running
+process. The specimen journal tracks progress across restarts.
+
+Open the header for specimen numbers, printer and design parameters. A pending design is reserved, not a BO
 measurement. SEA on this route uses the matched gross and tare readings,
 never a slicer estimate. A missing receipt, uncertain dispatch or failed
 clearance needs reconciliation. Do not submit another start. Resume an
 approval hold only for the same job and stage; restarting the server does
 not restore authorization.
+
+### Coordinate agents and equipment in Live and Test
+
+See [Adaptive workcell scheduling](adaptive_scheduling.md) for the forecast, allocation and replay method.
+
+For a Live series, review two independent printer stations, the scale,
+the UTM trial and the removal task in **Review setup and route**. Select two
+parallel printers and at least three specimens. In **Test**, select
+**Virtual bridge** and run the same LHS and BO study with real inference.
+Both queues use `system.workcell_scheduling.policy` in
+`runtime/configs/system.yaml`. It defaults to `coordinated`. Select
+`rolling` to compare the previous handoff order. Changes take effect
+when the controller loads its configuration.
+
+| Owner | Responsibility |
+|---|---|
+| Equipment scheduler | Assign a distinct printer and pickup station. After the placement check, release only that printer. Keep transfer, weighing, compression and clearance in a single ordered path. |
+| Agent scheduler | Schedule independent design and fabrication work alongside the current test. Give foreground workflow inference priority over background work. Collect or cancel the run's tasks when the owner exits. |
+| ORC | Request a release or wait decision during transfer using the available measurements, pending points and forecast. Commit a release only after placement. Publish each accepted result once through the existing graph. |
+
+An early BO point can use fewer measured results. For example, the fifth
+point in a fully overlapped four-point LHS study can use two observations
+and two pending designs. BoTorch uses pending coordinates in the acquisition
+function. It fits the model on accepted measurements only. A late or
+unavailable ORC response leaves the next decision to the normal rolling
+path. The last observations still go into the final report.
+
+In Live, the first completed printer can supply the first test. For
+example, if P2 finishes first, ORC can propose P2 for specimen 3. The
+controller waits for the recorded transfer, placement, scale reading
+and measurement ticket before releasing P2. The queue links one
+successor to that ticket and checks the selected printer again before
+publication. Only the pickup station changes hands. The robot, scale
+and platen stay with the current specimen until verified clearance.
+
+Background fabrication uses a separate progress file. The next specimen's
+camera preparation runs on the foreground controller before pickup so
+it cannot restart vision during the current test. A printer input request
+with a confirmed no-send receipt returns to the foreground after that test.
+An uncertain publication stays in the journal for reconciliation.
+
+Forecast values are in seconds and affect estimates only. Live uses device
+receipts and Test uses accelerated virtual receipts. For a multi-specimen Live queue, history and cost evidence also work with
+one available station. A paused parallel virtual run resumes with its own
+reservations and accepted order. See [Common workcell execution](workcell_execution.md)
+for the design interface and the capacity comparison. Older Test configurations can still use
+`system.virtual_scheduling`.
+
+In **Live → Timeline**, select the current run to inspect the ORC and
+design lanes. Expand the ORC row for per-release timing and reasons.
+Use **Compare schedules** to view a published timing study. A simulation
+includes the configured print and compression durations. Recorded virtual
+wall times include inference and agent processing with accelerated devices.
+The comparison cannot start jobs. For replay inputs and commands, see the
+[timing study](../../runtime/scripts/workcell_clock/README.md).
 
 ### Resume a series
 
@@ -104,6 +172,8 @@ not restore authorization.
   The scheduler checks availability again before reserving the next specimen.
 - **Printer input required:** resolve the connection or assignment issue.
   Only an explicit no-send record allows the same specimen to be submitted again.
+- **Temporary status loss:** the monitor retries the status read for the same
+  job within its existing retry budget. It never republishes the print.
 - **Monitoring interrupted:** restore status reception, then choose **Resume**.
   The queue observes the original job ID without resubmitting the print. It
   waits for that job to be verified before admitting another print.

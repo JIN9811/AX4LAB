@@ -4,6 +4,7 @@ from decimal import Decimal
 import hashlib
 from hashlib import sha256
 from pathlib import Path
+from statistics import median
 import asyncio
 import math
 import re
@@ -302,7 +303,20 @@ class Cycle:
                    for k in ("disp2", "disp1", "load")):
             raise ValueError("QM Windows values are invalid")
         self.session = session
+        # The physical guards and trial CSV always use the unmodified readings.
+        zero = getattr(self, "load_zero", None)
+        if zero and zero["stream"] != self._stream(m):
+            self.load_zero = None
+            getattr(self.state, "run_metadata", {}).pop("qm_load_zero", None)
+        elif zero:
+            corrected = m["values"]["load"] - zero["offset_kgf"]
+            self.measurement_evidence.update(raw_load_kgf=m["values"]["load"], load_above_zero_kgf=corrected)
+            zero.update(raw_load_kgf=m["values"]["load"], load_above_zero_kgf=corrected, sampled_at=stamp)
         return m
+
+    @staticmethod
+    def _stream(m):
+        return [m.get(k) for k in ("source", "session_id", "serial_session_id", "serial_device_id")]
 
     async def settled(self, after, *, target=None, stable_s=.3, timeout_s=120):
         # Three new stable frames confirm that motion has stopped. Calibration
@@ -327,13 +341,15 @@ class Cycle:
 
     async def wait_zero(self, after, *, timeout_s=5., stable_s=.3):
         """Wait for the already-issued Zero to take effect; never dispatch it again."""
+        self.load_zero = None
+        getattr(self.state, "run_metadata", {}).pop("qm_load_zero", None)
         started, samples, readings, last = time.monotonic(), [], 0, None
         while time.monotonic()-started < timeout_s:
             self.current()
             m = await self.read()
             readings += 1
             last = {key: deepcopy(m.get(key)) for key in
-                    ("source", "session_id", "received_at", "values", "units")}
+                    ("source", "session_id", "serial_session_id", "serial_device_id", "received_at", "values", "units")}
             stamp = m["received_at"]
             if stamp > after:
                 if self.approach is None or abs(m["values"]["disp2"]-self.approach) > .1:
@@ -343,7 +359,15 @@ class Cycle:
                     if not samples or stamp > samples[-1]["received_at"]:
                         samples.append(last)
                     if len(samples) >= 3 and samples[-1]["received_at"]-samples[0]["received_at"] >= stable_s:
+                        recent = samples[-3:]
+                        if all(self._stream(s) == self._stream(last) for s in recent):
+                            self.load_zero = dict(profile_id=self.profile_id, stream=self._stream(last),
+                                test_no=self.values["test_no"], calibrated_at=stamp,
+                                offset_kgf=median(s["values"]["load"] for s in recent))
+                            if hasattr(self.state, "run_metadata"):
+                                self.state.run_metadata["qm_load_zero"] = self.load_zero
                         return {"verified": True, "elapsed_s": time.monotonic()-started,
+                                **({"calibration": dict(self.load_zero)} if self.load_zero else {}),
                                 "read_count": readings, "samples": samples[-3:],
                                 "load_tolerance_kgf": .1, "timeout_s": timeout_s}
                 else:

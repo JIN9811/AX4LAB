@@ -289,9 +289,56 @@
       + renderDashboardCard("Interlocks", interlocksBody, {span:4, cardId:"interlocks", tone:"manipulation", eyebrow:"readiness", data:{"live-preserve":"manipulation-interlocks"}});
     }
 
+    function renderRsMonitor() {
+      // Keep the B601 mounts distinct from the OMX rollout viewer. These are
+      // physical observations, never proof that a specimen was transferred.
+      const panel = (id, title, eyebrow, body) => renderDashboardCard(title,
+        `<div class="rs-monitor" data-rs-monitor="${id}">${body}</div>`,
+        {span:id === "robot_pose" || id === "metrics" ? 12 : 6, cardId:id, tone:"manipulation", eyebrow, data:{"live-preserve":"manipulation-rs-"+id}});
+      const field = key => `<strong data-rs-value="${key}">—</strong>`;
+      const facts = items => '<div class="rs-readings">'+items.map(([key,label]) =>
+        `<div><span>${label}</span>${field(key)}</div>`).join("")+'</div>';
+      const channels = ["J1","J2","J3","J4","J5","J6","Gripper"];
+      return panel("robot_pose", "Live Robot Pose", "B601 · measured joints", `
+        <div class="rs-pose-layout">
+          <div class="rs-stage">
+            <div data-rs-pose>Loading B601 model…</div>
+            <button type="button" data-rs-fit aria-label="Fit both arms in view">Fit</button>
+            <small>Drag to orbit · Scroll to zoom</small>
+          </div>
+          <div>
+            <div class="rs-monitor-line">${field("joints")}${field("sample")}</div>
+            <table class="rs-values"><thead><tr><th>Axis</th><th>Left arm</th><th>Right arm</th></tr></thead>
+            <tbody>${channels.map((label,i)=>`<tr><th>${label}</th><td>${field("left"+i)}</td><td>${field("right"+i)}</td></tr>`).join("")}</tbody></table>
+            <small>Gripper · Travel per finger</small>
+          </div>
+        </div>`)
+        + panel("tracking", "Joint Tracking", "B601 · last 30 seconds", `
+          <div class="rs-monitor-line"><label>Axis <select aria-label="Joint selector" data-rs-axis>
+            ${channels.map((name,i)=>`<option value="${i}">${name}</option>`).join("")}
+          </select></label>${field("range")}</div>
+          <div class="rs-plot">
+            <svg viewBox="0 0 300 120" preserveAspectRatio="none" role="img" aria-label="Measured left and right arm history">
+              <path d="M0 1H300 M0 30H300 M0 60H300 M0 90H300 M0 119H300 M75 0V120 M150 0V120 M225 0V120"/>
+              <path data-rs-trace="left"/><path data-rs-trace="right"/>
+            </svg>
+            <small data-rs-value="plot">Waiting for measurements</small>
+          </div>
+          <div class="rs-monitor-line"><span>−30 s</span><span>Now</span></div>
+          <div class="rs-monitor-line"><span class="rs-left">Left ${field("left")}</span><span class="rs-right">Right ${field("right")}</span></div>`)
+        + panel("grasp", "Motion & Grasp", "Physical · MTC", facts([
+          ["controller","Controller"],["mode","Mode"],["motion","Activity"],["arm","Active arm"],
+          ["tracking","Specimen tracking"],["home","HOME hold"]]))
+        + panel("metrics", "Camera Status", "Physical · RGB-D", facts([
+          ["d555","D555 · Overhead"],["d405_left","D405 · Left wrist"],["d405_right","D405 · Right wrist"]]));
+    }
+
     function renderDashboard(report, status, agentLabel, profile) {
       const setup = report.rsSelected, rs = report.state?.rs_workcell;
       if (setup || rs) {
+        const physical = !global.AX4LABReplay && report.state?.mode !== "replay" &&
+          (setup || report.state?.mode === "live");
+        const monitor = physical ? renderRsMonitor() : "";
         const rows = entries => '<div class="wc-facts">'+entries.map(([label,value]) =>
           '<div class="wc-fact"><small>'+escapeHtml(label)+'</small><strong>'+escapeHtml(String(value || "—"))+
           '</strong></div>').join("")+'</div>';
@@ -304,11 +351,11 @@
           const tasks = setup.candidates.filter(t => t.pickup.startsWith("printer_"))
             .map(t => [t.pickup.replaceAll("_"," "), t.id+" v"+t.revision]);
           tasks.push(["Platen removal",setup.clearance ? "Review v"+setup.clearance : "Not registered"]);
-          return slot("Printer assignments","Pickup & camera","interlocks",stations)
+          return monitor + slot("Printer assignments","Pickup & camera","interlocks",stations)
             + slot("Transfer tasks",setup.inventory === "live_index" ? "Console · review required" :
               "Offline · not verified","execution",tasks);
         }
-        return slot("Completion & handoff","RS · execution receipts","completion",[
+        return monitor + slot("Completion & handoff","RS · execution receipts","completion",[
           ["Observation",rs.observation === "executed" ? "Step executed" : "Awaiting evidence"],
           ["Scale",rs.mass_g > 0 ? "Mass verified" : "Awaiting evidence"],
           ["Placement",rs.placed ? "Recorded" : "Awaiting evidence"],

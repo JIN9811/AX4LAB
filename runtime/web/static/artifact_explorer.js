@@ -54,9 +54,14 @@
     }
     label(id){
       if(!id)return 'Unassigned';
-      return (this.context.label?.(owner(id)) || id).replace(/ Agent( Module)?$/,'');
+      return (this.context.label?.(owner(id)) || id).replace(/ (?:Agent|Supervisor)(?: Module)?$/,'');
     }
-    visible(){return filterFiles(this.files,this.scope);}
+    visible(){
+      const scoped=filterFiles(this.files,this.scope);
+      // Keep internal locks inspectable in Folders without counting them as results.
+      return this.context.preferAgentOutputs && this.mode==='outputs'
+        ? scoped.filter(file=>suffix(file)!=='.lock') : scoped;
+    }
     update(context){
       this.context=context;
       const key=JSON.stringify([context.run,context.includeHistory?'all':context.loop,context.agent,!!context.readOnlyReplay]);
@@ -64,12 +69,20 @@
         this.contextKey=key;this.reset();this.error='';this.ticket++;this.indexRequest?.abort();
         this.scope={run:context.run,loop:context.includeHistory?'all':String(context.loop??'all'),agent:owner(context.agent)||'all'};
         this.signature=null;
+        this.initialScope=!!context.preferAgentOutputs;
       }
       if(this.scope.run!==context.run)return;
       const files=context.files || [];
       const next=JSON.stringify([this.scope.run,context.artifactError,context.runs,files.map(signature)]);
       if(next===this.signature)return;
-      this.signature=next;this.files=files;this.render();
+      this.signature=next;
+      this.files=files;
+      // Resolve the default once. Polls must not replace an operator's filter.
+      if(this.initialScope && files.some(f=>f.run_id===context.run && suffix(f)!=='.lock')){
+        if(!this.visible().length)this.scope.agent='all';
+        this.initialScope=false;
+      }
+      this.render();
     }
     render(){
       const {scope,context,host}=this;
@@ -177,14 +190,14 @@
       table.innerHTML=list.length?`<div class="ae-grid-head"><span>File</span><span>Cycle</span>
         <span class="ae-wide">Source</span><span class="ae-wide">Modified</span><span>Size</span></div>${list.slice(start,start+PAGE_SIZE).map((f,i)=>{
         const label=displayName(f);
-        const details=[this.label(f.agent),f.attempt_index && 'Attempt '+f.attempt_index,f.specimen_id].filter(Boolean);
+        const details=[f.agent && this.label(f.agent),f.attempt_index && 'Attempt '+f.attempt_index,f.specimen_id].filter(Boolean);
         if(f.archive_status==='incomplete')details.push('Incomplete');
         if(f.source_kind==='reference')details.push('Linked');
         return `<button type="button" data-ae-file="${esc(f.path)}" data-index="${start+i}"
           aria-pressed="${f.path===this.selected}" title="${esc(f.path)}">
           <span class="ae-name"><span class="ae-kind" data-kind="${groupOf(f)}">${icon(groupOf(f))}</span>
           <span><strong>${esc(label)}</strong><small>${esc(details.join(' · '))}</small></span></span>
-          <span>${esc(cycle(f))}</span>
+          <span>${esc(f.loop_index==null && this.context.preferAgentOutputs ? "—" : cycle(f))}</span>
           <span class="ae-wide">${esc(sources[f.source_kind]||'—')}</span>
           <span class="ae-wide">${f.modified_at?modified.format(f.modified_at*1000):'—'}</span>
           <span>${bytes(f.size_bytes)}</span></button>`;
@@ -194,6 +207,7 @@
     change(event){
       const field=event.target.dataset.aeScope;
       if(!field)return;
+      this.initialScope=false;
       const value=event.target.value;
       if(field==='sort'){
         this.sort=value;this.page=0;
@@ -233,6 +247,7 @@
       if(action==='export')return this.exportIndex();
       if(action==='current'){this.contextKey=null;return this.update(this.context);}
       if(action==='all'){
+        this.initialScope=false;
         this.reset();this.scope.loop='all';this.scope.agent='all';
       }else if(aeMode){
         this.mode=aeMode;
@@ -315,7 +330,7 @@
         ['Archive',f.archive_status],['Modified',f.modified_at && new Date(f.modified_at*1000).toLocaleString()],
         ['Execution ID',f.execution_id]];
       panel.innerHTML=`<header><strong>${esc(displayName(f))}</strong>${button('close','Close preview','close')}</header>
-        <div class="ae-meta">${esc([cycle(f),this.label(f.agent),f.attempt_index && 'Attempt '+f.attempt_index,bytes(f.size_bytes)].filter(Boolean).join(' · '))}</div>
+        <div class="ae-meta">${esc([f.loop_index!=null && cycle(f),f.agent && this.label(f.agent),f.attempt_index && 'Attempt '+f.attempt_index,bytes(f.size_bytes)].filter(Boolean).join(' · '))}</div>
         <div class="ae-actions">${url?`<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">Open original</a>`:''}
         ${download?`<a href="${esc(download)}" download>${icon('export')} Download</a>`:''}</div>
         <details><summary>File details</summary><dl>${details.filter(([,v])=>v!=null).map(([key,value])=>`<dt>${key}</dt><dd>${esc(value)}</dd>`).join('')}</dl></details>

@@ -512,3 +512,26 @@ async def test_home_diagnosis_never_issues_an_experiment_permit(lab, monkeypatch
         assert "note" not in plan and result["message"] == "ready"
     else:
         assert plan["status"] == "waiting" and plan["reason"] == "ROBOT_NOT_READY"
+
+
+@pytest.mark.asyncio
+async def test_printer_checks_overlap_read_only_robot_status(lab, monkeypatch):
+    import asyncio
+
+    started = asyncio.Event()
+    status_started = asyncio.Event()
+
+    async def check(binding):
+        started.set()
+        await status_started.wait()
+
+    async def request(method, path, target):
+        assert (method, path, target) == ("GET", "/status", "physical")
+        status_started.set()
+        await started.wait()
+        return lab.status
+
+    monkeypatch.setattr(lab.api.saved_runs, "_request", request)
+    monkeypatch.setattr(lab.api.saved_runs, "_check_pickup_task", check)
+    proposal = await asyncio.wait_for(lab.api.preview(lab.service, lab.command), timeout=3)
+    assert proposal["status"] == "proposed"

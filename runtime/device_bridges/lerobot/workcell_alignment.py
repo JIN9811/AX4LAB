@@ -1,5 +1,7 @@
 """Relay workcell registration to the Virtual Lab service that owns the layout."""
 from asyncio import gather
+from math import isfinite
+from time import time
 from typing import Literal
 
 import httpx
@@ -65,6 +67,29 @@ def _scene(value):
     ):
         raise HTTPException(502, "Virtual Lab world coordinates are unavailable.")
     return value
+
+
+@router.get("/joints")
+async def workcell_joints():
+    """Expose the same measured B601 sample as Virtual Lab, without opening a robot session."""
+    async with _client() as client:
+        sample = (await _request(client, "GET", "/api/live", timeout=1.5)).get("joints")
+    if not isinstance(sample, dict):
+        return {"state": "unavailable"}
+    stamp, names, positions = (sample.get(k) for k in ("timestamp", "names", "positions"))
+    if type(stamp) not in (int, float) or not isfinite(stamp) or not -1 <= time() - stamp <= 2:
+        return {"state": "stale"}
+    if not isinstance(names, list) or not isinstance(positions, list) or len(names) != len(positions):
+        return {"state": "unavailable"}
+    values = {k: v for k, v in zip(names, positions) if isinstance(k, str)
+              and type(v) in (int, float) and isfinite(v)}
+    arms = {}
+    for side in ("left", "right"):
+        joints = [values.get(f"{side}_joint{i}") for i in range(1, 7)]
+        if None not in joints:
+            arms[side] = {"angles_rad": joints, "jaw_travel_m": [
+                values.get(f"{side}_gripper_joint{i}") for i in (1, 2)]}
+    return {"state": "streaming" if arms else "unavailable", "timestamp": stamp, "arms": arms}
 
 
 @router.get("/scene")

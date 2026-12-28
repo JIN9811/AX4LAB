@@ -410,6 +410,10 @@ It performs no polling, subscriptions, DOM mutation, or hardware actions.
       const missing = Array.isArray(handoff.missing_required_fields) ? handoff.missing_required_fields : [];
       const ready = handoff.required_fields_present === true && !missing.length;
       const unknown = handoff.required_fields_present == null && !missing.length;
+      if (unknown && !handoff.packet_status && !handoff.authoritative_candidate_id && !handoff.authoritative_specimen_id
+          && !selected.candidate_id && !selected.specimen_id && !spec.candidate_id && !spec.specimen_id && !artifactLedger.length) {
+        return '<p class="hint">Awaiting a design candidate for specimen preparation.</p>';
+      }
       return `
     <div class="ar-design-handoff-layout">
       <div class="ar-design-handoff-main">
@@ -537,7 +541,7 @@ It performs no polling, subscriptions, DOM mutation, or hardware actions.
     ${services.renderDashboardCard("Design Space", renderer.renderDesignSpace(screenReport, selected, plannedPoints, report), { liveSlot:"design_space", span: 4, tone: "metrics", eyebrow: "recorded variables", className: "ar-design-reference-card ar-design-sweep-card" })}
     ${services.renderDashboardCard("Candidate Comparison", renderer.renderExpectedPerformance(screenReport, designReport, selected, [...plannedPoints.map((point,index)=>({...point,candidate_id:point.candidate_id || point.id || `LHS ${index+1}`,status:point.status || 'planned'})), ...candidateRows, ...specimenRows], report), { liveSlot:"candidate_comparison", span: 4, tone: "metrics", eyebrow: "recorded candidate evidence", className: "ar-design-reference-card ar-design-performance-card" })}
     ${services.renderDashboardCard("Constraint Check", renderer.renderManufacturabilityCard(screenReport, designReport, selected, spec, material, specimenRows.length ? specimenRows : candidateRows), { span: 4, cardId:"constraints", tone: (spec.design_evaluation || screenReport.design_evaluation || designReport.design_evaluation)?.validity?.status === "pass" ? "success" : "warning", eyebrow: "design checks", className: "ar-design-reference-card ar-design-manufacturing-card" })}
-    ${services.renderDashboardCard("Active Handoff", renderer.renderHandoffCard(handoff, selected, material, spec, artifactLedger), { span: 12, cardId:"handoff", tone: handoff.required_fields_present === false || rejected.length ? "warning" : "success", eyebrow: "dsn -> spc", className: "ar-design-reference-card ar-design-handoff-card" })}
+    ${services.renderDashboardCard("Active Handoff", renderer.renderHandoffCard(handoff, selected, material, spec, artifactLedger), { span: 12, cardId:"handoff", tone: handoff.required_fields_present === false || rejected.length ? "warning" : handoff.required_fields_present ? "success" : "idle", eyebrow: "Design → Specimen", className: "ar-design-reference-card ar-design-handoff-card" })}
   `;
     }
 

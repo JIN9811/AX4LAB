@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { STLLoader } from "three/addons/loaders/STLLoader.js";
+import { mountB601 } from "./b601.js";
 import { boxUnion } from "./box_union.cjs";
 import { specimenPosition } from "./specimen_pose.cjs";
 import { frameBudget } from "./frame_budget.cjs";
@@ -1668,7 +1669,7 @@ function hydrate() {
   }
 }
 
-window.ATRRobotTelemetryCards = { hydrate, disconnect: closeTelemetrySocket };
+window.ATRRobotTelemetryCards = { hydrate, disconnect: closeTelemetrySocket, mountB601 };
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden && runtime.chart) scheduleChartRender();
 });

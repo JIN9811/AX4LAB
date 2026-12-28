@@ -151,6 +151,18 @@ def install_runtime_catalog(app: FastAPI, services):
         registry = services._runtime_graph_handler_registry()
         return {"ok": True, "handlers": registry.names(), "handler_metadata": registry.metadata_all()}
 
+    @app.get("/api/planning/chat/catalog")
+    @app.get("/api/workbench/catalog")
+    def get_operation_catalog():
+        from mcp_tools.catalog import operations
+        catalog = operations(services.controller._deps.agent_context.tools, services.RUNTIME_MODULE_ROOT)
+        endpoint = getattr(app.state, "operation_endpoint", None)
+        if endpoint:
+            recent = endpoint.receipts.latest()
+            for row in catalog["operations"]:
+                row["lastReceipt"] = recent.get(row["id"])
+        return catalog
+
     @app.get("/api/tools")
     async def get_runtime_tools() -> dict[str, object]:
         """Return registered ToolRegistry names for module allowlist editing."""

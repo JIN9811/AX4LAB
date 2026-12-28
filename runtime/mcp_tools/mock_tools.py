@@ -369,15 +369,25 @@ def _try_write_stl_iso_capture_png(
     draw = ImageDraw.Draw(image)
     # Batch projection and shading without changing painter order or
     # material color. Pillow accepts flat [x1,y1,x2,y2,x3,y3] lists.
-    batch_size = 8192
+    # Avoid millions of individual Python RGB conversions on large meshes.
+    # Use the Pillow polygon primitive only when its native ink layout matches.
+    polygon = getattr(draw.draw, "draw_polygon", None)
+    if polygon is not None and draw.draw.draw_ink((1, 2, 3)) != 0x030201 - (1 << 24):
+        polygon = None
+    batch_size = 512
     shadow = np.array([12, 22, 38])
     for start in range(0, len(order), batch_size):
         indices = order[start:start + batch_size]
         points = screen_points[faces[indices]].reshape(-1, 6).tolist()
         intensity = shade[indices, None]
-        colors = (intensity * base + (1.0 - intensity) * shadow).astype(int).tolist()
-        for pts, (r, g, b) in zip(points, colors):
-            draw.polygon(pts, fill=(r, g, b))
+        colors = (intensity * base + (1.0 - intensity) * shadow).astype(np.int32)
+        if polygon is None:
+            for pts, rgb in zip(points, colors.tolist()):
+                draw.polygon(pts, fill=tuple(rgb))
+        else:
+            inks = colors @ [1, 256, 65536] - (1 << 24)
+            for pts, ink in zip(points, inks.tolist()):
+                polygon(pts, ink, 1)
 
     try:
         resample = Image.Resampling.LANCZOS
@@ -1092,9 +1102,10 @@ def _create_specimen_handoff(payload: dict[str, Any]) -> dict[str, Any]:
 def register_mock_tools(registry: ToolRegistry) -> None:
     """Register default mock tool handlers."""
     registry.register("printer.prepare", _printer_prepare)
-    registry.register("geometry.generate_metamaterial_stl", _generate_geometry_stl)
-    registry.register("geometry.check_mesh_quality", _check_mesh_quality)
-    registry.register("geometry.check_manufacturability", _check_manufacturability)
+    from utils.workcell_prediction import geometry_step
+    registry.register("geometry.generate_metamaterial_stl", geometry_step(_generate_geometry_stl))
+    registry.register("geometry.check_mesh_quality", geometry_step(_check_mesh_quality))
+    registry.register("geometry.check_manufacturability", geometry_step(_check_manufacturability))
     registry.register("artifact.create_specimen_handoff", _create_specimen_handoff)
     registry.register("camera.capture", _camera_capture)
     registry.register("vision.equipment_cross_check", _vision_equipment_cross_check)

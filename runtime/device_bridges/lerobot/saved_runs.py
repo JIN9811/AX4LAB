@@ -159,16 +159,33 @@ def _pickup_node(snapshot):
     return None
 
 
-async def _check_pickup_task(binding):
-    to_xml = task_model().to_xml
-    doc = await _request("GET", "/tasks/" + binding.task_id, binding.target)
+def _pickup_key(binding, doc):
+    # The compiler preserves parameter order in XML attributes. A sorted
+    # document digest could match a different byte representation.
+    packet = [binding.model_dump(), doc["revision"], doc.get("archived_at"), doc["task"]]
+    return hashlib.sha256(json.dumps(packet, allow_nan=False).encode()).hexdigest()
+
+
+def _pickup_xml(binding, doc):
+    """Compile the reviewed behavior tree without contacting a planning service."""
     task = doc["task"]
     if (doc.get("revision") != binding.revision or doc.get("archived_at") or task.get("id") != binding.task_id):
         raise ValueError("Review the current pickup revision")
-    xml = to_xml(task, execution_revision=binding.revision, require_mtc_path=True)
+    xml = task_model().to_xml(task, execution_revision=binding.revision, require_mtc_path=True)
     if not _pickup_node(task):
         raise ValueError("Pickup task does not match the reviewed station and transfer")
     return hashlib.sha256(xml.encode()).hexdigest()
+
+
+async def _check_pickup_task(binding):
+    from utils.workcell_prediction import current
+    doc = await _request("GET", "/tasks/" + binding.task_id, binding.target)
+    prediction = current()
+    pickup = prediction.get("pickup")
+    if pickup and pickup[0] == _pickup_key(binding, doc):
+        prediction["report"]["motion_reused"] = True
+        return pickup[1]
+    return _pickup_xml(binding, doc)
 
 
 async def removal_identity(revision, task_id=LEGACY_TASK):

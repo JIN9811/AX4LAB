@@ -59,6 +59,13 @@ def install_markdown_routes(app: FastAPI, *, store_factory: Callable, run_root_f
         return {"ok": True, "storage": "markdown", "markdown": result,
                 "graph": {"enabled": False, "status": "retired"}, "workspace_url": "/knowledge"}
 
+    @app.get("/api/knowledge/experiments/summary")
+    async def experiment_summary(run_id: str | None = None):
+        from knowledge.experiment_history import overview
+
+        summary = await asyncio.to_thread(overview, memory_root_factory(), run_id)
+        return JSONResponse({"ok": True, **summary}, headers={"Cache-Control": "no-store"})
+
     @app.post("/api/knowledge/markdown/query")
     async def query_knowledge(request: KnowledgeQuery):
         try:

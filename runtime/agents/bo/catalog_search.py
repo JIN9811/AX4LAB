@@ -361,7 +361,7 @@ def validate_rows(contract, rows):
         seen.add(value)
 
 
-async def acquire(contract, rows):
+async def acquire(contract, rows, *, optimization=None, cost_samples=None):
     import asyncio
     from learning.botorch_backend import propose_next
 
@@ -383,6 +383,8 @@ async def acquire(contract, rows):
         num_restarts=plan["num_restarts"],
         raw_samples=plan["raw_samples"],
         optimizer_timeout_s=plan["optimizer_timeout_s"],
+        optimization=optimization,
+        cost_samples=cost_samples,
     )
     point = fit.candidate[key]
     request = candidate(contract["geometry_request"], domain, plan["kind"], point)
@@ -400,6 +402,8 @@ async def acquire(contract, rows):
         rank=1,
         source="botorch",
     )
+    if detail := fit.acquisition.get("cost_aware"):
+        selection["cost_aware"] = detail
     return dict(
         backend_active=fit.backend_active,
         model=fit.model,

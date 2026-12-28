@@ -26,9 +26,16 @@ SUITES = {
     "bo_posterior_surface": ("bo_posterior_surface", ["bo_visualization"]),
     "bo_visualization": ("bo_posterior_surface", ["bo_posterior_surface"]),
 }
-READ_ONLY = ("agents/core/guardian/module.py", "policies/guardian_gate.py", "web/static/planning.js")
+READ_ONLY = ("agents/core/guardian/module.py", "policies/guardian_gate.py", "web/static/planning.js",
+             "web/templates/planning.html", "web/static/live_conversation.js")
 TARGETS = {f"web/static/{name}.js": suite for name, suite in SUITES.items()}
 CATALOG = [*TARGETS, *READ_ONLY]
+SOURCE_INDEX = {
+    "web/templates/planning.html": "Live layout and message composer. Search for conversation-text.",
+    "web/static/live_conversation.js": "Browser conversation handlers and message routing.",
+    "web/static/planning.js": "Live state updates and planning actions.",
+    "policies/guardian_gate.py": "Guardian decisions and policy.",
+}
 
 
 def git(root: Path, *args: str) -> bytes:
@@ -56,7 +63,20 @@ def source(root: Path, commit: str, path: str) -> bytes:
 def snippet(root: Path, commit: str, path: str, search: str, question: str):
     if path not in CATALOG:
         raise HTTPException(422, "The requested source is outside the System catalog.")
-    content = source(root, commit, path).decode()
+    # The installed composer can differ from HEAD while a UI rollout is in progress.
+    # Only this read-only template can use the local version. Edit diffs stay pinned.
+    revision = {"source_revision": commit}
+    file = root / "runtime" / path
+    if path == "web/templates/planning.html" and file.resolve() == file and file.is_file():
+        raw = file.read_bytes()
+        revision = {"source_sha256": hashlib.sha256(raw).hexdigest()}
+    else:
+        raw = source(root, commit, path)
+    content = raw.decode()
+    if not search and path.endswith(".html"):
+        # A named form control is more specific than a word in a page heading.
+        identifiers = re.findall(r"[A-Za-z_][A-Za-z0-9_:-]*", question)
+        search = next((f'id="{key}"' for key in identifiers if f'id="{key}"' in content), "")
     if not search and len(content) > 8500:
         terms = re.findall(r"[A-Za-z_][A-Za-z0-9_]{3,}|#[0-9a-fA-F]{6}", question.replace(Path(path).name, ""))
         for term in sorted(terms, key=len, reverse=True):
@@ -70,9 +90,16 @@ def snippet(root: Path, commit: str, path: str, search: str, question: str):
     if match < 0:
         raise HTTPException(422, "No match in the selected file. Try an exact function name.")
     start = max(0, match - 2700)
-    excerpt = content[start:start + 8500]
+    end = start + 8500
+    if path.endswith(".html"):
+        # Do not mix controls from adjoining forms into a single source answer.
+        form = content.rfind("<form ", 0, match + 1)
+        close = content.find("</form>", form) if form >= 0 else -1
+        if form <= match < close:
+            start, end = max(form, start), min(close + len("</form>"), end)
+    excerpt = content[start:end]
     admit_credential_free_text(excerpt)
-    return {"file": path, "editable": path in TARGETS, "source": excerpt,
+    return {**revision, "file": path, "editable": path in TARGETS, "source": excerpt,
             "line": content.count("\n", 0, start) + 1, "match": match >= 0}
 
 

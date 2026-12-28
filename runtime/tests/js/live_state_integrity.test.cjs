@@ -20,8 +20,11 @@ function page(overrides = {}) {
       "refreshLiveRunDetails","firstPendingApproval","runLiveQuickAction","liveEmergencyEndpoint",
       "confirmOrRequestLiveEmergencyStop","timelineSourceEvents","findEventByKey","selectedTimelineEvent",
       "handleFaultAction","eventPayload","eventTimelineKind",
+      "needsOperatorAction","isSupervisorNotice","isGuardianNotice","isLiveUnreadChatMessage",
+      "messageCountsByAgent","liveNotificationCountsByAgent","isAgentNotificationEvent",
       "eventRequiresOperatorInput","isRuntimeFaultEvent","liveFaultEvents","updateLiveFaultChip",
       "eventStableKey","runtimeWarningSummary","pendingRuntimeFaults","liveAttentionCounts","renderFaultCard",
+      "isBlockedDecisionEvent","decisionRegisterCounts","reviewApprovals",
       "renderAttentionReportPage","faultText","compactText","normalizeDisplayText","liveCenterRenderKey"]) {
     const start = js.findIndex(l=>l.startsWith("function "+name+"(")||l.startsWith("async function "+name+"("));
     if(start !== -1) vm.runInContext(js.slice(start,js.indexOf("}", start)+1).join("\n"),ctx);
@@ -482,4 +485,92 @@ test("the current workcell error remains the first unread fault after later warn
   assert.equal(ctx.pendingRuntimeFaults()[0].event_id,"event-2");
   assert.match(ctx.renderAttentionReportPage(),/TASK_REQUIRED/);
   assert.equal(ctx.liveAttentionCounts().faults,11);
+});
+
+test("Attention folds prior hardware incidents into their alerts and keeps the severity",()=>{
+  const incident = {run_id:"a",source:"hardware_alert",incident_id:"balance",status:"open"};
+  const alert = {run_id:"a",alert_id:"balance",severity:"critical",lifecycle:"active",message:"Balance offline"};
+  const events=[];
+  const ctx=attention(events,{attention_history:{
+    incident_records:[incident,{...incident,run_id:"b",incident_id:"other"}],hardware_alerts:[alert]}});
+  const summary=ctx.runtimeWarningSummary();
+  assert.equal(summary.outsideOpen,1);
+  assert.equal(summary.outside[0].message,alert.message);
+  assert.equal(ctx.eventTimelineKind(summary.outside[0]),"error");
+  events.push(warning(1,{event_type:"hardware.alert",level:"INFO",payload:{hardware_alert:alert}}));
+  assert.equal(ctx.runtimeWarningSummary().outsideOpen,0);
+  assert.equal(ctx.runtimeWarningSummary().open,1);
+});
+
+test("the decision register counts decisions once across approvals, stages and live updates",()=>{
+  const ticket={run_id:"a",approval_id:"one",stage:"equipment",status:"pending"};
+  const route={decision_id:"route",decision:"route_next",stage:"equipment",loop_id:1};
+  const ctx=attention([],{
+    runtime_approvals:{one:ticket},
+    orchestrator_decision_register:[route,route,{...route,loop_id:2},{...route,loop_id:3,run_id:"b"}],
+    vision_decision_register:[{decision_id:"frame",status:"blocked",rationale:"Frame missing"}]
+  });
+  const report={state:ctx.liveLastSession.state,events:[warning(2,{event_type:"runtime.tick",level:"INFO"})]};
+  ctx.liveApprovals={pending:[ticket,ticket],resolved:[]};
+  const rows=[];
+  assert.deepEqual({...ctx.decisionRegisterCounts(report,rows)},{pending:1,approved:0,blocked:1,info:2});
+  assert.equal(rows[0].kind,"pending");
+  assert.equal(rows.find(row=>row.owner==="vision").reason,"Frame missing");
+  assert.equal(ctx.reviewApprovals().pending.length,1);
+  ctx.liveApprovals.resolved.push({...ticket,status:"approved"});
+  assert.equal(ctx.reviewApprovals().pending.length,0);
+  assert.deepEqual({...ctx.decisionRegisterCounts(report)},{pending:0,approved:1,blocked:1,info:2});
+});
+
+test("permitted stage notices and supervisor feedback remain in the register without alarm badges",()=>{
+  const gate=gateWarning("vision",1,{stage:"vision",phase:"post",reason_code:"VISION_CONFIDENCE_LOW",
+    alarms:[{severity:"warning",reason_code:"VISION_CONFIDENCE_LOW"},{severity:"warning",reason_code:"WARN"}]});
+  const events=warningPair(gate,1);
+  const incident=events[1].payload.incident_record;
+  const msg={message_id:"m1",role:"orchestrator",model:"orchestrator_supervisor",message_type:"warning",
+    ok:true,severity:"warning",requires_response:false,content:"Vision confidence follow-up",timestamp:warning(3).ts};
+  events.push(warning(3,{event_type:"agent_chat",message:msg.content,payload:{planning_message:msg}}));
+  const ctx=attention(events,{guardian_attention_gates:[gate],attention_history:{incident_records:[incident]}});
+  Object.assign(ctx,{LIVE_AGENTS:[{id:"vision"},{id:"orchestrator"}],currentRunEventSources:()=>events,
+    eventAgentId:()=>"vision",agentIdFromMessage:()=>"orchestrator",isChatSurfaceMessage:()=>true,
+    isOperatorPlanningMessage:()=>false,isPlanningSystemMessage:()=>false});
+  ctx.liveLastSession.messages=[msg];
+  const entries=[];
+  const receipt=warning(4,{event_type:"planning_orchestrator_followup",payload:{latest:msg}});
+  const report={state:ctx.liveLastSession.state,events:[...events,receipt]};
+  assert.equal(ctx.decisionRegisterCounts(report,entries).info,2);
+  assert.equal(entries.find(row=>row.owner==="orchestrator").reason,msg.content);
+  assert.equal(entries.find(row=>row.owner==="guardian").reason,gate.reason_code);
+  assert.equal(ctx.liveAttentionCounts().total,0);
+  assert.equal(ctx.runtimeWarningSummary().signals,0);
+  assert.equal(ctx.isLiveUnreadChatMessage(msg),false);
+  assert.deepEqual({...ctx.liveNotificationCountsByAgent()},{vision:0,orchestrator:0});
+  assert.equal(ctx.timelineSourceEvents().length,3);
+  ctx.updateLiveFaultChip();
+  assert.equal(ctx.liveFaultChip.cls,"idle");
+  events.length=0;
+  assert.equal(ctx.runtimeWarningSummary().outsideOpen,0);
+  assert.equal(incident.status,"open");
+  incident.requires_ack=true;
+  assert.equal(ctx.runtimeWarningSummary().outsideOpen,1);
+});
+
+test("an error, blocking signal or requested operator action takes precedence over permission to continue",()=>{
+  const gate=gateWarning("v",1,{stage:"vision",phase:"post",reason_code:"WARN",alarms:[{severity:"warning"}]});
+  for (const change of [{ok_for_next_stage:false},{requires_ack:true},{blocks_workflow:true},
+      {requires_response:true},{alarms:[{severity:"warning"},{severity:"error"}]}]) {
+    assert.equal(attention(warningPair(gate,1),{guardian_gates:[{...gate,...change}]}).liveAttentionCounts().faults,1);
+  }
+  const pair=warningPair(gate,1);
+  pair[0].payload.guardian_gate=gate;
+  assert.equal(attention(pair).liveAttentionCounts().faults,0);
+  pair[1].payload.incident_record.requires_ack=true;
+  assert.equal(attention(pair).liveAttentionCounts().faults,1);
+  const msg={role:"orchestrator",model:"orchestrator_supervisor",message_type:"warning",severity:"warning",
+    ok:true,requires_response:false};
+  for (const change of [{ok:false},{requires_response:true},{requires_response:undefined},{requires_connection_info:true}]) {
+    assert.equal(attention([]).isSupervisorNotice({...msg,...change}),false);
+  }
+  const error=warning(3,{level:"ERROR",event_type:"agent_chat",payload:{planning_message:msg}});
+  assert.equal(attention([error]).liveAttentionCounts().errors,1);
 });

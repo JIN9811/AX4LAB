@@ -1176,9 +1176,7 @@ class BambuStudioSlicerRunner:
         evidence["applied"] = True
         return ";".join(settings), evidence
 
-    def _default_no_skirt_profile(self, output_dir: Path, *, experiment_spec: dict[str, Any] | None = None) -> dict[str, Any]:
-        if not self.config.auto_no_skirt_profile:
-            return {"ok": False, "auto_no_skirt_profile": False, "reason": "disabled"}
+    def _default_profile_sources(self):
         machine = self._resolve_bambu_profile(
             self.config.default_machine_profile,
             "system/BBL/machine/Bambu Lab X2D 0.4 nozzle.json",
@@ -1191,6 +1189,12 @@ class BambuStudioSlicerRunner:
             self.config.default_filament_profile,
             "system/BBL/filament/Bambu PLA Basic @BBL X2D 0.4 nozzle.json",
         )
+        return machine, process, filament
+
+    def _default_no_skirt_profile(self, output_dir: Path, *, experiment_spec: dict[str, Any] | None = None) -> dict[str, Any]:
+        if not self.config.auto_no_skirt_profile:
+            return {"ok": False, "auto_no_skirt_profile": False, "reason": "disabled"}
+        machine, process, filament = self._default_profile_sources()
         missing = [
             name
             for name, path in {"machine": machine, "process": process, "filament": filament}.items()
@@ -4329,6 +4333,13 @@ class PrinterDeviceBridgeManager:
                     ],
                 }
             )
+            from .predictive_slice import slice_for
+            local = slice_for(self, payload, self._bambu_source_path(payload), virtual=True)
+            if local:
+                result.update(slicer_result=local, sliced_path=local["sliced_artifact_path"],
+                              operator_messages=["Simulation with a local slice. No transfer or physical print."])
+                if local.get("virtual_only"):
+                    result["operator_messages"].append("Support removal remains unassessed for physical printing.")
             return result
 
         memory = BambuConnectionMemory(profile.connection_memory_path)
@@ -4552,22 +4563,8 @@ class PrinterDeviceBridgeManager:
         elif not artifact_path and wants_upload and not health_only:
             source_path = self._bambu_source_path(payload)
             if source_path:
-                slicer_result = self.slicer_runner().slice(
-                    source_path=source_path,
-                    experiment_spec=payload.get('experiment_spec'),
-                    specimen_placement=placement_from_payload(payload),
-                    specimen_id=str(payload.get("specimen_id") or "bambu-specimen"),
-                    load_settings=print_payload.get("load_settings") or payload.get("load_settings") or None,
-                    load_filaments=print_payload.get("load_filaments") or payload.get("load_filaments") or None,
-                    extra_args=(
-                        payload.get("extra_args")
-                        if isinstance(payload.get("extra_args"), list)
-                        else print_payload.get("extra_args")
-                        if isinstance(print_payload.get("extra_args"), list)
-                        else None
-                    ),
-                    timeout_sec=payload.get("timeout_sec") or print_payload.get("timeout_sec") or None,
-                )
+                from .predictive_slice import slice_for
+                slicer_result = slice_for(self, payload, source_path)
                 if slicer_result.get("ok") and slicer_result.get("sliced_artifact_path"):
                     artifact_path = Path(str(slicer_result.get("sliced_artifact_path")))
                 else:
@@ -4976,22 +4973,8 @@ class PrinterDeviceBridgeManager:
                         "start_command_published": False,
                     },
                 }
-            slicer_result = self.slicer_runner().slice(
-                source_path=source_path,
-                experiment_spec=payload.get('experiment_spec'),
-                specimen_placement=placement_from_payload(payload),
-                specimen_id=str(payload.get("specimen_id") or "bambu-specimen"),
-                load_settings=print_payload.get("load_settings") or payload.get("load_settings") or None,
-                load_filaments=print_payload.get("load_filaments") or payload.get("load_filaments") or None,
-                extra_args=(
-                    payload.get("extra_args")
-                    if isinstance(payload.get("extra_args"), list)
-                    else print_payload.get("extra_args")
-                    if isinstance(print_payload.get("extra_args"), list)
-                    else None
-                ),
-                timeout_sec=payload.get("timeout_sec") or print_payload.get("timeout_sec") or None,
-            )
+            from .predictive_slice import slice_for
+            slicer_result = slice_for(self, payload, source_path)
             if not slicer_result.get("ok") or not slicer_result.get("sliced_artifact_path"):
                 return {
                     **result,

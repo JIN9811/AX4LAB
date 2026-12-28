@@ -420,3 +420,21 @@ def test_propose_next_replaces_optimizer_duplicate_with_unobserved_candidate(mon
     assert space.signature(result["candidate"]) not in observed_signatures
     assert result["optimizer"]["duplicate_replaced"] is True
     assert result["optimizer"]["duplicate_avoidance"] == "sobol_acquisition_rescore"
+
+
+def test_pending_trend_uses_measurements_and_keeps_both_reservations():
+    from learning.botorch_backend import supports_pending_trend
+
+    space = BOParameterSpace.from_mapping({"cell_size_mm": [6., 9.], "wall_thickness_mm": [.6, .9]})
+    coordinates = space.lhs_points(4, seed=7)
+    pending = coordinates[2:]
+    assert not supports_pending_trend(space, pending[:1], "expected_improvement")
+    assert not supports_pending_trend(space, pending, "upper_confidence_bound")
+    assert not supports_pending_trend(_space(), pending, "expected_improvement")
+    observations = [{"parameters": x, "score": float(i+1)} for i, x in enumerate(coordinates[:2])]
+    result = propose_next(parameter_space=space, observations=observations, pending=pending,
+                          pending_trend=True, num_restarts=3, raw_samples=32).to_dict()
+    assert "CenteredLinearKernel" in result["model"]["kernel"]
+    assert result["model"]["training_count"] == result["model"]["pending_count"] == 2
+    assert result["acquisition"]["class"] == "qLogExpectedImprovement"
+    assert result["candidate"] not in coordinates

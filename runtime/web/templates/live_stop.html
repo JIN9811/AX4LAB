@@ -1,0 +1,11 @@
+<section class="mission-status-cell mission-status-stop" data-label="CONTROL" title="Emergency runtime control">
+  <button id="btn-live-safe-stop" class="btn danger" title="Emergency Stop: force terminate the active runtime" aria-label="Emergency Stop">E-STOP</button>
+  <div id="live-emergency-recovery" class="live-emergency-recovery" hidden aria-label="Emergency stop recovery controls">
+    <button id="btn-live-emergency-resume" class="btn live-emergency-resume" hidden disabled title="Resume from E-STOP latch">Resume</button>
+    <button id="btn-live-emergency-reset" class="btn live-emergency-reset" hidden disabled title="Reset runtime state to fresh-server defaults">Reset</button>
+    <div id="live-plc-emergency-guidance" class="live-plc-emergency-guidance" role="status" aria-live="polite" hidden>
+      <span>PB1 short: Resume</span>
+      <span>PB1 long: Reset</span>
+    </div>
+  </div>
+</section>

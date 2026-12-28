@@ -1,25 +1,44 @@
-// Local conversation is deliberately separate from planning intake and its transcript.
+// Live keeps one inspector and one composer. Each owner still interprets its own request.
 (() => {
   if (typeof module !== 'undefined') {module.exports={createSettings,currentDesign};return;}
   const settings = createSettings(post);
   window.addEventListener('pagehide', () => settings.invalidate());
   const el = id => document.getElementById(id);
   const page = el('live-chat-page');
-  if (!page || !window.createLiveAttachment) return;
+  // A cached /live document may still contain only the legacy planning composer.
+  if (!page || !window.createLiveAttachment || !el('conversation-target') || !window.LiveTurns) return;
   const slot = el('conversation-runtime');
-  const dashboard = el('live-orc-page');
   const shell = page.closest('main');
   const chatEntry = el('live-tab-chat');
-  const modes = [...page.querySelectorAll('[data-conversation-mode]')];
   const editor = el('conversation-text');
   const source = el('conversation-source');
+  const tools = el('conversation-options'), toolsToggle = el('conversation-options-toggle');
+  function openTools(open) {
+    if (!toolsToggle) return;
+    tools.hidden = !open;
+    toolsToggle.setAttribute('aria-expanded',String(open));
+  }
+  if (toolsToggle) {
+    toolsToggle.onclick = () => openTools(tools.hidden);
+    el('conversation-catalog').onclick = () => {
+      openTools(false);
+      toolsToggle.focus();
+      el('live-tool-catalog').click();
+    };
+    document.addEventListener('pointerdown',event=>{
+      if (!tools.hidden && !tools.contains(event.target) && !toolsToggle.contains(event.target)) openTools(false);
+    });
+    tools.addEventListener('focusout',event=>{
+      if (event.relatedTarget && !tools.contains(event.relatedTarget) && event.relatedTarget !== toolsToggle) openTools(false);
+    });
+  }
   const publicKinds = ['web','papers','doi','read_paper'];
   const form = el('conversation-compose');
   const chip = el('live-chat-file-chip').cloneNode(true);
   for (const node of [chip, ...chip.querySelectorAll('[id]')]) node.id = node.id.replace(/^live-/, 'conversation-');
   form.prepend(chip);
   const files = window.createLiveAttachment('conversation');
-  let mode = 'chat', active = false, scope = null, chatOptions = {};
+  let mode = 'chat', active = false, atBottom = true, scope = null, chatOptions = {};
   const threads = {};
   const local = ['localhost','127.0.0.1','[::1]'].includes(location.hostname);
   const memoryButton = el('conversation-memory'), dialog = el('chat-memory-dialog');
@@ -29,22 +48,33 @@
   let memoryRevision = '', memoryRequest = 0, changingMemory = false;
   let rememberDraft = null;
   const contextKey = () => scope && JSON.stringify([scope.session_id, scope.run_id, scope.route_revision, memoryRevision]);
-  function restored(records, snap) {
-    resetThread('chat');
+  function restored(records, snap, meta) {
+    resetThread();
     files.clear();
     source.value = '';
     const thread = threads.chat;
     const key = contextKey();
-    let old = false;
+    // Keep a previous endpoint's transcript readable without presenting it as
+    // the current run. Explicit history selections still open at the last turn.
+    const archived = records.length && records.every(row => row.scope !== key);
+    const previous = element('details','thread-boundary thread-previous');
+    if (archived) {
+      previous.open = el('thread-dialog').open;
+      previous.append(element('summary','','Earlier chat · Read only'));
+      thread.log.prepend(previous);
+    }
     for (const row of records) {
       const user = entry(thread,'user',row.question);
-      if (row.scope === key) window.ORCReview?.offer(user,row.question);
       const reply = entry(thread,'reply',row.answer);
       replyHeader(reply,row.answer);
-      if (row.scope === key) thread.history.push({question:row.question,answer:row.answer});
-      else old = true;
+      if (row.scope === key) {
+        window.ORCReview?.addQuestion(row.question);
+        thread.restored.push({...row,user,reply});
+        thread.history.push({question:row.question,answer:row.answer});
+      } else if (archived) previous.append(user,reply);
+      else reply.append(element('small','thread-boundary','Earlier session or endpoint · Display only'));
     }
-    if (old) thread.log.append(element('small','thread-boundary','Earlier session or endpoint · Display only'));
+    if (archived) thread.empty.hidden = false;
     if (snap?.scope === key) thread.draft = snap.draft;
     else if (snap?.draft) {
       const past=element('details','thread-boundary');
@@ -59,14 +89,17 @@
       thread.log.append(past);
     }
     window.ORCReview?.restore?.(snap, snap?.scope === key);
-    show();
+    window.ORCReview?.place(active ? 'chat' : 'graph');
+    editor.value = thread.draft;
+    startJournal(!meta.id);
+    update();
     thread.log.scrollTop = thread.log.scrollHeight;
   }
   const historyStore = window.LiveThreads.connect({
-    post, scope:contextKey, local, restore:restored, refresh:update,
+    post, scope:contextKey, local, restore:restored, refresh:update, linked:id=>journal?.remember(id),
     busy:()=>!!threads.chat?.pending || changingMemory || window.ORCReview?.busy,
     snapshot:()=>({
-      draft:files.capture() || source.value || /^(?:remember|기억해줘|기억해)(?:\s*:|\s+)/i.test(threads.chat.draft)
+      draft:mode !== 'chat' || /^@(system|orc)\s/i.test(threads.chat.draft) || files.capture() || source.value || /^(?:remember|기억해줘|기억해)(?:\s*:|\s+)/i.test(threads.chat.draft)
         ? '' : threads.chat.draft,
       ...window.ORCReview?.snapshot?.()
     })
@@ -91,9 +124,9 @@
       const revision = result.enabled ? result.revision : '';
       if (revision !== memoryRevision) {
         memoryRevision = revision;
-        const draft = threads.chat.draft;
-        resetThread('chat');
-        threads.chat.draft = draft;
+        // Preserve the visible thread, but never resubmit context from a different memory scope.
+        threads.chat.history = [];
+        window.ORCReview?.clearQuestions();
       }
       memoryList.replaceChildren();
       for (const item of result.items || []) {
@@ -137,10 +170,10 @@
     rememberDraft = text ? editor.value : null;
     preference.value = text;
     el('chat-memory-target').textContent = memoryTarget() + ' · This browser profile';
-    dialog.show();
+    dialog.showModal();
     memoryAction('list');
   }
-  memoryButton.onclick = () => openMemory();
+  memoryButton.onclick = () => { openTools(false); openMemory(); };
   el('chat-memory-close').onclick = () => dialog.close();
   dialog.onclose = () => { preference.value = ''; memoryList.replaceChildren(); };
   dialog.onkeydown = event => {
@@ -191,7 +224,10 @@
       (!m.run_id || m.run_id === run) && m.experiment_spec?.specimen_id === id &&
       m.experiment_spec.candidate_id === candidate && m.artifacts?.stl_url === planning + 'specimen.stl' &&
       m.artifacts.preview_url === planning + 'specimen_preview.png');
-    if (!matching && !published) return null;
+    const dimensionsOnly = spec.existing_specimen === true && spec.geometry_role === 'reference_only' &&
+      !spec.geometry_receipt && !image && !published && Array.isArray(spec.specimen_size_mm) &&
+      spec.specimen_size_mm.length === 3 && spec.specimen_size_mm.every(mm => Number.isFinite(mm) && mm > 0);
+    if (!matching && !published && !dimensionsOnly) return null;
     const request = spec.geometry_request || {};
     const parameters = request.parameters || {};
     const method = spec.qm100t_trial?.parameters || {};
@@ -201,7 +237,7 @@
     };
     const name = value => typeof value === 'string' ? value.replaceAll('_',' ').replace(/^./,c=>c.toUpperCase()) : '';
     return {
-      run, id, candidate, image:matching ? image : planning + 'specimen_preview.png',
+      run, id, candidate, image:dimensionsOnly ? '' : matching ? image : planning + 'specimen_preview.png',
       stl:published ? planning + 'specimen.stl' : '',
       reference:spec.existing_specimen === true || spec.geometry_role === 'reference_only',
       title:[name(spec.geometry_type || request.geometry_id),name(request.representation)].filter(Boolean).join(' · ') || 'Specimen',
@@ -215,33 +251,46 @@
     };
   }
 
+  function buttonCycle() {
+    const b = action('',()=>{
+      project('evidence');
+      const panel = el('review-cycle');
+      panel.open = true;
+      panel.scrollIntoView({block:'start'});
+    });
+    b.className='thread-role';
+    b.append(glyph('metrics'),element('strong','','Cycle'),element('span','','Ask about a recorded run'));
+    return b;
+  }
   function welcome(kind, input) {
     const system = kind === 'system', orc = kind === 'orc';
     const empty = element('div', 'conversation-empty');
     const mark = element('div','conversation-mark');
-    if (system) mark.textContent = '</>';
-    else {
-      const logo = element('img');
-      logo.src = '/static/live_gui_icons/orchestrator.svg';
-      logo.alt = '';
-      mark.append(logo);
-    }
+    const logo = element('img');
+    logo.src = '/static/live_gui_icons/orchestrator.svg';
+    logo.alt = '';
+    mark.append(logo,element('strong','',orc ? 'Orchestrator' : system ? 'System' : 'AX4LAB'));
     const ideas = element('div', 'conversation-ideas');
     const suggestions = orc ? [
-      ['Define a goal', 'Help me turn this idea into a clear goal: '],
-      ['Review setup', 'Review the current setup and tell me what’s missing.'],
-      ['Check progress', 'What’s done, what’s pending, and what comes next?']
+      ['objective','Define a goal', 'Help me turn this idea into a clear goal: '],
+      ['design_space','Review setup', 'Review the current setup and tell me what’s missing.'],
+      ['activity','Check progress', 'What’s done, what’s pending, and what comes next?']
     ] : system ? [
-      ['Explain code', 'Walk me through how this code works: '],
-      ['Trace an error', 'Help me find the cause of this error: '],
-      ['Review a change', 'What should I check before making this change? ']
+      ['execution','Explain code', 'Walk me through how this code works: '],
+      ['verification','Trace an error', 'Help me find the cause of this error: '],
+      ['contract','Review a change', 'What should I check before making this change? ']
+    ] : kind === 'recorded' ? [
+      ['activity','Summarize this cycle','Summarize the selected cycle.'],
+      ['metrics','Review measurements','Which measurements are available for this cycle?'],
+      ['verification','Check the evidence','What records support the results of this cycle?']
     ] : [
-      ['Explore an idea', 'Help me explore this idea: '],
-      ['Compare options', 'Compare the trade-offs between '],
-      ['Summarize', 'Summarize the main points of the following: ']
+      ['objective','Explore an idea', 'Help me explore this idea: '],
+      ['design_space','Compare options', 'Compare the trade-offs between '],
+      ['contract','Summarize this run', 'Summarize the current run and what still needs attention.']
     ];
-    for (const [label, text] of suggestions) {
-      const hint = element('button', '', label);
+    for (const [icon, label, text] of suggestions) {
+      const hint = element('button');
+      hint.append(glyph(icon),element('span','',label));
       hint.type = 'button';
       hint.onclick = () => {
         if (input.readOnly || input.disabled) return;
@@ -251,142 +300,336 @@
       };
       ideas.append(hint);
     }
-    const heading = orc ? 'What should we plan?' : system ? 'What should we look into?' : 'How can I help?';
+    const heading = orc ? 'What should we plan?' : system ? 'What should we look into?' :
+      kind === 'recorded' ? 'Review a cycle' : 'Work on this run';
     empty.append(mark, element('h2','',heading));
     if (orc) empty.append(element('p','orc-greeting',defaultGreeting));
     empty.append(ideas);
+    if (kind === 'chat') {
+      const roles = element('div','thread-roles');
+      for (const [lane, name, help, icon] of [
+        ['orc','Planning','Goals and experiment setup','route'],
+        ['system','System','Code and troubleshooting','execution']
+      ]) {
+        const button = action('',()=>{
+          if (target.disabled || !selectTarget(lane)) return;
+          editor.focus();
+        });
+        button.className = 'thread-role';
+        button.append(glyph(icon),element('strong','',name),element('span','',help));
+        button.disabled = target.disabled;
+        roles.append(button);
+      }
+      const recorded = buttonCycle();
+      roles.append(recorded);
+      empty.append(roles);
+    }
+    const context = element('button','thread-context');
+    context.type = 'button';
+    context.append(glyph('route'),element('span','','Model routing'));
+    context.onclick = () => {project('harness'); el('model-routing').open=true; el('model-routing').scrollIntoView({block:'center'});};
+    empty.append(context);
     return empty;
   }
 
-  function resetThread(kind) {
-    if (kind === 'chat') settings.invalidate();
-    const log = el('conversation-' + kind + '-log');
-    const empty = welcome(kind, editor);
+  function resetThread() {
+    window.ORCReview?.clearQuestions();
+    atBottom = true;
+    settings.invalidate();
+    openTools(false);
+    operation = cycleTarget = null;
+    cycleOption.hidden = true;
+    if (mode === 'recorded') target.value = mode = 'chat';
+    tool.hidden = true;
+    const log = el('conversation-chat-log');
+    const empty = welcome(mode, editor);
     log.replaceChildren(empty);
-    threads[kind] = {log, empty, history:[], draft:'', error:''};
+    threads.chat = {log, empty, history:[], restored:[], draft:'', error:''};
   }
 
-  // The runtime owns the transcript, attachments and approvals in both layouts.
-  const runtimeInput = el('planning-message-input');
-  const runtimeTools = slot.querySelector('.live-composer-tools');
-  const runtimeForm = slot.querySelector('.live-message-composer');
-  const runtimeControls = element('div','conversation-controls');
-  const runtimeStatus = el('live-chat-file-status');
-  const send = el('btn-planning-send');
-  const sendLabel = send.textContent;
-  const sendIcon = el('conversation-send').querySelector('svg').cloneNode(true);
+  // Keep owner renderers for the runtime transcript and editable setup. The inspector
+  // projects them alongside the turn journal without creating a second message box.
+  const runtimeInput = el('planning-message-input'), target = el('conversation-target');
+  const transcript = el('runtime-transcript');
+  transcript.append(el('planning-chat-log'), el('live-session-context'),
+    el('btn-planning-refresh'), el('btn-planning-generate'));
+  el('runtime-setup').append(el('live-experiment-setup-panel'));
+  if (el('offline-airless')) el('runtime-setup').append(el('offline-airless'));
+  page.append(el('live-research-review'));
+  el('conversation-runtime-tools').append(el('live-chat-target'),el('live-chat-mode'),
+    slot.querySelector('.live-chat-context-strip'));
+  slot.hidden = true;
+  let preparedDraft = runtimeInput.value.trim();
   const defaultGreeting = 'Start with a goal, a question, or a rough idea.';
-  const landing = welcome('orc', runtimeInput);
-  landing.classList.add('orc-welcome');
-  el('planning-chat-log').before(landing);
+  let journal, projection = 'chat', expanded = false;
+  let operation, cycleTarget;
+  const cycleOption = new Option('Cycle', 'recorded');
+  target.add(cycleOption);
+  const tool = el('conversation-operation');
+  function useOperation(item) {
+    if (item.dispatch!=='registry') return 'Use the owning workspace for this action.';
+    if (threads.chat.pending || files.capture() || operation || historyStore.loading)
+      return 'Finish the current request or remove the attachment or tool first.';
+    operation = {name:item.id, draft:editor.value};
+    tool.querySelector('code').textContent = item.id;
+    tool.hidden = false;
+    editor.value = JSON.stringify(Object.fromEntries((item.inputSchema?.required || []).map(k=>[k,null])),null,2);
+    showChat();
+    update();
+    sizeEditor(editor);
+    return '';
+  }
+  function restoreDraft() {
+    if (!operation) return;
+    tool.hidden = true;
+    editor.value = operation.draft;
+    operation = null;
+    threads.chat.error = '';
+    update();
+    sizeEditor(editor);
+  }
+  tool.querySelector('button').onclick = restoreDraft;
+  async function runOperation() {
+    const thread = threads.chat;
+    let args;
+    try {
+      args = JSON.parse(editor.value);
+      if (!args || Array.isArray(args) || typeof args!=='object') throw Error();
+    } catch {
+      thread.error = 'Enter a JSON object with tool arguments.';
+      update();
+      return;
+    }
+    thread.pending = true;
+    thread.error = '';
+    update();
+    try {
+      await ownerResult('operation',{name:operation.name,arguments:args});
+      if (thread === threads.chat) restoreDraft();
+    } catch (error) {thread.error = error.message;}
+    finally {thread.pending = false; update();}
+  }
 
-  // Only the full-page conversation needs upward menus. The report dock
-  // keeps the original target and mode selects in its header.
-  function picker(select) {
-    const trigger = element('button','conversation-picker');
-    const label = element('span');
-    const menu = element('div','conversation-menu');
-    trigger.id = select.id + '-trigger';
-    trigger.type = 'button';
-    trigger.append(label);
-    menu.id = select.id + '-menu';
-    menu.popover = 'auto';
-    menu.setAttribute('role','menu');
-    menu.setAttribute('aria-label',select.getAttribute('aria-label'));
-    trigger.setAttribute('aria-haspopup','menu');
-    trigger.setAttribute('aria-controls',menu.id);
-    trigger.setAttribute('aria-expanded','false');
-    runtimeTools.insertBefore(trigger,el('live-session-context'));
-    slot.append(menu);
-    function syncPicker() {
-      const text = select.selectedOptions[0]?.textContent || select.getAttribute('aria-label');
-      if (text !== label.textContent) {
-        label.textContent = text;
-        trigger.title = select.getAttribute('aria-label') + ': ' + text;
-        trigger.setAttribute('aria-label',trigger.title);
-      }
-      trigger.disabled = select.disabled || !select.options.length;
-    }
-    function close() { if (menu.matches(':popover-open')) menu.hidePopover(); }
-    function open() {
-      const rect = trigger.getBoundingClientRect();
-      menu.style.bottom = (innerHeight - rect.top + 6) + 'px';
-      menu.style.maxHeight = Math.min(448,rect.top - 16) + 'px';
-      menu.replaceChildren();
-      for (const option of select.options) {
-        const item = element('button','',option.textContent);
-        item.type = 'button';
-        item.tabIndex = -1;
-        item.dataset.value = option.value;
-        item.setAttribute('role','menuitemradio');
-        item.setAttribute('aria-checked',String(option.selected));
-        item.disabled = option.disabled;
-        menu.append(item);
-      }
-      menu.showPopover();
-      menu.style.left = Math.max(8,Math.min(rect.left,innerWidth-menu.offsetWidth-8))+'px';
-      trigger.setAttribute('aria-expanded','true');
-      menu.querySelector('[aria-checked=true]')?.focus();
-    }
-    trigger.onclick = event => {
-      event.preventDefault();
-      if (menu.matches(':popover-open')) close();
-      else open();
-    };
-    trigger.popoverTargetElement = menu;
-    trigger.onkeydown = event => {
-      if (['ArrowDown','ArrowUp'].includes(event.key)) { event.preventDefault(); open(); }
-    };
-    menu.onbeforetoggle = event => trigger.setAttribute('aria-expanded',String(event.newState === 'open'));
-    menu.onclick = event => {
-      const item = event.target.closest('[data-value]');
-      if (!item) return;
-      close();
-      // A runtime refresh may replace the options while this menu is open.
-      if ([...select.options].some(o=>o.value === item.dataset.value && !o.disabled)) {
-        select.value = item.dataset.value;
-        select.dispatchEvent(new Event('change',{bubbles:true}));
-      }
-      trigger.focus({preventScroll:true});
-    };
-    menu.onkeydown = event => {
-      if (event.key === 'Escape' || event.key === 'Tab') {
-        if (event.key === 'Escape') {event.preventDefault();event.stopPropagation();}
-        close();
-        trigger.focus({preventScroll:true});
-        return;
-      }
-      const items = [...menu.querySelectorAll('button:enabled')];
-      const idx = items.indexOf(document.activeElement);
-      const next = {ArrowUp:idx-1,ArrowDown:idx+1,Home:0,End:items.length-1}[event.key];
-      if (next === undefined) return;
-      event.preventDefault();
-      items[(next+items.length)%items.length].focus();
-    };
-    select.addEventListener('change',syncPicker);
-    window.addEventListener('resize',close);
-    syncPicker();
-    return {syncPicker,close};
+  const cancel = el('conversation-cancel');
+  function notice(message) {
+    el('conversation-reconnect').hidden = !message;
+    el('conversation-reconnect').textContent = message;
   }
-  const pickers = [picker(el('live-chat-target')),picker(el('live-chat-mode'))];
-  function setRuntimeLayout(expanded) {
-    if (expanded === slot.classList.contains('expanded')) return;
-    slot.classList.toggle('expanded', expanded);
-    runtimeStatus.classList.toggle('conversation-feedback', expanded);
-    runtimeForm.classList.toggle('conversation-compose', expanded);
-    runtimeTools.classList.toggle('conversation-tools', expanded);
-    runtimeInput.rows = expanded ? 1 : 2;
-    send.replaceChildren(expanded ? sendIcon : sendLabel);
-    if (expanded) {
-      runtimeForm.before(runtimeControls);
-      runtimeControls.append(runtimeStatus, runtimeForm);
-      page.append(slot);
-    } else {
-      runtimeTools.before(runtimeStatus);
-      runtimeControls.replaceWith(runtimeForm);
-      page.after(slot);
+  // The inspector reads the same session, inventory and journal as the composer.
+  // Keep disclosures and scroll positions intact on routine status refreshes.
+  const glyph = key => {
+    const slot = element('span','thread-icon');
+    slot.innerHTML = window.AX4LABLiveCards.headingIcon(key);
+    return slot;
+  };
+  for (const slot of page.querySelectorAll('[data-title-icon]')) slot.replaceWith(glyph(slot.dataset.titleIcon));
+  const inspector = window.AX4LABLiveActivity.create({project, transcript, glyph});
+  el('thread-tools').onclick = () => el('live-tool-catalog').click();
+  el('thread-artifacts').onclick = () => {
+    if (expanded) expand(false);
+    if (matchMedia('(max-width:960px)').matches) window.setLiveChatCollapsed(true);
+    shell.querySelector('.wb-tabs [data-live-view="artifacts"]').click();
+    const explorer = shell.querySelector('#live-artifact-explorer');
+    if (explorer) {
+      if (explorer.querySelector('[data-ae-scope=run]')?.value !== inventoryRun)
+        explorer.querySelector('[data-ae-action=current]')?.click();
+      explorer.querySelector('[data-ae-action=all]')?.click();
+      explorer.querySelector('[data-ae-search]')?.focus({preventScroll:true});
+    }
+  };
+
+  let routeSignature = '', inventoryRun, inventoryRows;
+  const readable = text => String(text).replace(/[_-]/g,' ').replace(/^./, c=>c.toUpperCase());
+  function routes(runtime) {
+    const host = el('thread-routes');
+    const routes = Object.entries(runtime?.effective_routes || {});
+    const tasks = Object.entries(runtime?.task_routes || {});
+    const signature = JSON.stringify([scope.run_id,routes,tasks]);
+    if (routeSignature === signature) return;
+    routeSignature = signature;
+    const opened = new Set([...host.querySelectorAll('details[open]')].map(n=>n.dataset.route));
+    host.replaceChildren();
+    for (const [key, route] of routes) {
+      if (!route) continue;
+      const details = element('details','thread-route');
+      details.dataset.route = key;
+      details.open = opened.has(key);
+      const summary = element('summary');
+      const tasksForRole = tasks.filter(([,owner])=>owner === key);
+      const identity = element('span');
+      identity.append(element('strong','',readable(key)),element('small','',route.model || route.endpoint_id || route.provider));
+      summary.append(glyph(key === 'orchestrator' ? 'route' : 'execution'),identity,
+        element('small','',tasksForRole.length + (tasksForRole.length===1 ? ' task' : ' tasks')));
+      const body = element('div','route-assignments');
+      body.append(element('code','',[route.provider,route.endpoint_id].filter(Boolean).join(' / ')));
+      for (const [task] of tasksForRole) body.append(element('span','',readable(task)));
+      details.append(summary,body);
+      host.append(details);
+    }
+    if (!host.childElementCount) host.append(element('p','thread-idle','No model routes reported for this run.'));
+  }
+
+  function inventory(run, rows) {
+    const catalog = window.AX4LABArtifactCatalog;
+    if (!run || !catalog || scope?.run_id !== run || (inventoryRows === rows && inventoryRun === run)) return;
+    inventoryRun = run;
+    inventoryRows = rows;
+    const host = el('thread-files');
+    const files = catalog.results(catalog.filterFiles(rows,{run,loop:'all',agent:'all'}))
+      .filter(file => catalog.suffix(file) !== '.lock');
+    el('thread-file-count').textContent = files.length;
+    host.replaceChildren();
+    for (const file of files.slice(0,3)) {
+      const link = catalog.safeUrl(file.download_url,run);
+      const item = element(link?'a':'div','thread-file');
+      if (link) {item.href = link; item.download = '';}
+      const name = catalog.displayName(file);
+      item.title = link ? 'Download '+name : name;
+      const image = file.preview_kind==='image' && catalog.safeUrl(file.url,run);
+      if (image) {
+        const thumb=element('img','activity-thumb');
+        thumb.loading='lazy'; thumb.alt=''; thumb.src=image; thumb.onerror=()=>thumb.remove();
+        item.append(thumb);
+      } else item.append(glyph(catalog.groupOf(file)==='geometry'?'geometry':'contract'));
+      item.append(element('span','',name));
+      if (file.loop_index != null) item.append(element('small','','Cycle '+(Number(file.loop_index)+1)));
+      host.append(item);
+    }
+    if (!files.length) host.append(element('p','thread-idle','No files indexed for this run.'));
+  }
+
+  const received = new WeakMap();
+  function renderTurn(row, own) {
+    const id = row.turn_id, data = row.result || {};
+    const event = inspector.render(row);
+    if (['running','queued'].includes(row.status)) {
+      if (['chat','system','recorded'].includes(row.target)) {
+        cancel.hidden = false;
+        cancel.dataset.turn = id;
+        cancel.onclick = () => journal.cancel(id).catch(e => notice(e.message));
+      }
+      update();
+      return;
+    }
+    if (cancel.dataset.turn === id) cancel.hidden = true;
+    if (row.result && typeof row.result === 'object') received.set(row.result,event);
+    update();
+
+    // The active composer renders its own rich replies and controls. On reload,
+    // reconcile saved text with journal references instead of appending it twice.
+    if (own && ['chat','system'].includes(row.target)) return;
+    const answer = window.AX4LABLiveActivity.queueSummary(data) || row.answer || data.answer || data.message || row.error?.detail;
+    if (!answer || !row.message || !['chat','system','orc','recorded','operation'].includes(row.target)) return;
+    const thread = threads.chat;
+    const saved = thread.restored.find(pair => pair.question === row.message && pair.answer === answer && !pair.seen);
+    if (saved) {
+      saved.seen = true;
+      inspector.inspect(saved.reply,event);
+      thread.log.append(saved.user,saved.reply);
+      return;
+    }
+    const follow = thread.log.scrollHeight-thread.log.scrollTop-thread.log.clientHeight < 90;
+    if (!(own && row.target === 'recorded' && thread.reviewQuestion)) entry(thread,'user',row.message);
+    const reply = entry(thread,'reply',answer);
+    replyHeader(reply,answer,null,null,null,row.timestamp || row.trace?.started_at);
+    inspector.inspect(reply,event);
+    if (row.status==='answered' && !row.temporary && ['chat','orc'].includes(row.target))
+      thread.history.push({question:row.message,answer});
+    if (follow || own) requestAnimationFrame(()=>{ thread.log.scrollTop = thread.log.scrollHeight; });
+  }
+  function startJournal(fresh=false) {
+    journal?.close();
+    journal = null;
+    inspector.reset();
+    cancel.hidden = true;
+    if (!scope) return;
+    journal = window.LiveTurns.connect(scope, {
+      savedId:historyStore.id, temporary:historyStore.temporary, fresh,
+      change:renderTurn, warning:notice
+    });
+  }
+  async function ownerResult(kind, payload, id) {
+    if (!journal) throw Error('Waiting for the Live session.');
+    const row = await journal.submit(kind,payload,id);
+    return row.result;
+  }
+  // Match the response shape consumed by the existing planning and setup owners.
+  async function planning(kind, body, id) {
+    try {
+      const result = await ownerResult(kind,body,id);
+      return {ok:true,status:200,json:async()=>result};
+    } catch (error) {
+      if (!error.status) throw error;
+      return {ok:false,status:error.status,json:async()=>({detail:error.message})};
     }
   }
+  function project(next, focus = '') {
+    projection = next;
+    if (next !== 'chat') openTools(false);
+    for (const button of page.querySelectorAll('[data-projection]')) {
+      const selected = button.dataset.projection === next;
+      button.setAttribute('aria-pressed', String(selected));
+      el(button.getAttribute('aria-controls')).hidden = !selected;
+    }
+    inspector.select(next,focus);
+    if (next === 'harness') window.markLiveChatMessagesRead?.();
+    if (next === 'chat') window.ORCReview?.refreshMap?.();
+  }
+  function expand(value) {
+    expanded = value;
+    shell.classList.toggle('thread-expanded', value);
+    const label = value ? 'Restore chat' : 'Expand chat';
+    const button = el('conversation-expand');
+    button.title = label;
+    button.setAttribute('aria-label',label);
+    button.setAttribute('aria-pressed',String(value));
+    button.querySelector('path').setAttribute('d',value ?
+      'M21 10h-7V3m0 7 7-7M3 14h7v7m0-7-7 7' : 'M15 3h6v6M21 3l-7 7M9 21H3v-6m0 6 7-7');
+    window.handleLiveReportVisibility?.();
+  }
+  function layout(collapsed) {
+    active = !collapsed;
+    if (collapsed && expanded) expand(false);
+    page.hidden = collapsed;
+    chatEntry.setAttribute('aria-pressed',String(active));
+    if (!active) {
+      openTools(false);
+      el('thread-dialog').close();
+      dialog.close();
+    }
+    window.ORCReview?.place(active ? 'chat' : 'graph');
+  }
+  function showChat() {
+    if (!active) window.setLiveChatCollapsed?.(false);
+    project('chat');
+    editor.focus();
+  }
+  for (const button of page.querySelectorAll('[data-projection]'))
+    button.onclick = () => project(button.dataset.projection);
+  el('conversation-brief').addEventListener('click',()=>project('chat'),true);
+  el('conversation-expand').onclick = () => expand(!expanded);
+  el('conversation-hide').onclick = () => {
+    window.setLiveChatCollapsed(true);
+    chatEntry.focus();
+  };
+  chatEntry.onclick = () => active ? window.setLiveChatCollapsed(true) : showChat();
+  page.addEventListener('keydown', event => {
+    if (event.key==='Escape' && tools && !tools.hidden) {
+      openTools(false);
+      toolsToggle.focus();
+      return;
+    }
+    if (event.key==='Escape' && expanded && !page.querySelector('dialog[open]')) expand(false);
+  });
+  shell.querySelector('.live-agent-binder').addEventListener('click',event=>{
+    if (expanded && event.target.closest('.binder-tab,#live-lab-open')) expand(false);
+    if (active && matchMedia('(max-width:960px)').matches && event.target.closest('.binder-tab,#live-lab-open'))
+      window.setLiveChatCollapsed(true);
+  });
+  function wake() { journal?.wake(); }
+  window.addEventListener('online',wake);
+  window.addEventListener('pageshow',wake);
+  document.addEventListener('visibilitychange',()=>{ if (!document.hidden) wake(); });
 
   const editorSizes = new WeakMap();
   function sizeEditor(input) {
@@ -397,15 +640,22 @@
     input.style.setProperty('--message-height','auto');
     input.style.setProperty('--message-height',input.scrollHeight+'px');
   }
-  const sizing = new ResizeObserver(entries => {
-    for (const entry of entries) sizeEditor(entry.target);
+  // Keep the latest reply visible when changing the composer height or panel width.
+  // Leave the scroll position alone if the operator is reading earlier messages.
+  const log = el('conversation-chat-log');
+  log.addEventListener('scroll', () => {
+    if (log.clientHeight) atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 4;
   });
-  sizing.observe(runtimeInput);
+  const sizing = new ResizeObserver(entries => {
+    for (const entry of entries) {
+      if (entry.target === editor) sizeEditor(editor);
+      else if (atBottom && log.clientHeight) log.scrollTop = log.scrollHeight;
+    }
+  });
   sizing.observe(editor);
-  runtimeInput.addEventListener('input', () => sizeEditor(runtimeInput));
+  sizing.observe(log);
   function refreshRuntime() {
-    for (const p of pickers) p.syncPicker();
-    if (!slot.hidden) sizeEditor(runtimeInput);
+    if (mode === 'orc') update();
   }
 
   function localSetupCommand() {
@@ -414,128 +664,146 @@
   }
 
   function update() {
-    const system = mode === 'system', thread = threads[mode];
+    const system = mode === 'system', orc = mode === 'orc', recorded = mode === 'recorded', thread = threads.chat;
     const options = chatOptions;
     const destination = el('conversation-destination');
-    destination.textContent = options.available ? (options.provider === 'vllm' ? 'vLLM' : 'API') + '  /  ' + options.model : 'No endpoint';
+    destination.textContent = recorded && !operation ? cycleTarget.run_id + ' / Cycle ' + cycleTarget.cycle : options.available ? (options.provider === 'vllm' ? 'Local' : 'API') + '  /  ' + options.model : 'No endpoint';
     destination.title = destination.textContent;
+    const route = thread?.empty.querySelector('.thread-context span:last-child');
+    if (route && route.textContent !== destination.textContent) route.textContent = destination.textContent;
     if (!thread) return;
-    memoryButton.hidden = system;
-    source.hidden = system;
+    tool.querySelector('button').disabled = !!thread.pending;
+    memoryButton.hidden = !!operation || system || orc || recorded;
+    source.hidden = !!operation || system || orc || recorded;
+    target.hidden = !!operation;
+    if (toolsToggle) {
+      toolsToggle.hidden = !!operation;
+      toolsToggle.querySelector('span').textContent = !source.hidden && source.value ? source.selectedOptions[0].text : 'Tools';
+      toolsToggle.title = destination.textContent;
+    }
+    target.disabled = Boolean(thread.pending || files.capture());
+    for (const button of thread.empty.querySelectorAll('.thread-role'))
+      button.disabled = target.disabled || !!operation || historyStore.loading;
+    el('conversation-runtime-tools').hidden = !orc || !!operation;
     source.disabled = !!thread.pending || !!files.capture();
     source.querySelector('[data-local]').disabled = !localSystem();
     memoryButton.dataset.enabled = String(!!memoryRevision);
     memoryButton.textContent = memoryRevision ? 'Memory · On' : 'Memory · Off';
     memoryButton.disabled = !allowsMemory() || changingMemory || !!thread.pending;
     memoryButton.title = allowsMemory() ? 'Manage preferences for ' + memoryTarget() : 'Use localhost with a local model or a secure API';
-    const blocked = !scope || (!options.available && !localSetupCommand())
+    const blocked = !scope || (!operation && !recorded && !options.available && !localSetupCommand())
       ? options.reason || 'Waiting for the Live endpoint.' : '';
     const publicOnly = system && !localSystem();
-    if (system) {
-      thread.empty.querySelector('h2').textContent = publicOnly ? 'Ask about AX4LAB' : 'What should we look into?';
-      thread.empty.querySelector('.conversation-ideas').hidden = publicOnly;
-    }
-    el('conversation-history').hidden = system || !local;
+    el('conversation-history').hidden = !local;
     historyStore.paint();
-    const busy = Boolean(thread.pending || (!system && historyStore.loading));
+    const busy = Boolean(thread.pending || historyStore.loading);
     editor.readOnly = busy;
-    editor.placeholder = publicOnly ? 'Ask about the public documentation…' : system ? 'Ask about code or propose a fix…' : 'Message AX4LAB…';
-    el('conversation-send').disabled = Boolean(blocked || busy || (!system && changingMemory) || !editor.value.trim());
-    el('conversation-chat-file-pick').hidden = system;
-    el('conversation-system-icon').hidden = !system;
+    editor.placeholder = recorded ? 'Ask about recorded cycle ' + cycleTarget.cycle + '…' : publicOnly ? 'Ask about the public documentation…' : system ? 'Ask about code or propose a fix…'
+      : orc ? 'Message the planning agent…' : 'Ask about this run…';
+    el('conversation-send').title = operation ? 'Run tool (Ctrl+Enter)' : 'Send (Enter)';
+    el('conversation-send').setAttribute('aria-label', operation ? 'Run tool' : 'Send');
+    el('conversation-send').disabled = Boolean(blocked || busy || changingMemory || !editor.value.trim()
+      || (!operation && orc && el('btn-planning-send').disabled));
+    el('conversation-chat-file-pick').hidden = recorded || system || !!operation;
     chip.hidden = system || !files.capture();
-    if (!system && source.value && !source.disabled) {
-      editor.placeholder = publicKinds.includes(source.value) ? 'Public search terms only…' : 'Enter a question or draft…';
-    }
-    el('conversation-scope').textContent = publicOnly ? 'Public Q&A only' : system ? 'Local only · Review before apply'
-      : publicKinds.includes(source.value) ? 'External search' :
-        local && !source.value && !files.capture() ? 'Review before Apply' : 'Read only';
+    if (mode === 'chat' && source.value && !source.disabled)
+      editor.placeholder = publicKinds.includes(source.value) ? 'Public search terms only…' : 'Enter a question…';
+    el('conversation-scope').textContent = recorded && !operation ? 'Cycle ' + cycleTarget.cycle : operation ? 'JSON arguments · Ctrl+Enter to run' : publicOnly ? 'Public Q&A only' : system ? 'Local review'
+      : orc ? 'Live run' : publicKinds.includes(source.value) ? 'External search' : '';
     const feedback = el('conversation-feedback');
     feedback.dataset.busy = String(busy);
-    const status = blocked || thread.error || (busy ? (system && !publicOnly ? 'Inspecting the source…' : 'Responding…') : '');
+    const status = blocked || thread.error || (busy && inspector.progress.hidden ? (system && !publicOnly ? 'Inspecting the source…' : 'Responding…') : '');
     if (feedback.textContent !== status) feedback.textContent = status;
   }
 
   function edit() {
-    const thread = threads[mode];
+    const thread = threads.chat;
     if (!thread) return;
     settings.invalidate();
-    thread.draft = editor.value;
-    if (mode === 'chat') historyStore.change();
+    if (!operation) thread.draft = editor.value;
+    if (!operation && mode === 'chat') historyStore.change();
     thread.error = '';
     sizeEditor(editor);
     update();
   }
 
-  function show() {
-    if (!active || mode !== 'chat') settings.invalidate();
-    if (!active || mode !== 'chat') el('thread-dialog').close();
-    if (dialog.open && (!active || mode !== 'chat')) dialog.close();
-    const expanded = active && mode === 'orc';
-    page.hidden = !active;
-    dashboard.hidden = active;
-    document.body.classList.toggle('in-conversation', active);
-    shell.classList.toggle('in-conversation', active);
-    chatEntry.setAttribute('aria-pressed',String(active));
-    for (const p of pickers) p.close();
-    for (const item of modes) item.setAttribute('aria-pressed',String(item.dataset.conversationMode === mode));
-    setRuntimeLayout(expanded);
-    slot.hidden = active && !expanded;
-    window.ORCReview?.place(active ? mode : 'graph');
-    el('conversation-body').hidden = mode === 'orc';
-    for (const [key, thread] of Object.entries(threads)) thread.log.hidden = key !== mode;
-    editor.value = threads[mode]?.draft || '';
-    if (active && threads[mode]) sizeEditor(editor);
+  function selectTarget(next) {
+    if (operation || (next === 'recorded' && !cycleTarget) || (files.capture() && next !== mode)) return false;
+    target.value = mode = next;
+    if (!threads.chat.empty.hidden) {
+      const empty = welcome(mode, editor);
+      threads.chat.empty.replaceWith(empty);
+      threads.chat.empty = empty;
+    }
+    source.value = '';
+    settings.invalidate();
+    if (next === 'orc') runtimeInput.value = editor.value;
+    threads.chat.error = '';
+    historyStore.change();
     update();
-    window.applyLiveAgentLayoutMode?.();
-    refreshRuntime();
-    if (expanded) window.markLiveChatMessagesRead?.();
-    window.dispatchEvent(new Event('resize'));
+    return true;
   }
-
-  function selectPage(next) {
-    if (next === active) return;
-    active = next;
-    show();
-    window.handleLiveReportVisibility?.();
+  target.onchange = () => { selectTarget(target.value); editor.focus(); };
+  function openOrc(value) {
+    showChat();
+    if (!selectTarget('orc')) return;
+    if (value != null) {
+      editor.value = value;
+      edit();
+    }
+    editor.focus();
   }
-
-  chatEntry.onclick = () => selectPage(true);
-  el('live-agent-binder-list').addEventListener('click', event => {
-    if (active && !event.ctrlKey && !event.metaKey && event.target.closest('.binder-tab')) selectPage(false);
-  });
-  for (const btn of modes) btn.onclick = () => {
-    mode = btn.dataset.conversationMode;
-    show();
-  };
+  new MutationObserver(refreshRuntime).observe(el('btn-planning-send'),{attributes:true,attributeFilter:['disabled']});
 
   function sync(session) {
     const id = session.planning_session_id, run = session.state?.run_id;
     if (!id || !run) return;
+    if (session.runtime?.effective_routes && scope?.run_id === run) routes(session.runtime);
     if (!session.chat_options && !session.attachment_options && scope?.session_id === id && scope.run_id === run) return;
     chatOptions = session.chat_options || session.attachment_options || {};
     const next = {session_id:id, run_id:run, route_revision:chatOptions.route_revision};
     if (JSON.stringify(next) !== JSON.stringify(scope)) {
       scope = next;
+      inspector.run.set(run);
+      inspector.run.sync();
+      routes(session.runtime);
+      if (inventoryRun !== run) {
+        el('thread-files').replaceChildren();
+        el('thread-file-count').textContent = '';
+      }
       source.value = '';
       files.clear();
-      resetThread('chat');
-      resetThread('system');
+      resetThread();
       editor.value = '';
       if (dialog.open) dialog.close();
       memoryRequest++;
       memoryRevision = '';
       changingMemory = false;
       const ready = allowsMemory() ? memoryAction('status') : Promise.resolve();
-      ready.then(()=>historyStore.start()).finally(update);
+      journal?.close();
+      journal = null;
+      const destination = scope;
+      ready.then(()=>historyStore.start()).finally(()=>{
+        if (scope !== destination) return;
+        if (!journal) startJournal();
+        if (preparedDraft) {
+          openOrc(preparedDraft);
+          preparedDraft = '';
+        }
+        update();
+      });
     }
     window.ORCReview?.sync(next, chatOptions);
-    window.ORCReview?.place(active ? mode : 'graph');
+    window.ORCReview?.place(active ? 'chat' : 'graph');
     files.sync({...session, attachment_options:chatOptions});
     update();
   }
 
   async function post(suffix, payload, keepalive=false) {
+    const owner = {'/apply':'system_apply','/devices/apply':'device_apply',
+      '/settings/apply':'settings_apply','/settings/review':'settings_review'}[suffix];
+    if (owner) return ownerResult(owner,payload);
+    if (!suffix) return ownerResult(payload.mode,payload);
     const res = await fetch('/api/planning/chat' + suffix, {
       mode:'same-origin', redirect:'error', cache:'no-store',
       method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload), keepalive
@@ -598,22 +866,32 @@
     const content = element('div','conversation-content', text);
     content.dir = 'auto';
     if (who === 'reply') window.LiveMath?.render(content);
+    else box.prepend(element('strong','activity-user','You'));
     box.append(content);
     thread.empty.hidden = true;
     thread.log.append(box);
     return box;
   }
 
-  function replyHeader(reply,text,source,line) {
+  function replyHeader(reply,text,source,line,title,timestamp) {
     const header = element('header','');
-    header.append(element('strong','',source ? 'System' : 'AX4LAB'));
-    if (source) header.append(element('small','',source + ':' + line));
+    const badge = element('img');
+    badge.src = '/static/live_gui_icons/orchestrator.svg';
+    badge.alt = '';
+    header.append(badge,element('strong','',title || (source ? 'System' : 'AX4LAB')));
+    const date = timestamp && new Date(timestamp);
+    if (date && Number.isFinite(date.getTime())) {
+      const time = element('time','',date.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'}));
+      time.dateTime = date.toISOString();
+      header.append(time);
+    }
     const copy = element('button','', 'Copy');
     copy.onclick = async () => {
       try {await navigator.clipboard.writeText(text);copy.textContent = 'Copied';}
       catch {copy.textContent = 'Copy unavailable';}
     };
     header.append(copy);
+    if (source) reply.prepend(element('small','',source + (line != null ? ':' + line : '')));
     reply.prepend(header);
   }
   function action(label, run) {
@@ -776,30 +1054,17 @@
 
   function transfer(lane, value) {
     if (!value || value.length > 2000) return 'Enter a draft of up to 2,000 characters.';
-    if (lane === 'system') {
-      if (!localSystem()) return 'System changes require a local model on localhost. This endpoint allows public Q&A only.';
-      if (threads.system.pending || threads.system.draft) return 'Keep or clear your existing System draft first.';
-      threads.system.draft = value;
-      mode = 'system';
-      show();
-      editor.focus();
-      return '';
+    if (lane === 'system' && !localSystem()) return 'System changes require a local model on localhost.';
+    if (!['system','orc'].includes(lane)) return 'Unknown destination.';
+    if (operation || editor.value || files.capture() || threads.chat.pending) return 'Finish the current message first.';
+    if (lane === 'orc') {
+      el('live-chat-target').value = 'orchestrator';
+      el('live-chat-mode').value = 'ask';
     }
-    if (lane !== 'orc') return 'Unknown destination.';
-    if (runtimeInput.value || !el('live-chat-file-chip').hidden) return 'ORC has unsent text or an attachment. Review it first.';
-    const settings = [[el('live-chat-mode'),'ask'], [el('live-chat-target'),'orchestrator']];
-    if (runtimeInput.disabled || runtimeInput.readOnly ||
-        settings.some(([node, val]) => node.disabled || ![...node.options].some(o => !o.disabled && o.value === val)))
-      return 'Orchestrator / Ask is not available.';
-    for (const [node,val] of settings) {
-      node.value = val;
-      node.dispatchEvent(new Event('change',{bubbles:true}));
-    }
-    if (settings.some(([node,val]) => node.value !== val) || runtimeInput.value) return 'Check the ORC destination.';
-    runtimeInput.value = value;
-    runtimeInput.dispatchEvent(new Event('input',{bubbles:true}));
-    window.LiveConversation.openOrc();
-    runtimeInput.focus();
+    selectTarget(lane);
+    editor.value = value;
+    edit();
+    editor.focus();
     return '';
   }
 
@@ -841,7 +1106,8 @@
         const next = await post('',{...destination,mode:'chat',message,lookup});
         if (destination !== scope || thread !== threads.chat) return;
         const answer = entry(thread,'reply',next.answer);
-        answer.prepend(element('header','','AX4LAB'));
+        replyHeader(answer,next.answer,null,null,null,Date.now());
+        inspector.inspect(answer,received.get(next));
         showEvidence(answer,next,thread,destination,message);
         thread.history.push({question:message,answer:next.answer.slice(0,2000)});
         historyStore.omitted();
@@ -857,7 +1123,7 @@
     if (data.handoff) handoff(data.handoff.destination,data.handoff.draft);
     if (data.search_offer) lookup(data.search_offer.kind,data.search_offer.query,panel);
     const evidence = data.evidence;
-    if (evidence) {
+    if (Array.isArray(evidence?.items)) {
       panel.append(element('small','',[evidence.kind,evidence.query,evidence.run_id,
         evidence.cycle && 'Cycle '+evidence.cycle].filter(Boolean).join(' · ')));
       for (const [i,item] of evidence.items.entries()) {
@@ -909,9 +1175,59 @@
 
   async function submit(event) {
     event.preventDefault();
-    const current = mode, thread = threads[current], destination = scope;
+    const thread = threads.chat, destination = scope;
     if (!thread || thread.pending || el('conversation-send').disabled) return;
-    const message = editor.value.trim();
+    if (operation) return runOperation();
+    let message = editor.value.trim();
+    if (mode === 'recorded') {
+      project('chat');
+      thread.pending = true;
+      thread.error = '';
+      thread.reviewQuestion = entry(thread,'user',message);
+      editor.value = '';
+      sizeEditor(editor);
+      update();
+      thread.log.scrollTop = thread.log.scrollHeight;
+      try {
+        const result = await ownerResult('recorded', {...cycleTarget,question:message});
+        if (thread !== threads.chat) return;
+        editor.value = thread.draft = '';
+        sizeEditor(editor);
+        el('live-virtual-lab-panel')?.querySelector('iframe')?.contentWindow?.postMessage(
+          {type:'ax4lab.lab.answer',result}, location.origin);
+      } catch (error) {
+        thread.reviewQuestion.remove();
+        thread.empty.hidden = Boolean(thread.log.querySelector(':scope > article'));
+        if (thread === threads.chat) {
+          editor.value = thread.draft = message;
+          sizeEditor(editor);
+          thread.error = error.message;
+        }
+      } finally {
+        delete thread.reviewQuestion;
+        thread.pending = false;
+        update();
+      }
+      return;
+    }
+    const mention = !source.value && !files.capture() && message.match(/^@(chat|orc|system)\s+(.+)$/is);
+    if (mention) {
+      selectTarget(mention[1].toLowerCase());
+      message = mention[2].trim();
+    }
+    let current = mode;
+    if (current === 'chat' && !mention && !source.value && !files.capture() && !localSetupCommand()
+      && !/^(?:remember|기억해줘|기억해)(?:\s*:|\s+)/i.test(message)) {
+      thread.pending = true;
+      update();
+      try {
+        const route = await post('/route',{message});
+        if (['orc','system'].includes(route.target)) current = route.target;
+      } catch { /* The normal chat path also works with an older routing service. */ }
+      finally { thread.pending = false; update(); }
+      if (thread !== threads.chat || destination !== scope) return;
+    }
+    project('chat');
     const file = current === 'chat' ? files.capture() : null;
     const choice = current === 'chat' && !file ? source.value : '';
     if (localSetupCommand()) {
@@ -921,10 +1237,26 @@
       }
       return;
     }
-    if (choice === 'orc' || choice === 'system') {
-      thread.error = transfer(choice,message);
-      if (!thread.error) source.value = '';
+    if (current === 'orc') {
+      if (el('btn-planning-send').disabled) {
+        thread.error = el('btn-planning-send').title;
+        update();
+        return;
+      }
+      thread.pending = true;
+      runtimeInput.value = message;
       update();
+      try {
+        await window.sendPlanningMessage(message,true,files.capture());
+        if (destination === scope && !runtimeInput.value) {
+          editor.value = thread.draft = '';
+          historyStore.change();
+        }
+      } finally {
+        thread.pending = false;
+        sizeEditor(editor);
+        update();
+      }
       return;
     }
     if (choice && message.length > 180) {
@@ -949,6 +1281,9 @@
     thread.error = '';
     update();
     const outgoing = entry(thread,'user',message);
+    const original = editor.value;
+    editor.value = '';
+    sizeEditor(editor);
     const log = thread.log;
     log.scrollTop = log.scrollHeight;
     try {
@@ -961,17 +1296,16 @@
         ...(choice ? {lookup:{kind:choice,query:message}, direct:true}
           : publicOnly ? {public_question:true} : {history:file && memoryRevision ? [] :
             window.LiveThreads.compact(thread.history,message)})});
-      if (destination !== scope || thread !== threads[current]) {
+      if (destination !== scope || thread !== threads.chat) {
         if (data.settings) displaySettings(null,data.settings);
         return;
       }
       if (!data.answer) throw new Error('Empty response. Try again.');
-      if (current === 'chat' && !data.device_summary && !data.settings) window.ORCReview?.offer(outgoing, message);
       if (current === 'chat' && !data.source && !data.device_summary) window.setLiveOrchestratorReady?.(true);
       file?.sent();
       if (choice) source.value = '';
       thread.draft = '';
-      if (current === mode) {
+      if (current === mode || mode === 'chat') {
         editor.value = '';
         sizeEditor(editor);
       }
@@ -988,16 +1322,17 @@
       // The pre-review prompt would contradict a later Saved or Pending receipt.
       const answer = data.settings ? 'Workspace settings · Local review' : data.answer;
       const reply = entry(thread,'reply',answer);
-      replyHeader(reply,answer,data.source,data.line);
+      replyHeader(reply,answer,data.source,data.line,current==='system'?'System':null,Date.now());
+      inspector.inspect(reply,received.get(data));
       if (data.settings) {
-        const eligible = local && active && current === 'chat' && mode === current && !choice && !file;
+        const eligible = local && current === 'chat' && mode === current && !choice && !file;
         displaySettings(eligible ? reply : null,data.settings);
       } else if (data.proposal) review(reply,data.proposal,destination);
       if (current === 'system' && data.device_summary && data.device_review) {
         const panel = element('div','conversation-review');
         reply.append(panel);
         window.AXExperimentDevices.render(panel, data.device_review, change => {
-          if (destination !== scope || current !== mode || thread !== threads[current] || !localSystem())
+          if (destination !== scope || thread !== threads.chat || !localSystem())
             throw new Error('Session changed. Request a new review.');
           return post('/devices/apply', {...destination, change});
         });
@@ -1017,7 +1352,10 @@
       if (current === 'chat') {
         const temporary = data.settings || data.device_summary || file || choice || data.evidence || data.handoff || data.search_offer;
         if (temporary) historyStore.omitted();
+        else window.ORCReview?.addQuestion(message);
         historyStore.change(temporary ? null : {question:message,answer:data.answer},true);
+      } else if (mode === 'chat') {
+        historyStore.change(null,true);
       }
       if (follow) {
         log.scrollTop = log.scrollHeight;
@@ -1025,9 +1363,11 @@
           reply.scrollIntoView({block:'start'});
       }
     } catch (error) {
-      if (destination !== scope) return;
+      if (destination !== scope || thread !== threads.chat) return;
       outgoing.remove();
-      thread.empty.hidden = thread.history.length > 0;
+      editor.value = thread.draft = original;
+      sizeEditor(editor);
+      thread.empty.hidden = Boolean(log.querySelector(':scope > article'));
       thread.error = error.message || 'Delivery unconfirmed. Check the connection.';
       file?.failed(thread.error);
     } finally {
@@ -1036,22 +1376,36 @@
     }
   }
 
-  editor.oninput = edit;
-  el('conversation-chat-file').addEventListener('change',()=>{ settings.invalidate(); historyStore.change(); });
-  source.onchange = () => { settings.invalidate(); historyStore.change(); update(); editor.focus(); };
+  editor.oninput = () => {
+    if (!operation && mode === 'orc') {
+      runtimeInput.value = editor.value;
+      runtimeInput.dispatchEvent(new Event('input', {bubbles:true}));
+    }
+    edit();
+  };
+  el('conversation-chat-file-remove').addEventListener('click',update);
+  el('conversation-chat-file').addEventListener('change',()=>{ openTools(false); settings.invalidate(); historyStore.change(); });
+  source.onchange = () => { openTools(false); settings.invalidate(); historyStore.change(); update(); editor.focus(); };
   editor.onkeydown = event => {
+    if (operation && !event.ctrlKey && !event.metaKey) return;
     if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229) return;
     event.preventDefault();
     form.requestSubmit();
   };
   form.onsubmit = submit;
-  resetThread('chat');
-  resetThread('system');
+  resetThread();
   window.LiveConversation = {
-    openOrc() {
-      mode = 'orc';
-      if (active) show();
-      else selectPage(true);
+    openOrc, planning, layout, wake, useOperation, inventory,
+    runTask: inspector.run.event, reconnectRun: ()=>inspector.run.sync(true),
+    get unified() {return true;},
+    selectCycle(run_id,cycle) {
+      if (!scope || threads.chat.pending || operation || files.capture() || historyStore.loading)
+        return 'Wait for Chat or finish the current request first.';
+      cycleTarget = {run_id,cycle};
+      cycleOption.hidden = false;
+      selectTarget('recorded');
+      showChat();
+      return '';
     },
     routeRevision: () => chatOptions.available ? scope?.route_revision : undefined,
     refreshRuntime,
@@ -1061,14 +1415,9 @@
       const content = msg.content.split(/\r?\n/).filter(line=>!/\p{Script=Hangul}/u.test(line)).join('\n').trim();
       return {...msg,content:content || defaultGreeting};
     },
-    showRuntimeIntro(messages) {
-      const first = messages[0];
-      const greeting = messages.length === 1 && first.role === 'orchestrator' && first.bootstrap === true
-        && first.ok === true && typeof first.content === 'string' && first.content.trim();
-      landing.hidden = messages.length > 0 && !greeting;
-      landing.querySelector('.orc-greeting').textContent = greeting || defaultGreeting;
-    },
-    sync, currentDesign, get active() {return active;}, get runtimeActive() {return active && mode === 'orc';},
+    sync, currentDesign,
+    get active() {return expanded;},
+    get runtimeActive() {return active && projection === 'harness';},
     attention(count) {
       const badge = el('live-orc-alert');
       badge.hidden = !count;
@@ -1077,8 +1426,6 @@
     }
   };
   chatEntry.hidden = false;
-  if (location.hash !== '#live-route-planning') {
-    if (runtimeInput.value.trim()) mode = 'orc';
-    selectPage(true);
-  }
+  layout(matchMedia('(max-width:960px)').matches);
+
 })();

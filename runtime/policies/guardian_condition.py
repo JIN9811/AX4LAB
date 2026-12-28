@@ -121,3 +121,19 @@ def recovery_inputs(state):
         sorted((key, value.get("approval_id"), value.get("status"), value.get("revision"), value.get("binding"))
                for key, value in (metadata.get("runtime_approvals") or {}).items() if isinstance(value, dict)),
     ])
+
+
+def can_reobserve_print(state, recovery, row):
+    """Only repeat the status query for an identified, already published job."""
+    from experiments.transfer_mass import job_id
+
+    job = job_id(row["packet"])
+    return bool(
+        job and recovery.get("reason") == "printer_observation_lost"
+        and recovery.get("status") == "ready" and recovery.get("task_id") == job
+        and recovery.get("run_id") == state.run_id and recovery.get("loop_id") == row["n"] - 1
+        and recovery.get("specimen_id") == row["spec"]["specimen_id"]
+        and not guardian_review_hold(state)
+        and not any(open_blocker(g) and belongs_to_run(state, g)
+                    for g in state.run_metadata.get("guardian_gates", ()))
+    )

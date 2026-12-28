@@ -1,4 +1,4 @@
-"""Live conversation outside planning intake. ORC stays on /planning/message."""
+"""Chat and System owners used by Live and the legacy direct endpoints."""
 from __future__ import annotations
 
 import asyncio
@@ -128,6 +128,7 @@ async def system_reply(owner, request, turn, complete, recheck, reviews):
     else:
         choice = await complete({**context, "editable": list(changes.TARGETS) if writable else [],
                                  "read_only": changes.READ_ONLY if writable else changes.CATALOG,
+                                 "source_index": changes.SOURCE_INDEX,
                                  "instruction": 'For actual lab setup, device assignment, handling tasks or '
                                                 'feasibility including follow-ups, request current evidence '
                                                 'as JSON {"lookup":{"kind":"device_capabilities"}}. '
@@ -145,11 +146,16 @@ async def system_reply(owner, request, turn, complete, recheck, reviews):
     section = await asyncio.to_thread(changes.snippet, root, commit, path, search[:120], turn.message)
     section["editable"] = writable and section["editable"]
     result = await complete({**context, **section,
-        "instruction": "Answer in the operator's language. Do not infer missing Guardian evidence. "
+        "instruction": "Answer from this source excerpt only. Distinguish each control by its label. "
+                       "Mention any missing controls. "
+                       "Answer in the operator's language. Do not infer missing Guardian evidence. "
                        "Return JSON {answer}. For an explicit edit "
                        "to an editable file only, also supply before and after strings for a single unique "
                        "exact replacement from the excerpt. Do not claim changes are applied or tests run."})
     reply = {"answer": answer(result), "source": path, "line": section["line"], "guardian": context["guardian"]}
+    for field in ("source_revision", "source_sha256"):
+        if field in section:
+            reply[field] = section[field]
     if section["editable"] and (result.get("before") or result.get("after")):
         before = result.get("before")
         if not isinstance(before, str) or before not in section["source"]:
@@ -273,7 +279,7 @@ async def research_reply(owner, request, turn, lookup, complete, target):
     return {"answer":text, "evidence":evidence}
 
 
-def register(router: APIRouter, get_owner):
+def register(router: APIRouter, get_owner, *, planning=None):
     from app import chat_settings, live_threads
     live_threads.register(router, get_owner)
     settings = chat_settings.register(router, get_owner)
@@ -367,10 +373,12 @@ def register(router: APIRouter, get_owner):
                     payload["instruction"] += "\n" + COMPAT_PROMPT
                     if offer_settings:
                         payload["instruction"] += SETTINGS_COMPAT
-                return await ctx.complete(
-                    "orchestrator_plan", json.dumps(payload, ensure_ascii=False),
-                    reference_check=target, timeout_s=45, **({"images": images} if images else {}),
-                    **({"tool_request": tool_request} if native else {}))
+                from agents.harness.native_runtime import native_scope
+                with native_scope("system" if system else "chat"):
+                    return await ctx.complete(
+                        "orchestrator_plan", json.dumps(payload, ensure_ascii=False),
+                        reference_check=target, timeout_s=45, **({"images": images} if images else {}),
+                        **({"tool_request": tool_request} if native else {}))
             try:
                 try:
                     response = await infer(cards)
@@ -513,3 +521,7 @@ def register(router: APIRouter, get_owner):
                                  approval.digest, lambda: idle(owner))
         except (OSError, subprocess.SubprocessError):
             raise HTTPException(409, "Could not apply the reviewed change. Check the checkout.") from None
+
+    if planning is not None:
+        from app.unified_conversation import register as register_turns
+        register_turns(router, get_owner, planning, conversation, settings.handlers, apply_devices, apply_review)

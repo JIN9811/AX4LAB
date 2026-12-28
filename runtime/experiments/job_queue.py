@@ -35,7 +35,8 @@ def _now_iso() -> str:
 
 @dataclass(slots=True)
 class _DeviceQueueState:
-    lock: threading.Lock = field(default_factory=threading.Lock)
+    turn: threading.Condition = field(default_factory=threading.Condition)
+    pending: deque[tuple[int, str]] = field(default_factory=deque)
     counter: int = 0
     active_job_id: str | None = None
     history: deque[dict[str, Any]] = field(default_factory=lambda: deque(maxlen=100))
@@ -53,11 +54,9 @@ class DeviceJobQueue:
         text = str(value or "").strip()
         return text or default
 
-    def _next_job_id(self, device: str) -> str:
+    def _device(self, device: str) -> _DeviceQueueState:
         with self._global_lock:
-            state = self._states[device]
-            state.counter += 1
-            return f"job-{device.replace(':', '-')}-{state.counter:04d}"
+            return self._states[device]
 
     def restore_after_job(self, device: str, job_id: str) -> None:
         """Advance the counter past a previously issued receipt after process recovery."""
@@ -66,8 +65,8 @@ class DeviceJobQueue:
         if (not number.isascii() or not number.isdecimal() or int(number) == 0
                 or job_id != f"{prefix}{int(number):04d}"):
             raise ValueError("Unexpected predecessor job ID")
-        with self._global_lock:
-            state = self._states[device]
+        state = self._device(device)
+        with state.turn:
             state.counter = max(state.counter, int(number))
 
     def submit_sync(
@@ -85,15 +84,24 @@ class DeviceJobQueue:
             normalized.get("session_id") or normalized.get("run_id"),
             f"session-{experiment_id}",
         )
-        job_id = self._clean(normalized.get("job_id"), self._next_job_id(device))
-        normalized.setdefault("experiment_id", experiment_id)
-        normalized.setdefault("session_id", session_id)
-        normalized.setdefault("job_id", job_id)
-
-        state = self._states[device]
-        queued_at = _now_iso()
-        queue_started = time.monotonic()
-        with state.lock:
+        state = self._device(device)
+        # Ticket allocation and enqueue are one operation. A mutex alone can
+        # let a later submitter jump ahead of an already waiting device job.
+        with state.turn:
+            queued_at = _now_iso()
+            queue_started = time.monotonic()
+            state.counter += 1
+            job_id = self._clean(normalized.get("job_id"), f"job-{device.replace(':', '-')}-{state.counter:04d}")
+            normalized.update(experiment_id=experiment_id, session_id=session_id, job_id=job_id)
+            ticket = (state.counter, job_id)
+            state.pending.append(ticket)
+            try:
+                state.turn.wait_for(lambda: state.active_job_id is None and state.pending[0] == ticket)
+            except BaseException:
+                state.pending.remove(ticket)
+                state.turn.notify_all()
+                raise
+            state.pending.popleft()
             wait_sec = round(time.monotonic() - queue_started, 6)
             started_at = _now_iso()
             state.active_job_id = job_id
@@ -109,40 +117,49 @@ class DeviceJobQueue:
                 "status": "running",
             }
             state.history.append(dict(base_job))
-            try:
-                result = handler(normalized)
-                if not isinstance(result, dict):
-                    result = {"ok": False, "status": "invalid_tool_result", "raw_result": result}
-                ok = bool(result.get("ok", True))
-                status = str(result.get("status") or ("ok" if ok else "failed"))
-                finished = {**base_job, "finished_at": _now_iso(), "status": status, "ok": ok}
-                state.history.append(finished)
-                decorated = dict(result)
-                decorated.setdefault("experiment_id", experiment_id)
-                decorated.setdefault("session_id", session_id)
-                decorated["job_id"] = job_id
-                decorated["job"] = finished
-                return decorated
-            except Exception as exc:
-                failed = {
-                    **base_job,
-                    "finished_at": _now_iso(),
-                    "status": "error",
-                    "ok": False,
-                    "error": str(exc),
-                }
-                state.history.append(failed)
-                raise
-            finally:
+        # No queue lock is held during I/O, including when the tool reads queue status.
+        finished = None
+        try:
+            result = handler(normalized)
+            if not isinstance(result, dict):
+                result = {"ok": False, "status": "invalid_tool_result", "raw_result": result}
+            ok = bool(result.get("ok", True))
+            status = str(result.get("status") or ("ok" if ok else "failed"))
+            finished = {**base_job, "finished_at": _now_iso(), "status": status, "ok": ok}
+            decorated = dict(result)
+            decorated.setdefault("experiment_id", experiment_id)
+            decorated.setdefault("session_id", session_id)
+            decorated["job_id"] = job_id
+            decorated["job"] = finished
+            return decorated
+        except Exception as exc:
+            finished = {
+                **base_job,
+                "finished_at": _now_iso(),
+                "status": "error",
+                "ok": False,
+                "error": str(exc),
+            }
+            raise
+        finally:
+            with state.turn:
+                if finished is not None:
+                    state.history.append(dict(finished))
                 state.active_job_id = None
+                state.turn.notify_all()
 
     def status(self) -> dict[str, Any]:
-        """Return queue state for GUI and diagnostics."""
-        devices: dict[str, Any] = {}
-        for device, state in self._states.items():
-            devices[device] = {
-                "active_job_id": state.active_job_id,
-                "submitted_count": state.counter,
-                "history": list(state.history),
-            }
+        """Expose active and queued jobs without blocking on device I/O."""
+        devices = {}
+        with self._global_lock:
+            states = list(self._states.items())
+        for device, state in states:
+            with state.turn:
+                devices[device] = {
+                    "active_job_id": state.active_job_id,
+                    "submitted_count": state.counter,
+                    "waiting_count": len(state.pending),
+                    "waiting_job_ids": [job_id for _, job_id in state.pending],
+                    "history": [dict(row) for row in state.history],
+                }
         return {"ok": True, "tool": "experiment.queue.status", "devices": devices}

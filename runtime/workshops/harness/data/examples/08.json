@@ -1,0 +1,30 @@
+{
+  "specimen_id": "coupon-01",
+  "stl_sha256": "d63927966d39383e0c8e34e2498bc3dc0794e8fc269a20e1ae2772f2aef8e467",
+  "task": "printer-scale-utm-right",
+  "graph_digest": "3b8508182f7c9fef9f79425256e19e24ffe5ca7a68bcb20336ce7acd2301f9c2",
+  "mass_g": 10.0,
+  "raw_sha256": "983dc3dd9165971193981b485621290169b18bb84acbb4475cdbea61917ee2da",
+  "peak_n": 166.71305,
+  "sea": 0.101008495,
+  "objective_hash": "f1403c62d4e860859bceeb63e6d3faeb0b2cd719dbb176a59f19de841afc0974",
+  "winner": {
+    "parameters": {
+      "cell_size_mm": 6.0,
+      "wall_thickness_mm": 0.8
+    },
+    "score": 0.2254544763914519
+  },
+  "source": "Synthetic campaign",
+  "best_trial": "trial-05",
+  "checkpoint_verified": true,
+  "run_id": "lab-gyroid",
+  "cycle": 1,
+  "limit_mm": 10.0,
+  "full_peak_n": 372.6527,
+  "point_count": 7,
+  "design": {
+    "cell_size_mm": 8.8714297972308,
+    "wall_thickness_mm": 0.9500722137559885
+  }
+}

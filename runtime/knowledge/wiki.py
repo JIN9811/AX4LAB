@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -19,6 +20,14 @@ _ALIASES = {"플랫폼": "platform", "에이전트": "agent", "역할": "role", 
             "스페시먼": "specimen", "비전": "vision", "가디언": "guardian", "분석": "analysis", "장비": "equipment"}
 _KOREAN_ALIAS_PARTICLES = ("으로부터", "에게서", "에서는", "으로", "까지", "부터", "보다", "처럼", "에게", "에서",
                             "은", "는", "이", "가", "을", "를", "과", "와", "도", "로", "에", "의", "만")
+
+
+@dataclass(frozen=True)
+class WikiSnapshot:
+    """One request's reviewed corpus. Never retained across queries."""
+
+    documents: list[dict[str, Any]]
+    revision: str
 
 
 class WikiCatalog:
@@ -41,69 +50,74 @@ class WikiCatalog:
         self.project_root = self.source_root  # Explicit old-call compatibility.
 
     def query(self, query: str, *, filters: dict[str, Any] | None = None, cursor: str = "", limit: int = 25) -> dict[str, Any]:
+        return self.page(self.snapshot(), query, filters=filters, cursor=cursor, limit=limit)
+
+    def page(self, snapshot: WikiSnapshot, query: str, *, filters=None, cursor="", limit=25, excerpts=False):
         clean_limit = self._limit(limit)
-        documents = self._documents(filters)
+        documents = self._documents(snapshot, filters)
         query_terms = self._terms(query)
         ranked = [(self._score(query_terms, doc, query), doc)
                   for doc in documents]
         if query_terms:
             ranked = [item for item in ranked if item[0]]
         ranked.sort(key=lambda item: (-item[0], item[1]["topic_id"]))
-        offset = self._cursor(cursor, query, filters, self.revision())
-        selected = [self._summary(doc) for _, doc in ranked[offset:offset + clean_limit]]
-        return self._envelope(selected, offset + len(selected), len(ranked), query, filters)
+        offset = self._cursor(cursor, query, filters, snapshot.revision)
+        selected = []
+        for _, doc in ranked[offset:offset + clean_limit]:
+            item = self._summary(doc)
+            if excerpts and doc["freshness"] == "fresh":
+                item["content"] = doc["content"][:2_000]
+            selected.append(item)
+        return self._envelope(selected, offset + len(selected), len(ranked), query, filters, snapshot.revision)
 
     def read(self, record_id: str, *, filters: dict[str, Any] | None = None) -> dict[str, Any] | None:
-        for doc in self._documents(filters):
+        for doc in self._documents(self.snapshot(), filters):
             if doc["record_id"] == record_id or doc["topic_id"] == record_id:
                 return {**self._summary(doc), "content": doc["content"]}
         return None
 
     def reindex(self) -> dict[str, Any]:
         """Validate the reviewed corpus. There is no model, device, Git or network work."""
-        docs = self._documents(None)
-        return {"status": "ok", "records": len(docs), "revision": self.revision(), "model_used": False,
-                "device_used": False, "git_used": False}
+        snapshot = self.snapshot()
+        return {"status": "ok", "records": len(snapshot.documents), "revision": snapshot.revision,
+                "model_used": False, "device_used": False, "git_used": False}
 
     def count(self) -> int:
-        return len(self._documents(None))
+        return len(self.snapshot().documents)
 
     def revision(self) -> str:
-        digest = hashlib.sha256()
-        for path in sorted(self.root.glob("*.md")):
-            if path.is_symlink():
-                continue
-            digest.update(path.name.encode())
-            digest.update(path.read_bytes())
-            # Source hashes and their fresh/stale relationship are part of the
-            # observable catalog semantics, so cursor/cache revisions include them.
-            document = self._parse(path)
-            digest.update(document["freshness"].encode())
-            digest.update(json.dumps(document["source_revision"], sort_keys=True).encode())
-            for source in document["source_refs"]:
-                candidate = (self.source_root / source).resolve()
-                digest.update(source.encode())
-                digest.update(hashlib.sha256(candidate.read_bytes()).digest())
-        return digest.hexdigest()[:16]
+        return self.snapshot().revision
 
-    def _documents(self, filters: dict[str, Any] | None) -> list[dict[str, Any]]:
-        if filters and set(filters) - {"topic_id", "status"}:
-            raise ValueError("unsupported Wiki filters")
-        docs: list[dict[str, Any]] = []
+    def snapshot(self) -> WikiSnapshot:
+        """Use the same bytes for source freshness, the cursor and the delivered excerpt."""
+        digest = hashlib.sha256()
+        documents = []
+        hashes = {}
         root = self.root.resolve()
         for path in sorted(root.glob("*.md")):
             if path.is_symlink() or not path.resolve().is_relative_to(root):
                 continue
-            parsed = self._parse(path)
-            if filters and filters.get("topic_id") and parsed["topic_id"] != filters["topic_id"]:
-                continue
-            if filters and filters.get("status") and parsed["status"] != filters["status"]:
-                continue
-            docs.append(parsed)
-        return docs
+            raw = path.read_bytes()
+            document = self._parse(raw.decode("utf-8").replace("\r\n", "\n"), hashes)
+            documents.append(document)
+            digest.update(path.name.encode())
+            digest.update(raw)
+            digest.update(document["freshness"].encode())
+            digest.update(json.dumps(document["source_revision"], sort_keys=True).encode())
+            for source in document["source_refs"]:
+                digest.update(source.encode())
+                digest.update(bytes.fromhex(hashes[source]))
+        return WikiSnapshot(documents, digest.hexdigest()[:16])
 
-    def _parse(self, path: Path) -> dict[str, Any]:
-        raw = path.read_text(encoding="utf-8")
+    @staticmethod
+    def _documents(snapshot: WikiSnapshot, filters: dict[str, Any] | None):
+        filters = filters or {}
+        if set(filters) - {"topic_id", "status"}:
+            raise ValueError("unsupported Wiki filters")
+        return [doc for doc in snapshot.documents
+                if all(not value or doc[key] == value for key, value in filters.items())]
+
+    def _parse(self, raw: str, sources: dict[str, str]) -> dict[str, Any]:
         if not raw.startswith("---\n"):
             raise ValueError("Wiki page lacks reviewed metadata")
         _, front, content = raw.split("---\n", 2)
@@ -116,10 +130,12 @@ class WikiCatalog:
             raise ValueError("Wiki page has no source reference")
         hashes: dict[str, str] = {}
         for source in source_refs:
-            candidate = (self.source_root / source).resolve()
-            if candidate.is_symlink() or not candidate.is_relative_to(self.source_root) or not candidate.is_file():
-                raise ValueError("Wiki source is unavailable")
-            hashes[source] = hashlib.sha256(candidate.read_bytes()).hexdigest()
+            if source not in sources:
+                candidate = (self.source_root / source).resolve()
+                if candidate.is_symlink() or not candidate.is_relative_to(self.source_root) or not candidate.is_file():
+                    raise ValueError("Wiki source is unavailable")
+                sources[source] = hashlib.sha256(candidate.read_bytes()).hexdigest()
+            hashes[source] = sources[source]
         expected = metadata["source_revision"]
         freshness = "fresh" if isinstance(expected, dict) and expected == hashes else "stale"
         return {"record_id": "wiki:" + metadata["topic_id"], "topic_id": metadata["topic_id"], "owner": metadata["owner"],
@@ -131,8 +147,7 @@ class WikiCatalog:
     def _summary(self, document: dict[str, Any]) -> dict[str, Any]:
         return {key: value for key, value in document.items() if key not in {"content", "title"}}
 
-    def _envelope(self, items: list[dict[str, Any]], next_offset: int, total: int, query: str, filters: dict[str, Any] | None) -> dict[str, Any]:
-        revision = self.revision()
+    def _envelope(self, items: list[dict[str, Any]], next_offset: int, total: int, query: str, filters: dict[str, Any] | None, revision: str) -> dict[str, Any]:
         cursor = "" if next_offset >= total else self._make_cursor(next_offset, query, filters, revision)
         return {"items": items, "next_cursor": cursor, "scope_ref": "ax4lab_wiki", "revision": revision,
                 "as_of": datetime.now(timezone.utc).isoformat(), "status": "ok"}

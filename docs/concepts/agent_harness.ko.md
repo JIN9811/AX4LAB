@@ -54,7 +54,7 @@ supersedes: []
 
 # AX4LAB의 에이전트 하네스
 
-[English](agent_harness.en.md)
+[English](agent_harness.en.md) · [Jupyter 하네스 실습](../tutorials/harness_workshop.ko.md)
 
 ## 요약
 

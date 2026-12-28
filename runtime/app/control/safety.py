@@ -22,6 +22,12 @@ from app.control.contracts import (
 )
 
 
+def _withdraw_printer_watch(owner):
+    if getattr(owner, "_armed_print", None):
+        from app.device_recovery import withdraw
+        withdraw(owner)
+
+
 class ControllerSafety:
     async def stop(self) -> dict[str, Any]:
         """Request stop for active run."""
@@ -29,6 +35,7 @@ class ControllerSafety:
         self._test_scenario.cancel()
         self._test_input_revision += 1
         replay_stop = await asyncio.to_thread(self._stop_managed_replay, reason="operator_stop")
+        _withdraw_printer_watch(self)
         self._cancel_operator_teleop_handoffs(reason="operator_stop")
         if self._run_task and not self._run_task.done():
             self._state.stage = Stage.COMPLETE
@@ -51,6 +58,7 @@ class ControllerSafety:
         self._test_scenario.cancel()
         self._test_input_revision += 1
         replay_stop = await asyncio.to_thread(self._stop_managed_replay, reason="operator_safe_stop")
+        _withdraw_printer_watch(self)
         self._cancel_operator_teleop_handoffs(reason="operator_safe_stop")
         await self._emit_control_event(
             "run_safe_stop",
@@ -346,6 +354,7 @@ class ControllerSafety:
             self._state.run_metadata[EMERGENCY_STOP_INTERRUPTED_RUNTIME_KEY] = runtime_was_active
             resume_context = self._capture_planning_resume_context(reason="emergency_stop")
         replay_stop = await asyncio.to_thread(self._stop_managed_replay, reason=f"emergency_stop:{clean_source}")
+        _withdraw_printer_watch(self)
         if already_latched:
             return {
                 "ok": True,

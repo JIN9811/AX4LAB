@@ -56,8 +56,30 @@ class VerificationGuard:
         self.stack.enter_context(patch.object(socket.socket, "connect", connect))
         self.stack.enter_context(patch.object(socket.socket, "connect_ex", connect_ex))
         self.stack.enter_context(patch.object(socket.socket, "sendto", self.deny))
+        # Import MCP while its SDK can still evaluate subprocess.Popen[bytes].
+        import mcp  # noqa: F401
+        from agents.harness import native_runtime
+        self.engine = None
+        if os.getenv("AX4LAB_VERIFY_NATIVE_SESSIONS") == "1":
+            self.engine = native_runtime.executable()
+            if not self.engine:
+                raise RuntimeError("Native verification requires the installed agent engine")
+        else:
+            self.stack.enter_context(patch.object(native_runtime, "executable", return_value=None))
+        self.native_starts = 0
         original_popen = subprocess.Popen
         def popen(command, *args, **kwargs):
+            if self.engine and isinstance(command, (tuple, list)) and command and command[0] == self.engine:
+                home = Path(kwargs.get("cwd") or ".")
+                env = kwargs.get("env") or {}
+                if (not kwargs.get("shell") and not kwargs.get("executable")
+                        and home.name.startswith("ax-owner-") and env.get("HOME") == str(home)
+                        and "--core-tools=none" in command
+                        and len(command) > 6 and command[5] == "--openai-base-url"
+                        and command[6].startswith("http://127.0.0.1:")):
+                    self.native_starts += 1
+                    return original_popen(command, *args, **kwargs)
+                return self.deny()
             if (self.discovery_command is None or command != self.discovery_command
                     or kwargs.get("shell") or kwargs.get("executable")):
                 return self.deny()

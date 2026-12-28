@@ -105,32 +105,37 @@ def _transfer(data, rid, loop, sid):
     )
 
 
-@lru_cache(maxsize=1)
-def _coordinates():
-    """Read registered numeric fields once, without invoking a geometry provider."""
-    from workspaces.design.catalog import DesignCatalog
-
-    return {
-        (module, geometry, record["version"]): tuple(
-            f["key"] for f in record["descriptor"]["fields"] if f["type"] in ("number", "integer")
-        )
-        for (module, geometry), record in DesignCatalog().geometries.items()
-    }
-
-
 def _design(spec, rid, sid, mode):
     from workspaces.design.engine import request_sha256
 
     request = _map(spec.get("geometry_request"))
-    key = tuple(_text(request.get(k)) for k in ("module_id", "geometry_id", "provider_version"))
-    fields = _coordinates().get(key, ("cell_size_mm", "wall_thickness_mm"))
+    domain = archive.design_domain(spec)
+    fields = domain.get("variables", [])
+    values = _map(request.get("parameters"))
     details = dict(
         geometry=_text(spec.get("geometry_type") or request.get("geometry_id")),
-        parameters=_number_fields(_map(request.get("parameters")), fields),
+        domain=domain,
+        parameters=_number_fields(
+            values, (f["key"] for f in fields if f["type"] in ("number", "integer"))
+        ),
         supplied=spec.get("existing_specimen") is True
         or spec.get("geometry_role") == "reference_only",
         virtual=is_resolved_all_virtual_bridge(spec, mode=mode),
     )
+    # Keep vectors and categorical settings separate from numeric search coordinates.
+    options = {}
+    for field in fields:
+        key = field["key"]
+        value = values.get(key)
+        if field["type"] == "boolean" and type(value) is bool:
+            options[key] = value
+        elif field["type"] == "enum" and value in field["options"]:
+            options[key] = _text(value)
+        elif (field["type"] == "vector" and isinstance(value, list)
+              and len(value) == field["length"] and all(_number(x) for x in value)):
+            options[key] = value
+    if options:
+        details["options"] = options
     size = request.get("specimen_size_mm") or spec.get("specimen_size_mm")
     if isinstance(size, list) and len(size) == 3 and all(_number(x) and x > 0 for x in size):
         details["dimensions_mm"] = size
@@ -199,25 +204,13 @@ def _search(data, rid, loop, sid):
         and report["experiment_id"] == row.get("experiment_id")
         and row.get("specimen_id") == sid
         and sid
-        and row.get("ordinal") == loop + 1 == search.get("index")
-        and parameter
-        and row.get("variable") == parameter
-        and search.get("search_id")
-        and row.get("catalog_search_id") == search["search_id"]
+        and row.get("ordinal") == loop + 1
         and phase in ("scheduled_design", "awaiting_observations", "propose_design", "final_report")
-        and _number(row.get("value"))
         and _number(row.get("score"))
-        and isinstance(bounds, list)
-        and len(bounds) == 2
-        and all(_number(x) for x in bounds)
-        and bounds[0] <= row["value"] <= bounds[1]
         and row.get("digest") == fingerprint({k: v for k, v in row.items() if k != "digest"})
     ):
         return {}
     details = dict(
-        parameter=parameter,
-        value=row["value"],
-        unit=_text(search.get("unit"), 24),
         score=row["score"],
         metric=_text(row.get("metric_name")),
         score_unit=_text(row.get("unit"), 24),
@@ -225,6 +218,25 @@ def _search(data, rid, loop, sid):
         origin=_text(search.get("phase")),
         fidelity=_text(row.get("fidelity")),
     )
+    if search:
+        if not (
+            search.get("index") == loop + 1 and parameter and row.get("variable") == parameter
+            and search.get("search_id") and row.get("catalog_search_id") == search["search_id"]
+            and _number(row.get("value")) and isinstance(bounds, list) and len(bounds) == 2
+            and all(_number(x) for x in bounds) and bounds[0] <= row["value"] <= bounds[1]
+        ):
+            return {}
+        details.update(parameter=parameter, value=row["value"], unit=_text(search.get("unit"), 24))
+    else:
+        # A scheduled catalog specimen has an objective but no acquisition coordinate.
+        accepted = _map(report.get("observation_integrity")).get("accepted_observation_ids")
+        if not (
+            report.get("strategy") == "scheduled_design" and phase != "propose_design"
+            and not row.get("catalog_search_id") and row.get("observation_id")
+            and isinstance(accepted, list) and accepted.count(row["observation_id"]) == 1
+        ):
+            return {}
+        details["scheduled"] = True
     proposal = _map(report.get("next_design_request"))
     if (
         phase == "propose_design"
@@ -269,6 +281,7 @@ def _extract(op, data, rid, loop, sid, mode):
             job=_text(job),
             action=action,
             name=_text(_map(spec.get("selected_printer")).get("label")),
+            station=_text(_map(spec.get("selected_printer")).get("station")),
         )
     if op == "transfer" and mode == "live":
         return _transfer(data, rid, loop, sid)
@@ -447,7 +460,8 @@ def _fold(c, event, facts):
             if c["source"] == "measured":
                 c["source"] = c["mode"]
     if op == "design" and completed and facts:
-        for field in ("_render", "_archived_preview", "_request", "_experiment", "dimensions_mm", "search"):
+        for field in ("_render", "_archived_preview", "_request", "_experiment", "dimensions_mm",
+                      "options", "search"):
             c.pop(field, None)
         evidence["design"] = index
         c.update({k: v for k, v in facts.items() if k != "virtual"})
@@ -455,7 +469,8 @@ def _fold(c, event, facts):
             c["source"] = "virtual"
     elif op == "specimen" and status in ("waiting", "completed"):
         evidence["printer"] = index
-        c["printer"] = {**facts, "station": event.get("station", "")}
+        station = event.get("station") or facts.get("station", "")
+        c["printer"] = {**facts, "station": station}
     elif (
         op == "transfer"
         and completed
@@ -513,7 +528,7 @@ def _fold(c, event, facts):
             and c.get("_request")
             and c["_request"] == facts["request"]
             and c.get("_experiment") == facts["experiment"]
-            and c["parameters"].get(search["parameter"]) == search["value"]
+            and (search.get("scheduled") or c["parameters"].get(search["parameter"]) == search["value"])
             and not c["supplied"]
         ):
             evidence["bo"] = index
@@ -586,7 +601,7 @@ def _curve(run, c):
         c["raw_changed"] = True
 
 
-def trace(root, rid):
+def trace(root, rid, focus_loop=None):
     """Use receipt order, including retries. No interpolation, replay or owner calls."""
     run = run_directory(root, rid, exact_child=True)
     file, *_ = _file(run, "workcell.jsonl", 16_000_000)
@@ -612,6 +627,10 @@ def trace(root, rid):
                     raise ValueError("Invalid receipt")
                 datetime.fromisoformat(row["at"])
                 idx = int(row["loop_id"])
+                # Live HUD polls need only the current loop's linked evidence.
+                # Keep the full receipt pass for review and cross-cycle comparisons.
+                if focus_loop is not None and idx != focus_loop:
+                    continue
                 sid = _text(row.get("specimen_id"), 196)
                 mode = row["mode"]
                 c = cycles.setdefault(

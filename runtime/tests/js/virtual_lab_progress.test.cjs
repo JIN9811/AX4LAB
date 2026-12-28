@@ -156,3 +156,39 @@ test("wall and cell search shows only the accepted virtual score at BO", () => {
   assert.equal(ui.searchNote({...search,fidelity:"measured"}),"");
   assert.equal(ui.searchNote({...search,coordinates:{cell_size_mm:7.2}}),"");
 });
+
+test("registered axes, signed coordinates, vectors and options appear in descriptor order",()=>{
+  const domain={label:"Example",geometry_label:"Twisted lattice",representation_label:"Positive network",
+    axes:{x:"Span",y:"Depth",z:"Axial width"},loading_axis:"y",loading_label:"Radial compression",
+    variables:[{key:"tilt",label:"Rotation",unit:"deg"},{key:"joint",label:"Joint",unit:"mm"},
+      {key:"angles",label:"Angles",unit:"deg"},{key:"ring",label:"Outer ring",unit:""}]};
+  const rows=ui.designRows({domain,dimensions_mm:[120,120,28],parameters:{joint:0,tilt:-2.5},
+    options:{ring:false,angles:[0,45,90]}});
+  assert.deepEqual(rows.slice(-4),[["Rotation","-2.5 deg"],["Joint","0 mm"],
+    ["Angles","0 deg, 45 deg, 90 deg"],["Outer ring","Off"]]);
+  assert.match(rows.flat().join(" "),/Twisted lattice.*Positive network.*X Span 120 mm.*Z Axial width 28 mm.*Radial compression.*Y/);
+});
+
+test("score presentation follows the domain and preserves actual versus proposed values",()=>{
+  const d={variables:[{key:"tilt",label:"Rotation",unit:"deg"},{key:"height",label:"Height",unit:"mm"}],
+    objectives:[{metric_id:"peak_force_n",label:"Peak force",unit:"N"}]};
+  const point={score:3.75,metric:"peak_force_N",fidelity:"synthetic",phase:"acquisition"};
+  const note=keys=>ui.searchNote({...point,coordinates:keys},false,"en-US",d);
+  assert.match(note({height:0,tilt:-4}),/Rotation -4 deg.*Height 0 mm.*Peak force.*Simulated score 3.75 N/);
+  assert.match(note({tilt:0}),/Rotation 0 deg/);
+  const scheduled=ui.searchNote({...point,scheduled:true,phase:"scheduled_design",fidelity:"measured"},false,"en-US",d);
+  assert.match(scheduled,/Peak force.*Measured score 3.75 N.*Scheduled specimen/);
+  assert.doesNotMatch(scheduled,/undefined|NaN|proposal|—/);
+  const proposal=ui.searchNote({...point,parameter:"tilt",value:-4,next_ordinal:4,next_value:0,
+    phase:"propose_design"},false,"en-US",d);
+  assert.match(proposal,/Rotation -4 deg.*Cycle 4 proposal · Rotation 0 deg/);
+});
+
+test("repeated simulation warnings belong to the selected analysis and comparison",()=>{
+  const repeated={...cycle,mode:"test",source:"virtual",virtual_curve_reused:true};
+  assert.equal(ui.curveInfo(repeated,ui.frame(repeated,1)).warning,"");
+  assert.match(ui.curveInfo(repeated).warning,/reused an earlier curve/);
+  assert.equal(ui.curveInfo(repeated).source,"Simulated");
+  assert.equal(ui.curveInfo(cycle).source,"Measured UTM");
+  assert.equal(ui.curveInfo({...repeated,preview:true}).warning,"");
+});

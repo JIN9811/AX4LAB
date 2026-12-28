@@ -336,12 +336,14 @@
       const exception = latestEquipmentSkillException(report) || skill.exception || {};
       const runtime = equipmentRuntimeState();
       const snapshot = runtime.snapshot || {};
+      const current = value => global.AX4LABLiveCards?.currentRecord?.(report.state || {}, value, report.spec) !== false;
       const flowExecutionCandidate = snapshot.canonicalSkillFlowExecution || runtime.skillFlowSnapshot?.execution || null;
       const currentRunId = String(runtime.currentRunId || "");
       const skillFlow = snapshot.canonicalSkillFlow || runtime.skillFlowSnapshot?.flow || null;
       const skillFlowExecution = flowExecutionCandidate
         && currentRunId
         && String(flowExecutionCandidate.run_id || "") === currentRunId
+        && current(flowExecutionCandidate)
         && (!skillFlow?.profile_id || !flowExecutionCandidate.profile_id || skillFlow.profile_id === flowExecutionCandidate.profile_id)
         && (!skillFlow?.flow_id || !flowExecutionCandidate.flow_id || skillFlow.flow_id === flowExecutionCandidate.flow_id)
         ? flowExecutionCandidate
@@ -355,14 +357,17 @@
         skill,
         exception,
         snapshot,
-        canonicalExecution: snapshot.canonicalExecution || null,
+        previewDevice: snapshot.previewDevice,
+        profilePending: runtime.profilePending,
+        profileError: runtime.error,
+        canonicalExecution: current(snapshot.canonicalExecution) ? snapshot.canonicalExecution || null : null,
         canonicalProjection: snapshot.canonicalProjection || null,
         skillFlow,
         skillFlowExecution,
         visionTasks: snapshot.canonicalVisionTasks || runtime.skillFlowSnapshot?.vision_tasks || [],
         connection: snapshot.connection || {},
         readiness: snapshot.utm_readiness || {},
-        evidenceAudit: snapshot.utm_evidence_audit || {},
+        evidenceAudit: current(snapshot.utm_evidence_audit) ? snapshot.utm_evidence_audit || {} : {},
         programs: Array.isArray(snapshot.programs) ? snapshot.programs : [],
         test: snapshot.last_test || {},
       };
@@ -416,8 +421,8 @@
         });
         return steps;
       }
-      // Keep the standard cycle visible until its configured profile arrives.
-      // Internal skill lifecycle and bridge health are not completion evidence.
+      // Only legacy reports without a profile binding use the reference sequence.
+      if (ctx.profilePending || ctx.previewDevice || flow.profile_id) return [];
       return [
         ["prepare_next_specimen", "Move Jigs for Next Specimen"],
         ["start_test", "Start Test"],
@@ -442,6 +447,12 @@
     function equipmentActiveProgram(ctx) {
       const execution = ctx.skillFlowExecution;
       const blocks = Array.isArray(ctx.skillFlow?.blocks) ? ctx.skillFlow.blocks : [];
+      if (ctx.previewDevice) return {
+        programId: ctx.skillFlow?.flow_id || "-",
+        profileId: ctx.previewDevice.label,
+        skillId: "-",
+        state: ctx.previewDevice.id ? "Configured" : "Not selected",
+      };
       if (execution && blocks.length) {
         // Live QM checkpoints record a flow, not the legacy standalone skill object.
         // The final checkpoint clears active_block. Keep the last observed skill on screen.
@@ -487,6 +498,7 @@
       return checkOk && parseOk;
     }
     function equipmentProgressSteps(ctx) {
+      if (ctx.previewDevice) return equipmentCanonicalProgressSteps(ctx);
       const cycle = equipmentCycleContext(ctx);
       const cycleModel = equipmentAgenticTaskModel;
       if (cycle.available && cycleModel && typeof cycleModel.progressSteps === "function") {
@@ -501,7 +513,7 @@
           const task = visionTaskById.get(taskId) || {};
           return {
             blockId: step.blockId,
-            label: step.label,
+            label: blockById.get(String(step.blockId || ""))?.label || step.label,
             status: step.status,
             detail: `${step.skill} · Vision ${enabled ? step.vision.outcome || "waiting" : "optional / off"}`,
             vision: {
@@ -518,9 +530,16 @@
       return equipmentCanonicalProgressSteps(ctx);
     }
     function renderEquipmentAgenticProgress(ctx) {
+      const steps = equipmentProgressSteps(ctx);
+      if (!steps.length) {
+        const message = ctx.profileError ? "UTM program unavailable" : ctx.profilePending ? "Loading UTM program…"
+          : ctx.previewDevice && !ctx.previewDevice.id ? "No UTM selected" : "No steps configured";
+        return `<p class="ar-report-muted">${message}</p>`;
+      }
       return `
+        ${ctx.previewDevice ? `<p class="ar-report-muted">${escapeHtml(ctx.previewDevice.label)} · ${steps.length} steps</p>` : ""}
         <div class="ar-vis-agentic-progress">
-          ${equipmentProgressSteps(ctx).map((step, index) => `
+          ${steps.map((step, index) => `
             <div class="ar-vis-agentic-step is-${visionProgressTone(step.status)}">
               <div class="ar-vis-agentic-step-heading">
                 <span class="ar-vis-agentic-step-index">${String(index + 1).padStart(2, "0")}</span>
@@ -530,7 +549,7 @@
               <small>${escapeHtml(compactText(step.detail, 80))}</small>
               <div class="ar-equipment-vision-slot ar-equipment-agentic-vision-slot ${step.vision?.enabled ? `is-${escapeHtml(step.vision.status || "waiting")}` : "is-empty"}">
                 ${step.vision?.enabled
-                  ? `<span>Vision verification:</span><strong>${escapeHtml(step.vision.label || "WAITING")}</strong>`
+                  ? `<span>${step.vision.label ? "Target · " + escapeHtml(step.vision.label) : "Vision verification:"}</span><strong>${escapeHtml(step.vision.outcome || step.vision.status || "waiting")}</strong>`
                   : '<span aria-hidden="true">&nbsp;</span>'}
               </div>
               <span class="ar-vis-agentic-port ar-vis-agentic-port-in" aria-hidden="true"></span>
@@ -760,7 +779,7 @@
         ${renderDashboardCard("Bridge / Runtime", renderEquipmentBridgeRuntime(ctx), { span: 4, cardId:"bridge", variant: "controls", tone: /connected|ready|healthy|ok/i.test(equipmentBridgeState(ctx)) ? "success" : "equipment", eyebrow: "device bridge", action: renderEquipmentLiveHeaderActions() })}
         ${renderDashboardCard("Active Program / Skill", renderEquipmentActiveExecution(ctx), { span: 4, cardId:"program", tone: "equipment", eyebrow: "Equipment Skill Execution" })}
         ${renderDashboardCard("Recovery Boundary", renderEquipmentRecoveryBoundary(ctx), { span: 4, cardId:"recovery", variant: "recovery", tone: failed ? "warning" : "equipment", eyebrow: "exception only" })}
-        ${renderDashboardCard("Agentic Progress", renderEquipmentAgenticProgress(ctx), { span: 12, cardId:"stages", tone: failed ? "warning" : "equipment", eyebrow: "resolve to handoff", className: "ar-equipment-agentic-card" })}
+        ${renderDashboardCard("Agentic Progress", renderEquipmentAgenticProgress(ctx), { span: 12, cardId:"stages", tone: failed ? "warning" : "equipment", eyebrow: ctx.previewDevice || ctx.profilePending ? "Selected UTM" : cycleAvailable || ctx.skillFlowExecution ? "Test execution" : ctx.skillFlow?.blocks?.length ? "Configured program" : "Reference sequence", className: "ar-equipment-agentic-card" })}
         ${cycleAvailable ? `
           ${renderDashboardCard("Method Values", renderEquipmentMethodValues(ctx), { span: 4, cardId:"method", tone: "equipment", eyebrow: "observed / configured" })}
           ${renderDashboardCard("Screen Transitions", renderEquipmentScreenTransitions(ctx), { span: 4, cardId:"transitions", tone: "equipment", eyebrow: "step completion evidence" })}

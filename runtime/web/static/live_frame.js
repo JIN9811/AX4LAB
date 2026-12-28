@@ -21,7 +21,7 @@
   const details = el('live-run-details');
   const experiment = el('live-experiment');
   function positionDetails() {
-    const header = experiment.closest('.live-runtime-header');
+    const header = experiment.closest('header');
     details.style.setProperty('--anchor-x', experiment.getBoundingClientRect().left + 'px');
     details.style.setProperty('--anchor-y', header.getBoundingClientRect().bottom + 6 + 'px');
   }
@@ -86,5 +86,58 @@
     chip.title = el('live-stream-chip').title + ' ' + el('live-sync-chip').title;
   }
 
-  window.AX4LABLiveFrame = Object.freeze({session, connection});
+  const frame = el('live-frame');
+  const navigation = el('live-navigation');
+  const agentToggle = el('live-nav-toggle');
+  if (!agentToggle || !navigation) {
+    window.AX4LABLiveFrame = Object.freeze({session, connection});
+    return;
+  }
+  const narrow = window.matchMedia('(max-width:1050px)');
+  const setNavigation = open => {
+    frame.classList.toggle('nav-compact', !open);
+    agentToggle.setAttribute('aria-expanded',String(open));
+  };
+  setNavigation(!narrow.matches);
+  narrow.addEventListener('change', () => setNavigation(!narrow.matches));
+  agentToggle.addEventListener('click', () => setNavigation(frame.classList.contains('nav-compact')));
+  document.addEventListener('click', event => {
+    if (!narrow.matches || agentToggle.contains(event.target)) return;
+    if (!navigation.contains(event.target) || event.target.closest('.binder-tab, .live-lab-tools > *')) setNavigation(false);
+  });
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && narrow.matches && !navigation.querySelector('dialog[open]')) setNavigation(false);
+  });
+
+  const menu = el('workspaces-menu');
+  menu?.addEventListener('click', event => {
+    const action = event.target.closest('a,button');
+    if (!action) return;
+    menu.hidePopover();
+    if (action.hasAttribute('data-attention-link')) navigation.querySelector('[data-attention-action]')?.click();
+  });
+  const options = el('view-options');
+  function placeOptions() {
+    const rect = el('view-options-toggle').getBoundingClientRect();
+    options.style.top = rect.bottom + 6 + 'px';
+    options.style.right = Math.max(8, innerWidth - rect.right) + 'px';
+  }
+  options.addEventListener('beforetoggle', e => { if (e.newState === 'open') placeOptions(); });
+  window.addEventListener('resize', () => { if (options.matches(':popover-open')) placeOptions(); });
+  options.addEventListener('click', e => { if (e.target.closest('[data-report-action]')) options.hidePopover(); });
+
+  function view(id, tab, page) {
+    const attention = tab === 'Report' && page === 'attention';
+    const agent = navigation.querySelector('.binder-tab.active');
+    const name = agent?.getAttribute('aria-label') || id;
+    const measurement = !attention && id === 'analysis' && tab === 'Report';
+    el('view-breadcrumb').textContent = measurement ? name + '   /   ' + tab : '';
+    el('live-center-title').textContent = attention ? 'Operator attention'
+      : measurement ? 'Compression test' : tab === 'Report' ? name : name + ' · ' + tab;
+    const status = agent?.querySelector('.binder-status-chip')?.textContent || '';
+    const state = el('view-status');
+    state.textContent = status === 'done' ? 'Complete' : status.replaceAll('_',' ');
+    state.dataset.status = status;
+  }
+  window.AX4LABLiveFrame = Object.freeze({session, connection, view});
 })();

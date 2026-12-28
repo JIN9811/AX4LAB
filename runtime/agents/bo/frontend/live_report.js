@@ -176,6 +176,20 @@
         </svg><figcaption><small>● Observations${showFit ? " · Model mean and 95% interval" : ""}${marker ? " · ▼ Next candidate" : ""}</small></figcaption></figure>`;
     }
 
+    function costRows(recommendation) {
+      const cost = recommendation?.cost_aware;
+      if (!cost) return [];
+      const rows = [["Selection", cost.applied ? "Cost-aware BO" : "Performance only · no cost adjustment"]];
+      const estimates = cost.estimates || {};
+      const number = value => Number(value.toPrecision(4));
+      if (Number.isFinite(estimates.print_s)) rows.push(["Estimated print time", number(estimates.print_s) + " s"]);
+      if (Number.isFinite(estimates.material_g)) rows.push(["Estimated material", number(estimates.material_g) + " g"]);
+      if (Number.isFinite(estimates.failure_probability)) {
+        rows.push(["Estimated failure risk", number(100 * estimates.failure_probability) + "%"]);
+      }
+      return rows;
+    }
+
     function measuredOutcome(result) {
       const phase = result.optimization_phase;
       const title = {
@@ -216,6 +230,7 @@
           chart = catalogCurve(result, observed, point);
           rows.push(["Variable", search.parameter.replace(/_mm$/, "").replaceAll("_"," ")], ["Initial LHS", search.initial_design_size]);
           if (Number.isFinite(point?.value)) rows.push(["Candidate #" + point.index, display(point.value)]);
+          if (point) rows.push(...costRows(result.recommendation));
         }
         if (best.ordinal != null) rows.push([`Best ${source(best) || "observed"}`, label(best)]);
         for (const item of observed) rows.push([label(item), `${item.score} ${item.unit}`]);
@@ -318,6 +333,7 @@
           ${runtimeRows([
             ["candidate_id", recommendation.candidate_id || "-"],
             ["combined_score", recommendation.combined_score ?? "-"],
+            ...costRows(recommendation),
             ["why_this_candidate", recommendation.why_this_candidate || recommendation.reason || "-"],
             ["why_not_best_exploitation_only", recommendation.why_not_best_exploitation_only || "-"],
             ["next_design_schema", nextDesign.schema || "-"],
@@ -430,6 +446,7 @@
             ["Candidate", recommendation.candidate_id || recommendation.id || "Not selected"],
             ["Objective value", recommendation.objective_score ?? recommendation.score ?? "—"],
             ["Uncertainty", recommendation.uncertainty ?? "—"],
+            ...costRows(recommendation),
             ["Handoff", next.status || "Not recorded"],
             ["Target", next.consumer_agent || next.target_agent || "—"],
           ])}

@@ -320,3 +320,110 @@ Authority split remains strict:
 
 - Guardian owns safety decisions, block/safe-stop/approval authority, and incident policy.
 - Orchestrator owns workflow narrative, context packing, operator-facing follow-up, route decisions, and loop reflection.
+
+## Live device recovery and calibration
+
+Open **Live → Workspaces → Saved runs** to see device recovery for the current
+run. The panel refreshes while it displays observations. The local endpoint
+`GET /api/runtime/device-recovery` reads the controller's cached state. Opening
+it never starts a device poll. It includes printer progress after restart,
+connection retries, robot task observation, calibration evidence and the
+latest known workcell readiness.
+
+- During a print, a transient communication loss on the confirmed task uses
+  read-only retries with backoff from 2 to 30 seconds within the configured
+  deadline. The robot task monitor also retries lost status reads using the
+  original task ID and its existing retry budget. Neither path resends a job.
+- During single or parallel printer waits, the runtime records a versioned
+  checkpoint for the active run. After Live restarts, it reads only this
+  checkpoint and checks the assigned printers, jobs and fresh telemetry.
+  It restores a matching run paused and follows the printers every 10 seconds.
+  Review the run and use **Resume** for subsequent physical steps. A changed
+  job requires review. Pausing or stopping withdraws automatic reattachment.
+  Older manual checkpoints remain available in Saved runs.
+- The printer ETA uses matching equipment history and omits completion times
+  first seen after a communication gap. The scale records gross mass and
+  subtracts the median of three stable empty-pan samples within ±0.1 g of zero.
+  The UTM reports load relative to the median of the last three verified zero
+  readings from the same stream. A stream change clears the displayed offset.
+  The controller and trial CSV retain the original UTM readings.
+- The D555 tracker accepts a persistent shift above 2 mm and up to 4 mm after
+  three consistent table fits within 1 mm. It records the update count and
+  latest shift in `tracking-surfaces.json`. The D405 pickup pipeline checks
+  the visible support plane in the existing wrist frame to correct tilt even
+  when its center is near zero. These corrections do not change saved camera
+  extrinsics or require a second capture.
+
+## Research reports and experiment reproduction
+
+Open **Live → Evidence → Research report** and select a run, or open
+**Replay → Cycle results → Run report**. Live includes headless runs that
+recorded an analysis attempt without a Replay recording. Print the report
+to PDF or download its data. Each request reads the archived attempts at
+that time. Export again after more cycles finish. The report inside the ZIP
+and its inputs belong to the same snapshot.
+
+The reporting endpoints read archived evidence on demand. They never
+poll a controller, call a model or add a stage to the experiment loop.
+
+| GET endpoint | Contents |
+| --- | --- |
+| `/api/review/reports` | Available run IDs |
+| `/api/review/{run_id}/report` | Printable HTML with compression curves, scores and trial evidence |
+| `/api/review/{run_id}/report.json` | Per-cycle comparisons, exclusions and grouped statistics |
+| `/api/review/{run_id}/reproduction.zip` | Offline report, inputs and analysis code |
+| `/api/review/{run_id}/reproduction.zip?meshes=true` | Same package plus available archived STL files |
+
+### Offline workflow
+
+For an archive from another lab, the [workshop](../../docs/tutorials/harness_workshop.en.md) can replay it with the installed analysis code. From the extracted **Offline kit**, run the following command with a path to the study ZIP.
+
+```sh
+python start.py replay /path/to/reproduction.zip --room ./class --mass-factor 1.10
+```
+
+The reader checks the manifest, stages the raw and canonical inputs and compares regenerated outputs by digest. It never imports scripts from the received ZIP. Each comparison creates a folder under `class/results/` with `comparison.json` and the rebuilt report. When eligible measurements exist, `mass-sensitivity.csv` compares original and adjusted SEA at fixed compression work. This comparison does not change the archived measurements, the original optimization decisions or the Knowledge store.
+
+In the AX4LAB environment, run the following from `runtime/`. Add
+`--meshes` to include geometry. Use a new output path outside the run.
+
+```sh
+python -m reporting.research /path/to/runs/RUN_ID result.zip
+```
+
+Extract the ZIP to a fresh directory. Open `report.html` directly, or
+run `python reproduce.py` there with Python 3.11 or newer. The included
+scripts use only the standard library. They check the SHA-256 entries in
+`manifest.json`, rebuild the analysis and compare outputs before writing
+`rebuilt/`. Digests detect changes. They do not establish who published
+the archive. Check the original instrument CSVs before sharing the ZIP.
+
+- `study.json` links design settings, agent attempts, measurement sources,
+  parser mappings and available optimization decisions to each trial.
+  A reference STL describes the intended design. It cannot establish
+  the dimensions of a manufactured specimen.
+- `inputs/` stores identical files once per role and digest. The analysis
+  prefers raw data and records any use of a canonical curve. It recomputes
+  full peak force from the original load channel and integrates corrected
+  loading work to 50% strain when available. Mass and specimen geometry
+  enable specific energy and energy density calculations. Custom objective
+  scores remain archived values.
+- `report.json`, `cycles.csv`, `report.html` and `figures/*.svg` expose
+  the results. Charts use reduced samples for display. Metric calculations
+  use the full available curve. Reproduction covers the recorded analysis.
+  It does not rerun design generation, fabrication or equipment commands.
+
+### Interpretation
+
+The report separates measured, simulated and unverified sources, distinguishes
+objectives and units, and identifies incomplete or inconsistent trials.
+Design previews fall outside the trial count. Shared raw files remain visible
+but never count as independent repeats. Simulated scores alone cannot
+establish a physical performance gain.
+
+Measured trials with distinct raw files and matching settings support sample
+standard deviation and standard error. Groups of at least five also show
+1.5 × IQR flags without discarding the flagged values. For two complete
+replicated design groups with the same operating conditions, the report
+includes an exploratory two-sided permutation test when there are at most
+100,000 allocations. These summaries describe the archived trials only.

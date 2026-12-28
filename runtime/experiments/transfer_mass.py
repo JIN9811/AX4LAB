@@ -45,7 +45,11 @@ def binding(owner):
     return dict(profile_id=profile["id"], session_id=s["session_id"], revision=profile["revision"])
 
 
-def _window(rows, at):
+# Reuse the transfer window's 0.1 g stability band for residual empty-pan drift.
+ZERO_BAND_G = .1
+
+
+def _window(rows, at, *, empty=False):
     if len(rows) != 3 or not math.isfinite(at) or at > time.time() + .1:
         raise ValueError("Invalid scale sample window")
     seq = [r["sequence"] for r in rows]
@@ -58,12 +62,19 @@ def _window(rows, at):
         value = row["values"]["weight"]
         factor = {"mg":.001, "g":1., "kg":1000.}.get(row["units"]["weight"])
         if (not factor or row["kind"] != "measurement" or row["valid"] is not True or row.get("stable") is False
-                or type(value) not in (float, int) or not math.isfinite(value) or value < 0):
+                or type(value) not in (float, int) or not math.isfinite(value)):
             raise ValueError("Invalid CAS frame")
-        grams.append(value * factor)
-    if max(grams) - min(grams) > .100000001:
+        g = value * factor
+        if not math.isfinite(g) or (abs(g) > ZERO_BAND_G if empty else g < 0):
+            raise ValueError("CAS reading outside the empty-pan band" if empty else "Invalid CAS frame")
+        grams.append(g)
+    if max(grams) - min(grams) > ZERO_BAND_G + 1e-9:
         raise ValueError("Unstable CAS readings")
     return median(grams)
+
+
+def tare_offset_g(rows, at=None):
+    return _window(rows, rows[-1]["received_at"] if at is None else at, empty=True)
 
 
 def _sample(state):
@@ -96,12 +107,13 @@ def seal(state, root, tare, gross):
             or not 0 <= time.time()-at <= 600 or not 0 <= at-tare[0]["received_at"] <= 600):
         raise ValueError("Foreign or expired frames")
     loaded = _window(gross, at)
-    empty = _window(tare, tare[-1]["received_at"])
+    empty = tare_offset_g(tare)
     if loaded <= empty or not math.isclose(loaded, sample["weight_g"], abs_tol=1e-7):
         raise ValueError("Invalid net mass")
     scale = state.current_experiment_spec["cas_scale"]
     proof = dict(identity=_scope(state), scale=scale, robot_run_id=state.run_metadata["mtc_execution"]["robot_run_id"],
-                 job=sample["job_id"], tare=tare, gross=gross, mass_g=loaded-empty, source="cas_received_tare_corrected",
+                 job=sample["job_id"], tare=tare, gross=gross, tare_offset_g=empty, gross_g=loaded,
+                 mass_g=loaded-empty, source="cas_received_tare_corrected",
                  sample_hash=fingerprint(sample), estimated=False)
     key = fingerprint(proof)
     with ClaimStore(root).transaction() as db:
@@ -148,9 +160,9 @@ def capture(state, ctx, tare=None):
         started = time.time()
         seq = owner.zero_for_transfer(scale)
         rows = owner.transfer_frames(scale, seq)
-        _window(rows, time.time())
-        if any(row["values"]["weight"] != 0 for row in rows) or binding(owner) != scale:
-            raise ValueError("CAS empty pan did not read zero three times")
+        tare_offset_g(rows, time.time())
+        if binding(owner) != scale:
+            raise ValueError("CAS binding changed during tare")
         if rows[0]["received_at"] < started:
             raise ValueError("CAS tare predates the task")
         return rows

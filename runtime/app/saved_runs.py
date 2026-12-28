@@ -209,6 +209,11 @@ def capture(c):
     from app import saved_queue, printer_wait_recovery, run_recovery, equipment_selection_checkpoint
     try:
         state = c._state
+        if state.mode == Mode.TEST and state.is_paused and state.run_metadata.get("_virtual_reservations"):
+            if idle(c) and not c.snapshot()["is_running"]:
+                run = run_directory(c._deps.run_root, state.run_id, exact_child=True)
+                saved_queue.save(c, run, c.planning_snapshot())
+            return
         if state.mode != Mode.LIVE or not idle(c) or state.stage in (Stage.IDLE, Stage.COMPLETE):
             return
         m, rid, root = state.run_metadata, state.run_id, c._deps.run_root
@@ -435,6 +440,8 @@ async def restore(c, rid, version, *, empty_pan_confirmed=False):
         state, plan = saved_queue.load(c, path)
         check()
         install_session(c, state, plan)
+        if state.mode == Mode.TEST:
+            return dict(ok=True, run_id=rid, status="paused", actuation_performed=False)
         c._run_workcell = c._recovered_workcell = c._recovery_revision = None
         c._workcell_review = (None, 0, {})
         c._rs_startup_permit = None
@@ -547,16 +554,27 @@ def _latest_wait(c):
 
 
 def install(app, services):
+    from app import device_recovery
+
+    @app.get("/api/runtime/device-recovery")
+    async def recovery_status(request: Request, response: Response):
+        local(request)
+        response.headers["Cache-Control"] = "no-store"
+        return device_recovery.status(services.controller)
+
     @app.on_event("startup")
     async def watch_paused_runs():
+        app.state.printer_observer = asyncio.create_task(device_recovery.on_startup(services.controller))
         app.state.paused_run_observer = asyncio.create_task(_watch_waiting(services.controller))
 
     @app.on_event("shutdown")
     async def close_paused_run_observer():
-        task = getattr(app.state, "paused_run_observer", None)
-        if task is not None:
-            task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
+        services.controller._closing_print_observer = True
+        tasks = [getattr(app.state, name, None) for name in ("paused_run_observer", "printer_observer")]
+        for task in tasks:
+            if task:
+                task.cancel()
+        await asyncio.gather(*(task for task in tasks if task), return_exceptions=True)
 
     @app.get("/api/saved-runs")
     async def index(request: Request, response: Response):

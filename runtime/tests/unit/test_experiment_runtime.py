@@ -551,3 +551,55 @@ def test_acknowledged_print_without_start_telemetry_remains_a_sent_job():
     assert result["job"]["device"] == "printer:bound"
     assert result["bridge_result"]["published"] is True
     assert result["bridge_result"].get("dispatched") is not False
+
+
+def test_queue_preserves_fifo_through_failure_without_blocking_another_device():
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from time import monotonic, sleep
+
+    import pytest
+    from experiments.job_queue import DeviceJobQueue
+
+    queue = DeviceJobQueue()
+    start, release = Event(), Event()
+    seen = []
+
+    def submit(device, n):
+        def work(payload):
+            assert payload["job_id"] == queue.status()["devices"][device]["active_job_id"]
+            seen.append(n)
+            if n == 1:
+                start.set()
+                assert release.wait(5)
+            if n == 2:
+                raise RuntimeError("fixture")
+            return {"ok": True}
+
+        return queue.submit_sync(device=device, tool_name="test", handler=work, payload={"job_id": ""})
+
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        first = pool.submit(submit, "left", 1)
+        try:
+            assert start.wait(2)
+            others = []
+            for n in range(2, 5):
+                others.append(pool.submit(submit, "left", n))
+                deadline = monotonic() + 2
+                while queue.status()["devices"]["left"]["waiting_count"] != n - 1:
+                    assert monotonic() < deadline
+                    sleep(.001)
+            assert pool.submit(submit, "right", 5).result(timeout=2)["ok"]
+            pending = queue.status()["devices"]["left"]
+            assert pending["waiting_job_ids"] == ["job-left-0002", "job-left-0003", "job-left-0004"]
+            assert pending["active_job_id"] == "job-left-0001"
+        finally:
+            release.set()
+        assert first.result()["ok"]
+        with pytest.raises(RuntimeError, match="fixture"):
+            others[0].result()
+        assert [f.result()["job_id"] for f in others[1:]] == ["job-left-0003", "job-left-0004"]
+    assert seen == [1, 5, 2, 3, 4]
+    idle = queue.status()["devices"]["left"]
+    assert idle["waiting_count"] == 0 and not idle["active_job_id"]
+    assert [r["status"] for r in idle["history"][1::2]] == ["ok", "error", "ok", "ok"]

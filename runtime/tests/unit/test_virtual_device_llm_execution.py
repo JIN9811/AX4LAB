@@ -31,12 +31,15 @@ def test_virtual_execution_requires_complete_resolved_test_authority(tmp_path, f
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("owner", ["manipulation", "equipment"])
-async def test_virtual_owner_cannot_report_preflight_success_on_model_failure(tmp_path, owner):
+async def test_virtual_owner_cannot_report_preflight_success_on_model_failure(tmp_path, owner, monkeypatch):
     from types import SimpleNamespace
     from agents.manipulation.agent import ManipulationAgent
     from agents.equipment.agent import LabEquipmentAgent
     from tests.unit.test_manipulation_lerobot_agent import _state as manipulation_state
     from tests.unit.test_equipment_agent import _state as equipment_state, _tools
+    # The fixed run-test ID must not reuse another test's persisted workflow claim.
+    monkeypatch.setattr(LabEquipmentAgent, "_RUNTIME_ROOT", tmp_path / "equipment_runtime")
+    monkeypatch.setattr(LabEquipmentAgent, "_SKILL_FLOW_PATH", tmp_path / "flows.json")
     state = virtualize(manipulation_state() if owner == "manipulation" else equipment_state(experiment_spec={}), tmp_path)
     calls = []
     async def unavailable(task_type, prompt, **kwargs):
@@ -250,7 +253,7 @@ async def test_virtual_vision_reviews_existing_synthetic_capture_pair(tmp_path, 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("scenario", [
-    "valid", "missing", "changed", "zero_frames", "actuated", "changed_on_capture", "changed_on_review",
+    "valid", "native_selected", "missing", "changed", "zero_frames", "actuated", "changed_on_capture", "changed_on_review",
 ])
 async def test_resolved_virtual_clearance_runs_replay_and_visual_decisions_or_blocks(tmp_path, monkeypatch, scenario):
     import json
@@ -265,6 +268,8 @@ async def test_resolved_virtual_clearance_runs_replay_and_visual_decisions_or_bl
     state.mode = Mode.TEST
     virtualize(state, tmp_path)
     state.current_experiment_spec.update(lerobot_dataset_root=str(tmp_path), lerobot_profile_id="robotis_omx_ai")
+    if scenario == "native_selected":
+        state.current_experiment_spec["lerobot_profile_id"] = "rebot_b601_rs"
     if scenario != "missing":
         dataset_at(tmp_path / "jin/utm_clear")
     tools = _tools(tmp_path)
@@ -318,7 +323,10 @@ async def test_resolved_virtual_clearance_runs_replay_and_visual_decisions_or_bl
         return original(name, payload)
     monkeypatch.setattr(tools, "call", checked)
     result = await cycle.run_clear_vision(state, ctx, artifact_dir=tmp_path / "clear")
-    if scenario != "valid":
+    if scenario == "native_selected":
+        assert session["profile_id"] == "robotis_omx_ai"
+        assert state.current_experiment_spec["lerobot_profile_id"] == "rebot_b601_rs"
+    if scenario not in {"valid", "native_selected"}:
         assert not result.success and record["state"] == "error"
         if scenario.startswith("changed_on_"):
             assert record["failure_code"] == "UTM_CLEAR_SIMULATION_SCOPE_CHANGED"

@@ -1,5 +1,5 @@
 ---
-{"topic_id":"knowledge-agent","owner":"knowledge","source_refs":["system/knowledge/wiki_memory.md","system/knowledge/publication.md","system/agents/knowledge_agent.md"],"source_revision":{"system/knowledge/wiki_memory.md":"f510dfe2b5d8fd63ad99c17a1e3713c521e91935b9461903c89c456464377981","system/knowledge/publication.md":"5d40b6a58030721fc0017dbcf787c2ab67ec811544a5786ad9518446f6774aa4","system/agents/knowledge_agent.md":"2e341a7162f620cd852f4206daebe8e437e5f9b79eab3e61d3c0473d8d9b08b1"},"verified_at":"2026-12-22T22:33:00+09:00","applicability":"Public AX4LAB reference: knowledge-agent","status":"reviewed"}
+{"topic_id":"knowledge-agent","owner":"knowledge","source_refs":["system/knowledge/wiki_memory.md","system/knowledge/publication.md","system/agents/knowledge_agent.md"],"source_revision":{"system/knowledge/wiki_memory.md":"f510dfe2b5d8fd63ad99c17a1e3713c521e91935b9461903c89c456464377981","system/knowledge/publication.md":"5d40b6a58030721fc0017dbcf787c2ab67ec811544a5786ad9518446f6774aa4","system/agents/knowledge_agent.md":"a851f88aa4b74fd76eb626ffa7c88210def0f8d0aa31acb6f361bc8dc515d97e"},"verified_at":"2026-12-28T14:29:14+09:00","applicability":"Public AX4LAB reference: knowledge-agent","status":"reviewed"}
 ---
 
 # Knowledge Stores — Wiki, Memory and Source Library

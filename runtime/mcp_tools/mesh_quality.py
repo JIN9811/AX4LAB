@@ -3,6 +3,7 @@
 No hole filling, smoothing, remeshing, component removal or normal repair is
 performed here. A remaining defect is reported, never converted into a pass.
 """
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import os
 from pathlib import Path
@@ -17,36 +18,78 @@ attest_module_source(__file__)
 _FACE_CHUNK = 65536
 
 
-def _face_blocks(mesh):
+def _thread_count(faces):
+    if faces < 4 * _FACE_CHUNK:
+        return 1
+    from utils.compute_pool import geometry_threads
+    limit = geometry_threads()
+    return min(limit, max(1, int(os.environ.get("AX4LAB_GEOMETRY_THREADS", limit))))
+
+
+def _face_values(mesh, function, dtype):
+    """Only immutable NumPy views cross threads. Each block owns its output slice."""
     import numpy as np
-    vertices = np.asarray(mesh.vertices)
-    faces = np.asarray(mesh.faces)
-    for start in range(0, len(faces), _FACE_CHUNK):
+    vertices, faces = np.asarray(mesh.vertices), np.asarray(mesh.faces)
+    values = np.empty(len(faces), dtype=dtype)
+
+    def fill(start):
         section = slice(start, start + _FACE_CHUNK)
-        yield section, vertices[faces[section]]
+        values[section] = function(vertices[faces[section]])
+
+    starts = range(0, len(faces), _FACE_CHUNK)
+    workers = _thread_count(len(faces))
+    if workers == 1:
+        for start in starts:
+            fill(start)
+    else:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            list(pool.map(fill, starts))
+    return values
 
 
 def nondegenerate_mask(mesh):
     """Apply the same height and oriented-box predicate as Trimesh on each face."""
-    import numpy as np
     from trimesh import triangles
-    keep = np.empty(len(mesh.faces), dtype=bool)
-    for section, block in _face_blocks(mesh):
-        keep[section] = triangles.nondegenerate(block)
-    return keep
+    return _face_values(mesh, triangles.nondegenerate, bool)
 
 
 def signed_volume(mesh):
-    """Compute Trimesh's volume integral without allocating its moment and inertia arrays."""
+    """Preserve the original order and single float64 reduction across workers."""
     import numpy as np
     from trimesh import triangles
-    # Keep the original order and one float64 reduction. Summing subtotals can
-    # alter near-threshold fragment decisions, especially for translated parts.
-    terms = np.empty(len(mesh.faces), dtype=np.float64)
-    for section, block in _face_blocks(mesh):
+
+    def volume_term(block):
         x_sum = block[:, 0, 0] + block[:, 1, 0] + block[:, 2, 0]
-        terms[section] = triangles.cross(block)[:, 0] * x_sum
-    return float(terms.sum() / 6.0)
+        return triangles.cross(block)[:, 0] * x_sum
+
+    return float(_face_values(mesh, volume_term, np.float64).sum() / 6.0)
+
+
+def _corner_indices(corners):
+    """Partition exact STL records, then restore first-seen order across partitions."""
+    import numpy as np
+    from trimesh.grouping import unique_ordered
+    records = corners.view(np.dtype((np.void, corners.dtype.itemsize * 3))).reshape(-1)
+    workers = _thread_count(len(corners) // 3)
+    if workers == 1 or corners.dtype.itemsize != 4 or len(records) > np.iinfo(np.int32).max:
+        return unique_ordered(records, return_index=True, return_inverse=True)[1:]
+
+    # Hash only chooses the worker. Compare all 12 bytes, including signed zeros.
+    bits = corners.view(np.uint32)
+    mixed = bits[:, 0] * 2654435761 + bits[:, 1] * 2246822519 + bits[:, 2] * 3266489917
+    bucket = (((mixed >> 16) * workers) >> 16).astype(np.uint8)
+    del mixed
+    representative = np.empty(len(records), dtype=np.int32)
+
+    def group(index):
+        rows = np.flatnonzero(bucket == index)
+        _, first, inverse = np.unique(records[rows], return_index=True, return_inverse=True)
+        representative[rows] = rows[first][inverse]
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        list(pool.map(group, range(workers)))
+    seen = representative == np.arange(len(records), dtype=np.int32)
+    return np.flatnonzero(seen), np.cumsum(seen, dtype=np.int32)[representative] - 1
 
 
 def _read_stl(path):
@@ -80,9 +123,7 @@ def _read_stl(path):
             # byte-identical coordinates in first-seen order. The usual merge
             # still runs afterwards with the installed precision and normals.
             corners = np.ascontiguousarray(vertices)
-            records = corners.view(np.dtype((np.void, corners.dtype.itemsize * 3))).reshape(-1)
-            _, first, inverse = trimesh.grouping.unique_ordered(
-                records, return_index=True, return_inverse=True)
+            first, inverse = _corner_indices(corners)
             data["vertices"] = corners[first]
             data["faces"] = inverse.reshape(-1, 3)
             return trimesh.Trimesh(**data, process=False)
@@ -100,24 +141,48 @@ def _load_stl(path):
     return mesh
 
 
+def unique_face_mask(mesh):
+    """Find first occurrences without building the unused inverse face map."""
+    import numpy as np
+    faces = np.asarray(mesh.faces)
+    workers = _thread_count(len(faces))
+    if workers == 1 or len(mesh.vertices) > np.iinfo(np.uint32).max:
+        return mesh.unique_faces()
+    ordered = np.sort(faces.astype(np.uint32), axis=1)
+    # Reversed and cyclic permutations have the same smallest vertex.
+    bucket = (ordered[:, 0] % workers).astype(np.uint8)
+    records = ordered.view("V12").reshape(-1)
+    keep = np.zeros(len(faces), dtype=bool)
+
+    def group(index):
+        rows = np.flatnonzero(bucket == index)
+        _, first = np.unique(records[rows], return_index=True)
+        keep[rows[first]] = True
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        list(pool.map(group, range(workers)))
+    return keep
+
+
 def _report(mesh, expected_bbox=None):
     import numpy as np
     reasons = []
     if not len(mesh.faces) or not np.isfinite(mesh.vertices).all():
         raise ValueError('Mesh is empty or has non-finite coordinates')
     degenerate = int((~nondegenerate_mask(mesh)).sum())
-    duplicate = int((~mesh.unique_faces()).sum())
+    duplicate = int((~unique_face_mask(mesh)).sum())
     volume = signed_volume(mesh)
-    counts = np.bincount(mesh.edges_unique_inverse)
-    boundary = int((counts == 1).sum())
-    nonmanifold = int((counts > 2).sum())
-    del counts
-    # The edge index, winding check and connectivity graph each allocate
-    # several arrays with three rows per face. Release finished intermediates.
-    mesh._cache.clear(exclude=["edges", "edges_sorted", "face_normals", "vertex_normals"])
+    # Trimesh's watertight predicate already establishes that every edge
+    # appears exactly twice. Only build a second edge index for diagnostics.
     watertight = bool(mesh.is_watertight)
     winding = bool(mesh.is_winding_consistent)
-    mesh._cache.clear(exclude=["edges", "face_normals", "vertex_normals"])
+    boundary = nonmanifold = 0
+    if not watertight:
+        counts = np.bincount(mesh.edges_unique_inverse)
+        boundary = int((counts == 1).sum())
+        nonmanifold = int((counts > 2).sum())
+        del counts
+    mesh._cache.clear(exclude=["edges", "edges_face", "face_normals", "vertex_normals"])
     components = int(mesh.body_count)
     bbox = mesh.extents.tolist()
     if not watertight: reasons.append('mesh_not_watertight')
@@ -143,19 +208,40 @@ def _report(mesh, expected_bbox=None):
             'reject_reasons': reasons}
 
 
+class SerializedInspection:
+    """Share one verified STL reload within one generation, never between jobs."""
+
+    def __init__(self):
+        self.mesh = self.report = None
+
+    def read(self, path, expected_bbox=None):
+        self.report, self.mesh = inspect_with_mesh(path, expected_bbox)
+        return self.report
+
+    def matches(self, path):
+        if self.mesh is None:
+            return False
+        with Path(path).open("rb") as stream:
+            return hashlib.file_digest(stream, "sha256").hexdigest() == self.report["stl_sha256"]
+
+
 def inspect_stl(path, expected_bbox=None):
     """Read-only validation of the exact file passed to downstream tools."""
+    return inspect_with_mesh(path, expected_bbox)[0]
+
+
+def inspect_with_mesh(path, expected_bbox=None):
+    """Return the inspected reload for additional checks on the same serialization."""
     path = Path(path)
     try:
         mesh = _load_stl(path)
         report = _report(mesh, expected_bbox)
-        del mesh
         with path.open('rb') as source:
             digest = hashlib.file_digest(source, 'sha256').hexdigest()
-        return {**report, 'stl_sha256': digest}
+        return {**report, 'stl_sha256': digest}, mesh
     except (OSError, ValueError, TypeError, AttributeError, IndexError) as exc:
         return {'ok': False, 'reject_reasons': ['mesh_unreadable'],
-                'error': f'{type(exc).__name__}: {exc}'}
+                'error': f'{type(exc).__name__}: {exc}'}, None
 
 
 def finalize_generated_stl(path, expected_bbox=None):
@@ -168,7 +254,7 @@ def finalize_generated_stl(path, expected_bbox=None):
     nondegenerate = nondegenerate_mask(mesh)
     removed_degenerate = int((~nondegenerate).sum())
     mesh.update_faces(nondegenerate)
-    unique = mesh.unique_faces()
+    unique = unique_face_mask(mesh)
     removed_duplicate = int((~unique).sum())
     mesh.update_faces(unique)
     del nondegenerate, unique

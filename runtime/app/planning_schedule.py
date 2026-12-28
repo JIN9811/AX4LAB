@@ -45,11 +45,33 @@ def quantities(message, *, virtual=False):
     message = re.sub(
         r"(시편|샘플|총|전체|LHS|BO)\s*\d+\s*개에서\s*(\d+\s*개로)", r"\1 \2", message, flags=re.I
     )
+    if not virtual:
+        # Disambiguate adjacent count-first labels before looking for a number
+        # after LHS. A named total such as "총 10개 LHS 4개" is never a phase.
+        message = re.sub(
+            r"(^|[,;:]\s*)(\d+)\s*(?:개|점|회)?\s*LHS\s+(\d+)\s*(?:개|점|회)?\s*BO\b",
+            r"\1LHS \2개, BO \3개", message, flags=re.I,
+        )
     result = {}
 
-    def ints(pattern):
-        return [int(m[1]) for m in re.finditer(pattern, message, re.I)]
+    def ints(pattern, *, before_phase=False):
+        # A count has one owner. "LHS 4개 BO로 최적화" does not also specify four BO runs.
+        return [int(m[1]) for m in re.finditer(pattern, message, re.I)
+                if not before_phase or not re.search(
+                    r"(?:" + _LHS + "|" + _BO + r"|총|전체|시편|샘플)" + _PHASE_SUFFIX + "$",
+                    message[:m.start()], re.I)]
 
+    # In a reviewed draft, "LHS 4 + BO 6" and "LHS 4, BO 6" label
+    # both phases even when the counter is omitted. Virtual auto-start
+    # continues to require its explicit scenario grammar.
+    phase_number = _INT
+    phase_end = r"(?=\s*(?:" + _COUNTER + r"|$|[,;+.]))"
+    if not virtual:
+        # Permit final punctuation and scheduling instructions after a bare
+        # count, while rejecting decimals, dimensions and printer IDs.
+        phase_number = r"(?<![.\d,+\-−])([0-9]+)(?!\d|[.,]\d)"
+        phase_end = (r"(?=\s*(?:" + _COUNTER + r"|$|[,;.+)·]|이후|다음|후|then\b|" + _BO
+                     + r"\b|(?:으)?로|진행|실행|시작|프린터|(?:한|두|\d+)\s*대|(?:with|using|on)\b))")
     # Do not count a phase-qualified specimen as the total.
     masked = re.sub(
         r"(?:" + _LHS + "|" + _BO + ")" + _PHASE_SUFFIX + _INT + r"\s*" + _COUNTER,
@@ -79,34 +101,36 @@ def quantities(message, *, virtual=False):
     ]
     total = _one(explicit, TOTAL)
     lhs = _one(
-        ints(_LHS + _PHASE_SUFFIX + _INT + r"(?=\s*(?:" + _COUNTER + r"|$|[,;+.]))")
+        ints(_LHS + _PHASE_SUFFIX + phase_number + phase_end)
         + ints(
             _INT
             + r"\s*(?:(?:개|점|회)(?:는|를|가)?\s*)?(?:initial\s+)?"
             + _LHS
             + r"(?!"
             + _PHASE_SUFFIX
-            + r"\d)"
+            + r"\d)",
+            before_phase=True,
         ),
         LHS,
     )
     bo = _one(
-        ints(_BO + _PHASE_SUFFIX + _INT + r"\s*" + _COUNTER)
+        ints(_BO + _PHASE_SUFFIX + phase_number + (r"\s*" + _COUNTER if virtual else phase_end))
         + ints(
             _INT
             + r"\s*(?:(?:개|점|회)(?:는|를|가)?\s*)?"
             + _BO
             + r"(?=\b|로|를|는)(?!"
             + _PHASE_SUFFIX
-            + r"\d)"
+            + r"\d)",
+            before_phase=True,
         ),
         "BO",
     )
     if lhs is not None:
         result[LHS] = lhs
-        if bo is not None and re.search(
+        if bo is not None and (not virtual or re.search(
             r"이후|다음|후|이어|그다음|\+|then|followed by", message, re.I
-        ):
+        )):
             total = _one([lhs + bo] + ([total] if total is not None else []), TOTAL)
     if virtual and lhs is not None and total is not None:
         # Automatic approval must account for both phases even without "then".
@@ -125,6 +149,7 @@ def quantities(message, *, virtual=False):
     for pattern in (
         r"(?:프린터|병렬|동시)\s*(?:를|는|에|로|[=:])?\s*(두|한|\d+)\s*대",
         r"(두|한|\d+)\s*(?:대(?:의|로)?)?\s*프린터",
+        r"(?<![.\d+\-−])(?<!\d,)(두|한|\d+)\s*대(?:로|를|가|에서)?\s*(?:병렬|동시\s*출력)",
         r"\b(both|two|one|\d+)\s+(?:parallel\s+)?printers?\b",
     ):
         for m in re.finditer(pattern, message, re.I):
@@ -227,13 +252,15 @@ def virtual_test_schedule(message):
     """Only an explicit virtual bridge may pair a scenario command with a schedule."""
     if not re.match(_VIRTUAL_PREFIX, message, re.I):
         return {}
-    if re.search(_NON_ACTION + r"|[?？]|실제|설치|출력|프린터|\b(?:physical|actual|print|printer|real|installed)\b", message, re.I):
+    # A count of parallel virtual lanes is not a physical printer selection.
+    intent = re.sub(r"(?:프린터\s*(?:2|두)\s*대\s*병렬|\b(?:2|two)\s+printers\s+in\s+parallel\b)", "", message, flags=re.I)
+    if re.search(_NON_ACTION + r"|[?？]|실제|설치|출력|프린터|\b(?:physical|actual|print|printers?|real|installed)\b", intent, re.I):
         return {}
     if re.search(r"하지\s*(?:말|않|맙)|보류|금지|중지|정지|(?:계획|검토)\s*만|(?:실행|시작|진행)\s*(?:안|없이)|"
                  r"\b(?:no execution|without (?:starting|running)|plan only|don['’]t (?:start|run))\b", message, re.I):
         return {}
     schedule = quantities(message, virtual=True)
-    if set(schedule) != {TOTAL, LHS}:
+    if set(schedule) - {WIDTH} != {TOTAL, LHS}:
         return {}
     requested(schedule)
     from app.test_bo_settings import validate_initial_design_size

@@ -74,7 +74,9 @@ def final_request(value):
 
 def catalog_input_fields(*, memory_root=None, catalog=None):
     """Expose descriptor-owned inputs, not a second hard-coded geometry list."""
+    from .domains import DomainRegistry
     catalog = catalog or DesignCatalog()
+    domains = DomainRegistry(catalog)
     saved = Store(memory_root / "design_workspace").data if memory_root is not None else {}
     variants = []
     for record in catalog.geometries.values():
@@ -85,6 +87,7 @@ def catalog_input_fields(*, memory_root=None, catalog=None):
             fields, defaults = parameter_schema(descriptor, mode)
             variants.append({"module_id": record["module_id"], "geometry_id": record["id"],
                 "provider_version": record["version"], "representation": mode,
+                "domain_package": domains.reference(record["module_id"]),
                 "fields": [{**deepcopy(field), "default": deepcopy(defaults.get(field["key"])),
                             "role": descriptor.get("parameter_roles", {}).get(field["key"], "design")}
                            for field in fields]})

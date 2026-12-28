@@ -204,6 +204,7 @@ def test_completed_test_run_keeps_its_final_live_gui_snapshot() -> None:
     """)
 
 
+@pytest.mark.usefixtures("independent_workspace")
 def test_common_equipment_profiles_expose_token_safe_utm_profile() -> None:
     client = TestClient(app)
 
@@ -266,7 +267,29 @@ def test_windows_equipment_exposes_hot_loaded_live_agentic_progress_action() -> 
     assert page.index("Equipment execution projection") < page.index('id="btn-equipment-agentic-run"')
     assert 'runEquipmentProfileAction("agentic-live", btnAgenticRun)' in script
     assert "window.confirm" in script
-    assert "실제 Windows Worker" in script
+    # Exercise the English warning shown to the operator and cancel before dispatch.
+    action = script[script.index("async function runEquipmentProfileAction("):script.index("async function stopAgenticProgress(")]
+    _run_javascript(action + """
+        const assert = require('node:assert/strict');
+        const requests = [], prompts = [], states = [];
+        let agenticLiveRunActive = false, agenticLiveResetRequested = false;
+        const selectedEquipmentProfileId = "utm_windows_v1", selectedEquipmentModule = "";
+        const window = {confirm: text => { prompts.push(text); return false; }};
+        const setBusy = () => {}, syncAgenticRunButton = () => {};
+        const setAgenticLiveRunStatus = state => states.push(state);
+        const loadEquipmentSkillFlow = async () => ({flow:{blocks:[{},{}]}});
+        const equipmentFlowAvailability = () => ({ready:true});
+        const apiJson = async url => { requests.push(url); return {readiness:{blockers:[]}}; };
+        runEquipmentProfileAction("agentic-live", {disabled:false}).then(() => {
+            assert.equal(prompts.length, 1);
+            assert.match(prompts[0], /Live mode/);
+            assert.match(prompts[0], /Windows Worker will run 2 registered skills/);
+            assert.match(prompts[0], /Equipment may move/);
+            assert.ok(prompts[0].includes(selectedEquipmentProfileId));
+            assert.equal(states.at(-1), "cancelled");
+            assert.deepEqual(requests, ["/api/equipment/profiles/utm_windows_v1/preflight"]);
+        }).catch(err => { console.error(err); process.exitCode = 1; });
+    """)
     assert "/agentic-run" in script
     assert 'setAgenticLiveRunStatus("blocked", "backend unavailable")' in script
     assert "equipmentRunnerAvailable = capability.available === true" in script
@@ -1577,7 +1600,8 @@ def test_live_gui_static_script_exposes_runtime_ide_adapters() -> None:
 
 def test_live_gui_analysis_and_runtime_shell_expose_current_evidence_contracts() -> None:
     client = TestClient(app)
-    script = client.get("/static/planning.js").text + _module_frontend_source(client, "specimen")
+    specimen = _module_frontend_source(client, "specimen")
+    script = client.get("/static/planning.js").text + specimen
     runtime_script = client.get("/static/runtime_ide.js").text
 
     for token in [
@@ -1706,12 +1730,26 @@ def test_live_gui_analysis_and_runtime_shell_expose_current_evidence_contracts()
     assert 'liveSpecimenProgressDetailStep = "";' in script
     assert "renderSpecimenProgressDetailOverlay();" in script
     assert 'querySelector(".ar-design-gallery-overlay:not(.ar-spm-progress-detail-overlay)")' in script
-    assert "renderDashboardCard(\"Now printing\"" in script
-    assert "renderDashboardCard(\"Printing Progress\"" in script
-    assert "renderDashboardCard(\"Print Monitoring\"" in script
-    assert "renderDashboardCard(\"Printer Status\"" in script
-    assert "renderDashboardCard(\"Print Connection\"" in script
-    assert "renderDashboardCard(\"Agentic Progress\"" in script
+    # The served module chooses the first two cards from the active specimen.
+    _run_javascript("const window = {};\n" + specimen + """
+        const assert = require('node:assert/strict');
+        const empty = () => "";
+        const ui = window.AX4LABSpecimenUI.createFrontend({
+            specimenRuntimeContext: activeDesign => ({
+                activeDesign, printerStatus:{}, outcome:{}, packet:{}, monitor:{snapshot:{}}
+            }),
+            specimenProgressPercent: empty, specimenFirstValue: empty, specimenStatusTone: empty,
+            renderRuntimeValue: empty, renderDashboardMetric: empty, renderSpecimenProgressBar: empty,
+            renderSpecimenNowPrintingBody: empty, renderSpecimenPrintMonitoringBody: empty,
+            renderSpecimenVideoHeaderControls: empty, renderSpecimenPrinterStatusBody: empty,
+            renderSpecimenPrintConnectionBody: empty, renderSpecimenConnectionTestHeaderAction: empty,
+            renderSpecimenAgenticProgressBody: empty, renderDashboardCard: title => title + "|"
+        });
+        const titles = reference => ui.renderDashboard({reference, trial:[]}).split("|").map(s=>s.trim()).filter(Boolean);
+        const shared = ["Print Monitoring", "Printer Status", "Print Connection", "Agentic Progress"];
+        assert.deepEqual(titles(false), ["Now printing", "Printing Progress", ...shared]);
+        assert.deepEqual(titles(true), ["Reference specimen", "Specimen & test plan", ...shared]);
+    """)
     assert 'renderDashboardCard("Print Monitoring", renderSpecimenPrintMonitoringBody(ctx), { liveSlot:"print_monitor", span: 4' in script
     assert 'renderDashboardCard("Printer Status", renderSpecimenPrinterStatusBody(ctx), { liveSlot:"printer_status", span: 4' in script
     assert 'renderDashboardCard("Print Connection", renderSpecimenPrintConnectionBody(ctx), { liveSlot:"print_connection", span: 4' in script
@@ -3353,7 +3391,20 @@ def test_windows_equipment_gui_exposes_utm_calibration_controls() -> None:
 
 
 
-def test_windows_equipment_vision_proof_draft_api_contract() -> None:
+@pytest.mark.parametrize("custom_profile", [False, True], ids=["default-utm", "selected-utm"])
+def test_windows_equipment_vision_proof_draft_api_contract(
+    independent_workspace: Path, monkeypatch: pytest.MonkeyPatch, custom_profile: bool,
+) -> None:
+    from utils.equipment_profiles import EquipmentProfileStore
+
+    # Match the experiment to the selected device in a private test catalogue.
+    store = EquipmentProfileStore(independent_workspace)
+    spec = {}
+    if custom_profile:
+        profile = store.create("Vision test UTM")
+        store.apply(profile.profile_id)
+        spec["equipment_profile_id"] = profile.profile_id
+    monkeypatch.setattr(controller._state, "current_experiment_spec", spec)
     client = TestClient(app)
     original_metadata = dict(controller._state.run_metadata)
     original_observations = dict(controller._state.latest_observations)
@@ -3419,8 +3470,16 @@ def test_windows_equipment_vision_proof_draft_api_contract() -> None:
         assert payload["candidate_counts"]["utm_motion_confirm"] >= 1
         assert controller._state.run_metadata["last_windows_utm_vision_proof_draft"]["status"] == "ready"
 
-        config = client.get("/api/equipment/windows/config").json()
+        if custom_profile:
+            other = client.post(
+                "/api/equipment/windows/vision-proof-draft?profile_id=utm_windows_v1",
+                json={"run_id": "vision-run-001", "specimen_id": "specimen-001"},
+            )
+            assert other.status_code == 200
+            assert other.json()["status"] == "incomplete"
+            assert other.json()["vision_proof"]["evidence"]["frame_ids"] == []
 
+        config = client.get("/api/equipment/windows/config").json()
 
         controller._state.run_metadata["latest_vision_observation"] = {
             "equipment_vision_check_results": [

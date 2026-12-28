@@ -3,6 +3,7 @@
   'use strict';
   function safeUrl(value) {
     const text=String(value || '');
+    if (/^\/api\/review\/[A-Za-z0-9_-][A-Za-z0-9_.-]*\/(?:report|reproduction\.zip)$/.test(text)) return text;
     if (!/^\/api\/review\/[A-Za-z0-9_.-]+\/(?:files|assets)\/.+/.test(text) || /[\\\r\n]/.test(text)) return '';
     try {
       const url=new URL(text,'http://archive.local');

@@ -166,9 +166,9 @@
               .filter(([,value]) => value).map(([label,value]) => renderDashboardMetric(label,value,"planned","info")).join("")}
           </div>
         `, { ...progressOptions, eyebrow:"Existing specimen · No print" }) : renderDashboardCard("Printing Progress", `
-          ${renderSpecimenProgressBar(progress, "live job monitor")}
+          ${renderSpecimenProgressBar(progress, progress == null ? "Awaiting job progress" : "Print progress")}
           <div class="ar-report-metrics">
-            ${renderDashboardMetric("State", specimenFirstValue(progressPanel.state, ctx.monitor.snapshot.status, status, "-"), "job", specimenStatusTone(specimenFirstValue(progressPanel.state, ctx.monitor.snapshot.status, status)))}
+            ${renderDashboardMetric("State", specimenFirstValue(progressPanel.state, ctx.printerStatus.state, ctx.otherJob ? null : ctx.monitor.snapshot.status, "idle"), "job", specimenStatusTone(progressPanel.state || ctx.printerStatus.state || "idle"))}
             ${renderDashboardMetric("Layer", `${renderRuntimeValue(specimenFirstValue(progressPanel.current_layer, "-"))} / ${renderRuntimeValue(specimenFirstValue(progressPanel.total_layers, "-"))}`, "current / total", "info")}
             ${renderDashboardMetric("Remain", specimenFirstValue(progressPanel.remaining_min, ctx.printerStatus.remaining_time_min, "-"), "min", "metrics")}
           </div>

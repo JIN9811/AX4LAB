@@ -156,3 +156,4 @@ body.planning-live-body.run-replay-mode .mission-status-bar #replay-results-open
 #replay-results .result-clear-frame a {display:block;max-width:420px;border:none;padding:0;background:none}
 #replay-results .result-clear-frame img {display:block;width:100%;height:auto;border-radius:6px}
 #replay-results .result-clear-frame figcaption {margin-top:6px}
+#replay-results .study-links {display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
