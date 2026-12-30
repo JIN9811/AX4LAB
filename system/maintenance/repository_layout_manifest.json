@@ -66209,8 +66209,8 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 26418,
-          "sha256": "651c7a67e5dfb8a31f71e17a5227bfb7f4a93d33803bead619ac7972c931ab1f"
+          "size": 26735,
+          "sha256": "2d1b694ce6098366249d208a1d2f980e8b333eaef43a7d2bffb0327444795c42"
         }
       },
       "runtime/device_bridges/lerobot/providers/rebot/runtime/console/web/src/components/ProjectDialog.jsx": {
@@ -66273,8 +66273,8 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 7112,
-          "sha256": "b1629d52a978bb864118a58f7be9b6671fdabb5a22bf025af077d18f9d37bf47"
+          "size": 8019,
+          "sha256": "c0cc0edba2f71a633dc561dbca09967d25efb5380820367980a56f04ef6af35f"
         }
       },
       "runtime/device_bridges/lerobot/providers/rebot/runtime/console/web/src/components/projects.css": {
@@ -67569,8 +67569,8 @@
         "previous_identity": null,
         "current_identity": {
           "mode": "100644",
-          "size": 23794,
-          "sha256": "3af8b5db4407a00e929332b2bb19c8b3ca2598cd211cca1961d1ed132fe3b115"
+          "size": 26087,
+          "sha256": "d50e85efff209a05d1d15c08a95cbe36d9081cbe7290d2ab3c0d0e84f41aaa7b"
         }
       },
       "runtime/device_bridges/lerobot/providers/rebot/runtime/tools/skill_station.sh": {
@@ -68103,6 +68103,14 @@
           "mode": "100644",
           "size": 7805,
           "sha256": "1cc69f315815ca2c3cf49575819b36189b0c45d8d9ef6334e95b93d9f75e4d38"
+        }
+      },
+      "runtime/device_bridges/lerobot/providers/rebot/runtime/console/web/src/components/SkillTrajectory.jsx": {
+        "previous_identity": null,
+        "current_identity": {
+          "mode": "100644",
+          "size": 5635,
+          "sha256": "79d484210fa533c6df3a166bc9b732855864b88fb256a10667c3a0a3b389e659"
         }
       }
     }

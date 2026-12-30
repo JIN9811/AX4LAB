@@ -48,6 +48,16 @@
 .skill-preview img { width:100%; aspect-ratio:1.6; object-fit:contain; background:var(--ax-bg); }
 .skill-preview input[type=range] { padding:0; height:16px; accent-color:var(--ax-action); }
 .skill-list { overflow:auto; max-height:300px; }
+.skill-trace { display:grid; gap:8px; min-width:0; padding-block:12px; border-block:1px solid var(--ax-line); }
+.skill-trace .trace-task { color:var(--ax-ink); line-height:1.5; }
+.trace-grid { display:grid; grid-template-columns:35px minmax(0,1fr) 64px; gap:8px; }
+.trace-grid span { display:block; font:11px/28px ui-monospace,monospace; }
+.trace-grid div:last-child { text-align:right; }
+.trace-grid svg { display:block; width:100%; height:196px; touch-action:none; cursor:crosshair; background:repeating-linear-gradient(transparent 0 27px,var(--ax-line) 27px 28px); }
+.trace-measured { stroke:var(--ax-action); stroke-width:2; }
+.trace-command { stroke:#ee9a48; stroke-width:1.2; stroke-dasharray:4 3; }
+.trace-legend::before { content:''; display:inline-block; width:14px; margin:0 5px 3px 0; border-top:2px solid var(--ax-action); }
+.trace-legend.trace-target::before { border-top:2px dashed #ee9a48; }
 .skill-row { display:grid; grid-template-columns:86px minmax(80px,20%) 1fr; gap:6px; padding:4px; border-radius:5px; }
 .skill-row[aria-current=true] { background:var(--ax-selected); }
 .skill-row[aria-current=true] button { color:var(--ax-action); border-color:var(--ax-action); }

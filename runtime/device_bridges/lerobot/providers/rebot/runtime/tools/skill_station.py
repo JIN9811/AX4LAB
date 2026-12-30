@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Local passive B601 recorder. No BT goal, trajectory, motor or camera control."""
 import argparse
+import base64
 from contextlib import contextmanager, nullcontext
 import fcntl
 import json
@@ -331,6 +332,21 @@ class Station:
             op = packet['command']
             if op=='status':
                 return self.status(collection_poll=packet.get('collection_poll') is True)
+            if op=='detail' and packet.get('view')=='episodes':
+                project = packet.get('project_id')
+                offset = packet.get('offset', 0)
+                if not project or type(offset)!=int or offset<0:
+                    raise ValueError('Select a recording project and offset.')
+                takes = [row for row in self.catalog()[0] if row['project_id']==project]
+                keys = ('id','task_id','started_at','episode_number','project_id','label_revision',
+                        'state','fps','frames','dataset_id','package','revision','pre_frames','dropped')
+                rows = []
+                for t in takes[offset:offset+96]:
+                    row = {k:t[k] for k in keys if k in t}
+                    row['profile'] = {'arm':t['profile'].get('arm')} if t.get('profile') else {}
+                    row['metadata'] = {k:t['metadata'][k] for k in ('split','seed_id','cameras') if k in t['metadata']}
+                    rows.append(row)
+                return dict(episodes=rows,total=len(takes))
             if op=='preview':
                 images = {}
                 if self.live['state']=='armed':
@@ -357,6 +373,23 @@ class Station:
             folder = self.root/ident
             info = folder/'episode.json'
             entry = json.loads(info.read_text())
+            if op=='detail' and packet.get('view')=='trajectory':
+                import numpy as np
+                arm = packet.get('arm')
+                start = packet.get('offset', 0)
+                if arm not in ('left','right') or type(start)!=int or not 0<=start<entry['frames']:
+                    raise ValueError('Select an arm and a recorded frame.')
+                # Seven measured coordinates followed by the seven target coordinates.
+                # Bound each lossless page below the recorder socket message limit.
+                end = min(entry['frames'],start+1600)
+                cols = slice(0,7) if arm=='left' else slice(7,14)
+                with np.load(folder/'trajectory.npz',allow_pickle=False) as data:
+                    rows = np.concatenate([data[key][start:end,cols] for key in
+                                           ('observation.state','action')],axis=1)
+                if rows.shape!=(end-start,14) or not np.isfinite(rows).all():
+                    raise ValueError('Incomplete trajectory samples.')
+                return dict(start=start,end=end,frames=entry['frames'],arm=arm,
+                            f32le=base64.b64encode(rows.astype('<f4').tobytes()).decode('ascii'))
             if op=='detail':
                 return self.detail(entry)
             if op=='frame':

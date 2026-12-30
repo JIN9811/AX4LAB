@@ -6,6 +6,7 @@ import Modal from './Modal';
 import {AutoReset,CollectionProgress,useAutoReset} from './AutoReset';
 import NodeInstructions,{useNodeInstructions} from './NodeInstructions';
 import {groupedInstructions,instructionChoices,suggestedInstruction} from '../skillInstructions';
+import SkillTrajectory,{useEpisodes} from './SkillTrajectory';
 
 const cameras={front:'Overhead · D555',left_wrist:'Left wrist · D405',right_wrist:'Right wrist · D405'};
 const send=(command,fields={},signal)=>request('/skills',{method:'POST',body:{command,...fields},signal,target:'physical'});
@@ -110,7 +111,7 @@ function Recorder({task,revision,dirty,physical,active,workspace}) {
       take={folderTakes.find(t=>t.dataset_id===d.repo_id)} act={act} idle={state==='idle'&&!busy}/>)}
     </div>
     <div className={workspace?'panel skill-review-panel':undefined}>
-     <Review key={projectId} datasets={datasets} takes={folderTakes} prompts={prompts} act={act} enabled={!busy&&!batch?.active&&state==='idle'} visible={shown} handoff={workspace?.handoff}
+     <Review key={projectId} projectId={projectId} datasets={datasets} takes={folderTakes} prompts={prompts} act={act} enabled={!busy&&!batch?.active&&state==='idle'} visible={shown} handoff={workspace?.handoff}
       retryTask={!active&&physical&&!dirty&&revision?task.id:null} revision={revision} progress={progress} oneClick={oneClick}/>
     </div>
    </div>;
@@ -272,7 +273,8 @@ function Setup({task,catalog,Picker,revision,slots,takes,act,enabled,hint,preset
  </section>;
 }
 
-function Review({takes,datasets,prompts,act,enabled,visible,handoff,retryTask,revision,progress,oneClick}){
+function Review({projectId,takes:recent,datasets,prompts,act,enabled,visible,handoff,retryTask,revision,progress,oneClick}){
+ const takes=useEpisodes(projectId,progress,recent,visible);
  const [playing,setPlaying]=useState(false);
  const [selection,setSelection]=useState(''), [take,setTake]=useState(null), [edited,setEdited]=useState(false);
  const [index,setIndex]=useState(0),[choice,setCamera]=useState('front'),[image,setImage]=useState(''),[error,setError]=useState('');
@@ -402,6 +404,8 @@ function Review({takes,datasets,prompts,act,enabled,visible,handoff,retryTask,re
      </div>)}
     </div>
    </div>}
+   {frames>0&&<SkillTrajectory key={id} take={take} index={index} segments={segments} visible={visible}
+    seek={n=>{setPlaying(false);setIndex(n);}}/>}
    <div className="skill-tools">
     <button disabled={!editable||(!edited&&!!take.label_revision)} onClick={()=>act('label',{...labels,segments:take.segments,groups:take.groups,instruction:take.metadata.instruction,
       instruction_source:source,training_range:bounds},res=>{setTake(res);setEdited(false);})}>Save instructions</button>
